@@ -21,9 +21,10 @@ use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to_part, go_to_screen_
 use hub_client::{
     Session,
     protocol::{
+        access::Saved,
         ai::{
             AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, WaitsFor,
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, Viewers, WaitsFor,
             computer::{CommandState, RunningCommand},
             is_signed_out_of,
         },
@@ -56,11 +57,13 @@ use crate::{
     page::thing_of,
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
+    saved::{self, SavedCard},
     setup::OWN_MODELS,
     take_over,
     talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
     watch::{self, Watch},
+    who_sees::who_sees,
     workplace::{Workplace, Workplaces},
     written::Writings,
 };
@@ -144,6 +147,8 @@ pub struct Transcript {
     hows: HashMap<usize, Entity<How>>,
     /// What the AI did to files, by the number of its row.
     changes: HashMap<usize, (Arc<Changed>, Entity<Card>)>,
+    /// What it saved in the hub, by the number of its row.
+    saved: HashMap<usize, Entity<SavedCard>>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
     lines: HashMap<SharedString, Rc<[(SharedString, Option<Lines>)]>>,
     /// What went into the steps that were opened, and what came out.
@@ -370,6 +375,7 @@ impl Transcript {
             planned: HashMap::new(),
             samples: HashMap::new(),
             changes: HashMap::new(),
+            saved: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
             opened: HashSet::new(),
@@ -669,7 +675,11 @@ impl Transcript {
         if is_live {
             for index in start..new {
                 let was = self.rows.get(index).filter(|_| index < old).map(Row::is_like);
-                if was != Some(rows[index].is_like()) {
+                let is_like = rows[index].is_like();
+                // It only moves down while the answer goes on above it.
+                let moved = matches!(rows[index], Row::Saved { .. })
+                    && self.rows.iter().any(|before| before.is_like() == is_like);
+                if was != Some(is_like) && !moved {
                     self.born.insert(index, Instant::now());
                 }
             }
@@ -843,6 +853,7 @@ impl Transcript {
             Row::Answer { number, text, is_writing } => self.answer_text(number, text, is_writing, shape, cx),
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
             Row::Changed { number, changed } => self.changed(number, &changed, cx),
+            Row::Saved { number, saved, deeds } => self.saved(number, &saved, &deeds, cx),
             Row::Piece(shown) => match self.piece(&shown, cx) {
                 Some(piece) => {
                     let next = self.rows[index..].iter().find_map(|row| match row {
@@ -1029,6 +1040,34 @@ impl Transcript {
             (changed.clone(), card)
         });
         div().w_full().max_w(px(WIDTH)).py(px(4.)).child(card.clone()).into_any_element()
+    }
+
+    /// What the AI saved in the hub, and who can see it.
+    fn saved(
+        &mut self,
+        number: usize,
+        saved: &Arc<[Saved]>,
+        deeds: &Arc<[Uuid]>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let before = self.saved.get(&number).cloned();
+        let card = before.clone().filter(|card| card.read(cx).shows(saved, deeds)).unwrap_or_else(|| {
+            let is_open = before.is_some_and(|before| before.read(cx).is_open);
+            let card = cx.new(|cx| SavedCard::new(saved.clone(), deeds.clone(), is_open, cx));
+            let row_of = move |this: &Self| {
+                this.rows.iter().position(|row| matches!(row, Row::Saved { number: other, .. } if *other == number))
+            };
+            cx.observe(&card, move |this, _, cx| {
+                if let Some(row) = row_of(this) {
+                    cx.emit(Moved::Rows(row..row + 1));
+                }
+            })
+            .detach();
+            cx.subscribe(&card, |_, _, _: &saved::Resizes, cx| cx.emit(Moved::Hold)).detach();
+            self.saved.insert(number, card.clone());
+            card
+        });
+        div().w_full().max_w(px(WIDTH)).py(px(6.)).child(card).into_any_element()
     }
 
     fn person(
@@ -1779,6 +1818,19 @@ impl Transcript {
                     .child(div().text_caption(&style).child(hint))
                     .into_any_element()
             }
+            Some(WaitsFor::WhoSees { question, details, choices }) => {
+                let this = cx.weak_entity();
+                let on_pick = Rc::new(move |viewers: Viewers, _: &mut Window, cx: &mut App| {
+                    _ = this.update(cx, |this, cx| this.answer(id, Answer::SeenBy { viewers }, cx));
+                });
+                let details =
+                    (!details.is_empty()).then(|| div().text_note(&style).text_color(c.text_secondary).child(details));
+                card.child(head(Icon::Eye, question))
+                    .children(details)
+                    .child(who_sees(&choices, on_pick, cx))
+                    .child(div().text_caption(&style).child("Or type a reply below"))
+                    .into_any_element()
+            }
             _ => div().into_any_element(),
         }
     }
@@ -1919,7 +1971,7 @@ impl Transcript {
 }
 
 /// One of several answers to choose from.
-fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
+pub(crate) fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
     let c = &style.colors;
     div()
         .id(id)

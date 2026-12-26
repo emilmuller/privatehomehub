@@ -78,7 +78,7 @@ impl Job for HandOver {
 
     /// Whatever was given away once is not given away again.
     fn is_offered(talk: &Talk) -> bool {
-        talk.shown.task.is_some() && talk.shown.calls.is_empty()
+        talk.shown.task.is_some() && talk.shown.calls.is_empty() && talk.source.is_none()
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

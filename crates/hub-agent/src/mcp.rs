@@ -230,6 +230,8 @@ impl Server {
         let mut work = Work::new(
             self.account.clone(),
             Talk {
+                source: None,
+                from_outside: false,
                 shown,
                 head: None,
                 secrecy: Secrecy::Own,

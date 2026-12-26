@@ -464,6 +464,23 @@ pub static DEEDS: &[Deed] = &[
          administrators.",
     ),
     deed(
+        "assistant.handling",
+        "GET",
+        "/ai/handling?topic",
+        Looks,
+        "{ topic: \"mail/{id of a mailbox}\" }",
+        "Whether the assistant handles what comes in there by itself, such as new email, what became of each, and why.",
+    ),
+    deed(
+        "assistant.handle",
+        "PUT",
+        "/ai/handling",
+        Final,
+        "{ topic: \"mail/{id of a mailbox}\", is_on: boolean }",
+        "Turns on or off that the assistant handles everything that comes in there by itself. How the person wants it \
+         goes into their wiki, as instructions for this topic. A mailbox has to let the assistant organize its mail.",
+    ),
+    deed(
         "assistant.suggestions",
         "GET",
         "/ai/ideas",

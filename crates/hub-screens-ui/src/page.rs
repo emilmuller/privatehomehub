@@ -4,11 +4,11 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{OtherHomes, ToShare, hide_shared, seen_by, seen_by_icon, share};
+use hub_app::{AccessChip, ToShare, hide_shared, seen_by, seen_by_icon, share};
 use hub_client::protocol::{
-    Audience,
     homes::SCREENS,
     screens::{Screen, Twin},
+    search::Named,
 };
 use hub_elements_ui::{Half, Live, Program, Room, Screens, ask_for_change, ask_to_remove, icon};
 use hub_ui::{ActiveStyle, Button, Icon, Picked, Segmented, Tone, Toolbar, menu, screen};
@@ -170,21 +170,27 @@ impl ScreenPage {
         };
         let more = Button::icon_only("more", Icon::More, "Screen options");
         let sign = icon(&self.screen.icon).size(px(16.)).text_color(style.colors.accent_text);
-        let mut toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
-        let seen = OtherHomes::who_see(SCREENS, self.seen, cx);
-        let mut about = Vec::new();
-        if let Some(home) = &self.screen.home {
-            about.push(format!("Shared by {}", home.name));
-        } else if self.screen.others.is_empty() && self.screen.audience != Audience::Home {
-            about.push(seen_by(self.screen.audience, cx).to_string());
+        let toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
+        let toolbar = match &self.screen.home {
+            Some(home) => toolbar.detail(format!("Shared by {}", home.name)),
+            None => toolbar,
+        };
+        let toolbar = self.whose(toolbar, cx);
+        let toolbar = self.access().into_iter().fold(toolbar, Toolbar::right);
+        toolbar.right(menu("screen-menu", more, Anchor::TopRight, options, pick))
+    }
+
+    /// Who can see what is on it. One that shows what several have says it of each thing instead.
+    fn access(&self) -> Option<AccessChip> {
+        let shows_all = self.screen.everything.as_ref().is_some_and(|everything| everything.id == self.seen);
+        if self.screen.home.is_some() || shows_all {
+            return None;
         }
-        if !seen.is_empty() {
-            about.push(format!("Shared with {}", seen.join(", ")));
-        }
-        if !about.is_empty() {
-            toolbar = toolbar.detail(about.join(". "));
-        }
-        self.whose(toolbar, cx).right(menu("screen-menu", more, Anchor::TopRight, options, pick))
+        let audience =
+            self.screen.all().find(|one| one.id == self.seen).map_or(self.screen.audience, |one| one.audience);
+        let access = AccessChip::new("screen-access", Named::thing(self.seen), audience);
+        // Where several share this place, the names of the choices say it already.
+        Some(if self.screen.others.is_empty() { access } else { access.icon_only() })
     }
 }
 

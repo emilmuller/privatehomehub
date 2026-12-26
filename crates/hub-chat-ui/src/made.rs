@@ -3,7 +3,7 @@
 use gpui_kit::SharedString;
 use hub_client::protocol::{
     activity::Sent,
-    ai::{Absence, AiEffort, Cost, CostOf, Instead, Made},
+    ai::{Absence, AiChoice, AiEffort, Cost, CostOf, Instead, Made},
 };
 
 /// How hard a model can think, and what that means for whoever chooses it.
@@ -42,6 +42,14 @@ pub fn in_short(made: &[Made], took: u64) -> Option<SharedString> {
         words.push_str(&format!(" · {}", price(dollars)));
     }
     Some(words.into())
+}
+
+/// Which model it was, and whether anything left the home for it.
+pub fn name_of(by: &AiChoice) -> String {
+    match by.at_home {
+        true => format!("{} (local)", by.name),
+        false => format!("{} ({}, cloud)", by.name, by.provider),
+    }
 }
 
 /// What left the home, one line for each thing and where it went: `duckduckgo.com: Web search: “…”`.
@@ -175,4 +183,16 @@ fn why_absent(Instead { of, why }: &Instead) -> SharedString {
         Absence::Failed => format!("{of} couldn't continue this chat."),
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_says_whether_a_model_is_at_home() {
+        let by = AiChoice { name: "Claude Haiku 5.5".into(), provider: "Claude".into(), ..AiChoice::default() };
+        assert_eq!(name_of(&by), "Claude Haiku 5.5 (Claude, cloud)");
+        assert_eq!(name_of(&AiChoice { name: "Qwen".into(), at_home: true, ..by }), "Qwen (local)");
+    }
 }

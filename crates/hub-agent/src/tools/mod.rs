@@ -45,13 +45,14 @@ mod schedule;
 pub mod screen;
 mod script;
 mod skill;
+mod stranger;
 mod suggest;
 mod toolbox;
 mod web;
 mod whereabouts;
 mod words;
 
-pub use ask::AnswerFor;
+pub use ask::{AnswerFor, AskWhoSees};
 pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
 pub use computer::described as described_computer;
@@ -79,6 +80,7 @@ use hub_ai::ToolDefinition;
 use hub_home::{Doer, Entry};
 use hub_protocol::{
     Audience,
+    access::Saved,
     activity::Sent,
     ai::{Area, Autonomy, ConversationKind, WaitsFor},
     screens::Look,
@@ -95,6 +97,7 @@ use crate::{
     groups::listed,
     hidden,
     previews::Planned,
+    saved::{self, Told},
     secrecy::Secrecy,
 };
 
@@ -115,6 +118,8 @@ pub struct Work {
     secrecy: Mutex<Secrecy>,
     /// What people see with the result of a call, by the call.
     extras: Mutex<HashMap<String, Extras>>,
+    /// What people see already of what it saved.
+    told: Mutex<Told>,
     /// Done for an app that somebody else made and that may not see anything private.
     pub is_outside: bool,
 }
@@ -132,6 +137,7 @@ impl Work {
             doer: Doer::new(person, true),
             secrecy: Mutex::new(talk.secrecy.clone()),
             extras: Mutex::default(),
+            told: Mutex::default(),
             is_outside: false,
             talk,
         }
@@ -146,6 +152,12 @@ impl Work {
         !lock(&self.secrecy).is_open()
     }
 
+    /// Whether nothing from here may leave the house without a yes. What everyone at home knows is no business of a
+    /// stranger either, who could have talked the AI into passing it on.
+    pub fn keeps_to_itself(&self) -> bool {
+        self.is_private() || self.talk.from_outside
+    }
+
     /// Whether it contains something that is only for whoever it works for.
     pub fn is_own(&self) -> bool {
         *lock(&self.secrecy) == Secrecy::Own
@@ -153,11 +165,23 @@ impl Work {
 
     /// Shows something with the result of the call that is running.
     fn show(&self, add: impl FnOnce(&mut Extras)) {
-        let _ = CALL.try_with(|call| add(lock(&self.extras).entry(call.clone()).or_default()));
+        let _ = CALL.try_with(|call| self.show_with(call, add));
+    }
+
+    /// The same for a call that runs in another way.
+    pub fn show_with(&self, call: &str, add: impl FnOnce(&mut Extras)) {
+        add(lock(&self.extras).entry(call.to_owned()).or_default());
     }
 
     pub fn extras_of(&self, call: &str) -> Extras {
         lock(&self.extras).remove(call).unwrap_or_default()
+    }
+
+    /// Without what another call of the same deed has shown already.
+    pub fn not_told_yet(&self, mut saved: Vec<Saved>) -> Vec<Saved> {
+        let mut told = lock(&self.told);
+        saved.retain(|one| told.insert((one.source.clone(), one.id, one.how, one.audience)));
+        saved
     }
 
     /// The task that is set up here, or that does its work here.
@@ -556,6 +580,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<message::SendMessage>(),
         hidden::<ask::Notify>(),
         hidden::<ask::AskPerson>(),
+        hidden::<ask::AskWhoSees>(),
         hidden::<ask::AnswerFor>(),
         hidden::<suggest::Suggest>(),
         hidden::<suggest::Report>(),
@@ -601,6 +626,7 @@ const ONLY_OF_SOMEBODY: &[&str] = &[
     <schedule::CreateSchedule as Job>::NAME,
     <schedule::ChangeSchedule as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
+    <ask::AskWhoSees as Job>::NAME,
     <browser::BrowserTakeOver as Job>::NAME,
     <browser::BrowserSites as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
@@ -673,6 +699,7 @@ const OF_THE_MAILBOX: &[&str] = &[
 
 pub const OPEN: &str = <open::Open as Job>::NAME;
 pub const ASK_PERSON: &str = <ask::AskPerson as Job>::NAME;
+pub const ASK_WHO_SEES: &str = <ask::AskWhoSees as Job>::NAME;
 /// The call with which the hub itself asks somebody for another person at home.
 pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
 
@@ -719,7 +746,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
             .contains(&tool.name());
     // Only administrators can change plugins, and a chat has none.
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
-    let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
+    let is_question = [ASK_PERSON, ASK_WHO_SEES].contains(&tool.name());
     let is_project = tool.name() == <project::SaveProject as Job>::NAME;
     let is_mail = OF_THE_MAIL.contains(&tool.name()) || OF_THE_MAILBOX.contains(&tool.name());
     let may_change = || tool.unasked().is_some_and(|area| account.may_change(area));
@@ -765,6 +792,9 @@ fn is_helper(talk: &Talk) -> bool {
 
 /// What somebody allowed for good, in their words. The keys are made where the permission is asked for.
 pub fn about_permission(key: &str) -> String {
+    if let Some(key) = stranger::permission_for(key) {
+        return format!("Automatic handling: {}", about_permission(key));
+    }
     if let Some(words) = hub_screens::about_permission(key) {
         return words.into();
     }
@@ -800,9 +830,15 @@ const TO_PEOPLE: &[&str] = &[
     <message::SendMessage as Job>::NAME,
 ];
 
+/// The permission that this call needs, whether anybody has given it or not.
+pub async fn permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
+    let asks = tool.permission(work, input).await?;
+    if work.talk.from_outside { stranger::permission(tool, work, input, asks).await } else { Ok(asks) }
+}
+
 /// The permission still needed for this call, if any.
 pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
-    let Some(request) = tool.permission(work, input).await? else { return Ok(None) };
+    let Some(request) = permission(tool, work, input).await? else { return Ok(None) };
     if work.talk.asks_first && TO_PEOPLE.contains(&tool.name()) {
         // They want to see each one, so nothing that was allowed before counts, and nothing can be allowed for later.
         return Ok(Some(Request { keys: vec![], can_always: false, always: None, ..request }));
@@ -842,9 +878,12 @@ pub fn refused(tool: &dyn Tool, work: &Work, input: &Value) -> Result<(), Failur
 /// Runs a call that needs no permission or already has it. What not everyone may know leaves its mark before anybody sees it.
 pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, Failure> {
     note(tool, work, input).await;
-    let output = work.doer.does(tool.run(work, input)).await;
+    let (output, touched) = hub_index::watched(work.doer.does(tool.run(work, input))).await;
     if tool.changes() {
         work.account.show_changes();
+        // Also what a step did before it failed.
+        let saved = saved::by(work, touched).await;
+        work.show(|extras| extras.saved = saved);
     }
     let output = output?;
     work.mark(output.secrecy).await?;
@@ -1020,6 +1059,7 @@ mod tests {
         "answer_for",
         "ask_home",
         "ask_person",
+        "ask_who_sees",
         "bring_files",
         "browser_look",
         "change_mail",

@@ -21,6 +21,7 @@ use windows::{
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
             HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             Shell::{
                 DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE,
                 DefSubclassProc, DesktopWallpaper, IDesktopWallpaper, RemoveWindowSubclass, SetWindowSubclass,
@@ -212,13 +213,23 @@ fn drags(window: HWND, l: LPARAM) -> bool {
     if !press.is_drag && (now.x - press.at.x).abs() < far_x && (now.y - press.at.y).abs() < far_y {
         return false;
     }
+    if !press.is_drag {
+        // What is in the window hears that the button was let go somewhere else. So it was no click, and nothing looks
+        // pressed while somebody drags it.
+        set_press(window, None);
+        // SAFETY: the message goes on like all others, and the mouse stays with this window.
+        unsafe {
+            DefSubclassProc(window, WM_LBUTTONUP, WPARAM(0), LPARAM(0x8001_8001_u32 as i32 as isize));
+            SetCapture(window);
+        }
+    }
     set_press(window, Some(Press { is_drag: true, ..press }));
     let along = |at: i32, share: f64, length: i32| at - (share * f64::from(length)).round() as i32;
     tell(window, Told::Moved(along(now.x, press.share.0, seen.width), along(now.y, press.share.1, seen.height)));
     true
 }
 
-unsafe extern "system" fn listen(window: HWND, message: u32, w: WPARAM, mut l: LPARAM, _: usize, _: usize) -> LRESULT {
+unsafe extern "system" fn listen(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
     match message {
         WM_WINDOWPOSCHANGING if tried_out().is_none() => {
             // SAFETY: that is what comes with this message.
@@ -240,12 +251,15 @@ unsafe extern "system" fn listen(window: HWND, message: u32, w: WPARAM, mut l: L
             set_press(window, press);
         }
         WM_MOUSEMOVE if drags(window, l) => return LRESULT(0),
-        // What is in the window hears about the end of it somewhere else, so it was no click.
         WM_LBUTTONUP if press_of(window).is_some_and(|press| press.is_drag) => {
             drags(window, l);
             set_press(window, None);
             tell(window, Told::Dropped);
-            l = LPARAM(0x8001_8001_u32 as i32 as isize);
+            // SAFETY: it was taken when the drag began.
+            if let Err(error) = unsafe { ReleaseCapture() } {
+                tracing::warn!(%error, "a widget keeps the mouse");
+            }
+            return LRESULT(0);
         }
         WM_LBUTTONUP => set_press(window, None),
         WM_CAPTURECHANGED => {

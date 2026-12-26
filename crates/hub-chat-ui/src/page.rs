@@ -36,7 +36,7 @@ use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use crate::{
-    ASSISTANT,
+    ASSISTANT, access,
     assistant::{Assistant, InView, Trouble, conversation_of},
     composer::{self, Composer, Said, WIDEST},
     details::Details,
@@ -346,6 +346,11 @@ impl Page {
         if let Some(open) = self.open().cloned() {
             open.update(cx, |open, cx| open.reveal(entry, cx));
         }
+    }
+
+    pub(crate) fn show_task(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.show_tasks(cx);
+        self.jobs(cx).update(cx, |jobs, cx| jobs.show(id, cx));
     }
 
     pub(crate) fn show_tasks(&mut self, cx: &mut Context<Self>) {
@@ -800,6 +805,10 @@ impl Page {
                 .child(Icon::ChevronRight.size(px(11.)).text_color(cx.style().colors.text_tertiary));
             toolbar = toolbar.lead(way);
         }
+        toolbar = toolbar.right(match self.shown {
+            Shown::Tasks => access::of_tasks(cx),
+            _ => access::of_chat(self.open_id(cx), cx),
+        });
         if has_model {
             toolbar = toolbar.right(model);
         }

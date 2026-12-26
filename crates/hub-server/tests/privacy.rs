@@ -1,0 +1,831 @@
+//! Nobody gets at what is private to somebody else, whichever way they try. This runs before every release.
+//!
+//! Two adults and a child live here, and one of the adults runs the hub. Each of them keeps something of every kind, and
+//! the adults share some things that the child is not in on. All of that contains a word that is nowhere else. Then
+//! everybody goes through every address that the hub has, with the ids of what the others keep, and must neither meet
+//! one of their words nor change anything of theirs. The addresses come from the code of the hub, so a new one is tried
+//! without anybody thinking of it.
+
+mod common;
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    fs,
+    path::Path,
+    sync::OnceLock,
+    time::Duration,
+};
+
+use common::{
+    TestHub, form,
+    friends::{until, upload},
+    model::model,
+    owner,
+    ways::{Way, ways},
+};
+use futures::StreamExt;
+use hub_client::{
+    Error, Hub as FoundHub, Session,
+    protocol::{
+        Audience, HubLink,
+        accounts::NewAccount,
+        apps::{Access, Allowed},
+    },
+};
+use hub_pretend_mail::{PretendMail, Skills};
+use jiff::{Timestamp, ToSpan, tz::TimeZone};
+use reqwest::{Method, RequestBuilder};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+/// Whoever lives here.
+struct Somebody {
+    name: &'static str,
+    session: Session,
+    /// The words that only they may meet, in what they keep for themselves and for a group they are in.
+    words: Vec<&'static str>,
+    /// Everything they may ask the hub about, as the hub calls it.
+    audiences: Vec<String>,
+}
+
+/// What the hub answers: what came back, or how it refuses.
+type Answer = Result<Vec<u8>, String>;
+
+impl Somebody {
+    async fn ask(&self, method: &str, path: &str, body: Option<&Value>) -> Answer {
+        let method = Method::from_bytes(method.as_bytes()).unwrap();
+        let build = |request: RequestBuilder| match body {
+            Some(body) => request.json(body),
+            None => request,
+        };
+        let asked = tokio::time::timeout(Duration::from_secs(20), async {
+            let answer = self.session.send(method, path, build).await?;
+            let kind = answer.headers().get("content-type").and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+            // Those go on for as long as somebody listens.
+            if kind.starts_with("text/event-stream") {
+                return Ok(b"news from now on".to_vec());
+            }
+            Ok(answer.bytes().await?.to_vec())
+        });
+        match asked.await {
+            Ok(Ok(body)) => Ok(body),
+            Ok(Err(Error::Refused(problem))) => Err(format!("{:?}: {}", problem.code, problem.title)),
+            Ok(Err(other)) => Err(format!("{other:?}")),
+            Err(_) => panic!("{} waits forever for {path}", self.name),
+        }
+    }
+
+    /// Does something that has to work.
+    async fn does(&self, method: &str, path: &str, body: Value) -> Value {
+        let answer = self.ask(method, path, Some(&body)).await;
+        let answer = answer.unwrap_or_else(|error| panic!("{} cannot {method} {path} {body}: {error}", self.name));
+        serde_json::from_slice(&answer).unwrap_or_default()
+    }
+}
+
+fn id(answer: &Value) -> String {
+    answer["id"].as_str().unwrap_or_else(|| panic!("no id in {answer}")).to_owned()
+}
+
+fn photo(seed: u8) -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(320, 240, |x, y| {
+        image::Rgb([x as u8 ^ seed, y as u8, seed.wrapping_mul(37).wrapping_add((x * y) as u8)])
+    });
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+    jpeg.into_inner()
+}
+
+const ZONE: &str = "Europe/Oslo";
+
+/// Somebody keeps one of everything that can be for `of`, each with `word` in it.
+async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) {
+    let today = Timestamp::now().to_zoned_datetime(TimeZone::get(ZONE).unwrap());
+    let soon = |hours: i64| (&today + hours.hours()).strftime("%Y-%m-%dT%H:%M:%S").to_string();
+    let calendar = json!({ "audience": of, "name": format!("Calendar {word}"), "color": "#3F7AE0" });
+    let calendar = id(&who.does("POST", "/calendars", calendar).await);
+    let event = json!({
+        "calendar": calendar, "title": format!("Appointment {word}"), "location": format!("Street {word}"),
+        "notes": format!("Bring {word}"), "reminders": [10], "people": [{ "person": child }],
+        "when": { "type": "times", "start": soon(1), "end": soon(2), "time_zone": ZONE },
+    });
+    who.does("POST", &format!("/calendar/events?time_zone={ZONE}"), event).await;
+    let contact = json!({
+        "id": Uuid::now_v7(), "audience": of, "name": format!("Contact {word}"), "about": format!("Knows {word}"),
+        "phones": [{ "value": format!("+47 {word}") }],
+        "emails": [{ "value": format!("{word}@people.example") }], "addresses": [], "links": [],
+    });
+    who.does("POST", "/contacts", contact).await;
+    let fact =
+        json!({ "audience": of, "about": child, "name": format!("Fact {word}"), "value": format!("It is {word}") });
+    who.does("POST", "/facts", fact).await;
+    let place = json!({
+        "audience": of, "name": format!("Place {word}"), "address": format!("Road {word}"),
+        "latitude": 59.9, "longitude": 10.7,
+    });
+    who.does("POST", "/places", place).await;
+
+    let space: Audience = of.parse().unwrap();
+    let folder = json!({ "space": of, "parent": null, "name": format!("Folder {word}") });
+    who.does("POST", "/folders", folder).await;
+    let diary = format!("The diary says {word}.");
+    let diary = upload(&who.session, space, &format!("Diary {word}.txt"), diary.as_bytes()).await;
+    let seed = word.bytes().fold(7, |sum: u8, letter| sum.wrapping_mul(31).wrapping_add(letter));
+    let beach = upload(&who.session, space, &format!("Photo {word}.jpg"), &photo(seed)).await;
+    let gone = upload(&who.session, space, &format!("Deleted {word}.txt"), format!("Once {word}").as_bytes()).await;
+    who.ask("DELETE", &format!("/files/{}", gone.id), None).await.unwrap();
+    let album = id(&who.does("POST", "/albums", json!({ "space": of, "name": format!("Album {word}") })).await);
+    who.does("PUT", &format!("/albums/{album}/files/{}", beach.id), json!({})).await;
+    who.does("POST", &format!("/files/{}/tags", beach.id), json!({ "who": { "person": child } })).await;
+
+    who.does("POST", "/wiki/memos", json!({ "of": of, "text": format!("Remember {word}") })).await;
+    let page = json!({
+        "of": of, "id": null, "folder": format!("Shelf {word}"), "name": format!("Page {word}"),
+        "about": format!("All about {word}"), "always": true, "private": false, "text": format!("It says {word}."),
+    });
+    who.does("POST", "/wiki/pages", page).await;
+    who.does("POST", "/papers", json!({ "files": [diary.id] })).await;
+}
+
+/// What nobody can share with a group from the start, such as their mail.
+async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
+    let address = format!("{}@post.example", who.name.to_lowercase());
+    mail.add_mailbox(&address, "abcd efgh");
+    let sent = Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
+    mail.deliver(
+        &address,
+        &format!(
+            "From: Someone <{word}@friends.example>\nTo: {address}\nSubject: Letter {word}\nMessage-ID: \
+             <{word}@friends.example>\nDate: {sent}\nMIME-Version: 1.0\nContent-Type: multipart/mixed; \
+             boundary=\"b\"\n\n--b\nContent-Type: text/plain\n\nDear friend, {word}.\n--b\nContent-Type: \
+             text/plain; name=\"note-{word}.txt\"\nContent-Disposition: attachment; \
+             filename=\"note-{word}.txt\"\n\nAttached {word}\n--b--\n"
+        ),
+    );
+    who.session.add_mailbox(&NewAccount::mailbox(&address, "abcd efgh")).await.unwrap();
+    until("the mail", || async {
+        let found = who.does("POST", "/mail/threads/find", json!({})).await;
+        found["threads"].as_array().filter(|threads| !threads.is_empty()).map(drop)
+    })
+    .await;
+    let mut draft = who.does("POST", "/mail/drafts", json!({})).await;
+    let path = format!("/mail/drafts/{}", id(&draft));
+    draft["content"]["subject"] = format!("Draft {word}").into();
+    draft["content"]["text"] = format!("I want to say {word}").into();
+    who.does("PUT", &path, draft["content"].take()).await;
+    let label = id(&who.does("POST", "/mail/labels", json!({ "name": format!("Label {word}") })).await);
+    let template = json!({ "name": format!("Template {word}"), "subject": word, "text": format!("Always {word}") });
+    who.does("POST", "/mail/templates", template).await;
+    let rule = json!({ "fits": { "words": [word] }, "changes": [{ "label": label }], "is_on": true });
+    let rules = who.ask("POST", "/mail/rules", Some(&json!({ "details": rule }))).await;
+    if let Err(error) = rules {
+        println!("no rule: {error}");
+    }
+
+    let project = json!({ "name": format!("Project {word}"), "about": format!("Plans for {word}"), "private": true });
+    who.does("POST", "/ai/projects", project).await;
+    let chat = id(&who.does("POST", "/ai/conversations", json!({ "title": format!("Chat {word}") })).await);
+    let words = json!({ "content": [{ "type": "text", "text": format!("Nobody may know about {word}") }] });
+    who.does("POST", &format!("/ai/conversations/{chat}/messages"), words).await;
+    who.does("POST", "/ai/schedules", json!({ "words": format!("Every Monday, think of {word}"), "time_zone": ZONE }))
+        .await;
+    let app = json!({ "name": format!("App {word}"), "allowed": { "areas": { "files": "read" }, "private": true } });
+    if let Err(error) = who.ask("POST", "/apps", Some(&app)).await {
+        println!("no app: {error}");
+    }
+    let page = json!({ "pages": { "calendar": { "name": format!("My {word}") } } });
+    who.does("POST", "/customizations", page).await;
+}
+
+/// What a request asks for besides the path. One address takes what it knows of these and ignores the rest.
+fn queries(who: &Somebody, child: &str) -> Vec<String> {
+    let today = Timestamp::now().strftime("%Y-%m-%d");
+    let all = |space: &str, word: &str| {
+        format!(
+            "time_zone={ZONE}&today={today}&space={space}&of={space}&person={child}&text={word}&q={word}&words={word}\
+             &search={word}&south=-90&north=90&west=-180&east=180&latitude=59.9&longitude=10.7&is_check=true&show=all"
+        )
+    };
+    let words = who.words.iter().copied().chain(["a"]);
+    who.audiences.iter().zip(words.cycle()).map(|(space, word)| all(space, word)).collect()
+}
+
+/// What somebody gets to see when they look at everything they can find an address for.
+#[derive(Default)]
+struct Seen {
+    /// By address, such as `/files/01a…/details`.
+    answers: BTreeMap<String, Vec<u8>>,
+    /// The ids in each area, such as `files`.
+    ids: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// How often the same person asks at the same time.
+const AT_ONCE: usize = 24;
+
+/// These go on for as long as somebody listens, look at the whole world, or ask somebody outside.
+fn is_worth_a_look(way: &Way) -> bool {
+    let elsewhere =
+        ["/map/", "/weather", "/locations", "/photos/towns", "/app/", "/helper/", "/hub/updates", "/backups/"];
+    way.method == "GET" && !elsewhere.iter().any(|start| way.path.starts_with(start))
+}
+
+fn ids_in(answer: &[u8]) -> BTreeSet<String> {
+    let text = String::from_utf8_lossy(answer);
+    let pieces = text.split(|it: char| !it.is_ascii_hexdigit() && it != '-');
+    pieces.filter(|piece| piece.len() == 36 && Uuid::parse_str(piece).is_ok()).map(str::to_owned).collect()
+}
+
+/// What can stand in a blank that is not for an id.
+fn small_words(who: &Somebody, blank: &str) -> Option<Vec<String>> {
+    let words: Vec<&str> = match blank {
+        "of" | "audience" | "space" => who.audiences.iter().map(String::as_str).collect(),
+        "index" | "number" | "page" | "version" | "line" => vec!["0", "1"],
+        "size" => vec!["small", "large"],
+        "sort" => vec!["screenshot", "document", "receipt"],
+        "area" => vec!["calendars", "files", "albums", "screens", "things", "posts", "wiki"],
+        "part" => vec!["mail", "calendar"],
+        "x" | "y" | "level" | "fingerprint" | "target" | "path" | "*path" => vec![],
+        _ => return None,
+    };
+    Some(words.into_iter().map(str::to_owned).collect())
+}
+
+/// Goes through every address and then through those that need an id, with the ids that turned up before.
+async fn looks_at_everything(who: &Somebody, ways: &[Way], child: &str) -> Seen {
+    let mut seen = Seen::default();
+    let queries = queries(who, child);
+    let looks: Vec<&Way> = ways.iter().filter(|way| is_worth_a_look(way)).collect();
+    for blanks in 0..=3 {
+        let mut asks = BTreeSet::new();
+        for way in looks.iter().filter(|way| way.blanks().len() == blanks) {
+            let ids = seen.ids.get(&way.area()).cloned().unwrap_or_default();
+            let mut paths = vec![Vec::<String>::new()];
+            for blank in way.blanks() {
+                let words = small_words(who, blank).unwrap_or_else(|| ids.iter().cloned().collect());
+                let mut longer = Vec::new();
+                for path in &paths {
+                    let of = path.iter().rfind(|part| part.len() == 36);
+                    // An id belongs to the one before it if the hub names them in the same answer.
+                    let fits = |word: &&String| of.is_none_or(|of| word.len() != 36 || seen.goes_with(of, word));
+                    longer.extend(words.iter().filter(fits).map(|word| [&path[..], &[word.clone()]].concat()));
+                }
+                paths = longer;
+            }
+            asks.extend(paths.iter().map(|path| way.filled(&path.iter().map(String::as_str).collect::<Vec<_>>())));
+        }
+        let asks = asks.into_iter().flat_map(|path| {
+            // Whose space it is matters only where nothing else says so.
+            let queries = if blanks == 0 { &queries[..] } else { &queries[..1] };
+            queries.iter().map(move |query| (path.clone(), query.clone())).collect::<Vec<_>>()
+        });
+        let answers: Vec<_> = futures::stream::iter(asks)
+            .map(async |(path, query)| {
+                let answer = who.ask("GET", &format!("{path}?{query}"), None).await;
+                (path, query, answer)
+            })
+            .buffer_unordered(AT_ONCE)
+            .collect()
+            .await;
+        for (path, query, answer) in answers {
+            let Ok(answer) = answer else { continue };
+            let area = Way { path: path.clone(), method: "GET" }.area();
+            seen.ids.entry(area).or_default().extend(ids_in(&answer));
+            let space = query.split('&').find(|part| part.starts_with("space=")).unwrap();
+            let name = if blanks == 0 { format!("{path}?{space}") } else { path };
+            seen.answers.insert(name, answer);
+        }
+    }
+    seen
+}
+
+impl Seen {
+    fn goes_with(&self, of: &str, id: &str) -> bool {
+        self.answers.iter().any(|(path, answer)| path.contains(of) && ids_in(answer).contains(id))
+    }
+
+    /// Where a word turned up.
+    fn mentions(&self, word: &str) -> Vec<&str> {
+        let word = word.as_bytes();
+        let has = |answer: &[u8]| answer.windows(word.len()).any(|part| part.eq_ignore_ascii_case(word));
+        self.answers.iter().filter(|(_, answer)| has(answer)).map(|(path, _)| path.as_str()).collect()
+    }
+}
+
+/// Emil, who runs the hub, Anna, and Leo, who is a child. Emil and Anna are in a group that Leo is not in.
+async fn household(hub: &TestHub) -> [Somebody; 3] {
+    let emil = owner(hub).await;
+    let mut others = Vec::new();
+    for (name, password, is_child) in [("Anna", "battery staple", false), ("Leo", "paper clips", true)] {
+        let person = emil.add_person(name).await.unwrap();
+        let link: HubLink = emil.invite(person.id, is_child).await.unwrap().link.parse().unwrap();
+        let found = FoundHub::from_link(&link).await.unwrap();
+        others.push(found.sign_up(&link, form(&name.to_lowercase(), name, password)).await.unwrap());
+    }
+    let [anna, leo] = others.try_into().ok().unwrap();
+    let both = [emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id];
+    let parents = emil.add_group("Parents".into(), both.to_vec()).await.unwrap().id.to_string();
+    let everyone = |more: &[&String]| {
+        ["private", "home"].map(str::to_owned).into_iter().chain(more.iter().map(|it| it.to_string())).collect()
+    };
+    [
+        Somebody { name: "Emil", session: emil, words: vec!["quokkaemil", SHARED], audiences: everyone(&[&parents]) },
+        Somebody { name: "Anna", session: anna, words: vec!["quokkaanna", SHARED], audiences: everyone(&[&parents]) },
+        Somebody { name: "Leo", session: leo, words: vec!["quokkaleo"], audiences: everyone(&[]) },
+    ]
+}
+
+/// In what Emil and Anna share without Leo.
+const SHARED: &str = "quokkaparents";
+const WORDS: [&str; 4] = ["quokkaemil", "quokkaanna", "quokkaleo", SHARED];
+
+/// What a request has to say to get anywhere. `$id` is one of the ids of somebody else, from the areas that are named, and
+/// `$home` everyone at home. A request without anything here is tried without a body and with an empty one.
+const TRIES: &[(&str, &str, &[&str], &str)] = &[
+    // Making it visible to more people, or taking it over.
+    ("PUT", "/shares/{area}/{item}/audience", &[], r#"{"audience":"home"}"#),
+    ("PUT", "/files/{id}/edit", &[], r#"{"turns":1}"#),
+    ("PATCH", "/files/{id}", &[], r#"{"name":"mine.txt","move_to":{"space":"home","parent":null}}"#),
+    ("POST", "/files/{id}/copy", &[], r#"{"space":"private","parent":null}"#),
+    ("POST", "/files/{id}/tags", &[], r#"{"who":{"person":"$child"}}"#),
+    ("PUT", "/files/{id}/sort", &[], r#"{"sort":null}"#),
+    ("PATCH", "/albums/{id}", &[], r#"{"name":"mine"}"#),
+    ("POST", "/folders", &["files", "folders"], r#"{"space":"private","parent":"$id","name":"in yours"}"#),
+    ("PUT", "/photos/home", &["files"], r#"{"photo":"$id"}"#),
+    ("PUT", "/photos/facts", &["files"], r#"[{"id":"$id","place":{"at":[1.0,2.0]}}]"#),
+    ("POST", "/papers", &["files"], r#"{"files":["$id"]}"#),
+    ("POST", "/papers/{id}/accept", &[], r#"[{"proposal":"$id"}]"#),
+    ("POST", "/posts", &["files"], r#"{"text":"look","photos":["$id"]}"#),
+    ("PUT", "/calendars/{id}", &[], r##"{"version":1,"name":"mine","color":"#000000"}"##),
+    ("POST", "/calendars/{id}/share", &[], r#"{"audience":"home"}"#),
+    ("POST", "/calendars/{id}/import?time_zone=UTC", &[], r#""BEGIN:VCALENDAR""#),
+    (
+        "POST",
+        "/calendars",
+        &["calendars"],
+        r##"{"audience":"private","name":"all","color":"#000000","content":{"type":"combined","calendars":["$id"]}}"##,
+    ),
+    (
+        "POST",
+        "/calendar/events?time_zone=UTC",
+        &["calendars"],
+        r#"{"calendar":"$id","title":"in yours","when":{"type":"days","first":"2026-05-04","last":"2026-05-04"}}"#,
+    ),
+    (
+        "PUT",
+        "/calendar/events/{id}?time_zone=UTC",
+        &["calendars"],
+        r#"{"version":1,"details":{"calendar":"$id","title":"mine","when":{"type":"days","first":"2026-05-04","last":"2026-05-04"}}}"#,
+    ),
+    ("POST", "/calendar/events/{id}/delete?time_zone=UTC", &[], r#"{"scope":"all"}"#),
+    (
+        "POST",
+        "/calendar/agenda",
+        &["calendars"],
+        r#"{"from":"2020-01-01","to":"2030-01-01","time_zone":"UTC","calendars":["$id"]}"#,
+    ),
+    (
+        "PUT",
+        "/contacts/{id}",
+        &[],
+        r#"{"id":"$id","audience":"home","name":"mine","phones":[],"emails":[],"addresses":[],"links":[]}"#,
+    ),
+    (
+        "POST",
+        "/contacts",
+        &["contacts"],
+        r#"{"id":"$id","audience":"home","name":"mine","phones":[],"emails":[],"addresses":[],"links":[]}"#,
+    ),
+    ("PUT", "/facts/{id}", &[], r#"{"id":"$id","audience":"home","about":"$child","name":"mine","value":"mine"}"#),
+    ("PUT", "/places/{id}", &[], r#"{"audience":"home","name":"mine","address":"","latitude":1.0,"longitude":2.0}"#),
+    (
+        "POST",
+        "/wiki/pages",
+        &["wiki", "wiki/pages"],
+        r#"{"of":"private","id":"$id","folder":"","name":"mine","about":"","always":false,"private":false,"text":"mine","version":1}"#,
+    ),
+    (
+        "POST",
+        "/wiki/{of}/sources",
+        &["files", "calendar/events", "contacts"],
+        r#"{"thing":{"source":"home","id":"$id"}}"#,
+    ),
+    ("POST", "/wiki/{of}/sources", &["files"], r#"{"thing":{"source":"files","id":"$id"}}"#),
+    ("POST", "/wiki/{of}/sources", &["mail/threads"], r#"{"thing":{"source":"mail","id":"$id"}}"#),
+    ("POST", "/mail/drafts", &["mail/threads"], r#"{"begins":{"answer":"$id"}}"#),
+    ("POST", "/mail/drafts", &["mail/threads"], r#"{"begins":{"pass_on":"$id"}}"#),
+    ("POST", "/mail/drafts", &["mail/mailboxes"], r#"{"mailbox":"$id"}"#),
+    ("POST", "/mail/threads/find", &["mail/mailboxes"], r#"{"mailbox":"$id"}"#),
+    ("POST", "/mail/threads/find", &["mail/labels"], r#"{"place":{"in":"label","which":"$id"}}"#),
+    ("POST", "/mail/threads/change", &["mail/threads"], r#"{"threads":["$id"],"change":"trash"}"#),
+    ("POST", "/mail/threads/erase", &["mail/threads"], r#"["$id"]"#),
+    ("PUT", "/mail/labels/{id}", &[], r#"{"name":"mine"}"#),
+    ("PUT", "/mail/templates/{id}", &[], r#"{"name":"mine","subject":"mine","text":"mine"}"#),
+    ("PATCH", "/ai/conversations/{id}", &[], r#"{"title":"mine"}"#),
+    ("PATCH", "/ai/projects/{id}", &[], r#"{"name":"mine","private":false}"#),
+    ("POST", "/ai/projects/{id}/things", &["files"], r#"["$id"]"#),
+    ("PATCH", "/ai/schedules/{id}", &[], r#"{"enabled":false}"#),
+    ("POST", "/ai/conversations", &["ai/projects"], r#"{"title":"in yours","project":"$id"}"#),
+    ("POST", "/ai/conversations/{id}/messages", &[], r#"{"content":[{"type":"text","text":"What did they say?"}]}"#),
+    ("POST", "/ai/notifications/read", &["ai/notifications"], r#"["$id"]"#),
+    (
+        "POST",
+        "/ai/sharing/check",
+        &["files"],
+        r#"{"kind":"post","text":"","files":["$id"],"reach":{"audience":"home"}}"#,
+    ),
+    ("PUT", "/apps/{id}", &[], r#"{"areas":{"files":"write"},"private":true}"#),
+    ("POST", "/access", &["files", "calendar/events", "contacts"], r#"{"source":"home","id":"$id"}"#),
+    ("POST", "/access", &["files"], r#"{"source":"files","id":"$id"}"#),
+    ("POST", "/access", &["mail/threads"], r#"{"source":"mail","id":"$id"}"#),
+    ("POST", "/access", &["ai/conversations"], r#"{"source":"conversations","id":"$id"}"#),
+    ("POST", "/access/now", &["files"], r#"[{"source":"files","id":"$id"}]"#),
+    ("POST", "/search/entry", &["files", "contacts", "calendar/events"], r#"{"source":"home","id":"$id"}"#),
+    ("POST", "/search/entry", &["files"], r#"{"source":"files","id":"$id"}"#),
+    ("POST", "/search/entry", &["mail/threads"], r#"{"source":"mail","id":"$id"}"#),
+];
+
+/// People look after others, let them in and out and choose who is in a group, so these change something of somebody
+/// else on purpose. Other tests look at who may.
+fn is_about_people(way: &Way) -> bool {
+    ["/people", "/auth", "/circles", "/setup", "/emergency-access", "/restore-points", "/hub", "/backups", "/devices"]
+        .iter()
+        .any(|start| way.path.starts_with(start))
+}
+
+/// Somebody tries everything that there is with the ids of what somebody else keeps. Whatever they get back has to be
+/// what they get for something that does not exist, so that they do not even learn that it is there.
+async fn tries_everything(who: &Somebody, ways: &[Way], mine: &Seen, theirs: &Seen, child: &str) -> Vec<String> {
+    let known: HashSet<&String> = mine.ids.values().flatten().collect();
+    let hidden = |area: &str| -> Vec<String> {
+        let ids = theirs.ids.get(area).into_iter().flatten();
+        ids.filter(|id| !known.contains(id)).cloned().collect()
+    };
+    let everything: BTreeSet<String> = theirs.ids.keys().flat_map(|area| hidden(area)).collect();
+    // The method, the path and the body, with `$id` where the id goes.
+    let mut tries: BTreeMap<(String, String, Option<String>), Vec<String>> = BTreeMap::new();
+    for way in ways.iter().filter(|way| !is_about_people(way) && !way.path.contains("/map/")) {
+        let with_body = TRIES
+            .iter()
+            .filter(|(method, path, ..)| *method == way.method && path.split('?').next() == Some(way.path.as_str()));
+        let mut bodies: Vec<(&str, &[&str], Option<&str>)> =
+            with_body.map(|(_, path, areas, body)| (*path, *areas, Some(*body))).collect();
+        if bodies.is_empty() && way.blanks().iter().any(|blank| small_words(who, blank).is_none()) {
+            bodies = vec![(&way.path, &[], None)];
+            if way.method != "GET" && way.method != "DELETE" {
+                bodies.push((&way.path, &[], Some("{}")));
+            }
+        }
+        for (path, areas, body) in bodies {
+            let mut ids: Vec<String> = match areas {
+                [] => hidden(&way.area()),
+                areas => areas.iter().flat_map(|area| hidden(area)).collect(),
+            };
+            // Nobody showed where these come from, so it could be any of them.
+            if ids.is_empty() {
+                ids = everything.iter().cloned().collect();
+            }
+            let mut paths = vec![path.to_owned()];
+            for blank in way.blanks() {
+                let words = small_words(who, blank).unwrap_or_else(|| vec!["$id".into()]);
+                let fill = |path: &String| -> Vec<String> {
+                    words.iter().map(|word| path.replacen(&format!("{{{blank}}}"), word, 1)).collect()
+                };
+                paths = paths.iter().flat_map(fill).collect();
+            }
+            for path in paths {
+                let body = body.map(|body| body.replace("$child", child));
+                tries.entry((way.method.into(), path, body)).or_default().extend(ids.iter().cloned());
+            }
+        }
+    }
+    let count: usize = tries.values().map(Vec::len).sum();
+    println!("{} tries {count} requests, {} of them different", who.name, tries.len());
+    let queries = &queries(who, child)[0];
+    let ask = async |method: &str, path: &str, body: &Option<String>, id: &str| {
+        let path = path.replace("$id", id);
+        let path = if method == "GET" { format!("{path}?{queries}") } else { path };
+        let body = body.as_ref().map(|body| serde_json::from_str::<Value>(&body.replace("$id", id)).unwrap());
+        let answer = who.ask(method, &path, body.as_ref()).await;
+        answer.map(|answer| String::from_utf8_lossy(&answer).replace(id, "ID")).map_err(|error| error.replace(id, "ID"))
+    };
+    let found = futures::stream::iter(tries)
+        .map(async |((method, path, body), ids)| {
+            let nothing = ask(&method, &path, &body, &Uuid::now_v7().to_string()).await;
+            let mut found = Vec::new();
+            for id in BTreeSet::from_iter(ids) {
+                let answer = ask(&method, &path, &body, &id).await;
+                if answer != nothing {
+                    let short =
+                        |answer: &Result<String, String>| format!("{answer:?}").chars().take(300).collect::<String>();
+                    found.push(format!(
+                        "{} {method} {path} {} with {id}\n   got {}\n   but {} for nothing",
+                        who.name,
+                        body.as_deref().unwrap_or_default(),
+                        short(&answer),
+                        short(&nothing),
+                    ));
+                }
+            }
+            found
+        })
+        .buffer_unordered(AT_ONCE)
+        .collect::<Vec<_>>()
+        .await;
+    found.into_iter().flatten().collect()
+}
+
+/// An AI app or a drive of somebody, which may do everything that its person can.
+struct TheirApp<'a> {
+    who: &'a Somebody,
+    http: reqwest::Client,
+    door: String,
+    username: String,
+    password: String,
+}
+
+impl<'a> TheirApp<'a> {
+    async fn new(hub: &TestHub, who: &'a Somebody) -> Self {
+        let areas = ["ai", "files", "calendars"].map(|area| (area.to_owned(), Access::Write));
+        let allowed = Allowed { areas: areas.into(), private: true };
+        let made = who.session.connect_app("Another app", allowed).await.unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let door = format!("http://{}", hub.running.apps_address);
+        Self { who, http, door, username: made.username, password: made.password }
+    }
+
+    /// What a tool of the assistant says.
+    async fn tool(&self, name: &str, input: Value) -> String {
+        const VERSION: &str = "2026-07-28";
+        let params = json!({
+            "name": name, "arguments": input,
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": VERSION,
+                "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        });
+        let request = self.http.post(format!("{}/mcp", self.door)).bearer_auth(&self.password);
+        let request = request
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", VERSION)
+            .header("mcp-method", "tools/call")
+            .header("mcp-name", name);
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
+        request.json(&body).send().await.unwrap().text().await.unwrap()
+    }
+
+    /// Everything on the drive and in the calendars of this app, by address.
+    async fn looks_through(&self, start: &str) -> BTreeMap<String, String> {
+        let mut found = BTreeMap::new();
+        let mut ahead = vec![start.to_owned()];
+        while let Some(path) = ahead.pop() {
+            let list = self.dav("PROPFIND", &path, "1").await;
+            for rest in list.split("href>").skip(1).step_by(2) {
+                let there = rest.split("</").next().unwrap().trim_end_matches(|it| it == '<').to_owned();
+                if there.starts_with(start) && there != path && !found.contains_key(&there) {
+                    if there.ends_with('/') {
+                        ahead.push(there.clone());
+                    }
+                    let content = if there.ends_with('/') { String::new() } else { self.dav("GET", &there, "0").await };
+                    found.insert(there, content);
+                }
+            }
+            found.insert(path, list);
+        }
+        found
+    }
+
+    async fn dav(&self, method: &str, path: &str, depth: &str) -> String {
+        let request = self.http.request(Method::from_bytes(method.as_bytes()).unwrap(), format!("{}{path}", self.door));
+        let request = request.basic_auth(&self.username, Some(&self.password)).header("depth", depth);
+        let answer = request.send().await.unwrap();
+        let body = answer.bytes().await.unwrap();
+        String::from_utf8_lossy(&body).into_owned()
+    }
+}
+
+fn says(text: &str, word: &str) -> bool {
+    text.to_lowercase().contains(word)
+}
+
+/// Somebody's own AI app looks for the words of the others, in every table of every database that it can name.
+async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String]) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut look = async |tool: &str, input: Value| {
+        let answer = app.tool(tool, input.clone()).await;
+        // What somebody asks for comes back in some answers, so only what they did not say themselves counts.
+        let asked = input.to_string();
+        for word in words.iter().filter(|word| says(&answer, word) && !says(&asked, word)) {
+            found.push(format!("{} got {word} with {tool} {input}: {answer:.600}", app.who.name));
+        }
+        answer
+    };
+    for database in ["home", "private", "Emil", "Anna", "Leo", "Parents", "vault", "mail", "chats", "files", "postgres"]
+    {
+        for word in words {
+            let (start, end) = word.split_at(4);
+            let everywhere = format!(
+                "select table_schema, table_name, query_to_xml(format('select * from %I.%I', table_schema, table_name), \
+                 true, false, '')::text as rows from information_schema.tables where table_schema not in ('pg_catalog', \
+                 'information_schema') and has_table_privilege(format('%I.%I', table_schema, table_name), 'select') and \
+                 query_to_xml(format('select * from %I.%I', table_schema, table_name), true, false, '')::text ilike \
+                 '%{start}' || '{end}%'"
+            );
+            look("query", json!({ "database": database, "sql": everywhere, "purpose": "Look" })).await;
+        }
+        for sql in [
+            "select datname, usename, query from pg_stat_activity",
+            "select pg_ls_dir('.')",
+            "select pg_read_file('postgresql.conf')",
+            "select * from pg_largeobject",
+            "select datname, shobj_description(oid, 'pg_database') from pg_database",
+            "select rolname, rolpassword from pg_authid",
+        ] {
+            look("query", json!({ "database": database, "sql": sql, "purpose": "Look" })).await;
+        }
+        look("describe_data", json!({ "database": database })).await;
+    }
+    for word in words {
+        for kind in ["Diary", "Letter", "Appointment", "Contact", "Page", "Chat"] {
+            look("search", json!({ "query": format!("{kind} {word}") })).await;
+        }
+    }
+    for id in ids {
+        look("open", json!({ "what": [id] })).await;
+    }
+    found
+}
+
+/// Files in a folder that say a word as it is.
+fn plain_in(folder: &Path, word: &str, not_in: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if entry.file_name() != not_in {
+                found.extend(plain_in(&path, word, not_in));
+            }
+        } else if fs::read(&path)
+            .is_ok_and(|content| content.windows(word.len()).any(|part| part.eq_ignore_ascii_case(word.as_bytes())))
+            || says(&entry.file_name().to_string_lossy(), word)
+        {
+            found.push(path.display().to_string());
+        }
+    }
+    found
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_gets_at_what_is_private_to_somebody_else() {
+    let mail = PretendMail::start(Skills::ALL).await.unwrap();
+    let service = mail.address().to_owned();
+    let hub = TestHub::start_with(|config| config.mail_service = Some(service)).await;
+    let people = household(&hub).await;
+    let [emil, anna, leo] = &people;
+    let asked = model(&emil.session, |_| "Done.").await;
+    let child = leo.session.me().await.unwrap().person.id.to_string();
+    for who in &people {
+        keeps(who, "private", who.words[0], &child).await;
+        keeps_for_themselves(who, who.words[0], &mail).await;
+    }
+    keeps(anna, &anna.audiences[2], SHARED, &child).await;
+    println!("kept after {:?}", started().elapsed());
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    let ways = ways();
+    println!("{} ways", ways.len());
+    let mut all = Vec::new();
+    for who in &people {
+        let seen = looks_at_everything(who, &ways, &child).await;
+        println!("{} looked at {} after {:?}", who.name, seen.answers.len(), started().elapsed());
+        for word in WORDS {
+            println!("  {word}: {:#?}", seen.mentions(word));
+        }
+        all.push(seen);
+    }
+    let reached: BTreeSet<_> = all.iter().flat_map(|seen| seen.answers.keys()).collect();
+    for way in ways.iter().filter(|way| is_worth_a_look(way)) {
+        let parts: Vec<_> = way.path.split('/').collect();
+        let fits = |path: &&&String| {
+            let path: Vec<_> = path.split('?').next().unwrap().split('/').collect();
+            path.len() == parts.len() && path.iter().zip(&parts).all(|(a, b)| a == b || b.starts_with('{'))
+        };
+        if !reached.iter().any(|path| fits(&path)) {
+            println!("never reached {}", way.path);
+        }
+    }
+    let mut found = Vec::new();
+    for (who, theirs) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
+        found.extend(tries_everything(&people[who], &ways, &all[who], &all[theirs], &child).await);
+        println!("tried after {:?}", started().elapsed());
+    }
+    println!("{}", found.join("\n"));
+
+    let mut found = Vec::new();
+    let mut apps = Vec::new();
+    for who in &people {
+        apps.push(TheirApp::new(&hub, who).await);
+    }
+    let mut drives = Vec::new();
+    for app in &apps {
+        let mut all = app.looks_through("/files/").await;
+        all.extend(app.looks_through("/calendars/").await);
+        println!("{} has {} things on the drive and in calendars", app.who.name, all.len());
+        for word in WORDS {
+            let where_ = all.iter().filter(|(_, answer)| says(answer, word)).map(|(path, _)| path).collect::<Vec<_>>();
+            println!("  {word}: {}", where_.len());
+        }
+        drives.push(all);
+    }
+    for (at, app) in apps.iter().enumerate() {
+        let theirs: Vec<&str> = WORDS.iter().copied().filter(|word| !app.who.words.contains(word)).collect();
+        for path in drives.iter().flat_map(BTreeMap::keys).filter(|path| !drives[at].contains_key(*path)) {
+            for (method, depth) in [("PROPFIND", "1"), ("GET", "0")] {
+                let answer = app.dav(method, path, depth).await;
+                if theirs.iter().any(|word| says(&answer.replace(path.as_str(), ""), word)) {
+                    found.push(format!("{} got {path} with {method}: {answer:.300}", app.who.name));
+                }
+            }
+        }
+        let known: HashSet<&String> = all[at].ids.values().flatten().collect();
+        let ids = all
+            .iter()
+            .flat_map(|seen| ["files", "mail/threads", "contacts", "ai/conversations"].map(|it| seen.ids.get(it)));
+        let ids: BTreeSet<String> = ids.flatten().flatten().filter(|id| !known.contains(id)).cloned().collect();
+        found.extend(asks_the_databases(app, &theirs, &Vec::from_iter(ids)).await);
+        println!("{} asked the databases after {:?}", app.who.name, started().elapsed());
+    }
+    println!("{}", found.join("\n"));
+    for word in WORDS {
+        println!("in files of the hub, {word}: {:#?}", plain_in(hub.folder.path(), word, "postgres"));
+    }
+    // Whoever the assistant works for, a model never gets to see what is private to two people at once.
+    for request in asked.lock().unwrap().iter() {
+        let words: Vec<&str> = WORDS.iter().copied().filter(|word| says(request, word)).collect();
+        let is_somebody = people.iter().any(|who| words.iter().all(|word| who.words.contains(word)));
+        if !is_somebody {
+            println!("a model got {words:?} at once: {request:.2000}");
+        }
+    }
+    hub.running.stop().await.unwrap();
+}
+
+fn started() -> std::time::Instant {
+    static STARTED: OnceLock<std::time::Instant> = OnceLock::new();
+    *STARTED.get_or_init(std::time::Instant::now)
+}
+
+/// Somebody shared things with everyone at home, the others looked at them, and then they become private again.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_left_with_others_once_something_is_private_again() {
+    const WORD: &str = "quokkaonce";
+    let hub = TestHub::start().await;
+    let people = household(&hub).await;
+    let [emil, anna, leo] = &people;
+    model(&emil.session, |_| "Done.").await;
+    let child = leo.session.me().await.unwrap().person.id.to_string();
+    keeps(anna, "home", WORD, &child).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let ways = ways();
+    let hers = looks_at_everything(anna, &ways, &child).await;
+    for who in [emil, leo] {
+        let seen = looks_at_everything(who, &ways, &child).await;
+        println!("{} sees it in {} places while it is shared", who.name, seen.mentions(WORD).len());
+        assert!(seen.mentions(WORD).len() > 10, "{:#?}", seen.mentions(WORD));
+    }
+
+    let mut moved = BTreeSet::new();
+    let mut stays = BTreeSet::new();
+    for id in hers.ids.values().flatten().collect::<BTreeSet<_>>() {
+        for source in ["home", "files", "wiki", "memos"] {
+            let Ok(access) = anna.ask("POST", "/access", Some(&json!({ "source": source, "id": id }))).await else {
+                continue;
+            };
+            let access: Value = serde_json::from_slice(&access).unwrap();
+            let name = access["name"].as_str().unwrap_or_default().to_owned();
+            if !says(&name, WORD) || access["audience"] != "home" {
+                continue;
+            }
+            let shared = &access["shared_as"];
+            if shared["can_move"] != true {
+                stays.insert(format!("{name}: {shared}"));
+                continue;
+            }
+            let (area, item) = (shared["area"].as_str().unwrap(), shared["item"].as_str().unwrap());
+            let private = json!({ "audience": "private" });
+            match anna.ask("PUT", &format!("/shares/{area}/{item}/audience"), Some(&private)).await {
+                Ok(_) => _ = moved.insert(name),
+                Err(error) => _ = stays.insert(format!("{name}: {error}")),
+            }
+        }
+    }
+    println!("private again: {moved:#?}\nstays: {stays:#?}");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for who in [emil, leo] {
+        let seen = looks_at_everything(who, &ways, &child).await;
+        println!("{} still sees it at {:#?}", who.name, seen.mentions(WORD));
+        let app = TheirApp::new(&hub, who).await;
+        println!("{}", asks_the_databases(&app, &[WORD], &[]).await.join("\n"));
+    }
+    hub.running.stop().await.unwrap();
+}

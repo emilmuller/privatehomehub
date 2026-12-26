@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_ai::{Error, Model, Part, Piece, Reply, Request, Stop, Usage};
+use hub_ai::{Error, Message, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
     Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Instead, LIMIT_REACHED, Made, STOPPED,
@@ -35,15 +35,16 @@ use crate::{
     claims,
     context::{self, Scene, Seen},
     finds::CONVERSATIONS,
-    hidden, ideas, initiative, journal,
+    handling, hidden, ideas, initiative, journal,
     previews::consequences,
     recorder::Recorder,
+    saved,
     secrecy::Secrecy,
     show::{self, Ending},
     spending,
     standins::{self, Candidate, Turn},
     tasks, tidy,
-    tools::{self, AnswerFor, BrowserTakeOver, Failure, Work, consent::SAID_NO},
+    tools::{self, AnswerFor, AskWhoSees, BrowserTakeOver, Failure, Work, consent::SAID_NO},
 };
 
 /// Longer than any sensible task. A person can let it go on.
@@ -662,9 +663,12 @@ impl Thread {
         account.hub.browsers.take_back(talk.shown.id).await;
         // Whoever waits for an answer stops waiting as soon as the work is over, so this has to be known before.
         let is_awaited = account.chat().is_some_and(|chat| chat.is_awaited());
+        let answer = context::answer(self.path());
+        if talk.shown.task.is_some() {
+            tasks::sum_up(&account, talk, &answer).await?;
+        }
         account.books.set_run_state(run.id, RunState::Done).await?;
         account.show(account.books.set_state(talk.shown.id, ConversationState::Idle, None).await?.shown);
-        let answer = context::answer(self.path());
         let mut entry = account.work_in(&talk.shown);
         if let Some(chat) = account.chat().filter(|_| answer.trim() == crate::chat::QUIET) {
             entry.title = format!("Read new messages in {}", chat.called());
@@ -675,7 +679,7 @@ impl Thread {
             ideas::finished(&account, talk.shown.id, &answer).await?;
         }
         if talk.shown.task.is_some() {
-            tasks::finished(&account, talk, &answer).await?;
+            tasks::finished(&account, talk).await?;
         }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&account, talk.shown.id, true).await?;
@@ -719,6 +723,10 @@ impl Thread {
         }
         if talk.shown.task.is_some() {
             self.account.emit(AiEvent::SchedulesChanged);
+        }
+        if talk.source.is_some() {
+            handling::finished(&self.account, talk.shown.id, Some(problem)).await?;
+            return Ok(Next::Again);
         }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&self.account, talk.shown.id, false).await?;
@@ -967,15 +975,12 @@ impl Thread {
         for waits_for in waiting {
             match waits_for {
                 WaitsFor::Computer { device_id } if !account.is_connected(*device_id) => {
-                    let computer = talk.shown.computer.as_ref().filter(|computer| computer.device_id == *device_id);
-                    problem = Some(match computer {
-                        Some(computer) => format!("Waiting for “{}”. Open the app there", computer.name),
-                        None => "Waiting for your computer. Open the app there".into(),
-                    });
+                    problem = Some(account.why_away(*device_id).await?);
                 }
                 WaitsFor::Computer { .. } => {}
                 WaitsFor::Approval { question: text, .. }
                 | WaitsFor::Question { question: text, .. }
+                | WaitsFor::WhoSees { question: text, .. }
                 | WaitsFor::Folder { question: text, .. }
                 | WaitsFor::Preview { summary: text, .. }
                 | WaitsFor::TakeOver { what: text, .. } => {
@@ -999,6 +1004,9 @@ impl Thread {
         }
         if talk.shown.task.is_some() {
             account.emit(AiEvent::SchedulesChanged);
+        }
+        if talk.source.is_some() {
+            handling::may_go_on(account);
         }
         if account.chat().is_some() {
             return Ok(()); // The question is what the AI says next, see `chat`.
@@ -1099,8 +1107,11 @@ impl Thread {
                         let place = self.account.workplace(&work.talk, &computer).await?;
                         Ok(format!("The person has chosen this:\n\n{}", tools::described_computer(place)))
                     }
-                    (WaitsFor::Question { .. }, Some(Answer::Text { text })) => {
+                    (WaitsFor::Question { .. } | WaitsFor::WhoSees { .. }, Some(Answer::Text { text })) => {
                         Ok(format!("The person answered: {text}"))
+                    }
+                    (WaitsFor::WhoSees { .. }, Some(Answer::SeenBy { viewers })) => {
+                        AskWhoSees::answered(work, viewers).await
                     }
                     (_, Some(Answer::Text { text })) => {
                         Err(Failure(format!("The person did not allow it and wrote: {text}")))
@@ -1234,7 +1245,10 @@ impl Thread {
         self.account.emit(AiEvent::Call { call: show::call(call, None, Record::default()) });
         let part = self.account.part(&work.talk.shown, tools::title(&call.call.name, &call.call.input));
         self.account.note(Happened { deeds: vec![work.doer.deed], ..part }).await;
-        let recorded = match work.doer.does(planned.apply(&self.account)).await {
+        let (applied, touched) = hub_index::watched(work.doer.does(planned.apply(&self.account))).await;
+        let saved = saved::by(work, touched).await;
+        work.show_with(&call.call.id, |extras| extras.saved = saved);
+        let recorded = match applied {
             Ok(Applied::Made(recorded)) => recorded,
             Ok(Applied::Outdated) => {
                 let why = "Nothing was changed, because someone has changed the same since you showed the preview. Look at \
@@ -1336,7 +1350,7 @@ impl Thread {
             return Ok(());
         }
         let Some(tool) = tools::find(&call.call.name) else { return Ok(()) };
-        let request = tool.permission(work, &call.call.input).await.ok().flatten();
+        let request = tools::permission(tool, work, &call.call.input).await.ok().flatten();
         let Some(request) = request else { return Ok(()) };
         let counts_for = match answer {
             Answer::AllowInConversation => Some(self.account.books.whole(work.talk.shown.id).await?),
@@ -1420,7 +1434,8 @@ fn is_about_the_computer(call: &StoredCall) -> bool {
 /// but it does not know of a change that still needs a yes.
 fn held(calls: &[StoredCall]) -> Vec<bool> {
     let is_ahead = |earlier: &StoredCall, call: &StoredCall| {
-        // An answer in words can take days, and changes nothing that others look at.
+        // An answer in words can take days, and changes nothing that others look at. Who can see something has to be clear
+        // before it is saved.
         let is_given = matches!(earlier.waits_for, Some(WaitsFor::Computer { .. } | WaitsFor::Question { .. }));
         let is_open = earlier.state != CallState::Done && !is_given;
         let is_same_place = is_about_the_computer(earlier) == is_about_the_computer(call);
@@ -1482,7 +1497,7 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
     let Ok(line) = account.small_line(&talk.shown).await else { return };
     let question = format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title.");
     let occasion = account.part_of(&talk.shown, "Named a chat");
-    let title = match account.hub.few_words(&line, "title", &occasion, NAMES_IT, question).await {
+    let title = match account.hub.few_words(&line, "title", &occasion, NAMES_IT, Message::user(question)).await {
         Ok(title) => title,
         Err(error) => return tracing::debug!("No title for a conversation: {error}"),
     };

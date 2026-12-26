@@ -46,7 +46,8 @@ impl Planned {
         let changed = account.space(self.place).await?.home;
         let shown = hub_home::Preview::new([(&changed, self.draft.clone())]);
         let told = hub_changes::told(&homes, &self.draft, &shown, &zone).await?;
-        let mut preview = Preview { things: told.things, more: told.more, ..Preview::default() };
+        let mut preview =
+            Preview { things: told.things, more: told.more, audience: Some(self.place), ..Preview::default() };
         // The hub notices things for one person at a time.
         if let WorksFor::Person { user, person } = account.works_for {
             let asked = Asked { user, person, now: Timestamp::now(), zone, clock_24 };
