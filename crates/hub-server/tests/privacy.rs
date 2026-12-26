@@ -185,7 +185,8 @@ async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
         println!("no rule: {error}");
     }
 
-    let project = json!({ "name": format!("Project {word}"), "about": format!("Plans for {word}"), "audience": "private" });
+    let project =
+        json!({ "name": format!("Project {word}"), "about": format!("Plans for {word}"), "audience": "private" });
     who.does("POST", "/ai/projects", project).await;
     let chat = id(&who.does("POST", "/ai/conversations", json!({ "title": format!("Chat {word}") })).await);
     let words = json!({ "content": [{ "type": "text", "text": format!("Nobody may know about {word}") }] });

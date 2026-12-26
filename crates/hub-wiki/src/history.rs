@@ -125,7 +125,11 @@ impl Wiki {
 
     /// The lines that are different since each of these, in the order of the page. Whoever may not see a source does not see
     /// here either what rested on it.
-    pub(crate) async fn what_changed(&self, edits: &[Edit], sight: Sight) -> Result<HashMap<(Uuid, i32), Vec<WikiChange>>> {
+    pub(crate) async fn what_changed(
+        &self,
+        edits: &[Edit],
+        sight: Sight,
+    ) -> Result<HashMap<(Uuid, i32), Vec<WikiChange>>> {
         let (pages, versions): (Vec<Uuid>, Vec<i32>) = edits.iter().map(|edit| (edit.page, edit.version)).unzip();
         // Those that others took the place of are needed for what they said before.
         let query = format!(

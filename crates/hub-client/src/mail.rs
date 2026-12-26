@@ -3,9 +3,9 @@ use hub_protocol::{
     accounts::NewAccount,
     mail::{
         AboutAddress, AnswerInvitation, Away, Change, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
-        FileLook, FindNews, FindThreads, GuestList, Invitation, Label, MailNews, MailPage, Mailbox,
-        MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription,
-        Subscription, TellGuests, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        FileLook, FindNews, FindThreads, GuestList, Invitation, Label, MailNews, MailPage, Mailbox, MailboxDetails,
+        NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription, Subscription,
+        TellGuests, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -13,6 +13,10 @@ use reqwest::{Method, header::CONTENT_TYPE};
 use uuid::Uuid;
 
 use crate::{Error, Session};
+
+mod undo;
+
+pub use undo::MailBefore;
 
 /// The mail of whoever is signed in. Nobody can ask for that of somebody else.
 impl Session {

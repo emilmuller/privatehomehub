@@ -149,7 +149,10 @@ async fn a_change_in_the_wiki_can_be_undone() {
     let now = emil.wiki_page(Audience::Home, id).await.unwrap();
     emil.save_wiki_page(&changed(&now, "June", "July")).await.unwrap();
     assert_eq!(anna.undo_change(hers.id).await.unwrap().stayed, 1);
-    assert_eq!(texts().await, ("Boiler".into(), vec!["Serviced in July".into(), "The valve is behind the panel".into()]));
+    assert_eq!(
+        texts().await,
+        ("Boiler".into(), vec!["Serviced in July".into(), "The valve is behind the panel".into()])
+    );
 
     // A deleted page comes back as it was, and undoing a new one deletes it.
     anna.remove_wiki_page(Audience::Home, id).await.unwrap();

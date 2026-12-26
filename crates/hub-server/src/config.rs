@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::Context;
 use axum::Router;
-use hub_homes::{HowFar, Relays};
+use hub_homes::{About, HowFar, Relays};
 use hub_messages::{ForGuests, RELAYS, SERVERS};
 use hub_protocol::{APPS_PORT, DEFAULT_PORT};
 use hub_release::{RELEASES, Source};
@@ -92,6 +92,10 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_NO_PHOTO_READING", global = true)]
     pub no_photo_reading: bool,
 
+    /// Do not transcribe recordings and videos. This saves a download of 700 MB and some work.
+    #[arg(long, env = "HOMEHUB_NO_TRANSCRIPTION", global = true)]
+    pub no_transcription: bool,
+
     /// Do not run a model that reads what texts mean. Only words are found then, unless the owner chooses a model on another
     /// computer. This saves a download of 240 MB and some work.
     #[arg(long, env = "HOMEHUB_NO_SEARCH_MODEL", global = true)]
@@ -135,9 +139,10 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_MAP", global = true, hide = true, value_name = "URL")]
     pub map: Option<String>,
 
-    /// Goes in front of everything that other homes ask for. Tests let the two homes sound like newer versions with it.
+    /// Changes what other homes can ask for and what they hear of this hub, the way a newer version or a fork would. For
+    /// tests.
     #[arg(skip)]
-    pub between_homes: Option<fn(Router) -> Router>,
+    pub between_homes: Option<fn(Router, About) -> (Router, About)>,
 }
 
 impl Config {
@@ -200,6 +205,7 @@ impl Config {
             models,
             no_photo_search,
             no_photo_reading,
+            no_transcription,
             no_search_model,
             allow_local_web,
             updates_from,
@@ -241,6 +247,7 @@ impl Config {
             ("guests-only-here", guests_only_here),
             ("no-photo-search", no_photo_search),
             ("no-photo-reading", no_photo_reading),
+            ("no-transcription", no_transcription),
             ("no-search-model", no_search_model),
             ("allow-local-web", allow_local_web),
         ];

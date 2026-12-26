@@ -75,7 +75,8 @@ fn thing(edit: &Edit, mut changes: Vec<WikiChange>, is_whole: bool) -> ChangedTh
         became: line.after.map(Said::from),
     }));
     if more > 0 {
-        thing = thing.with("More", None, Said::from(format!("{more} more {}", if more == 1 { "line" } else { "lines" })));
+        thing =
+            thing.with("More", None, Said::from(format!("{more} more {}", if more == 1 { "line" } else { "lines" })));
     }
     // People know why they did something.
     let why = said(&edit.why).filter(|_| edit.is_assistant);
@@ -242,7 +243,8 @@ impl Wiki {
             let by = by.or_else(|| (!is_again && sight() == Sight::All).then(|| who.clone()));
             draft.add(line.place.clone(), NewLine { by, against: None, ..again(&line) }).await?;
         }
-        let covers = format!("select {COVER} from edits where page = $1 and version in ($2, $2 - 1) order by version desc");
+        let covers =
+            format!("select {COVER} from edits where page = $1 and version in ($2, $2 - 1) order by version desc");
         let covers: Vec<Cover> =
             sqlx::query_as(sqlx::AssertSqlSafe(covers)).bind(page).bind(turned).fetch_all(&mut *draft.tx).await?;
         if let [then, before] = &covers[..] {

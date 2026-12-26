@@ -36,15 +36,15 @@ use hub_ui::{
     main_row, menu, motion::Appears, on_page, open_menu, page_bounds, page_width, progress_ring, screen, share_ring,
     side, side_heading, side_icon, side_item, side_item_with, side_title, smooth, wide, with_bar, with_list,
 };
+use hub_views::mail::{self, Email, Filter};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
-    ENVELOPE, ENVELOPE_OPEN, Email, INBOX, MAIL, activity,
+    ENVELOPE, ENVELOPE_OPEN, INBOX, MAIL, activity,
     assistant::Assistant,
     composer::{Composer, Done},
     designed,
-    filter::Filter,
     keys::{self, *},
     lines::{self, DraggedMail},
     mailbox::{add_mailbox, add_mailbox_at, look_at_mailbox},
@@ -54,7 +54,6 @@ use crate::{
     rules::RuleForm,
     settings::{Settings, Topic, Went},
     who::Act,
-    words,
 };
 
 const PLACES: f32 = 224.;
@@ -490,7 +489,7 @@ impl MailPage {
             Wants::Unread(mail) => {
                 this.keep_unread(cx);
                 this.apply(&[open.read(cx).id], Change::Read(false), cx);
-                this.tell(vec![(vec![*mail], Change::Read(false))], cx);
+                this.tell(*mail, Change::Read(false), cx);
             }
             Wants::Sent(draft) => drop(this.leaving.insert(*draft, false)),
             Wants::Edit(draft) => this.stop_and_open(*draft, window, cx),
@@ -501,13 +500,13 @@ impl MailPage {
         }));
         open.update(cx, |open, cx| open.come(window, cx));
         self.open = Some(open);
-        self.follows = next_of(&self.listed(cx), &[thread]).map(|next| self.get_ready(next, OPENED, cx));
+        self.follows = mail::next_of(&self.listed(cx), &[thread]).map(|next| self.get_ready(next, OPENED, cx));
         cx.notify();
     }
 
     fn make(&self, thread: Uuid, cx: &mut Context<Self>) -> Entity<Reading> {
         let known = self.list.ready().and_then(|lines| lines.iter().find(|line| line.id == thread));
-        let subject = known.map(|line| words::subject(&line.subject));
+        let subject = known.map(|line| mail::subject(&line.subject).into());
         cx.new(|cx| Reading::new(thread, subject, cx))
     }
 
@@ -572,7 +571,7 @@ impl MailPage {
             let _ = this.update(cx, |this, cx| {
                 if this.open.as_ref().is_some_and(|open| open.read(cx).id == thread) {
                     this.apply(&[thread], Change::Read(true), cx);
-                    this.tell(vec![(vec![thread], Change::Read(true))], cx);
+                    this.tell(thread, Change::Read(true), cx);
                 }
             });
         }));
@@ -954,7 +953,6 @@ mod welcome;
 mod writing;
 
 use welcome::Welcome;
-use writing::next_of;
 
 /// The list as far as somebody has it, and at least its beginning.
 async fn load(session: Session, find: FindThreads, wanted: usize) -> Result<(Vec<ThreadLine>, bool), Error> {

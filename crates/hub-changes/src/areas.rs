@@ -4,7 +4,11 @@ use hub_home::PartOf;
 use hub_protocol::{activity::Area, changes::Change};
 
 /// What the rows, the things and the lines of an app are called.
-const fn part(kinds: &'static [&'static str], tables: &'static [&'static str], keys: &'static [&'static str]) -> PartOf {
+const fn part(
+    kinds: &'static [&'static str],
+    tables: &'static [&'static str],
+    keys: &'static [&'static str],
+) -> PartOf {
     PartOf { kinds, tables, keys }
 }
 

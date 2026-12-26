@@ -14,37 +14,21 @@ use hub_client::{
     Error, Session,
     protocol::{
         contacts::{CONTACTS, KNOWN},
-        mail::{Author, Deed, Did, MAIL, Party, Thread},
+        mail::{Author, Deed, MAIL},
     },
 };
 use hub_ui::{ActiveStyle, Button, DetailRows, Icon, Kind, StyledText, motion::Appears, open_one_beside, region};
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use hub_views::mail::{self, Entry, What, history, in_words};
+use jiff::{ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{post::Post, when, who, words};
+use crate::{post::Post, who};
 
 const WIDTH: f32 = 540.;
 const FACE: f32 = 30.;
 
 /// Shows the rules.
 type OnRules = Rc<dyn Fn(&mut App)>;
-
-#[derive(Clone)]
-enum What {
-    /// Somebody wrote it, or the person did.
-    Mail {
-        from: Party,
-        is_mine: bool,
-    },
-    Did(Deed),
-}
-
-#[derive(Clone)]
-struct Entry {
-    at: Timestamp,
-    what: What,
-    mailbox: Uuid,
-}
 
 pub struct Activity {
     thread: Uuid,
@@ -59,40 +43,8 @@ pub fn open(thread: Uuid, rules: impl Fn(&mut App) + 'static, window: &mut Windo
     open_one_beside(format!("mail-activity-{thread}"), "Activity", px(WIDTH), make, window, cx);
 }
 
-/// The mails and all that happened to them, the newest first.
-fn whole(thread: &Thread, history: Vec<Deed>) -> Vec<Entry> {
-    let mailbox = thread.line.mailbox;
-    // What the assistant has sent is there already, with who did it.
-    let sent: Vec<Uuid> = history
-        .iter()
-        .flat_map(|deed| &deed.did)
-        .filter_map(|did| if let Did::Sent { mail, .. } = did { Some(*mail) } else { None })
-        .collect();
-    let mails = thread.mails.iter().filter(|mail| !sent.contains(&mail.id)).map(|mail| Entry {
-        at: mail.at,
-        what: What::Mail { from: mail.from.clone(), is_mine: mail.is_mine },
-        mailbox,
-    });
-    let deeds = history.into_iter().map(|deed| Entry { at: deed.at, what: What::Did(deed), mailbox });
-    let mut all: Vec<Entry> = deeds.chain(mails).collect();
-    all.sort_by_key(|entry| std::cmp::Reverse(entry.at));
-    all
-}
-
 async fn fetch(session: Session, thread: Uuid) -> Result<Vec<Entry>, Error> {
-    Ok(whole(&session.mail_thread(thread).await?, session.mail_history(thread).await?))
-}
-
-/// Everything that was done at once, as one sentence.
-fn deeds(did: &[Did]) -> String {
-    let time = |at: Timestamp| when::until(at);
-    let mut words: Vec<String> = did.iter().map(|did| did.in_words(time)).collect();
-    for words in words.iter_mut().skip(1) {
-        if let Some(first) = words.get(..1).map(str::to_lowercase) {
-            words.replace_range(..1, &first);
-        }
-    }
-    words.join(", ")
+    Ok(history(&session.mail_thread(thread).await?, session.mail_history(thread).await?))
 }
 
 /// What stands for whoever has no face.
@@ -158,7 +110,7 @@ impl Activity {
             round.child(sign(by).size(px(16.)).text_color(c.text_secondary)).into_any_element()
         };
         let service = || {
-            let known = self.post.read(cx).mailbox(entry.mailbox).map(|mailbox| words::service(mailbox).to_owned());
+            let known = self.post.read(cx).mailbox(entry.mailbox).map(|mailbox| mail::service(mailbox).to_owned());
             known.unwrap_or_else(|| "your email provider".into())
         };
         let assistant = || {
@@ -181,7 +133,7 @@ impl Activity {
                     Author::Elsewhere => (sign(&deed.by), "Another app or device".into()),
                     Author::ToDo => (sign(&deed.by), "To-do".into()),
                 };
-                (by, deeds(&deed.did))
+                (by, in_words(&deed.did, &ZonedDateTime::now(), region()))
             }
         };
         let time = region().time(TimeZone::system().to_datetime(entry.at).time());
@@ -284,21 +236,5 @@ impl Render for Activity {
             Loaded::Ready(all) => self.all(&all.clone(), cx),
             waiting => div().min_h(px(200.)).child(waiting.show(cx, |_| div().into_any_element())).into_any_element(),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_was_done_at_once_is_one_sentence() {
-        let did = [
-            Did::Sorted(hub_client::protocol::mail::Kind::ForYou),
-            Did::NeedsReply(true),
-            Did::Labeled { name: "House".into(), on: true },
-        ];
-        assert_eq!(deeds(&did), "Sorted into Personal, marked as needs reply, added the label House");
-        assert_eq!(deeds(&[]), "");
     }
 }

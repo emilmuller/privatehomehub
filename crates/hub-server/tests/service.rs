@@ -65,9 +65,14 @@ async fn the_installed_hub_belongs_to_nobody_and_takes_care_of_itself() {
     // Whatever somebody starts here gets to nothing of it, but the app knows which hub this is and can start it.
     let (data, programs) = (hub_service::data_folder().unwrap(), hub_service::programs_folder().unwrap());
     as_somebody(|| {
-        for inside in [data.clone(), data.join("logs"), data.join("setup-link.txt")] {
-            let error = fs::metadata(&inside).and_then(|_| fs::read_dir(&inside).map(drop)).unwrap_err();
-            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{}", inside.display());
+        let secrets = data.join("secrets");
+        let folders = [&data, &data.join("logs"), &secrets].map(|folder| (folder.clone(), fs::read_dir(folder).err()));
+        // Windows lets everyone pass through a closed folder, so what is in it has to be closed too.
+        let files = [data.join("hub-key.txt"), secrets.join("database-admin")];
+        let files = files.map(|file| (file.clone(), fs::File::open(file).err()));
+        for (inside, error) in folders.into_iter().chain(files) {
+            let error = error.map(|error| error.kind());
+            assert_eq!(error, Some(std::io::ErrorKind::PermissionDenied), "{}", inside.display());
         }
         for folder in [&*programs, &programs.join("update-hub"), programs.parent().unwrap()] {
             fs::write(folder.join("bad.dll"), "").expect_err("only the hub changes its programs");

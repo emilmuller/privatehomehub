@@ -658,7 +658,7 @@ impl People {
             }
         };
         let trigger = Button::new("new", "Add").primary().icon(Icon::PersonAdd).folds().in_toolbar();
-        flyout("somebody-else", trigger, Anchor::TopRight, content, cx).open(self.asks).on_open_change(
+        flyout("somebody-else", trigger, Anchor::TopCenter, content).open(self.asks).on_open_change(
             move |open, window, cx| {
                 this.update(cx, |this, cx| {
                     if *open {

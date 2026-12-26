@@ -1,17 +1,21 @@
 //! What somebody does with conversations, from the buttons, the menus and the keys. It shows at once, and can be undone.
 
-use hub_app::{add_to_do, did_not_work};
+use hub_app::{add_to_do, did_not_work, moments};
 use hub_client::protocol::{
     Audience,
-    mail::{Erase, Reminder, ToDo},
+    mail::{Erase, ToDo},
     notices::{Thing, ThingKind},
     to_dos::Source,
 };
-use hub_ui::Sure;
+use hub_ui::{Sure, region};
+use hub_views::{
+    mail,
+    moments::{to_come_back, to_hear_back},
+};
 use jiff::Timestamp;
 
 use super::*;
-use crate::{labels, when};
+use crate::labels;
 
 /// What a menu offers.
 #[derive(Debug, Clone)]
@@ -61,23 +65,9 @@ impl MailPage {
         let place = self.place(cx);
         let session = Account::session(cx);
         // What takes it back has to be known before anything changes.
-        let back = self.back(&threads, change);
-        let finds_folders = back.is_none();
-        let back = online_aside(cx, {
-            let (session, threads) = (session.clone(), threads.clone());
-            async move {
-                match back {
-                    Some(back) => Ok::<_, Error>(back),
-                    None if matches!(change, Change::Remind(_)) => reminders_of(session, threads).await,
-                    None => {
-                        let mut back = folders_of(session, threads.clone(), place).await?;
-                        if change == Change::Mute(true) {
-                            back.insert(0, (threads, Change::Mute(false)));
-                        }
-                        Ok(back)
-                    }
-                }
-            }
+        let before = online_aside(cx, {
+            let (session, threads, known) = (session.clone(), threads.clone(), self.known(&threads, cx));
+            async move { session.mail_before(&threads, change, place, &known).await }
         });
         let next = self.next_after(&threads, place, change, cx);
         let is_open = |to_do: &ToDo| to_do.task.is_some() && !to_do.is_done;
@@ -92,22 +82,23 @@ impl MailPage {
         let is_done = match change {
             Change::Label { label, on } => {
                 let name = self.post.read(cx).label(label).map(|label| label.name.clone()).unwrap_or_default();
-                Some(words::labeled(&name, on, threads.len()))
+                Some(mail::labeled(&name, on, threads.len()))
             }
-            change => words::done(change, threads.len()).map(|done| words::and_tasks(done, change, tasks)),
+            change => mail::done(change, threads.len(), &ZonedDateTime::now(), region())
+                .map(|done| mail::and_tasks(done, change, tasks)),
         };
         cx.spawn(async move |this, cx| {
             // Nobody should wait for that, but it has to come first.
-            let back = back.await.unwrap_or_default();
+            let before = before.await.unwrap_or_default();
             let answer =
                 this.update(cx, |_, cx| online_aside(cx, async move { session.change_mail(threads, change).await }));
             let Ok(answer) = answer else { return };
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 match answer {
-                    Ok(()) if back.is_empty() && finds_folders => {}
+                    Ok(()) if before.is_empty() => {}
                     Ok(()) => {
-                        let undo = async move |session: Session| tell(session, back).await;
+                        let undo = async move |session: Session| session.undo_mail(before).await;
                         match is_done {
                             Some(words) => gone(words, undo, cx),
                             None => can_undo(undo, cx),
@@ -123,8 +114,10 @@ impl MailPage {
         cx.notify();
     }
 
-    pub(super) fn tell(&self, changes: Vec<(Vec<Uuid>, Change)>, cx: &mut Context<Self>) {
-        let answer = online_aside(cx, tell(Account::session(cx), changes));
+    /// Marks a conversation without anything to undo, because the app does it by itself.
+    pub(super) fn tell(&self, thread: Uuid, change: Change, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        let answer = online_aside(cx, async move { session.change_mail(vec![thread], change).await });
         cx.spawn(async move |this, cx| {
             if let Err(error) = answer.await {
                 let _ = this.update(cx, |this, cx| {
@@ -136,50 +129,19 @@ impl MailPage {
         .detach();
     }
 
-    fn is_done(line: &ThreadLine) -> bool {
-        line.to_do.as_ref().is_some_and(|to_do| to_do.is_done)
-    }
-
-    /// What takes a change back, if that can be said without asking the hub.
-    fn back(&self, threads: &[Uuid], change: Change) -> Option<Vec<(Vec<Uuid>, Change)>> {
-        // Those that were not like that before.
-        let others = |is_so: fn(&ThreadLine) -> bool, on: bool| {
-            let changed = |id: &&Uuid| self.line(**id).is_none_or(|line| is_so(line) != on);
-            threads.iter().filter(changed).copied().collect::<Vec<_>>()
-        };
-        Some(match change {
-            Change::Read(on) => vec![(others(|line| !line.unread, on), Change::Read(!on))],
-            Change::Flag(on) => vec![(others(|line| line.flagged, on), Change::Flag(!on))],
-            Change::ToAnswer(on) => vec![(others(|line| line.to_answer, on), Change::ToAnswer(!on))],
-            Change::Done(on) => vec![(others(Self::is_done, on), Change::Done(!on))],
-            Change::NoToDo(on) => vec![(others(|line| line.to_do.is_none(), on), Change::NoToDo(!on))],
-            Change::Sort(_) => {
-                threads.iter().filter_map(|id| Some((vec![*id], Change::Sort(self.line(*id)?.kind)))).collect()
-            }
-            Change::Snooze(_) => {
-                let before = |id: &Uuid| self.line(*id).and_then(|line| line.snoozed_until);
-                threads.iter().map(|id| (vec![*id], Change::Snooze(before(id)))).collect()
-            }
-            Change::Label { label, on } => {
-                let changed = |id: &&Uuid| self.line(**id).is_none_or(|line| line.labels.contains(&label) != on);
-                vec![(threads.iter().filter(changed).copied().collect(), Change::Label { label, on: !on })]
-            }
-            Change::Mute(false) => vec![(others(|line| line.muted, false), Change::Mute(true))],
-            Change::Vouch(on) => vec![(threads.to_vec(), Change::Vouch(!on))],
-            // The overview shows conversations that no list here has.
-            Change::Remind(_) | Change::Move(_) | Change::MoveTo(_) | Change::Mute(true) => return None,
-        })
-    }
-
     /// What to show once these are gone from the list: the one behind them, or the one before. Nothing changes if they
     /// stay, or if something else is open.
     fn next_after(&self, threads: &[Uuid], place: Place, change: Change, cx: &App) -> Option<Option<Uuid>> {
         let open = self.open.as_ref()?.read(cx).id;
-        if !words::leaves(place, change) || !(threads.contains(&open) || !self.chosen.is_empty()) {
+        if !mail::leaves(place, change) || !(threads.contains(&open) || !self.chosen.is_empty()) {
             return None;
         }
         // Where there is no list next to it, somebody goes back to it.
-        self.list.ready()?.iter().any(|line| threads.contains(&line.id)).then(|| next_of(&self.listed(cx), threads))
+        self.list
+            .ready()?
+            .iter()
+            .any(|line| threads.contains(&line.id))
+            .then(|| mail::next_of(&self.listed(cx), threads))
     }
 
     /// What the key for that means here. What is in the trash already can only go permanently.
@@ -201,7 +163,7 @@ impl MailPage {
         };
         let from = self.services(|mailbox| mailboxes.contains(&mailbox.id), cx);
         let erase = self.erases(Erase::Threads(threads), window, cx);
-        Sure::lose(title, words::erases(what, &from), "Delete permanently", erase, window, cx);
+        Sure::lose(title, mail::erases(what, &from), "Delete permanently", erase, window, cx);
     }
 
     /// The same for everything in the trash or among the spam, also what the list has not loaded yet.
@@ -213,7 +175,7 @@ impl MailPage {
         };
         let from = self.services(|one| mailbox.is_none_or(|id| id == one.id), cx);
         let erase = self.erases(Erase::All { role, mailbox }, window, cx);
-        Sure::lose(title, words::erases("All emails in there are", &from), yes, erase, window, cx);
+        Sure::lose(title, mail::erases("All emails in there are", &from), yes, erase, window, cx);
     }
 
     /// Does it once somebody has said yes, which they do in the middle of an event of the same window.
@@ -233,7 +195,7 @@ impl MailPage {
     fn services(&self, is_meant: impl Fn(&Mailbox) -> bool, cx: &App) -> Vec<String> {
         let mailboxes = self.post.read(cx).mailboxes.ready().into_iter().flatten();
         let names: BTreeSet<String> =
-            mailboxes.filter(|mailbox| is_meant(mailbox)).map(words::service).map(str::to_owned).collect();
+            mailboxes.filter(|mailbox| is_meant(mailbox)).map(mail::service).map(str::to_owned).collect();
         names.into_iter().collect()
     }
 
@@ -244,7 +206,7 @@ impl MailPage {
             Erase::All { .. } => self.listed(cx),
         };
         let opened = self.opened(cx).filter(|id| gone.contains(id));
-        let next = opened.map(|_| next_of(&self.listed(cx), &gone));
+        let next = opened.map(|_| mail::next_of(&self.listed(cx), &gone));
         self.chosen.clear();
         self.asked += 1;
         self.is_loading_more = false;
@@ -283,39 +245,10 @@ impl MailPage {
         // An answer that is on its way knows nothing of this yet.
         self.asked += 1;
         self.is_loading_more = false;
-        let alter = |line: &mut ThreadLine| match change {
-            Change::Read(on) => (line.unread, line.read_by_assistant) = (!on, false),
-            Change::Flag(on) => line.flagged = on,
-            Change::ToAnswer(on) => line.to_answer = on,
-            Change::Done(on) => {
-                line.to_answer &= !on;
-                if let Some(to_do) = &mut line.to_do {
-                    to_do.is_done = on;
-                }
-            }
-            Change::NoToDo(true) => line.to_do = None,
-            // Only the hub knows what it was.
-            Change::NoToDo(false) => {}
-            Change::Sort(kind) => line.kind = kind,
-            Change::Snooze(until) => line.snoozed_until = until,
-            Change::Remind(at) => {
-                let before = line.reminder.take();
-                let (sent_at, why) = before.map_or((line.at, None), |before| (before.sent_at, before.why));
-                line.reminder = at.map(|at| Reminder { at, is_due: false, sent_at, why });
-            }
-            Change::Label { label, on } => {
-                line.labels.retain(|known| *known != label);
-                if on {
-                    line.labels.push(label);
-                }
-            }
-            Change::Mute(on) => line.muted = on,
-            Change::Vouch(on) => line.is_doubtful = !on,
-            Change::Move(_) | Change::MoveTo(_) => {}
-        };
+        let alter = |line: &mut ThreadLine| mail::change_line(line, change);
         if let Loaded::Ready(lines) = &mut self.list {
             lines.iter_mut().filter(|line| threads.contains(&line.id)).for_each(alter);
-            if words::leaves(place, change) {
+            if mail::leaves(place, change) {
                 lines.retain(|line| !threads.contains(&line.id));
             }
         }
@@ -412,7 +345,7 @@ impl MailPage {
                 continue;
             }
             // Only where that changes something. In the inbox and its like, nothing has to go back.
-            let is_there = !words::leaves(place, Change::Move(role));
+            let is_there = !mail::leaves(place, Change::Move(role));
             let is_odd = role == FolderRole::Inbox && !matches!(place, Place::Archive | Place::Spam | Place::Trash);
             if is_odd || (is_there && matches!(place, Place::Archive | Place::Spam | Place::Trash)) {
                 continue;
@@ -435,7 +368,7 @@ impl MailPage {
         }
 
         if let Place::Inbox(_) = place {
-            let others = words::KINDS.into_iter().filter(|kind| !known.iter().all(|line| line.kind == *kind));
+            let others = mail::KINDS.into_iter().filter(|kind| !known.iter().all(|line| line.kind == *kind));
             for (index, kind) in others.enumerate() {
                 let picked = Picked::from(kind.name());
                 let picked =
@@ -460,7 +393,7 @@ impl MailPage {
     /// Whoever wrote last in it, except for the person.
     fn sender(&self, line: &ThreadLine, cx: &App) -> Option<Party> {
         let mine = self.post.read(cx).addresses();
-        line.people.iter().rfind(|party| !words::is_mine(party, &mine)).cloned()
+        line.people.iter().rfind(|party| !mail::is_mine(party, &mine)).cloned()
     }
 
     /// The folders they can go to. Folders are in one mailbox, and at some services they are labels instead.
@@ -520,7 +453,7 @@ impl MailPage {
         let asks = Asks {
             title: "Snooze until",
             button: "Snooze",
-            moments: when::to_come_back(when::now()),
+            moments: to_come_back(moments::now()),
             change: Change::Snooze,
         };
         self.ask_when(threads, asks, spot, window, cx);
@@ -536,7 +469,7 @@ impl MailPage {
         let asks = Asks {
             title: "Remind me if no one replies",
             button: "Set reminder",
-            moments: when::to_hear_back(when::now()),
+            moments: to_hear_back(moments::now()),
             change: Change::Remind,
         };
         self.ask_when(threads, asks, spot, window, cx);
@@ -554,14 +487,14 @@ impl MailPage {
             return;
         }
         let Asks { title, button, moments, change } = asks;
-        let options = when::options(title, &moments, when::now());
+        let options = moments::options(title, &moments, moments::now());
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let (this, threads) = (this.clone(), threads.clone());
             let then = move |at, window: &mut Window, cx: &mut App| {
                 let _ = this.update(cx, |this, cx| this.change(threads.clone(), change(Some(at)), window, cx));
             };
-            when::picked(&moments, index, title, button, then, window, cx);
+            moments::picked(&moments, index, title, button, then, window, cx);
         };
         open_menu(spot, options, pick, window, cx);
     }
@@ -631,19 +564,19 @@ impl MailPage {
         let session = Account::session(cx);
         let rule = NewRule { details: RuleDetails::block(&who.address), also_old: false, task: None };
         let answer = online_aside(cx, async move {
-            let back = folders_of(session.clone(), threads.clone(), place).await?;
+            let before = session.mail_before(&threads, Change::Move(FolderRole::Spam), place, &[]).await?;
             let rule = session.add_mail_rule(&rule).await?;
             session.change_mail(threads, Change::Move(FolderRole::Spam)).await?;
-            Ok((rule.id, back))
+            Ok((rule.id, before))
         });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 match answer {
-                    Ok((rule, back)) => {
+                    Ok((rule, before)) => {
                         let undo = async move |session: Session| {
                             session.remove_mail_rule(rule).await?;
-                            tell(session, back).await
+                            session.undo_mail(before).await
                         };
                         gone(format!("Blocked {}. New emails from them go to spam", who.called()), undo, cx);
                     }
@@ -660,65 +593,6 @@ impl MailPage {
 struct Asks {
     title: &'static str,
     button: &'static str,
-    moments: Vec<when::Moment>,
+    moments: Vec<moments::Moment>,
     change: fn(Option<Timestamp>) -> Change,
-}
-
-/// The reminders that conversations have now, as what sets them again.
-async fn reminders_of(session: Session, threads: Vec<Uuid>) -> Result<Vec<(Vec<Uuid>, Change)>, Error> {
-    let mut back = Vec::new();
-    for id in threads {
-        let reminder = session.mail_thread(id).await?.line.reminder;
-        back.push((vec![id], Change::Remind(reminder.map(|reminder| reminder.at))));
-    }
-    Ok(back)
-}
-
-async fn tell(session: Session, changes: Vec<(Vec<Uuid>, Change)>) -> Result<(), Error> {
-    for (threads, change) in changes {
-        if !threads.is_empty() {
-            session.change_mail(threads, change).await?;
-        }
-    }
-    Ok(())
-}
-
-/// Where conversations are now, as what brings them back there.
-async fn folders_of(session: Session, threads: Vec<Uuid>, place: Place) -> Result<Vec<(Vec<Uuid>, Change)>, Error> {
-    let role = match place {
-        Place::Inbox(_) => FolderRole::Inbox,
-        Place::Archive => FolderRole::Archive,
-        Place::Spam => FolderRole::Spam,
-        Place::Trash => FolderRole::Trash,
-        Place::Folder(folder) => return Ok(vec![(threads, Change::MoveTo(folder))]),
-        // These show conversations from many folders.
-        Place::ToAnswer
-        | Place::ToDo
-        | Place::Flagged
-        | Place::Snoozed
-        | Place::Awaiting
-        | Place::Sent
-        | Place::Label(_)
-        | Place::Everywhere => {
-            let mailboxes = session.mailboxes().await?;
-            let folders: Vec<&Folder> = mailboxes.iter().flat_map(|mailbox| &mailbox.folders).collect();
-            let mut back = Vec::new();
-            for id in threads {
-                let thread = session.mail_thread(id).await?;
-                let there = folders.iter().filter(|folder| thread.folders.contains(&folder.id));
-                // What somebody sent stays where it is, whatever happens to the rest. So do labels.
-                let there = there.filter(|folder| {
-                    folder.label.is_none() && !matches!(folder.role, Some(FolderRole::Sent | FolderRole::Drafts))
-                });
-                let there: Vec<_> = there.collect();
-                let inbox = there.iter().find(|folder| folder.role == Some(FolderRole::Inbox));
-                back.extend(inbox.or(there.first()).map(|folder| match folder.role {
-                    Some(role) => (vec![id], Change::Move(role)),
-                    None => (vec![id], Change::MoveTo(folder.id)),
-                }));
-            }
-            return Ok(back);
-        }
-    };
-    Ok(vec![(threads, Change::Move(role))])
 }

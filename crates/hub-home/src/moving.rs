@@ -421,7 +421,8 @@ pub(crate) async fn columns_of(
     connection: &mut PgConnection,
     tables: &[String],
 ) -> Result<BTreeMap<String, Vec<(String, String)>>> {
-    let query = format!("select c.relname::text, a.attname::text, {COLUMN} from {COLUMNS} where {THESE} order by a.attnum");
+    let query =
+        format!("select c.relname::text, a.attname::text, {COLUMN} from {COLUMNS} where {THESE} order by a.attnum");
     let all: Vec<(String, String, String)> =
         sqlx::query_as(AssertSqlSafe(query)).bind(tables).fetch_all(connection).await?;
     let mut columns: BTreeMap<_, Vec<_>> = BTreeMap::new();

@@ -10,8 +10,8 @@ use hub_protocol::{
     Destination, File, ProblemCode,
     mail::{
         AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
-        FileLook, FindNews, FindThreads, GuestList, Invitation, LARGEST_MAIL, Label, MailFile, MailNews,
-        MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
+        FileLook, FindNews, FindThreads, GuestList, Invitation, LARGEST_MAIL, Label, MailFile, MailNews, MailPage,
+        Mailbox, MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
         StopSubscription, Subscription, TellGuests, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,

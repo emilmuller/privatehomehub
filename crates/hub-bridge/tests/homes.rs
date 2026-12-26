@@ -12,6 +12,7 @@ use futures::{FutureExt, future::BoxFuture};
 use hub_bridge::{Bridge, BridgeError, Caller, Doorkeeper, News, Reach, Welcome};
 use hub_protocol::HubKey;
 use hub_tls::HubIdentity;
+use iroh::endpoint::QuicTransportConfig;
 
 #[derive(Default, Clone)]
 struct Known(Arc<Mutex<HashSet<[u8; 32]>>>);
@@ -182,6 +183,29 @@ fn nobody_waits_for_a_home_that_has_started_again() {
 }
 
 /// People turn it off and on, and invitations that were sent before still lead here.
+#[tokio::test]
+async fn a_hub_of_another_time_is_told_apart_from_one_that_is_offline() {
+    let a = Home::new().await;
+    let secret = HubIdentity::generate_secret().unwrap();
+    let key = HubIdentity::from_secret(&secret).unwrap().key();
+    let reach = Reach::ThisComputer { port: 0 };
+    let much_newer = hub_reach::bind(&key.0, &reach, b"homehub/home/99", QuicTransportConfig::default()).await.unwrap();
+    let place = reach.place(&much_newer);
+    let answers = tokio::spawn(async move {
+        while let Some(caller) = much_newer.accept().await {
+            assert!(caller.await.is_err(), "they have no protocol in common");
+        }
+    });
+
+    let mut news = a.bridge.news();
+    let answer = within(a.bridge.visit(key, &place)).await;
+    assert!(matches!(answer, Err(BridgeError::OtherVersion)), "{answer:?}");
+    a.bridge.keep(key, place);
+    within(async { while news.recv().await.unwrap() != News::OtherVersion(key) {} }).await;
+    assert!(!a.bridge.is_here(key));
+    answers.abort();
+}
+
 #[tokio::test]
 async fn a_bridge_opens_again_where_it_was() {
     let (a, b) = two().await;

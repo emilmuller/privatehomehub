@@ -312,9 +312,7 @@ impl Elsewhere for Mail {
             let reader = Self::viewer(viewer);
             let store = self.open(reader).await?;
             let mut rows = store.changed(&[id]).await?;
-            rows.retain(|row| {
-                row.undone_at.is_some() == again && row.turns.iter().any(|turns| !turns.is_empty())
-            });
+            rows.retain(|row| row.undone_at.is_some() == again && row.turns.iter().any(|turns| !turns.is_empty()));
             if rows.is_empty() {
                 return Ok(None);
             }

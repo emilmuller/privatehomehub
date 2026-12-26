@@ -98,7 +98,7 @@ impl CalendarEditor {
 
     /// Goes on with the steps for a calendar that is somewhere else.
     fn look_elsewhere(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Elsewhere> {
-        let elsewhere = cx.new(|cx| Elsewhere::new(self.known.clone(), window, cx));
+        let elsewhere = cx.new(|cx| Elsewhere::new(&self.known, window, cx));
         // It decides whether there is still a choice of something else.
         cx.observe(&elsewhere, |_, _, cx| cx.notify()).detach();
         elsewhere.read(cx).focus_handle(cx).focus(window, cx);

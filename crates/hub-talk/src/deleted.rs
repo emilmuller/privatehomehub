@@ -45,14 +45,17 @@ pub async fn unsay<S: Subject>(subject: &S, me: &Me, thing: Uuid, comment: Uuid)
     let table = matches!(place, Thing::Here { .. }).then_some("comments");
     let by = who_deletes(me.person);
     let mut tx = books.pool.begin().await?;
-    if !trash::throw_away(&mut tx, by, Unwanted { table, id: comment, kind: COMMENT, name: &name, about: &about }).await? {
+    if !trash::throw_away(&mut tx, by, Unwanted { table, id: comment, kind: COMMENT, name: &name, about: &about })
+        .await?
+    {
         return Err(TalkError::NotFound);
     }
     tx.commit().await?;
     match place {
         Thing::Here { .. } => subject.books().tell_homes(&homes_of(subject, thing).await?),
         Thing::There { home, theirs } => {
-            let word = Word { person: me.person, name: subject.name(me.person).await?, act: Act::Unsay { id: comment } };
+            let word =
+                Word { person: me.person, name: subject.name(me.person).await?, act: Act::Unsay { id: comment } };
             between::send(subject, home, theirs, word).await?;
         }
     }

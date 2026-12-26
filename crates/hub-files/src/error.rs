@@ -32,6 +32,8 @@ pub enum FilesError {
     #[error(transparent)]
     Reading(#[from] hub_reader::ReadError),
     #[error(transparent)]
+    Hearing(#[from] hub_hearing::HearingError),
+    #[error(transparent)]
     Vault(#[from] hub_vault::VaultError),
     #[error(transparent)]
     Crashed(#[from] tokio::task::JoinError),

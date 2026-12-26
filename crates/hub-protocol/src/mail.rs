@@ -1063,6 +1063,19 @@ mod tests {
     }
 
     #[test]
+    fn rules_read_like_sentences() {
+        let fits = Fits {
+            from: vec!["kari@x.example".into(), "@shop.example".into()],
+            subject: vec!["sale".into()],
+            has_files: Some(true),
+            ..Fits::default()
+        };
+        assert_eq!(fits.in_words(), "from kari@x.example or @shop.example, subject contains “sale”, has attachments");
+        let about = Fits { about: "invitations for the kids".into(), ..Fits::default() };
+        assert_eq!(about.in_words(), "is about “invitations for the kids”");
+    }
+
+    #[test]
     fn blocking_somebody_is_a_rule() {
         let rule = RuleDetails::block("shop@x.example");
         assert_eq!(rule.blocks(), Some(&["shop@x.example".to_owned()][..]));
