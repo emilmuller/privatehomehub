@@ -6,3 +6,4 @@
 23:10:26 did 3-events.ps1: 0 after 88 s
 23:11:28 did 4-watch.ps1: 0 after 59 s
 23:11:43 did 5-dialog.ps1: 0 after 6 s
+23:51:50 6-build.sh takes too long
