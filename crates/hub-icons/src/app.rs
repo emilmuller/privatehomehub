@@ -198,11 +198,13 @@ fn of_glass(icon: &Icon, tile: &str, has_room: impl Fn(&Shape) -> bool) -> Vec<S
     shapes
 }
 
-/// Whether a color would not stand out from a tile.
+/// Whether a color would not stand out from a tile, or would not go with it.
 fn is_like(color: &str, tile: &str) -> bool {
     matches!(
         (color, tile),
-        ("amber", "yellow" | "orange") | ("red", "red" | "pink" | "orange") | ("green", "green" | "mint" | "teal")
+        ("amber", "yellow" | "orange" | "day" | "blue" | "cyan" | "teal" | "indigo" | "night")
+            | ("red", "red" | "pink" | "orange")
+            | ("green", "green" | "mint" | "teal")
     )
 }
 

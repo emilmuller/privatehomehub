@@ -205,7 +205,6 @@ impl Explorer {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.on_item = true;
                     // What is dragged should be what is chosen, so this does not wait for the click.
                     if !event.modifiers.modified() && !this.chosen.contains(&for_press.id) {
                         this.chosen.only(for_press.id);
@@ -682,9 +681,6 @@ impl Explorer {
 
     /// Between the files. A frame begins here.
     pub fn press_on_nothing(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.on_item) {
-            return;
-        }
         self.finish_renaming(true, cx);
         window.focus(&self.focus, cx);
         let more = event.modifiers.secondary(cx) || event.modifiers.shift;

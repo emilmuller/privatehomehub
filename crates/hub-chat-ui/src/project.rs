@@ -252,6 +252,10 @@ impl Page {
             .id("project-name")
             .min_w_0()
             .truncate()
+            .px(px(6.))
+            .mx(px(-6.))
+            .rounded(style.metrics.control_radius)
+            .hover(|this| this.bg(c.subtle_hover))
             .text_title(&style)
             .on_click(cx.listener(move |this, _, window, cx| this.rename_project(id, window, cx)))
             .child(project.name.clone());
