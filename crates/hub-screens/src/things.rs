@@ -7,12 +7,7 @@ use hub_homes::{HomesError, Shareable, Sharer, Thing};
 use hub_protocol::{Audience, homes::THINGS};
 use uuid::Uuid;
 
-use crate::{
-    Asking, ScreenError, Screens,
-    homes::{for_sharer, refused},
-    move_in,
-    moving::told,
-};
+use crate::{Asking, ScreenError, Screens, homes::for_sharer, move_in, moving::told};
 
 struct Found {
     audience: Audience,
@@ -90,7 +85,7 @@ impl Shareable for Things {
     ) -> BoxFuture<'a, hub_homes::Result<()>> {
         Box::pin(async move {
             let id = item.parse().map_err(|_| HomesError::NotFound)?;
-            self.move_to(for_sharer(sharer), id, audience).await.map_err(refused)
+            self.move_to(for_sharer(sharer), id, audience).await.map_err(HomesError::from)
         })
     }
 }

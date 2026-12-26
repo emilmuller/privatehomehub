@@ -16,8 +16,8 @@ use hub_client::protocol::{Audience, DAYS_NOTES_ARE_KEPT, Post};
 use hub_day_ui::{SUGGESTION, Today, offered_about};
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
-    ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, RightClickMenu, StyledText, high, page_width,
-    settling, smooth, wide,
+    ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, RightClickMenu, StyledText, high,
+    page_width, settling, smooth, wide,
 };
 use uuid::Uuid;
 

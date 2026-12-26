@@ -79,7 +79,7 @@ pub struct World {
     /// How the last answer ends, without the updates that people got while the AI worked.
     pub ending: String,
     /// What the AI did before its last answer, for whoever judges it.
-    did: Vec<String>,
+    pub did: Vec<String>,
     /// Where the pages of [`World::page`] are.
     pub site: String,
     web: Arc<Mutex<Web>>,
@@ -110,6 +110,7 @@ impl World {
             relays: vec![],
             guest_page: None,
             homes_only_here: true,
+            between_homes: None,
             guests_only_here: true,
             unlisted: true,
             apps_listen: "127.0.0.1:0".parse()?,
@@ -538,6 +539,10 @@ impl World {
         let mut web = self.web.lock().unwrap_or_else(|e| e.into_inner());
         web.pages.insert(path.into(), html.into());
         format!("{}{path}", self.site)
+    }
+
+    pub fn take_down(&self, path: &str) {
+        self.web.lock().unwrap_or_else(|e| e.into_inner()).pages.remove(path);
     }
 
     /// The paths and queries that were opened.

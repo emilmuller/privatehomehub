@@ -23,9 +23,10 @@ use hub_ui::{
     ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, StyledText, Tone,
     Toolbar, in_order, page_column, screen, smooth,
 };
+use hub_views::wiki_sources::{short, shortened};
 use uuid::Uuid;
 
-use crate::source::{said, short, shortened};
+use crate::source::said;
 
 /// What the hub sends at once.
 const AT_ONCE: usize = 50;

@@ -2,13 +2,10 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, Hsla, Pixels, Size, Window, div, point, px, relative};
-use hub_calendar_ui::{
-    Plan, Tint,
-    board::{about, span},
-    day, open_event, show_family,
-};
+use hub_calendar_ui::{Plan, Tint, board::about, day, open_event, show_family};
 use hub_client::protocol::{Person, calendar::Look};
 use hub_ui::{ActiveStyle, Avatar, HomeTile, StyledText, region, tile_name};
+use hub_views::hours::span;
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -63,7 +60,7 @@ fn plans(today: &Today, cx: &App) -> Vec<(Plan, (f32, f32))> {
     let plans = today.everybody().read(cx).on(day, cx).unwrap_or_default().into_iter().map(Plan::covered);
     let plans = plans.filter(|plan| !plan.is_mark && plan.occurrence.look == Look::Event);
     let plans = plans.map(|plan| {
-        let when = span(day, &plan, now.time_zone());
+        let when = span(day, &plan.occurrence, now.time_zone());
         (plan, when)
     });
     plans.filter(|(_, (from, until))| until - from < 24.).collect()

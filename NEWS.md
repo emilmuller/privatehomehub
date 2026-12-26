@@ -8,7 +8,9 @@ Release notes that the app shows for a new version, newest first. Every version 
 - A wall in Posts for notes at home, such as “Back at 5”. Notes that are no longer needed are removed automatically.
 - The assistant reads new posts and notes at home and suggests what to do about them, such as adding what's missing to the shopping list. To turn this off, set “Shared” under Autonomy to “Only when asked”.
 - Before a post goes to other homes, the assistant asks you if it looks like it's only meant for your home.
-- The assistant can handle new email automatically and notify you only when it matters. Turn it on for each mailbox in Mail.
+- The assistant can handle new email automatically, mark as read what you don't have to look at, and notify you only when it matters. Turn it on for each mailbox in Mail.
+- Helpers for big jobs: the assistant can hand parts of a job to several helpers at the same time. The chat lists what each one is doing, with its model and cost.
+- Choose how hard the assistant thinks, from Low to Max, in the menu with the models.
 - Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
 - One place for everything you have to do: what the assistant finds in your email goes on your list in To-do, and a checkmark counts everywhere.
 - Photos organized into albums automatically. AI only looks at your photos if you allow it, or if it runs at home.

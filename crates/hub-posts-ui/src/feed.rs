@@ -16,8 +16,8 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_ui::{
-    ActiveStyle, AppIcon, Icon, Notice, PAGE_EDGE, StyledText, Tone, Toolbar, high, motion::Appears,
-    progress_ring, screen, smooth, with_bar,
+    ActiveStyle, AppIcon, Icon, Notice, PAGE_EDGE, StyledText, Tone, Toolbar, high, motion::Appears, progress_ring,
+    screen, smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -27,7 +27,7 @@ use crate::{
     composer::{Composer, What, Wrote},
     newest::Newest,
     outbox::{BackTo, Outbox},
-    wall::{Wants, WallView},
+    wall::{WallView, Wants},
 };
 
 /// As wide as is good to read.

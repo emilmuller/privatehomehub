@@ -5,7 +5,6 @@
 //! not, everything is asked again when it comes back.
 
 use std::{
-    fmt::Display,
     sync::{Arc, PoisonError},
     time::Duration,
 };
@@ -14,10 +13,10 @@ use futures::FutureExt;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::{Homes, door::Changes};
+use crate::{Homes, HomesError, door::Changes};
 
-const FIRST_PAUSE: Duration = Duration::from_millis(250);
-const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+pub(crate) const FIRST_PAUSE: Duration = Duration::from_millis(250);
+pub(crate) const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
 /// How many changes are told in one go, and how many are listened to.
 pub(crate) const MOST_TOPICS: usize = 100;
@@ -27,12 +26,13 @@ impl Homes {
     /// whenever there is news about it ([`crate::HomeNews`]).
     ///
     /// Nobody looks twice at the same time, so an old answer never replaces a newer one. If this is called while somebody
-    /// looks, they look once more after that. If it fails while the other home is there, it is tried again.
+    /// looks, they look once more after that. If it fails while the other home is there, it is tried again, unless their hub
+    /// does not know what it was asked for.
     pub fn learn<L, F, E>(&self, home: Uuid, what: &str, look: L)
     where
         L: Fn() -> F + Send + 'static,
         F: Future<Output = Result<(), E>> + Send,
-        E: Display + Send,
+        E: Into<HomesError> + Send,
     {
         let key = (home, what.to_owned());
         let again = Arc::new(Notify::new());
@@ -47,18 +47,19 @@ impl Homes {
         tokio::spawn(async move {
             let mut pause = FIRST_PAUSE;
             loop {
-                let failed = look().await.map_err(|error| error.to_string()).err();
+                let failed: Option<HomesError> = look().await.map_err(Into::into).err();
                 if let Some(error) = &failed {
-                    tracing::debug!(error, what = key.1, "it is not known what is new in another home");
+                    tracing::debug!(%error, what = key.1, "it is not known what is new in another home");
                 }
-                let is_here = failed.is_some() && homes.is_here(home);
+                let is_worth_it = failed.is_some_and(|error| !matches!(error, HomesError::NotSupported));
+                let is_again = is_worth_it && homes.is_here(home);
                 {
                     // Whoever calls from now on finds nobody looking, and looks themselves.
                     let mut learning = homes.0.learning.lock().unwrap_or_else(PoisonError::into_inner);
                     if again.notified().now_or_never().is_some() {
                         continue;
                     }
-                    if !is_here {
+                    if !is_again {
                         learning.remove(&key);
                         return;
                     }

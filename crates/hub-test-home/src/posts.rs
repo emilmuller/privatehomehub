@@ -26,7 +26,10 @@ pub fn ends(note: &str) -> String {
     let now = ZonedDateTime::now();
     let (until, why) = match () {
         () if note.contains("soon") => (now.saturating_add(90.minutes()), "Short trips are over by then"),
-        () if note.contains("tonight") => (now.date().saturating_add(1.day()).to_zoned_datetime(now.time_zone().clone()).unwrap_or(now), "It is about tonight"),
+        () if note.contains("tonight") => (
+            now.date().saturating_add(1.day()).to_zoned_datetime(now.time_zone().clone()).unwrap_or(now),
+            "It is about tonight",
+        ),
         () => return "stays".into(),
     };
     format!("{}: {why}", until.strftime("%Y-%m-%d %H:%M"))

@@ -7175,6 +7175,7 @@ dependencies = [
  "hub-protocol",
  "hub-release",
  "hub-safe",
+ "hub-service",
  "hub-vault",
  "hub-web",
  "jiff 1.1.1",
@@ -7319,6 +7320,7 @@ dependencies = [
  "hub-protocol",
  "hub-repeat-ui",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "serde_json",
  "tokio",
@@ -7475,6 +7477,7 @@ dependencies = [
  "hub-release",
  "hub-sites",
  "hub-ui",
+ "hub-views",
  "image",
  "jiff 1.1.1",
  "nucleo-matcher",
@@ -7505,6 +7508,7 @@ dependencies = [
  "hub-passkey",
  "hub-protocol",
  "hub-release",
+ "hub-service",
  "hub-tls",
  "hub-words",
  "image",
@@ -7528,6 +7532,23 @@ name = "hub-colors"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "hub-conformance"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "futures",
+ "hub-bridge",
+ "hub-protocol",
+ "hub-tls",
+ "serde_json",
+ "tokio",
+ "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -7639,6 +7660,7 @@ dependencies = [
  "hub-mail-ui",
  "hub-messages-ui",
  "hub-ui",
+ "hub-views",
  "hub-weather-ui",
  "jiff 1.1.1",
  "tracing",
@@ -7698,6 +7720,7 @@ dependencies = [
  "hub-stamp",
  "hub-sync",
  "hub-ui",
+ "hub-views",
  "hub-weather-ui",
  "hub-widgets-ui",
  "hub-wiki-ui",
@@ -7760,6 +7783,7 @@ dependencies = [
  "hub-runner-ui",
  "hub-sealed",
  "hub-ui",
+ "hub-views",
  "hub-written",
  "image",
  "jiff 1.1.1",
@@ -7981,6 +8005,7 @@ dependencies = [
  "hub-soundtrack",
  "hub-talk-ui",
  "hub-ui",
+ "hub-views",
  "image",
  "imara-diff",
  "jiff 1.1.1",
@@ -8002,6 +8027,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-files-ui",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "serde_json",
  "uuid",
@@ -8103,6 +8129,7 @@ dependencies = [
  "futures",
  "hub-autostart",
  "hub-client",
+ "hub-conformance",
  "hub-licenses",
  "hub-local",
  "hub-postgres",
@@ -8161,6 +8188,7 @@ dependencies = [
  "hub-words",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "percent-encoding",
  "serde",
  "serde_json",
  "sqlx",
@@ -8305,6 +8333,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "windows 0.62.2",
+ "windows-service",
 ]
 
 [[package]]
@@ -8626,7 +8655,6 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "dirs 7.0.0",
- "emojis",
  "futures",
  "gpui-kit",
  "hub-app",
@@ -8639,12 +8667,12 @@ dependencies = [
  "hub-map-ui",
  "hub-position",
  "hub-ui",
+ "hub-views",
  "image",
  "jiff 1.1.1",
  "thumbhash",
  "tokio",
  "tracing",
- "unicode-segmentation",
  "uuid",
 ]
 
@@ -8976,6 +9004,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "unicode-normalization",
@@ -9277,6 +9306,7 @@ dependencies = [
  "hub-changes",
  "hub-chat-ai",
  "hub-client",
+ "hub-conformance",
  "hub-contacts",
  "hub-crypto",
  "hub-day",
@@ -9313,6 +9343,8 @@ dependencies = [
  "hub-safe",
  "hub-screens",
  "hub-search-models",
+ "hub-service",
+ "hub-setup",
  "hub-sources",
  "hub-stamp",
  "hub-sync",
@@ -9347,8 +9379,24 @@ dependencies = [
  "url",
  "uuid",
  "webauthn-rs",
+ "windows 0.62.2",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "hub-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hub-keeper",
+ "rustix",
+ "self-replace",
+ "serde_json",
+ "tracing",
+ "windows 0.62.2",
+ "windows-registry 0.101.0",
+ "windows-service",
 ]
 
 [[package]]
@@ -9360,6 +9408,7 @@ dependencies = [
  "hub-keeper",
  "hub-protocol",
  "hub-release",
+ "hub-service",
  "russh",
  "self-replace",
  "serde",
@@ -9368,8 +9417,10 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
  "windows 0.62.2",
  "windows-registry 0.101.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -9506,6 +9557,7 @@ dependencies = [
 name = "hub-talk"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "blake3",
  "hub-homes",
@@ -9532,6 +9584,7 @@ dependencies = [
  "hub-client",
  "hub-elements-ui",
  "hub-ui",
+ "hub-views",
  "hub-written",
  "jiff 1.1.1",
  "tracing",
@@ -9684,6 +9737,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-views"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "emojis",
+ "hub-messenger",
+ "hub-protocol",
+ "hub-words",
+ "hub-written",
+ "imagesize",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "uuid",
+]
+
+[[package]]
 name = "hub-vision"
 version = "0.1.0"
 dependencies = [
@@ -9822,12 +9893,14 @@ dependencies = [
 name = "hub-wiki-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui-kit",
  "hub-app",
  "hub-client",
  "hub-elements-ui",
  "hub-find-ui",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "uuid",
 ]
@@ -21186,6 +21259,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a02baed928b12dbc90e3a37d1504af179d275e13427510f6bcded0607c9251a7"
 dependencies = [
  "windows-link 0.101.0",
+]
+
+[[package]]
+name = "windows-service"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "857224b3b211c6f3616921f081ee54721ee3ad2ace2fac6a6337e032f7b4dcf2"
+dependencies = [
+ "bitflags 2.13.2",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
