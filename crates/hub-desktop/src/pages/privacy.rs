@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Part, Section, audiences, seen_by, seen_by_means, seen_by_picture};
 use hub_client::protocol::{Audience, PersonSummary, Role};
-use hub_ui::{ActiveStyle, Card, Icon, heading, page, row};
+use hub_ui::{ActiveStyle, Card, Icon, StyledText, heading, page, row};
 
 const OWNER: &str = "What the owner can see";
 const STOPS: &str = "When you stop sharing";

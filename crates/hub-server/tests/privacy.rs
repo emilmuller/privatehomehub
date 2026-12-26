@@ -9,10 +9,10 @@
 mod common;
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -21,13 +21,16 @@ use common::{
     friends::{until, upload},
     model::model,
     owner,
-    people::Person as Talker,
     ways::{Way, ways},
 };
 use futures::StreamExt;
 use hub_client::{
     Error, Hub as FoundHub, Session,
-    protocol::{Audience, HubLink, accounts::NewAccount, apps::{Access, Allowed}},
+    protocol::{
+        Audience, HubLink,
+        accounts::NewAccount,
+        apps::{Access, Allowed},
+    },
 };
 use hub_pretend_mail::{PretendMail, Skills};
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
@@ -66,7 +69,7 @@ impl Somebody {
         });
         match asked.await {
             Ok(Ok(body)) => Ok(body),
-            Ok(Err(Error::Refused(problem))) => Err(format!("{:?}: {}", problem.code, problem.message)),
+            Ok(Err(Error::Refused(problem))) => Err(format!("{:?}: {}", problem.code, problem.title)),
             Ok(Err(other)) => Err(format!("{other:?}")),
             Err(_) => panic!("{} waits forever for {path}", self.name),
         }
@@ -97,7 +100,7 @@ const ZONE: &str = "Europe/Oslo";
 
 /// Somebody keeps one of everything that can be for `of`, each with `word` in it.
 async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) {
-    let today = Timestamp::now().to_zoned(TimeZone::get(ZONE).unwrap());
+    let today = Timestamp::now().to_zoned_datetime(TimeZone::get(ZONE).unwrap());
     let soon = |hours: i64| (&today + hours.hours()).strftime("%Y-%m-%dT%H:%M:%S").to_string();
     let calendar = json!({ "audience": of, "name": format!("Calendar {word}"), "color": "#3F7AE0" });
     let calendar = id(&who.does("POST", "/calendars", calendar).await);
@@ -113,7 +116,8 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) {
         "emails": [{ "value": format!("{word}@people.example") }], "addresses": [], "links": [],
     });
     who.does("POST", "/contacts", contact).await;
-    let fact = json!({ "audience": of, "about": child, "name": format!("Fact {word}"), "value": format!("It is {word}") });
+    let fact =
+        json!({ "audience": of, "about": child, "name": format!("Fact {word}"), "value": format!("It is {word}") });
     who.does("POST", "/facts", fact).await;
     let place = json!({
         "audience": of, "name": format!("Place {word}"), "address": format!("Road {word}"),
@@ -220,7 +224,8 @@ const AT_ONCE: usize = 24;
 
 /// These go on for as long as somebody listens, look at the whole world, or ask somebody outside.
 fn is_worth_a_look(way: &Way) -> bool {
-    let elsewhere = ["/map/", "/weather", "/locations", "/photos/towns", "/app/", "/helper/", "/hub/updates", "/backups/"];
+    let elsewhere =
+        ["/map/", "/weather", "/locations", "/photos/towns", "/app/", "/helper/", "/hub/updates", "/backups/"];
     way.method == "GET" && !elsewhere.iter().any(|start| way.path.starts_with(start))
 }
 
@@ -257,13 +262,14 @@ async fn looks_at_everything(who: &Somebody, ways: &[Way], child: &str) -> Seen 
             let mut paths = vec![Vec::<String>::new()];
             for blank in way.blanks() {
                 let words = small_words(who, blank).unwrap_or_else(|| ids.iter().cloned().collect());
-                let longer = paths.iter().flat_map(|path| {
+                let mut longer = Vec::new();
+                for path in &paths {
                     let of = path.iter().rfind(|part| part.len() == 36);
                     // An id belongs to the one before it if the hub names them in the same answer.
-                    let fits = |word: &String| of.is_none_or(|of| word.len() != 36 || seen.goes_with(of, word));
-                    words.iter().filter(move |word| fits(word)).map(|word| [path.clone(), vec![word.clone()]].concat())
-                });
-                paths = longer.collect();
+                    let fits = |word: &&String| of.is_none_or(|of| word.len() != 36 || seen.goes_with(of, word));
+                    longer.extend(words.iter().filter(fits).map(|word| [&path[..], &[word.clone()]].concat()));
+                }
+                paths = longer;
             }
             asks.extend(paths.iter().map(|path| way.filled(&path.iter().map(String::as_str).collect::<Vec<_>>())));
         }
@@ -397,7 +403,12 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["wiki", "wiki/pages"],
         r#"{"of":"private","id":"$id","folder":"","name":"mine","about":"","always":false,"private":false,"text":"mine","version":1}"#,
     ),
-    ("POST", "/wiki/{of}/sources", &["files", "calendar/events", "contacts"], r#"{"thing":{"source":"home","id":"$id"}}"#),
+    (
+        "POST",
+        "/wiki/{of}/sources",
+        &["files", "calendar/events", "contacts"],
+        r#"{"thing":{"source":"home","id":"$id"}}"#,
+    ),
     ("POST", "/wiki/{of}/sources", &["files"], r#"{"thing":{"source":"files","id":"$id"}}"#),
     ("POST", "/wiki/{of}/sources", &["mail/threads"], r#"{"thing":{"source":"mail","id":"$id"}}"#),
     ("POST", "/mail/drafts", &["mail/threads"], r#"{"begins":{"answer":"$id"}}"#),
@@ -416,7 +427,12 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/ai/conversations", &["ai/projects"], r#"{"title":"in yours","project":"$id"}"#),
     ("POST", "/ai/conversations/{id}/messages", &[], r#"{"content":[{"type":"text","text":"What did they say?"}]}"#),
     ("POST", "/ai/notifications/read", &["ai/notifications"], r#"["$id"]"#),
-    ("POST", "/ai/sharing/check", &["files"], r#"{"kind":"post","text":"","files":["$id"],"reach":{"audience":"home"}}"#),
+    (
+        "POST",
+        "/ai/sharing/check",
+        &["files"],
+        r#"{"kind":"post","text":"","files":["$id"],"reach":{"audience":"home"}}"#,
+    ),
     ("PUT", "/apps/{id}", &[], r#"{"areas":{"files":"write"},"private":true}"#),
     ("POST", "/access", &["files", "calendar/events", "contacts"], r#"{"source":"home","id":"$id"}"#),
     ("POST", "/access", &["files"], r#"{"source":"files","id":"$id"}"#),
@@ -448,9 +464,9 @@ async fn tries_everything(who: &Somebody, ways: &[Way], mine: &Seen, theirs: &Se
     // The method, the path and the body, with `$id` where the id goes.
     let mut tries: BTreeMap<(String, String, Option<String>), Vec<String>> = BTreeMap::new();
     for way in ways.iter().filter(|way| !is_about_people(way) && !way.path.contains("/map/")) {
-        let with_body = TRIES.iter().filter(|(method, path, ..)| {
-            *method == way.method && path.split('?').next() == Some(way.path.as_str())
-        });
+        let with_body = TRIES
+            .iter()
+            .filter(|(method, path, ..)| *method == way.method && path.split('?').next() == Some(way.path.as_str()));
         let mut bodies: Vec<(&str, &[&str], Option<&str>)> =
             with_body.map(|(_, path, areas, body)| (*path, *areas, Some(*body))).collect();
         if bodies.is_empty() && way.blanks().iter().any(|blank| small_words(who, blank).is_none()) {
@@ -499,7 +515,8 @@ async fn tries_everything(who: &Somebody, ways: &[Way], mine: &Seen, theirs: &Se
             for id in BTreeSet::from_iter(ids) {
                 let answer = ask(&method, &path, &body, &id).await;
                 if answer != nothing {
-                    let short = |answer: &Result<String, String>| format!("{answer:?}").chars().take(300).collect::<String>();
+                    let short =
+                        |answer: &Result<String, String>| format!("{answer:?}").chars().take(300).collect::<String>();
                     found.push(format!(
                         "{} {method} {path} {} with {id}\n   got {}\n   but {} for nothing",
                         who.name,
@@ -603,7 +620,8 @@ async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String]) 
         }
         answer
     };
-    for database in ["home", "private", "Emil", "Anna", "Leo", "Parents", "vault", "mail", "chats", "files", "postgres"] {
+    for database in ["home", "private", "Emil", "Anna", "Leo", "Parents", "vault", "mail", "chats", "files", "postgres"]
+    {
         for word in words {
             let (start, end) = word.split_at(4);
             let everywhere = format!(
@@ -647,9 +665,9 @@ fn plain_in(folder: &Path, word: &str, not_in: &str) -> Vec<String> {
             if entry.file_name() != not_in {
                 found.extend(plain_in(&path, word, not_in));
             }
-        } else if fs::read(&path).is_ok_and(|content| {
-            content.windows(word.len()).any(|part| part.eq_ignore_ascii_case(word.as_bytes()))
-        }) || says(&entry.file_name().to_string_lossy(), word)
+        } else if fs::read(&path)
+            .is_ok_and(|content| content.windows(word.len()).any(|part| part.eq_ignore_ascii_case(word.as_bytes())))
+            || says(&entry.file_name().to_string_lossy(), word)
         {
             found.push(path.display().to_string());
         }
@@ -730,7 +748,9 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
             }
         }
         let known: HashSet<&String> = all[at].ids.values().flatten().collect();
-        let ids = all.iter().flat_map(|seen| ["files", "mail/threads", "contacts", "ai/conversations"].map(|it| seen.ids.get(it)));
+        let ids = all
+            .iter()
+            .flat_map(|seen| ["files", "mail/threads", "contacts", "ai/conversations"].map(|it| seen.ids.get(it)));
         let ids: BTreeSet<String> = ids.flatten().flatten().filter(|id| !known.contains(id)).cloned().collect();
         found.extend(asks_the_databases(app, &theirs, &Vec::from_iter(ids)).await);
         println!("{} asked the databases after {:?}", app.who.name, started().elapsed());

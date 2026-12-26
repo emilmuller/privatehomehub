@@ -6,6 +6,7 @@ use hub_client::{
     Session,
     protocol::{Audience, calendar::CalendarContent},
 };
+use hub_colors::Hue;
 use uuid::Uuid;
 
 use crate::{calendar, chats, family::Family};
@@ -26,7 +27,7 @@ pub async fn plan_a_party(family: &Family, data: &Path) -> anyhow::Result<()> {
     let group = bob.add_group("Rose's birthday".into(), people).await?;
     let of = Audience::Circle(group.id);
 
-    let plans = calendar::add(alice, of, "Rose's birthday", "#D9508A", Some("🎂"), CalendarContent::Events).await?;
+    let plans = calendar::add(alice, of, "Rose's birthday", Hue::Pink, Some("🎂"), CalendarContent::Events).await?;
     calendar::plan(alice, plans, &[(1, "Order the cake on Tuesday 17:00"), (2, "Party on Saturday 15:00-19:00")])
         .await?;
 

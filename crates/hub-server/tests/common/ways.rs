@@ -66,11 +66,12 @@ pub fn ways() -> Vec<Way> {
             };
             let path = path.replace("{{", "{").replace("}}", "}");
             let handlers = until_closed(rest);
-            let methods = [("GET", "get("), ("POST", "post("), ("PUT", "put("), ("PATCH", "patch("), ("DELETE", "delete(")];
+            let methods =
+                [("GET", "get("), ("POST", "post("), ("PUT", "put("), ("PATCH", "patch("), ("DELETE", "delete(")];
             for (method, call) in methods {
-                let is_there = handlers.match_indices(call).any(|(at, _)| {
-                    !handlers[..at].ends_with(|before: char| before.is_alphanumeric() || before == '_')
-                });
+                let is_there = handlers
+                    .match_indices(call)
+                    .any(|(at, _)| !handlers[..at].ends_with(|before: char| before.is_alphanumeric() || before == '_'));
                 if !is_there {
                     continue;
                 }
