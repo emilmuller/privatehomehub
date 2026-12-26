@@ -38,7 +38,7 @@ pub fn ends(note: &str) -> String {
 /// Writes something as if it was some time ago.
 async fn write(who: &Session, hours: i64, text: &str, photos: Vec<Uuid>, homes: Vec<Uuid>) -> anyhow::Result<Topic> {
     let at = Timestamp::now().checked_sub(SignedDuration::from_hours(hours))?;
-    let new = NewPost { id: None, text: text.into(), photos, homes, at: Some(at) };
+    let new = NewPost { text: text.into(), photos, homes, at: Some(at), ..NewPost::default() };
     Ok(Topic::Post(who.write_post(&new).await?.id))
 }
 

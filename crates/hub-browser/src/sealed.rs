@@ -2,7 +2,7 @@
 
 use std::sync::{
     Arc, Weak,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicU64, Ordering},
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -10,7 +10,7 @@ use futures::future::BoxFuture;
 use hub_sealed::{ADDRESS, Begin, Said, Tell, is_ours};
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Mutex, broadcast, mpsc, watch},
+    sync::{broadcast, mpsc},
     task::JoinHandle,
 };
 
@@ -66,16 +66,8 @@ impl Sealed {
             .call(None, "Target.attachToTarget", json!({ "targetId": made["targetId"], "flatten": true }))
             .await?;
         let session = attached["sessionId"].as_str().unwrap_or_default().to_owned();
-        let shown = Arc::new(Shown {
-            front: watch::Sender::new(session.clone()),
-            size: watch::Sender::new(size),
-            sights: broadcast::Sender::new(16),
-            fitted: Mutex::default(),
-            filming: Mutex::default(),
-            looks: watch::Sender::default(),
-            is_private: AtomicBool::new(false),
-            says_yes: AtomicBool::new(false),
-        });
+        let shown = Arc::new(Shown::new(size, false));
+        shown.front.send_replace(session.clone());
         let view = View { connection: connection.clone(), shown };
         let (say, said) = mpsc::channel(MOST_WAITING);
         // From before anything can happen on.

@@ -10,7 +10,7 @@ use gpui_kit::{
     Task, Window, canvas, div, img, px,
 };
 use hub_app::{Account, online};
-use hub_client::protocol::ai::browser::{BrowserNews, Glimpse};
+use hub_client::protocol::ai::browser::{BrowserNews, Glimpse, SignInState};
 use hub_ui::{
     ActiveStyle, AssistantIcon, Icon, StyledText, dialog_content, high,
     motion::{MOVES, Moves as _},
@@ -43,6 +43,7 @@ pub struct Watch {
     size: (f32, f32),
     address: SharedString,
     title: SharedString,
+    sign_in: SignInState,
     /// Where the assistant has pressed last, and how often it has pressed so far.
     pointer: Option<(f32, f32)>,
     presses: usize,
@@ -105,6 +106,7 @@ impl Watch {
             size: (1280., 900.),
             address: SharedString::default(),
             title: SharedString::default(),
+            sign_in: SignInState::default(),
             pointer: None,
             presses: 0,
             place: Rc::default(),
@@ -125,6 +127,7 @@ impl Watch {
         match news {
             BrowserNews::Size { width, height } => self.size = (width.max(1) as f32, height.max(1) as f32),
             BrowserNews::Page { address, title } => (self.address, self.title) = (address.into(), title.into()),
+            BrowserNews::SignIn { is } => self.sign_in = is,
             BrowserNews::Pointer { x, y } => {
                 self.presses += 1;
                 self.pointer = Some((x, y));
@@ -150,6 +153,11 @@ impl Watch {
     /// Whether there is something to see yet.
     pub fn is_there(&self) -> bool {
         self.image.is_some()
+    }
+
+    /// How far somebody is with signing in there.
+    pub fn sign_in(&self) -> SignInState {
+        self.sign_in
     }
 
     pub fn address(&self) -> SharedString {
