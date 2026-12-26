@@ -15,6 +15,7 @@
 //! What a mail says comes from outside and could try to talk the AI into something. So the models that look at mails by
 //! themselves can do nothing but fill in a form.
 
+mod account;
 mod asked;
 mod care;
 mod codes;
@@ -51,7 +52,7 @@ use std::{
 
 use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
-use hub_accounts::{Account, Accounts, OTHER, Part, typed_name, typed_passwords};
+use hub_accounts::{Account, Accounts};
 use hub_ai::{Message, Reply, ToolDefinition};
 use hub_calendar::{CalendarError, Calendars};
 use hub_contacts::{Contacts, ContactsError};
@@ -64,12 +65,10 @@ use hub_papers::{Papers, PapersError};
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
     Destination, Era,
-    accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
     ai::{AiChoice, Schedule},
     mail::{
-        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindNews, FindThreads, FoundService,
-        MAIL, MailAccess, MailFile, MailNews, Mailbox, MailboxDetails, MailboxState, NewMailbox, Party, Rule, Thread,
-        Threads,
+        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindNews, FindThreads, MAIL, MailAccess,
+        MailFile, MailNews, Mailbox, MailboxDetails, MailboxState, Party, Rule, Thread, Threads,
     },
     notices::{Thing, ThingKind},
     papers::Paper,
@@ -329,164 +328,6 @@ impl Mail {
 
     // Mailboxes
 
-    pub fn services(&self) -> Vec<Service> {
-        self.accounts().services(Part::Mail)
-    }
-
-    /// Finds out where the mail of an address is.
-    pub async fn find_service(&self, email: &str) -> Result<FoundService> {
-        let email = typed_name(email).to_lowercase();
-        let Some(service) = self.accounts().service_of(&email, Part::Mail).filter(|_| is_address(&email)) else {
-            return invalid("This isn't an email address");
-        };
-        if service.id != OTHER {
-            return Ok(FoundService { service, needs_servers: false });
-        }
-        Ok(match self.look_for(&email).await {
-            Some(Leads::ToService(id)) => {
-                let service = self.accounts().service(id, Part::Mail).unwrap_or(service);
-                FoundService { service, needs_servers: false }
-            }
-            Some(Leads::To(_)) => FoundService { service, needs_servers: false },
-            None => FoundService { service, needs_servers: true },
-        })
-    }
-
-    async fn look_for(&self, email: &str) -> Option<Leads> {
-        if let Some(pretend) = self.0.lines.pretend_for(email) {
-            return Some(Leads::To(pretend.clone()));
-        }
-        let domain = email.rsplit('@').next()?;
-        match server::find(&self.0.setup.internet, domain).await {
-            Some(found) => Some(found),
-            None => self.0.lines.guess(domain).await.map(Leads::To),
-        }
-    }
-
-    /// The servers of an address at a service that the hub knows.
-    fn known_servers(&self, service: &str, email: &str) -> Option<Servers> {
-        if let Some(pretend) = self.0.lines.pretend_for(email) {
-            return Some(pretend.clone());
-        }
-        let (has, sends) = hub_accounts::servers_for_mail(service)?;
-        Some(Servers { has: Server::read(has, IMAP_PORT)?, sends: Server::read(sends, SMTP_PORT)?, login: None })
-    }
-
-    pub fn begin_sign_in(&self, reader: Reader, wanted: &BeginSignIn) -> Result<SignInPage> {
-        Ok(self.accounts().begin(reader.user, Part::Mail, wanted)?)
-    }
-
-    pub async fn finish_sign_in(&self, reader: Reader, finish: &FinishSignIn) -> Result<Mailbox> {
-        let account = self.accounts().finish(reader.user, finish).await?;
-        let servers = self.known_servers(&account.service, &account.username).ok_or(MailError::NotFound)?;
-        let servers = self.let_in(&account, servers).await?;
-        self.keep_mailbox(reader, account, servers).await
-    }
-
-    /// Lets the hub into a mailbox with a password, or again if it is here already.
-    pub async fn add_mailbox(&self, reader: Reader, new: NewMailbox) -> Result<Mailbox> {
-        let email = typed_name(&new.account.username).to_lowercase();
-        let passwords = typed_passwords(&new.account.password);
-        if !is_address(&email) || passwords.is_empty() {
-            return invalid("Enter an email address and a password");
-        }
-        let service = &new.account.service;
-        let name = match self.accounts().service(service, Part::Mail) {
-            Some(Service { sign_in: SignIn::Password { .. }, name, .. }) => name,
-            Some(_) => return invalid("This provider doesn't allow signing in with a password"),
-            None => return invalid("The hub doesn't support this provider"),
-        };
-        let said = new.account.address.as_deref().filter(|text| !text.trim().is_empty());
-        let servers = match (said, new.sends.as_deref().filter(|text| !text.trim().is_empty())) {
-            (Some(has), Some(sends)) => {
-                let both = (Server::read(has, IMAP_PORT), Server::read(sends, SMTP_PORT));
-                let (Some(has), Some(sends)) = both else {
-                    return invalid("These server names are invalid. They look like mail.example.com");
-                };
-                Servers { has, sends, login: None }
-            }
-            (None, None) => match self.known_servers(service, &email) {
-                Some(servers) => servers,
-                None => match self.look_for(&email).await {
-                    Some(Leads::To(servers)) => servers,
-                    _ => {
-                        return invalid(
-                            "Enter the IMAP and SMTP servers. You can find them on the provider's help pages",
-                        );
-                    }
-                },
-            },
-            _ => return invalid("Enter both servers: IMAP for incoming mail and SMTP for outgoing mail"),
-        };
-        for password in passwords {
-            let account = Account::new(reader.user, service, &email, &password);
-            match self.let_in(&account, servers.clone()).await {
-                Ok(servers) => return self.keep_mailbox(reader, account, servers).await,
-                Err(Trouble::Wrong) => {}
-                Err(other) => return Err(other.into()),
-            }
-        }
-        Err(MailError::Service(match service.as_str() {
-            OTHER => {
-                "The provider didn't accept this email address and password. If you use two-factor authentication \
-                      there, you need an app password"
-                    .into()
-            }
-            _ => format!(
-                "{name} didn't accept this email address and app password. Check the address, or create a new app \
-                 password and paste it here"
-            ),
-        }))
-    }
-
-    /// Finds out whether the hub gets into the mail of an account, and answers how.
-    async fn let_in(&self, account: &Account, servers: Servers) -> Result<Servers, Trouble> {
-        let address = account.username.to_lowercase();
-        let proof = self.accounts().proof(account).await?;
-        let mut ways = vec![servers.clone()];
-        if account.service == OTHER && servers.login.is_none() {
-            // Smaller services often know people only by the first half of their address.
-            ways.push(Servers { login: address.split('@').next().map(str::to_owned), ..servers });
-        }
-        for servers in ways {
-            match self.0.lines.enter(&servers, &address, &proof).await {
-                Ok(mut room) => {
-                    let _ = room.logout().await;
-                    return Ok(servers);
-                }
-                Err(Trouble::Wrong) => {}
-                Err(other) => return Err(other),
-            }
-        }
-        Err(Trouble::Wrong)
-    }
-
-    /// Keeps an account whose mail can be read.
-    async fn keep_mailbox(&self, reader: Reader, mut account: Account, servers: Servers) -> Result<Mailbox> {
-        let address = account.username.to_lowercase();
-        let known = self.accounts_of(reader.user)?.into_iter().find(|known| known.username.to_lowercase() == address);
-        let uses = Use { servers: Some(servers) };
-        match known {
-            Some(known) => {
-                account = self.accounts().change(reader.user, known.id, |known| {
-                    known.sign_in_like(&account);
-                    known.use_for(PART, &uses);
-                    known.clone()
-                })?;
-            }
-            None => {
-                account.use_for(PART, &uses);
-                self.accounts().add(&account)?;
-            }
-        }
-        let person = self.0.setup.home.person(reader.person).await?;
-        let name = person.map(|person| person.name).unwrap_or_default();
-        self.store(reader.user).await?.add_mailbox(account.id, &address, &name).await?;
-        self.start_over(reader.user, account.id);
-        self.tell(reader.user, MAIL);
-        self.mailbox(reader, account.id).await
-    }
-
     pub async fn mailboxes(&self, reader: Reader) -> Result<Vec<Mailbox>> {
         let accounts = self.accounts_of(reader.user)?;
         if accounts.is_empty() {
@@ -503,7 +344,7 @@ impl Mail {
             let is_closed = reader.is_assistant && access == MailAccess::Off;
             mailboxes.push(Mailbox {
                 id: row.id,
-                service: self.accounts().about(account, Part::Mail).service,
+                service: self.accounts().service_with(account),
                 address: row.address,
                 details: MailboxDetails {
                     name: row.name,
@@ -549,21 +390,6 @@ impl Mail {
         store.set_away(id, away).await?;
         self.tell(reader.user, MAIL);
         self.mailbox(reader, id).await
-    }
-
-    /// Lets go of a mailbox. Its mail disappears here, and nothing changes there.
-    pub async fn remove_mailbox(&self, reader: Reader, id: Uuid) -> Result<()> {
-        let account = self.accounts().get(reader.user, id)?;
-        if servers_of(&account).is_none() {
-            return Err(MailError::NotFound);
-        }
-        self.accounts().remove(reader.user, id)?;
-        lock(&self.0.workers).remove(&id);
-        self.accounts().give_back(&account).await;
-        self.store(reader.user).await?.remove_mailbox(id).await?;
-        self.forget_what_was_fetched(reader.user, id).await;
-        self.tell(reader.user, MAIL);
-        Ok(())
     }
 
     // Conversations

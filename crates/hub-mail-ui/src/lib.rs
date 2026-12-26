@@ -3,7 +3,7 @@
 //! - [`post`] is what the app knows whatever window is open: the mailboxes, how much is new, and what is being written.
 //! - [`page`] is the whole page, with the [`shelf`](page) somebody looks at. [`lines`] draws the conversations on it.
 //! - [`reading`] is one conversation, and [`composer`] where people write.
-//! - [`connect`] lets the hub into a mailbox, and [`access`] says how much of it the assistant gets.
+//! - [`mailbox`] is what people choose about each, and [`access`] says how much of it the assistant gets.
 //! - [`who`] is about the people behind the addresses.
 //! - [`words`] has everything that is only about words, so that it can be tested without a window.
 
@@ -12,7 +12,6 @@ mod activity;
 mod assistant;
 mod away;
 mod composer;
-mod connect;
 mod designed;
 mod email;
 mod filter;
@@ -24,6 +23,7 @@ mod leaving;
 mod lines;
 mod links;
 mod looks;
+mod mailbox;
 mod overview;
 mod page;
 mod post;
@@ -43,8 +43,9 @@ pub use email::Email;
 use std::rc::Rc;
 
 use gpui_kit::{App, prelude::*};
+use hub_accounts_ui::offer_part;
 use hub_app::{Account, Handed, HandedKind, Handles, Section, Taker, did_not_work, go_to_and, offer_access, online};
-use hub_client::protocol::mail::Party;
+use hub_client::protocol::{accounts::Part, mail::Party};
 use hub_ui::Icon;
 use uuid::Uuid;
 
@@ -58,6 +59,7 @@ pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| pa
     .starts(|cx| {
         drop(post::Post::of(cx));
         offer_access(MAIL.id, |cx| cx.new(access::AccessRow::new).into(), cx);
+        offer_part(Part::Mail, mailbox::MailboxSettings::new, cx);
     })
     .opens(|thing, _| {
         let mail = thing.is("mail", "mail")?;

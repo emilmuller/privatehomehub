@@ -11,14 +11,14 @@ impl MailPage {
                 MailboxState::Trouble { reason } => ("can't be reached right now", reason, false),
                 _ => return None,
             };
-            let about = mailbox.clone();
+            let about = mailbox.id;
             let notice = Notice::new(Tone::Caution, format!("{} {title}", mailbox.address)).text(reason.clone()).when(
                 signs_in,
                 |this| {
                     this.child(
                         div().pt(px(8.)).flex().child(
                             Button::new("again", "Sign in again")
-                                .on_click(move |_, window, cx| Connect::look_at(about.clone(), true, window, cx)),
+                                .on_click(move |_, window, cx| look_at_mailbox(about, window, cx)),
                         ),
                     )
                 },
