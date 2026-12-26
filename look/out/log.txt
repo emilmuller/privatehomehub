@@ -52,3 +52,4 @@
 17:59:32 did 48-start-pin.ps1: 0 after 22 s
 18:00:07 did 49-build.sh: 0 after 27 s
 18:00:31 did 50-install.ps1: 0 after 22 s
+18:01:00 did 51-small.ps1: 0 after 27 s
