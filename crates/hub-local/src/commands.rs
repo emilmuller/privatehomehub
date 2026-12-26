@@ -426,7 +426,7 @@ async fn take_turn(all: &Mutex<Vec<Arc<Job>>>, job: &Arc<Job>, at_once: usize) {
         if !has_told {
             let what = first.heavy.as_deref().unwrap_or(&first.command);
             let place = if first.step.conversation == job.step.conversation { "" } else { " in another chat" };
-            Tell(job.clone()).tell(&format!("Waiting for `{what}`{place}"));
+            Tell(job.clone()).tell(&format!("Waiting for “{what}”{place}"));
             has_told = true;
         }
         // Another one can end sooner, or turn out to be a server.

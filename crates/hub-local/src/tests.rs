@@ -713,7 +713,7 @@ async fn heavy_commands_wait_for_their_turn() {
     let mut waits = false;
     while let Ok(told) = here.told.try_recv() {
         if let Happened::Now(command, _) = told {
-            waits |= command.printed.contains("Waiting for `cargo test` in another chat");
+            waits |= command.printed.contains("Waiting for “cargo test” in another chat");
         }
     }
     assert!(waits);
