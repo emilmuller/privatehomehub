@@ -106,13 +106,6 @@ impl Place {
             Self::Private => return Ok(Spot::There(Audience::Private)),
             Self::Group(name) => name,
         };
-        let me = match &account.works_for {
-            WorksFor::Person { person, .. } => *person,
-            WorksFor::Group(_) => return Err(Failure("Leave out who can see it. It is for this group".into())),
-            WorksFor::Chat(_) | WorksFor::Home => {
-                return Err(Failure("There are no groups here. Use home or private".into()));
-            }
-        };
         let groups = account.groups.all();
         let is_called = |other: &str| other.to_lowercase() == name.to_lowercase();
         let known = groups
@@ -121,6 +114,16 @@ impl Place {
         if let Some(group) = known {
             return Ok(Spot::There(Audience::Circle(group.id)));
         }
+        let me = match &account.works_for {
+            WorksFor::Person { person, .. } => *person,
+            WorksFor::Group(_) => return Err(Failure("Leave out who can see it. It is for this group".into())),
+            WorksFor::Chat(_) | WorksFor::Home => {
+                let names = account.groups.names().await?;
+                let known = names.all().iter().map(|group| names.of(Audience::Circle(group.id)));
+                let known = ["home".to_owned(), "private".to_owned()].into_iter().chain(known).collect::<Vec<_>>();
+                return Err(Failure(format!("There is no such group here. Use one of these: {}", known.join(", "))));
+            }
+        };
         let mut others = people(account, name).await?;
         others.retain(|id| *id != me);
         Ok(match account.groups.of_exactly(&others) {

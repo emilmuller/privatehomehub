@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use hub_protocol::wiki::with_notes;
+use markdown::{ParseOptions, mdast::Node};
 
 /// A line of a page as somebody wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -243,6 +244,33 @@ pub fn without_links(text: &str) -> String {
     read + rest
 }
 
+/// A line without any signs, for where it stands alone. A row of a table is its cells beside each other.
+pub fn plain(line: &str) -> String {
+    let line = without_links(line);
+    if let Some(row) = line.trim().strip_prefix('|') {
+        let cells = row.split('|').map(str::trim);
+        return cells.filter(|cell| cell.contains(char::is_alphanumeric)).collect::<Vec<_>>().join(", ");
+    }
+    fn read(node: &Node, words: &mut String) {
+        match node {
+            Node::Text(text) => *words += &text.value,
+            Node::InlineCode(code) => *words += &code.value,
+            Node::Code(code) => *words += &code.value,
+            Node::Html(html) => *words += &html.value,
+            Node::InlineMath(formula) => *words += &formula.value,
+            Node::Image(image) => *words += &image.alt,
+            Node::Break(_) => words.push(' '),
+            _ => node.children().into_iter().flatten().for_each(|inside| read(inside, words)),
+        }
+    }
+    let mut words = String::with_capacity(line.len());
+    match markdown::to_mdast(line.trim(), &ParseOptions::gfm()) {
+        Ok(root) => read(&root, &mut words),
+        Err(_) => words = line,
+    }
+    words.trim().to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +345,21 @@ Size 38 since the autumn. [^1][^2]
         let is_same_line = matches!(&changes[..], [Change::Add(None, new), Change::Replace(0, line)]
             if new[0].text.starts_with("Noah") && line.text.starts_with("Emma"));
         assert!(is_same_line, "{changes:?}");
+    }
+
+    #[test]
+    fn a_line_can_stand_alone() {
+        for (line, words) in [
+            ("- Size **38** since `autumn`", "Size 38 since autumn"),
+            ("- [x] See [[Paint|the colors]] or [this](https://a.example)", "See the colors or this"),
+            ("1. First", "First"),
+            ("## Service", "Service"),
+            ("| E04 | Too little *water* | 1.5 bar |", "E04, Too little *water*, 1.5 bar"),
+            ("|---|:-:|", ""),
+            ("Costs 2 * 3 kr", "Costs 2 * 3 kr"),
+        ] {
+            assert_eq!(plain(line), words);
+        }
     }
 
     #[test]

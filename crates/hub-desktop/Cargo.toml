@@ -38,6 +38,7 @@ hub-homes-ui.workspace = true
 hub-house-ui.workspace = true
 hub-import-ui.workspace = true
 hub-keeper.workspace = true
+hub-licenses.workspace = true
 hub-mail-ui.workspace = true
 hub-map-ui.workspace = true
 hub-messages-ui.workspace = true

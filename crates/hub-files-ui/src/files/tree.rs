@@ -5,7 +5,9 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ExternalPaths, MouseButton, MouseDownEvent, Role, SharedString, Stateful,
     Task, Window, div, px,
 };
-use hub_app::{Circles, DraggedFiles, ToShare, edit_group, faces, go_to, share};
+use hub_app::{
+    Circles, DraggedFiles, ToShare, add_group, edit_group, faces, go_to, group_face, named_group, open_group, share,
+};
 use hub_client::protocol::{Audience, Circle, homes::FILES};
 use hub_ui::{
     ActiveStyle, AskName, Branch, Edge, FileIcon, Icon, ListKey, Picked, Scrolls, Side, Tools, branches, fold_arrow,
@@ -248,6 +250,9 @@ impl Explorer {
                 let sign = shared_by.map(|home| div().flex_none().ml_auto().child(home_sign(&home, px(16.))));
                 self.tree_keys.item_with(id, FileIcon::folder(), name, None, is_here, cx).children(sign)
             }
+            Where::Top(space) if let Some(group) = named_group(space, cx) => {
+                self.tree_keys.item_with(id, group_face(group, px(18.), cx), name, None, is_here, cx)
+            }
             Where::Top(space) => {
                 let faces = faces(space, 16., c.window, cx);
                 self.tree_keys.item(id, place.icon(), name, is_here, cx).children(faces)
@@ -306,7 +311,9 @@ impl Explorer {
             Share(ToShare),
             Rename,
             Trash,
-            Group(Circle),
+            OpenGroup(Uuid),
+            EditGroup(Circle),
+            NewGroup,
         }
         let mut all = vec![
             (Picked::from("Open").icon(Icon::Eye), Act::Open),
@@ -322,7 +329,11 @@ impl Explorer {
         if let Where::Top(Audience::Circle(id)) = place
             && let Some(group) = Circles::get(id, cx).filter(|circle| circle.name.is_some())
         {
-            all.push((Picked::from("Edit group").icon(Icon::Edit).divided(), Act::Group(group.clone())));
+            all.push((Picked::from("Open group").icon(Icon::Named("group")).divided(), Act::OpenGroup(id)));
+            all.push((Picked::from("Edit group").icon(Icon::Edit), Act::EditGroup(group.clone())));
+        }
+        if let Where::Top(Audience::Home | Audience::Private) = place {
+            all.push((Picked::from("New group").icon(Icon::Named("group")).divided(), Act::NewGroup));
         }
         if let Where::Folder(id) = place {
             let pinned = self.habits.read(cx).pinned().contains(&id);
@@ -352,7 +363,9 @@ impl Explorer {
                 Act::Share(thing) => share(thing, window, cx),
                 Act::Rename => page.rename_place(&place, window, cx),
                 Act::Trash => page.trash_place(&place, window, cx),
-                Act::Group(group) => edit_group(group, window, cx),
+                Act::OpenGroup(id) => open_group(id, window, cx),
+                Act::EditGroup(group) => edit_group(group, window, cx),
+                Act::NewGroup => add_group(window, cx),
                 Act::Pin(id, pin) => page.habits.update(cx, |habits, cx| habits.pin(id, pin, cx)),
             });
         };

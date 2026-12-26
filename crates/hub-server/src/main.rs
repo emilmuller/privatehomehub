@@ -58,6 +58,8 @@ enum Command {
         #[command(subcommand)]
         action: Option<RestorePointAction>,
     },
+    /// Show the open source software in the hub and its licenses.
+    Licenses,
 }
 
 #[derive(Subcommand)]
@@ -105,6 +107,7 @@ async fn start() -> anyhow::Result<ExitCode> {
         }
         Some(Command::Stop) => stop(&config).await,
         Some(Command::StartByItself { on }) => start_by_itself(&config, on),
+        Some(Command::Licenses) => Ok(hub_licenses::print()?),
         // Not next to an existing hub like the other commands: there is none yet.
         Some(Command::Restore { folder, place }) => restore(&config, folder, place).await,
         Some(command) => {
@@ -214,6 +217,7 @@ async fn maintain(maintenance: &Maintenance, command: Command) -> anyhow::Result
         | Command::Install { .. }
         | Command::Stop
         | Command::StartByItself { .. }
+        | Command::Licenses
         | Command::Restore { .. } => {
             unreachable!("handled above")
         }

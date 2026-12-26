@@ -53,7 +53,7 @@ pub fn init(cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Some(deed) = told.recv().await {
             cx.update(|cx| match deed {
-                FieldDeed::Clicked(place) => assistant_panel::open_at(Stand::At(place), cx),
+                FieldDeed::Clicked(place, pressed) => assistant_panel::open_at(Stand::At { place, pressed }, cx),
                 FieldDeed::Chosen(entry) => {
                     if let Some((_, does)) = MENU.get(entry) {
                         does(cx);
