@@ -9,3 +9,4 @@
 16:54:30 did 5-pin-window.ps1: 0 after 31 s
 16:54:48 did 6-pin-start.ps1: 0 after 15 s
 16:55:29 did 7-update.ps1: 0 after 39 s
+16:55:49 did 8-ask.ps1: 0 after 18 s

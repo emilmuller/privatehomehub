@@ -1,0 +1,32 @@
+--- what Windows starts
+Private Home Hub = "C:\Users\runneradmin\AppData\Local\Programs\PrivateHomeHub\homehub.exe" --quiet
+closed: 
+closed: 
+--- closed
+10348 1920x48 at 0,1032 [Shell_TrayWnd] 
+5768 1256x828 at 0,204 [GpuiFast::Window] A third birthday, for Rose - Assistant   <- in front
+5768 996x728 at 924,8 [GpuiFast::Window] Messages
+10348 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1188 346x267 at 104,73 [#32770] Performance Options
+4092 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+10188 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+5768 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+5768 362x172 at 1548,200 [GpuiFast::Window] Weather
+5768 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5768 362x172 at 1548,564 [GpuiFast::Window] For you
+10348 1920x1080 at 0,0 [Progman] Program Manager
+nothing called New question
+--- after a click on it
+10348 1920x48 at 0,1032 [Shell_TrayWnd] 
+5768 1256x828 at 0,204 [GpuiFast::Window] A third birthday, for Rose - Assistant   <- in front
+5768 996x728 at 924,8 [GpuiFast::Window] Messages
+10348 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1188 346x267 at 104,73 [#32770] Performance Options
+4092 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+10188 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+5768 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+5768 362x172 at 1548,200 [GpuiFast::Window] Weather
+5768 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5768 362x172 at 1548,564 [GpuiFast::Window] For you
+10348 1920x1080 at 0,0 [Progman] Program Manager
+closed: 
