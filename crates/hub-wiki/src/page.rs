@@ -191,7 +191,8 @@ pub(crate) struct Source {
     pub added_at: SqlTimestamp,
 }
 
-pub(crate) const PAGE: &str = "id, folder, name, always, applies_to, origin, known_as, former, version, numbered, added_by";
+pub(crate) const PAGE: &str =
+    "id, folder, name, always, applies_to, origin, known_as, former, version, numbered, added_by";
 pub(crate) const LINE: &str = "id, page, number, place, about, text, gap, by_person, by_name, private, made_in, \
                                made_at, against, check_on,
                                (select coalesce(jsonb_agg(jsonb_build_object(

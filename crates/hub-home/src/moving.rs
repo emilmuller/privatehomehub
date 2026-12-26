@@ -163,7 +163,9 @@ const TRIES: u32 = 6;
 pub async fn move_between(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
     for tried in 1..=TRIES {
         match move_once(from, to, family, what).await {
-            Err(HomeError::Database(error)) if is_overtaken(&error) => tracing::debug!(tried, "Moves it again: {error}"),
+            Err(HomeError::Database(error)) if is_overtaken(&error) => {
+                tracing::debug!(tried, "Moves it again: {error}")
+            }
             done => return done,
         }
         tokio::time::sleep(Duration::from_millis(20) * tried * tried).await;
