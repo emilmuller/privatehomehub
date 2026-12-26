@@ -1,14 +1,18 @@
 //! Questions and forms. Each is a small window of its own, so it can be moved away from what it is about, and it is as
 //! high as what is in it.
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Role, SharedString,
-    Size, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, actions, canvas, div,
-    point, px, size,
+    Size, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, actions,
+    canvas, div, point, px, size,
 };
 
 use crate::{
@@ -61,6 +65,21 @@ impl Global for Heights {}
 struct Open(Vec<AnyWindowHandle>, HashMap<SharedString, AnyWindowHandle>);
 
 impl Global for Open {}
+
+/// The windows that close as soon as somebody goes to another one.
+#[derive(Default)]
+struct Passing(HashSet<WindowId>);
+
+impl Global for Passing {}
+
+/// Says that this window closes as soon as somebody goes to another one, such as the search. What it opens then stands
+/// by itself. On Windows, a dialog closes together with the window that it belongs to.
+pub fn closes_by_itself(window: &Window, cx: &mut App) {
+    let open: Vec<_> = cx.windows().iter().map(|window| window.window_id()).collect();
+    let passing = &mut cx.default_global::<Passing>().0;
+    passing.retain(|window| open.contains(window));
+    passing.insert(window.window_handle().window_id());
+}
 
 /// Opens a dialog. The window it belongs to waits until it is closed.
 ///
@@ -128,8 +147,10 @@ fn open<A: Into<Asked>>(
     cx: &mut App,
 ) {
     let width = wide(width.into());
+    let is_passing = |all: &Passing| all.0.contains(&window.window_handle().window_id());
     let kind = match look {
         Look::Beside => WindowKind::Floating,
+        _ if cx.try_global().is_some_and(is_passing) => WindowKind::Floating,
         Look::Dialog | Look::Question => WindowKind::Dialog,
     };
     // The first time nobody knows how high it will be, so it leaves room to grow.

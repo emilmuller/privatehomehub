@@ -15,7 +15,7 @@ use gpui_kit::{
     size,
 };
 use hub_ui::{
-    ActiveStyle, FLOATING_SHADOW, StyledText, floating_sheet, glides, menu_layer,
+    ActiveStyle, FLOATING_SHADOW, StyledText, closes_by_itself, floating_sheet, glides, menu_layer,
     motion::{PAGE, settle},
     remove_system_shadow, screen_in_use, see_through, window_options,
 };
@@ -100,6 +100,7 @@ pub fn toggle_at<V: Render + 'static>(
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             remove_system_shadow(window);
             see_through(window, cx);
+            closes_by_itself(window, cx);
             cx.new(|cx| {
                 let was_active = Cell::new(false);
                 cx.observe_window_activation(window, move |_, window, cx| {
