@@ -3620,7 +3620,6 @@ struct Clinic {
     booked: Arc<AtomicUsize>,
 }
 
-const FIRST: (f32, f32) = (60., 35.);
 const SECOND: (f32, f32) = (60., 85.);
 
 impl Clinic {
@@ -3650,7 +3649,7 @@ impl Clinic {
                         await fetch('/request');
                         while (await (await fetch('/approved')).text() !== 'yes')
                             await new Promise(done => setTimeout(done, 100));
-                        location.href = 'http://clinic.localhost:{port}/in?who=' + who.value;
+                        location.href = 'http://clinic.localhost:{port}/in';
                     }};</script>"#
                 ),
                 () if is_in(&its, &headers) => format!(
@@ -3756,12 +3755,12 @@ fn at_the_clinic(address: &str) -> impl Fn(&Seen) -> Say + Send + Sync + 'static
                 let why = wish.lines().find(|line| line.contains("at the clinic")).unwrap_or_default();
                 call("visit_site", json!({ "site": address, "why": why }))
             }
-            () if last.contains("Hello Kari") && wish.contains("letter") => call("browser_use", presses("New letter")),
-            () if last.contains("Hello Kari") && wish.contains("Book") => call("browser_use", presses("Book 14:00")),
             () if last.contains("This one needs the person's yes") => {
                 let step = json!({ "click": number_of(&last, "Book 14:00") });
                 call("browser_confirm", json!({ "step": step, "summary": "Book 14:00" }))
             }
+            () if last.contains("Hello Kari") && wish.contains("letter") => call("browser_use", presses("New letter")),
+            () if last.contains("Hello Kari") && wish.contains("Book") => call("browser_use", presses("Book 14:00")),
             () if last.contains("Your knee") => {
                 call("save_event", json!({ "calendar": "Personal", "title": "Knee", "start": "2027-01-14T10:00" }))
             }
@@ -3807,7 +3806,7 @@ async fn it_uses_websites_as_whoever_has_signed_in_there_and_asks_before_what_co
         match () {
             () if last.contains("Look at the shop") => call("browser_open", json!({ "url": at })),
             () if last.contains("Order tea") => call("visit_site", json!({ "site": at, "why": "Order tea" })),
-            () if last.contains("field (only the person") => say("Nobody is signed in"),
+            () if last.contains("password field") => say("Nobody is signed in"),
             () if last.contains("Hello Kari") && seen.all().contains("Look at the shop") => say("Kari is signed in"),
             () if last.contains("Step 2: This one needs") => {
                 let order = json!({ "click": number(&last, "Order now") });

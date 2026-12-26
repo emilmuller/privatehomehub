@@ -10,7 +10,8 @@
     // A page can show what is in one, and it is still a secret.
     const secrets = new WeakSet();
     const is_theirs = element => {
-        if (is_secret(element)) secrets.add(element);
+        // A field for a single sign is one of several for a code.
+        if (is_secret(element) || element.maxLength === 1) secrets.add(element);
         const names = ['name', 'id', 'placeholder', 'aria-label'].map(name => element.getAttribute?.(name));
         return secrets.has(element) || CODE.test([...names, ...[...element.labels ?? []].map(label => label.innerText)].join(' '));
     };
