@@ -331,7 +331,7 @@ flowchart LR
 | `hub-installer` | `PrivateHomeHubSetup.exe`, the packed app and what unpacks it |
 | `hub-publish` | `homehub-release`, which packs and signs a version |
 | `hub-stamp` | Puts the icon and the version into the programs for Windows |
-| `hub-server` | Puts the server together |
+| `hub-server` | Puts the server together: `parts.rs` opens every part, `with_ai.rs` lets them ask the AI, `work.rs` begins what they do in the background, and `app.rs` has their addresses |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface: signing in and coming back (`here`), what changes on the hub (`News`), working while it is away |
 | `hub-views` | What a page shows, worked out without drawing it, so that every app shows the same, see [What every app shares](#what-every-app-shares). No I/O. |
 | `hub-sync` | The files of the hub as a folder of the system: files come when they are opened, and changes go both ways |
@@ -379,14 +379,14 @@ flowchart LR
 
 ### Adding a feature
 
-Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes the parts its handlers need, such as the `Gate`, and returns an axum `Router` that already has its state (`RouterState`). Don't make that function generic over the state: Rust would then compile the handlers of all features in `hub-server`, after every change to any of them. That once took three minutes each time. It uses the `SignedIn` and `Administrator` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities. `hub_home::Tables` brings the tables of the feature into `home`, the private databases and those of the groups, whenever one of them needs it. The AI can do what people can do there once its routes are deeds (`deeds.rs` in `hub-agent`), see [The AI](#the-ai). Add a question that shows that its tables work to `FIRST_QUESTIONS` in `trial.rs` of `hub-server`: a new version of the hub asks all of them before it lets anybody in, see [Updates](#updates).
+Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes the parts its handlers need, such as the `Gate`, and returns an axum `Router` that already has its state (`RouterState`). Don't make that function generic over the state: Rust would then compile the handlers of all features in `hub-server`, after every change to any of them. That once took three minutes each time. It uses the `SignedIn` and `Administrator` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. Open it in `App::open` (`parts.rs` of `hub-server`), add its router in `app.rs`, and begin what it does by itself in `work.rs`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities. `hub_home::Tables` brings the tables of the feature into `home`, the private databases and those of the groups, whenever one of them needs it. The AI can do what people can do there once its routes are deeds (`deeds.rs` in `hub-agent`), see [The AI](#the-ai). Add a question that shows that its tables work to `FIRST_QUESTIONS` in `trial.rs` of `hub-server`: a new version of the hub asks all of them before it lets anybody in, see [Updates](#updates).
 
 ### Making something findable
 
 Everything in the hub can be found by its words and by what it means, by people and by the AI. For tables in `home` and in the private databases nothing has to be done, see [Finding things](#finding-things). Two things are worth a look:
 
 - `Home::leave_out_of_search` keeps out columns that nobody looks for, and those that change all the time, such as the state of a lamp. Call it where the feature brings its tables.
-- A feature with a database of its own implements `hub_index::Source` and hands it to `Index::add` in `hub-server/src/lib.rs`, before `add_homes`. It lists what there is, reads it out, and says what is still there. Whenever something changes, it calls `index.changed(source, audience, ids)`.
+- A feature with a database of its own implements `hub_index::Source` and hands it to `Index::add` in `App::introduce` (`hub-server/src/parts.rs`), before `add_homes`. It lists what there is, reads it out, and says what is still there. Whenever something changes, it calls `index.changed(source, audience, ids)`.
 - `Thing::with` has the ids of what a thing has to do with, such as the people and the album of a photo or the mailbox of a mail. A search can ask for any of them (`Find::with`), so there is no second search for one kind of thing. If something has others inside, such as a folder, `Source::inside` says which, and `Source::connected` says what somebody has connected with it, such as the things of a project.
 - What belongs together only for some people, such as an event and a contact who comes to it, is no `with`, because all of a shelf is for one audience. `Across` works it out for whoever searches, from the shelves they can open.
 - With that, the card that says who can see it and where it is stored works as well, see [Saying who sees what](#saying-who-sees-what). A store of its own that writes something without `index.changed` says so with `hub_index::touched`, so that people see what the assistant saved there.
@@ -395,7 +395,7 @@ Everything in the hub can be found by its words and by what it means, by people 
 
 ### Noticing something
 
-What people would want to know before they ask, such as a letter that waits for an answer, is a `Notice`. A feature implements `hub_notice::Lookout` and hands it to `Notices::add` in `hub-server/src/lib.rs`. `look` says what is the matter for one person right now, from what that person may see. It keeps no list: when something is settled, it is simply no longer there. `hub-papers/src/noticing.rs` is a short example.
+What people would want to know before they ask, such as a letter that waits for an answer, is a `Notice`. A feature implements `hub_notice::Lookout` and hands it to `Notices::add` in `App::introduce` (`hub-server/src/parts.rs`). `look` says what is the matter for one person right now, from what that person may see. It keeps no list: when something is settled, it is simply no longer there. `hub-papers/src/noticing.rs` is a short example.
 
 - Say what is the matter in the title, so that it can be understood without the rest, and offer what can be done about it as a press. `press` does it, and `take_back` undoes it.
 - An `id` stays the same for as long as it is about the same, and is another one when it matters anew, because somebody who waves it off does not want to see that one again. The `kind` is what they turn off if they never want to hear of such things.
@@ -924,7 +924,7 @@ A hub that cannot start writes the reason into `trouble.txt` in its data folder,
 
 The log is in `logs` in the data folder, and the one of the keeper in `update-hub` next to the programs.
 
-What a part of the hub does in the background, such as fetching mail, is a job in `hub-server/src/jobs.rs`. `Hub::start` hands it over with `Jobs::keep`, under the name of the page in the app that it belongs to. After a crash the job starts again, first after a second and then after longer pauses, up to ten minutes. If it crashes three times in a row, the owner and the administrators see a notice on Home. So a job has to be able to start again: it reads what is left to do from its database, and it doesn't take anything out of its struct that it needs the next time. Work on many things, such as mailboxes, letters or photos, catches a crash for each of them, so that one bad photo doesn't stop the others.
+What a part of the hub does in the background, such as fetching mail, is a job (`hub-server/src/jobs.rs`). `work.rs` beside it hands it over with `Jobs::keep`, under the name of the page in the app that it belongs to. After a crash the job starts again, first after a second and then after longer pauses, up to ten minutes. If it crashes three times in a row, the owner and the administrators see a notice on Home. So a job has to be able to start again: it reads what is left to do from its database, and it doesn't take anything out of its struct that it needs the next time. Work on many things, such as mailboxes, letters or photos, catches a crash for each of them, so that one bad photo doesn't stop the others.
 
 Only one hub can use a data folder. If the last one was killed, the next one finds its PostgreSQL still running, stops it and starts its own.
 

@@ -58,7 +58,9 @@ use crate::{
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
-    circles, data, emergency, live, manage, passkeys, place,
+    circles, data, emergency,
+    jobs::Crashes,
+    live, manage, passkeys, place,
     restore::{self, Restore},
     start_by_itself::{self, StartByItself},
 };
@@ -115,6 +117,7 @@ pub struct App {
     pub restore: Arc<Restore>,
     pub passkeys: Arc<passkeys::Passkeys>,
     pub about: Arc<About>,
+    pub crashes: Crashes,
 }
 
 /// Facts about this hub that do not change while it runs.
