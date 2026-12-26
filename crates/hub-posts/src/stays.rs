@@ -97,7 +97,7 @@ impl Posts {
     }
 
     async fn ask(&self, author: Uuid, facts: String) -> Option<String> {
-        if !(self.0.has_ai)() {
+        if !(self.0.is_read)() {
             return None;
         }
         (self.0.ask)(author, QUESTION, facts).await
