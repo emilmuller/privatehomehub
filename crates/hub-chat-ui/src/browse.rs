@@ -1,7 +1,7 @@
 //! Picks a folder on another computer. For the one that somebody sits at, the system has a dialog of its own.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, FocusHandle, KeyDownEvent, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, FocusHandle, KeyDownEvent, Role, SharedString, Task, Window, div, px};
 use hub_client::protocol::ai::computers::{Ask, FolderThere, FoldersThere};
 use hub_ui::{
     ActiveStyle, AskName, Asked, Button, FileIcon, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
@@ -150,6 +150,8 @@ impl Browse {
         });
         div()
             .id(("folder", index))
+            .role(Role::Button)
+            .aria_label(folder.name.clone())
             .flex()
             .items_center()
             .gap(px(10.))
