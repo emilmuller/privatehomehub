@@ -949,11 +949,12 @@ impl Talk {
                     let kind = match () {
                         () if text.starts_with("Task “") => StepKind::Time,
                         () if text.starts_with("Helper “") => StepKind::Helper,
+                        () if text.starts_with("New email from ") => StepKind::Mail,
                         () => StepKind::Computer,
                     };
                     rows.step(Step { kind, title: text.clone(), output: report.clone(), ..Step::default() });
                     // Why it does something is not a part of what it does.
-                    rows.has_begun = kind == StepKind::Time;
+                    rows.has_begun = matches!(kind, StepKind::Time | StepKind::Mail);
                 }
                 Piece::Notice(text, None) => {
                     rows.finish();

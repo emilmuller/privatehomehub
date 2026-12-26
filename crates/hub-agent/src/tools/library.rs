@@ -427,6 +427,13 @@ pub struct FileStep {
 }
 
 impl FileStep {
+    /// What it does with these, for people.
+    fn in_words(&self, touched: &[File]) -> String {
+        let to = [&self.path, &self.name].into_iter().flatten().filter(|_| !touched.is_empty());
+        let to: String = to.map(|to| format!(" to {to}")).collect();
+        format!("{}{to}\n{}\n\n", self.title(), in_a_row(touched))
+    }
+
     fn has_destination(&self) -> bool {
         matches!(self.change, FileChange::Move | FileChange::Copy | FileChange::CreateFolder)
     }
@@ -694,6 +701,29 @@ impl Files<'_> {
     }
 }
 
+/// Whether this leaves alone what was there before the conversation began, so that nothing of theirs gets a place where
+/// they do not look for it.
+pub async fn changes_only_what_is_new(work: &Work, input: &serde_json::Value) -> Result<bool, Failure> {
+    let input = ChangeFilesInput::deserialize(input)?;
+    let leaves_them = |step: &&FileStep| matches!(step.change, FileChange::Copy | FileChange::CreateFolder);
+    let ids: Vec<Uuid> =
+        input.changes.iter().filter(|step| !leaves_them(step)).flat_map(|step| &step.ids).copied().collect();
+    let touched = those(work, &viewer(work).await?, &ids).await;
+    let is_new = |file: &File| file.added_at >= work.talk.shown.created_at;
+    Ok(touched.len() == ids.len() && touched.iter().all(is_new))
+}
+
+/// What happens to which files, for people.
+pub async fn file_changes_in_words(work: &Work, input: &serde_json::Value) -> Result<String, Failure> {
+    let input = ChangeFilesInput::deserialize(input)?;
+    let viewer = viewer(work).await?;
+    let mut words = String::new();
+    for step in &input.changes {
+        words += &step.in_words(&those(work, &viewer, &step.ids).await);
+    }
+    Ok(cut(words.trim_end(), LONGEST_PLAN))
+}
+
 pub struct ChangeFiles;
 
 impl Job for ChangeFiles {
@@ -738,11 +768,7 @@ impl Job for ChangeFiles {
             let touched = those(work, &viewer, &step.ids).await;
             let to = step.spot(work, &viewer).await?;
             is_private |= !secrecy(&touched).is_open();
-            details += &step.title();
-            for more in [&step.path, &step.name].into_iter().flatten().filter(|_| !touched.is_empty()) {
-                details += &format!(" to {more}");
-            }
-            details += &format!("\n{}\n\n", in_a_row(&touched));
+            details += &step.in_words(&touched);
             if let Some(to) = &to
                 && let Some(request) = before_sharing(work, &touched, to).await?
             {

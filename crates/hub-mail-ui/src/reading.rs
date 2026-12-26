@@ -25,9 +25,12 @@ use hub_app::{
     words::ago,
 };
 use hub_chat_ui::{
+    Assistant,
     days::short_time,
+    handling::Arrivals,
     links::{is_meant, safe_links},
     look,
+    made::name_of,
 };
 use hub_client::{
     Error, Session,
@@ -53,6 +56,7 @@ use uuid::Uuid;
 
 use crate::{
     activity,
+    automatic::EMAIL,
     composer::{Composer, Done},
     designed::{Designed, Did, Made, expect, trackers_said, whole},
     ideas::ideas,
@@ -116,6 +120,8 @@ pub struct Reading {
     said: Option<(Tone, SharedString)>,
     /// What the hub would add because of it, once it has read it like a letter.
     letter: Option<(Uuid, Entity<Suggestions>)>,
+    /// What the assistant did with it by itself. It is asked for once somebody sees the conversation.
+    handled: Option<Entity<Arrivals>>,
     /// What came with the mails, in small.
     looks: Entity<Looks>,
     /// One of the files, over the whole window.
@@ -205,6 +211,7 @@ impl Reading {
             busy: None,
             said: None,
             letter: None,
+            handled: None,
             looks: Looks::of(cx),
             viewer: None,
         };
@@ -225,6 +232,7 @@ impl Reading {
     /// Somebody opens it.
     pub fn come(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_ahead = false;
+        self.show_handled(cx);
         match &self.thread {
             Loaded::Ready(thread) if thread.line.unread => cx.emit(Wants::Seen),
             Loaded::Ready(_) => {}
@@ -245,6 +253,14 @@ impl Reading {
         if let Some(draft) = begun {
             self.show_answer(draft, false, window, cx);
         }
+    }
+
+    /// Whoever sees the conversation has seen what they were told about it.
+    fn show_handled(&mut self, cx: &mut Context<Self>) {
+        let thing = Thing::new(ThingKind::Mail, self.id);
+        let assistant = Assistant::listening(cx);
+        assistant.update(cx, |assistant, cx| assistant.read_about_thing(&thing, cx));
+        self.handled.get_or_insert_with(|| cx.new(|cx| Arrivals::about(thing, EMAIL, cx)));
     }
 
     /// Asks for it, one time after the other. What is there already stays until the answer comes.
@@ -793,7 +809,7 @@ impl Reading {
                 .cursor_pointer()
                 .hover(|this| this.underline())
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Activity)))
-                .child(format!("Read by {}", activity::model(model)))
+                .child(format!("Read by {}", name_of(model)))
         });
         Some(
             div()
@@ -1396,6 +1412,7 @@ impl Render for Reading {
                         )
                         .child(smooth("states").children(self.states(&thread, cx)))
                         .child(smooth("advice").children(self.advice(&thread, cx)))
+                        .children(self.handled.clone())
                         .child(smooth("letter").in_gap(px(12.)).children(letter))
                         .child(smooth("said").in_gap(px(12.)).children(said.map(IntoElement::into_any_element)))
                         .child(smooth("opening").in_gap(px(12.)).children(opening))

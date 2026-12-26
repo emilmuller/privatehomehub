@@ -241,6 +241,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     if let Err(error) = wiki::fill(family).await {
         tracing::warn!("The wiki is not complete: {error:#}");
     }
+    mail::arrivals::fill(family, post, &samples).await?;
     pretend_ai::move_in(&family.bob).await
 }
 

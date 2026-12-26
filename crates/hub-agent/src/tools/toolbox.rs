@@ -45,6 +45,8 @@ impl Group {
             talk.shown.task.is_none() && matches!(talk.shown.kind, ConversationKind::Idea | ConversationKind::Task);
         let was_used = |tool: &&str| talk.used.iter().any(|one| one == tool);
         talk.is_run() && (self.kinds.iter().any(is_about) || self.tools.iter().any(was_used))
+            // Most of what comes in belongs into one of these.
+            || talk.source.is_some() && [EVENTS, FILES, WIKI].contains(&self.name)
             || self.name == DATA && is_idea
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
@@ -61,6 +63,8 @@ pub const HOUSE: &str = "house";
 pub const PLUGINS: &str = "plugins";
 pub const WIKI: &str = "wiki";
 pub const BROWSER: &str = "browser";
+const EVENTS: &str = "events";
+const FILES: &str = "files";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
 const COMPUTER: &str = "computer";
@@ -101,7 +105,7 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        name: "events",
+        name: EVENTS,
         about: "add, change, move and delete events in the calendar",
         tools: &[<event::SaveEvent as Job>::NAME, <event::DeleteEvent as Job>::NAME],
         guides: &[],
@@ -216,7 +220,7 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        name: "files",
+        name: FILES,
         about: "organize, rename, save and like photos, videos and files, also those from emails and chats",
         tools: &[
             <library::ChangeFiles as Job>::NAME,
