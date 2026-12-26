@@ -1838,6 +1838,8 @@ Photos and other large things have a connection of their own while the device is
 
 Home fills the page, and everything else opens in a window above it. These are windows of GPUI as everywhere else, each with a canvas of its own. `vendor/gpui-fast-web` stacks them and gives them a frame, and on a phone each fills the screen. The Back button of the browser closes the one in front.
 
+Every page of the app also runs here, so whatever it uses needs a version for browsers. The clocks of `std` compile and then stop the whole page. `hub-tasks` has clocks, pauses and tasks that work everywhere, `hub-disk` reads and writes files, and `ask_where_to` in `hub-app` asks where a download goes. `crates/hub-in-browser/build.sh --check` finds what a browser can't run, and GitHub runs it for every change to main.
+
 The computer may be somebody else's, so three things are different:
 
 - **The page knows nothing.** It is the same for all homes, names none, and has no field for a username. An owner who wants this turns on **Browser access** under **Your home**.
