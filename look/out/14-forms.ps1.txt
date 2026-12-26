@@ -1,1 +1,65 @@
 press Add mailbox at 1247 565
+--- mail
+[Settings]
+Window "Add mailbox" at 1174,512 496x470
+TitleBar "Add mailbox" at 1182,520 480x23
+MenuBar "System Menu Bar" at 1182,520 22x22
+MenuItem "System" at 1182,520 22x22
+Window "Add mailbox" at 1182,512 480x462
+Button "Close" at 1616,512 46x42
+Edit "Your name" at 1300,632 329x28
+Edit "Signature" at 1205,719 434x90
+Button "Load pictures automatically" at 1204,831 436x40
+Button "Sync drafts" at 1204,909 436x40
+Button "Assistant access" at 1204,1030 436x40
+Button "Remind me about missing replies" at 1204,1202 436x40
+Button "Turn off" at 1204,924 81x30
+Button "Back" at 1509,924 62x30
+Button "Save" at 1579,924 61x30
+TitleBar "Settings" at 932,332 980x23
+MenuBar "System Menu Bar" at 932,332 22x22
+MenuItem "System" at 932,332 22x22
+Button "Menu" at 945,335 30x30
+Edit "Search settings" at 975,377 166x28
+Button "Your profile" at 940,416 186x54
+Button "Switch user or sign out" at 1128,431 24x24
+ListItem "Appearance" at 940,507 212x32
+ListItem "Background" at 940,540 212x32
+ListItem "Widgets" at 940,573 212x32
+ListItem "Customize" at 940,606 212x32
+ListItem "Sign-in and security" at 940,639 212x32
+ListItem "Privacy" at 940,672 212x32
+ListItem "Connections" at 940,705 212x32
+ListItem "Import" at 940,738 212x32
+ListItem "Export" at 940,771 212x32
+ListItem "Mail" at 940,840 212x32
+ListItem "Calendar" at 940,873 212x32
+ListItem "Map" at 940,906 212x32
+ListItem "Calls" at 940,939 212x32
+ListItem "General" at 940,1008 212x32
+ListItem "Notifications" at 940,1041 212x32
+ListItem "File Explorer" at 940,1074 212x32
+ListItem "Default apps" at 940,1107 212x32
+ListItem "Assistant" at 940,1176 212x32
+ListItem "AI models" at 940,1209 212x32
+ListItem "Computers" at 940,1242 212x32
+ListItem "Your home" at 940,1311 212x32
+ListItem "Activity" at 940,1344 212x32
+ListItem "Storage and backup" at 940,1377 212x32
+ListItem "Updates" at 940,1410 212x32
+TabItem "Mailboxes" at 1180,430 92x30
+TabItem "Rules" at 1272,430 61x30
+TabItem "Subscriptions" at 1333,430 117x30
+TabItem "Templates" at 1450,430 94x30
+TabItem "Automatic replies" at 1544,430 141x30
+Button "Open" at 1816,494 65x30
+Button "Add mailbox" at 1180,550 134x30
+Button "Minimize" at 1774,324 46x52
+Button "Maximize" at 1820,324 46x52
+Button "Close" at 1866,324 46x52
+
+--- after escape
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+5836 996x708 at 924,324 [GpuiFast::Window] Settings   <- in front
+5836 1336x848 at 584,8 [GpuiFast::Window] Mail
+press Add calendar at 126 996
