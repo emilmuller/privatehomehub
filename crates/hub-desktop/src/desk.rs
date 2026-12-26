@@ -154,7 +154,8 @@ fn show_home(cx: &mut App) {
 
 /// What there is without Home: the windows that somebody had, and over them the search with everything that can be opened.
 fn show_front(cx: &mut App) {
-    const LONGEST: Duration = Duration::from_secs(5);
+    /// Many windows take a while on a slow computer.
+    const LONGEST: Duration = Duration::from_secs(20);
 
     let has_windows = std::mem::take(&mut cx.global_mut::<Desk>().is_quiet) && reopen_windows(cx);
     if !has_windows {
