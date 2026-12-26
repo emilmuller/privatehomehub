@@ -458,7 +458,7 @@ impl Render for SpecialPicker {
         let list = self.days.show(cx, |days| {
             special::list(days, &search, |_| false, move |day, window, cx| picked(day, window, cx), cx)
         });
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()
             .flex_col()

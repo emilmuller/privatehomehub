@@ -77,6 +77,20 @@ impl MailPage {
         cx.notify();
     }
 
+    /// To one of them from somewhere else in the app. The list may not have it yet.
+    pub fn go_to_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let is_leaving = matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending);
+        self.go_to(if is_leaving { Here::Scheduled } else { Here::Drafts }, self.mailbox, window, cx);
+        if !is_leaving {
+            return self.write(draft, false, window, cx);
+        }
+        if let Some(thread) = draft.thread {
+            self.show(thread, window, cx);
+        }
+        (self.waiting, self.anchor) = (Some(draft.id), Some(draft.id));
+        cx.notify();
+    }
+
     /// Into the text of what is open.
     pub(super) fn begin_typing(&self, window: &mut Window, cx: &mut Context<Self>) {
         let answer = || self.open.as_ref().and_then(|open| open.read(cx).answer.clone());
@@ -110,7 +124,7 @@ impl MailPage {
         }
     }
 
-    pub(super) fn drafts(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let drafts = self.drafts_here(cx);
         if drafts.is_empty() {
             return match self.here {
@@ -119,11 +133,12 @@ impl MailPage {
             };
         }
         let count = drafts.len();
+        self.arrange(drafts.iter().map(|draft| draft.id), window, cx);
         let rows = cx.processor(move |this: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
             let now = ZonedDateTime::now();
             let open = this.opened(cx).filter(|_| this.chosen.is_empty());
             let drafts = drafts.get(range).unwrap_or_default();
-            drafts.iter().map(|draft| this.draft_row(draft, open, &now, cx)).collect::<Vec<_>>()
+            drafts.iter().map(|draft| this.placed(draft.id, this.draft_row(draft, open, &now, cx))).collect::<Vec<_>>()
         });
         let list = uniform_list("drafts", count, rows).track_scroll(&self.scroll);
         with_bar(list.size_full().px(px(6.)), &self.scroll).into_any_element()
@@ -218,9 +233,14 @@ impl MailPage {
     }
 
     /// An email that begins a conversation, as long as it waits for its time.
-    pub(super) fn waiting_pane(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Something that goes out later, if it is open.
+    pub(super) fn waiting_draft(&self, cx: &App) -> Option<Box<Draft>> {
         let id = self.waiting?;
-        let draft = self.post.read(cx).drafts.iter().find(|draft| draft.id == id)?.clone();
+        self.post.read(cx).drafts.iter().find(|draft| draft.id == id).cloned().map(Box::new)
+    }
+
+    pub(super) fn waiting_pane(&self, draft: &Draft, cx: &mut Context<Self>) -> AnyElement {
+        let id = draft.id;
         let style = cx.style();
         let this = cx.weak_entity();
         let act = move |act: leaving::Act, window: &mut Window, cx: &mut App| {
@@ -229,7 +249,7 @@ impl MailPage {
                 leaving::Act::SendNow => this.send_scheduled(id, None, cx),
             });
         };
-        let pane = div()
+        div()
             .id("waiting")
             .size_full()
             .scrolls()
@@ -242,10 +262,9 @@ impl MailPage {
                     .pt(px(4.))
                     .pb(px(40.))
                     .child(div().text_title(&style).child(words::subject(&draft.content.subject)))
-                    .child(leaving::card(&draft, act, cx)),
+                    .child(leaving::card(draft, act, cx)),
             )
-            .rise(("waiting", id.as_u64_pair().1), 0);
-        Some(pane.into_any_element())
+            .into_any_element()
     }
 
     fn reschedule(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {

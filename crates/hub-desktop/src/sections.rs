@@ -49,7 +49,10 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
             hub_export_ui::EXPORT,
         ],
     ),
-    ("This computer", &[pages::NOTIFICATIONS, pages::QUICK_ADD, hub_calls_ui::CALL_SETTINGS, pages::FILES_HERE]),
+    (
+        "This computer",
+        &[pages::NOTIFICATIONS, pages::QUICK_ADD, hub_calls_ui::CALL_SETTINGS, pages::FILES_HERE, pages::DEFAULT_APPS],
+    ),
     ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS, hub_chat_ui::COMPUTERS]),
     ("Your hub", &[pages::YOUR_HOME, pages::ACTIVITY, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, pages::UPDATES]),
 ];
@@ -95,8 +98,8 @@ impl Place {
     }
 }
 
-/// Every page there is for whoever is signed in, the way they or their home arranged them, with those that are hidden. They
-/// are in the order of their names, and the settings are the last.
+/// Every page there is for whoever is signed in, in the order and with the names that they or their home gave them. Those
+/// that are hidden are among them.
 pub fn all_places(cx: &mut App) -> Vec<Place> {
     let arrangement = arrangement(cx).clone();
     arranged_places(&arrangement, cx)
@@ -133,7 +136,6 @@ pub fn arranged_places(arrangement: &Arrangement, cx: &mut App) -> Vec<Place> {
         }
     });
     let mut all: Vec<Place> = ours.chain(made).collect();
-    all.sort_by_cached_key(|place| place.name.to_lowercase());
     all.push(Place {
         key: SETTINGS.into(),
         name: "Settings".into(),
@@ -144,6 +146,7 @@ pub fn arranged_places(arrangement: &Arrangement, cx: &mut App) -> Vec<Place> {
         is_hidden: false,
         is: Is::Settings,
     });
+    all.sort_by_cached_key(|place| (arrangement.place(&place.key), place.name.to_lowercase()));
     all
 }
 
@@ -190,7 +193,11 @@ pub fn way(thing: &Reference, cx: &App) -> Option<Go> {
     if let Some(paper) = thing.is("home", "paper") {
         return Some(Rc::new(move |_, cx| hub_day_ui::open_paper(paper, cx)));
     }
-    sections().filter(|section| section.is_for_me(cx)).find_map(|section| (section.opens?)(thing, cx))
+    let way = sections().filter(|section| section.is_for_me(cx)).find_map(|section| (section.opens?)(thing, cx));
+    // What the assistant made a table for may have no page at all, and people can still see what there is. The pages for
+    // talks know all that this person can read, so there is nothing to see of any other.
+    let is_talk = matches!(thing.source.as_str(), "messages" | "conversations");
+    way.or_else(|| (!is_talk).then(|| hub_find_ui::show_entry(thing.clone())))
 }
 
 pub fn settings(section: Option<&'static Section>) -> Thing {

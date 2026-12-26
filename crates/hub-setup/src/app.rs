@@ -7,7 +7,7 @@ use std::{
 use hub_keeper::{KEEPER, SERVER, file_name};
 use hub_release::Version;
 
-use crate::programs_folder;
+use crate::{Opens, programs_folder};
 
 const APP: &str = "homehub";
 
@@ -44,8 +44,9 @@ pub fn has_hub() -> bool {
 
 /// Puts this app in its place for whoever uses this computer, and into the Start menu. Nobody may be using it there.
 /// `id` is how the system knows the app: a pinned app and its windows are one thing on the taskbar then. Returns where
-/// it is.
-pub fn install_app(#[cfg_attr(not(windows), expect(unused))] id: &str) -> io::Result<PathBuf> {
+/// it is. `opens` is what people can choose it for.
+#[cfg_attr(not(windows), expect(unused_variables, reason = "only Windows wants to know"))]
+pub fn install_app(id: &str, opens: &[Opens]) -> io::Result<PathBuf> {
     let programs = programs_folder()?;
     fs::create_dir_all(&programs)?;
     let (this, there) = (std::env::current_exe()?, programs.join(file_name(APP)));
@@ -58,14 +59,15 @@ pub fn install_app(#[cfg_attr(not(windows), expect(unused))] id: &str) -> io::Re
         hub_keeper::rename(&new, &there)?;
     }
     #[cfg(windows)]
-    crate::windows::enter(&programs, &there, id)?;
+    crate::windows::enter(&programs, &there, id, opens)?;
     Ok(there)
 }
 
-/// Windows shows the version of the app in its settings, which changes with every update.
-pub fn keep_entry() {
+/// Windows shows the version of the app in its settings, and what it can open. Both change with an update.
+#[cfg_attr(not(windows), expect(unused_variables, reason = "only Windows wants to know"))]
+pub fn keep_entry(id: &str, opens: &[Opens]) {
     #[cfg(windows)]
-    if let Err(error) = crate::windows::keep_entry() {
+    if let Err(error) = crate::windows::keep_entry(id, opens) {
         tracing::warn!(%error, "Windows may show an old version in its settings");
     }
 }

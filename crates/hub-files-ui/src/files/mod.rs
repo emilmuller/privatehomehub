@@ -27,7 +27,7 @@ use gpui_kit::{
     Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, InTab, Loaded, Section, Thing, failure, keep_in, on_change, online, open, open_tab,
+    Account, DraggedFiles, InTab, Loaded, Section, Taker, Thing, failure, keep_in, on_change, online, open, open_tab,
     open_window, show, show_and, soon, words,
 };
 use hub_client::{
@@ -35,12 +35,13 @@ use hub_client::{
     protocol::{Audience, File, FileKind, WallPhoto, Within},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Chosen, Icon, Lasso, ListKeys, Notice, Platform, Tone, is_text, list_room, motion::Ramp,
-    page_width, side_width, smooth, wide, with_list,
+    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Platform, Tone, is_text,
+    list_room, motion::Ramp, page_width, side_width, smooth, wide, with_list,
 };
 use uuid::Uuid;
 
 use crate::{
+    bring::save,
     cover::follow,
     pictures::{Pictures, open_file},
     uploads::Uploads,
@@ -59,6 +60,9 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
 .size(SIZE.0, SIZE.1)
 .tabbed()
 .things(thing)
+.takes(|_, _| {
+    vec![Taker::new(Icon::Folder, "Files", "Upload to your private files", |paths, cx| save(paths, None, cx))]
+})
 .creates("New folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
 .opens(|thing, _| {
     let file = Some(thing.id).filter(|_| thing.source == "files" && thing.kind != "album")?;
@@ -124,6 +128,7 @@ pub struct Explorer {
     habits: Entity<Habits>,
     /// The folders whose insides the tree shows.
     unfolded: HashSet<Where>,
+    just_folded: JustClosed<Where>,
     /// The keys of the tree.
     tree_keys: ListKeys,
     /// The folder that was opened with its pin over the tree, and not in the tree.
@@ -156,6 +161,8 @@ pub struct Explorer {
     search: Entity<InputState>,
     searching: Option<Task<()>>,
     scroll: UniformListScrollHandle,
+    /// Where each file goes when the order changes.
+    order: Order<Uuid>,
     pictures: Entity<Pictures>,
     uploads: Entity<Uploads>,
     trouble: Option<SharedString>,
@@ -210,6 +217,7 @@ impl Explorer {
             folders,
             habits,
             unfolded: HashSet::from([Where::Top(Audience::Home), Where::Top(Audience::Private)]),
+            just_folded: JustClosed::default(),
             tree_keys: ListKeys::new(cx),
             from_pin: None,
             columns: 1,
@@ -230,6 +238,7 @@ impl Explorer {
             search,
             searching: None,
             scroll: UniformListScrollHandle::new(),
+            order: Order::default(),
             pictures: follow(cx),
             uploads,
             trouble: None,
@@ -493,27 +502,17 @@ impl Explorer {
     fn look_at(&mut self, files: Vec<File>, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let photos: Vec<WallPhoto> = files.iter().filter_map(as_photo).collect();
         let Some(index) = photos.iter().position(|photo| photo.id == id) else { return };
-        let people = online(cx, {
-            let session = Account::session(cx);
-            async move { session.people().await }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let people = people.await.unwrap_or_default().into_iter().map(|person| person.person).collect();
-            this.update_in(cx, |this, window, cx| {
-                let viewer = cx.new(|cx| Viewer::new(Arc::new(photos), index, None, people, window, cx));
-                cx.subscribe_in(&viewer, window, |this, _, event, window, cx| {
-                    if matches!(event, ViewerEvent::Closed) {
-                        this.viewer = None;
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    }
-                })
-                .detach();
-                this.viewer = Some(viewer);
+        let viewer = cx.new(|cx| Viewer::new(Arc::new(photos), index, None, window, cx));
+        cx.subscribe_in(&viewer, window, |this, _, event, window, cx| {
+            if matches!(event, ViewerEvent::Closed) {
+                this.viewer = None;
+                window.focus(&this.focus, cx);
                 cx.notify();
-            })
+            }
         })
         .detach();
+        self.viewer = Some(viewer);
+        cx.notify();
     }
 
     fn open(&mut self, file: &File, cx: &mut Context<Self>) {

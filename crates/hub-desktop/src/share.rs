@@ -112,7 +112,7 @@ impl Render for Share {
                 .busy(self.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx)))
         });
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()
             .flex_col()

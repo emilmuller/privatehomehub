@@ -66,6 +66,26 @@ impl Smooth {
     }
 }
 
+/// What somebody has just closed. It is still in view until it is covered, so its lines are needed until then.
+pub struct JustClosed<K>(Vec<(K, Instant)>);
+
+impl<K> Default for JustClosed<K> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<K: PartialEq> JustClosed<K> {
+    pub fn add(&mut self, key: K) {
+        self.0.retain(|(_, since)| since.elapsed() < FOLD * 2);
+        self.0.push((key, Instant::now()));
+    }
+
+    pub fn has(&self, key: &K) -> bool {
+        self.0.iter().any(|(closed, since)| closed == key && since.elapsed() < FOLD * 2)
+    }
+}
+
 /// The width of the window, and how often something in it was made wider or narrower.
 type Room = (Pixels, usize);
 

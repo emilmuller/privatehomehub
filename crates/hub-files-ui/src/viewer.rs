@@ -9,25 +9,27 @@ use std::{
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle, Hsla,
-    KeyDownEvent, MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Task, Window, anchored, black, canvas,
-    deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
+    Anchor, AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Task, Window, anchored,
+    black, canvas, deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_app::{
-    Account, InTab, Loaded, OtherHomes, Thing, ToShare, failure, on_change, online, seen_by_whom, share, show, words,
+    Account, AddWho, FindWho, InTab, Loaded, OtherHomes, Thing, ToShare, WhoPicked, failure, on_change, online,
+    seen_by_icon, seen_by_whom, share, show, words,
 };
 use hub_client::{
     Error, Session, Topic,
     protocol::{
-        Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, Person, PreviewSize, Tag, WallPhoto,
+        Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, PreviewSize, Tag, Tagged, WallPhoto,
         Within,
+        contacts::CONTACTS,
         homes::{ALBUMS, FILES},
     },
 };
 use hub_talk_ui::Conversation;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Scrolls, Style, StyledText, TitleBar, details_row, high,
-    menu_at,
+    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Scrolls, Style, StyledText, TitleBar, details_row,
+    floats, high, menu_at,
     motion::{Glide, Ramp, mix, spring},
     on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
 };
@@ -85,7 +87,10 @@ pub struct Viewer {
     index: usize,
     /// Where it was before it went into photos that show nearly the same.
     outside: Option<(Arc<Vec<WallPhoto>>, usize)>,
-    people: Vec<Person>,
+    /// The button under those who are in the photo.
+    add_who: Entity<AddWho>,
+    /// For a face that has no name yet.
+    find_who: Entity<FindWho>,
     albums: Loaded<Vec<Album>>,
     details: Loaded<FileDetails>,
     /// The details are still those of the photo before.
@@ -147,7 +152,6 @@ impl Viewer {
         photos: Arc<Vec<WallPhoto>>,
         index: usize,
         from: Option<Bounds<Pixels>>,
-        people: Vec<Person>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -158,12 +162,30 @@ impl Viewer {
         let habits = Habits::of(cx);
         let about = habits.read(cx).about_photos();
         let wants_film = photos[index].video && !cx.reduce_motion();
+        let viewer = cx.weak_entity();
+        let there = move |cx: &App| viewer.upgrade().map(|viewer| viewer.read(cx).tagged(false)).unwrap_or_default();
+        let button = || Button::new("who-button", "Add a person").icon(Icon::Add).kind(Kind::Subtle);
+        let tag = |this: &mut Self, who, cx: &mut Context<Self>| this.add_tag(NewTag::of(who), cx);
+        let add_who = pick::who(button, Anchor::TopCenter, there, window, cx, tag);
+        let find_who = cx.new(|cx| FindWho::new(window, cx));
+        let name_face = |this: &mut Self,
+                         _: &Entity<FindWho>,
+                         WhoPicked(known): &WhoPicked,
+                         window: &mut Window,
+                         cx: &mut Context<Self>| {
+            if let Some((Spot { face, .. }, _)) = this.asked.take() {
+                this.add_tag(NewTag { face: Some(face), ..NewTag::of(pick::tagged(known)) }, cx);
+            }
+            window.focus(&this.focus, cx);
+        };
+        cx.subscribe_in(&find_who, window, name_face).detach();
         let mut this = Self {
             alone: false,
             photos,
             index,
             outside: None,
-            people,
+            add_who,
+            find_who,
             albums: Loaded::Loading,
             details: Loaded::Loading,
             stale: false,
@@ -204,29 +226,22 @@ impl Viewer {
         this.load(cx);
         this.find_faces(cx);
         this.greet(cx);
-        on_change(cx, &["files", "albums", "tags", "talk"], |this, cx| this.load(cx));
+        on_change(cx, &["files", "albums", "tags", "talk", CONTACTS], |this, cx| this.load(cx));
         Loaded::follow(cx, &["albums"], |this: &mut Self| &mut this.albums, async |session| session.albums().await);
         this
     }
 
     /// Photos in a window or tab of their own, which stay open while people go on.
-    pub fn apart(photos: Arc<Vec<WallPhoto>>, index: usize, people: Vec<Person>) -> Option<Thing> {
+    pub fn apart(photos: Arc<Vec<WallPhoto>>, index: usize) -> Option<Thing> {
         let photo = photos.get(index)?;
         let (key, title) = (key_of(photo.id), title_of(photo));
         Some(Thing::new(key, title, Icon::Photos, APART, move |window, cx| {
-            Self::alone(photos.clone(), index, people.clone(), InTab::here(window, cx), window, cx)
+            Self::alone(photos.clone(), index, InTab::here(window, cx), window, cx)
         }))
     }
 
-    fn alone(
-        photos: Arc<Vec<WallPhoto>>,
-        index: usize,
-        people: Vec<Person>,
-        tab: InTab,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<Self> {
-        let viewer = cx.new(|cx| Self { alone: true, ..Self::new(photos, index, None, people, window, cx) });
+    fn alone(photos: Arc<Vec<WallPhoto>>, index: usize, tab: InTab, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        let viewer = cx.new(|cx| Self { alone: true, ..Self::new(photos, index, None, window, cx) });
         window
             .subscribe(&viewer, cx, move |viewer, event, window, cx| match event {
                 ViewerEvent::Closed => tab.close(window, cx),
@@ -241,8 +256,7 @@ impl Viewer {
     }
 
     fn go_apart(&mut self, cx: &mut Context<Self>) {
-        let (photos, index, people) = (self.photos.clone(), self.index, self.people.clone());
-        if let Some(thing) = Self::apart(photos, index, people) {
+        if let Some(thing) = Self::apart(self.photos.clone(), self.index) {
             show(thing, cx);
         }
         self.close(cx);
@@ -361,8 +375,14 @@ impl Viewer {
                 .border_color(faint(if unknown { 0.6 } else { 0.92 }))
                 .hover(|this| this.border_color(white()).bg(faint(0.08)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
+                .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
                     cx.stop_propagation();
+                    if spot.tag.is_none() {
+                        // Whoever is here already has a face, or is waiting for one.
+                        let there = this.tagged(true);
+                        this.find_who.update(cx, |find, cx| find.start(there, window, cx));
+                        window.focus(&this.find_who.focus_handle(cx), cx);
+                    }
                     this.asked = Some((spot.clone(), event.position() - this.origin));
                     cx.notify();
                 }))
@@ -395,37 +415,37 @@ impl Viewer {
         Some(div().absolute().inset_0().opacity(shown).children(rings).into_any_element())
     }
 
+    /// Who is in the photo, or only those of whom it is known where.
+    fn tagged(&self, with_face: bool) -> Vec<Uuid> {
+        let tags = self.details.ready().into_iter().flat_map(|details| &details.tags);
+        tags.filter(|tag| !with_face || tag.tag.face.is_some()).map(|tag| tag.tag.who.id()).collect()
+    }
+
+    fn add_tag(&mut self, tag: NewTag, cx: &mut Context<Self>) {
+        self.call(cx, async move |session: Session, id| session.add_tag(id, &tag).await.map(drop));
+    }
+
     /// What can be said about the face somebody clicked.
     fn face_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (Spot { face, tag }, place) = self.asked.clone()?;
-        let there = self.details.ready().map(|details| details.tags.clone()).unwrap_or_default();
-        let name_it = move |person: &Person| NewTag {
-            person: person.id,
-            home: None,
-            name: person.name.clone(),
-            face: Some(face),
+        let Some(tag) = tag else {
+            let close = cx.listener(|this, _: &gpui_kit::MouseDownEvent, window, cx| {
+                this.asked = None;
+                window.focus(&this.focus, cx);
+                cx.notify();
+            });
+            let find = floats(cx).p(px(14.)).occlude().on_mouse_down_out(close).child(self.find_who.clone());
+            let find = anchored().position(place).snap_to_window_with_margin(px(8.)).child(find);
+            return Some(deferred(find).with_priority(2).into_any_element());
         };
         let mut options = Vec::new();
         let mut deeds: Vec<Result<NewTag, Uuid>> = Vec::new();
-        match tag {
-            Some(tag) => {
-                if !tag.confirmed {
-                    options.push(Picked::from(format!("Yes, this is {}", tag.tag.name)).icon(Icon::Check));
-                    deeds.push(Ok(NewTag { face: Some(face), ..tag.tag.clone() }));
-                }
-                options.push(Picked::from(format!("No, this isn't {}", tag.tag.name)).icon(Icon::Close));
-                deeds.push(Err(tag.id));
-            }
-            None => {
-                for person in &self.people {
-                    // Whoever is here already has a face, or is waiting for one.
-                    if !there.iter().any(|tag| tag.tag.person == person.id && tag.tag.face.is_some()) {
-                        options.push(Picked::from(person.name.clone()).icon(Icon::Person));
-                        deeds.push(Ok(name_it(person)));
-                    }
-                }
-            }
+        if !tag.confirmed {
+            options.push(Picked::from(format!("Yes, this is {}", tag.tag.name)).icon(Icon::Check));
+            deeds.push(Ok(NewTag { face: Some(face), ..tag.tag.clone() }));
         }
+        options.push(Picked::from(format!("No, this isn't {}", tag.tag.name)).icon(Icon::Close));
+        deeds.push(Err(tag.id));
         let (this, closing) = (cx.entity().downgrade(), cx.entity().downgrade());
         Some(menu_at(
             place,
@@ -1411,7 +1431,7 @@ impl Viewer {
                     facts
                         .into_iter()
                         .filter(|(_, value)| !value.is_empty())
-                        .map(|(name, value)| details_row(name, value, false, style)),
+                        .map(|(name, value)| details_row(name, value, style)),
                 ),
             )
             .children(document)
@@ -1444,24 +1464,6 @@ impl Viewer {
             if let Some(within) = &file.within {
                 return self.sheet_of_fixed(file, Owner::Document(within), &style, cx);
             }
-            let known: Vec<Person> = self
-                .people
-                .iter()
-                .filter(|person| !details.tags.iter().any(|tag| tag.tag.person == person.id))
-                .cloned()
-                .collect();
-            let this = cx.entity().downgrade();
-            let add_person = pick::person(
-                "who",
-                Button::new("who-button", "Add a person").icon(Icon::Add).kind(Kind::Subtle),
-                known,
-                move |person, _, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        let tag = NewTag { person: person.id, home: None, name: person.name, face: None };
-                        this.call(cx, async move |session: Session, id| session.add_tag(id, &tag).await.map(drop));
-                    });
-                },
-            );
             let photo = self.photos[self.index].clone();
             let as_mine = (!photo.video).then(|| {
                 let me = me.clone();
@@ -1524,7 +1526,15 @@ impl Viewer {
                                     .children(details.tags.iter().map(|tag| self.tag(tag, cx))),
                             ),
                         )
-                        .child(div().mt(px(6.)).ml(px(-10.)).flex().flex_wrap().child(add_person).children(as_mine)),
+                        .child(
+                            div()
+                                .mt(px(6.))
+                                .ml(px(-10.))
+                                .flex()
+                                .flex_wrap()
+                                .child(self.add_who.clone())
+                                .children(as_mine),
+                        ),
                 )
                 .child(
                     div()
@@ -1552,7 +1562,7 @@ impl Viewer {
                             facts
                                 .into_iter()
                                 .filter(|(_, value)| !value.is_empty())
-                                .map(|(name, value)| details_row(name, value, false, &style)),
+                                .map(|(name, value)| details_row(name, value, &style)),
                         )
                         .child(
                             div()
@@ -1619,7 +1629,17 @@ impl Viewer {
         let style = style_on_photo(cx);
         let c = &style.colors;
         let id = tag.id;
-        let at_home = tag.tag.home.is_none().then_some(tag.tag.person);
+        let at_home = match tag.tag.who {
+            Tagged::Person(id) => Some(id),
+            _ => None,
+        };
+        let seen_by = tag.seen_by.map(|audience| {
+            let words = format!("Visible to: {}", seen_by_whom(audience, cx));
+            div()
+                .id("seen-by")
+                .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+                .child(seen_by_icon(audience).size(px(13.)).text_color(c.text_secondary))
+        });
         div()
             .id(id)
             .group("tag")
@@ -1638,6 +1658,7 @@ impl Viewer {
                 true => tag.tag.name.clone(),
                 false => format!("{}?", tag.tag.name),
             }))
+            .children(seen_by)
             .when(!tag.confirmed, |this| {
                 let right = tag.tag.clone();
                 this.child(
@@ -1733,26 +1754,24 @@ impl Late {
         let tab = InTab::here(window, cx);
         let session = Account::session(cx);
         let answer = online(cx, async move {
-            let (details, people) = tokio::try_join!(session.details(photo), session.people())?;
+            let details = session.details(photo).await?;
             // The other pictures of its document are next to it.
-            let photos: Vec<WallPhoto> = match &details.file.within {
+            Ok::<Vec<WallPhoto>, Error>(match &details.file.within {
                 Some(within) => {
                     let inside = session.details(within.document).await?.inside;
                     inside.iter().filter(|file| file.has_preview).filter_map(as_photo).collect()
                 }
                 None => as_photo(&details.file).into_iter().collect(),
-            };
-            Ok::<_, Error>((photos, people))
+            })
         });
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             this.update_in(cx, |this, window, cx| {
                 match answer {
-                    Ok((photos, people)) => match photos.iter().position(|it| it.id == photo) {
+                    Ok(photos) => match photos.iter().position(|it| it.id == photo) {
                         Some(index) => {
-                            let people = people.into_iter().map(|person| person.person).collect();
                             tab.shows(key_of(photo), title_of(&photos[index]), Icon::Photos, window, cx);
-                            this.viewer = Some(Viewer::alone(Arc::new(photos), index, people, tab, window, cx));
+                            this.viewer = Some(Viewer::alone(Arc::new(photos), index, tab, window, cx));
                         }
                         None => this.trouble = Some("This photo can't be shown".into()),
                     },

@@ -12,6 +12,7 @@ axum.workspace = true
 futures.workspace = true
 hub-calendar.workspace = true
 hub-dates.workspace = true
+hub-design.workspace = true
 hub-emoji = { workspace = true, features = ["pictures"] }
 hub-front.workspace = true
 hub-home.workspace = true

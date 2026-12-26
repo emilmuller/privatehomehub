@@ -7,13 +7,16 @@
 mod ask;
 mod browser;
 mod calendar;
+mod carry;
 mod commands;
 mod computer;
 pub mod consent;
 mod data;
 mod delegate;
 mod detail;
+mod element;
 mod elsewhere;
+mod event;
 mod find;
 mod house;
 mod hub;
@@ -27,6 +30,7 @@ mod mail_invitation;
 mod map;
 mod memory;
 mod message;
+mod needs_yes;
 mod page;
 mod past;
 mod piece;
@@ -45,9 +49,11 @@ mod whereabouts;
 mod words;
 
 pub use ask::AnswerFor;
+pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
 pub use computer::described as described_computer;
 pub use data::{look, shape};
+pub use element::{known as known_elements, tag_of as element_tag};
 pub use house::{USE_DEVICES, known as known_devices};
 pub use message::is_person;
 pub use page::known_things;
@@ -55,8 +61,7 @@ pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words}
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
-pub use toolbox::{DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
-pub use web::Web;
+pub use toolbox::{BROWSER, DATA, DESIGN, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
 pub use words::Words;
 
 use std::{
@@ -71,6 +76,7 @@ use hub_home::{Doer, Entry};
 use hub_protocol::{
     activity::Sent,
     ai::{Area, Autonomy, ConversationKind, WaitsFor},
+    screens::Look,
 };
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -80,11 +86,11 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor, lock},
     books::{Extras, Origin, Talk},
+    deeds,
     groups::listed,
     hidden,
     previews::Planned,
     secrecy::Secrecy,
-    tasks,
 };
 
 tokio::task_local! {
@@ -263,6 +269,11 @@ trait Job: Send + Sync + 'static {
         async { Ok(None) }
     }
 
+    /// What it would look like, for whoever has to allow it. If it does not work, nobody is asked.
+    fn look(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Option<Look>, Failure>> + Send {
+        async { Ok(None) }
+    }
+
     /// Where it may also change something that nobody has asked for. The hub has to be able to undo it then, so it writes
     /// down the way back with [`Work::can_go_back`].
     const UNASKED: Option<Area> = None;
@@ -280,8 +291,8 @@ trait Job: Send + Sync + 'static {
     }
 
     /// Set when somebody else does the job. Then `run` is not called and their answer is the result.
-    fn waits_for(_work: &Work, _input: &Self::Input) -> Option<WaitsFor> {
-        None
+    fn waits_for(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Option<WaitsFor>, Failure>> + Send {
+        async { Ok(None) }
     }
 
     /// What leaves the home with it, for the page Activity. Asked right before it runs.
@@ -302,9 +313,10 @@ pub trait Tool: Send + Sync {
     /// Empty when the input makes no sense.
     fn title(&self, input: &Value) -> String;
     fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>>;
+    fn look<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Look>, Failure>>;
     fn unasked(&self) -> Option<Area>;
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure>;
-    fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure>;
+    fn waits_for<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<WaitsFor>, Failure>>;
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>>;
     fn sent<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Vec<Sent>, Failure>>;
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>>;
@@ -334,6 +346,23 @@ fn in_short(mut schema: Value) -> Value {
                     *all = kind;
                 }
             }
+            // A model that reads `const` sometimes answers with `{"const": "now"}` instead of `now`.
+            if let Some(options) = all.get("oneOf").and_then(options) {
+                all.remove("oneOf");
+                let about: Vec<_> =
+                    all.get("description").and_then(Value::as_str).map(str::to_owned).into_iter().collect();
+                let each = options.iter().filter_map(|(name, about)| Some(format!("- {name}: {}", about.as_ref()?)));
+                let about: Vec<_> = about.into_iter().chain(each).collect();
+                if !about.is_empty() {
+                    all.insert("description".into(), about.join("\n").into());
+                }
+                all.insert("type".into(), "string".into());
+                all.insert("enum".into(), options.into_iter().map(|(name, _)| Value::from(name)).collect());
+            }
+            if let Some(only) = all.get("const").filter(|only| only.is_string()).cloned() {
+                all.remove("const");
+                all.insert("enum".into(), vec![only].into());
+            }
             let is_a_schema = all.contains_key("type") || all.contains_key("anyOf") || all.contains_key("$schema");
             if is_a_schema {
                 for key in ["format", "minimum", "default", "$schema", "title"] {
@@ -350,6 +379,24 @@ fn in_short(mut schema: Value) -> Value {
         _ => {}
     }
     schema
+}
+
+/// The names that somebody can choose from, each with what it does, if a schema is nothing but that.
+fn options(one_of: &Value) -> Option<Vec<(String, Option<String>)>> {
+    let mut all = Vec::new();
+    for kind in one_of.as_array()? {
+        let about = kind.get("description").and_then(Value::as_str).map(|about| about.replace('\n', " "));
+        match (kind.get("const"), kind.get("enum")) {
+            (Some(Value::String(name)), _) => all.push((name.clone(), about)),
+            (None, Some(Value::Array(names))) => {
+                for name in names {
+                    all.push((name.as_str()?.to_owned(), about.clone()));
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(all)
 }
 
 /// What stands where a text stops being JSON.
@@ -402,6 +449,10 @@ impl<J: Job> Tool for Hidden<J> {
         Box::pin(async move { J::permission(work, &read(input)?).await })
     }
 
+    fn look<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Look>, Failure>> {
+        Box::pin(async move { J::look(work, &read(input)?).await })
+    }
+
     fn unasked(&self) -> Option<Area> {
         J::UNASKED
     }
@@ -410,8 +461,8 @@ impl<J: Job> Tool for Hidden<J> {
         Ok(J::cannot_undo(work, &read(input)?))
     }
 
-    fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure> {
-        Ok(J::waits_for(work, &read(input)?))
+    fn waits_for<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<WaitsFor>, Failure>> {
+        Box::pin(async move { J::waits_for(work, &read(input)?).await })
     }
 
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>> {
@@ -438,6 +489,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<data::Query>(),
         hidden::<data::ChangeData>(),
         hidden::<calendar::LookAtAgenda>(),
+        hidden::<event::SaveEvent>(),
+        hidden::<event::DeleteEvent>(),
         hidden::<whereabouts::WhereAreThey>(),
         hidden::<map::FindPlaces>(),
         hidden::<reading::ReadDocument>(),
@@ -454,6 +507,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<skill::SaveSkill>(),
         hidden::<skill::RemoveSkill>(),
         hidden::<piece::Show>(),
+        hidden::<element::PreviewDesign>(),
+        hidden::<element::SaveElement>(),
         hidden::<screen::OpenScreen>(),
         hidden::<screen::SaveScreen>(),
         hidden::<screen::RemoveScreen>(),
@@ -469,10 +524,23 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<browser::BrowserOpen>(),
         hidden::<browser::BrowserUse>(),
         hidden::<browser::BrowserLook>(),
+        hidden::<browser::BrowserConfirm>(),
+        hidden::<browser::BrowserTakeOver>(),
+        hidden::<browser::BrowserSites>(),
         hidden::<schedule::CreateSchedule>(),
         hidden::<schedule::ListSchedules>(),
         hidden::<schedule::ChangeSchedule>(),
-        hidden::<hub::UseHub>(),
+        hidden::<hub::Use<{ deeds::PEOPLE }>>(),
+        hidden::<hub::Use<{ deeds::CALENDARS }>>(),
+        hidden::<hub::Use<{ deeds::POSTS }>>(),
+        hidden::<hub::Use<{ deeds::PHOTOS }>>(),
+        hidden::<hub::Use<{ deeds::SHARING }>>(),
+        hidden::<hub::Use<{ deeds::PLACES }>>(),
+        hidden::<hub::Use<{ deeds::HISTORY }>>(),
+        hidden::<hub::Use<{ deeds::LETTERS }>>(),
+        hidden::<hub::Use<{ deeds::MAILBOXES }>>(),
+        hidden::<hub::Use<{ deeds::HOUSE }>>(),
+        hidden::<hub::Use<{ deeds::APP }>>(),
         hidden::<mail::BrowseMail>(),
         hidden::<mail::ReadMail>(),
         hidden::<mail::KeepMailFile>(),
@@ -507,6 +575,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<computer::LookAtRunning>(),
         hidden::<computer::StopRunning>(),
         hidden::<computer::UsePage>(),
+        hidden::<carry::BringFiles>(),
+        hidden::<carry::SaveToHub>(),
     ]
 });
 
@@ -534,18 +604,21 @@ const FOR_PEOPLE: &[&str] = &[
 
 /// What the AI of the household does without, because it takes somebody whom it is for.
 const ONLY_OF_SOMEBODY: &[&str] = &[
-    <hub::UseHub as Job>::NAME,
     <message::ReadChat as Job>::NAME,
     <schedule::CreateSchedule as Job>::NAME,
     <schedule::ListSchedules as Job>::NAME,
     <schedule::ChangeSchedule as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
+    <browser::BrowserTakeOver as Job>::NAME,
+    <browser::BrowserSites as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
     <delegate::AskHome as Job>::NAME,
     <delegate::HandOver as Job>::NAME,
     <plugin::LookAtPlugins as Job>::NAME,
     <plugin::SavePlugin as Job>::NAME,
     <piece::Show as Job>::NAME,
+    <element::PreviewDesign as Job>::NAME,
+    <element::SaveElement as Job>::NAME,
     <screen::OpenScreen as Job>::NAME,
     <screen::SaveScreen as Job>::NAME,
     <screen::RemoveScreen as Job>::NAME,
@@ -614,6 +687,7 @@ const OF_THE_MAILBOX: &[&str] = &[
     <mail_care::SaveMailRule as Job>::NAME,
     <mail_care::UnsubscribeFrom as Job>::NAME,
     <mail_care::SetAutomaticReply as Job>::NAME,
+    deeds::PARTS[deeds::MAILBOXES].tool,
 ];
 
 pub const READ_DOCUMENT: &str = <reading::ReadDocument as Job>::NAME;
@@ -644,21 +718,24 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_for_a_person = matches!(account.works_for, WorksFor::Person { .. });
     let is_idea = talk.shown.kind == ConversationKind::Idea;
     // In a chat, a question is simply something to say.
-    let is_screen = tool.name().ends_with("_screen");
+    let is_screen = tool.name().ends_with("_screen") || tool.name() == <element::SaveElement as Job>::NAME;
     let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
     let is_reading = OF_THE_FILES.contains(&tool.name());
     let is_notice = tool.name() == <ask::Notify as Job>::NAME;
-    let is_search = tool.name() == <web::SearchWeb as Job>::NAME;
-    let is_piece = tool.name() == <piece::Show as Job>::NAME;
+    let is_piece = [<piece::Show as Job>::NAME, <element::PreviewDesign as Job>::NAME].contains(&tool.name());
     let is_detail = tool.name() == <detail::SaveDetail as Job>::NAME;
+    let is_deed = deeds::is_part(tool.name());
     let is_for_one = [
-        <hub::UseHub as Job>::NAME,
         <letter::ReadLetter as Job>::NAME,
         <message::ReadChat as Job>::NAME,
         <message::SendMessage as Job>::NAME,
+        <browser::BrowserTakeOver as Job>::NAME,
+        <browser::BrowserSites as Job>::NAME,
     ]
     .contains(&tool.name());
-    let is_house = [<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME].contains(&tool.name());
+    let is_house =
+        [<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME, deeds::PARTS[deeds::HOUSE].tool]
+            .contains(&tool.name());
     // Only administrators can change plugins, and a chat has none.
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
@@ -670,12 +747,11 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     tool.is_offered(talk)
         && (!is_report || account.autonomy() >= Autonomy::HelpsOut)
         && (!is_mail || has_mail(account))
-        && (!is_search || !account.hub.settings.searching_line().is_empty())
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_in_a_folder || tool.is_on_the_computer() || IN_A_FOLDER.contains(&tool.name()))
         && (is_for_a_person || !tool.is_on_the_computer() && tool.name() != USE_COMPUTER)
         && (!matches!(account.works_for, WorksFor::Home | WorksFor::Group(_))
-            || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !ONLY_OF_SOMEBODY.contains(&tool.name())))
+            || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !is_deed && !ONLY_OF_SOMEBODY.contains(&tool.name())))
         && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()) || may_change())
         && (!is_screen || screen::can_build(account, talk.shown.kind))
         && (!(is_calendar || is_reading || is_house) || account.chat().is_none_or(|chat| !chat.has_guests()))
@@ -685,7 +761,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_detail || account.chat().is_none())
         && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
         && (!is_house || !account.hub.plugins.is_empty())
-        && (!(is_question || is_for_one || is_plugin || is_project) || account.chat().is_none())
+        && (!(is_question || is_for_one || is_deed || is_plugin || is_project) || account.chat().is_none())
 }
 
 /// Never in a chat, also if everybody in it has a mailbox.
@@ -694,7 +770,12 @@ fn has_mail(account: &Account) -> bool {
 }
 
 pub fn title(name: &str, input: &Value) -> String {
-    find(name).map(|tool| tool.title(input)).filter(|title| !title.is_empty()).unwrap_or_else(|| name.replace('_', " "))
+    let title = match find(name) {
+        Some(tool) => tool.title(input),
+        // It was a tool once, and said what it did.
+        None => input["what"].as_str().unwrap_or_default().to_owned(),
+    };
+    if title.is_empty() { name.replace('_', " ") } else { title }
 }
 
 /// Helpers do their one job and report back. They do not plan ahead or hand on work.
@@ -755,21 +836,8 @@ async fn still_asks(work: &Work, request: Request) -> Result<Option<Request>, Fa
     Ok(request.keys.is_empty().then_some(request))
 }
 
-/// What a small model leaves to the better one in a task: what others read in the name of the person, and what interrupts
-/// the person.
-const FOR_THE_BETTER_ONE: &[&str] = &[
-    <mail::WriteMail as Job>::NAME,
-    <mail::SendMail as Job>::NAME,
-    <mail_invitation::SayWhetherTheyCome as Job>::NAME,
-    <mail_erase::DeleteMail as Job>::NAME,
-    ASK_PERSON,
-];
-
 /// Why a call has to wait until somebody asks for it, or says yes to a suggestion.
 pub fn refused(tool: &dyn Tool, work: &Work, input: &Value) -> Result<(), Failure> {
-    if FOR_THE_BETTER_ONE.contains(&tool.name()) && tasks::is_regular_part(&work.account, &work.talk) {
-        return Err(Failure("A better model writes mail and asks questions. Give this away with hand_over".into()));
-    }
     if !work.is_unasked() || !tool.changes() || FOR_IDEAS.contains(&tool.name()) {
         return Ok(());
     }
@@ -908,6 +976,7 @@ mod tests {
         "write_page",
         "save_skill",
         "show",
+        "save_element",
         "save_screen",
         "use_devices",
         "save_plugin",
@@ -917,9 +986,23 @@ mod tests {
         "web_fetch",
         "browser_open",
         "browser_use",
+        "browser_confirm",
+        "browser_take_over",
         "create_schedule",
         "change_schedule",
-        "use_hub",
+        "save_event",
+        "delete_event",
+        "use_people",
+        "use_calendars",
+        "use_posts",
+        "use_photos",
+        "use_sharing",
+        "use_places",
+        "use_history",
+        "use_letters",
+        "use_mailboxes",
+        "use_house",
+        "use_app",
         "send_mail",
         "answer_invitation",
         "set_automatic_reply",
@@ -934,6 +1017,7 @@ mod tests {
         "answer_for",
         "ask_home",
         "ask_person",
+        "bring_files",
         "browse_files",
         "browser_look",
         "change_mail",
@@ -942,6 +1026,7 @@ mod tests {
         "describe_data",
         "edit_file",
         "browse_mail",
+        "browser_sites",
         "find_places",
         "find_photos_and_files",
         "find_text",
@@ -958,6 +1043,7 @@ mod tests {
         "notify",
         "open_screen",
         "open_tools",
+        "preview_design",
         "query",
         "read_chat",
         "read_conversation",
@@ -969,20 +1055,35 @@ mod tests {
         "remove_screen",
         "remove_skill",
         "report",
+        "run_python",
         "save_detail",
         "save_mail_rule",
+        "save_to_hub",
         "run_script",
         "search",
         "search_files",
         "stop_command",
         "suggest",
         "unsubscribe",
+        "use_computer",
         "whereabouts",
         "write_file",
         "write_mail",
     ];
 
     /// Whoever adds a tool has to choose. A test in the hub hides a word in a mail and has the AI try each of the first.
+    #[test]
+    fn choices_are_plain_names() {
+        for tool in TOOLS.iter() {
+            let schema = tool.definition().input.to_string();
+            assert!(!schema.contains(r#""const""#), "{}: {schema}", tool.name());
+        }
+        let event = TOOLS.iter().find(|tool| tool.name() == "save_event").unwrap().definition().input;
+        let mode = &event["properties"]["mode"];
+        assert_eq!(mode["enum"], serde_json::json!(["now", "try", "preview"]));
+        assert!(mode["description"].as_str().unwrap().contains("- try: Changes nothing"), "{mode}");
+    }
+
     #[test]
     fn it_is_known_which_tools_reach_others() {
         for tool in TOOLS.iter() {

@@ -38,7 +38,8 @@ impl Face {
         self.sizes.iter().rev().find(large_enough).unwrap_or(&self.sizes[0]).clone()
     }
 
-    fn icon(&self, side: u32) -> RgbaImage {
+    /// For the icon of a window: round, exactly `side` pixels wide, and clear in the corners.
+    pub(crate) fn icon(&self, side: u32) -> RgbaImage {
         let mut icon = image::imageops::resize(&*self.whole, side, side, FilterType::Lanczos3);
         let radius = side as f32 / 2.;
         for (x, y, pixel) in icon.enumerate_pixels_mut() {
@@ -88,9 +89,9 @@ pub(crate) fn face(person: Uuid, side: f32, cx: &App) -> Option<Arc<RenderImage>
     Some(cx.global::<Faces>().0.get(&person)?.at(side))
 }
 
-/// The picture of a person as an icon for a window: round, exactly `side` pixels wide, and clear in the corners.
-pub fn face_icon(person: Uuid, side: u32, cx: &App) -> Option<RgbaImage> {
-    Some(cx.global::<Faces>().0.get(&person)?.icon(side))
+/// All sizes of the picture of a person.
+pub(crate) fn whole_face(person: Uuid, cx: &App) -> Option<Face> {
+    cx.global::<Faces>().0.get(&person).cloned()
 }
 
 /// The graphics card wants blue first.

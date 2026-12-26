@@ -2,10 +2,10 @@ use hub_protocol::{
     Destination, File,
     accounts::{FinishSignIn, Service},
     mail::{
-        AnswerInvitation, Away, Change, ChangeThreads, Counts, Draft, DraftContent, Erase, Erased, FileLook, FindNews,
-        FindThreads, FoundService, Invitation, Label, MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel,
-        NewMailbox, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription, Subscription, Template,
-        TemplateContent, Thread, Threads, TriedRule, Wish,
+        AboutAddress, AnswerInvitation, Away, Change, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
+        FileLook, FindNews, FindThreads, FoundService, Invitation, Label, MailActivity, MailNews, MailPage, Mailbox,
+        MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
+        StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -77,6 +77,17 @@ impl Session {
     /// What there is to do, and what is new.
     pub async fn mail_overview(&self) -> Result<Overview, Error> {
         self.get("/mail/overview").await
+    }
+
+    /// What happened to a conversation, by whom and why, the newest first.
+    pub async fn mail_history(&self, thread: Uuid) -> Result<Vec<Deed>, Error> {
+        self.get(&format!("/mail/threads/{thread}/history")).await
+    }
+
+    /// What the AI, the rules, the hub and other programs did to all the mail, or what was before `before`.
+    pub async fn mail_activity(&self, before: Option<i64>) -> Result<MailActivity, Error> {
+        let before = before.map(|before| format!("?before={before}")).unwrap_or_default();
+        self.get(&format!("/mail/activity{before}")).await
     }
 
     /// Has the AI read a whole conversation, for its points and what could be done about it.
@@ -213,6 +224,12 @@ impl Session {
         let response =
             self.send(Method::GET, "/mail/people", |request| request.query(&[("beginning", beginning)])).await?;
         Ok(response.json().await?)
+    }
+
+    /// What the hub knows about an address. `name` is what a mail from there says.
+    pub async fn about_mail_address(&self, address: &str, name: &str) -> Result<AboutAddress, Error> {
+        let query = [("address", address), ("name", name)];
+        Ok(self.send(Method::GET, "/mail/about-address", |request| request.query(&query)).await?.json().await?)
     }
 
     pub async fn mail_drafts(&self) -> Result<Vec<Draft>, Error> {

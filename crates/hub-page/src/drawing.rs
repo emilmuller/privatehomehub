@@ -58,14 +58,24 @@ pub fn add_fonts(fonts: &'static [&'static [u8]]) {
 }
 
 /// All fonts that a page can use. Looking for those of the computer takes a while, so every page gets a copy of these.
-static FONTS: LazyLock<Mutex<FontContext>> = LazyLock::new(|| {
-    let mut fonts = FontContext::new();
+static FONTS: LazyLock<Mutex<FontContext>> =
+    LazyLock::new(|| Mutex::new(with_fonts(FontContext::new(), ADDED.get().copied().unwrap_or_default())));
+
+fn with_fonts(mut fonts: FontContext, added: &[&'static [u8]]) -> FontContext {
     // The engine draws the dots of lists with the first one.
-    for font in [BULLET_FONT].iter().chain(ADDED.get().copied().unwrap_or_default()) {
+    for font in [BULLET_FONT].iter().chain(added) {
         fonts.collection.register_fonts(Blob::new(Arc::new(*font)), None);
     }
-    Mutex::new(fonts)
-});
+    fonts
+}
+
+/// Looks for the fonts now, so that the first page doesn't have to wait for that.
+pub fn get_ready() {
+    // Whoever draws a page finds out if there is no thread to be had.
+    let _ = std::thread::Builder::new().name("fonts".into()).spawn(|| {
+        LazyLock::force(&FONTS);
+    });
+}
 
 /// What a page on [`Paper::Clear`] looks like for whoever reads it. A line may be so long, in points of the page.
 fn as_read(line: f32, font: Option<&str>) -> String {
@@ -152,13 +162,17 @@ pub struct Drawing {
 }
 
 impl Drawing {
-    pub fn new(html: &str) -> Option<Self> {
+    /// `letters` are fonts for a page whose words have to look the same on every device.
+    pub fn new(html: &str, letters: &[&'static [u8]]) -> Option<Self> {
         let pictures = Arc::new(Pictures::default());
         let config = DocumentConfig {
             viewport: Some(Viewport::new(640, WINDOW as u32, 1., ColorScheme::Light)),
             ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), UserAgentStylesheet::parse(PLAIN)],
             net_provider: Some(pictures.clone()),
-            font_ctx: Some(FONTS.lock().unwrap_or_else(PoisonError::into_inner).clone()),
+            font_ctx: Some(match letters {
+                [] => FONTS.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+                letters => with_fonts(FontContext::default(), letters),
+            }),
             ..Default::default()
         };
         let document = HtmlDocument::from_html(html, config);
@@ -336,7 +350,9 @@ impl Drawing {
         for number in wanted {
             if self.drawn.insert(number) {
                 let high = PIECE.min(height - number * PIECE);
-                let pixels = self.pixels(&look, number * PIECE, width, high);
+                let mut pixels = self.pixels(&look, number * PIECE, width, high);
+                // The way a graphics card wants them.
+                pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
                 say(Said::Piece(Piece { number, width, height: high, pixels }));
             }
         }
@@ -365,9 +381,8 @@ impl Drawing {
             &mut pixels,
         );
         self.document.set_viewport_scroll(blitz_dom::Point { x: 0., y: 0. });
+        // The colours are as strong as they are opaque, and whoever shows them wants to have them apart.
         for pixel in pixels.chunks_exact_mut(4) {
-            pixel.swap(0, 2);
-            // The colours are as strong as they are opaque, and whoever shows them wants to have them apart.
             if let opaque @ 1..=254 = pixel[3] {
                 pixel[..3]
                     .iter_mut()
@@ -375,6 +390,15 @@ impl Drawing {
             }
         }
         pixels
+    }
+
+    /// All of it that is not further down than this, in points.
+    pub fn whole(&mut self, highest: f32) -> Option<(u32, u32, Vec<u8>)> {
+        let look = self.look.clone()?;
+        self.lay_out()?;
+        let size = |points: f32| (points * look.scale).ceil() as u32;
+        let (width, height) = (size(look.width), size(self.height.min(highest)));
+        Some((width, height, self.pixels(&look, 0, width, height)))
     }
 
     // Pointing at it
@@ -486,7 +510,7 @@ mod tests {
         Look { width: 600., scale: 1., text: 1., reading: READING, paper: Paper::White, hides_earlier: false };
 
     fn open(html: &str) -> Drawing {
-        let mut drawing = Drawing::new(html).unwrap();
+        let mut drawing = Drawing::new(html, &[]).unwrap();
         drawing.look(LOOK);
         drawing.lay_out().unwrap().unwrap();
         drawing
@@ -496,7 +520,7 @@ mod tests {
     fn colour(drawing: &mut Drawing, look: &Look, x: usize, y: usize) -> [u8; 3] {
         let pixels = drawing.pixels(look, 0, 600, 200);
         let at = (y * 600 + x) * 4;
-        [pixels[at + 2], pixels[at + 1], pixels[at]]
+        [pixels[at], pixels[at + 1], pixels[at + 2]]
     }
 
     #[test]
@@ -622,7 +646,7 @@ mod tests {
         let at = |x: usize, y: usize| &pixels[(y * 600 + x) * 4..][..4];
         assert_eq!((at(300, 5)[3], at(300, 150)[3]), (0, 0));
         // It begins right at the side, and white on something else stays there.
-        assert_eq!((at(599, 75)[3], at(1, 75)), (255, &[252, 250, 250, 255][..]));
+        assert_eq!((at(599, 75)[3], at(1, 75)), (255, &[250, 250, 252, 255][..]));
         assert!(at(300, 75)[0] < 245, "{:?}", at(300, 75));
     }
 
@@ -646,8 +670,8 @@ mod tests {
 
     #[test]
     fn what_nobody_would_send_is_not_drawn() {
-        assert!(Drawing::new(&"<div>".repeat(5000)).is_none());
-        assert!(Drawing::new(&"<b>x</b>".repeat(MOST_NODES)).is_none());
+        assert!(Drawing::new(&"<div>".repeat(5000), &[]).is_none());
+        assert!(Drawing::new(&"<b>x</b>".repeat(MOST_NODES), &[]).is_none());
     }
 
     #[test]

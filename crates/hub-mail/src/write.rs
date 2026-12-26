@@ -1,18 +1,18 @@
 //! Writing mail and sending it.
 //!
 //! What somebody writes is on the hub from the first word, so they can go on with it on another device. After "send" it
-//! waits a moment, in which they can still stop it.
+//! waits a moment, in which they can still stop it. If the service cannot be reached then, the hub tries again for a day.
 
 use hub_ai::{Message, Stop, ToolDefinition};
 use hub_calendar::{CalendarError, Viewer};
 use hub_protocol::{
     calendar::{EventDetails, When},
     mail::{
-        Begins, DRAFTS, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, MailAccess, NewDraft, Party, SendDraft,
-        Wish,
+        Author, Begins, DRAFTS, Did, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, MailAccess, NewDraft, Party,
+        SendDraft, Wish,
     },
 };
-use jiff::{Timestamp, ToSpan, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, ToSpan, tz::TimeZone};
 use mail_builder::{
     MessageBuilder,
     headers::{address::Address, content_type::ContentType},
@@ -26,15 +26,22 @@ use crate::{
     Mail, MailError, Purpose, Reader, Result,
     content::{self, bare_subject},
     digest::told,
+    history::By,
     invalid, is_address,
     server::Trouble,
     store::{DraftRow, MailRow, MailboxRow, Store},
+    sync::Stopped,
 };
 
 /// What a file is when nobody says.
 const UNKNOWN: &str = "application/octet-stream";
 /// How long a mail can still be stopped, in seconds.
 const SECOND_THOUGHTS: i64 = 10;
+/// How soon the hub tries again when a mail could not be sent. The longer it goes on, the longer it waits.
+const FIRST_WAIT: SignedDuration = SignedDuration::from_secs(20);
+const LONGEST_WAIT: SignedDuration = SignedDuration::from_mins(15);
+/// After this long, the person has to decide what becomes of it.
+const GIVES_UP: SignedDuration = SignedDuration::from_hours(24);
 /// Services that keep what goes through them among the sent mail by themselves.
 const KEEPS_SENT: [&str; 2] = ["google", "microsoft"];
 /// How much of a conversation the AI reads to answer it, in characters, beginning with the newest mail.
@@ -103,6 +110,12 @@ fn from_markdown(text: &str) -> String {
     ammonia::clean(&markdown::to_html(text))
 }
 
+/// When to try once more, if a mail cannot be sent since then. Nothing if it has been too long.
+fn next_try(since: Timestamp, now: Timestamp) -> Option<Timestamp> {
+    let gone_on = now.duration_since(since);
+    (gone_on < GIVES_UP).then(|| now + gone_on.clamp(FIRST_WAIT, LONGEST_WAIT))
+}
+
 fn addresses(parties: &[Party]) -> Address<'_> {
     let one = |party: &'_ Party| {
         let name = Some(party.name.clone()).filter(|name| !name.is_empty());
@@ -116,11 +129,23 @@ impl Mail {
         if !self.is_used_by(reader.user) {
             return Ok(vec![]);
         }
-        self.open(reader).await?.drafts().await
+        let mut drafts = self.open(reader).await?.drafts().await?;
+        if !drafts.is_empty() {
+            let who = self.who(reader).await;
+            drafts.iter_mut().for_each(|draft| who.in_draft(draft));
+        }
+        Ok(drafts)
     }
 
     pub async fn draft(&self, reader: Reader, id: Uuid) -> Result<Draft> {
-        self.open(reader).await?.draft(id).await
+        let store = self.open(reader).await?;
+        self.shown(reader, &store, id).await
+    }
+
+    async fn shown(&self, reader: Reader, store: &Store, id: Uuid) -> Result<Draft> {
+        let mut draft = store.draft(id).await?;
+        self.who(reader).await.in_draft(&mut draft);
+        Ok(draft)
     }
 
     pub async fn begin_draft(&self, reader: Reader, new: NewDraft) -> Result<Draft> {
@@ -171,12 +196,13 @@ impl Mail {
             store.add_draft_file(id, &file.name, &file.mime, &content).await?;
         }
         self.tell(reader.user, DRAFTS);
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 
     pub async fn change_draft(&self, reader: Reader, id: Uuid, mut content: DraftContent) -> Result<Draft> {
         let store = self.open(reader).await?;
-        let before = store.draft_row(id).await?.content();
+        let row = store.draft_row(id).await?;
+        let before = row.content();
         store.mailbox(content.mailbox).await?;
         self.allow(reader, &store, &[before.mailbox, content.mailbox], MailAccess::Organize).await?;
         if reader.is_assistant {
@@ -185,25 +211,42 @@ impl Mail {
             // Nor does it say yes to something in a mail about something else.
             content.answer = before.answer;
         }
+        // Who they are is said again each time, because it can change.
+        content.to.iter_mut().chain(&mut content.cc).chain(&mut content.bcc).for_each(|party| party.known = None);
         store.change_draft(id, &content, reader.is_assistant).await?;
+        if let Some(thread) = row.thread.filter(|_| reader.is_assistant && content.text != before.text) {
+            store.note(&[thread], &By::from(reader).did(vec![Did::Drafted])).await?;
+        }
+        self.takes_over(reader.user, &row).await;
         self.tell(reader.user, DRAFTS);
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 
     pub async fn remove_draft(&self, reader: Reader, id: Uuid) -> Result<()> {
         let store = self.open(reader).await?;
-        self.allow(reader, &store, &[store.draft_row(id).await?.mailbox], MailAccess::Organize).await?;
+        let row = store.draft_row(id).await?;
+        self.allow(reader, &store, &[row.mailbox], MailAccess::Organize).await?;
         store.remove_draft(id).await?;
+        self.takes_over(reader.user, &row).await;
         self.tell(reader.user, DRAFTS);
         store.let_drafts_go().await
+    }
+
+    /// Somebody does something about a draft that could not be sent, so the hub has nothing more to say about it.
+    async fn takes_over(&self, user: Uuid, before: &DraftRow) {
+        match before.state() {
+            DraftState::Failed { .. } => self.notices_changed(user),
+            DraftState::Waiting { problem: Some(_), .. } => self.no_longer_tries(user, before.id).await,
+            _ => {}
+        }
     }
 
     /// Brings back a draft that somebody deleted a moment ago. One that was to leave later still does.
     pub async fn restore_draft(&self, reader: Reader, id: Uuid) -> Result<Draft> {
         let store = self.open(reader).await?;
         store.restore_draft(id).await?;
-        let draft = store.draft(id).await?;
-        if let DraftState::Waiting { until } = draft.state {
+        let draft = self.shown(reader, &store, id).await?;
+        if let DraftState::Waiting { until, .. } = draft.state {
             self.send_later(reader.user, id, until);
         }
         self.tell(reader.user, DRAFTS);
@@ -230,7 +273,7 @@ impl Mail {
             name.chars().map(|c| if c.is_control() || c == '/' || c == '\\' { '_' } else { c }).collect();
         store.add_draft_file(id, if name.trim().is_empty() { "File" } else { &name }, &mime, content).await?;
         self.tell(reader.user, DRAFTS);
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 
     /// Adds a file that is on the hub.
@@ -244,14 +287,15 @@ impl Mail {
         self.allow(reader, &store, &[store.draft_row(id).await?.mailbox], MailAccess::Organize).await?;
         store.remove_draft_file(id, index.into()).await?;
         self.tell(reader.user, DRAFTS);
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 
     /// Sends a draft in a moment, or later. That the assistant asks its person before, unless they said that it need not, is
     /// up to its tool.
     pub async fn send(&self, reader: Reader, id: Uuid, how: SendDraft) -> Result<Draft> {
         let store = self.open(reader).await?;
-        let content = store.draft_row(id).await?.content();
+        let row = store.draft_row(id).await?;
+        let content = row.content();
         self.allow(reader, &store, &[content.mailbox], MailAccess::Send).await?;
         let everybody: Vec<_> = content.to.iter().chain(&content.cc).chain(&content.bcc).collect();
         if everybody.is_empty() {
@@ -263,7 +307,7 @@ impl Mail {
         if reader.is_assistant {
             // Its words could have talked the assistant into it.
             let to: Vec<_> = everybody.iter().map(|party| party.address.clone()).collect();
-            if store.goes_to_suspicious(store.draft_row(id).await?.answers, &to).await? {
+            if store.goes_to_suspicious(row.answers, &to).await? {
                 return invalid("This email looks suspicious, so only the user can reply to it");
             }
         }
@@ -272,25 +316,28 @@ impl Mail {
         if how.remind_at.is_some_and(|at| at <= until) {
             return invalid("The reminder has to be after the email is sent");
         }
-        let waits = DraftState::Waiting { until };
+        let waits = DraftState::Waiting { until, problem: None };
         let is_ready = store.set_state_of(id, how.version, &["writing", "failed", "waiting"], &waits).await?;
         if is_ready {
             store.remind_draft(id, how.remind_at).await?;
-            store.event_is_for(id, reader.person).await?;
+            store.is_sent_by(id, reader, until > soon).await?;
             self.send_later(reader.user, id, until);
+            self.takes_over(reader.user, &row).await;
             self.tell(reader.user, DRAFTS);
         }
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 
     /// Stops a mail that has not gone out yet.
     pub async fn stop_sending(&self, reader: Reader, id: Uuid) -> Result<Draft> {
         let store = self.open(reader).await?;
+        let row = store.draft_row(id).await?;
         if !store.set_draft_state(id, &["waiting"], &DraftState::Writing).await? {
             return invalid("It's too late to undo. The message is being sent");
         }
+        self.takes_over(reader.user, &row).await;
         self.tell(reader.user, DRAFTS);
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 
     /// The moment has come for a draft.
@@ -301,30 +348,38 @@ impl Mail {
             row => row?,
         };
         // Somebody stopped it, or stopped it and sent it again.
-        let DraftState::Waiting { until } = row.state() else { return Ok(()) };
+        let DraftState::Waiting { until, .. } = row.state() else { return Ok(()) };
         if until > Timestamp::now() || !store.set_draft_state(id, &["waiting"], &DraftState::Sending).await? {
             return Ok(());
         }
         self.tell(user, DRAFTS);
-        let sent = async {
+        let give = async {
             let mailbox = store.mailbox(row.mailbox).await?;
             let raw = self.compose(&store, &row, &mailbox).await?;
             let content = row.content();
             let everybody: Vec<String> =
                 [content.to, content.cc, content.bcc].into_iter().flatten().map(|party| party.address).collect();
             self.give(user, &mailbox, &everybody, &raw).await?;
-            Ok::<_, MailError>((mailbox, raw))
+            Ok::<_, Stopped>((mailbox, raw))
         };
-        match sent.await {
+        match give.await {
             Ok((mailbox, raw)) => {
                 let account = self.accounts().get(user, mailbox.id)?;
+                self.has_sent(&account, &row).await;
                 let keep = !KEEPS_SENT.contains(&account.service.as_str());
                 // From here on a problem of the hub must not look as if the mail had not gone out.
                 let content = content::read(&raw).ok_or(MailError::NotFound)?;
-                store.sent(id, &mailbox, content, keep.then_some(&raw)).await?;
+                let (mail, thread) = store.sent(id, &mailbox, content, keep.then_some(&raw)).await?;
+                let by = By::new(if row.sent_by_assistant { Author::Assistant } else { Author::Person });
+                // What the person sends is in the conversation anyway.
+                if row.sent_by_assistant {
+                    let all = row.receivers.iter().chain(&row.copied.0).chain(&row.hidden.0);
+                    let to: Vec<_> = all.map(|party| party.address.as_str()).collect();
+                    store.note(&[thread], &by.did(vec![Did::Sent { mail, to: to.join(", ") }])).await?;
+                }
                 let answer = row.answers.zip(row.content().answer);
                 if let (Some((mail, answer)), Some(person)) = (answer, row.event_for) {
-                    self.has_answered(Viewer { user, person }, &store, mail, answer).await;
+                    self.has_answered(Viewer { user, person }, &store, mail, answer, &by).await;
                 }
                 if let (Some(event), Some(person)) = (row.event, row.event_for) {
                     let is_kept = self.keep_appointment(Viewer { user, person }, event.0).await;
@@ -339,17 +394,38 @@ impl Mail {
                 self.tell(user, MAIL);
                 self.notices_changed(user);
             }
-            Err(error) => {
-                let reason = match error {
-                    MailError::Service(reason) | MailError::Invalid(reason) => reason,
-                    other => {
-                        tracing::error!("A mail could not be sent: {other}");
-                        "Something went wrong in the hub".into()
-                    }
-                };
-                store.set_draft_state(id, &["sending"], &DraftState::Failed { reason }).await?;
-            }
+            Err(stopped) => self.try_later(user, &store, &row, stopped).await?,
         }
+        Ok(())
+    }
+
+    /// A mail did not go out. If that can change by itself, the hub tries again in a while, and otherwise it is up to the
+    /// person.
+    async fn try_later(&self, user: Uuid, store: &Store, row: &DraftRow, stopped: Stopped) -> Result<()> {
+        let account = self.accounts().get(user, row.mailbox).ok().filter(|_| matches!(stopped, Stopped::There(_)));
+        let (reason, can_change) = match stopped {
+            Stopped::There(trouble) => (trouble.to_string(), matches!(trouble, Trouble::Later(_))),
+            Stopped::Here(MailError::Service(reason) | MailError::Invalid(reason)) => (reason, false),
+            Stopped::Here(other) => {
+                tracing::error!("A mail could not be sent: {other}");
+                ("Something went wrong in the hub".into(), false)
+            }
+        };
+        let now = Timestamp::now();
+        let since = row.failing_since.map_or(now, |since| since.to_jiff());
+        let next = next_try(since, now).filter(|_| can_change);
+        store.is_failing_since(row.id, since).await?;
+        self.has_not_sent(user, row, account.as_ref(), &reason, next).await;
+        let state = match next {
+            Some(until) => DraftState::Waiting { until, problem: Some(reason) },
+            None => DraftState::Failed { reason },
+        };
+        if store.set_draft_state(row.id, &["sending"], &state).await?
+            && let Some(until) = next
+        {
+            self.send_later(user, row.id, until);
+        }
+        self.notices_changed(user);
         Ok(())
     }
 
@@ -373,15 +449,23 @@ impl Mail {
     }
 
     /// Hands a mail to the service.
-    pub(crate) async fn give(&self, user: Uuid, mailbox: &MailboxRow, to: &[String], raw: &[u8]) -> Result<()> {
+    pub(crate) async fn give(
+        &self,
+        user: Uuid,
+        mailbox: &MailboxRow,
+        to: &[String],
+        raw: &[u8],
+    ) -> Result<(), Stopped> {
         let mut has_tried = false;
         loop {
-            let account = self.accounts().get(user, mailbox.id)?;
+            let account = self.accounts().get(user, mailbox.id).map_err(MailError::from)?;
             let servers = crate::servers_of(&account).ok_or(MailError::NotFound)?;
-            let proof = self.accounts().proof(&account).await?;
+            let proof = self.accounts().proof(&account).await.map_err(Trouble::from)?;
             match self.0.lines.send(&servers, &mailbox.address, to, &proof, raw).await {
                 Ok(()) => return Ok(()),
-                Err(Trouble::Wrong | Trouble::SignIn(_)) if !has_tried && self.accounts().was_refused(&account)? => {
+                Err(Trouble::Wrong | Trouble::SignIn(_))
+                    if !has_tried && self.accounts().was_refused(&account).map_err(MailError::from)? =>
+                {
                     has_tried = true
                 }
                 Err(trouble) => return Err(trouble.into()),
@@ -406,7 +490,7 @@ impl Mail {
             .text_body(subject.to_owned())
             .write_to_vec();
         let raw = raw.map_err(|_| MailError::Invalid("This can't be sent".into()))?;
-        self.give(user, mailbox, &[to.to_owned()], &raw).await
+        Ok(self.give(user, mailbox, &[to.to_owned()], &raw).await?)
     }
 
     async fn compose(&self, store: &Store, row: &DraftRow, mailbox: &MailboxRow) -> Result<Vec<u8>> {
@@ -493,14 +577,22 @@ impl Mail {
     }
 
     /// A conversation for the AI to read, with at most so many characters of it. The newest mails count the most.
-    pub(crate) async fn retell(&self, store: &Store, thread: Uuid, most: usize, zone: &TimeZone) -> Result<String> {
+    pub(crate) async fn retell(
+        &self,
+        user: Uuid,
+        store: &Store,
+        thread: Uuid,
+        most: usize,
+        zone: &TimeZone,
+    ) -> Result<String> {
+        let known = self.who_for(user).await;
         let mut left = most;
         let mut told = vec![];
         let mails = store.mails_of(thread).await?;
         for mail in mails.iter().rev() {
             let body: String = mail.body.chars().take(left).collect();
             left -= body.chars().count();
-            let who = if mail.is_mine { "the person".into() } else { mail.sender.0.to_string() };
+            let who = if mail.is_mine { "the person".into() } else { known.wrote(mail) };
             let at = zone.to_datetime(mail.at.to_jiff()).strftime("%A, %Y-%m-%d %H:%M");
             told.push(format!("<mail from=\"{}\" at=\"{at}\">\n{body}\n</mail>", escaped(&who)));
             if left == 0 {
@@ -550,7 +642,7 @@ impl Mail {
             zone.to_datetime(Timestamp::now()).strftime("%A, %Y-%m-%d %H:%M")
         );
         if let Some(thread) = row.thread {
-            facts += &self.retell(&store, thread, MOST_TO_READ, &zone).await?;
+            facts += &self.retell(reader.user, &store, thread, MOST_TO_READ, &zone).await?;
         }
         if let Some(event) = &content.event {
             facts += &format!("\nWith this mail the person agrees to: {}, {}\n", event.title, told(&event.when));
@@ -582,11 +674,12 @@ impl Mail {
             }),
         };
         let purpose = Purpose { title: "Drafted an email", reason: Some("Someone asked for a draft") };
-        let reply = (self.0.setup.writer)(reader.user, purpose, WRITER, &[tool], &[Message::user(facts)]).await;
-        let reply = reply.map_err(|error| {
+        let answered = (self.0.setup.writer)(reader.user, purpose, WRITER, &[tool], &[Message::user(facts)]).await;
+        let answered = answered.map_err(|error| {
             tracing::warn!("The AI could not write a mail: {error:#}");
             MailError::Service("The AI isn't available right now".into())
         })?;
+        let reply = &answered.reply;
         if reply.stop == Stop::Refused {
             return Err(MailError::Service("The AI declined to write this".into()));
         }
@@ -602,8 +695,11 @@ impl Mail {
             content.subject = written.subject.unwrap_or_default();
         }
         store.change_draft(id, &content, true).await?;
+        if let Some(thread) = row.thread {
+            store.note(&[thread], &By::sorter_for(reader).asked(&answered).did(vec![Did::Drafted])).await?;
+        }
         self.tell(reader.user, DRAFTS);
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 }
 
@@ -611,4 +707,23 @@ impl Mail {
 pub(crate) fn new_id(mailbox: &MailboxRow) -> String {
     let domain = mailbox.address.rsplit('@').next().unwrap_or("homehub.invalid");
     format!("{}@{domain}", Uuid::new_v4())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_tries_again_less_and_less_often_for_a_day() {
+        let since: Timestamp = "2026-12-24T08:00:00Z".parse().unwrap();
+        let mut now = since;
+        let mut waits = vec![];
+        while let Some(next) = next_try(since, now) {
+            waits.push(next.duration_since(now).as_secs());
+            now = next;
+        }
+        assert_eq!(waits[..8], [20, 20, 40, 80, 160, 320, 640, 900]);
+        assert!(waits[8..].iter().all(|wait| *wait == 900));
+        assert!(now.duration_since(since) >= GIVES_UP && waits.len() < 110);
+    }
 }

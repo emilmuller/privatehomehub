@@ -3,7 +3,7 @@
 //! A source is added and taken away, and never changed. When it goes, everything goes that rests on it, in every version
 //! of every page.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_index::Audience;
 use hub_protocol::wiki::WikiMemo;
@@ -501,6 +501,12 @@ pub(crate) fn by_hand(who: &Person, private: bool) -> Source {
     }
 }
 
+/// Which of these sources stand for what this person has written here before.
+pub(crate) async fn written_by(tx: &mut PgConnection, who: &Person, ids: &[Uuid]) -> Result<HashSet<Uuid>> {
+    let query = sqlx::query_scalar("select id from sources where id = any($1) and kind = 'hand' and said_by = $2");
+    Ok(query.bind(ids).bind(who.id).fetch_all(tx).await?.into_iter().collect())
+}
+
 impl Source {
     pub fn new(kind: &str) -> Self {
         Self {
@@ -525,9 +531,9 @@ impl Source {
     }
 }
 
-/// Which of these sources there still are. They stay until the work is done.
-pub(crate) async fn hold(tx: &mut PgConnection, ids: &[Uuid]) -> Result<HashSet<Uuid>> {
-    let query = "select id from sources where id = any($1) order by id for key share";
-    let known: Vec<Uuid> = sqlx::query_scalar(query).bind(ids).fetch_all(tx).await?;
+/// Which of these sources there still are, and whether they are private. They stay until the work is done.
+pub(crate) async fn hold(tx: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid, bool>> {
+    let query = "select id, private from sources where id = any($1) order by id for key share";
+    let known: Vec<(Uuid, bool)> = sqlx::query_as(query).bind(ids).fetch_all(tx).await?;
     Ok(known.into_iter().collect())
 }

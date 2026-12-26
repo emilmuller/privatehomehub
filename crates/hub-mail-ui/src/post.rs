@@ -1,17 +1,24 @@
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    time::Duration,
+};
 
-use gpui_kit::{App, Context, Entity};
+use gpui_kit::{App, ClipboardItem, Context, Entity};
 use hub_app::{
-    About, Account, Loaded, Nudge, Says, did_not_work, gone, keep, nudge, on_change, online, set_badge, words::many,
+    About, Account, Deed, Front, Live, LiveAbout, Loaded, Nudge, Says, did_not_work, end_live, gone, keep, line, nudge,
+    on_change, online, set_badge, show_live, shows_live, went_wrong, words::many,
 };
 use hub_client::Session;
-use hub_client::protocol::mail::{
-    Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, Mailbox, NewMail, Template,
+use hub_client::protocol::{
+    contacts::{CONTACTS, KNOWN},
+    mail::{Change, Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, Mailbox, NewMail, Template},
 };
+use hub_ui::Icon;
 use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
 
-use crate::{MAIL, show_thread, words};
+use crate::{MAIL, open_draft, show_thread, words};
 
 /// What the app knows about the mail of whoever is signed in, whatever window is open. It says when something comes.
 pub struct Post {
@@ -24,6 +31,11 @@ pub struct Post {
     pub drafts: Vec<Draft>,
     /// Those that somebody deleted, and whether the hub knows. An answer from before that still has them.
     deleted: BTreeMap<Uuid, bool>,
+    /// Which of the lists somebody asked for the drafts are from, so that an answer that took longer is not the newest.
+    asked: u64,
+    answered: u64,
+    /// Those that the hub tries to send again and again. People hear of it once.
+    late: BTreeSet<Uuid>,
     /// The newest mail that was there the last time, so that only what comes after it is news.
     newest: Option<Uuid>,
     /// Somebody asks what is new at this moment, or has to ask again right after that.
@@ -47,7 +59,7 @@ impl Post {
             this.count(cx);
             this.ask_for_news(cx);
         });
-        on_change(cx, &[DRAFTS], |this, cx| this.load_drafts(cx));
+        on_change(cx, &[DRAFTS, CONTACTS, KNOWN], |this, cx| this.load_drafts(cx));
         let mut this = Self {
             mailboxes: Loaded::Loading,
             counts: Counts::default(),
@@ -55,6 +67,9 @@ impl Post {
             templates: Vec::new(),
             drafts: Vec::new(),
             deleted: BTreeMap::new(),
+            asked: 0,
+            answered: 0,
+            late: BTreeSet::new(),
             newest: None,
             asks: false,
             asks_again: false,
@@ -65,6 +80,11 @@ impl Post {
         this.load_drafts(cx);
         this.ask_for_news(cx);
         this
+    }
+
+    /// Whether there is anything to send from.
+    pub fn has_mailboxes(&self) -> bool {
+        self.mailboxes.ready().is_some_and(|mailboxes| !mailboxes.is_empty())
     }
 
     pub fn load_mailboxes(cx: &mut Context<Self>) {
@@ -125,7 +145,9 @@ impl Post {
         self.labels.iter().find(|label| label.id == id)
     }
 
-    pub fn load_drafts(&self, cx: &mut Context<Self>) {
+    pub fn load_drafts(&mut self, cx: &mut Context<Self>) {
+        self.asked += 1;
+        let asked = self.asked;
         let session = Account::session(cx);
         let answer = online(cx, async move { session.mail_drafts().await });
         // One that is there although the hub had deleted it by now is there because somebody took that back.
@@ -133,13 +155,47 @@ impl Post {
         cx.spawn(async move |this, cx| {
             let Ok(drafts) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
+                if asked < this.answered {
+                    return;
+                }
+                this.answered = asked;
                 this.deleted.retain(|id, _| !known.contains(id));
+                this.say_what_is_not_sent(&drafts, cx);
                 this.drafts = drafts;
                 this.drafts.retain(|draft| !this.deleted.contains_key(&draft.id));
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Whoever sent something counts on it being out, and may be somewhere else in the app by now.
+    fn say_what_is_not_sent(&mut self, now: &[Draft], cx: &mut App) {
+        let is_leaving = |state: &DraftState| matches!(state, DraftState::Waiting { .. } | DraftState::Sending);
+        let was_leaving =
+            |draft: &&Draft| self.drafts.iter().any(|before| before.id == draft.id && is_leaving(&before.state));
+        let mut late = BTreeSet::new();
+        for draft in now {
+            let is_known = self.late.contains(&draft.id);
+            let (is_new, what, reason, then) = match &draft.state {
+                DraftState::Failed { reason } => (true, "wasn't sent", reason, ""),
+                DraftState::Waiting { problem: Some(reason), .. } => {
+                    late.insert(draft.id);
+                    (!is_known, "hasn't been sent yet", reason, " The hub retries automatically.")
+                }
+                DraftState::Sending if is_known => {
+                    late.insert(draft.id);
+                    continue;
+                }
+                _ => continue,
+            };
+            if is_new && was_leaving(&draft) {
+                let id = draft.id;
+                let words = format!("{} {what}. {}.{then}", words::named(draft), reason.trim_end_matches('.'));
+                went_wrong(words, move |cx| open_draft(id, cx), cx);
+            }
+        }
+        self.late = late;
     }
 
     /// Deletes drafts, also those that wait for their time. Somebody can take that back.
@@ -200,8 +256,12 @@ impl Post {
                 this.asks = false;
                 if let Ok(news) = answer {
                     this.newest = Some(news.newest);
-                    for mail in news.mails.into_iter().filter(|mail| mail.unread && mail.kind == Kind::ForYou) {
-                        tell(mail, cx);
+                    for mail in news.mails.into_iter().filter(|mail| mail.unread) {
+                        match &mail.code {
+                            Some(code) if shows_live(LiveAbout::Codes, cx) => show_code(code, &mail, cx),
+                            _ if mail.kind == Kind::ForYou => tell(mail, cx),
+                            _ => {}
+                        }
                     }
                 }
                 if this.asks_again {
@@ -221,12 +281,14 @@ impl Post {
         self.mailboxes.ready()?.iter().find(|mailbox| mailbox.id == id)
     }
 
-    /// Those that go out at a time that somebody chose, the next one first.
+    /// Those that go out at a time that somebody chose, or once the hub gets through to the service, the next one first.
     pub fn scheduled(&self) -> Vec<(Timestamp, &Draft)> {
         // The others are only given a moment to change one's mind.
         let soon = Timestamp::now() + 30.seconds();
         let all = self.drafts.iter().filter_map(|draft| match draft.state {
-            DraftState::Waiting { until } if until > soon => Some((until, draft)),
+            DraftState::Waiting { until, ref problem } if until > soon || problem.is_some() => Some((until, draft)),
+            // It does not leave the list for the moment in which the hub tries it.
+            DraftState::Sending if self.late.contains(&draft.id) => Some((soon, draft)),
             _ => None,
         });
         let mut all: Vec<_> = all.collect();
@@ -242,6 +304,48 @@ impl Post {
     }
 }
 
+/// Somebody waits for it, in the browser or in another app.
+fn show_code(code: &str, mail: &NewMail, cx: &mut App) {
+    const WHAT: &str = "Verification code";
+    let (thread, from) = (mail.thread, mail.from.called());
+    let id = format!("code-{thread}");
+    // With a space in the middle, it is easier to read and to type.
+    let is_number = code.bytes().all(|c| c.is_ascii_digit());
+    let shown = match code.split_at(code.len() / 2) {
+        (one, other) if is_number && code.len().is_multiple_of(2) && code.len() > 4 => format!("{one} {other}"),
+        _ => code.to_owned(),
+    };
+    let says = Says {
+        everything: line(shown, format!("{WHAT} from {from}")),
+        name: line(WHAT, format!("From {from}")),
+        nothing: line(WHAT, ""),
+    };
+    let copy = {
+        let (id, code) = (id.clone(), code.to_owned());
+        move |cx: &mut App| {
+            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+            let copied = Says::openly("Copied", "The email is marked as read");
+            let front = Front::Icon(Icon::Success);
+            let live = Live::new(id.clone(), LiveAbout::Codes, front, copied, move |cx| show_thread(thread, cx));
+            show_live(Live { large_for: Duration::from_secs(2), ..live }, cx);
+            // It has done what it came for.
+            let session = Account::session(cx);
+            online(cx, async move { session.change_mail(vec![thread], Change::Read(true)).await }).detach();
+        }
+    };
+    // An earlier one is not good for anything any more.
+    end_live(&id, cx);
+    let front = Front::Icon(Icon::Named("key"));
+    let live = Live {
+        short: "Code".into(),
+        // It takes a moment to get back to where it is needed.
+        large_for: Duration::from_secs(30),
+        deeds: vec![Deed { name: "Copy".into(), icon: Some(Icon::Copy), then: Rc::new(copy) }],
+        ..Live::new(id, LiveAbout::Codes, front, says, move |cx| show_thread(thread, cx))
+    };
+    show_live(live, cx);
+}
+
 fn tell(mail: NewMail, cx: &mut App) {
     let looks = cx
         .active_window()
@@ -251,10 +355,14 @@ fn tell(mail: NewMail, cx: &mut App) {
         return;
     }
     let thread = mail.thread;
+    let subject = match mail.is_doubtful {
+        true => format!("Looks suspicious: {}", words::subject(&mail.subject)).into(),
+        false => words::subject(&mail.subject),
+    };
     let new = Nudge {
         id: format!("mail-{thread}").into(),
         about: About::Mail,
-        says: Says::from(mail.from.called().to_owned(), words::subject(&mail.subject), "New mail"),
+        says: Says::from(mail.from.called().to_owned(), subject, "New mail"),
         open: Rc::new(move |cx| show_thread(thread, cx)),
         or: None,
     };

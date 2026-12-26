@@ -76,22 +76,13 @@ mod tests {
 
     fn hour(from: &str, hours: u8, kind: Sky, temperature: f64, precipitation: f64) -> WeatherHour {
         let wet = matches!(kind, Sky::Rain | Sky::Snow);
+        let sky = Conditions { kind, strength: Strength::Light, showers: false, thunder: wet && precipitation > 5.0 };
         WeatherHour {
-            from: from.parse::<Timestamp>().unwrap(),
-            hours,
-            sky: Conditions { kind, strength: Strength::Light, showers: false, thunder: wet && precipitation > 5.0 },
-            night: false,
-            temperature,
             precipitation,
-            chance: None,
             wind: 3.0,
-            gusts: None,
-            wind_from: None,
             clouds: 0.5,
-            layers: None,
-            humidity: None,
-            uv: None,
             range: (hours == 6).then_some((temperature - 2.0, temperature + 2.0)),
+            ..WeatherHour::new(from.parse::<Timestamp>().unwrap(), hours, sky, temperature)
         }
     }
 

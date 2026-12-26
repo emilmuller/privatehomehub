@@ -1,5 +1,5 @@
-//! Mail that waits for an answer, what has to be done because of one by today or tomorrow, and invitations, in the overview
-//! of somebody's day. The AI has said so when it sorted the mail, so nobody is asked here.
+//! Mail that waits for an answer, what has to be done because of one by today or tomorrow, invitations, and what could not
+//! be sent, in the overview of somebody's day. The AI has said so when it sorted the mail, so nobody is asked here.
 
 use std::collections::HashMap;
 
@@ -8,8 +8,8 @@ use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
     calendar::When,
     mail::{
-        self, AnswerInvitation, Change, ChangeThreads, FindThreads, Invitation, InvitationState, MailAccess, Party,
-        Place, ThreadLine,
+        self, AnswerInvitation, Change, ChangeThreads, Draft, DraftState, FindThreads, Invitation, InvitationState,
+        MailAccess, Party, Place, SendDraft, ThreadLine,
     },
     notices::{Does, NOTICES, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
@@ -33,6 +33,8 @@ enum Deed {
     Done(Uuid),
     /// To the invitation in this mail.
     Say(Uuid, mail::Answer),
+    /// A draft that could not be sent.
+    SendAgain(Uuid),
 }
 
 /// How many days are left to do what there is to do, if that is not many. After a while, nobody has to hear of it any more.
@@ -154,6 +156,34 @@ fn changed(thread: Uuid, mail: Uuid, one: &Invitation, asked: &Asked) -> Notice 
     Notice { kind: "changed".into(), weight: Weight::Matters, ..about_event(thread, mail, one, title, text) }
 }
 
+/// Whoever pressed "Send" thinks that it is out, and may not look at Mail again for a while.
+fn not_sent(draft: &Draft) -> Option<Notice> {
+    let DraftState::Failed { reason } = &draft.state else { return None };
+    let content = &draft.content;
+    let mut to = content.to.iter().chain(&content.cc).chain(&content.bcc);
+    let who = to.next().map_or("Someone", Party::called);
+    let others = if to.next().is_some() { " and others" } else { "" };
+    let title = match content.subject.trim() {
+        "" => format!("Your email to {who}{others} wasn't sent"),
+        subject => format!("“{subject}” to {who}{others} wasn't sent"),
+    };
+    Some(Notice {
+        // It matters anew when it fails again after somebody changed it.
+        id: format!("not-sent-{}-{}", draft.id, draft.changed_at.as_second()),
+        kind: "not-sent".into(),
+        icon: "⚠️".into(),
+        title,
+        text: reason.clone(),
+        weight: Weight::Urgent,
+        at: None,
+        people: vec![],
+        private: true,
+        about: Some(Thing::new(ThingKind::Draft, draft.id)),
+        opens: None,
+        presses: vec![press("Send again", &Deed::SendAgain(draft.id))],
+    })
+}
+
 /// The invitations in some conversations, each with its mail.
 #[derive(Default)]
 struct Invitations {
@@ -231,6 +261,17 @@ impl Mail {
                 };
                 return done.map(drop).map_err(|error| error.to_string());
             }
+            Deed::SendAgain(draft) => {
+                let done = async {
+                    if !is_settled {
+                        return self.stop_sending(reader(asked), draft).await;
+                    }
+                    let remind_at = self.draft(reader(asked), draft).await?.remind_at.filter(|at| *at > asked.now);
+                    self.send(reader(asked), draft, SendDraft { remind_at, ..Default::default() }).await
+                };
+                let done = done.await;
+                return done.map(drop).map_err(|error| error.to_string());
+            }
         };
         let change = ChangeThreads { threads: vec![thread], change };
         self.change(reader(asked), &change).await.map_err(|error| error.to_string())
@@ -276,7 +317,10 @@ impl Lookout for Mail {
                 tracing::warn!("Invitations could not be looked at: {error}");
                 Invitations::default()
             });
-            Ok(notices(&to_do, &waiting, &events, &mine, asked))
+            let drafts = self.drafts(reader(asked)).await.map_err(|error| error.to_string())?;
+            let mut all: Vec<_> = drafts.iter().filter_map(not_sent).collect();
+            all.extend(notices(&to_do, &waiting, &events, &mine, asked));
+            Ok(all)
         })
     }
 
@@ -289,6 +333,7 @@ impl Lookout for Mail {
                 Deed::Say(_, mail::Answer::Yes) => "Invitation accepted",
                 Deed::Say(_, mail::Answer::Maybe) => "Invitation tentatively accepted",
                 Deed::Say(_, mail::Answer::No) => "Invitation declined",
+                Deed::SendAgain(_) => "Sending again",
             };
             self.settle(asked, deed, true).await?;
             Ok(Pressed { said: Some(said.into()), back: Some(with.clone()) })
@@ -321,7 +366,7 @@ mod tests {
     }
 
     fn line(name: &str, days: i64) -> ThreadLine {
-        let party = |name: &str, address: &str| Party { name: name.into(), address: address.into() };
+        let party = |name: &str, address: &str| Party::new(name, address);
         ThreadLine {
             id: Uuid::from_u128(days as u128),
             mailbox: Uuid::nil(),
@@ -399,7 +444,7 @@ mod tests {
             .unwrap(),
             when: times(29, 18),
             repeats: None,
-            from: Some(Party { name: "Kari Holm".into(), address: "kari@holm.example".into() }),
+            from: Some(Party::new("Kari Holm", "kari@holm.example")),
             guests: vec![],
             link: None,
             answer: None,

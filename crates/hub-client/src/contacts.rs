@@ -1,6 +1,6 @@
 use hub_protocol::{
     Audience,
-    contacts::{Contact, Contacts, ImportContacts, ImportedContacts, Ways},
+    contacts::{Contact, Contacts, ContactsFile, ImportContacts, ImportedContacts, Introduce, Known, Ways},
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -22,6 +22,11 @@ impl Session {
         self.send(Method::DELETE, &format!("/contacts/{id}"), |request| request).await.map(drop)
     }
 
+    /// Whose address something is, or that it is nobody's any more. Only this person ever hears of it.
+    pub async fn introduce(&self, whose: &Introduce) -> Result<Option<Known>, Error> {
+        Ok(self.send(Method::PUT, "/contacts/known", |request| request.json(whose)).await?.json().await?)
+    }
+
     /// How to reach somebody who lives here.
     pub async fn save_ways(&self, person: Uuid, ways: &Ways) -> Result<(), Error> {
         self.send(Method::PUT, &format!("/people/{person}/ways"), |request| request.json(ways)).await.map(drop)
@@ -30,6 +35,11 @@ impl Session {
     /// The contacts of the family or the private ones, as a file that phones and other services can read.
     pub async fn export_contacts(&self, audience: Audience) -> Result<String, Error> {
         Ok(self.send(Method::GET, &format!("/contacts/export/{audience}"), |request| request).await?.text().await?)
+    }
+
+    /// Who is in a file from a phone or another service, before anybody adds them.
+    pub async fn look_into_contacts(&self, file: &ImportContacts) -> Result<ContactsFile, Error> {
+        self.post("/contacts/look", file).await
     }
 
     /// Reads a file from a phone or another service.

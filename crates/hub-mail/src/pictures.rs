@@ -7,12 +7,14 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use hub_internet::reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
-use hub_protocol::mail::MailPage;
+use hub_protocol::mail::{Did, MailPage};
 use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::{
     Mail, MailError, Reader, Result, content, earlier,
+    history::By,
+    journal::Gets,
     page::{Page, Picture},
     store::Store,
 };
@@ -38,6 +40,8 @@ struct PageRow {
     pictures: Json<Vec<Picture>>,
     trackers: Vec<String>,
     loads: bool,
+    /// Whether the hub has all of its pictures, or knows that there is nothing to see.
+    has_all: bool,
 }
 
 /// Puts a page aside. `is_new` has the hub look for its pictures soon.
@@ -72,7 +76,9 @@ impl Store {
     async fn page(&self, mail: Uuid) -> Result<Option<PageRow>> {
         let query = format!(
             "with used as (update pages set used_at = now() where mail = $1 and used_at < now() - interval '1 day')
-             select p.html, p.pictures, p.trackers, {LOADS} as loads
+             select p.html, p.pictures, p.trackers, {LOADS} as loads, not exists (
+                 select from jsonb_array_elements(p.pictures) one
+                 where one ? 'from' and not exists (select from pictures where id = one ->> 'id')) as has_all
              from pages p join mails m on m.id = p.mail join mailboxes b on b.id = m.mailbox where p.mail = $1"
         );
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(mail).fetch_optional(&self.pool).await?)
@@ -160,6 +166,7 @@ impl Mail {
         };
         Ok(MailPage {
             pictures: page.pictures.len() as u32,
+            reaches_out: page.loads && !page.has_all,
             holds_back: !page.loads && page.pictures.iter().any(|picture| picture.from.is_some()),
             trackers: page.trackers,
             has_earlier: page.html.contains(earlier::MARK),
@@ -178,7 +185,11 @@ impl Mail {
         }
         let content = match store.picture(&picture.id).await? {
             Some(content) => content,
-            None => self.get_picture(&store, &picture).await?,
+            None => {
+                let content = self.get_picture(&store, &picture).await?;
+                self.has_got_pictures(reader.user, picture.from.as_deref().into_iter(), Gets::Opened);
+                content
+            }
         };
         content.ok_or(MailError::NotFound)
     }
@@ -186,13 +197,13 @@ impl Mail {
     /// Somebody wants to see the pictures of a mail whose mailbox does not load them.
     pub async fn show_pictures(&self, reader: Reader, mail: Uuid) -> Result<()> {
         let store = self.open(reader).await?;
-        store.mail(mail).await?;
+        let thread = store.mail(mail).await?.thread;
         // Whoever sent it would learn that somebody is here, so this is up to the person.
         if reader.is_assistant {
             return Err(MailError::NotFound);
         }
         sqlx::query("update pages set shows_pictures = true where mail = $1").bind(mail).execute(&store.pool).await?;
-        Ok(())
+        store.note(&[thread], &By::from(reader).did(vec![Did::ShowedPictures])).await
     }
 
     async fn get_picture(&self, store: &Store, picture: &Picture) -> Result<Option<Vec<u8>>> {
@@ -225,6 +236,7 @@ impl Mail {
         let get = async move {
             let store = mail.store(user).await?;
             let new = store.new_pictures().await?;
+            mail.has_got_pictures(user, new.iter().filter_map(|picture| picture.from.as_deref()), Gets::Ahead);
             let get = |picture: Picture| {
                 let (mail, store) = (mail.clone(), store.clone());
                 async move { mail.get_picture(&store, &picture).await }

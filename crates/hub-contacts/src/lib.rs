@@ -8,20 +8,28 @@
 //! table.
 
 mod cards;
+pub mod names;
 mod noticing;
 mod routes;
 mod sharing;
 mod store;
+mod ties;
+
+use std::collections::{BTreeSet, HashMap};
 
 use hub_home::{Asking, Home, HomeError, Moving, PrivateHomes, may_move, move_between};
 use hub_protocol::{
     Audience, NameError, clean_name,
-    contacts::{self, Contact, EditContact, ImportContacts, ImportedContacts, PersonWays, Way, Ways},
+    contacts::{
+        self, Contact, ContactsFile, EditContact, ImportContacts, ImportedContacts, Introduce, Known, KnownAs,
+        PersonWays, Way, Ways, Whom,
+    },
 };
 use uuid::Uuid;
 
 pub use routes::router;
-use store::Store;
+use store::{Somebody, Store, Whose};
+pub use ties::{Tie, Ties, known_in};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ContactsError {
@@ -45,6 +53,7 @@ pub type Result<T, E = ContactsError> = std::result::Result<T, E>;
 pub struct Contacts {
     family: Home,
     private: PrivateHomes,
+    ties: Ties,
 }
 
 /// Puts the table into a database. Whoever opens one does this before the AI can use it.
@@ -52,9 +61,104 @@ pub async fn furnish(home: Home) -> Result<()> {
     store::furnish(&home).await
 }
 
+/// Every one that somebody may see has their own in it.
+fn own(stores: &[Store]) -> &Store {
+    stores.iter().find(|store| store.audience() == Audience::Private).unwrap_or(&stores[0])
+}
+
+/// What somebody wrote about what somebody is to them, on one line that is not too long. `My mother` is a mother.
+fn relation(words: &str) -> String {
+    const LONGEST: usize = 40;
+    let mut words = words.split_whitespace().peekable();
+    words.next_if(|word| ["my", "our"].iter().any(|own| word.eq_ignore_ascii_case(own)));
+    words.collect::<Vec<_>>().join(" ").chars().take(LONGEST).collect()
+}
+
+/// What an address is compared by. Services treat small and capital letters alike.
+fn plain(address: &str) -> String {
+    address.trim().to_lowercase()
+}
+
+/// Everybody whom one person knows, and by which addresses.
+pub struct Everybody {
+    /// The person's own contacts first, and the family last.
+    all: Vec<Somebody>,
+    known: HashMap<Uuid, KnownAs>,
+}
+
+impl Everybody {
+    fn known(&self, one: &Somebody) -> Known {
+        let relation = self.known.get(&one.id).map(|known| known.relation.clone()).unwrap_or_default();
+        Known { id: one.id, name: one.name.clone(), relation, lives_here: one.lives_here }
+    }
+
+    /// Whose address this is. A name says nothing, because anybody can write any name.
+    pub fn who(&self, address: &str) -> Option<Known> {
+        let address = plain(address);
+        // What the person said counts more than what others know.
+        let said = self.known.values().find(|known| known.emails.iter().any(|way| plain(&way.value) == address));
+        let said = said.and_then(|known| self.all.iter().find(|one| one.id == known.id));
+        said.or_else(|| self.all.iter().find(|one| one.emails.contains(&address))).map(|one| self.known(one))
+    }
+
+    /// Whoever has this name, however its words are arranged. It is only a guess, and none if several have it.
+    pub fn named(&self, name: &str) -> Option<Known> {
+        let words = |name: &str| -> BTreeSet<String> {
+            let words = name.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty());
+            words.map(str::to_lowercase).collect()
+        };
+        let name = words(name);
+        let mut all = self.all.iter().filter(|one| !name.is_empty() && words(&one.name) == name);
+        let one = all.next()?;
+        all.all(|other| other.id == one.id).then(|| self.known(one))
+    }
+
+    /// The addresses of whoever this person calls that, by a part of the name or by what they are to them.
+    pub fn called(&self, words: &str) -> Vec<String> {
+        let words = plain(words);
+        let words = words.strip_prefix("my ").unwrap_or(&words);
+        let is_it = |one: &&Somebody| {
+            let known = self.known.get(&one.id);
+            one.name.to_lowercase().contains(words) || known.is_some_and(|known| plain(&known.relation) == words)
+        };
+        self.all.iter().filter(is_it).flat_map(|one| self.addresses(one.id)).collect()
+    }
+
+    /// The name and address of everybody. Whoever has several is in it as often.
+    pub fn contacts(&self) -> Vec<(String, String)> {
+        let of = |one: &Somebody| -> Vec<_> {
+            self.addresses(one.id).into_iter().map(|address| (one.name.clone(), address)).collect()
+        };
+        self.all.iter().flat_map(of).collect()
+    }
+
+    /// All addresses of somebody.
+    pub fn addresses(&self, id: Uuid) -> Vec<String> {
+        let own = self.known.get(&id).into_iter().flat_map(|known| known.emails.iter().map(|way| plain(&way.value)));
+        let others = self.all.iter().filter(|one| one.id == id).flat_map(|one| one.emails.iter().cloned());
+        let mut all: Vec<String> = own.chain(others).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+}
+
+fn cards_in(file: &ImportContacts) -> Result<Vec<Contact>> {
+    let cards = cards::read(&file.text, file.audience);
+    if cards.is_empty() {
+        return Err(ContactsError::Refused("There are no contacts in this file. Choose a vCard file (.vcf)"));
+    }
+    Ok(cards)
+}
+
 impl Contacts {
-    pub fn new(family: Home, private: PrivateHomes) -> Self {
-        Self { family, private }
+    pub fn new(family: Home, private: PrivateHomes, ties: Ties) -> Self {
+        Self { family, private, ties }
+    }
+
+    /// What they belong to.
+    pub fn ties(&self) -> &Ties {
+        &self.ties
     }
 
     async fn store(&self, me: Asking, audience: Audience) -> Result<Store> {
@@ -79,10 +183,11 @@ impl Contacts {
         let stores = self.stores(me).await?;
         let mut all = Vec::new();
         for store in &stores {
-            all.extend(store.contacts().await?);
+            all.extend(store.contacts(None).await?);
         }
         all.sort_by_cached_key(|contact| (contact.name.to_lowercase(), contact.id));
-        Ok(contacts::Contacts { contacts: all, people: stores[0].people().await? })
+        let known = own(&stores).known().await?;
+        Ok(contacts::Contacts { contacts: all, people: stores[0].people().await?, known })
     }
 
     /// One of those that somebody may see, and where it is.
@@ -108,6 +213,20 @@ impl Contacts {
             words.iter().all(|word| known.contains(word))
         });
         Ok(all)
+    }
+
+    /// What those in one database are called: the family's, or that of an account or a circle. Whoever calls this has made
+    /// sure that they may see it.
+    pub async fn names(&self, owner: Option<Uuid>) -> Result<Vec<(Uuid, String)>> {
+        let home = match owner {
+            None => self.family.clone(),
+            Some(owner) => match self.private.open_if_there(owner).await? {
+                Some(own) => own.home,
+                None => return Ok(Vec::new()),
+            },
+        };
+        let contacts = Store::open(home, Audience::Home).await?.contacts(None).await?;
+        Ok(contacts.into_iter().map(|contact| (contact.id, contact.name)).collect())
     }
 
     /// Changes the contact with this id, or adds it. A new one is only for whoever adds it, unless they say otherwise.
@@ -138,6 +257,10 @@ impl Contacts {
         // Of the oldest ones nobody knows who added them. Whoever sees one of those can still decide.
         may_move(contact.added_by.or(Some(me.person)), me.person, from.audience(), audience)?;
         let to = self.store(me, audience).await?;
+        // What it is linked with stays where it is, and a link cannot lead there from another database.
+        for thing in from.attends(id).await? {
+            self.ties.change(thing, &[id], &[], me.person).await?;
+        }
         let moving = Moving { rows: vec![("entities", "id", id)], ..Moving::default() };
         Ok(move_between(from.home(), to.home(), &self.family, &moving).await?)
     }
@@ -161,26 +284,123 @@ impl Contacts {
         }
     }
 
+    /// Says who is in a file, and changes nothing.
+    pub fn look_into(file: &ImportContacts) -> Result<ContactsFile> {
+        const SHOWN: usize = 100;
+        let mut contacts = cards_in(file)?;
+        let count = contacts.len();
+        contacts.truncate(SHOWN);
+        Ok(ContactsFile { count, contacts })
+    }
+
     /// Reads the contacts of a phone or another service. Whoever is there already only gets what is new about them.
     pub async fn import(&self, me: Asking, file: &ImportContacts) -> Result<ImportedContacts> {
-        let cards = cards::read(&file.text, file.audience);
-        if cards.is_empty() {
-            return Err(ContactsError::Refused("There are no contacts in this file. Choose a vCard file (.vcf)"));
-        }
+        let cards = cards_in(file)?;
         self.store(me, file.audience).await?.import(cards).await
     }
 
     /// The contacts of the family or the private ones, as a file that phones and other services can read.
     pub async fn export(&self, me: Asking, audience: Audience) -> Result<String> {
-        Ok(cards::write(&self.store(me, audience).await?.contacts().await?))
+        Ok(cards::write(&self.store(me, audience).await?.contacts(None).await?))
     }
 
-    /// Whoever has something with `beginning` in their name or address, for whoever writes to them.
-    pub async fn emails(&self, me: Asking, beginning: &str) -> Result<Vec<(String, String)>> {
-        let mut found = Vec::new();
-        for store in self.stores(me).await? {
-            found.extend(store.emails(beginning).await?);
+    /// Everybody whom somebody knows, to ask whose an address is. What it says about relations is only for them.
+    pub async fn everybody(&self, me: Asking) -> Result<Everybody> {
+        let stores = self.stores(me).await?;
+        let mut all = Vec::new();
+        for store in stores.iter().rev() {
+            all.extend(store.everybody().await?);
         }
-        Ok(found)
+        // The family is the first of them and the person comes next.
+        all.sort_by_key(|one| match one.audience {
+            Audience::Private => 0,
+            Audience::Circle(_) => 1,
+            Audience::Home => 2,
+        });
+        let known = own(&stores).known().await?;
+        Ok(Everybody { all, known: known.into_iter().map(|known| (known.id, known)).collect() })
+    }
+
+    /// Somebody says whose address it is, or that it is nobody's any more, or only what somebody is to them. Nobody else
+    /// hears of it.
+    pub async fn introduce(&self, me: Asking, said: &Introduce) -> Result<Option<Known>> {
+        let Some(address) = said.address.as_deref().map(plain) else {
+            return self.relate(me, said).await;
+        };
+        if address.chars().any(char::is_whitespace) || !address.contains('@') || address.len() > 320 {
+            return Err(ContactsError::Refused("This is not an email address"));
+        }
+        let relation = said.relation.as_deref().map(relation);
+        let everybody = self.everybody(me).await?;
+        let whose = match &said.who {
+            None => None,
+            Some(Whom::New { id, name }) => {
+                if everybody.all.iter().any(|one| one.id == *id) {
+                    return Err(ContactsError::NotFound);
+                }
+                let email = Way { label: String::new(), value: address.clone() };
+                Some(Whose::New(Contact {
+                    id: *id,
+                    name: clean_name(name)?,
+                    ways: Ways { emails: vec![email], ..Ways::default() },
+                    ..Contact::new()
+                }))
+            }
+            Some(Whom::Known(id)) => {
+                let one = everybody.all.iter().find(|one| one.id == *id).ok_or(ContactsError::NotFound)?;
+                Some(match one.audience == Audience::Private && !one.lives_here {
+                    // Then only what they are to the person is new.
+                    _ if everybody.addresses(*id).contains(&address) => Whose::Known(*id),
+                    true => Whose::Own(*id),
+                    false => Whose::Shared(*id),
+                })
+            }
+        };
+        self.store(me, Audience::Private).await?.introduce(&address, whose.as_ref(), relation.as_deref()).await?;
+        let known = self.everybody(me).await?.who(&address);
+        if whose.is_none() && known.is_some() {
+            return Err(ContactsError::Refused(
+                "This address is with a contact that others see too. Change it in People, under Contacts",
+            ));
+        }
+        Ok(known)
+    }
+
+    /// Somebody says what somebody else is to them.
+    async fn relate(&self, me: Asking, said: &Introduce) -> Result<Option<Known>> {
+        let Some(Whom::Known(id)) = said.who else {
+            return Err(ContactsError::Refused("Choose a person or a contact"));
+        };
+        let everybody = self.everybody(me).await?;
+        let one = everybody.all.iter().find(|one| one.id == id).ok_or(ContactsError::NotFound)?;
+        let relation = relation(said.relation.as_deref().unwrap_or_default());
+        self.store(me, Audience::Private).await?.relate(id, &relation).await?;
+        Ok(Some(Known { id, name: one.name.clone(), relation, lives_here: one.lives_here }))
+    }
+
+    /// The addresses of whoever has something with `beginning` in their name or address, for whoever writes to them. Those
+    /// whose name begins with it come first.
+    pub async fn emails(&self, me: Asking, beginning: &str) -> Result<Vec<String>> {
+        const MOST: usize = 40;
+        let words = plain(beginning);
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
+        let everybody = self.everybody(me).await?;
+        let mut found: Vec<(bool, String, String)> = Vec::new();
+        for one in &everybody.all {
+            let name = one.name.to_lowercase();
+            // What they are to the person is a name as well, such as mother.
+            let relation = everybody.known.get(&one.id).map(|known| plain(&known.relation)).unwrap_or_default();
+            let is_named = name.contains(&words) || relation.starts_with(&words);
+            for address in everybody.addresses(one.id) {
+                let is_new = !found.iter().any(|(.., other)| *other == address);
+                if is_new && (is_named || address.contains(&words)) {
+                    found.push((!name.starts_with(&words), name.clone(), address));
+                }
+            }
+        }
+        found.sort();
+        Ok(found.into_iter().map(|(.., address)| address).take(MOST).collect())
     }
 }

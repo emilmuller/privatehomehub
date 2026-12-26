@@ -26,6 +26,7 @@ hub-accounts.workspace = true
 hub-agent.workspace = true
 hub-ai.workspace = true
 hub-apps.workspace = true
+hub-autostart.workspace = true
 hub-away.workspace = true
 hub-atlas.workspace = true
 hub-crypto.workspace = true
@@ -86,9 +87,6 @@ tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 webauthn-rs.workspace = true
-
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-auto-launch.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true

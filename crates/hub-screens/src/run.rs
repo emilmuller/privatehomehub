@@ -32,7 +32,10 @@ use sqlx::{Connection, PgConnection, postgres::types::Oid};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-use crate::{Brings, ScreenError, check, dates};
+use crate::{
+    Brings, ScreenError, check, dates,
+    elements::{self, is_element},
+};
 
 /// People wait for it, so a screen that takes longer is broken.
 const LONGEST: Duration = Duration::from_secs(10);
@@ -161,7 +164,7 @@ async fn go(
     let mut tries = 0;
     loop {
         tries += 1;
-        match once(reach, code, &about, &task, watched).await {
+        match once(reach, code, &about, &viewer.zone, &task, watched).await {
             Err(Failure::Home(problem)) if problem.is_disconnect() && tries < TRIES => {}
             Err(Failure::Home(problem)) => {
                 let is_away = problem.is_disconnect();
@@ -215,6 +218,8 @@ pub struct Seen {
     pub behind: Vec<Value>,
     /// Events, photos and files that it shows and that are not there.
     pub missing: Vec<Uuid>,
+    /// What the apps would leave out of its designs.
+    pub doubts: Vec<String>,
     /// What it adds to things of the home, for each of `looks`.
     pub additions: Vec<Vec<(String, Value)>>,
     pub brings: Brings,
@@ -234,13 +239,15 @@ async fn once(
     reach: Reach<'_>,
     code: &str,
     about: &Value,
+    zone: &TimeZone,
     task: &Arc<Task>,
     watched: bool,
 ) -> std::result::Result<Seen, Failure> {
     let changes = task.changes();
-    let mut own = open(reach.own).await?;
+    let clocks = zone.iana_name().unwrap_or("UTC");
+    let mut own = open(reach.own, clocks).await?;
     let mut family = match reach.family {
-        Some(home) => Some(open(home).await?),
+        Some(home) => Some(open(home, clocks).await?),
         None => None,
     };
     let mut own_tx = own.begin_with(if changes { "begin" } else { "begin read only" }).await?;
@@ -255,7 +262,7 @@ async fn once(
             before.push(looks_at_tables(family).await?);
         }
     }
-    let (mut seen, orders) = serve(&mut own_tx, family_tx.as_deref_mut(), reach.house, code, about, task).await?;
+    let (mut seen, orders) = serve(&mut own_tx, family_tx.as_deref_mut(), reach.house, code, about, zone, task).await?;
     let used_by = std::iter::once(&mut *own_tx).chain(family_tx.as_deref_mut());
     for (connection, before) in used_by.zip(&before) {
         seen.used.extend(used(connection, before).await?);
@@ -281,7 +288,7 @@ pub(crate) async fn still_works(
 ) -> std::result::Result<(), ScreenError> {
     let away = |trouble: Trouble| ScreenError::Slow(trouble.to_string());
     let mut family = match reach.family {
-        Some(home) => Some(open(home).await.map_err(away)?),
+        Some(home) => Some(open(home, viewer.zone.iana_name().unwrap_or("UTC")).await.map_err(away)?),
         None => None,
     };
     let mut family_tx = match &mut family {
@@ -291,7 +298,8 @@ pub(crate) async fn still_works(
     let mut attempt = connection.begin().await?;
     let task = Arc::new(Task::Try(vec![]));
     let about = about(viewer, reach.audience, &Map::new());
-    let answer = serve(&mut attempt, family_tx.as_deref_mut(), reach.house, code, &about, &task).await;
+    let served = serve(&mut attempt, family_tx.as_deref_mut(), reach.house, code, &about, &viewer.zone, &task);
+    let answer = served.await;
     attempt.rollback().await?;
     match answer {
         Ok((seen, _)) => check::read(seen, false).map(drop),
@@ -329,6 +337,7 @@ async fn serve(
     house: Option<&Plugins>,
     code: &str,
     about: &Value,
+    zone: &TimeZone,
     task: &Arc<Task>,
 ) -> std::result::Result<(Seen, Vec<(Uuid, Command)>), Failure> {
     let changes = task.changes();
@@ -344,8 +353,8 @@ async fn serve(
     // Tells the thread to give up when nobody waits for it any more.
     let abandoned = Arc::new(AtomicBool::new(false));
     let _abandon = SetOnDrop(abandoned.clone());
-    let (code, about, given) = (code.to_owned(), about.to_string(), task.clone());
-    let mut program = tokio::task::spawn_blocking(move || execute(&code, &about, &given, &samples, queries, abandoned));
+    let (code, told, given) = (code.to_owned(), about.to_string(), task.clone());
+    let mut program = tokio::task::spawn_blocking(move || execute(&code, &told, &given, &samples, queries, abandoned));
     let mut lost = None;
     let mut orders = Vec::new();
     let result = loop {
@@ -384,6 +393,11 @@ async fn serve(
         return Err(Failure::Home(trouble));
     }
     let mut seen = result.map_err(|error| Failure::Program(error.to_string()))?.map_err(Failure::Program)?;
+    let is_trial = matches!(**task, Task::Try(_));
+    let added = seen.additions.iter_mut().flatten().map(|(_, look)| look);
+    let mut looks: Vec<_> = seen.looks.iter_mut().chain(&mut seen.behind).chain(added).collect();
+    let dressed = elements::dress(&mut looks, &mut *own, family.as_deref_mut(), about, zone, is_trial).await?;
+    seen.doubts = dressed.map_err(Failure::Program)?;
     if matches!(**task, Task::Try(_)) {
         let mut waits_for = seen.brings.rules.as_ref().map(|rules| rules.when.clone()).unwrap_or_default();
         for connection in std::iter::once(&mut *own).chain(family.as_deref_mut()) {
@@ -501,14 +515,16 @@ fn referred_to(shown: &Value, found: &mut Vec<Uuid>) {
                 }
                 _ => {}
             }
-            part.get("parts").into_iter().for_each(|inside| referred_to(inside, found));
+            found.extend(part.get("photo").and_then(|photo| photo.get("id")).and_then(id));
+            let inside = ["parts", "inside", "part"].into_iter().filter_map(|name| part.get(name));
+            inside.for_each(|inside| referred_to(inside, found));
         }
         _ => {}
     }
 }
 
-async fn open(home: &Home) -> std::result::Result<HomeConnection, Trouble> {
-    let mut connection = sql::connect(home, LONGEST_STATEMENT).await?;
+async fn open(home: &Home, zone: &str) -> std::result::Result<HomeConnection, Trouble> {
+    let mut connection = sql::connect(home, LONGEST_STATEMENT, zone).await?;
     // The values below are written the way this setting has it.
     sqlx::raw_sql("set standard_conforming_strings = on").execute(&mut *connection).await?;
     Ok(connection)
@@ -628,10 +644,14 @@ fn start<'js>(
     samples: &[On],
     queries: mpsc::UnboundedSender<Query>,
 ) -> rquickjs::Result<Seen> {
+    let is_element = is_element(code);
     let call = move |ctx: Ctx<'js>, place: String, input: String| -> rquickjs::Result<String> {
         // Nobody has to be asked for these.
         if place == "dates" {
             return dates::answer(&input).map_err(|problem| Exception::throw_message(&ctx, &problem));
+        }
+        if is_element && place != "changes" {
+            return Err(Exception::throw_message(&ctx, elements::NO_DATA));
         }
         let (reply, answer) = oneshot::channel();
         let sent = queries.send(Query { place, input, reply });
@@ -643,12 +663,17 @@ fn start<'js>(
     };
     ctx.globals().set("__call", Function::new(ctx.clone(), call)?)?;
     evaluate::<()>(ctx, "hub", include_str!("prelude.js"))?;
+    evaluate::<()>(ctx, "hub", include_str!("design.js"))?;
     evaluate::<()>(ctx, "hub", &format!("__hub.begin({about})"))?;
     evaluate::<()>(ctx, "screen", &complete(code))?;
 
     let no = |problem: &str| Exception::throw_message(ctx, problem);
-    let has_page: bool = evaluate(ctx, "hub", "typeof view === 'function'")?;
+    let has_page = is_element || evaluate(ctx, "hub", "typeof view === 'function'")?;
     let look = || -> rquickjs::Result<Value> {
+        if is_element {
+            let seen: String = evaluate(ctx, "hub", "__hub.sample(draw, example)")?;
+            return Ok(serde_json::from_str(&seen).unwrap_or_default());
+        }
         if !has_page {
             return Ok(json!({ "parts": [], "state": {} }));
         }
@@ -796,7 +821,8 @@ const BRINGS: &str = "__hub.brings({
     plans: typeof calendar === 'function' && typeof actions !== 'undefined' && typeof actions?.plan === 'function',
     notices: typeof notices === 'function',
 }, typeof adds === 'undefined' ? null : adds, typeof replaces === 'undefined' ? null : replaces,
-    typeof rules === 'undefined' ? null : rules)";
+    typeof rules === 'undefined' ? null : rules,
+    typeof draw === 'function' && typeof view === 'undefined' && typeof example === 'object' ? example : null)";
 
 fn makes_sense(brings: &Brings) -> std::result::Result<(), String> {
     let all = || {
@@ -817,7 +843,7 @@ fn makes_sense(brings: &Brings) -> std::result::Result<(), String> {
     if brings.rules.as_ref().is_some_and(|rules| rules.when.is_empty() && rules.every.is_none()) {
         return Err("rules: say with when or every when it has to run".into());
     }
-    if !brings.page && brings.adds.is_empty() && brings.rules.is_none() {
+    if !brings.page && brings.adds.is_empty() && brings.rules.is_none() && brings.element.is_none() {
         return Err("It needs a view, adds or rules. Otherwise nobody gets anything from it".into());
     }
     Ok(())
@@ -844,7 +870,7 @@ fn places_of(brings: &Brings, samples: &[On]) -> Vec<(String, On)> {
 fn complete(code: &str) -> Cow<'_, str> {
     let has_view =
         code.contains("function view") || code.split("view").skip(1).any(|rest| rest.trim_start().starts_with('='));
-    if has_view || crate::defines(code, "adds") || crate::defines(code, "rules") {
+    if has_view || crate::defines(code, "adds") || crate::defines(code, "rules") || is_element(code) {
         return code.into();
     }
     let is_statement = ["const ", "let ", "var ", "return ", "if ", "function "];
@@ -874,9 +900,21 @@ fn passed_on(shown: &Value, action: &str, words: &str) -> Option<Map<String, Val
         return Some(found);
     }
     let says = |value: &Value| value.as_str().is_some_and(|text| text.contains(words));
-    let is_meant = shown.is_object()
-        && inside.iter().any(|value| says(value) || value.as_array().is_some_and(|cells| cells.iter().any(says)));
+    // Words in a design can be in several boxes inside of the one that somebody presses.
+    let is_around = shown["tag"].is_string() && says_somewhere(&shown["inside"], words);
+    let is_meant = is_around
+        || shown.is_object()
+            && inside.iter().any(|value| says(value) || value.as_array().is_some_and(|cells| cells.iter().any(says)));
     if is_meant { offered(shown, action) } else { None }
+}
+
+fn says_somewhere(shown: &Value, words: &str) -> bool {
+    match shown {
+        Value::String(text) => text.contains(words),
+        Value::Array(all) => all.iter().any(|one| says_somewhere(one, words)),
+        Value::Object(_) => says_somewhere(&shown["inside"], words),
+        _ => false,
+    }
 }
 
 fn offered(shown: &Value, action: &str) -> Option<Map<String, Value>> {
@@ -895,6 +933,7 @@ fn offered(shown: &Value, action: &str) -> Option<Map<String, Value>> {
 fn choices(parts: &Value, found: &mut Vec<(String, String)>) {
     for part in parts.as_array().into_iter().flatten() {
         choices(&part["parts"], found);
+        choices(&part["inside"], found);
         let (Some("tabs"), Some(name)) = (part["part"].as_str(), part["name"].as_str()) else { continue };
         for option in part["options"].as_array().into_iter().flatten() {
             if let Some(value) = option.as_str().or(option["value"].as_str()).or(option["label"].as_str()) {
@@ -905,7 +944,7 @@ fn choices(parts: &Value, found: &mut Vec<(String, String)>) {
 }
 
 /// Runs a piece of the program. The name tells in an error where it happened.
-fn evaluate<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, name: &str, code: &str) -> rquickjs::Result<T> {
+pub(crate) fn evaluate<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, name: &str, code: &str) -> rquickjs::Result<T> {
     let mut options = EvalOptions::default();
     options.filename = Some(name.into());
     ctx.eval_with_options(code, options)
@@ -942,6 +981,139 @@ mod tests {
         let doing = Doing { action: "say".into(), with: Map::new(), values: Map::new() };
         execute(code, about, &Task::Try(vec![Attempt { doing, on: None }]), &[], queries, Arc::default())
             .map(|seen| seen.looks)
+    }
+
+    /// What the apps get for a program that only has a design, and what the AI hears about it.
+    fn designed(code: &str) -> std::result::Result<(Value, Vec<String>), String> {
+        let seen = execute(code, "{}", &Task::Look, &[], mpsc::unbounded_channel().0, Arc::default())?;
+        let mut look = seen.looks[0].clone();
+        let zone = TimeZone::UTC;
+        let mut reader = hub_design::Reader::new(&zone);
+        hub_design::settle(&mut look["parts"], &mut reader)?;
+        let read: Look = serde_json::from_value(look.clone()).map_err(|error| error.to_string())?;
+        assert_eq!(serde_json::to_value(&read.parts).unwrap(), look["parts"], "nothing gets lost on the way to an app");
+        Ok((look["parts"][0].clone(), reader.doubts.into_iter().collect()))
+    }
+
+    #[test]
+    fn html_becomes_boxes_and_words() {
+        let (card, doubts) = designed(
+            "html`<div class=\"rounded-xl p-4 px-6 flex-col flex gap-2 bg-white shadow-md hover:bg-slate-50 border\">
+                <p class=\"text-xs uppercase tracking-wide text-slate-500\">Flight &middot; <b>${'sk 0<b>'}</b></p>
+                <div class=\"flex items-center justify-between\"><span class=\"text-3xl font-bold\">CPH</span>
+                    <icon name=\"plane\" class=\"size-5 text-accent\" /><span>${3}</span></div>
+                ${[null, false, ['a', 'b'].map(x => html`<i>${x}</i>`)]}
+            </div>`",
+        )
+        .unwrap();
+        assert_eq!(doubts, Vec::<String>::new());
+        assert_eq!(card["part"], "design");
+        assert_eq!(card["place"], json!({ "gap": [8.0, 8.0], "padding": [16.0, 24.0, 16.0, 24.0] }));
+        assert_eq!(
+            (&card["paint"]["back"]["plain"], &card["over"]["back"]["plain"]),
+            (&json!("white"), &json!("gray-50"))
+        );
+        // What is filled in is only words, whatever it looks like.
+        let words = &card["inside"][0];
+        assert_eq!(words["words"], json!([{ "text": "FLIGHT · " }, { "text": "SK 0<B>", "weight": 600 }]));
+        assert_eq!((&words["text"]["size"], &words["paint"]["color"]), (&json!(12.0), &json!("gray-500")));
+        let row = &card["inside"][1];
+        assert_eq!((&row["place"]["order"], row["inside"].as_array().unwrap().len()), (&json!("right"), 3));
+        assert_eq!(row["inside"][1]["icon"], "plane");
+        assert_eq!(card["inside"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_design_says_what_an_app_cannot_draw() {
+        let (_, doubts) = designed(
+            "html`<div class=\"p-2 md:p-4 sparkle dark:bg-black focus:ring-2\" style=\"width: 50%; mask: none\" onhover=\"x\">
+                <input type=\"text\"><img src=\"https://example.com/cat.jpg\"><icon name=\"spaceship\" />
+                <svg viewBox=\"0 0 9 9\"><circle r=\"3\" fill=\"url(http://x)\"/><animate /><image href=\"x\"/></svg>
+                ${chart('line', ['a'], [1], { colour: 'red' })}
+            </div>`",
+        )
+        .unwrap();
+        for about in [
+            "md:p-4",
+            "sparkle",
+            "mask",
+            "onhover",
+            "<input>",
+            "by its id",
+            "spaceship",
+            "url(http",
+            "<animate>",
+            "colour",
+        ] {
+            assert!(doubts.iter().any(|doubt| doubt.contains(about)), "nothing about {about} in {doubts:#?}");
+        }
+        for fine in ["dark:", "focus:", "width"] {
+            assert!(!doubts.iter().any(|doubt| doubt.contains(fine)), "{fine} in {doubts:#?}");
+        }
+        for wrong in [
+            "html`<div>`",
+            "html`<button press=\"${'a'}b\">x</button>`",
+            "html`${{ a: 1 }}`",
+            "html`<svg viewBox=\"1\" />`",
+        ] {
+            assert!(designed(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn data_never_becomes_a_design() {
+        // What looks like a design, but came from an email or a page.
+        let fake = "JSON.parse('{\"part\":\"html\",\"inside\":[{\"tag\":\"a\",\"attrs\":{\"href\":\"https://x\"}}]}')";
+        assert!(designed(&format!("html`<p>${{{fake}}}</p>`")).is_err());
+        let shown = execute(
+            &format!("[{fake}, 'only this']"),
+            "{}",
+            &Task::Look,
+            &[],
+            mpsc::unbounded_channel().0,
+            Arc::default(),
+        );
+        assert_eq!(shown.unwrap().looks[0]["parts"], json!([{ "part": "text", "text": "only this" }]));
+    }
+
+    #[test]
+    fn a_design_moves_and_answers() {
+        let (card, doubts) = designed(
+            "html`<button class=\"rounded-full p-2 relative\" title=\"Timer\" press=${act('stop', { id: 7 })}>
+                <svg viewBox=\"0 0 100 100\" class=\"size-24 -rotate-90\"><circle cx=\"50\" cy=\"50\" r=\"45\" fill=\"none\"
+                    class=\"stroke-emerald-500 stroke-8\" stroke-dashoffset=\"${during('1970-01-01T00:00', '1970-01-01T00:01', 0, 283)}\"/></svg>
+                <div class=\"absolute inset-0 grid place-items-center\"><b>${countdown('1970-01-02')}</b></div>
+                <div class=\"absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10\">x</div>
+                ${slider('minutes', { most: 90, unit: 'min' })}
+            </button>`",
+        )
+        .unwrap();
+        assert_eq!(doubts, Vec::<String>::new());
+        assert_eq!(card["press"]["run"], json!({ "action": "stop", "with": { "id": 7 }, "confirm": null }));
+        let ring = &card["inside"][0];
+        assert_eq!((&ring["turned"], &ring["place"]["width"]), (&json!(-90.0), &json!("96")));
+        let circle = &ring["drawing"]["shapes"][0]["with"];
+        assert_eq!((&circle["stroke"], &circle["stroke-width"]), (&json!("emerald-500"), &json!("8")));
+        assert_eq!(circle["stroke-dashoffset"], "during(0,60000,0,283)");
+        assert_eq!(card["inside"][1]["inside"][0]["words"][0]["live"]["until"]["at"], "1970-01-02T00:00:00Z");
+        // It lies in front of the others, on a point in the middle.
+        let last = card["inside"].as_array().unwrap().last().unwrap();
+        assert_eq!((&last["place"]["inset"][0], &last["place"]["width"]), (&json!("50%"), &json!("0")));
+        assert!(card["inside"].as_array().unwrap().iter().any(|one| one["part"]["part"] == "slider"));
+    }
+
+    #[test]
+    fn trials_find_things_in_designs_and_things_by_their_words() {
+        let seen = execute(
+            "[['Milk', 1], ['Bread', 2]].map(([name, id]) => html`<div press=${act('tick', { id })}><b><i>${name}</i></b></div>`)",
+            "{}",
+            &Task::Look,
+            &[],
+            mpsc::unbounded_channel().0,
+            Arc::default(),
+        );
+        let looks = seen.unwrap().looks;
+        assert_eq!(passed_on(&looks[0]["parts"], "tick", "Bread").map(|with| json!(with)), Some(json!({ "id": 2 })));
     }
 
     #[test]

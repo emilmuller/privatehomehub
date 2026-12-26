@@ -5,8 +5,8 @@
 //! groups, and one line about each group is enough to know when to open it. What the AI has to know about them comes
 //! with them, see [`crate::guides`].
 //!
-//! What works without anybody watching begins with those that are usual there, and a task also with those for the kinds of
-//! things that it is about.
+//! A task does the same work again and again. So each time begins with the groups that it needed the last times, and with
+//! those for the kinds of things that it is about.
 
 use std::collections::HashSet;
 
@@ -14,11 +14,11 @@ use hub_ai::ToolDefinition;
 use hub_protocol::ai::ConversationKind;
 
 use super::{
-    Failure, Job, Output, Tool, Work, ask, browser, computer, data, delegate, find, house, hub, is_offered, letter,
-    library, map, memory, message, offered, page, past, piece, plugin, project, schedule, screen, script, skill,
-    whereabouts,
+    Failure, Job, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element, event, find, house, is_offered,
+    letter, library, map, memory, message, offered, page, past, piece, plugin, project, schedule, screen, script,
+    skill, whereabouts,
 };
-use crate::{account::Account, books::Talk, guides::Guide};
+use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
 struct Group {
     name: &'static str,
@@ -29,16 +29,17 @@ struct Group {
     guides: &'static [Guide],
     /// A task about these kinds of things has it open each time from the start.
     kinds: &'static [&'static str],
-    /// Open from the start where the AI works by itself or in a folder on somebody's computer.
-    is_usual: bool,
 }
 
 impl Group {
     fn is_open(&self, talk: &Talk) -> bool {
         let is_about = |kind: &&str| talk.about.iter().any(|one| one == kind);
-        let is_at_work = talk.shown.kind != ConversationKind::Chat || talk.is_in_a_folder;
-        talk.is_run() && self.kinds.iter().any(is_about)
-            || self.is_usual && is_at_work
+        // Whatever it noticed is somewhere in the data, also once people want what it suggested.
+        let is_idea =
+            talk.shown.task.is_none() && matches!(talk.shown.kind, ConversationKind::Idea | ConversationKind::Task);
+        let was_used = |tool: &&str| talk.used.iter().any(|one| one == tool);
+        talk.is_run() && (self.kinds.iter().any(is_about) || self.tools.iter().any(was_used))
+            || self.name == DATA && is_idea
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
             || self.name == PROJECTS && talk.shown.project.is_some()
@@ -48,13 +49,20 @@ impl Group {
 
 /// The groups that decide what the AI is told about the home.
 pub const DATA: &str = "data";
+pub const DESIGN: &str = "design";
 pub const SCREENS: &str = "screens";
 pub const HOUSE: &str = "house";
 pub const PLUGINS: &str = "plugins";
 pub const WIKI: &str = "wiki";
+pub const BROWSER: &str = "browser";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
 const COMPUTER: &str = "computer";
+
+/// The tool for one of the [`deeds::PARTS`].
+const fn of(part: usize) -> &'static str {
+    deeds::PARTS[part].tool
+}
 
 const GROUPS: &[Group] = &[
     Group {
@@ -73,35 +81,83 @@ const GROUPS: &[Group] = &[
             <computer::StopRunning as Job>::NAME,
             <computer::UsePage as Job>::NAME,
             <computer::UseComputer as Job>::NAME,
+            <carry::BringFiles as Job>::NAME,
+            <carry::SaveToHub as Job>::NAME,
         ],
         guides: &[Guide::Making],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: DATA,
-        about: "everything they keep track of, in databases: read, add and change it with SQL",
+        about: "everything else that they keep track of, in databases: read, add and change it with SQL",
         tools: &[<data::DescribeData as Job>::NAME, <data::Query as Job>::NAME, <data::ChangeData as Job>::NAME],
         guides: &[Guide::Data, Guide::Audience],
         kinds: &[],
-        is_usual: true,
+    },
+    Group {
+        name: "events",
+        about: "add, change, move and delete events in the calendar",
+        tools: &[<event::SaveEvent as Job>::NAME, <event::DeleteEvent as Job>::NAME],
+        guides: &[],
+        kinds: &["event"],
+    },
+    Group {
+        name: "calendars",
+        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there already",
+        tools: &[of(deeds::CALENDARS)],
+        guides: &[Guide::Audience],
+        kinds: &[],
+    },
+    Group {
+        name: "people",
+        about: "birthdays, numbers, sizes, allergies and other details of people at home, contacts, and groups of people",
+        tools: &[of(deeds::PEOPLE)],
+        guides: &[Guide::Audience],
+        kinds: &["person", "contact"],
+    },
+    Group {
+        name: "posts",
+        about: "posts of the family and of friends in other homes",
+        tools: &[of(deeds::POSTS)],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: "sharing",
+        about: "show a calendar, album, file, screen, list or page to others at home or in another home",
+        tools: &[of(deeds::SHARING)],
+        guides: &[Guide::Audience],
+        kinds: &[],
+    },
+    Group {
+        name: "history",
+        about: "what happened and who changed what, and undo it",
+        tools: &[of(deeds::HISTORY)],
+        guides: &[],
+        kinds: &[],
     },
     Group {
         name: "app",
-        about: "what people do in the app: events and calendars, posts, comments, albums, documents, calls, settings, \
-            people and their details, accounts",
-        tools: &[<hub::UseHub as Job>::NAME],
-        guides: &[Guide::Audience],
+        about: "the app itself: pages, Home, themes, your name, notices, backups, signed-in devices",
+        tools: &[of(deeds::APP)],
+        guides: &[],
         kinds: &[],
-        is_usual: false,
     },
     Group {
-        name: "show",
-        about: "a chart, table, list to tick off, event, form, choices or drawing in your answer",
+        // Called like the tool in it.
+        name: piece::SHOW,
+        about: "a chart, table, list to tick off, event, form or choices in your answer",
         tools: &[<piece::Show as Job>::NAME],
         guides: &[],
         kinds: &[],
-        is_usual: false,
+    },
+    Group {
+        name: DESIGN,
+        about: "with show: draw something the way people picture it, such as a boarding pass, a timer, a score or a \
+            seating plan, and save it to use it again",
+        tools: &[<element::PreviewDesign as Job>::NAME, <element::SaveElement as Job>::NAME],
+        guides: &[Guide::Designing],
+        kinds: &[],
     },
     Group {
         name: TASKS,
@@ -113,10 +169,9 @@ const GROUPS: &[Group] = &[
         ],
         guides: &[Guide::LaterWork],
         kinds: &[],
-        is_usual: false,
     },
     Group {
-        name: "people",
+        name: "messages",
         about: "write to someone at home or ask them something, read the chats you are in, notify the person or ask \
             them to choose",
         tools: &[
@@ -127,16 +182,14 @@ const GROUPS: &[Group] = &[
         ],
         guides: &[],
         kinds: &[],
-        is_usual: true,
     },
     Group {
         name: "letters",
         about: "a letter, invoice, invitation or school note that they give you: open it at once, it shows the events, \
             reminders and tasks in it",
-        tools: &[<letter::ReadLetter as Job>::NAME],
+        tools: &[<letter::ReadLetter as Job>::NAME, of(deeds::LETTERS)],
         guides: &[],
         kinds: &["mail", "file"],
-        is_usual: false,
     },
     Group {
         name: "mail",
@@ -144,43 +197,39 @@ const GROUPS: &[Group] = &[
         tools: super::OF_THE_MAIL,
         guides: &[],
         kinds: &["mail"],
-        is_usual: false,
     },
     Group {
         name: "mail_settings",
-        about: "rules for incoming mail, blocked senders, newsletters, automatic replies",
+        about: "mailboxes, drafts, rules for incoming mail, blocked senders, newsletters, automatic replies",
         tools: super::OF_THE_MAILBOX,
         guides: &[],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: "files",
-        about: "browse, organize, share and rename photos, videos and files",
+        about: "browse, organize, rename and like photos, videos and files",
         tools: &[
             <library::BrowseFiles as Job>::NAME,
             <library::ChangeFiles as Job>::NAME,
             <library::ArrangePhotos as Job>::NAME,
+            of(deeds::PHOTOS),
         ],
         guides: &[Guide::Audience],
         kinds: &["photo", "video", "file", "album"],
-        is_usual: false,
     },
     Group {
         name: HOUSE,
         about: "lights, heating, locks and other devices, and what plugins do",
-        tools: &[<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME],
+        tools: &[<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME, of(deeds::HOUSE)],
         guides: &[],
         kinds: &[],
-        is_usual: true,
     },
     Group {
         name: "map",
-        about: "places, businesses and directions, and where people are now",
-        tools: &[<map::FindPlaces as Job>::NAME, <whereabouts::WhereAreThey as Job>::NAME],
+        about: "weather, places, businesses and directions, and where people are now",
+        tools: &[<map::FindPlaces as Job>::NAME, <whereabouts::WhereAreThey as Job>::NAME, of(deeds::PLACES)],
         guides: &[],
         kinds: &["event", "place"],
-        is_usual: false,
     },
     Group {
         name: WIKI,
@@ -194,7 +243,6 @@ const GROUPS: &[Group] = &[
         ],
         guides: &[Guide::Wiki, Guide::Audience],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: SCREENS,
@@ -206,7 +254,6 @@ const GROUPS: &[Group] = &[
         ],
         guides: &[Guide::Building],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: PLUGINS,
@@ -214,19 +261,21 @@ const GROUPS: &[Group] = &[
         tools: &[<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME],
         guides: &[Guide::Building],
         kinds: &[],
-        is_usual: false,
     },
     Group {
-        name: "browser",
-        about: "a real browser, for pages that web_fetch cannot read and for clicking and typing",
+        name: BROWSER,
+        about: "a real browser: look things up, order, book and fill in forms on websites, also where they are signed \
+            in, and pages that web_fetch cannot read",
         tools: &[
             <browser::BrowserOpen as Job>::NAME,
             <browser::BrowserUse as Job>::NAME,
             <browser::BrowserLook as Job>::NAME,
+            <browser::BrowserConfirm as Job>::NAME,
+            <browser::BrowserTakeOver as Job>::NAME,
+            <browser::BrowserSites as Job>::NAME,
         ],
         guides: &[],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: PROJECTS,
@@ -234,7 +283,6 @@ const GROUPS: &[Group] = &[
         tools: &[<project::LookAtProjects as Job>::NAME, <project::SaveProject as Job>::NAME],
         guides: &[],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: "scripts",
@@ -242,7 +290,6 @@ const GROUPS: &[Group] = &[
         tools: &[<script::RunScript as Job>::NAME, <delegate::Delegate as Job>::NAME],
         guides: &[],
         kinds: &[],
-        is_usual: true,
     },
 ];
 

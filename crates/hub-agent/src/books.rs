@@ -1,14 +1,17 @@
 //! The harness's own database about one account. Whatever happens is written here first and shown afterwards, so
 //! that the AI can go on exactly where it was when the hub is restarted.
 
+use std::collections::BTreeMap;
+
 use hub_ai::{Reply, ToolCall, ToolDefinition};
 use hub_postgres::AccountDatabase;
 use hub_protocol::{
     Era,
     activity::Sent,
     ai::{
-        Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
+        AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
         computer::{FileChange, Picture},
+        record::{Kept, Record},
     },
 };
 use jiff::Timestamp;
@@ -48,6 +51,9 @@ pub enum Body {
         content: Vec<Content>,
         /// What the hub adds for the AI, such as the time.
         note: String,
+        /// See [`hub_protocol::ai::NewMessage::pressed`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pressed: Option<String>,
     },
     Notice {
         text: String,
@@ -98,6 +104,9 @@ pub struct Extras {
     /// The letter it is about, which people see with what the hub would add because of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paper: Option<Uuid>,
+    /// What the call did on the way. The AI only gets the result.
+    #[serde(default, skip_serializing_if = "Record::is_empty")]
+    pub record: Record,
     /// What left the home with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent: Vec<Sent>,
@@ -168,6 +177,8 @@ pub struct Talk {
     pub is_in_a_folder: bool,
     /// The device that somebody last wrote on.
     pub written_on: Option<Uuid>,
+    /// The tools that its task needed the last times.
+    pub used: Vec<String>,
 }
 
 impl Talk {
@@ -194,6 +205,7 @@ struct TalkRow {
     written_on: Option<Uuid>,
     state: String,
     problem: Option<String>,
+    asks: Option<String>,
     head_id: Option<Uuid>,
     private: bool,
     groups: Vec<Uuid>,
@@ -202,6 +214,7 @@ struct TalkRow {
     updated_at: SqlTimestamp,
     asks_first: bool,
     about: Vec<String>,
+    used: Vec<String>,
 }
 
 impl From<TalkRow> for Talk {
@@ -217,6 +230,7 @@ impl From<TalkRow> for Talk {
                 call: row.call,
                 state: from_word(&row.state).unwrap_or(ConversationState::Idle),
                 problem: row.problem,
+                asks: row.asks,
                 model: row.model,
                 project: row.project_id,
                 computer: row.computer.or(row.workspace).map(|computer| computer.0),
@@ -230,6 +244,7 @@ impl From<TalkRow> for Talk {
             about: row.about,
             is_in_a_folder,
             written_on: row.written_on,
+            used: row.used,
         }
     }
 }
@@ -295,6 +310,8 @@ pub struct StoredCall {
     pub output: String,
     pub failed: bool,
     pub extras: Extras,
+    /// Since when it runs. None while it waits for a person.
+    pub began_at: Option<Timestamp>,
 }
 
 #[derive(FromRow)]
@@ -310,6 +327,7 @@ struct CallRow {
     output: Option<String>,
     failed: bool,
     extras: Option<Json<Extras>>,
+    began_at: Option<SqlTimestamp>,
 }
 
 impl From<CallRow> for StoredCall {
@@ -324,6 +342,7 @@ impl From<CallRow> for StoredCall {
             output: row.output.unwrap_or_default(),
             failed: row.failed,
             extras: row.extras.map(|extras| extras.0).unwrap_or_default(),
+            began_at: row.began_at.map(|began| began.to_jiff()),
         }
     }
 }
@@ -342,6 +361,7 @@ pub struct Letter {
     pub replaces: Option<Uuid>,
     /// It says something that only the person may know.
     pub private: bool,
+    pub pressed: Option<String>,
 }
 
 impl Letter {
@@ -366,12 +386,24 @@ pub struct NewLetter {
     pub schedule: Option<Uuid>,
     /// It says something that only the person may know.
     pub private: bool,
+    /// See [`hub_protocol::ai::NewMessage::pressed`].
+    pub pressed: Option<String>,
 }
 
 impl NewLetter {
     pub fn notice(origin: Origin, text: String, private: bool) -> Self {
         let content = vec![Content::Text { text }];
-        Self { origin, notice: true, content, later: false, quiet: false, replaces: None, schedule: None, private }
+        Self {
+            origin,
+            notice: true,
+            content,
+            later: false,
+            quiet: false,
+            replaces: None,
+            schedule: None,
+            private,
+            pressed: None,
+        }
     }
 }
 
@@ -433,7 +465,13 @@ pub async fn mark(connection: &mut PgConnection, id: Uuid, secrecy: &Secrecy) ->
 /// Conversations as [`TalkRow`]s, with the folder of their project. What is done by itself has the whole hub instead of
 /// a folder.
 const TALKS: &str = "select c.*, p.computer, s.id as task, coalesce(s.asks_first, false) as asks_first,
-        coalesce(s.about, '{}') as about
+        coalesce(s.about, '{}') as about,
+        case when c.state = 'waiting' then (
+            select coalesce(a.waits_for->>'question', a.waits_for->>'summary', a.waits_for->>'what')
+            from calls a where a.conversation_id = c.id and a.state = 'waiting' and a.answer is null
+                and a.waits_for->>'device_id' is null
+            order by a.position, a.id limit 1
+        ) end as asks
     from conversations c left join projects p on p.id = c.project_id and c.kind in ('chat', 'helper')
         left join lateral (
             select * from schedules s
@@ -767,7 +805,7 @@ impl Books {
     }
 
     pub async fn call_started(&self, id: Uuid) -> Result<()> {
-        sqlx::query("update calls set state = 'started', waits_for = null where id = $1")
+        sqlx::query("update calls set state = 'started', waits_for = null, began_at = now() where id = $1")
             .bind(id)
             .execute(&self.pool)
             .await?;
@@ -775,22 +813,30 @@ impl Books {
     }
 
     pub async fn call_waits(&self, id: Uuid, waits_for: &WaitsFor) -> Result<()> {
-        sqlx::query("update calls set state = 'waiting', waits_for = $2, answer = null where id = $1")
-            .bind(id)
-            .bind(Json(waits_for))
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "update calls set state = 'waiting', waits_for = $2, answer = null,
+                 began_at = case when $3 then now() end where id = $1",
+        )
+        .bind(id)
+        .bind(Json(waits_for))
+        // A computer begins at once, and people don't.
+        .bind(matches!(waits_for, WaitsFor::Computer { .. }))
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
     /// Shows somebody what this call would do, and keeps the changes until they have decided.
     pub async fn call_shows(&self, id: Uuid, preview: &WaitsFor, planned: &Planned) -> Result<()> {
-        sqlx::query("update calls set state = 'waiting', waits_for = $2, planned = $3, answer = null where id = $1")
-            .bind(id)
-            .bind(Json(preview))
-            .bind(Json(planned))
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "update calls set state = 'waiting', waits_for = $2, planned = $3, answer = null, began_at = null
+             where id = $1",
+        )
+        .bind(id)
+        .bind(Json(preview))
+        .bind(Json(planned))
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -813,6 +859,28 @@ impl Books {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Puts something aside that is too large for an entry, as long as the conversation is there.
+    pub async fn keep(&self, talk: Uuid, media_type: &str, content: &[u8]) -> Result<Kept> {
+        let id = Uuid::now_v7();
+        sqlx::query("insert into kept (id, conversation_id, media_type, content) values ($1, $2, $3, $4)")
+            .bind(id)
+            .bind(talk)
+            .bind(media_type)
+            .bind(content)
+            .execute(&self.pool)
+            .await?;
+        Ok(Kept { id, media_type: media_type.into(), size: content.len() as u64 })
+    }
+
+    /// The type and the content of what was put aside.
+    pub async fn kept(&self, talk: Uuid, id: Uuid) -> Result<Option<(String, Vec<u8>)>> {
+        sqlx::query_as("select media_type, content from kept where conversation_id = $1 and id = $2")
+            .bind(talk)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
     }
 
     /// Only the first answer counts, for example when a question was open on two devices.
@@ -847,8 +915,8 @@ impl Books {
         let content = serde_json::to_string(&letter.content).map_err(|error| sqlx::Error::Encode(error.into()))?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
-                 quiet)
-             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9) returning id",
+                 quiet, pressed)
+             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10) returning id",
         )
         .bind(talk)
         .bind(word(letter.origin))
@@ -859,6 +927,7 @@ impl Books {
         .bind(letter.private)
         .bind(letter.notice)
         .bind(letter.quiet)
+        .bind(&letter.pressed)
         .fetch_one(connection)
         .await
     }
@@ -929,15 +998,31 @@ impl Books {
         sqlx::query_scalar("select nullif(time_zone, 'UTC') from settings").fetch_one(&self.pool).await
     }
 
-    /// The model this person has chosen.
-    pub async fn model(&self) -> Result<Option<String>> {
-        sqlx::query_scalar("select model from settings").fetch_one(&self.pool).await
+    /// The models this person has chosen.
+    pub async fn wishes(&self) -> Result<(Option<String>, BTreeMap<AiUse, String>)> {
+        let (model, Json(uses)): (_, Json<BTreeMap<AiUse, String>>) =
+            sqlx::query_as("select model, uses from settings").fetch_one(&self.pool).await?;
+        Ok((model, uses))
     }
 
-    /// Goes for conversations that began with another one, too.
+    /// Chooses a model for one kind of work, or leaves it to the home again.
+    pub async fn set_model_for(&self, what: AiUse, name: Option<&str>) -> Result<()> {
+        sqlx::query("update settings set uses = jsonb_strip_nulls(uses || jsonb_build_object($1::text, $2::text))")
+            .bind(word(&what))
+            .bind(name)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Chooses the model for everything that has none of its own, among it what somebody says in a chat right now. Goes for
+    /// conversations that began with another one, too.
     pub async fn set_model(&self, name: Option<&str>) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("update settings set model = $1").bind(name).execute(&mut *tx).await?;
+        sqlx::query("update settings set model = $1, uses = uses - array['assistant', 'coding']")
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("update conversations set model = null where model is not null").execute(&mut *tx).await?;
         tx.commit().await
     }

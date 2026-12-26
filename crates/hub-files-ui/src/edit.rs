@@ -13,11 +13,11 @@ use hub_client::{
     Error, Session,
     protocol::{Crop, Edit, Edited, File, MOST_TILT, PreviewSize},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Segmented, StyledText, TitleBar, high, on_photo, page_bounds};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Kind, Segmented, StyledText, TitleBar, for_screen, high, on_photo, page_bounds,
+};
 use image::DynamicImage;
 use uuid::Uuid;
-
-use crate::pictures::for_screen;
 
 /// Below the photo, in pixels.
 const CONTROLS: f32 = 128.;
@@ -456,10 +456,7 @@ impl Editor {
                         )),
                     ))
                     .child(div().w(px(12.)))
-                    .child(
-                        Button::new("leave", "Cancel")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Closed))),
-                    )
+                    .child(Button::cancel("leave").on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Closed))))
                     .child(
                         Button::new("keep", "Save")
                             .kind(Kind::Primary)

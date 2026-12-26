@@ -9,26 +9,31 @@ use gpui_kit::{
     Focusable, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
     ScrollEvent, ScrollStrategy, Task, UniformListScrollHandle, Window, canvas, div, px,
 };
-use hub_client::protocol::weather::{Forecast, WeatherHour};
+use hub_client::protocol::weather::{Forecast, More, Warning, WeatherHour};
 use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, takes_steps};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
     every_minute, front,
     living::{ASIDE_GLASS, LivingSky, Look, UNFOLDS},
-    strip, table,
+    notes, strip, table,
     time::Time,
     track::{Track, seconds, timestamp},
-    week, words,
+    week, weeks, words,
 };
 
 const YR: &str = "https://www.yr.no";
 const INSIDE: f32 = 8.;
 /// With less than this from side to side, only what has to be said about where the forecast is from has room.
-const ROOM_FOR_UNITS: f32 = 500.;
-/// A window lower than this has no room for the facts, and one even lower none for the days either.
-const LOW: f32 = 610.;
-const LOWEST: f32 = 590.;
+const ROOM_FOR_UNITS: f32 = 580.;
+/// What is in front of the sky, each with the room above it: the time and the weather with the temperature in small or
+/// large figures, a line of warnings, and the rain of the next minutes. Larger text needs more.
+const SMALL: (f32, f32) = (56., 136.);
+const LARGE: (f32, f32) = (92., 176.);
+const WARNINGS: f32 = 44.;
+const RAIN: f32 = 84.;
+/// Around all of it.
+const AROUND: (f32, f32) = (14., 14.);
 /// Where the horizon is when no glass covers it, from 0 to 1.
 const NO_GLASS: f32 = 0.92;
 /// Whoever moves less than this wants to click.
@@ -59,15 +64,22 @@ pub struct Stage {
     /// Where the strip is in the window.
     strip: Rc<Cell<Bounds<Pixels>>>,
     focus: FocusHandle,
-    /// How wide the list of places is, which lies in front of the sky as well.
-    list: Pixels,
-    /// All hours as a table instead.
-    as_table: bool,
+    page: Page,
     scroll: UniformListScrollHandle,
     _clock: Task<()>,
 }
 
-/// It shows the table now, or no longer.
+/// What is in front of the sky.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Sky,
+    /// All hours as a table.
+    Table,
+    /// A chart, where so much is known.
+    Weeks,
+}
+
+/// It shows another page now.
 pub struct Switched;
 
 impl EventEmitter<Switched> for Stage {}
@@ -82,7 +94,6 @@ impl Stage {
             glass: None,
             horizon: NO_GLASS,
             has_table: false,
-            list: px(0.),
         };
         Self {
             place,
@@ -95,8 +106,7 @@ impl Stage {
             bounds: Rc::default(),
             strip: Rc::default(),
             focus: cx.focus_handle(),
-            list: px(0.),
-            as_table: false,
+            page: Page::Sky,
             scroll: UniformListScrollHandle::new(),
             _clock: every_minute(cx),
         }
@@ -112,15 +122,11 @@ impl Stage {
     }
 
     /// Shows this place from now on. Another one is always shown as it is now.
-    pub fn show(&mut self, place: (f64, f64), forecast: Option<&Forecast>, list: Pixels, cx: &mut Context<Self>) {
+    pub fn show(&mut self, place: (f64, f64), forecast: Option<&Forecast>, cx: &mut Context<Self>) {
         if self.place != place {
             self.place = place;
             self.time = Time::new();
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-            cx.notify();
-        }
-        if self.list != list {
-            self.list = list;
             cx.notify();
         }
         if self.forecast.as_ref() != forecast {
@@ -132,12 +138,26 @@ impl Stage {
         }
     }
 
-    pub fn is_table(&self) -> bool {
-        self.as_table
+    /// None before it was drawn for the first time.
+    pub fn width(&self) -> Option<Pixels> {
+        Some(self.bounds.get().size.width).filter(|width| *width > px(0.))
     }
 
-    pub fn show_table(&mut self, as_table: bool, cx: &mut Context<Self>) {
-        self.as_table = as_table;
+    pub fn has_weeks(&self) -> bool {
+        !self.track.more.weeks.is_empty()
+    }
+
+    /// Without a forecast there is only the sky.
+    pub fn page(&self) -> Page {
+        match self.page {
+            _ if self.track.steps.is_empty() => Page::Sky,
+            Page::Weeks if !self.has_weeks() => Page::Sky,
+            page => page,
+        }
+    }
+
+    pub fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
         cx.emit(Switched);
         cx.notify();
     }
@@ -201,7 +221,7 @@ impl Stage {
 
     fn key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
-        if keys.modifiers.alt || keys.modifiers.platform || self.track.steps.is_empty() || self.as_table {
+        if keys.modifiers.alt || keys.modifiers.platform || self.track.steps.is_empty() || self.page() != Page::Sky {
             return;
         }
         let far = keys.modifiers.control || keys.modifiers.shift;
@@ -221,7 +241,7 @@ impl Stage {
     }
 
     fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        if self.track.steps.is_empty() || self.as_table {
+        if self.track.steps.is_empty() || self.page() != Page::Sky {
             return;
         }
         cx.stop_propagation();
@@ -249,7 +269,7 @@ impl Stage {
 
     fn take(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.take_keys(window, cx);
-        if self.track.steps.is_empty() || self.as_table {
+        if self.track.steps.is_empty() || self.page() != Page::Sky {
             return;
         }
         let at = event.position.x;
@@ -313,17 +333,44 @@ impl Stage {
         format!("{day}, {clock}")
     }
 
-    fn front(&self, high: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn front(&self, width: f32, high: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let aim = self.time.aim(self.now());
         let hour = &self.track.step(aim)?.hour;
-        let about = match (&self.forecast, self.time.is_now()) {
-            (Some(forecast), true) => words::coming(forecast, Timestamp::now(), &self.zone).unwrap_or_default(),
-            _ => String::new(),
+        let (now, is_now, more) = (Timestamp::now(), self.time.is_now(), &self.track.more);
+        let about = self.forecast.as_ref().filter(|_| is_now).map(|forecast| {
+            let coming = words::coming(forecast, now, &self.zone);
+            let lights = words::lights(forecast, self.place, now, &self.zone);
+            coming.into_iter().chain(lights).collect::<Vec<_>>().join(" ")
+        });
+        // At another moment, only those that are in force then.
+        let warnings: Vec<&Warning> = match is_now {
+            true => more.warnings_from(now).collect(),
+            false => more.warnings_from(hour.from).filter(|warning| warning.from < hour.until()).collect(),
         };
-        let size = if high < LOWEST { 56. } else { 92. };
-        let weather = front::weather(self.when(aim, hour), hour, about, size, cx);
+        let soon = more.soon.as_ref().filter(|_| is_now);
+        let soon = soon.and_then(|soon| notes::soon(soon, now, &self.zone, width - 56., cx));
+
+        // What matters most gets its room first.
+        let mut room = room(high, has_room_for_days(high, cx), cx);
+        let line = front::line_of_facts(cx).as_f32();
+        let matters = facts_high(cx) + if warnings.is_empty() { 0. } else { with_text(WARNINGS) };
+        let (size, takes) = if with_text(LARGE.1) + matters <= room { LARGE } else { SMALL };
+        room -= with_text(takes);
+        let mut fits = |takes: f32| {
+            let fits = takes <= room;
+            room -= if fits { takes } else { 0. };
+            fits
+        };
+        let has_facts = fits(facts_high(cx));
+        let warnings = (!warnings.is_empty() && fits(with_text(WARNINGS)))
+            .then(|| div().pt(px(12.)).child(notes::warnings(&warnings, now, &self.zone, cx)));
+        let soon = soon.filter(|_| fits(with_text(RAIN))).map(|soon| div().pt(px(12.)).child(soon));
+        let lines = if fits(line + front::BETWEEN.as_f32()) { 2. } else { 1. };
+
+        let weather = front::weather(self.when(aim, hour), hour, about.unwrap_or_default(), size, cx);
         let day = self.zone.to_datetime(timestamp(aim)).date();
-        let facts = (high >= LOW).then(|| front::facts(Some(hour), day, &self.zone, self.place, cx));
+        let at = if is_now { now } else { hour.from };
+        let facts = has_facts.then(|| front::facts(Some(hour), (more, at), day, (&self.zone, self.place), lines, cx));
         let tools = div()
             .flex()
             .flex_none()
@@ -345,7 +392,8 @@ impl Stage {
             .gap(px(20.))
             .child(div().flex_1().min_w_0().children(facts))
             .child(tools.occlude());
-        let all = div().flex().flex_col().flex_1().min_h_0().px(px(28.)).pb(px(14.)).child(weather);
+        let all = div().flex().flex_col().flex_1().min_h_0().px(px(28.)).pb(px(AROUND.1)).child(weather);
+        let all = all.children(warnings).children(soon);
         Some(all.child(div().flex_1()).child(lower).into_any_element())
     }
 
@@ -365,7 +413,16 @@ impl Stage {
         };
         let days = has_days.then(|| {
             let shown = (day(now), day(self.time.aim(now)));
-            let days = week::draw(&forecast.days, shown, zone, self.place, inside - INSIDE * 2., pick, cx);
+            let days = week::draw(
+                &forecast.days,
+                &self.track.more.warnings,
+                shown,
+                zone,
+                self.place,
+                inside - INSIDE * 2.,
+                pick,
+                cx,
+            );
             div().occlude().px(px(INSIDE)).pb(px(6.)).child(days)
         });
         let place = self.strip.clone();
@@ -412,24 +469,58 @@ impl Stage {
         let pick = move |hour, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
                 this.take_keys(window, cx);
-                this.show_table(false, cx);
+                this.turn_to(Page::Sky, cx);
                 this.go_to(hour, cx);
             });
         };
         Some(table::draw(self.forecast.as_ref()?, &self.zone, width, &self.scroll, pick, cx))
     }
 
+    fn weeks(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let pick = move |day, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.take_keys(window, cx);
+                this.turn_to(Page::Sky, cx);
+                this.go_to_day(day, cx);
+            });
+        };
+        let day = |at: f64| self.zone.to_datetime(timestamp(at)).date();
+        weeks::draw(&self.track.more.weeks, (day(self.now()), day(self.end() - 1.)), width, pick, cx)
+    }
+
     /// Without a forecast, the sun is still known.
     fn without(&self, cx: &mut Context<Self>) -> AnyElement {
         let today = self.zone.to_datetime(Timestamp::now()).date();
-        let facts = front::facts(None, today, &self.zone, self.place, cx);
+        let unknown = More::default();
+        let facts = front::facts(None, (&unknown, Timestamp::now()), today, (&self.zone, self.place), 1., cx);
         div().flex_1().flex().items_end().px(px(28.)).pb(px(24.)).child(facts).into_any_element()
     }
 }
 
+fn with_text(size: f32) -> f32 {
+    high(size).into()
+}
+
 /// The line that says who made the forecast.
 fn thanks_high() -> f32 {
-    high(26.).into()
+    with_text(26.)
+}
+
+/// One line of facts, with the room above it.
+fn facts_high(cx: &App) -> f32 {
+    front::line_of_facts(cx).as_f32() + 12.
+}
+
+/// What is left over the glass in a window this high.
+fn room(high: f32, has_days: bool, cx: &App) -> f32 {
+    let around = cx.style().metrics.title_bar_height.as_f32() + AROUND.0 + AROUND.1 + ASIDE_GLASS.as_f32();
+    high - around - glass_height(has_days)
+}
+
+/// The days are in the way in a low window, where they leave no room for the weather itself.
+fn has_room_for_days(high: f32, cx: &App) -> bool {
+    room(high, true, cx) >= with_text(SMALL.1 + WARNINGS) + facts_high(cx)
 }
 
 /// The glass with everything in it.
@@ -453,10 +544,11 @@ impl Render for Stage {
         }
         let bounds = self.bounds.get();
         let (width, high) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
-        let has_days = high >= LOWEST;
+        let has_days = has_room_for_days(high, cx);
         let has_forecast = !self.track.steps.is_empty();
-        let has_table = has_forecast && self.as_table;
-        // The table stands under the title bar and takes the rest.
+        let page = self.page();
+        let has_table = page != Page::Sky;
+        // The table and the chart stand under the title bar and takes the rest.
         let below_title = style.metrics.title_bar_height + px(4.);
         let table_height = bounds.size.height - below_title - ASIDE_GLASS;
         let glass = if has_table { table_height } else { px(glass_height(has_days)) };
@@ -474,7 +566,6 @@ impl Render for Stage {
                 false => NO_GLASS,
             },
             has_table,
-            list: self.list,
         };
         self.sky.update(cx, |sky, cx| sky.look(look, cx));
 
@@ -510,14 +601,18 @@ impl Render for Stage {
         let front = over_photo(cx, |cx| {
             let is_laid_out = width >= 1.;
             if has_table && is_laid_out {
-                let table = self.table(width - ASIDE_GLASS.as_f32() * 2., cx);
+                let inside = width - ASIDE_GLASS.as_f32() * 2.;
+                let (id, table) = match page {
+                    Page::Weeks => ("weeks", Some(self.weeks(inside, cx))),
+                    _ => ("table", self.table(inside, cx)),
+                };
                 let table = div().size_full().rounded(style.metrics.card_radius).overflow_hidden().children(table);
-                let table = table.with_animation("table", Animation::new(UNFOLDS), |this, t| this.opacity(t));
+                let table = table.with_animation(id, Animation::new(UNFOLDS), |this, t| this.opacity(t));
                 return div().size_full().pt(below_title).px(ASIDE_GLASS).pb(ASIDE_GLASS).child(table);
             }
-            let front = is_laid_out.then(|| self.front(high, cx).unwrap_or_else(|| self.without(cx)));
+            let front = is_laid_out.then(|| self.front(width, high, cx).unwrap_or_else(|| self.without(cx)));
             let glass = is_laid_out.then(|| self.glass(width, has_days, cx)).flatten();
-            let top = style.metrics.title_bar_height + px(14.);
+            let top = style.metrics.title_bar_height + px(AROUND.0);
             div().size_full().flex().flex_col().pt(top).children(front).children(glass)
         });
         div()

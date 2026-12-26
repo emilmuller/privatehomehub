@@ -11,7 +11,7 @@ use hub_live::Listening;
 use hub_protocol::{
     self as protocol,
     ai::{
-        AiEvent, AutonomySettings, Conversation, ConversationKind, Draft, Queued,
+        AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, Queued,
         computer::{CommandState, RunningCommand},
     },
 };
@@ -29,6 +29,9 @@ use crate::{
     computers::Computers,
     groups::{Group, Groups},
     happenings, initiative, minutes,
+    own::Own,
+    recorder::Running,
+    settings::Wishes,
     standins::Candidate,
     tidy, timer, work,
 };
@@ -72,6 +75,8 @@ pub struct Account {
     pub private: Space,
     /// What this person shares with only some of the people at home.
     pub groups: Groups,
+    /// The models that this person pays for themselves. Only for a person.
+    pub own: Option<Arc<Own>>,
     pub schedules_changed: Notify,
     /// Something is written down that a conversation may wait for.
     pub something_happened: Notify,
@@ -83,6 +88,10 @@ pub struct Account {
     workers: Mutex<HashMap<Uuid, Worker>>,
     drafts: Mutex<HashMap<Uuid, Draft>>,
     pub computers: Computers,
+    /// What the calls that run right now have done so far.
+    pub running: Running,
+    /// Which steps on websites need a yes, by what was asked about them.
+    pub judged_steps: Mutex<HashMap<String, bool>>,
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<(Uuid, RunningCommand)>>,
     background: Mutex<Vec<JoinHandle<()>>>,
@@ -101,6 +110,7 @@ impl Account {
         books: Books,
         private: Space,
         groups: Groups,
+        own: Option<Arc<Own>>,
         news: Listening,
     ) -> Arc<Self> {
         let account = Arc::new(Self {
@@ -114,6 +124,7 @@ impl Account {
             books,
             private,
             groups,
+            own,
             schedules_changed: Notify::new(),
             something_happened: Notify::new(),
             looking_around: tokio::sync::Mutex::default(),
@@ -122,6 +133,8 @@ impl Account {
             workers: Mutex::default(),
             drafts: Mutex::default(),
             computers: Computers::default(),
+            running: Running::default(),
+            judged_steps: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
         });
@@ -315,27 +328,70 @@ impl Account {
 
     /// Who works on this conversation, the chosen model first.
     pub async fn line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
-        let name = self.chosen(talk).await?;
-        let settings = &self.hub.settings;
-        Ok(match talk.kind {
-            // Nobody waits for it, and it reads a lot for a few sentences. Once somebody wants what was suggested, it is a
-            // task, and the best one does it.
-            ConversationKind::Tidying | ConversationKind::Idea => settings.tidying_line(name.as_deref()),
-            _ => settings.line(name.as_deref()),
-        })
+        Ok(self.hub.settings.line(self.work_of(talk), &self.wishes_in(talk).await?))
     }
 
     /// Who does small jobs around this conversation, such as finding a title for it.
     pub async fn small_line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
-        Ok(self.hub.settings.small_line(self.chosen(talk).await?.as_deref()))
+        Ok(self.hub.settings.line(AiUse::Small, &self.wishes_in(talk).await?))
     }
 
-    /// The name of the model that somebody chose for this conversation, or for all of theirs.
-    pub async fn chosen(&self, talk: &Conversation) -> sqlx::Result<Option<String>> {
-        match &talk.model {
-            Some(name) => Ok(Some(name.clone())),
-            None => self.books.model().await,
+    /// Who does this kind of work outside of a conversation.
+    pub async fn line_for(&self, what: AiUse) -> sqlx::Result<Vec<Candidate>> {
+        Ok(self.hub.settings.line(what, &self.wishes().await?))
+    }
+
+    pub fn work_of(&self, talk: &Conversation) -> AiUse {
+        match talk.kind {
+            _ if self.chat().is_some() => AiUse::Messages,
+            // In a folder of its own it makes whatever somebody asks for.
+            _ if talk.computer.as_ref().is_some_and(|computer| !computer.is_own) => AiUse::Coding,
+            ConversationKind::Chat | ConversationKind::Helper => AiUse::Assistant,
+            ConversationKind::Task => AiUse::Tasks,
+            ConversationKind::Tidying => AiUse::Wiki,
+            // Nobody has asked for it. Once somebody wants what was suggested, it is a task.
+            ConversationKind::Idea => AiUse::Suggestions,
         }
+    }
+
+    /// What somebody chose. A conversation can have a model of its own, which goes before everything else.
+    pub async fn wishes_in(&self, talk: &Conversation) -> sqlx::Result<Wishes> {
+        Ok(match &talk.model {
+            Some(name) => Wishes { model: Some(name.clone()), ..self.without_wishes() },
+            None => self.wishes().await?,
+        })
+    }
+
+    pub async fn wishes(&self) -> sqlx::Result<Wishes> {
+        let (model, uses) = self.books.wishes().await?;
+        Ok(Wishes { model, uses, ..self.without_wishes() })
+    }
+
+    /// What there is for them before they have chosen anything.
+    fn without_wishes(&self) -> Wishes {
+        let person = match &self.works_for {
+            WorksFor::Person { person, .. } => Some(*person),
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
+        };
+        Wishes { person, own: self.own.clone(), ..Wishes::default() }
+    }
+
+    /// All models that somebody can choose from here.
+    pub fn models(&self) -> Vec<Candidate> {
+        self.hub.settings.all_for(&self.without_wishes())
+    }
+
+    /// Whether whoever chose this model wants what they say to stay at home.
+    pub fn is_at_home(&self, name: &str) -> bool {
+        self.models().iter().any(|one| one.choice.name == name && one.choice.at_home)
+    }
+
+    /// Work that waits for a model tries again, because somebody has changed something about the models.
+    pub async fn go_on(self: &Arc<Self>) -> sqlx::Result<()> {
+        for conversation in self.books.stop_waiting().await? {
+            self.nudge(conversation);
+        }
+        Ok(())
     }
 
     /// Takes the time zone a device says it is in. Windows only knows one for each group of countries, so somebody in Oslo

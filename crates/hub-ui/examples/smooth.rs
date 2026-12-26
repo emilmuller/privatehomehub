@@ -128,7 +128,6 @@ fn sky(weather: Weather) -> impl FnMut(Beat, &mut Window, &mut App) -> (hub_sky:
             horizon: 0.86,
             glass: Glass::default(),
             words: None,
-            list: 0.,
         };
         (shot, if weather.falls() { Good::Never } else { Good::Moving(hub_ui::live::DRIFTING) })
     }

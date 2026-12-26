@@ -1,9 +1,10 @@
 //! The wiki with a real database, and a drawer of papers that stands for the rest of the hub.
 
 mod share;
+mod sources;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
@@ -12,12 +13,13 @@ use std::{
 use futures::future::BoxFuture;
 use hub_home::Circles;
 use hub_index::{Audience, Index, Key, OUTSIDE, Reader, Source, Thing, version_of};
+use hub_internet::Internet;
 use hub_live::Live;
 use hub_postgres::{AccountDatabases, Database, Engine};
 use hub_protocol::{
     self as protocol,
     search::{Find, Found},
-    wiki::{SaveWikiPage, WikiLink, WikiPage},
+    wiki::{SaveWikiPage, WikiCite, WikiLink, WikiPage},
 };
 use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Place, Sight, Step, Wiki, WikiError, Wikis, Write};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
@@ -119,8 +121,11 @@ impl Kit {
         let index = Index::new(folder.path().join("index"));
         let live = Live::default();
         let circles = Circles::open(groups.pool(&admin), live.clone()).await.unwrap();
-        let wikis = Wikis::open(database.pool(&admin), &accounts, circles.clone(), index.clone(), live.clone());
+        let internet = Internet::new(false).unwrap();
+        let pool = database.pool(&admin);
+        let wikis = Wikis::open(pool, &accounts, circles.clone(), index.clone(), internet, live.clone());
         let wikis = wikis.await.unwrap();
+        index.add_circles(circles.clone());
         let drawer = Drawer::default();
         index.add(Arc::new(drawer.clone()));
         hub_wiki::add_to(&index, &wikis);
@@ -186,6 +191,15 @@ fn from(evidence: Evidence, quote: &str) -> Vec<Cite> {
 
 fn add(text: &str, cites: Vec<Cite>) -> Step {
     Step::Add { at: Place::End, text: text.into(), gap: false, cites, against: None, check_on: None }
+}
+
+/// Who or what each line rests on.
+fn grounds(page: &WikiPage) -> Vec<Vec<String>> {
+    let name = |cite: &WikiCite| {
+        let source = &page.sources[cite.source as usize - 1];
+        source.by.clone().unwrap_or_else(|| source.title.clone())
+    };
+    page.lines.iter().map(|line| line.sources.iter().map(name).collect()).collect()
 }
 
 /// The change that somebody sends who has this page in front of them.
@@ -432,12 +446,13 @@ async fn one_answer_names_everything_that_is_wrong() {
         add("Wears size 39", is_size()),
         add("Likes red", from(Evidence::Unknown("memo-1".into()), "red")),
         add("Plays handball", is_sport()),
+        add("- *Is it 38 or 39?*", is_size()),
     ];
     let about = Some(("Her shoes and sports".into(), vec![]));
     let bad = Write { name: Some("Emma".into()), about: about.clone(), ..write(None, steps) };
     let Err(WikiError::Refused(why)) = wiki.write(bad).await else { panic!("it was written") };
-    for part in ["Nothing is written", "needs a folder", "“Shoes”", "begin with ##", "number 39", "source “memo-1”"]
-    {
+    let parts = ["Nothing is written", "needs a folder", "“Shoes”", "begin with ##", "number 39", "source “memo-1”"];
+    for part in parts.into_iter().chain(["39?*” is a question"]) {
         assert!(why.contains(part), "{part}: {why}");
     }
     assert!(!why.contains("handball") && !why.contains("Her shoes"), "{why}");
@@ -467,6 +482,37 @@ async fn one_answer_names_everything_that_is_wrong() {
     assert_eq!(emma.card.about, "Her shoes and sports");
     let leo = Write { name: Some("Leo".into()), ..write(None, vec![]) };
     refused(wiki.write(leo).await, "There are People");
+    kit.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn somebody_who_changes_their_mind_is_one_source() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    let first = wiki.save(&emil(), &by_hand("The house", "The hedge is cut in May\nThe tap leaks")).await.unwrap().page;
+    // What they say now counts instead of what they said before, but only where they say something else.
+    let second = wiki.save(&emil(), &changed(&first, |text| text.replace("May", "June"))).await.unwrap().page;
+    assert_eq!(grounds(&second), [["Emil"], ["Emil"]]);
+    let ids = |page: &WikiPage| page.sources.iter().map(|source| source.id).collect::<Vec<_>>();
+    assert_eq!(second.sources.len(), 2);
+    assert!(second.sources[0].at > first.sources[0].at && ids(&second)[1] == ids(&first)[0], "{second:?}");
+
+    // What somebody else said there stays, and so does a file or a page on the web.
+    let hers = wiki.save(&anna(), &changed(&second, |text| text.replace("June", "July"))).await.unwrap().page;
+    assert_eq!(grounds(&hers), [vec!["Emil", "Anna"], vec!["Emil"]]);
+    let memo = kit.remember(&[Audience::Home], "The tap leaks", "the tap leaks", false).await;
+    let mut named = changed(&hers, |text| text.replace("The tap leaks", "The tap leaks [^9]"));
+    named.sources.push(memo);
+    named.text = named.text.replace("[^9]", &format!("[^{}]", named.sources.len()));
+    let named = wiki.save(&emil(), &named).await.unwrap().page;
+    // They only say how they know it, so they have still said it when they did.
+    assert_eq!(named.lines[1].sources.len(), 2);
+    let said = named.sources.iter().filter(|source| source.kind == "hand").map(|source| source.id);
+    assert_eq!(said.collect::<HashSet<_>>(), ids(&hers).into_iter().collect());
+
+    // The version from before still says what it rested on.
+    let then = wiki.page(first.card.id, Some(1), Sight::All).await.unwrap();
+    assert_eq!((grounds(&then), ids(&then)), (grounds(&first), ids(&first)));
     kit.end().await;
 }
 
@@ -513,7 +559,12 @@ async fn people_have_the_last_word() {
         let house = page(&wiki, "The house").await;
         assert_eq!(texts(&house).contains(&"The hedge is cut in June"), stays);
         if stays {
-            wiki.write(write(Some(id), vec![Step::Remove { number: new, cites }])).await.unwrap();
+            // The line against it stays as well, until somebody says something about it.
+            let remove = |cites| write(Some(id), vec![Step::Remove { number: new, cites }]);
+            refused(wiki.write(remove(cites)).await, "Both stay until someone decides");
+            let after_all = NewMemo { at: Timestamp::now(), ..memo("The hedge is cut in June", "in June after all") };
+            let said = kit.wikis.remember(after_all, &[HOME], &TimeZone::UTC).await.unwrap().id;
+            wiki.write(remove(from(Evidence::Source(said), "in June after all"))).await.unwrap();
         }
     }
     let settled = page(&wiki, "The house").await;

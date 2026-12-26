@@ -16,8 +16,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar,
-    screen, smooth, switch,
+    ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, PAGE_WIDTH, Picked, Scrolls, StyledText, Tone,
+    Toolbar, screen, smooth, switch,
 };
 use uuid::Uuid;
 
@@ -26,6 +26,9 @@ use crate::{
     source,
     words::path,
 };
+
+/// What a page is called that has no name yet.
+pub const NEW_PAGE: &str = "New page";
 
 pub enum EditorEvent {
     /// It is saved, and stands there now.
@@ -140,9 +143,15 @@ impl Editor {
             name: self.name.read(cx).value().trim().to_owned(),
             about: self.about.read(cx).value().trim().to_owned(),
             text: self.text.read(cx).value().to_string(),
+            sources: self.sources.iter().map(|source| source.id).collect(),
             private: self.is_private && self.of == Audience::Private,
             ..self.before.clone()
         }
+    }
+
+    /// Whether it is a page that is not there yet.
+    pub fn is_new(&self) -> bool {
+        self.before.id.is_none()
     }
 
     pub fn is_changed(&self, cx: &App) -> bool {
@@ -184,6 +193,72 @@ impl Editor {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Puts the number of a source behind the line where somebody writes.
+    fn insert(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.text.update(cx, |text, cx| {
+            let value = text.value();
+            let place = behind_line(&value, text.cursor());
+            let before = &value[..place];
+            let space = if before.is_empty() || before.ends_with(']') { "" } else { " " };
+            text.set_selected_range(place..place, cx);
+            text.insert(format!("{space}[^{}]", at + 1), window, cx);
+            text.focus(window, cx);
+        });
+    }
+
+    fn ask_source(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let (this, here) = (cx.weak_entity(), window.window_handle());
+        let then = move |source: WikiSource, cx: &mut App| {
+            let this = this.clone();
+            let _ = here.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    let known = this.sources.iter().position(|known| known.id == source.id);
+                    let at = known.unwrap_or_else(|| {
+                        this.sources.push(source);
+                        this.sources.len() - 1
+                    });
+                    this.insert(at, window, cx);
+                    cx.notify();
+                })
+            });
+        };
+        source::ask(self.of, then, window, cx);
+    }
+
+    /// Lets other people see the new page. They need to see its sources as well, and otherwise it stays as it was.
+    fn show_to(&mut self, of: Audience, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.of, of);
+        self.trouble = None;
+        cx.notify();
+        if self.sources.is_empty() || before == of {
+            return;
+        }
+        self.is_busy = true;
+        let (session, sources) = (Account::session(cx), self.sources.clone());
+        let answer = online(cx, async move {
+            let mut there = Vec::with_capacity(sources.len());
+            for source in sources {
+                there.push(match source::again(&source) {
+                    Some(new) => session.add_wiki_source(of, &new).await?,
+                    None => source,
+                });
+            }
+            Ok(there)
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                this.is_busy = false;
+                match answer {
+                    Ok(sources) => this.sources = sources,
+                    Err(error) => (this.of, this.trouble) = (before, Some(failure(&error, cx))),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
     }
 
     fn folders(&self) -> &[String] {
@@ -246,10 +321,7 @@ impl Editor {
         }
         let this = cx.weak_entity();
         let pick = move |of: Audience, _: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| {
-                this.of = of;
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.show_to(of, cx));
         };
         let choice = visible_to("whose-page", self.of, cx, pick).width(px(240.));
         div()
@@ -261,10 +333,7 @@ impl Editor {
             .into_any_element()
     }
 
-    fn sources(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.sources.is_empty() {
-            return None;
-        }
+    fn sources(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let rows: Vec<AnyElement> = self
@@ -273,7 +342,6 @@ impl Editor {
             .enumerate()
             .map(|(at, source)| {
                 let mark = format!("[^{}]", at + 1);
-                let words = mark.clone();
                 div()
                     .id(("source", at))
                     .flex()
@@ -284,29 +352,48 @@ impl Editor {
                     .rounded(px(9.))
                     .hover(|this| this.bg(c.subtle_hover))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.text.update(cx, |text, cx| {
-                            text.insert(words.clone(), window, cx);
-                            text.focus(window, cx);
-                        });
-                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| this.insert(at, window, cx)))
                     .child(div().flex_none().w(px(38.)).text_code(&style).text_color(c.accent_text).child(mark))
                     .child(source::icon(source).size(px(15.)).flex_none().text_color(c.text_secondary))
                     .child(div().flex_1().min_w_0().text_body(&style).truncate().child(source::title(source)))
                     .into_any_element()
             })
             .collect();
-        let hint = "The number after a fact is its source. Click a source to insert it.";
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(div().text_label(&style).child("Sources"))
-                .child(div().text_caption(&style).child(hint))
-                .child(div().mx(px(-10.)).children(rows))
-                .into_any_element(),
-        )
+        let hint = match rows.is_empty() {
+            true => "Files, emails, events, web pages and anything else in your hub that says where a fact comes from.",
+            false => "The number after a fact is its source. Click a source to insert it.",
+        };
+        let add = Button::new("add-source", "Add source")
+            .icon(Icon::Add)
+            .on_click(cx.listener(|this, _, window, cx| this.ask_source(window, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().text_label(&style).child("Sources"))
+            .child(div().text_caption(&style).child(hint))
+            .child(div().mx(px(-10.)).children(rows))
+            .child(div().flex().pt(px(4.)).child(add))
+            .into_any_element()
+    }
+}
+
+/// Where the number of a source goes, which is behind the words of a line. `cursor` is where somebody writes.
+fn behind_line(text: &str, cursor: usize) -> usize {
+    // Nobody has been in the text yet.
+    let cursor = if cursor == 0 { text.len() } else { cursor };
+    let mut before = &text[..text[cursor..].find('\n').map_or(text.len(), |end| cursor + end)];
+    loop {
+        before = before.trim_end();
+        let begins = before.rfind('\n').map_or(0, |end| end + 1);
+        let line = before[begins..].trim_start();
+        let Some(row) = line.strip_prefix('|').and_then(|row| row.strip_suffix('|')) else { return before.len() };
+        if row.contains(|letter| !matches!(letter, '|' | '-' | ':' | ' ')) {
+            // The last bar of a table stays the last.
+            return before[..before.len() - 1].trim_end().len();
+        }
+        // This only separates the header from the rows.
+        before = &before[..begins];
     }
 }
 
@@ -321,10 +408,10 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let is_new = self.before.id.is_none();
+        let is_new = self.is_new();
         let is_there = !self.name.read(cx).value().trim().is_empty() && !self.text.read(cx).value().trim().is_empty();
         let can_save = is_there && (is_new || self.is_changed(cx));
-        let cancel = Button::new("cancel-page", "Cancel")
+        let cancel = Button::cancel("cancel-page")
             .kind(Kind::Subtle)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Cancel)));
         let save = Button::new("save-page", if is_new { "Create" } else { "Save" })
@@ -332,7 +419,7 @@ impl Render for Editor {
             .busy(self.is_busy)
             .disabled(!can_save)
             .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
-        let toolbar = Toolbar::new(if is_new { "New page" } else { "Edit page" }).inner().right(cancel).right(save);
+        let toolbar = Toolbar::new(if is_new { NEW_PAGE } else { "Edit page" }).inner().right(cancel).right(save);
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Couldn't save").text(words));
         let is_writing = self.text.focus_handle(cx).is_focused(window);
         let text =
@@ -367,7 +454,7 @@ impl Render for Editor {
                 .flex()
                 .flex_col()
                 .gap(px(16.))
-                .max_w(px(820.))
+                .max_w(PAGE_WIDTH)
                 .child(smooth("trouble").children(trouble))
                 .child(whose)
                 .child(
@@ -381,7 +468,7 @@ impl Render for Editor {
                 .child(Field::new(&self.about, "Summary"))
                 .child(text)
                 .children(private)
-                .children(sources),
+                .child(sources),
         );
         screen(toolbar, content, cx)
     }
@@ -395,5 +482,20 @@ mod tests {
     fn what_the_sources_are_is_not_part_of_the_text() {
         let text = "Size 38 [^1]\n\n## Shoes\nRed\n\n[^1]: “38 now”, Anna\n[^2]: Bill\n";
         assert_eq!(without_definitions(text), "Size 38 [^1]\n\n## Shoes\nRed");
+    }
+    #[test]
+    fn the_number_of_a_source_stands_behind_the_words() {
+        let text = "Leaks since May\n\n| Code | Means |\n|---|---|\n| E04 | Too little water |\n";
+        let behind = |words: &str| {
+            let place = behind_line(text, text.find(words).unwrap() + 1);
+            text[..place].lines().last().unwrap().to_owned()
+        };
+        assert_eq!(behind("since"), "Leaks since May");
+        assert_eq!(behind("Code"), "| Code | Means");
+        assert_eq!(behind("---|---"), "| Code | Means");
+        assert_eq!(behind("little"), "| E04 | Too little water");
+        assert_eq!(behind_line(text, 16), 15, "a new line that is still empty");
+        assert_eq!(behind_line(text, 0), text.len() - 3, "nobody has been in the text");
+        assert_eq!(behind_line("", 0), 0);
     }
 }

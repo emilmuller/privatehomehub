@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_homes::FromHome;
+use hub_homes::{FromHome, Parcel};
 use hub_live::To;
 use hub_protocol::{Era, HubKey, chats::*, homes::PEOPLE};
 use jiff::Timestamp;
@@ -41,6 +41,24 @@ pub(crate) async fn touch(tx: &mut PgConnection, chat: Uuid) -> Result<()> {
         .bind(chat)
         .execute(tx)
         .await?;
+    Ok(())
+}
+
+/// Notes who may be brought into a chat by anybody in it, because somebody of their own home has said so.
+pub(crate) async fn vouch_for(
+    tx: &mut PgConnection,
+    chat: Uuid,
+    all: impl Iterator<Item = &Address> + Clone,
+) -> Result<()> {
+    sqlx::query(
+        "insert into vouched (chat, home, account) select $1, * from unnest($2::bytea[], $3::uuid[])
+         on conflict do nothing",
+    )
+    .bind(chat)
+    .bind(all.clone().map(|who| &who.home.0[..]).collect::<Vec<_>>())
+    .bind(all.map(|who| who.account).collect::<Vec<_>>())
+    .execute(tx)
+    .await?;
     Ok(())
 }
 
@@ -195,7 +213,13 @@ impl Messages {
     }
 
     /// Whether somebody new may be in a chat, going by who let them in.
-    async fn may_come_in(&self, tx: &mut PgConnection, by: Sender, who: Address) -> Result<bool> {
+    async fn may_come_in(&self, tx: &mut PgConnection, chat: Uuid, by: Sender, who: Address) -> Result<bool> {
+        // Somebody of their home has said so before.
+        let expected =
+            sqlx::query_scalar("select exists (select from vouched where (chat, home, account) = ($1, $2, $3))");
+        if expected.bind(chat).bind(&who.home.0[..]).bind(who.account).fetch_one(&mut *tx).await? {
+            return Ok(true);
+        }
         if !self.lives_here(by.address) {
             // Their own hub vouches for them.
             if who.home == by.address.home {
@@ -236,7 +260,7 @@ impl Messages {
         let before: HashSet<Address> = members_of(tx, chat).await?.into_iter().collect();
         let mut members = Vec::new();
         for who in &change.members {
-            if before.contains(who) || self.may_come_in(tx, me, *who).await? {
+            if before.contains(who) || self.may_come_in(tx, chat, me, *who).await? {
                 members.push(*who);
             } else if self.home_with(who.home).is_ok() && !self.was_deleted(tx, *who).await? {
                 return Err(MessagesError::bad("Someone in this chat can't be reached"));
@@ -244,6 +268,17 @@ impl Messages {
             // Whoever lives in a home that is not connected any more stays in the group, and gets nothing. The same goes
             // for an account that was deleted.
         }
+        // After those above have come in. Nobody speaks for another home.
+        sqlx::query(
+            "delete from vouched where chat = $1
+                 and (home, account) not in (select * from unnest($2::bytea[], $3::uuid[]))",
+        )
+        .bind(chat)
+        .bind(change.expected.iter().map(|who| &who.home.0[..]).collect::<Vec<_>>())
+        .bind(change.expected.iter().map(|who| who.account).collect::<Vec<_>>())
+        .execute(&mut *tx)
+        .await?;
+        vouch_for(tx, chat, change.expected.iter().filter(|who| who.home == me.address.home)).await?;
         let keys: HashMap<Address, &[u8]> =
             change.door.keys.iter().map(|key| (key.address, key.key.0.as_slice())).collect();
         if !members.iter().all(|who| keys.contains_key(who)) {
@@ -320,6 +355,15 @@ impl Messages {
     }
 
     pub async fn post(&self, me: Sender, chat: Uuid, letter: &NewLetter) -> Result<Posted> {
+        let posted = self.take_letter(me, chat, letter).await?;
+        // The others are how devices keep the chat going.
+        if letter.change.is_none() {
+            self.note_sent(me, chat, Parcel::Message);
+        }
+        Ok(posted)
+    }
+
+    async fn take_letter(&self, me: Sender, chat: Uuid, letter: &NewLetter) -> Result<Posted> {
         if self.lives_here(me.address) {
             self.require_member(me, chat).await?;
             if let Some(keeper) = self.keeper(chat).await? {
@@ -399,13 +443,13 @@ impl Messages {
         .bind(again.map(|spot| spot.at.to_sqlx()))
         .fetch_one(&mut *tx)
         .await?;
-        // Whoever writes has read what is above.
+        // Whoever writes has read what is above, unless they say otherwise.
         sqlx::query("update members set read = $4 where (chat, home, account) = ($1, $2, $3) and (read = $6 or $5)")
             .bind(chat)
             .bind(&me.address.home.0[..])
             .bind(me.address.account)
             .bind(number)
-            .bind(letter.change.is_none() && letter.again.is_none())
+            .bind(letter.change.is_none() && letter.again.is_none() && !letter.unread)
             .bind(last)
             .execute(&mut *tx)
             .await?;

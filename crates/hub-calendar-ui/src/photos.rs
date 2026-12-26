@@ -102,17 +102,15 @@ impl CalendarPage {
 
     /// Opens a photo of a day, with all others of that day before and after it.
     fn open_photo(&mut self, day: Date, first: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        self.with_photos(day, window, cx, move |this, photos, _, cx| {
-            show_photos(photos, first, this.people.to_vec(), cx);
-        });
+        self.with_photos(day, window, cx, move |photos, _, cx| show_photos(photos, first, cx));
     }
 
     /// Shows all photos of a day at once.
     fn open_photos(&mut self, day: Date, window: &mut Window, cx: &mut Context<Self>) {
         let again = self.all_photos(day);
-        self.with_photos(day, window, cx, move |this, photos, window, cx| {
+        self.with_photos(day, window, cx, move |photos, window, cx| {
             let name = day.strftime("%A %-d %B %Y").to_string();
-            show_together(name, photos, this.people.to_vec(), again, window, cx);
+            show_together(name, photos, again, window, cx);
         });
     }
 
@@ -121,13 +119,13 @@ impl CalendarPage {
         day: Date,
         window: &mut Window,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, Vec<WallPhoto>, &mut Window, &mut Context<Self>) + 'static,
+        then: impl FnOnce(Vec<WallPhoto>, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let call = online(cx, self.all_photos(day)(Account::session(cx)));
         cx.spawn_in(window, async move |this, cx| {
             let answer = call.await;
             this.update_in(cx, |this, window, cx| match answer {
-                Ok(photos) => then(this, photos, window, cx),
+                Ok(photos) => then(photos, window, cx),
                 Err(error) => {
                     this.not_moved = Some(failure(&error, cx));
                     cx.notify();

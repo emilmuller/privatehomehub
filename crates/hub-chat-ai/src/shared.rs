@@ -33,7 +33,7 @@ impl Chats for SharedChats {
                     id: chat.id,
                     title: title_for(chat, you),
                     is_group: chat.kind == ChatKind::Group,
-                    has_guests: people(chat).any(|member| member.address.home != me.home),
+                    has_guests: chat.members.iter().any(|member| member.address.home != me.home),
                     others,
                     lines: lines(chat, you),
                 }
@@ -83,6 +83,6 @@ fn lines(chat: &ChatView, you: Address) -> Vec<Line> {
         _ => false,
     });
     let messages = chat.messages.iter().skip(came.unwrap_or(0));
-    let said = messages.filter_map(|message| said(message, message.from.home));
+    let said = messages.filter_map(|message| said(chat, message, you));
     said.map(|said| Line { text: said.in_full(), name: said.name, at: said.at }).collect()
 }

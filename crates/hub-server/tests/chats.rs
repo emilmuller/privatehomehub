@@ -9,9 +9,9 @@ use std::{
 
 use common::{
     TestHub, family, form,
+    model::model,
     people::{Person, look_of, photo, shares, texts},
 };
-use futures::StreamExt;
 use hub_client::{
     Error, Hub as FoundHub, Session,
     messenger::{
@@ -362,59 +362,6 @@ async fn a_forgotten_password_means_new_keys() {
     hub.running.stop().await.unwrap();
 }
 
-/// A model that speaks when somebody asks for something, and says what `script` makes of the last lines. Returns every
-/// request it got.
-async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mutex<Vec<String>>> {
-    use axum::{Json, Router, extract::State, response::sse, routing::post};
-    use serde_json::{Value, json};
-    type Seen = Arc<Mutex<Vec<String>>>;
-    let seen = Seen::default();
-    let answer = async move |State(seen): State<Seen>, Json(request): Json<Value>| {
-        let text = request.to_string();
-        let last = request["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
-        let say = script(&last);
-        seen.lock().unwrap().push(text);
-        let piece = json!({ "title": "The bikes", "place": "home", "last": true,
-            "code": "function view() { return [list([{ title: 'Red' }])]; }" });
-        let deltas = match say {
-            "a piece" => vec![json!({ "tool_calls": [{ "index": 0, "id": "the-piece", "type": "function",
-                "function": { "name": "show", "arguments": piece.to_string() } }] })],
-            _ => say.split_inclusive(' ').map(|word| json!({ "content": word })).collect(),
-        };
-        let mut chunks: Vec<_> = deltas.into_iter().map(|delta| json!({ "choices": [{ "delta": delta }] })).collect();
-        chunks.push(json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }));
-        let events = futures::stream::iter(chunks).then(async |chunk| {
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            Ok::<_, std::convert::Infallible>(sse::Event::default().data(chunk.to_string()))
-        });
-        sse::Sse::new(events)
-    };
-    let app = Router::new().route("/v1/chat/completions", post(answer)).with_state(seen.clone());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let provider = AiProvider {
-        name: "Test".into(),
-        protocol: AiProtocol::OpenAiChat,
-        address: Some(address),
-        key: Some("secret key".into()),
-        has_key: true,
-    };
-    let model = AiModel {
-        name: "Fake".into(),
-        provider: "Test".into(),
-        model: "fake".into(),
-        context_window: 100_000,
-        max_output: 2000,
-        effort: Default::default(),
-        web_search: false,
-        price: None,
-    };
-    let settings = AiSettings { providers: vec![provider], models: vec![model], ..AiSettings::default() };
-    owner.ai().change_settings(&settings).await.unwrap();
-    seen
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn the_ai_is_a_member_like_any_other() {
     let hub = TestHub::start().await;
@@ -479,7 +426,7 @@ async fn the_ai_is_a_member_like_any_other() {
     assert!(asked("The cat slept on my keyboard") > 0);
 
     // Without it, nobody but the two can read a word.
-    emil.chats.change(chat, Wish::Ai(false)).unwrap();
+    emil.chats.change(chat, Wish::Ai { home: emil.address.home, on: false }).unwrap();
     anna.sees("that it left", |view| (!view.chat(chat)?.has_ai()).then_some(())).await;
     anna.chats.say(chat, "Now something private about the dentist").unwrap();
     emil.reads(chat, "Now something private about the dentist").await;

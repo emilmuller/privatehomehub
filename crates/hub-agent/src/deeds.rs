@@ -5,6 +5,9 @@
 //! with people: passwords, keys, who may sign in, and everything that needs a screen.
 //!
 //! A new feature adds its lines to [`DEEDS`], and needs a tool of its own only if the AI has to get it in another form.
+//!
+//! The AI pays for every line that it reads, so it never gets all of them. The first word of a name says to which of the
+//! [`PARTS`] a deed belongs, and each part is a tool.
 
 use std::sync::Arc;
 
@@ -71,6 +74,8 @@ pub struct Deed {
     pub tells: Tells,
     /// Where the hub says who sees it until now. Showing it to anybody else needs a yes.
     pub so_far: Option<&'static str>,
+    /// Where the hub says how it is now, if it wants to hear all of it again. The AI only says what should be different.
+    pub onto: Option<&'static str>,
     /// Leaves out what the AI does not need.
     pub shorten: Option<fn(Value) -> Value>,
     /// It changes nothing that anybody would want to undo, so the AI may also do it without being asked.
@@ -97,6 +102,7 @@ const fn deed(
         says_who: false,
         tells: Tells::Nobody,
         so_far: None,
+        onto: None,
         shorten: None,
         is_harmless,
     }
@@ -120,6 +126,10 @@ impl Deed {
         Self { so_far: Some(path), ..self }
     }
 
+    const fn onto(self, path: &'static str) -> Self {
+        Self { onto: Some(path), ..self }
+    }
+
     const fn shortened(self, by: fn(Value) -> Value) -> Self {
         Self { shorten: Some(by), ..self }
     }
@@ -130,6 +140,81 @@ impl Deed {
 }
 
 use Effect::{Final, Looks, Mine, Shared};
+
+/// The deeds about one thing, which are a tool of their own.
+pub struct Part {
+    pub tool: &'static str,
+    /// Finishes the sentence “Does what people do in the app with …”.
+    pub about: &'static str,
+    /// The first words of the names.
+    names: &'static [&'static str],
+}
+
+pub const PEOPLE: usize = 0;
+pub const CALENDARS: usize = 1;
+pub const POSTS: usize = 2;
+pub const PHOTOS: usize = 3;
+pub const SHARING: usize = 4;
+pub const PLACES: usize = 5;
+pub const HISTORY: usize = 6;
+pub const LETTERS: usize = 7;
+pub const MAILBOXES: usize = 8;
+pub const HOUSE: usize = 9;
+pub const APP: usize = 10;
+
+pub const PARTS: [Part; 11] = [
+    Part {
+        tool: "use_people",
+        about: "the people at home, what is good to know about them, contacts and groups",
+        names: &["people", "facts", "contacts", "groups"],
+    },
+    Part {
+        tool: "use_calendars",
+        about: "whole calendars, and with contacts who come to an event",
+        names: &["calendars", "guests"],
+    },
+    Part { tool: "use_posts", about: "posts", names: &["posts"] },
+    Part {
+        tool: "use_photos",
+        about: "single photos, and how photos are organized",
+        names: &["photos", "photo_sources"],
+    },
+    Part { tool: "use_sharing", about: "what others see, at home and in other homes", names: &["share", "homes"] },
+    Part { tool: "use_places", about: "the weather and addresses", names: &["weather", "places"] },
+    Part {
+        tool: "use_history",
+        about: "what happened and what was changed",
+        names: &["activity", "changes", "restore_points"],
+    },
+    Part { tool: "use_letters", about: "letters that the hub has read", names: &["letters"] },
+    Part { tool: "use_mailboxes", about: "mailboxes and drafts", names: &["mail"] },
+    Part { tool: "use_house", about: "the devices in the house and plugins", names: &["house", "plugins"] },
+    Part {
+        tool: "use_app",
+        about: "the app itself: its pages, Home, themes, notices, backups and where they are signed in",
+        names: &["app", "assistant", "home", "themes", "notices", "projects", "backups", "devices", "apps"],
+    },
+];
+
+impl Part {
+    fn has(&self, deed: &Deed) -> bool {
+        self.names.contains(&deed.name.split('.').next().unwrap_or_default())
+    }
+
+    /// One line for each, for the description of the tool.
+    pub fn list(&self) -> String {
+        let lines = DEEDS.iter().filter(|deed| self.has(deed)).map(|deed| {
+            let input = if deed.input.is_empty() { String::new() } else { format!(" {}", deed.input) };
+            format!("- {}{input}: {}", deed.name, deed.about)
+        });
+        lines.collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// Whether this tool does what is in one of the [`PARTS`].
+pub fn is_part(tool: &str) -> bool {
+    PARTS.iter().any(|part| part.tool == tool)
+}
 
 pub static DEEDS: &[Deed] = &[
     // People
@@ -190,11 +275,12 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/facts/{id}",
         Shared,
-        "{ id, and everything facts.add takes }",
-        "Give all of it as facts.list shows it, with what should be different, such as who can see it.",
+        "{ id, audience, and what should be different of what facts.add takes }",
+        "Give the audience it has now, or the one it should have. What is left out stays. Undo it with the old values.",
     )
     .says_who()
-    .so_far("/facts/{id}"),
+    .so_far("/facts/{id}")
+    .onto("/facts/{id}"),
     deed("facts.delete", "DELETE", "/facts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     deed(
         "contacts.find",
@@ -290,15 +376,15 @@ pub static DEEDS: &[Deed] = &[
         "/arrangement/pages",
         Looks,
         "",
-        "All pages of the app with their keys. Those pinned to Home come first, in their order, and the others by name.",
+        "All pages of the app with their keys, in the order of the bar on Home.",
     ),
     deed(
         "app.change",
         "POST",
         "/customizations",
         Shared,
-        "{ pages?: { [key]: { pinned?: boolean /* to Home */, hidden?: boolean, name?: string /* empty for the usual one */, icon?: string } }, order?: string[] /* keys of everything pinned to Home; other pages are listed by name */, reset?: boolean /* back to how the app came */, for_everyone?: boolean, why: string }",
-        "Pins pages to Home, puts these in order, and hides or renames pages, for this person or for everyone, which only administrators can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
+        "{ pages?: { [key]: { hidden?: boolean, name?: string /* empty for the usual one */, icon?: string } }, order?: string[] /* keys of the pages that come first; the others stay in their order after them */, reset?: boolean /* back to how the app came */, for_everyone?: boolean, why: string }",
+        "Puts the pages on the bar on Home in order, and hides or renames them, for this person or for everyone, which only administrators can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
     )
     .tells(Tells::HomeIf("for_everyone")),
     deed(
@@ -382,6 +468,28 @@ pub static DEEDS: &[Deed] = &[
     )
     .tells(Tells::WhoeverSeesIt("/shares/calendars/{id}")),
     deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
+    deed(
+        "guests.add",
+        "PUT",
+        "/calendar/events/{id}/guests/{contact}",
+        Shared,
+        "{ id: id of the event, contact: id from contacts.find }",
+        "Adds a contact to an event that is there already. Of one that repeats, it is every time. Only those who can see \
+         both the event and the contact see that they come. For people at home, use save_event instead. Undo it with \
+         guests.remove.",
+    )
+    .says_who()
+    .tells(Tells::WhoeverSeesIt("/calendar/events/{id}/guests/{contact}")),
+    deed(
+        "guests.remove",
+        "DELETE",
+        "/calendar/events/{id}/guests/{contact}",
+        Shared,
+        "{ id: id of the event, contact: id }",
+        "Undo it with guests.add.",
+    )
+    .says_who()
+    .tells(Tells::WhoeverSeesIt("/calendar/events/{id}/guests/{contact}")),
     // What the hub noticed
     deed(
         "notices.list",
@@ -572,7 +680,7 @@ pub static DEEDS: &[Deed] = &[
          tilt 0 and the whole crop restore it.",
     ),
     deed(
-        "photos.on_home",
+        "home.photo",
         "PUT",
         "/photos/home",
         Mine,
@@ -619,11 +727,13 @@ pub static DEEDS: &[Deed] = &[
         Looks,
         "{ latitude?: number, longitude?: number }",
         "The weather in the coming hours and days, at home if you give no place. In °C, mm and m/s. null if \
-         the weather is turned off.",
+         the weather is turned off. Where they are known, `more` has official warnings, `soon` with the rain of the \
+         next minutes in mm/h every 5 minutes, `weeks` with days further ahead, `lights` with northern or southern \
+         lights from 0 to 1, `air` with the air quality index from 1 (good) to 5, and `sea`.",
     )
     .open()
     .shortened(weather),
-    deed("home.location", "GET", "/home/location", Looks, "", "Where the home is.").open(),
+    deed("places.home", "GET", "/home/location", Looks, "", "Where the home is.").open(),
     deed(
         "places.find",
         "GET",
@@ -634,7 +744,7 @@ pub static DEEDS: &[Deed] = &[
     )
     .open(),
     deed(
-        "home.move",
+        "places.move_home",
         "PUT",
         "/home/location",
         Shared,
@@ -654,7 +764,7 @@ pub static DEEDS: &[Deed] = &[
     deed("photo_sources.look", "POST", "/sources/{id}/look", Mine, "{ id }", "Asks one of them now what is new."),
     // The house. use_devices switches things, and look_at_plugins knows the plugins
     deed(
-        "devices.change",
+        "house.change",
         "PATCH",
         "/house/{id}",
         Shared,
@@ -687,7 +797,7 @@ pub static DEEDS: &[Deed] = &[
         "",
         "Where copies of the hub are, when the last one was made and whether something is wrong. Only for administrators.",
     ),
-    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now instead of tonight. Only for administrators.")
+    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now, without waiting for the next time. Only for administrators.")
         .harmless(),
     deed(
         "restore_points.list",
@@ -801,15 +911,6 @@ pub fn find(name: &str) -> Option<&'static Deed> {
     DEEDS.iter().find(|deed| deed.name == name.trim())
 }
 
-/// All of them, one per line, for the description of the tool.
-pub fn list() -> String {
-    let lines = DEEDS.iter().map(|deed| {
-        let input = if deed.input.is_empty() { String::new() } else { format!(" {}", deed.input) };
-        format!("- {}{input}: {}", deed.name, deed.about)
-    });
-    lines.collect::<Vec<_>>().join("\n")
-}
-
 impl Deed {
     /// The request that does it. An error says what is missing, for the AI.
     pub fn request(&self, mut input: Map<String, Value>, time_zone: &str) -> Result<HubRequest, String> {
@@ -875,14 +976,17 @@ fn mailboxes(mut all: Value) -> Value {
     all
 }
 
-/// The next day and a half by the hour, and the days after that.
+/// The next day and a half by the hour, and the days after that. Of the rest, only what matters now.
 fn weather(mut forecast: Value) -> Value {
-    if let Some(hours) = forecast["hours"].as_array_mut() {
-        let now = jiff::Timestamp::now();
-        let is_over = |hour: &Value| {
-            let from = hour["from"].as_str().and_then(|from| from.parse::<jiff::Timestamp>().ok());
-            from.is_none_or(|from| from + jiff::SignedDuration::from_hours(1) < now)
-        };
+    let now = jiff::Timestamp::now();
+    let is_over = |hour: &Value| {
+        let from = hour["from"].as_str().and_then(|from| from.parse::<jiff::Timestamp>().ok());
+        from.is_none_or(|from| from + jiff::SignedDuration::from_hours(1) < now)
+    };
+    fn list<'a>(value: &'a mut Value, name: &str) -> Option<&'a mut Vec<Value>> {
+        value.get_mut(name)?.as_array_mut()
+    }
+    if let Some(hours) = list(&mut forecast, "hours") {
         hours.retain(|hour| !is_over(hour));
         hours.truncate(36);
         for hour in hours.iter_mut().filter_map(Value::as_object_mut) {
@@ -890,6 +994,20 @@ fn weather(mut forecast: Value) -> Value {
                 ["from", "sky", "temperature", "precipitation", "chance", "wind"].contains(&name.as_str())
             });
         }
+    }
+    let Some(more) = forecast.get_mut("more") else { return forecast };
+    // They change slowly, so now is enough.
+    for name in ["air", "sea"] {
+        if let Some(hours) = list(more, name) {
+            hours.retain(|hour| !is_over(hour));
+            hours.truncate(1);
+        }
+    }
+    if let Some(lights) = list(more, "lights") {
+        lights.retain(|lights| lights["strength"].as_f64().is_some_and(|strength| strength >= 0.3));
+    }
+    for day in list(more, "weeks").into_iter().flatten().filter_map(Value::as_object_mut) {
+        day.retain(|name, _| ["day", "low", "high", "precipitation", "chance"].contains(&name.as_str()));
     }
     forecast
 }
@@ -913,6 +1031,19 @@ mod tests {
 
     fn given(value: Value) -> Map<String, Value> {
         value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn every_deed_is_in_one_tool() {
+        for deed in DEEDS {
+            let parts = PARTS.iter().filter(|part| part.has(deed)).count();
+            assert_eq!(parts, 1, "{} is in {parts} of them", deed.name);
+        }
+        for part in &PARTS {
+            // In characters. Whatever makes one longer is better off in a part of its own.
+            let length = part.list().len();
+            assert!((1..6_000).contains(&length), "{} has {length}", part.tool);
+        }
     }
 
     #[test]

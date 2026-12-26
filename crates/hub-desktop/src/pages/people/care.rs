@@ -291,7 +291,7 @@ impl Care {
     fn question(this: &Entity<Self>, title: String, words: String, yes: Button, cx: &App) -> impl IntoElement + use<> {
         let style = cx.style();
         let keep = this.clone();
-        let keep = Button::new("keep", "Cancel").on_click(move |_, _, cx| keep.update(cx, |this, cx| this.close(cx)));
+        let keep = Button::cancel("keep").on_click(move |_, _, cx| keep.update(cx, |this, cx| this.close(cx)));
         div()
             .flex()
             .flex_col()
@@ -385,8 +385,10 @@ impl Care {
         let name = first_name(&person.person.name).to_owned();
         let decides = decides_for(&person, cx);
         let role = match person.account.as_ref().map(|account| account.role) {
-            Some(Role::Administrator) => (Role::Member, "Remove as administrator"),
-            _ => (Role::Administrator, "Make administrator"),
+            Some(Role::Administrator) => {
+                (Role::Member, "Remove as administrator", "Keeps the account, but can't change the hub's settings")
+            }
+            _ => (Role::Administrator, "Make administrator", "Can manage people, backups and settings"),
         };
         let can = [
             (decides, Change::Name, Icon::Edit, "Edit name".to_owned()),
@@ -413,7 +415,12 @@ impl Care {
             .iter()
             .map(|(_, change, icon, words)| {
                 let row = Picked::from(words.clone()).icon(*icon);
-                if change.is_removal() { row.divided() } else { row }
+                match change {
+                    Change::Role(_) => row.note(role.2),
+                    Change::RemoveAccount => row.divided().note("Signs them out everywhere. Nothing is deleted"),
+                    change if change.is_removal() => row.divided(),
+                    _ => row,
+                }
             })
             .collect();
         let changes: Vec<_> = can.iter().map(|(_, change, ..)| *change).collect();
@@ -439,7 +446,7 @@ impl Care {
             };
             let trouble = trouble.clone().map(|words| Notice::new(Tone::Critical, words));
             div()
-                .w(wide(if change.is_some() { 320. } else { 240. }))
+                .w(wide(if change.is_some() { 320. } else { 280. }))
                 .flex()
                 .flex_col()
                 .gap(px(12.))

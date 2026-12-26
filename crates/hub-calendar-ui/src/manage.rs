@@ -81,6 +81,29 @@ impl CalendarEditor {
         open_dialog(heading, px(580.), make, window, cx);
     }
 
+    /// The form for a calendar on the web, with its link in it already.
+    pub fn open_with_link(link: String, known: Known, window: &mut Window, cx: &mut App) {
+        let make = |window: &mut Window, cx: &mut App| {
+            cx.new(|cx| {
+                let mut this = Self::new(None, known, window, cx);
+                this.content = CalendarContent::Followed { address: link.clone() };
+                this.look_elsewhere(window, cx).update(cx, |elsewhere, cx| elsewhere.find_link(link, window, cx));
+                this
+            })
+        };
+        open_dialog("New calendar", px(580.), make, window, cx);
+    }
+
+    /// Goes on with the steps for a calendar that is somewhere else.
+    fn look_elsewhere(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Elsewhere> {
+        let elsewhere = cx.new(|cx| Elsewhere::new(self.known.clone(), window, cx));
+        // It decides whether there is still a choice of something else.
+        cx.observe(&elsewhere, |_, _, cx| cx.notify()).detach();
+        elsewhere.read(cx).focus_handle(cx).focus(window, cx);
+        self.elsewhere = Some(elsewhere.clone());
+        elsewhere
+    }
+
     fn new(existing: Option<Calendar>, known: Known, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let details = existing.as_ref().map(|calendar| calendar.details.clone());
         let name = details.as_ref().map(|details| details.name.clone()).unwrap_or_default();
@@ -374,13 +397,10 @@ impl CalendarEditor {
                     this.holidays = None;
                     this.search.update(cx, |search, cx| search.set_value("", window, cx));
                     this.trouble = None;
-                    this.elsewhere = (index == 1).then(|| {
-                        let elsewhere = cx.new(|cx| Elsewhere::new(this.known.clone(), window, cx));
-                        // It decides whether there is still a choice of something else.
-                        cx.observe(&elsewhere, |_, _, cx| cx.notify()).detach();
-                        elsewhere.read(cx).focus_handle(cx).focus(window, cx);
-                        elsewhere
-                    });
+                    this.elsewhere = None;
+                    if index == 1 {
+                        this.look_elsewhere(window, cx);
+                    }
                     cx.notify();
                 }))
                 .into_any_element()
@@ -662,7 +682,7 @@ impl CalendarEditor {
                 .kind(Kind::Danger)
                 .busy(self.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx)));
-            let no = Button::new("keep", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+            let no = Button::cancel("keep").on_click(cx.listener(|this, _, _, cx| {
                 this.deleting = false;
                 cx.notify();
             }));
@@ -688,7 +708,7 @@ impl CalendarEditor {
             .primary()
             .busy(self.busy)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         dialog_buttons(save, cancel, delete, cx).into_any_element()
     }
 }

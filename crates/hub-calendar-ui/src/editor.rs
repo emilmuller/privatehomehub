@@ -1,13 +1,13 @@
 use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState, DateTime as Picked};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Circles, SavedPicked, SavedPlaces, failure, online, seen_by, who};
+use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Focusable, Role, SharedString, Window, div, px};
+use hub_app::{Account, AddWho, Circles, SavedPicked, SavedPlaces, WhoPicked, failure, online, seen_by, who};
 use hub_client::protocol::{Audience, calendar::*};
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, DateField, Field, Icon, IconChoice, Kind, LongField, Notice, StyledText, Tone,
-    close_dialog, date_state, dialog_buttons, dialog_content, open_beside, smooth, switch,
+    close_dialog, date_state, dialog_buttons, dialog_content, high, open_beside, smooth, switch,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::{
     details::{Details, which},
+    guests,
     open::find_first,
     page::{Known, undoable},
     tint::Tint,
@@ -38,6 +39,7 @@ pub fn empty(calendar: Uuid, when: When) -> EventDetails {
         status: EventStatus::Confirmed,
         reminders,
         people: vec![],
+        guests: Some(vec![]),
         about: vec![],
         meeting: None,
     }
@@ -61,6 +63,7 @@ pub struct Editor {
     /// How long it lasts, to move the end along with the start.
     lasts: [jiff::Span; 2],
     repeat: Entity<RepeatChoice>,
+    add_who: Entity<AddWho>,
     has_meeting: bool,
     /// Saving a change to an event that repeats, which can be for some of its occurrences.
     asks_which: bool,
@@ -85,6 +88,16 @@ const DAY_REMINDERS: [(&str, Option<i32>); 5] = [
     ("The day before at 18:00", Some(6 * 60)),
     ("1 week before", Some(7 * 24 * 60 - 9 * 60)),
 ];
+
+/// A calendar in a list to choose from, with whoever else can see it.
+pub fn as_option(calendar: &Calendar, cx: &App) -> hub_ui::Picked {
+    let name = match calendar.audience {
+        Audience::Home => calendar.details.name.clone(),
+        Audience::Private => format!("{} (private)", calendar.details.name),
+        space => format!("{} ({})", calendar.details.name, seen_by(space, cx)),
+    };
+    hub_ui::Picked::from(name).color(Tint::of(&calendar.details.color, &cx.style()).solid)
+}
 
 /// Such as `30 minutes before`. Other calendar programs know more kinds than the form has.
 pub fn reminder(minutes: i32, whole_days: bool) -> String {
@@ -180,6 +193,22 @@ impl Editor {
         })
         .detach();
 
+        let editor = cx.weak_entity();
+        let there = move |cx: &App| editor.upgrade().map(|editor| editor.read(cx).invited()).unwrap_or_default();
+        let button = || Button::new("add-person", "Add a person").icon(Icon::Add).kind(Kind::Subtle);
+        let add_who = cx.new(|cx| AddWho::new(button, Anchor::BottomLeft, there, window, cx));
+        cx.subscribe(&add_who, |this, _, WhoPicked(known), cx| {
+            match known.contact {
+                Some(audience) => {
+                    let guest = Guest { contact: known.id, name: known.name.to_string(), audience };
+                    this.details.guests.get_or_insert_default().push(guest);
+                }
+                None => this.details.people.push(Participant { person: known.id, reply: Reply::Waiting }),
+            }
+            cx.notify();
+        })
+        .detach();
+
         let is_new = existing.is_none();
         let icon = cx.new(|cx| {
             let choice = IconChoice::new(details.icon.as_deref(), window, cx);
@@ -201,6 +230,7 @@ impl Editor {
             days,
             times,
             repeat,
+            add_who,
             asks_which: false,
             saving: false,
             trouble: None,
@@ -287,6 +317,16 @@ impl Editor {
             return;
         }
         self.save_for(Scope::All, window, cx);
+    }
+
+    /// Everybody who is in it already, from home or not.
+    fn invited(&self) -> Vec<Uuid> {
+        let people = self.details.people.iter().map(|participant| participant.person);
+        people.chain(self.guests().iter().map(|guest| guest.contact)).collect()
+    }
+
+    fn guests(&self) -> &[Guest] {
+        self.details.guests.as_deref().unwrap_or_default()
     }
 
     /// Whom a meeting about the event is for: the people in it, or the whole family if it does not say.
@@ -407,7 +447,50 @@ impl Editor {
             }
             cx.notify();
         });
-        who("People", &self.known.people, &picked, pick, cx)
+        let style = cx.style();
+        let c = &style.colors;
+        let guests = self.guests().iter().map(|guest| {
+            let id = guest.contact;
+            let remove = cx.listener(move |this, _, _, cx| {
+                this.details.guests.get_or_insert_default().retain(|guest| guest.contact != id);
+                cx.notify();
+            });
+            let remove = div()
+                .id("remove-guest")
+                .role(Role::Button)
+                .aria_label(format!("Remove {}", guest.name))
+                .rounded_full()
+                .p(px(4.))
+                .hover(|this| this.bg(c.subtle_hover))
+                .on_click(remove)
+                .child(Icon::Close.size(px(12.)).text_color(c.text_secondary));
+            guests::chip(guest, 24., cx)
+                .gap(px(8.))
+                .h(high(32.))
+                .pl(px(4.))
+                .pr(px(6.))
+                .border_1()
+                .border_color(c.accent)
+                .bg(c.selected)
+                .child(remove)
+        });
+        let others = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .children(guests.collect::<Vec<_>>())
+            .child(self.add_who.clone());
+        let calendar = self.known.calendar(self.details.calendar);
+        let hints = guests::hints(self.guests(), &self.title.read(cx).value(), calendar, cx);
+        let hints = (!hints.is_empty()).then(|| div().flex().flex_col().gap(px(6.)).pt(px(10.)).children(hints));
+        div()
+            .flex()
+            .flex_col()
+            .child(who("People", &self.known.people, &picked, pick, cx))
+            .child(div().pt(px(8.)).child(others))
+            .child(smooth("guest-hints").children(hints))
+            .into_any_element()
     }
 
     fn meeting(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -427,19 +510,10 @@ impl Editor {
     }
 
     fn form(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         let own: Vec<&Calendar> =
             self.known.calendars.iter().filter(|calendar| calendar.details.content.can_change()).collect();
         let ids: Vec<Uuid> = own.iter().map(|calendar| calendar.id).collect();
-        let options = own.iter().map(|calendar| {
-            let name = match calendar.audience {
-                Audience::Home => calendar.details.name.clone(),
-                Audience::Private => format!("{} (private)", calendar.details.name),
-                space => format!("{} ({})", calendar.details.name, seen_by(space, cx)),
-            };
-            hub_ui::Picked::from(name).color(Tint::of(&calendar.details.color, &style).solid)
-        });
-        let options: Vec<_> = options.collect();
+        let options = own.iter().map(|calendar| as_option(calendar, cx)).collect();
         let selected = ids.iter().position(|id| *id == self.details.calendar);
         let pick_calendar = cx.listener(move |this, index: &usize, _, cx| {
             this.details.calendar = ids[*index];
@@ -518,7 +592,7 @@ impl Render for Editor {
                 .primary()
                 .busy(self.saving)
                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-            let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+            let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
             dialog_buttons(save, cancel, None, cx).into_any_element()
         };
         div()

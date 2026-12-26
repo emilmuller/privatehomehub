@@ -62,6 +62,9 @@ pub struct Only {
     pub with: Vec<Vec<Uuid>>,
     pub from: Option<Timestamp>,
     pub until: Option<Timestamp>,
+    /// All shelves that whoever looks can reach. What is on one of them can say something about what is on another, such as
+    /// who is in a photo.
+    pub reach: Vec<Audience>,
 }
 
 impl Only {
@@ -88,12 +91,24 @@ pub trait Source: Send + Sync {
         &[]
     }
 
+    /// Whether something here can prove what a page of the wiki says. Not so for what the AI wrote or said, because then it
+    /// would prove itself right.
+    fn is_evidence(&self) -> bool {
+        true
+    }
+
     /// Everything that these people may see, the most important or newest first, each with a number that is another one
     /// whenever something about it is different. It is asked for when the hub starts, and has to be quick.
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>>;
 
     /// These things as they are now. Whatever is missing in the answer is gone, for these people at least.
     fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>>;
+
+    /// One of them for somebody who reads it, piece by piece. A source only needs this if a piece is more than one
+    /// [`Part`](hub_search::Part) for the search, such as a row of a table with its columns.
+    fn read_out(&self, audience: Audience, id: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Thing>>> {
+        Box::pin(async move { Ok(self.read(audience, &[id]).await?.pop()) })
+    }
 
     /// Which of these are still there for these people. It is asked before anything is shown, whatever the index thinks.
     fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>>;
@@ -142,6 +157,17 @@ pub trait Source: Send + Sync {
     /// Somebody is typing, so [`look_for`](Self::look_for) comes next. A good moment to load what it needs. It must not take
     /// any time itself.
     fn get_ready(&self) {}
+}
+
+/// Knows what things on one shelf have to do with things on another, such as an event that everybody sees with a contact
+/// that only one person knows. Neither of their databases can say that, because whoever sees only one of the two must not
+/// hear of it.
+pub trait Across: Send + Sync {
+    /// What those of these that are on this shelf belong to. That can be on any shelf.
+    fn belong_to<'a>(&'a self, shelf: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>>;
+
+    /// What those belong to whom a text names, out of everybody on these shelves.
+    fn named<'a>(&'a self, shelves: &'a [Audience], text: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>>;
 }
 
 /// A number for the version of a thing whose source has none. It is the same for as long as nothing about it changes.

@@ -1,8 +1,10 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb};
+use gpui_kit::{
+    AnyElement, App, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb,
+};
 use hub_app::{
-    About, Account, Line, Loaded, Part, Reveals, Says, Section, choose_to_reveal, chosen_to_reveal, go_to, tell_about,
-    tells_about,
+    About, Account, Line, LiveAbout, Loaded, Part, Reveals, Says, Section, choose_live, choose_to_reveal,
+    chosen_to_reveal, go_to, shows_live, tell_about, tells_about,
 };
 use hub_client::protocol::StartByItself;
 use hub_ui::{
@@ -15,7 +17,11 @@ use crate::start_by_itself;
 pub const NOTIFICATIONS: Section =
     Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(Notifications::new).into())
         .setting()
-        .parts(&[Part::of("Show in notifications", Icon::Bell), Part::of(START_WITH, Icon::Power)]);
+        .parts(&[
+            Part::of("Live activities", Icon::Named("live-activities")),
+            Part::of("Show in notifications", Icon::Bell),
+            Part::of(START_WITH, Icon::Power),
+        ]);
 
 /// What this computer tells about, and whether it does without anybody opening the app. How that looks and sounds, and
 /// quiet hours, are up to the system.
@@ -43,6 +49,25 @@ const KINDS: [(About, Icon, &str, &str); 7] = [
     (About::Posts, Icon::Named("posts"), "Posts and comments", "New posts, and comments on yours."),
     (About::Homes, Icon::Named("homes"), "Other homes", "When a home connects or disconnects."),
 ];
+
+/// What the pill shows, see `pill`.
+const LIVE: [(LiveAbout, Icon, &str, &str); 4] = [
+    (
+        LiveAbout::Events,
+        Icon::Calendar,
+        "Upcoming events",
+        "A countdown from 10 minutes before an event with a reminder.",
+    ),
+    (LiveAbout::Screenshots, Icon::Named("crop"), "Screenshots", "Send, save or ask about a screenshot you just took."),
+    (LiveAbout::Codes, Icon::Named("key"), "Verification codes", "Copy codes from your email without opening it."),
+    (LiveAbout::Progress, Icon::Upload, "Uploads and imports", "Their progress while no window is open."),
+];
+
+const LIVE_IS: &str = if cfg!(target_os = "windows") {
+    "Shown in a small pill above the taskbar while you use other apps. It's hidden in full screen and in screenshots."
+} else {
+    "Shown in a small pill at the bottom of the screen while you use other apps."
+};
 
 /// How much of it there is to read, as Signal calls it.
 const REVEALS: [(Reveals, &str); 3] =
@@ -162,19 +187,35 @@ fn corner(line: &Line, cx: &App) -> impl IntoElement + use<> {
     div().h(px(104.)).flex().items_end().p(px(10.)).rounded(px(7.)).bg(sky).overflow_hidden().child(note)
 }
 
+/// One line for each thing that can be turned on and off.
+fn choice<T: Copy + 'static>(
+    index: usize,
+    (about, icon, name, words): (T, Icon, &'static str, &'static str),
+    is_on: fn(T, &App) -> bool,
+    turn: fn(T, bool, &mut App),
+    cx: &mut Context<Notifications>,
+) -> AnyElement {
+    let this = cx.entity();
+    let turned = move |on, _: &mut Window, cx: &mut App| {
+        turn(about, on, cx);
+        this.update(cx, |_, cx| cx.notify());
+    };
+    let pick = on_off(name, name, is_on(about, cx), cx, turned);
+    row(icon.size(px(24.)), name, words, vec![pick.into_any_element()], index == 0, cx).into_any_element()
+}
+
 impl Render for Notifications {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = KINDS.into_iter().enumerate().map(|(index, (about, icon, name, words))| {
-            let on = tells_about(about, cx);
-            let this = cx.entity();
-            let turn = move |on, _: &mut Window, cx: &mut App| {
-                tell_about(about, on, cx);
-                this.update(cx, |_, cx| cx.notify());
-            };
-            let pick = on_off(("tells", index), name, on, cx, turn);
-            row(icon.size(px(24.)), name, words, vec![pick.into_any_element()], index == 0, cx).into_any_element()
-        });
-        let rows: Vec<_> = rows.collect();
+        let rows: Vec<_> = KINDS
+            .into_iter()
+            .enumerate()
+            .map(|(index, kind)| choice(index, kind, tells_about, tell_about, cx))
+            .collect();
+        let live: Vec<_> = LIVE
+            .into_iter()
+            .enumerate()
+            .map(|(index, kind)| choice(index + 1, kind, shows_live, choose_live, cx))
+            .collect();
         let style = cx.style();
         let body = div()
             .flex()
@@ -189,6 +230,19 @@ impl Render for Notifications {
             )
             .child(Card::new().flush().children(rows))
             .child(Self::revealing(cx))
+            .child(
+                Card::new()
+                    .flush()
+                    .child(row(
+                        Icon::Named("live-activities").size(px(24.)),
+                        "Live activities",
+                        LIVE_IS,
+                        vec![],
+                        true,
+                        cx,
+                    ))
+                    .children(live),
+            )
             .children(self.starts.map(|on| self.starting(on, cx)));
         let words = "Choose what this computer notifies you about.";
         page("notifications", "Notifications", words, body, cx)

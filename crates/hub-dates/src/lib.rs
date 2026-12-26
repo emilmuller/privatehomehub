@@ -6,6 +6,7 @@
 //! - [`catalogue`] holds the feasts and other special days of many cultures as such rules.
 //! - [`holidays`] knows the public holidays of almost every country.
 //! - [`sun_on`] knows when the sun comes up and goes down, anywhere, and [`sun_stands`] and [`moon_stands`] where they are.
+//! - [`night_lights`] knows when to go outside for the northern lights.
 //! - [`read`] understands events the way people write them, in English and the languages in `languages`.
 
 pub mod catalogue;
@@ -14,6 +15,7 @@ mod describe;
 mod heaven;
 pub mod holidays;
 mod language;
+mod lights;
 mod place;
 pub mod read;
 mod repeat;
@@ -25,6 +27,7 @@ mod tasks;
 pub use days::{RuleDay, check_rule, rule_days};
 pub use describe::describe;
 pub use heaven::{Moon, Stand, moon_stands, sun_stands};
+pub use lights::{NightLights, is_dark, night_lights};
 pub use repeat::{
     Happening, check_repeat, check_when, end_on, expand, happens_at, move_rule, next, rule_for_files, stop_before,
     tidy_rule, without_end,

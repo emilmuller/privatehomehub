@@ -8,7 +8,7 @@ use hub_client::{
     Error,
     protocol::ai::{AiEvent, Answer, Idea, IdeaOutcome, Ideas, NOT_NOW, Report},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, row};
+use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, fold_arrow, in_order, row, smooth};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
@@ -143,7 +143,7 @@ impl Noticed {
         let shown: Vec<_> = ideas.ideas.iter().filter(matters).collect();
         let most = if self.shows_all { shown.len() } else { AT_FIRST };
         let is_more = shown.len() > most || (!self.shows_all && shown.len() < ideas.ideas.len());
-        let rows: Vec<_> = shown.iter().take(most).map(|idea| self.idea(idea, cx)).collect();
+        let rows: Vec<_> = shown.iter().take(most).map(|idea| (idea.id, self.idea(idea, cx))).collect();
 
         let is_looking = self.is_looking || ideas.is_looking;
         let said = match &self.looked {
@@ -171,7 +171,7 @@ impl Noticed {
                 },
             )))
         });
-        Card::new().flush().child(look).children(rows).children(more).into_any_element()
+        Card::new().flush().child(look).child(in_order("ideas", px(0.), rows)).children(more).into_any_element()
     }
 
     fn idea(&self, idea: &Idea, cx: &Context<Self>) -> AnyElement {
@@ -198,12 +198,11 @@ impl Noticed {
         let whose = if idea.is_shared { "Shared · " } else { "" };
         let is_news = is_open || can_undo && Timestamp::now().duration_since(idea.at) < IS_NEWS;
         let shows_details = is_news != (self.opened == Some(id));
-        let chevron = if shows_details { Icon::ChevronDown } else { Icon::ChevronRight };
         let line = row(
             icon.size(px(20.)).text_color(color),
             title.clone(),
             format!("{whose}{state} · {}", ago(idea.at)),
-            vec![chevron.size(px(16.)).text_color(c.text_tertiary).into_any_element()],
+            vec![fold_arrow(shows_details, px(16.), cx)],
             false,
             cx,
         );
@@ -215,9 +214,6 @@ impl Noticed {
                 cx.notify();
             }))
             .child(line);
-        if !shows_details {
-            return line.into_any_element();
-        }
 
         let mut buttons = Vec::new();
         if let Some(button) = idea.suggestion.as_ref().filter(|_| is_open).map(|one| one.button.clone()) {
@@ -247,6 +243,7 @@ impl Noticed {
             .children((!text.is_empty()).then(|| div().text_note(&style).child(text)))
             .children(idea.report.as_ref().and_then(|report| self.steps(report, cx)))
             .children((!buttons.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).children(buttons)));
+        let details = smooth(("idea-details", number)).folded(!shows_details).child(details);
         div().child(line).child(details).into_any_element()
     }
 

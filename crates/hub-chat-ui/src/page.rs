@@ -4,6 +4,7 @@
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
+    path::PathBuf,
     rc::Rc,
 };
 
@@ -18,7 +19,8 @@ use hub_app::{
 };
 use hub_client::protocol::{
     ai::{
-        AiEvent, Answer, Begun, Computer, Content, ConversationChange, ConversationState, NewConversation, Notification,
+        AiEvent, Answer, Begun, Computer, Content, ConversationChange, ConversationState, NewConversation, NewMessage,
+        Notification,
     },
     projects::{Project, ProjectChange},
 };
@@ -41,7 +43,7 @@ use crate::{
     motion::{quick, smooth},
     preview::Preview,
     project::{self, Folder},
-    setup::Setup,
+    setup::{self, Setup},
     tasks::ShowChat,
     timeline::Timeline,
     transcript::{Transcript, message},
@@ -413,7 +415,7 @@ impl Page {
     pub(crate) fn say(&mut self, content: Vec<Content>, window: &mut Window, cx: &mut Context<Self>) {
         self.trouble = None;
         let Some(open) = self.open().cloned() else {
-            return self.begin(content, window, cx);
+            return self.begin(message(content), window, cx);
         };
         let words = content.iter().find_map(|c| if let Content::Text { text } = c { Some(text.clone()) } else { None });
         open.update(cx, |open, cx| match (open.question(), words) {
@@ -424,24 +426,30 @@ impl Page {
     }
 
     /// Says these words in a chat of their own, from somewhere else in the app.
-    pub fn ask(&mut self, words: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask(&mut self, words: String, pressed: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.start(None, cx);
-        self.begin(vec![Content::Text { text: words }], window, cx);
+        self.begin(NewMessage { pressed, ..message(vec![Content::Text { text: words }]) }, window, cx);
+    }
+
+    /// Begins a chat with files of this computer, which wait for a question about them.
+    pub fn ask_about(&mut self, files: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        self.start(None, cx);
+        self.composer(window, cx).update(cx, |composer, cx| composer.drop_in(files, window, cx));
     }
 
     /// The first words of a chat, in the project whose page is open if there is one.
-    fn begin(&mut self, content: Vec<Content>, window: &mut Window, cx: &mut Context<Self>) {
+    fn begin(&mut self, words: NewMessage, window: &mut Window, cx: &mut Context<Self>) {
         let project = match self.shown {
             Shown::Start(project) => project,
             _ => None,
         };
         let about = project.and_then(|id| self.assistant.read(cx).project(id).cloned());
-        let begun = cx.new(|cx| Transcript::begin(&content, about.as_ref(), cx));
+        let begun = cx.new(|cx| Transcript::begin(&words.content, about.as_ref(), cx));
         self.watch(&begun, cx);
         self.turn_to(begun.clone(), cx);
         cx.notify();
         let ai = Account::session(cx).ai();
-        let words = message(content.clone());
+        let content = words.content.clone();
         let new = NewConversation { project, ..Default::default() };
         let answer = online(cx, async move { ai.begin(new, words).await });
         cx.spawn_in(window, async move |this, cx| {
@@ -669,8 +677,8 @@ impl Page {
         composer
     }
 
-    fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let setup = cx.new(|cx| Setup::new(false, window, cx));
+    fn set_up(&mut self, cx: &mut Context<Self>) {
+        let setup = cx.new(|cx| Setup::new(setup::Place::Welcome, cx));
         cx.subscribe(&setup, |this, _, _, cx| {
             this.setup = None;
             this.assistant.update(cx, |assistant, cx| assistant.load(cx));
@@ -763,7 +771,7 @@ impl Render for Page {
         let pane = div().relative().size_full().flex().flex_col().bg(style.colors.pane);
         let status = self.assistant.read(cx).status_now().clone();
         match &status {
-            Loaded::Ready(status) if !status.ready && self.setup.is_none() => self.set_up(window, cx),
+            Loaded::Ready(status) if !status.ready && self.setup.is_none() => self.set_up(cx),
             Loaded::Ready(_) => {}
             other => {
                 let waiting = other.show(cx, |_| div().into_any_element());

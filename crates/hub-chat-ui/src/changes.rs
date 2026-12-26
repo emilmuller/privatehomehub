@@ -5,15 +5,15 @@ use std::{collections::HashSet, time::Instant};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffHunkSeparator, DiffState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, ObjectFit, Role, SharedString, Transformation,
-    Window, div, img, percentage, px, svg,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, ObjectFit, Role, SharedString, Window, div, img,
+    px,
 };
 use hub_client::protocol::ai::{
     Computer,
     computer::{ChangeKind, FileChange},
     computers::{Ask, Step, StepsThere, Undone},
 };
-use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, high, paper, smooth};
+use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, fold_arrow, high, paper, smooth};
 use uuid::Uuid;
 
 use crate::{
@@ -24,7 +24,6 @@ use crate::{
     workplace::Workplace,
 };
 
-/// The size of the letters, and what one line takes with that.
 /// How many times as high as its letters a line of a diff is.
 const LINE: f32 = 1.6;
 /// Longer ones scroll.
@@ -110,11 +109,17 @@ pub fn path(path: &str, cx: &App) -> Div {
 
 /// Something to look at, which people want to open, unlike the code of a program.
 pub fn is_result(path: &str) -> bool {
-    const RESULTS: [&str; 16] = [
-        "html", "htm", "pdf", "docx", "xlsx", "pptx", "odt", "ods", "png", "jpg", "jpeg", "gif", "webp", "svg", "mp3",
-        "mp4",
-    ];
-    path.rsplit_once('.').is_some_and(|(_, ending)| RESULTS.iter().any(|result| ending.eq_ignore_ascii_case(result)))
+    const RESULTS: [&str; 11] = ["html", "htm", "pdf", "docx", "xlsx", "pptx", "odt", "ods", "svg", "mp3", "wav"];
+    is_for_photos(path) || ends_with(path, &RESULTS)
+}
+
+/// What the hub shows in Photos.
+fn is_for_photos(path: &str) -> bool {
+    ends_with(path, &["png", "jpg", "jpeg", "gif", "webp", "mp4", "mov"])
+}
+
+fn ends_with(path: &str, endings: &[&str]) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ending)| endings.iter().any(|one| ending.eq_ignore_ascii_case(one)))
 }
 
 /// Everything that is different after the AI has done something, at the end of its answer.
@@ -131,7 +136,17 @@ pub struct Card {
     /// Somebody else changed these since, so undoing would take that away too.
     in_the_way: Option<Vec<String>>,
     trouble: Option<SharedString>,
+    saved: Saved,
     shows_all: bool,
+}
+
+/// Whether the files are on the hub as well, where the person finds them on all of their devices.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Saved {
+    #[default]
+    No,
+    Now,
+    Yes,
 }
 
 /// It is about to have another height.
@@ -154,6 +169,7 @@ impl Card {
             lines: Vec::new(),
             in_the_way: None,
             trouble: None,
+            saved: Saved::No,
             shows_all: false,
         };
         this.set(conversation, changed, cx);
@@ -213,6 +229,7 @@ impl Card {
             self.lines = changed.files.iter().map(|_| None).collect();
             self.open.retain(|place| *place < changed.files.len());
             self.changed = changed;
+            self.saved = Saved::No;
         }
     }
 
@@ -246,6 +263,43 @@ impl Card {
             })
         })
         .detach();
+    }
+
+    /// What somebody may want to have on their other devices, or to share.
+    fn results(&self) -> Vec<String> {
+        let results =
+            self.changed.files.iter().filter(|file| file.kind != ChangeKind::Deleted && is_result(&file.path));
+        results.map(|file| file.path.to_string()).collect()
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(computer) = &self.computer else { return };
+        (self.saved, self.trouble) = (Saved::Now, None);
+        let saved = hands::save(computer, self.results(), cx);
+        cx.spawn(async move |this, cx| {
+            let saved = saved.await;
+            this.update(cx, |this, cx| {
+                this.saved = if saved.is_ok() { Saved::Yes } else { Saved::No };
+                this.trouble = saved.err();
+                this.resizes(cx);
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn save_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let results = self.results();
+        // A website is more than its pages.
+        let is_whole = !results.is_empty() && results.len() == self.changed.files.len();
+        let (words, icon) = match self.saved {
+            Saved::Yes => ("Saved", Icon::Check),
+            _ if results.iter().all(|path| is_for_photos(path)) => ("Save to Photos", Icon::Photos),
+            _ => ("Save to Files", Icon::Folder),
+        };
+        let button = Button::new("save", words).icon(icon).kind(Kind::Subtle).busy(self.saved == Saved::Now);
+        let button = button.on_click(cx.listener(|this, _, _, cx| this.save(cx)));
+        (is_whole && self.was_on).then_some(button.disabled(self.saved == Saved::Yes))
     }
 
     /// Whether the pictures already show everything that there is.
@@ -307,6 +361,7 @@ impl Card {
             (files, false) => format!("{verb} {} files", files.len()).into(),
         };
         let open = (files.len() == 1 && self.is_only_pictures() && !is_undone).then(|| self.open_button(0, true, cx));
+        let save = (!is_undone).then(|| self.save_button(cx)).flatten();
         let (added, removed) = self.changed.lines();
         let undo = self.is_undone.map(|_| {
             let (words, icon) = if is_undone { ("Redo", Icon::Named("redo")) } else { ("Undo", Icon::Undo) };
@@ -332,6 +387,7 @@ impl Card {
             )
             .children(counts(added, removed, cx).filter(|_| !is_undone))
             .child(div().flex_1())
+            .children(save)
             .children(open.flatten())
             .children(undo)
     }
@@ -373,14 +429,7 @@ impl Card {
             .children(open)
             .children(kind.map(|(name, color)| div().flex_none().text_caption(&style).text_color(color).child(name)))
             .children(counts(file.added, file.removed, cx))
-            .child(
-                svg()
-                    .path("icons/chevron-right.svg")
-                    .flex_none()
-                    .size(px(14.))
-                    .text_color(c.text_tertiary)
-                    .with_transformation(Transformation::rotate(percentage(if is_open { 0.25 } else { 0. }))),
-            );
+            .child(fold_arrow(is_open, px(14.), cx));
         let more = is_open.then(|| {
             let lines = self.lines[place].iter().flatten().map(|lines| lines.draw(window, cx)).collect::<Vec<_>>();
             let nothing = lines.is_empty().then(|| {
@@ -444,7 +493,7 @@ impl Card {
             .gap(px(8.))
             .pl(px(40.))
             .child(Button::new("anyway", "Undo anyway").on_click(cx.listener(|this, _, _, cx| this.undo(true, cx))))
-            .child(Button::new("leave", "Cancel").kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
+            .child(Button::cancel("leave").kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
                 this.in_the_way = None;
                 this.resizes(cx);
             })));

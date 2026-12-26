@@ -10,6 +10,7 @@ mod chats;
 mod coding;
 mod contacts;
 mod day;
+mod designs;
 mod facts;
 mod family;
 mod files;
@@ -26,6 +27,7 @@ mod places;
 mod posts;
 mod practice;
 mod pretend_ai;
+mod pretend_web;
 mod pretend_yr;
 mod projects;
 mod real_ai;
@@ -35,6 +37,7 @@ mod to_do;
 mod wiki;
 
 use std::{
+    collections::BTreeMap,
     fs,
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -211,9 +214,10 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     family.bob.allow_weather(true).await?;
     apps::connect(family).await?;
     house::build(&family.bob).await?;
+    // Some of them come to events.
+    contacts::save(family).await?;
     calendar::fill(family).await?;
     places::save(&family.alice).await?;
-    contacts::save(family).await?;
     let parents = facts::save(family).await?;
     to_do::for_a_surprise(&family.bob, parents).await?;
     let samples = data.join("samples");
@@ -250,6 +254,30 @@ fn prepare(data: &Path, fresh: bool) -> anyhow::Result<()> {
         if backups.exists() {
             remove(&backups)?;
         }
+        forget_people(&data.join("secrets"))?;
+    }
+    Ok(())
+}
+
+/// The next family gets accounts of its own. If the mailboxes and passwords of the one before stayed, the hub would go
+/// on fetching mail for people who are gone, with a few databases for each, until PostgreSQL has no connection left.
+fn forget_people(secrets: &Path) -> anyhow::Result<()> {
+    if !secrets.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(secrets)? {
+        let entry = entry?;
+        // Such as `database-mail_0c4df48a640594`. The databases of the hub itself have no number.
+        if entry.file_name().to_str().is_some_and(|name| name.starts_with("database-") && name.contains('_')) {
+            remove(&entry.path())?;
+        }
+    }
+    let safe = secrets.join("safe/content.json");
+    if safe.exists() {
+        // The keys of the AI and of other services are in there too, and those stay.
+        let mut content: BTreeMap<String, String> = serde_json::from_slice(&fs::read(&safe)?)?;
+        content.retain(|name, _| !name.starts_with("account/"));
+        fs::write(&safe, serde_json::to_vec(&content)?)?;
     }
     Ok(())
 }

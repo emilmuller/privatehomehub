@@ -7,7 +7,7 @@ use hub_protocol::{
     Audience,
     calendar::*,
     notices::{Does, Notice, Weight},
-    weather::{Conditions, Forecast, Sky, Strength, WeatherHour},
+    weather::{Forecast, Sky, WeatherHour},
 };
 use jiff::{
     SignedDuration, Timestamp, ToSpan,
@@ -95,13 +95,19 @@ impl Known {
         let zone = self.asked.zone.clone();
         let (when, starts_at, ends_at) = match clock.split_once('-') {
             Some((start, end)) => {
+                // Until `00:45` is in the night after, and until `+3 16:00` is three days later.
+                let (days, end) = match end.split_once(' ') {
+                    Some((days, end)) => (days.parse().unwrap(), end),
+                    None => (i32::from(clock_on(day, end) < clock_on(day, start)), end),
+                };
+                let last = day.saturating_add(days.days());
                 let when = When::Times {
                     start: clock_on(day, start),
-                    end: clock_on(day, end),
+                    end: clock_on(last, end),
                     time_zone: "Europe/Copenhagen".into(),
                     end_time_zone: None,
                 };
-                (when, moment(day, start, &zone), moment(day, end, &zone))
+                (when, moment(day, start, &zone), moment(last, end, &zone))
             }
             None => {
                 let after = moment(day.tomorrow().unwrap(), "0:00", &zone);
@@ -129,6 +135,7 @@ impl Known {
             busy: true,
             status: EventStatus::Confirmed,
             people: people.iter().map(|person| Participant { person: *person, reply: Reply::Yes }).collect(),
+            guests: vec![],
             reminders: vec![],
             meeting: None,
         };
@@ -148,26 +155,11 @@ impl Known {
         let midnight = moment(TODAY, "0:00", &self.asked.zone);
         let hour = |ahead: i64| {
             let (kind, precipitation, temperature) = sky(ahead);
-            WeatherHour {
-                from: midnight + SignedDuration::from_hours(ahead),
-                hours: 1,
-                sky: Conditions { kind, strength: Strength::Normal, showers: false, thunder: false },
-                night: false,
-                temperature,
-                precipitation,
-                chance: None,
-                wind: 3.,
-                gusts: None,
-                wind_from: None,
-                clouds: 1.,
-                layers: None,
-                humidity: None,
-                uv: None,
-                range: None,
-            }
+            let from = midnight + SignedDuration::from_hours(ahead);
+            WeatherHour { precipitation, wind: 3., clouds: 1., ..WeatherHour::new(from, 1, kind, temperature) }
         };
         let hours = (0..72).map(hour).collect();
-        self.weather = Some(Forecast { time_zone: "Europe/Copenhagen".into(), made_at: midnight, hours, days: vec![] });
+        self.weather = Some(Forecast::new("Europe/Copenhagen", midnight, hours, vec![]));
         self
     }
 
@@ -395,6 +387,31 @@ fn in_the_evening_it_is_about_tomorrow() {
     assert_eq!(
         known("12:00").with(OWN, "Lunch", 0, "11:00-11:30", &[]).brief(),
         "Movie night at 20:30 is the last event today."
+    );
+}
+
+#[test]
+fn what_goes_on_past_midnight_belongs_to_the_evening() {
+    let party = |now| known(BOB, now).with(FAMILY, "Party", 0, "21:30-00:45", &[]);
+    assert_eq!(party("20:10").brief(), "Party at 21:30 is the only event today.");
+    assert_eq!(party("22:00").brief(), "Nothing planned tomorrow.");
+    let yesterday = |now| known(BOB, now).with(FAMILY, "Party", -1, "21:30-00:45", &[]);
+    assert_eq!(yesterday("00:10").brief(), "Party until 00:45, then nothing else.");
+    assert_eq!(yesterday("08:00").brief(), "Nothing planned today.");
+    let shift = known(BOB, "22:15").with(FAMILY, "Night shift", 0, "22:00-07:00", &[]);
+    assert_eq!(shift.brief(), "Tomorrow: Night shift until 07:00, then nothing else.");
+}
+
+#[test]
+fn what_takes_several_days_says_so_on_each() {
+    let trip = |now, day| known(BOB, now).with(FAMILY, "Cabin trip", day, "10:00-+3 16:00", &[]);
+    assert_eq!(trip("12:00", 0).brief(), "Cabin trip until Thursday at 16:00, then nothing else.");
+    assert_eq!(trip("08:00", -1).brief(), "Cabin trip is on today.");
+    assert_eq!(trip("08:00", -3).brief(), "Cabin trip until 16:00, then nothing else.");
+    let full = trip("08:00", -3).with(FAMILY, "Dinner", 0, "18:00-19:00", &[]).with(OWN, "Run", 0, "20:00-20:30", &[]);
+    assert_eq!(
+        full.brief(),
+        "Cabin trip until 16:00, then two more events today. The last is a private event at 20:00."
     );
 }
 

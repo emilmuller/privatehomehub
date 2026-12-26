@@ -3,6 +3,7 @@
 //! Everything here belongs to one person. Nobody else at home gets any of it, and neither does the AI while it works
 //! for somebody else.
 
+mod history;
 mod invitations;
 
 use jiff::{Timestamp, civil::Date};
@@ -12,8 +13,10 @@ use uuid::Uuid;
 use crate::{
     accounts::{NewAccount, Service},
     calendar::EventDetails,
+    contacts::Known,
 };
 
+pub use history::{Author, Deed, Did, MailActivity, MailDeed};
 pub use invitations::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, Told};
 
 /// What changes when mail comes, goes or is sorted. The hub says it only to the person whose mail it is.
@@ -209,6 +212,9 @@ pub struct FindThreads {
     /// `from:kari has:attachment newer_than:30d`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub words: String,
+    /// Only those with this person or contact in them, whatever address they used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<Uuid>,
     #[serde(default)]
     pub unread: bool,
     /// Only what comes after this one in the list, to go on where an earlier answer ended.
@@ -375,24 +381,42 @@ pub struct MailNews {
 pub struct NewMail {
     pub thread: Uuid,
     pub from: Party,
+    /// Something speaks against it, so its sender may be somebody else.
+    #[serde(default)]
+    pub is_doubtful: bool,
     pub subject: String,
     pub beginning: String,
     pub kind: Kind,
     pub unread: bool,
+    /// The code in it to sign in somewhere, if it came just now. Somebody waits for it then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// Somebody with an email address.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Party {
+    /// What the mail says, which can be anything.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     pub address: String,
+    /// Who that is, for whoever asked. The hub says it by the address, and never for a mail that it has doubts about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known: Option<Known>,
 }
 
 impl Party {
-    /// What to call them.
+    pub fn new(name: impl Into<String>, address: impl Into<String>) -> Self {
+        Self { name: name.into(), address: address.into(), known: None }
+    }
+
+    /// What to call them. The person knows them by the name in their contacts.
     pub fn called(&self) -> &str {
-        if self.name.is_empty() { &self.address } else { &self.name }
+        match &self.known {
+            Some(known) => &known.name,
+            None if self.name.is_empty() => &self.address,
+            None => &self.name,
+        }
     }
 }
 
@@ -416,6 +440,12 @@ pub struct Thread {
     /// The rule that last did something with it, if that is still there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<Uuid>,
+    /// What put it where it is, if the hub was there when that happened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<Deed>,
+    /// The last time that a model read it without being asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_by: Option<Deed>,
     /// What a long conversation comes down to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<String>,
@@ -457,6 +487,9 @@ pub struct Mail {
     /// Why somebody should look twice before they trust it, the worst first. Empty once they said that it is fine.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub doubts: Vec<Doubt>,
+    /// Whether it comes from the site of its sender, if the service of the mailbox says that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_proven: Option<bool>,
     /// What it asks them to come to, or has for their calendar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invitation: Option<Box<Invitation>>,
@@ -496,6 +529,26 @@ impl Doubt {
             }
         }
     }
+}
+
+/// What the hub knows about an address, for whoever has mail from it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AboutAddress {
+    /// How many mails came from there, and how many the person sent there.
+    pub heard: u32,
+    pub written: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_at: Option<Timestamp>,
+    /// The rule that sends its mail to spam.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_by: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known: Option<Known>,
+    /// Somebody the person knows who is called what the mail says. Whether it is them is for the person to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_be: Option<Known>,
 }
 
 /// Something that came with a mail or goes with one.
@@ -804,6 +857,9 @@ pub enum DraftState {
     /// It goes out at this moment, and can be stopped until then.
     Waiting {
         until: Timestamp,
+        /// Why it is not out yet, if the hub has tried before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
     },
     /// It is on its way, and nothing can stop it any more.
     Sending,
@@ -851,6 +907,9 @@ pub struct MailPage {
     /// Whether some of them stay where they are until somebody asks for them, because the sender would learn of it.
     #[serde(default)]
     pub holds_back: bool,
+    /// Whether the hub still has to get some of its pictures, so that the sender learns that somebody opened it.
+    #[serde(default)]
+    pub reaches_out: bool,
     /// The sites that would have told the sender when somebody reads this. What they put there is left out.
     #[serde(default)]
     pub trackers: Vec<String>,

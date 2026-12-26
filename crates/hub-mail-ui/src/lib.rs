@@ -4,14 +4,17 @@
 //! - [`page`] is the whole page, with the [`shelf`](page) somebody looks at. [`lines`] draws the conversations on it.
 //! - [`reading`] is one conversation, and [`composer`] where people write.
 //! - [`connect`] lets the hub into a mailbox, and [`access`] says how much of it the assistant gets.
+//! - [`who`] is about the people behind the addresses.
 //! - [`words`] has everything that is only about words, so that it can be tested without a window.
 
 mod access;
+mod activity;
 mod assistant;
 mod away;
 mod composer;
 mod connect;
 mod designed;
+mod email;
 mod filter;
 mod ideas;
 mod invitation;
@@ -32,12 +35,15 @@ mod subscriptions;
 mod templates;
 mod viewer;
 mod when;
+mod who;
 mod words;
+
+pub use email::Email;
 
 use std::rc::Rc;
 
 use gpui_kit::{App, prelude::*};
-use hub_app::{Section, go_to_and, offer_access};
+use hub_app::{Account, Handed, HandedKind, Handles, Section, Taker, did_not_work, go_to_and, offer_access, online};
 use hub_client::protocol::mail::Party;
 use hub_ui::Icon;
 use uuid::Uuid;
@@ -57,6 +63,14 @@ pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| pa
         let mail = thing.is("mail", "mail")?;
         Some(Rc::new(move |_, cx| show_thread(mail, cx)))
     })
+    .takes(|_, cx| {
+        if !post::Post::of(cx).read(cx).has_mailboxes() {
+            return vec![];
+        }
+        let write = |files, cx: &mut App| write_mail(Email { files, ..Email::default() }, cx);
+        vec![Taker::new(ENVELOPE, "New email", "As attachments", write)]
+    })
+    .handles(HANDLES)
     .creates("New email", |window, cx| {
         page::MailPage::of(window, cx).update(cx, |page, cx| page.write_new(window, cx));
     });
@@ -69,13 +83,48 @@ pub fn show_thread(thread: Uuid, cx: &mut App) {
     go_to_and(MAIL.id, show, cx);
 }
 
+/// Shows an email that is not sent, wherever somebody is in the app: to go on with it, or to see why it is still here.
+pub fn open_draft(draft: Uuid, cx: &mut App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move { session.mail_draft(draft).await });
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| match answer {
+            Ok(draft) => {
+                let show = move |window: &mut gpui_kit::Window, cx: &mut App| {
+                    page::MailPage::of(window, cx).update(cx, |page, cx| page.go_to_draft(draft, window, cx));
+                };
+                go_to_and(MAIL.id, show, cx);
+            }
+            Err(error) => did_not_work("Couldn't open the draft.", &error, cx),
+        });
+    })
+    .detach();
+}
+
 /// Begins an email to somebody, from anywhere in the app. Without a mailbox here, the mail program of this computer does.
 pub fn write_mail_to(to: Party, cx: &mut App) {
-    if post::Post::of(cx).read(cx).mailboxes.ready().is_none_or(Vec::is_empty) {
+    if !post::Post::of(cx).read(cx).has_mailboxes() {
         return cx.open_url(&format!("mailto:{}", to.address));
     }
+    write_mail(Email { to: vec![to], ..Email::default() }, cx);
+}
+
+const HANDLES: &[Handles] = &[Handles {
+    kinds: &[HandedKind::Link("mailto")],
+    icon: ENVELOPE,
+    name: "Email links",
+    about: "Starts a new email in Mail",
+    open: |handed, cx| {
+        let Handed::Link(link) = handed else { return };
+        write_mail(Email::from_link(&link).unwrap_or_default(), cx);
+    },
+}];
+
+/// Begins an email with whatever is known of it, from anywhere in the app. Whoever writes reads it over and sends it.
+pub fn write_mail(email: Email, cx: &mut App) {
     let write = move |window: &mut gpui_kit::Window, cx: &mut App| {
-        page::MailPage::of(window, cx).update(cx, |page, cx| page.write_to(Some(to), window, cx));
+        page::MailPage::of(window, cx).update(cx, |page, cx| page.begin(email, window, cx));
     };
     go_to_and(MAIL.id, write, cx);
 }

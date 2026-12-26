@@ -16,7 +16,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{CalendarError, Calendars, Viewer, dav, preview, special_days};
+use crate::{CalendarError, Calendars, Viewer, dav, import, preview, special_days};
 
 /// Years of a busy calendar are a few megabytes.
 const LARGEST_FILE: usize = 32 * 1024 * 1024;
@@ -36,12 +36,14 @@ pub fn router(gate: Gate, calendars: Calendars) -> Router {
         .route("/calendars/{id}/touch", post(touch))
         .route("/calendars/{id}/export", get(export))
         .route("/calendars/{id}/import", post(import).layer(DefaultBodyLimit::max(LARGEST_FILE)))
+        .route("/calendar/look", post(look_into).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .route("/calendar/bring", post(bring).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .route("/calendar/agenda", post(agenda))
         .route("/calendar/search", get(search))
         .route("/calendar/events", post(add_event))
         .route("/calendar/events/{id}", get(event).put(change_event))
         .route("/calendar/events/{id}/delete", post(delete_event))
+        .route("/calendar/events/{id}/guests/{contact}", get(guest).put(add_guest).delete(remove_guest))
         .route("/calendar/undo/{id}", post(undo))
         .route("/calendar/read", post(read))
         .route("/calendar/preview", post(show_preview))
@@ -101,6 +103,7 @@ impl From<CalendarError> for ApiError {
             CalendarError::Account(error) => Self::internal(error),
             CalendarError::Home(error) => error.into(),
             CalendarError::Homes(error) => error.into(),
+            CalendarError::Contacts(error) => error.into(),
             CalendarError::Database(error) => error.into(),
         }
     }
@@ -268,6 +271,10 @@ async fn import(
     Ok(Json(calendars.import(viewer(&me), id, &file, &place.time_zone).await?))
 }
 
+async fn look_into(me: SignedIn, Query(place): Query<Place>, file: String) -> Result<Json<CalendarFile>> {
+    Ok(Json(import::look_into(viewer(&me), &file, &place.time_zone)?))
+}
+
 #[derive(Deserialize)]
 struct Named {
     name: String,
@@ -337,6 +344,30 @@ async fn delete_event(
 ) -> Result<StatusCode> {
     calendars.delete_event(viewer(&me), id, delete, &place.zone()?).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn guest(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path((id, contact)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Guest>> {
+    Ok(Json(calendars.guest(viewer(&me), id, contact).await?))
+}
+
+async fn add_guest(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path((id, contact)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Guest>> {
+    Ok(Json(calendars.invite(viewer(&me), id, contact, true).await?))
+}
+
+async fn remove_guest(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path((id, contact)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Guest>> {
+    Ok(Json(calendars.invite(viewer(&me), id, contact, false).await?))
 }
 
 async fn undo(State(calendars): State<Calendars>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode> {

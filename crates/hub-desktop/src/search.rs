@@ -4,25 +4,20 @@
 //! find, see [`hub_app::Section::finds`]: devices, where people are, and what is written in chats, which only this
 //! computer can read.
 
-use std::{ops::Range, time::Duration};
+use std::time::Duration;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, Context, Entity, FontWeight, HighlightStyle, KeyBinding, Pixels, Role,
-    ScrollHandle, SharedString, Task, Window, actions, div, px, size,
+    AnyElement, AnyWindowHandle, App, Context, Entity, KeyBinding, Pixels, Role, ScrollHandle, SharedString, Task,
+    Window, actions, div, px, size,
 };
-use hub_app::{
-    Account, Hit, Reference, bring_back, gather, go_to_and, online, open_window_set, show_twice, window_sets,
-    words::ago,
-};
+use hub_app::{Account, Hit, bring_back, gather, go_to_and, online, open_window_set, show_twice, window_sets};
 use hub_client::protocol::search::{Find, Found};
 use hub_files_ui::Shelf;
+use hub_find_ui::hit;
 use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Follows, Icon, Scrolls, Style, StyledText, high, shortcut};
-
-use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
-use uuid::Uuid;
 
 use crate::{
     anywhere, desk, dock, floating, quick_add,
@@ -38,9 +33,6 @@ const CONTEXT: &str = "Finder";
 const SEARCH: &str = "search";
 const WIDTH: Pixels = px(640.);
 const HEIGHT: Pixels = px(500.);
-const LINE: f32 = 38.;
-/// With the words around what was found.
-const HIGH_LINE: f32 = 54.;
 /// Between the last letter and the question to the hub.
 const PAUSE: Duration = Duration::from_millis(100);
 /// After this somebody has probably typed what they mean. Then the hub also looks for the meaning, which takes longer.
@@ -329,40 +321,19 @@ impl Finder {
 
     fn take(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(hit) = self.hits(cx).into_iter().nth(index) else { return };
-        let (from, here) = (self.from, window.window_handle());
+        let from = self.from;
         floating::close(SEARCH, window, cx);
         cx.defer(move |cx| {
-            // Without another window, this one is still there for a moment.
-            let there = from.is_some_and(|from| from.update(cx, |_, window, cx| (hit.open)(window, cx)).is_ok());
-            if !there {
-                let _ = here.update(cx, |_, window, cx| (hit.open)(window, cx));
+            let is_open = from.is_some_and(|from| from.update(cx, |_, window, cx| (hit.open)(window, cx)).is_ok());
+            // They searched from another program, or have closed the window since.
+            if !is_open {
+                desk::in_a_window(Box::new(move |window, cx| (hit.open)(window, cx)), cx);
             }
         });
     }
 
     fn line(&self, index: usize, hit: &Hit, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let is_chosen = index == self.chosen;
-        let light =
-            HighlightStyle { color: Some(c.text), font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() };
-        let text = (!hit.text.is_empty()).then(|| {
-            let marks = hit.marks.iter().map(|range| (range.clone(), light));
-            let text = gpui_kit::StyledText::new(hit.text.clone()).with_highlights(marks);
-            div().truncate().text_caption(&style).text_color(c.text_secondary).child(text)
-        });
-        div()
-            .id(("hit", index))
-            .role(Role::ListItem)
-            .aria_label(hit.title.clone())
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(12.))
-            .h(high(if hit.text.is_empty() { LINE } else { HIGH_LINE }))
-            .px(px(12.))
-            .rounded(style.metrics.control_radius)
-            .when(is_chosen, |this| this.bg(c.selected))
+        hub_find_ui::line(("hit", index), hit, index == self.chosen, &self.shelf, cx)
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.chosen != index {
                     (this.chosen, this.has_moved) = (index, true);
@@ -370,29 +341,6 @@ impl Finder {
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.take(index, window, cx)))
-            .child(div().flex_none().flex().justify_center().w(px(28.)).child(match hit.picture {
-                Some(picture) => self.shelf.square(picture, px(28.), hit.icon, cx),
-                None => {
-                    let icon = hit.icon.size(px(16.)).text_color(hit.color.unwrap_or(c.text_secondary));
-                    icon.into_any_element()
-                }
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().text_body(&style).child(hit.title.clone()))
-                    .children(text),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .max_w(px(240.))
-                    .truncate()
-                    .text_caption(&style)
-                    .text_color(c.text_tertiary)
-                    .child(hit.note.clone()),
-            )
             .into_any_element()
     }
 
@@ -440,68 +388,6 @@ impl Finder {
     }
 }
 
-/// The photo to show for it.
-fn picture(found: &Found) -> Option<Uuid> {
-    matches!(found.kind.as_str(), "photo" | "video" | "picture").then_some(found.id)
-}
-
-/// Something that the hub found. What has no place of its own in the app, the assistant tells about.
-fn hit(found: &Found, cx: &App) -> Hit {
-    let thing = Reference::from(found);
-    let title = if found.title.is_empty() { &found.text } else { &found.title };
-    let mut note: Vec<String> = found.page.map(|page| format!("Page {page}")).into_iter().collect();
-    note.extend(Some(&found.within).filter(|within| !within.is_empty()).cloned());
-    note.extend(found.at.map(|at| if found.kind == "event" { on(at) } else { ago(at) }));
-    let way = thing.way(cx);
-    let asked = format!("Show me “{title}”");
-    let mut hit = Hit::new(thing.icon(), title.clone(), note.join(" · "), move |window, cx| match &way {
-        Some(way) => way(window, cx),
-        None => hub_chat_ui::ask(asked.clone(), cx),
-    });
-    hit.picture = picture(found);
-    // The words are often only the title once more. And what a database says about something is only worth reading if it
-    // is what somebody looks for.
-    let is_worth_it = !found.text.is_empty() && (found.source != "home" || !found.marks.is_empty());
-    if *title != found.text && is_worth_it {
-        let (text, marks) = plain(&found.text, &found.marks);
-        (hit.text, hit.marks) = (text.into(), marks);
-    }
-    hit
-}
-
-/// The text without the signs of Markdown, and where the marks are in it then.
-fn plain(text: &str, marks: &[(u32, u32)]) -> (String, Vec<Range<usize>>) {
-    let mut plain = String::with_capacity(text.len());
-    // Where each byte of the text has gone.
-    let mut places = Vec::with_capacity(text.len() + 1);
-    let mut rest = text.chars().peekable();
-    while let Some(letter) = rest.next() {
-        places.extend(std::iter::repeat_n(plain.len(), letter.len_utf8()));
-        let is_after_space = plain.is_empty() || plain.ends_with(' ');
-        // A dash between two spaces is one of a list, because the text is on one line.
-        let is_sign = matches!(letter, '*' | '#' | '`' | '|')
-            || is_after_space && (letter == ' ' || letter == '-' && rest.peek() == Some(&' '));
-        if !is_sign {
-            plain.push(letter);
-        }
-    }
-    places.push(plain.len());
-    let moved = |(from, to): &(u32, u32)| {
-        let range = *places.get(*from as usize)?..*places.get(*to as usize)?;
-        (!range.is_empty()).then_some(range)
-    };
-    let marks = marks.iter().filter_map(moved).collect();
-    (plain, marks)
-}
-
-/// Such as `Fri 14 Feb 2027, 18:00`. The year is only there if it is another one, and the time if there is one.
-fn on(at: Timestamp) -> String {
-    let (at, now) = (at.to_zoned_datetime(TimeZone::system()), ZonedDateTime::now());
-    let day = at.strftime(if at.year() == now.year() { "%a %-d %b" } else { "%a %-d %b %Y" });
-    let time = if at.time() == Time::midnight() { String::new() } else { at.strftime(", %H:%M").to_string() };
-    format!("{day}{time}")
-}
-
 /// How well a name fits what somebody typed, in small letters. The best is the least: it begins with that, has it
 /// somewhere, or has all of the words in another order.
 fn fits(name: &str, typed: &str) -> Option<u8> {
@@ -526,12 +412,9 @@ fn is_said_to_somebody(words: &str) -> bool {
 fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
     let mut known = Vec::new();
     known.push(Hit::new(Icon::Home, "Home", shortcut("Ctrl+1"), |_, cx| desk::show_home(cx)));
-    // What is pinned comes first and has a number. The others say what they are for.
-    let pinned = dock::pinned(cx);
-    let has_keys = |index: usize| index < pinned.len().min(8);
-    let others = dock::all(cx).into_iter().filter(|entry| pinned.iter().all(|other| other.key != entry.key));
-    for (index, entry) in pinned.iter().cloned().chain(others).enumerate() {
-        let note = if has_keys(index) { shortcut(&format!("Ctrl+{}", index + 2)).into() } else { entry.about };
+    // The first ones have a number. The others say what they are for.
+    for (index, entry) in dock::all(cx).into_iter().enumerate() {
+        let note = if index < 8 { shortcut(&format!("Ctrl+{}", index + 2)).into() } else { entry.about };
         let key = entry.key;
         known.push(Hit::new(entry.icon, entry.name, note, move |_, cx| desk::open(&key, cx)));
     }
@@ -561,10 +444,7 @@ fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
         let is_ours = Screens::all(cx).read(cx).instead_of(section.id).is_none();
         for part in section.parts.iter().filter(|_| is_ours) {
             let id = section.id;
-            let go = move |_: &mut Window, cx: &mut App| match part.enter {
-                Some(enter) => go_to_and(id, enter, cx),
-                None => hub_app::go_to(id, cx),
-            };
+            let go = move |_: &mut Window, cx: &mut App| hub_app::go_to_part(id, part.name, cx);
             let place = match section.setting {
                 true => format!("Settings › {}", section.name).into(),
                 false => section.name_here(cx),
@@ -684,16 +564,6 @@ impl Render for Finder {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_signs_of_markdown_are_left_out() {
-        let text = "… - To fill up the **boiler**, open the tap - *Blåser* # Ås";
-        let at = |word: &str| text.find(word).map(|from| (from as u32, (from + word.len()) as u32)).unwrap();
-        let (plain, marks) = plain(text, &[at("boiler"), at("Blåser"), at("Ås")]);
-        assert_eq!(plain, "… To fill up the boiler, open the tap Blåser Ås");
-        assert_eq!(marks.into_iter().map(|mark| &plain[mark]).collect::<Vec<_>>(), ["boiler", "Blåser", "Ås"]);
-        assert_eq!(super::plain("well-known 5 - 3", &[]).0, "well-known 5 3");
-    }
 
     #[test]
     fn what_begins_with_the_words_comes_first() {

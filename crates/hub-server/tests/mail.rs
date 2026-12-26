@@ -15,7 +15,9 @@ use hub_client::{
     protocol::{
         Audience, Destination, ProblemCode,
         accounts::NewAccount,
+        activity::{Filter, Item, State},
         calendar::{CalendarContent, EditEvent, EventDetails, EventStatus, Scope},
+        contacts::{Contact, Introduce, Way, Ways, Whom},
         mail::*,
         notices::{Does, Notice, PressNotice, TakeBack, ThingKind},
         search::{Find, Found},
@@ -307,6 +309,67 @@ async fn what_happens_in_another_program_shows_up() {
     hub.running.stop().await.unwrap();
 }
 
+/// Nobody should have to guess why a mail is where it is.
+#[tokio::test]
+async fn the_history_says_who_did_what() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let (emil, anna) = family(&hub).await;
+    let put = |folder: &str, id: &str, from: &str| {
+        service.put(EMIL, folder, &letter(from, id, id, "", "Hello"), &[], Timestamp::now()).unwrap()
+    };
+    service.add_folder(EMIL, "Archive", Some("\\Archive"));
+    let dinner = put("INBOX", "dinner", "Kari <kari@friends.example>");
+    put("INBOX", "sale", "Shop <offers@shop.example>");
+    put("Junk", "prize", "Luck <you@luck.example>");
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let found = threads(&emil, INBOX, |found| found.len() == 2).await;
+    let id = |subject: &str| found.iter().find(|line| line.subject == subject).unwrap().id;
+    let (dinner_id, sale_id) = (id("dinner"), id("sale"));
+    let is_moved = |deed: &Deed, by: Author, to| deed.by == by && deed.moved_to().unwrap().0 == Some(to);
+
+    // What was in spam before the mail came here, the service put there.
+    let spam = threads(&emil, Place::Spam, |found| found.len() == 1).await[0].id;
+    let prize = emil.mail_thread(spam).await.unwrap().moved.unwrap();
+    assert!(is_moved(&prize, Author::Service, FolderRole::Spam), "{prize:?}");
+
+    // Reading a mail is no news to whoever does it.
+    emil.change_mail(vec![dinner_id], Change::Read(true)).await.unwrap();
+    emil.change_mail(vec![dinner_id], Change::Flag(true)).await.unwrap();
+    emil.change_mail(vec![dinner_id], Change::Flag(true)).await.unwrap();
+    let history = emil.mail_history(dinner_id).await.unwrap();
+    assert_eq!(history.len(), 1, "{history:?}");
+    assert_eq!((&history[0].by, &history[0].did[..]), (&Author::Person, &[Did::Flagged(true)][..]));
+
+    // Another program moves it, and it is still the same conversation.
+    put("Archive", "dinner", "Kari <kari@friends.example>");
+    service.remove(EMIL, "INBOX", dinner);
+    let there = threads(&emil, Place::Archive, |found| found.len() == 1).await.remove(0);
+    assert_eq!(there.id, dinner_id);
+    let thread = emil.mail_thread(dinner_id).await.unwrap();
+    let elsewhere = thread.moved.unwrap();
+    assert!(is_moved(&elsewhere, Author::Elsewhere, FolderRole::Archive), "{elsewhere:?}");
+    assert_eq!(emil.mail_history(dinner_id).await.unwrap().last(), history.last());
+
+    // All that a rule does is one line, with what it was for.
+    let label = emil.add_mail_label(&new_label("Shopping")).await.unwrap();
+    let fits = Fits { from: vec!["@shop.example".into()], ..Fits::default() };
+    let changes = vec![Change::Label { label: label.id, on: true }, Change::Move(FolderRole::Trash)];
+    let details = RuleDetails { mailbox: None, fits: fits.clone(), changes, is_on: true };
+    let rule = emil.add_mail_rule(&NewRule { details, also_old: true, task: None }).await.unwrap();
+    let done = emil.mail_history(sale_id).await.unwrap().remove(0);
+    assert_eq!(done.by, Author::Rule { id: rule.id, fits: Box::new(fits) });
+    let trash = Did::Moved { role: Some(FolderRole::Trash), name: "Trash".into() };
+    assert_eq!(done.did, [Did::Labeled { name: "Shopping".into(), on: true }, trash]);
+
+    // All of it together leaves out what Emil did, and nobody else sees any of it.
+    let all = emil.mail_activity(None).await.unwrap();
+    let subjects: Vec<_> = all.deeds.iter().map(|one| one.subject.as_str()).collect();
+    assert_eq!((&subjects[..], all.next), (&["sale", "dinner", "prize"][..], None));
+    assert!(anna.mail_history(sale_id).await.is_err());
+    assert_eq!(anna.mail_activity(None).await.unwrap(), MailActivity::default());
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn answers_go_out_after_a_moment_and_can_be_stopped() {
     let (service, hub) = hub(Skills::ALL).await;
@@ -326,7 +389,7 @@ async fn answers_go_out_after_a_moment_and_can_be_stopped() {
     assert_eq!((content.cc.len(), content.cc[0].address.as_str()), (1, "bo@friends.example"));
     assert_eq!(draft.thread, Some(id));
     content.text = "Gladly!\n\nShould we **really** bring <something>?\n- wine\n- bread".into();
-    content.bcc = vec![Party { name: String::new(), address: "rose@friends.example".into() }];
+    content.bcc = vec![Party::new("", "rose@friends.example")];
     emil.change_mail_draft(draft.id, &content).await.unwrap();
     emil.attach_to_mail(draft.id, "way.txt", "text/plain", b"left, then right".to_vec()).await.unwrap();
 
@@ -846,7 +909,7 @@ async fn mail_goes_out_later_and_comes_back_without_an_answer() {
     let draft = emil.begin_mail(&NewDraft::default()).await.unwrap();
     let content = DraftContent {
         mailbox: added.id,
-        to: vec![Party { name: "Kari".into(), address: "kari@friends.example".into() }],
+        to: vec![Party::new("Kari", "kari@friends.example")],
         cc: vec![],
         bcc: vec![],
         subject: "Boat".into(),
@@ -859,11 +922,11 @@ async fn mail_goes_out_later_and_comes_back_without_an_answer() {
     let early = SendDraft { at: Some(tomorrow), remind_at: Some(Timestamp::now() + 1.hour()), version: None };
     assert_eq!(refusal(emil.send_mail(draft.id, &early).await.unwrap_err()), ProblemCode::BadRequest);
     let waits = emil.send_mail(draft.id, &SendDraft { at: Some(tomorrow), ..Default::default() }).await.unwrap();
-    assert_eq!(waits.state, DraftState::Waiting { until: tomorrow });
+    assert_eq!(waits.state, DraftState::Waiting { until: tomorrow, problem: None });
     // Somebody changes their mind about the time.
     let how = SendDraft { remind_at: Some(Timestamp::now() + 12.seconds()), ..Default::default() };
     let soon = emil.send_mail(draft.id, &how).await.unwrap();
-    assert!(matches!(soon.state, DraftState::Waiting { until } if until < tomorrow));
+    assert!(matches!(soon.state, DraftState::Waiting { until, .. } if until < tomorrow));
     // Until then it can still be stopped.
     tokio::time::sleep(Duration::from_secs(8)).await;
     let there = service.clone();
@@ -874,6 +937,101 @@ async fn mail_goes_out_later_and_comes_back_without_an_answer() {
     .await;
     let back = threads(&emil, INBOX, |found| found.len() == 1).await;
     assert!(back[0].is_back && back[0].is_answered && back[0].subject == "Boat");
+    hub.running.stop().await.unwrap();
+}
+
+/// Waits until the hub says this about what it did, on the page Activity.
+async fn activity(session: &Session, title: &'static str, state: State) -> Item {
+    let session = session.clone();
+    within(title, move || {
+        let session = session.clone();
+        Box::pin(async move {
+            let items = session.activity(None, Filter::Hub).await.unwrap().items;
+            items.into_iter().find(|item| item.title == title && item.state == state)
+        })
+    })
+    .await
+}
+
+#[tokio::test]
+async fn what_cannot_be_sent_is_tried_again_and_said() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let (emil, anna) = family(&hub).await;
+    service.deliver(EMIL, &letter("Kari <kari@friends.example>", "Hello", "one", "", "Is it still for sale?"));
+    let added = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let write = async |subject: &str| {
+        let draft = emil.begin_mail(&NewDraft::default()).await.unwrap();
+        let content = DraftContent {
+            mailbox: added.id,
+            to: vec![Party::new("Kari", "kari@friends.example")],
+            subject: subject.into(),
+            text: "It is.".into(),
+            ..draft.content
+        };
+        emil.change_mail_draft(draft.id, &content).await.unwrap();
+        draft.id
+    };
+    let is_like = |id: Uuid, fits: fn(&DraftState) -> bool| {
+        let emil = emil.clone();
+        within("the draft being like that", move || {
+            let emil = emil.clone();
+            Box::pin(async move { Some(emil.mail_draft(id).await.unwrap().state).filter(|state| fits(state)) })
+        })
+    };
+
+    // This time only for now, and that time for good.
+    service.refuse_to_send(Some("454 4.7.0 Come back later"));
+    let (boat, bill) = (write("Boat").await, write("Bill").await);
+    let at = Some(Timestamp::now() + 11.seconds());
+    emil.send_mail(boat, &SendDraft { at, ..Default::default() }).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    let state = is_like(boat, |state| matches!(state, DraftState::Waiting { problem: Some(_), .. })).await;
+    let DraftState::Waiting { until, problem: Some(problem) } = state else { unreachable!() };
+    assert!(problem.contains("Come back later"), "{problem}");
+    let trying = activity(&emil, "Trying to send “Boat”", State::Waiting).await;
+    // The database counts in microseconds.
+    let next = trying.next_at.map(|at| at.as_microsecond());
+    assert_eq!((trying.status, next), (Some(problem), Some(until.as_microsecond())));
+    let out = trying.sent.unwrap();
+    assert!(out.len() == 1 && out[0].what == "An attempt to send the email to kari@friends.example", "{out:?}");
+
+    service.refuse_to_send(Some("SmtpClientAuthentication is disabled for the Mailbox"));
+    emil.send_mail(bill, &SendDraft::default()).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    is_like(bill, |state| matches!(state, DraftState::Failed { .. })).await;
+    activity(&emil, "Couldn't send “Bill”", State::Failed).await;
+    let not_sent = async |session: &Session| -> Vec<Notice> {
+        let mut notices = session.notices().await.unwrap();
+        notices.retain(|notice| notice.about.as_ref().is_some_and(|about| about.kind == ThingKind::Draft));
+        notices
+    };
+    let notice = not_sent(&emil).await.into_iter().find(|notice| notice.title.contains("Bill")).unwrap();
+    assert_eq!(notice.title, "“Bill” to Kari wasn't sent");
+    assert!(notice.private && notice.text.contains("Outlook doesn't allow"), "{notice:?}");
+    assert!(not_sent(&anna).await.is_empty());
+
+    // The one goes out by itself, and the other with one press.
+    service.refuse_to_send(None);
+    let Does::Touch(with) = notice.presses[0].does.clone() else { panic!("it offers something else") };
+    emil.press_notice(&PressNotice { id: notice.id, with: Some(with) }).await.unwrap();
+    assert!(not_sent(&emil).await.iter().all(|notice| !notice.title.contains("Bill")));
+    // The hub tries the other after 20 seconds.
+    for _ in 0..3 {
+        if service.sent().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(8)).await;
+    }
+    let sent = activity(&emil, "Sent “Boat”", State::Done).await;
+    assert_eq!(sent.reason.as_deref(), Some("You scheduled it"));
+    let out = sent.sent.unwrap();
+    assert!(out.last().unwrap().what == "The email to kari@friends.example", "{out:?}");
+    assert_eq!(service.sent().len(), 2);
+
+    let fetched = activity(&emil, "Synced email for emil@post.example", State::Done).await;
+    assert!(fetched.amount.is_some_and(|amount| amount.number >= 1) && fetched.sent.is_some_and(|out| out.len() == 1));
+    let others = anna.activity(None, Filter::Everything).await.unwrap().items;
+    assert!(others.iter().all(|item| !item.title.contains("Boat") && !item.title.contains("email")), "{others:?}");
     hub.running.stop().await.unwrap();
 }
 
@@ -928,6 +1086,12 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     assert_eq!((page.html.matches("<img").count(), page.trackers), (2, vec!["127.0.0.1".to_owned()]));
     assert!(page.html.contains("picture:0") && !page.html.contains("http"));
     assert_eq!(emil.mail_picture(mail.id, 0).await.unwrap(), BASE64.decode(PIXELS.as_bytes()).unwrap());
+    let (session, id) = (emil.clone(), mail.id);
+    within("the hub to have all of them", move || {
+        let session = session.clone();
+        Box::pin(async move { (!session.mail_page(id).await.unwrap().reaches_out).then_some(()) })
+    })
+    .await;
     // Reading it says nothing to the shop, and what counts readers was never asked for.
     let mut all = lock(&asked).clone();
     all.sort();
@@ -943,11 +1107,13 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     let line =
         threads(&emil, INBOX, |found| found.iter().any(|line| line.mails == 2) || found.len() == 2).await.remove(0);
     let mail = emil.mail_thread(line.id).await.unwrap().mails.pop().unwrap();
-    assert!(emil.mail_page(mail.id).await.unwrap().holds_back);
+    let page = emil.mail_page(mail.id).await.unwrap();
+    assert!(page.holds_back && !page.reaches_out);
     assert!(not_found(emil.mail_picture(mail.id, 0).await.unwrap_err()));
     assert_eq!(lock(&asked).len(), 2);
     emil.show_mail_pictures(mail.id).await.unwrap();
-    assert!(!emil.mail_page(mail.id).await.unwrap().holds_back);
+    let page = emil.mail_page(mail.id).await.unwrap();
+    assert!(!page.holds_back && page.reaches_out);
     emil.mail_picture(mail.id, 0).await.unwrap();
     assert_eq!(lock(&asked).last().unwrap(), "/two.png");
     hub.running.stop().await.unwrap();
@@ -1108,6 +1274,87 @@ async fn whoever_pretends_to_be_somebody_else_is_noticed() {
     hub.running.stop().await.unwrap();
 }
 
+#[tokio::test]
+async fn mail_says_who_somebody_is_to_the_person_who_reads_it() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let (emil, anna) = family(&hub).await;
+    let proof = |result: &str| format!("Authentication-Results: mx.post.example; dkim=none; dmarc={result}\n");
+    let post = |from: &str, subject: &str, result: &str| {
+        service.deliver(EMIL, &letter(from, subject, &subject.replace(' ', "-"), &proof(result), "Come on Sunday"));
+    };
+    let rose = "Rose Berg <rose@bergs.example>";
+    post(rose, "Dinner", "pass");
+    post("Bo <bo@boats.example>", "The boat", "pass");
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let all = threads(&emil, INBOX, |found| found.len() == 2).await;
+    assert!(all.iter().all(|line| line.people[0].known.is_none()));
+
+    // Emil says it once, on one mail.
+    let id = Uuid::now_v7();
+    let new = Whom::New { id, name: "Mamma".into() };
+    let said =
+        Introduce { address: Some("rose@bergs.example".into()), who: Some(new), relation: Some("mother".into()) };
+    emil.introduce(&said).await.unwrap();
+    let all = threads(&emil, INBOX, |found| found.len() == 2).await;
+    let dinner = all.iter().find(|line| line.subject == "Dinner").unwrap();
+    let known = dinner.people[0].known.clone().unwrap();
+    assert_eq!((known.id, &*known.name, &*known.relation), (id, "Mamma", "mother"));
+    assert_eq!((dinner.people[0].called(), &*dinner.people[0].name), ("Mamma", "Rose Berg"));
+    assert_eq!(emil.mail_thread(dinner.id).await.unwrap().mails[0].from.known, Some(known.clone()));
+    assert!(all.iter().find(|line| line.subject == "The boat").unwrap().people[0].known.is_none());
+
+    // The search knows it as well, also with an address that nobody has written from yet.
+    let find = async |words: &str, person: Option<Uuid>| {
+        let find = FindThreads { place: Place::Everywhere, words: words.into(), person, ..Default::default() };
+        let mut found: Vec<_> =
+            emil.mail_threads(&find).await.unwrap().threads.into_iter().map(|line| line.subject).collect();
+        found.sort();
+        found
+    };
+    assert_eq!(find("from:mother", None).await, ["Dinner"]);
+    assert_eq!(find("from:mamma", None).await, ["Dinner"]);
+    assert_eq!(find("to:mother", None).await, Vec::<String>::new());
+    assert_eq!(find("", Some(id)).await, ["Dinner"]);
+    assert_eq!(find("from:father", None).await, Vec::<String>::new());
+    let said = Introduce { address: Some("rose1948@post.example".into()), who: Some(Whom::Known(id)), relation: None };
+    emil.introduce(&said).await.unwrap();
+    post("Rose <rose1948@post.example>", "Cake", "pass");
+    threads(&emil, INBOX, |found| found.len() == 3).await;
+    assert_eq!(find("from:mother", None).await, ["Cake", "Dinner"]);
+    let written = emil.mail_people("moth").await.unwrap();
+    assert!(written.iter().all(|party| party.known.as_ref().is_some_and(|known| known.id == id)), "{written:?}");
+    assert_eq!(written.len(), 2);
+
+    // Anybody can write her address into a mail. The service of the mailbox says that this one is not from there.
+    post(rose, "Money", "fail");
+    let all = threads(&emil, INBOX, |found| found.iter().any(|line| line.subject == "Money" && line.is_doubtful)).await;
+    let money = all.iter().find(|line| line.subject == "Money").unwrap();
+    assert_eq!(money.people[0].known, None);
+    assert_eq!(emil.mail_thread(money.id).await.unwrap().mails[0].from.known, None);
+
+    // Whoever uses the name of a contact is noticed although there never was any mail from that contact.
+    let emails = vec![Way { label: String::new(), value: "tove@bergs.example".into() }];
+    let tove = Contact { name: "Tove Berg".into(), ways: Ways { emails, ..Ways::default() }, ..Contact::new() };
+    post("Tove Berg <t.berg@elsewhere.example>", "New number", "pass");
+    threads(&emil, INBOX, |found| found.len() == 5).await;
+    emil.save_contact(&tove).await.unwrap();
+    let is_noticed = |found: &[ThreadLine]| found.iter().any(|line| line.subject == "New number" && line.is_doubtful);
+    let all = threads(&emil, INBOX, is_noticed).await;
+    // It is her after all.
+    let said =
+        Introduce { address: Some("t.berg@elsewhere.example".into()), who: Some(Whom::Known(tove.id)), relation: None };
+    emil.introduce(&said).await.unwrap();
+    threads(&emil, INBOX, |found| found.iter().any(|line| line.subject == "New number" && !line.is_doubtful)).await;
+    let id = all.iter().find(|line| line.subject == "New number").unwrap().id;
+    let mail = emil.mail_thread(id).await.unwrap().mails.remove(0);
+    assert!(mail.doubts.is_empty() && mail.from.known.is_some_and(|known| known.id == tove.id));
+
+    // Nobody else hears whom Emil has mail with.
+    let theirs = anna.contacts().await.unwrap();
+    assert!(theirs.contacts.is_empty() && theirs.known.is_empty());
+    hub.running.stop().await.unwrap();
+}
+
 /// The mail that a calendar program sends: the words, the file for other programs, and once more as an attachment.
 fn invitation(id: &str, method: &str, sequence: u32, day: Date, hour: i8) -> String {
     let at = |hour: i8| day.at(hour, 0, 0, 0).strftime("%Y%m%dT%H%M%SZ").to_string();
@@ -1195,15 +1442,19 @@ async fn invitations_are_answered_and_followed() {
     let (mail, boat) = invited(&emil, "an invitation", |one| one.state == InvitationState::Asks).await;
     assert_eq!((boat.details.title.as_str(), boat.details.location.as_str()), ("The boat", "At the harbour"));
     assert_eq!(boat.from.as_ref().unwrap().address, "kari@friends.example");
-    let bo = Party { name: "Bo".into(), address: "bo@friends.example".into() };
+    let bo = Party::new("Bo", "bo@friends.example");
     assert_eq!(
         (boat.answer, boat.event, boat.guests),
         (None, None, vec![Guest { party: bo, answer: Some(Answer::Yes) }])
     );
 
     // It is among what there is to do, although no AI has looked at it, and nobody sees the file twice.
-    let overview = emil.mail_overview().await.unwrap();
-    assert_eq!(overview.to_do.len(), 1);
+    let session = emil.clone();
+    let overview = within("the overview to have it", move || {
+        let session = session.clone();
+        Box::pin(async move { Some(session.mail_overview().await.unwrap()).filter(|it| it.to_do.len() == 1) })
+    })
+    .await;
     assert_eq!(overview.to_do[0].invitation.as_ref().unwrap().0, mail);
     let thread = emil.mail_thread(overview.to_do[0].line.id).await.unwrap();
     assert!(thread.mails[0].files.is_empty() && thread.line.to_answer);

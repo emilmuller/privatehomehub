@@ -1,7 +1,9 @@
 use gpui_kit::{Hsla, SharedString};
 use hub_app::words::many;
 use hub_calendar_ui::day;
-use hub_client::protocol::mail::{Answer, Change, Doubt, Fits, FolderRole, Guest, Kind, Mail, Mailbox, Party, Place};
+use hub_client::protocol::mail::{
+    Answer, Change, Doubt, Draft, Fits, FolderRole, Guest, Kind, Mail, Mailbox, Party, Place,
+};
 use hub_ui::{Colors, Icon};
 use jiff::civil::Date;
 
@@ -15,6 +17,15 @@ pub const KINDS: [Kind; 3] = [Kind::ForYou, Kind::Updates, Kind::News];
 
 pub fn subject(subject: &str) -> SharedString {
     if subject.trim().is_empty() { "(No subject)".into() } else { subject.trim().to_owned().into() }
+}
+
+/// An email in the middle of a sentence, or at its beginning, such as `“Boat”`.
+pub fn named(draft: &Draft) -> String {
+    match (draft.content.subject.trim(), draft.content.to.first()) {
+        ("", None) => "Your email".into(),
+        ("", Some(to)) => format!("Your email to {}", to.called()),
+        (subject, _) => format!("“{subject}”"),
+    }
 }
 
 /// Only the first name, where there is little room and it is clear who is meant.
@@ -145,7 +156,7 @@ pub fn parties(text: &str) -> (Vec<Party>, String) {
             None => ("", part),
         };
         if is_address(address) {
-            found.push(Party { name: name.to_owned(), address: address.to_owned() });
+            found.push(Party::new(name, address));
         } else {
             left.push(part);
         }
@@ -371,7 +382,7 @@ mod tests {
     use super::*;
 
     fn party(name: &str, address: &str) -> Party {
-        Party { name: name.into(), address: address.into() }
+        Party::new(name, address)
     }
 
     #[test]

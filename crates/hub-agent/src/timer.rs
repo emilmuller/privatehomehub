@@ -52,7 +52,7 @@ pub struct NewSchedule {
     pub about: Vec<String>,
     /// Whether they want to see everything that it sends to someone.
     pub asks_first: bool,
-    /// Who does it. The one that does everything else, if there is no name.
+    /// Who does it. The one that was chosen for tasks, if there is no name.
     pub model: Option<String>,
     /// Where it gets a conversation of its own.
     pub project: Option<Uuid>,
@@ -65,8 +65,6 @@ pub struct NewSchedule {
 pub struct Rework {
     pub watches: Option<Watch>,
     pub about: Option<Vec<String>>,
-    /// The name of who does it from now on, or nobody in particular.
-    pub model: Option<Option<String>>,
     /// Whether there is nothing left to do.
     pub is_done: bool,
     /// What the new text can repeat.
@@ -271,7 +269,7 @@ pub async fn change(
     .bind(watches.map(Json))
     .bind(seen)
     .bind(rework.about.unwrap_or(row.about))
-    .bind(rework.model.unwrap_or(row.model))
+    .bind(row.model)
     .bind(is_by_the_ai)
     .bind(rework.is_done)
     .bind(change.asks_first.unwrap_or(row.asks_first))
@@ -294,15 +292,7 @@ pub async fn change(
     Ok(row.into())
 }
 
-/// Who does it from now on.
-pub async fn give_to(account: &Account, id: Uuid, model: Option<&str>) -> sqlx::Result<()> {
-    let done = sqlx::query("update schedules set model = $2 where id = $1").bind(id).bind(model);
-    done.execute(&account.books.pool).await?;
-    account.schedules_changed();
-    Ok(())
-}
-
-/// Lets a strong model do one thing of a task, in a conversation of its own.
+/// Does one thing of a task in a conversation of its own.
 pub async fn give_away(
     account: &Arc<Account>,
     id: Uuid,
@@ -314,11 +304,11 @@ pub async fn give_away(
         sqlx::query_as("select * from schedules where id = $1").bind(id).fetch_optional(&account.books.pool).await?;
     let row = row.context("There is no such task any more")?;
     let mut tx = account.books.pool.begin().await?;
-    let brief = Brief { model: None, secrecy, ..row.brief() };
+    let brief = Brief { secrecy, ..row.brief() };
     let title = tools::first_words(title, 100);
     let text = format!(
-        "Take care of this one thing. Someone else does the rest.\n{what}\n\nA small model wrote this note, only to say what \
-         it is about. How you do it is up to you, and to what is said above."
+        "Take care of this one thing. The rest is done elsewhere.\n{what}\n\nThis note only says what it is about. How you do \
+         it is up to you, and to what is said above."
     );
     let talk = tasks::begin(&mut tx, &brief, &title, &text, Some(GIVEN_AWAY)).await?;
     tx.commit().await?;
@@ -529,7 +519,7 @@ async fn wake(account: &Account, tx: &mut PgConnection, row: &Row, text: String)
         Books::post(&mut *tx, row.conversation_id, &letter).await?;
         return Ok(Some(row.conversation_id));
     }
-    if tasks::is_too_often(account, row.id, row.model.as_deref()).await? {
+    if tasks::is_too_often(account, row.id).await? {
         let problem = "Paused because it ran unusually often. Turn it on again if that's right.";
         sqlx::query("update schedules set enabled = false, next_at = null, problem = $2 where id = $1")
             .bind(row.id)
@@ -620,13 +610,16 @@ async fn go_on(account: &Arc<Account>, row: &Row, waits: Waits<'_>) -> anyhow::R
 
 /// What the watched thing looks like right now. `None` if that cannot be known at the moment.
 async fn look(account: &Account, watch: &Watch, before: Option<&str>) -> anyhow::Result<Option<String>> {
+    let zone = account.time_zone().await?;
     let seen = match watch {
-        Watch::WebPage(address) => account.hub.web.text(address).await,
-        Watch::Home(query) => tools::look(&account.home, query).await,
-        Watch::Private(query) => tools::look(&account.private, query).await,
+        Watch::WebPage(address) => {
+            account.hub.internet.page(address).await.map(|page| page.text).map_err(tools::Failure::from)
+        }
+        Watch::Home(query) => tools::look(&account.home, query, &zone).await,
+        Watch::Private(query) => tools::look(&account.private, query, &zone).await,
         Watch::Group(GroupWatch { group, query }) => {
             let there = account.space(Audience::Circle(*group)).await;
-            tools::look(&there.context("This person isn't in the group any more")?, query).await
+            tools::look(&there.context("This person isn't in the group any more")?, query, &zone).await
         }
         Watch::Person(watch) => return Ok(account.hub.whereabouts.look(account, watch, before).map(str::to_owned)),
         // Nothing to look at. The hub hears of it.

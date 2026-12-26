@@ -8,22 +8,23 @@ use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowOpt
 use hub_app::{
     Account, Destination, Goal, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows,
     follow_arrangement, keep_in, keep_windows_for_later, online, open::ShowText, own_section, reopen_windows, show,
-    show_and, show_window, shown_in, usual_place,
+    show_and, show_window, shown_in, usual_place, window_used_last,
 };
 use hub_screens_ui::{Screens, Whereabouts, section_thing};
-use hub_ui::close_dialogs;
+use hub_ui::{close_dialogs, scroll_to_place};
 
 use crate::{
     NAME,
     desktop::{self, Desktop},
-    floating,
+    floating, handing,
     home::front::opened,
     menus,
     pages::CUSTOMIZE,
     quick_add,
     remember::{self, Known},
-    search, sections,
+    screenshots, search, sections,
     sections::{creates, section, sections, thing},
+    send_to,
     settings::Settings,
     single::Ask,
     welcome::{Again, Arrival, Start, try_again},
@@ -41,6 +42,8 @@ struct Desk {
     is_opening: bool,
     /// What to do as soon as somebody is in.
     wanted: Option<Box<dyn FnOnce(&mut App)>>,
+    /// What to do in Home as soon as it is open.
+    waiting: Vec<Then>,
     /// Somebody comes in without a window.
     quiet: Option<Task<()>>,
     /// They are in, and the windows they had open come back when they open the app.
@@ -97,6 +100,22 @@ pub fn show_home(cx: &mut App) {
     }
 }
 
+/// Does something in the window that somebody used last, and brings it to the front. Without any window, Home opens for it.
+pub fn in_a_window(then: Then, cx: &mut App) {
+    match window_used_last(cx) {
+        Some(window) => cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                window.activate_window();
+                then(window, cx);
+            });
+        }),
+        None => {
+            cx.global_mut::<Desk>().waiting.push(then);
+            open_home(true, cx);
+        }
+    }
+}
+
 /// `in_front` is for when somebody waits for it.
 fn open_home(in_front: bool, cx: &mut App) {
     let desk = cx.global_mut::<Desk>();
@@ -122,6 +141,9 @@ fn open_home(in_front: bool, cx: &mut App) {
                     }
                     if was_quiet && Account::is_in(cx) {
                         reopen_windows(cx);
+                    }
+                    for then in std::mem::take(&mut cx.global_mut::<Desk>().waiting) {
+                        let _ = window.update(cx, |_, window, cx| then(window, cx));
                     }
                 }
                 Err(error) => tracing::error!(%error, "the window could not be opened"),
@@ -171,7 +193,14 @@ pub fn does(ask: Ask, cx: &mut App) {
         Ask::New(id) => make_new(&id, cx),
         Ask::Search => search::open(cx),
         Ask::QuickAdd => quick_add::open(cx),
+        Ask::SendTo(files) => send_to::ask(files, cx),
+        Ask::Open(handed) => handing::open(handed, cx),
     };
+    when_in(act, cx);
+}
+
+/// Does it now, or as soon as somebody is in.
+fn when_in(act: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     if !Account::is_in(cx) {
         cx.global_mut::<Desk>().wanted = Some(Box::new(act));
         show_home(cx);
@@ -229,6 +258,7 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
         Goal::Part(id, name) => {
             let part = section(id).and_then(|section| section.parts.iter().find(|part| part.name == name));
             let enter = part.and_then(|part| part.enter).map(|enter| Box::new(enter) as Then);
+            scroll_to_place(name, cx);
             return go(Goal::Section(id), enter, cx);
         }
         Goal::Screen(id) => return go_to_program(Screens::all(cx).read(cx).whereabouts(id), then, cx),
@@ -267,7 +297,8 @@ pub fn open_settings(section: Option<&'static Section>, cx: &mut App) {
     match turn {
         // One window has all of them, so what is open in it already does not matter.
         Some(turn) if own_section(sections::SETTINGS, cx) => show_and(sections::settings(None), Some(turn), cx),
-        Some(_) => show(sections::settings(section), cx),
+        // If one is just opening, it turns to this as soon as it is there.
+        Some(turn) => show_and(sections::settings(section), Some(turn), cx),
         None => show(sections::settings(None), cx),
     }
 }
@@ -299,6 +330,7 @@ fn start_sections(cx: &mut App) {
     follow_arrangement(cx);
     Screens::all(cx);
     menus::fill(cx);
+    screenshots::start(cx);
 }
 
 /// Somebody leaves. Nothing of theirs stays on the screen, in any window, and Home goes back to being the door. `ready`
@@ -327,6 +359,7 @@ fn go_out(arrival: Arrival, ready: Task<()>, cx: &mut App) -> bool {
     close_own_windows(cx);
     floating::close_all(cx);
     close_dialogs(cx);
+    cx.global_mut::<Desk>().waiting.clear();
     Account::leave(cx);
     let Some((window, desktop)) = cx.global::<Desk>().home.clone() else {
         ready.detach();

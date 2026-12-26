@@ -1,6 +1,6 @@
 //! The whole page: chats on the left, and the open one beside them.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -9,31 +9,34 @@ use gpui_kit::{
     Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    BRING, Go, Hit, HomeAssistant, HubIs, InTab, Reference, Sign, Thing, go_to, go_to_and, keep_in, kept, own_window,
-    show, show_and,
+    BRING, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept, own_window, show,
+    show_and, words::capital,
 };
 use hub_chat_ui::days::short_time;
 use hub_client::{
-    messenger::{Address, Body, ChatKind, ChatView, MemberRole, Message},
+    Source,
+    messenger::{Address, Body, ChatKind, ChatView, MemberRole, MemberView, Message},
     protocol::HubKey,
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
-    StyledText, Tone, Toolbar, Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring,
-    quiet_badge, screen, side, side_title, side_width, wide,
+    StyledText, Tone, Toolbar, Turn, badge, fold_arrow, high, in_order, menu, motion::Rise, name_and_time, page_width,
+    progress_ring, quiet_badge, screen, side, side_title, side_width, smooth, wide,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
     MESSAGES,
+    assistants::{self, ai_face, all_called, label},
     chats::Chats,
+    composer::Composer,
     conversation::Conversation,
     deeds::{deeds, describe, leave},
     details::Details,
     faces::{face, others},
     old::{self, OldChats, OldTalk, old_face},
-    rows::{first_name, in_short, last_words},
+    rows::{first_name, in_short, last_words, writer_of},
     start::{NewChat, NewMeeting},
 };
 
@@ -319,10 +322,10 @@ impl Messages {
                 continue;
             }
             rows.push((Spot::Chat(chat.id), chat.title.clone().into()));
-            lines.push(self.line(chat, found.flatten(), selected == Some(Spot::Chat(chat.id)), &now, cx));
+            lines.push((chat.id, self.line(chat, found.flatten(), selected == Some(Spot::Chat(chat.id)), &now, cx)));
         }
-        lines.extend(self.old_lines(&words, selected, &mut rows, &now, cx));
-        let is_empty = lines.is_empty();
+        let old = self.old_lines(&words, selected, &mut rows, &now, cx);
+        let is_empty = lines.is_empty() && old.is_empty();
         let new = Button::icon_only("new-chat", Icon::Compose, "New chat")
             .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx)));
         let new_meeting = Button::icon_only("new-meeting", Icon::Named("video-call"), "New meeting")
@@ -357,7 +360,9 @@ impl Messages {
                     .flex()
                     .flex_col()
                     .gap(px(1.))
-                    .children(lines)
+                    // The chat with the newest message goes to the top.
+                    .child(in_order("in-order", px(1.), lines))
+                    .children(old)
                     .when(is_empty && !words.is_empty(), |this| {
                         this.child(div().p(px(16.)).text_center().text_caption(&style).child("No results"))
                     }),
@@ -410,18 +415,16 @@ impl Messages {
                 this.shows_old = !this.shows_old;
                 cx.notify();
             }))
-            .child((if is_open { Icon::ChevronDown } else { Icon::ChevronRight }).size(px(14.)))
+            .child(fold_arrow(is_open, px(14.), cx))
             .child(div().flex_1().text_caption(&style).font_weight(FontWeight::SEMIBOLD).child("Imported chats"))
             .child(div().text_caption(&style).text_color(c.text_tertiary).child(all.len().to_string()))
             .text_color(c.text_secondary);
-        let mut lines = vec![head.into_any_element()];
-        if !is_open {
-            return lines;
-        }
-        for chat in found {
+        let lines = found.into_iter().map(|chat| {
             let id = chat.id;
             let is_selected = selected == Some(Spot::Old(id));
-            rows.push((Spot::Old(id), chat.title.clone().into()));
+            if is_open {
+                rows.push((Spot::Old(id), chat.title.clone().into()));
+            }
             let time = chat
                 .last()
                 .map(|last| div().text_caption(&style).text_color(c.text_tertiary).child(short_time(last, now)));
@@ -447,9 +450,11 @@ impl Messages {
                         .child(name_and_time(div().text_body(&style).child(chat.title.clone()), time, &style))
                         .child(div().truncate().text_caption(&style).child(chat.service.clone())),
                 );
-            lines.push(line.into_any_element());
-        }
-        lines
+            line.into_any_element()
+        });
+        let lines = div().flex().flex_col().gap(px(1.)).children(lines);
+        let lines = smooth("chats-from-before").in_gap(px(1.)).folded(!is_open).child(lines);
+        vec![head.into_any_element(), lines.into_any_element()]
     }
 
     fn line(
@@ -462,7 +467,9 @@ impl Messages {
     ) -> AnyElement {
         let id = chat.id;
         let writers = self.chats.read(cx).writers(chat);
-        let words = match (writers.as_slice(), found) {
+        let asked = assistants::asked(chat).next().filter(|_| !chat.gone).map(|(_, words)| words);
+        let is_lively = !writers.is_empty() || asked.is_some();
+        let words = match (writers.as_slice(), found.or(asked)) {
             (_, Some(found)) => found,
             ([writer], _) => format!("{} is typing…", first_name(&writer.name)),
             ([_, ..], _) => "Several people are typing…".into(),
@@ -475,7 +482,7 @@ impl Messages {
             unread: chat.unread,
             is_pinned: chat.options.pinned,
             is_muted: chat.options.is_muted(Timestamp::now()),
-            is_lively: !writers.is_empty(),
+            is_lively,
         };
         entry
             .draw(ElementId::Uuid(id), face(chat, px(36.), cx), now, cx)
@@ -505,15 +512,21 @@ impl Messages {
         };
         // Whose hub it goes to is the first thing to know about somebody who lives elsewhere.
         let home = others(chat).next().filter(|_| names.len() < 2 && !chat.gone).and_then(|other| other.home.as_ref());
-        let has_ai = chat.has_ai();
+        let ais: Vec<&MemberView> = chat.ais().collect();
         let going = hub_calls_ui::going(chat.id, cx);
         // Next to the call, the face alone says it, so that the name of the chat keeps its room.
         let has_words = going.is_none() && room >= wide(ROOM_FOR_WORDS);
-        let ai = has_ai.then(|| {
+        let ai = (!ais.is_empty()).then(|| {
+            let rim = c.window;
+            // Those behind look out from under the ones before them.
+            let faces = ais.iter().take(3).enumerate().map(|(index, ai)| {
+                let face = ai_face(2_000 + index as u64, ai.home.as_deref(), px(16.), false, cx);
+                div().when(index > 0, |this| this.ml(px(-7.)).p(px(1.5)).rounded_full().bg(rim)).child(face)
+            });
             div()
                 .id("ai-is-here")
                 .role(Role::Button)
-                .aria_label(format!("{} is in this chat", HomeAssistant::begins(cx)))
+                .aria_label(format!("Members. {} can read this chat", capital(&all_called(chat))))
                 .flex()
                 .items_center()
                 .gap(px(7.))
@@ -526,14 +539,17 @@ impl Messages {
                 .border_color(c.selected_border)
                 .hover(|this| this.border_color(c.accent))
                 .on_click(move |_, window, cx| Details::show(id, window, cx))
-                .child(HomeAssistant::face("header-light", px(16.), cx))
+                .child(div().flex().items_center().children(faces.collect::<Vec<_>>()))
                 .children(has_words.then(|| {
-                    let words = HomeAssistant::name(cx);
+                    let words = match ais.as_slice() {
+                        [ai] => label(&ai.name, ai.home.as_deref()),
+                        ais => format!("{} assistants", ais.len()),
+                    };
                     div().text_caption(&style).text_color(c.text).child(words)
                 }))
         });
-        let words = if has_ai && names.len() < 2 && !chat.gone {
-            format!("End-to-end encrypted. {} can read this chat", HomeAssistant::begins(cx))
+        let words = if !ais.is_empty() && names.len() < 2 && !chat.gone {
+            format!("End-to-end encrypted. {} can read this chat", capital(&all_called(chat)))
         } else {
             words
         };
@@ -690,7 +706,7 @@ impl Messages {
                     .px(px(24.))
                     .text_center()
                     .text_note(&style)
-                    .child("Messages are end-to-end encrypted. Only the people in a chat can read them."),
+                    .child("Messages are end-to-end encrypted. Only the members of a chat can read them."),
             )
             .child(div().relative().mt(px(26.)).flex().flex_wrap().justify_center().gap(px(10.)).children(people))
             .child(
@@ -810,7 +826,7 @@ fn find(chat: &ChatView, words: &str) -> Option<String> {
         let from =
             text.char_indices().map(|(place, _)| place).take_while(|place| *place + 14 <= at).last().unwrap_or(0);
         let start = if from > 0 { "…" } else { "" };
-        return Some(format!("{}: {start}{}", first_name(&message.name), &text[from..]));
+        return Some(format!("{}: {start}{}", writer_of(message), &text[from..]));
     }
     let is_named = chat.title.to_lowercase().contains(words)
         || chat
@@ -873,6 +889,35 @@ pub fn write_to(person: Uuid, cx: &mut App) {
     }
 }
 
+/// Every chat takes files, the one with the newest message first. They wait there until somebody sends them.
+pub fn takers(_: &[PathBuf], cx: &mut App) -> Vec<Taker> {
+    let chats = Chats::of(cx).read(cx).view().chats.clone();
+    let taker = |chat: &Arc<ChatView>| {
+        let id = chat.id;
+        let names: Vec<_> = others(chat).map(|member| first_name(&member.name)).collect();
+        let note = if chat.kind == ChatKind::Group { names.join(", ") } else { String::new() };
+        let take = move |files: Vec<PathBuf>, cx: &mut App| {
+            let files = files.into_iter().map(Source::File).collect();
+            write_in(id, move |composer, window, cx| composer.add(files, window, cx), cx);
+        };
+        Taker::new(sign_of(id, cx), chat.title.clone(), note, take).one_of_many()
+    };
+    chats.iter().filter(|chat| !chat.gone).map(taker).collect()
+}
+
+/// Shows a chat in its own window, and does something where people write there.
+fn write_in(chat: Uuid, does: impl FnOnce(&mut Composer, &mut Window, &mut Context<Composer>) + 'static, cx: &mut App) {
+    let begin = move |window: &mut Window, cx: &mut App| {
+        Messages::of(window, cx).update(cx, |page, cx| {
+            page.show(chat, window, cx);
+            let Some(open) = &page.open else { return };
+            open.read(cx).composer.clone().update(cx, |composer, cx| does(composer, window, cx));
+        });
+    };
+    let thing = thing_of(chat, cx);
+    show_and(thing, Some(Box::new(begin)), cx);
+}
+
 /// Begins a message to somebody, who is at home here or a friend. Whoever writes reads it over and sends it.
 pub fn begin_message(to: Uuid, text: String, cx: &mut App) {
     let Some(address) = address_of(to, cx) else { return };
@@ -881,15 +926,7 @@ pub fn begin_message(to: Uuid, text: String, cx: &mut App) {
         direct(chats, address).or_else(|| chats.start(&[address], "", "", lives_here, cx))
     });
     let Some(chat) = chat else { return };
-    let begin = move |window: &mut Window, cx: &mut App| {
-        Messages::of(window, cx).update(cx, |page, cx| {
-            page.show(chat, window, cx);
-            let Some(open) = &page.open else { return };
-            open.read(cx).composer.clone().update(cx, |composer, cx| composer.begin(&text, window, cx));
-        });
-    };
-    let thing = thing_of(chat, cx);
-    show_and(thing, Some(Box::new(begin)), cx);
+    write_in(chat, move |composer, window, cx| composer.begin(&text, window, cx), cx);
 }
 
 /// The chat with nobody but this person.

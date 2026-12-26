@@ -9,7 +9,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 /// Runs this in the name of somebody.
-async fn run(home: &Home, doer: Doer, sql: &'static str) {
+async fn run(home: &Home, doer: &Doer, sql: &'static str) {
     doer.does(async {
         // Each on a connection of its own, as if a request did several things.
         for statement in sql.split(";;") {
@@ -34,7 +34,7 @@ async fn whatever_somebody_did_can_be_undone_and_done_again() {
     let administrator = PgPool::connect_with(admin.clone()).await.unwrap();
     database.ensure(&administrator).await.unwrap();
     administrator.close().await;
-    let restore_points = RestorePoints::new(admin.clone(), &database);
+    let restore_points = RestorePoints::new(admin.clone(), &database, &Live::default(), To::Everyone);
     let open =
         async |pool: &PgPool| Home::open(pool.clone(), &restore_points, &Live::default(), To::Everyone).await.unwrap();
     let pool = database.pool(&admin);
@@ -64,7 +64,7 @@ async fn whatever_somebody_did_can_be_undone_and_done_again() {
     let renames = Doer::new(Some(anna), false);
     run(
         &home,
-        renames,
+        &renames,
         "update entities set name = 'Cabin', updated_at = now() + interval '1 minute' where kind = 'list';;
          update lists set version = version + 1, color = 'blue';;
          update lists set color = color;;
@@ -72,7 +72,7 @@ async fn whatever_somebody_did_can_be_undone_and_done_again() {
     )
     .await;
     let deletes = Doer::new(Some(bob), true);
-    run(&home, deletes, "delete from entities where kind = 'list'").await;
+    run(&home, &deletes, "delete from entities where kind = 'list'").await;
     let deeds = home.deeds(None, None, 10, 3).await.unwrap();
     assert_eq!(deeds.iter().map(|deed| deed.id).collect::<Vec<_>>(), [deletes.deed, renames.deed]);
     assert_eq!((deeds[0].person, deeds[0].by_assistant, deeds[1].by_assistant), (Some(bob), true, false));
@@ -108,7 +108,7 @@ async fn whatever_somebody_did_can_be_undone_and_done_again() {
     assert_eq!(home.deeds(None, None, 10, 3).await.unwrap().len(), 2);
 
     // Somebody has changed one of two things since. That one stays, and so does what somebody else did to it.
-    run(&home, Doer::new(Some(bob), false), "update lists set color = 'green', version = version + 1").await;
+    run(&home, &Doer::new(Some(bob), false), "update lists set color = 'green', version = version + 1").await;
     let undoes = Doer::new(Some(bob), false);
     assert_eq!(undoes.does(home.undo_deed(renames.deed)).await.unwrap(), Some(1));
     assert_eq!(names(&home).await, ["Trip"]);

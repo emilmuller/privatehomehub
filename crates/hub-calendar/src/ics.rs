@@ -244,6 +244,7 @@ impl Reader<'_> {
             status,
             reminders: self.reminders(event),
             people: vec![],
+            guests: None,
             about: vec![],
             meeting: None,
         };

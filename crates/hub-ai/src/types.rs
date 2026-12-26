@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Price;
+use crate::{Lookup, Price};
 
 /// The language a server speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -296,10 +296,9 @@ pub enum Part {
     Text {
         text: String,
     },
-    /// Something the provider did itself, such as a web search.
-    Provider {
-        title: String,
-    },
+    /// Something the provider did on the web by itself.
+    #[serde(alias = "provider")]
+    Web(Lookup),
     Call(ToolCall),
 }
 
@@ -358,6 +357,8 @@ pub enum Piece {
     Call(String),
     /// More of the input of that call, as unfinished JSON. The finished message has all of it.
     Input(String),
+    /// The provider does something on the web by itself, or knows more about it.
+    Web(Lookup),
 }
 
 /// Removes what only some JSON Schema readers understand.

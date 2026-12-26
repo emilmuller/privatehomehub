@@ -69,19 +69,6 @@ fn rules_show_what_is_worth_a_look() {
 }
 
 #[test]
-fn there_is_more_to_read_without_a_picture() {
-    let mut table = usual();
-    let hidden = Wish { show: Some(false), ..Default::default() };
-    table.wishes = HashMap::from([("photo".into(), hidden)]);
-    // The scene of the theme comes instead of the photo.
-    assert_eq!(table.by_rules().last().map(|pick| pick.key.as_str()), Some("theme"));
-    table.offers.pop();
-    let (things, _) = table.settle(&table.by_rules());
-    let right = [("Day", Large), ("Weather", Medium), ("Upcoming", Medium)];
-    assert_eq!(seen(&things), right.map(|(name, size)| (name.to_owned(), size)));
-}
-
-#[test]
 fn there_is_always_something_in_the_background() {
     // The assistant left it out, or the page was kept without it.
     let mut table = usual();
@@ -116,11 +103,11 @@ fn danger_is_above_everything() {
 }
 
 #[test]
-fn what_takes_the_whole_width_comes_last() {
+fn only_a_few_have_more_to_read() {
     let mut table = usual();
-    table.offers.push(offer(HomeKind::Schedule, Worth::Matters, &[Large]));
-    let keys = table.by_rules().into_iter().map(|pick| pick.key).collect::<Vec<_>>();
-    assert_eq!(keys, ["day", "weather", "upcoming", "schedule", "photo"]);
+    table.offers.extend((0..6).map(|index| notice(&index.to_string(), Worth::Matters)));
+    let sizes: Vec<HomeSize> = table.by_rules().iter().map(|pick| pick.size).collect();
+    assert_eq!(sizes, [Large, Medium, Medium, Medium, Medium, Small, Small, Background]);
 }
 
 #[test]
@@ -188,6 +175,24 @@ fn what_somebody_decided_by_hand_counts_more() {
     assert_eq!(things[1].by, ChosenBy::Assistant);
     // The photo was chosen, but the theme is there already.
     assert_eq!(others.iter().map(|other| other.name.as_str()).collect::<Vec<_>>(), ["Weather", "Photo"]);
+}
+
+#[test]
+fn what_somebody_takes_out_of_the_background_stays() {
+    let mut table = usual();
+    table.offers.extend((0..4).map(|index| notice(&index.to_string(), Worth::Matters)));
+    table.wishes = HashMap::from([("photo".into(), Wish { show: None, size: Some(Medium), place: None })]);
+    let is_there = |picks: &[Pick]| {
+        let placed = table.settle(picks).0;
+        assert_eq!(placed.iter().filter(|placed| placed.size != Background).count(), MOST);
+        placed.last().is_some_and(|last| last.name == "Theme")
+            && placed.iter().any(|placed| placed.name == "Photo" && placed.size == Medium)
+    };
+    assert!(is_there(&table.by_rules()));
+    // It was chosen while it was still in the background.
+    let notices = (0..4).map(|_| pick("notice:late:Matters", Medium));
+    let before = [pick("day", Large), pick("weather", Small), pick("photo", Background), pick("upcoming", Medium)];
+    assert!(is_there(&before.into_iter().chain(notices).collect::<Vec<_>>()));
 }
 
 #[test]
@@ -326,7 +331,7 @@ fn a_size_that_is_not_there_becomes_one_that_is() {
     table.offers.insert(1, offer(HomeKind::Schedule, Worth::Useful, &[Large]));
     let picks = ask::read(&table, "1, large: a\n2, medium: only large\n4, small: c\n6, background: d").unwrap();
     let picks: Vec<_> = picks.iter().map(|pick| (pick.key.as_str(), pick.size)).collect();
-    assert_eq!(picks, [("day", Large), ("weather", Small), ("schedule", Large), ("photo", Background)]);
+    assert_eq!(picks, [("day", Large), ("schedule", Large), ("weather", Small), ("photo", Background)]);
 }
 
 #[test]

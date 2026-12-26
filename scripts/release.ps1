@@ -55,7 +55,9 @@ try {
     New-Item $folder -ItemType Directory | Out-Null
     Invoke-Program 'gh' @('release', 'download', $tag, '--repo', $repository, '--dir', $folder)
     # Such as one that was signed before.
-    Remove-Item (Join-Path $folder 'release.json'), (Join-Path $folder 'install.sh') -ErrorAction SilentlyContinue
+    $scripts = 'install.sh', 'helper.sh'
+    Remove-Item (Join-Path $folder 'release.json'), ($scripts | ForEach-Object { Join-Path $folder $_ }) `
+        -ErrorAction SilentlyContinue
     foreach ($file in Get-ChildItem $folder) {
         Invoke-Program 'gh' @('attestation', 'verify', $file.FullName, '--repo', $repository, '--source-digest',
             $commit, '--signer-workflow', "$repository/.github/workflows/release.yml")
@@ -63,9 +65,9 @@ try {
     $tool = @('run', '--release', '--bin', 'homehub-release', '--')
     Invoke-Program 'cargo' ($tool + @('describe', $folder, '--version', $Version))
     Invoke-Program 'cargo' ($tool + @('sign', $folder, '--key', $Key))
-    Copy-Item 'scripts\install.sh' $folder
-    Invoke-Program 'gh' @('release', 'upload', $tag, (Join-Path $folder 'release.json'),
-        (Join-Path $folder 'install.sh'), '--repo', $repository, '--clobber')
+    $scripts | ForEach-Object { Copy-Item "scripts\$_" $folder }
+    $files = @('release.json') + $scripts | ForEach-Object { Join-Path $folder $_ }
+    Invoke-Program 'gh' (@('release', 'upload', $tag) + $files + @('--repo', $repository, '--clobber'))
     Write-Host "Version $Version is signed. To publish it, run this again with -Publish."
 }
 finally { Pop-Location }

@@ -14,6 +14,7 @@ use crate::{
     has_scene,
     motion::{blend, settle},
     outside::{Foot, Frosted, Glazed, MELTS},
+    window::mark,
 };
 
 /// A sheet of glass in front of a [`Backdrop`](crate::Backdrop), as large as what it is put in. That has to be
@@ -228,8 +229,8 @@ pub const FLOATING_SHADOW: Pixels = px(14.);
 
 /// A sheet in a small window of its own. The shadow stays close to it, because the window has to be that much larger, and
 /// takes the clicks there.
-pub fn floating_sheet(radius: Pixels) -> impl IntoElement {
-    canvas(
+pub fn floating_sheet(radius: Pixels, style: &Style) -> impl IntoElement + use<> {
+    let sheet = canvas(
         |_, _, _| {},
         move |bounds, (), window, cx| {
             let style = cx.style();
@@ -243,9 +244,13 @@ pub fn floating_sheet(radius: Pixels) -> impl IntoElement {
             window.paint_drop_shadows(bounds, radii, &shadows);
             window.paint_quad(quad(bounds, radii, c.flyout, px(1.), c.flyout_border, BorderStyle::Solid));
         },
-    )
-    .absolute()
-    .inset_0()
+    );
+    // It has no buttons of a window beside which this could be, so it is on the edge, where the shadow leaves room.
+    let mark = mark(style).map(|mark| {
+        let place = div().absolute().top(-FLOATING_SHADOW).left_0().right_0();
+        place.flex().justify_center().child(mark)
+    });
+    div().absolute().inset_0().child(sheet.absolute().inset_0()).children(mark)
 }
 
 /// What is seen through the glass.

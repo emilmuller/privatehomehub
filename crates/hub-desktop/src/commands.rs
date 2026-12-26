@@ -4,7 +4,7 @@ use gpui_kit::{Action, App, KeyBinding, Window, actions};
 use hub_app::{
     Account, bring_back, close_tab, new_tab, next_tab, save_windows, show_twice, stay_on_top, tab_to_window, undo,
 };
-use hub_ui::main_key;
+use hub_ui::{cancel, main_key};
 use serde::Deserialize;
 
 use crate::{desk, dock, search, sections::creates, shortcuts};
@@ -90,9 +90,9 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &StayOnTop, cx| in_front(cx, stay_on_top));
     cx.on_action(|_: &FullScreen, cx| in_front(cx, |window, _| window.toggle_fullscreen()));
     // Whatever has a use for Escape keeps it for itself, such as an open menu. Then this never hears of it.
-    cx.observe_keystrokes(|event, window, _| {
+    cx.observe_keystrokes(|event, window, cx| {
         let is_escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
-        if is_escape && event.action.is_none() && window.is_fullscreen() {
+        if is_escape && event.action.is_none() && !cancel(window, cx) && window.is_fullscreen() {
             window.toggle_fullscreen();
         }
     })
@@ -109,7 +109,7 @@ pub fn init(cx: &mut App) {
         when_in(cx, move |cx| match number.checked_sub(1) {
             None => desk::show_home(cx),
             Some(place) => {
-                if let Some(entry) = dock::pinned(cx).get(place) {
+                if let Some(entry) = dock::all(cx).get(place) {
                     desk::open(&entry.key, cx);
                 }
             }

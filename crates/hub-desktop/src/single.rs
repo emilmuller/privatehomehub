@@ -1,13 +1,16 @@
 //! One running app for each person who uses the computer. Opening it again shows the one that runs.
 
 use std::{
+    borrow::Cow,
     io::{self, Read, Write},
+    path::{self, PathBuf},
     sync::mpsc,
     thread,
     time::Duration,
 };
 
 use gpui_kit::App;
+use hub_app::Handed;
 use interprocess::local_socket::{ListenerOptions, Name, Stream, prelude::*};
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -16,6 +19,10 @@ use crate::{commands, desk};
 const QUIT: u8 = b'q';
 /// Only whether anybody is there.
 const HERE: u8 = b'?';
+/// Stands between two paths, and cannot be in one.
+const BETWEEN: &str = "\0";
+/// More than this is nothing that somebody asked for. Windows gives a program no more than half of it.
+const LONGEST: u32 = 64 * 1024;
 
 /// The way for others to reach this one.
 pub struct Only(Option<LocalSocketListener>);
@@ -30,17 +37,29 @@ pub enum Ask {
     Search,
     /// The small window that adds something.
     QuickAdd,
+    /// Files of this computer, which somebody wants to send somewhere.
+    SendTo(Vec<PathBuf>),
+    /// Something that another program has for the app.
+    Open(Handed),
 }
 
 impl Ask {
     /// For the way to an app that runs already.
-    fn pack(&self) -> (u8, &str) {
+    fn pack(&self) -> (u8, Cow<'_, str>) {
         match self {
-            Self::Home => (b'h', ""),
-            Self::Thing(key) => (b'o', key),
-            Self::New(section) => (b'n', section),
-            Self::Search => (b's', ""),
-            Self::QuickAdd => (b'a', ""),
+            Self::Home => (b'h', "".into()),
+            Self::Thing(key) => (b'o', key.into()),
+            Self::New(section) => (b'n', section.into()),
+            Self::Search => (b's', "".into()),
+            Self::QuickAdd => (b'a', "".into()),
+            Self::SendTo(files) => {
+                // The two do not have to be in the same folder.
+                let whole = |file: &PathBuf| path::absolute(file).unwrap_or_else(|_| file.clone());
+                let files: Vec<_> = files.iter().map(|file| whole(file).to_string_lossy().into_owned()).collect();
+                (b'f', files.join(BETWEEN).into())
+            }
+            Self::Open(Handed::Link(link)) => (b'l', link.into()),
+            Self::Open(Handed::File(file)) => (b'i', file.to_string_lossy()),
         }
     }
 
@@ -52,6 +71,9 @@ impl Ask {
             b'n' => Self::New(words),
             b's' => Self::Search,
             b'a' => Self::QuickAdd,
+            b'f' => Self::SendTo(words.split(BETWEEN).filter(|file| !file.is_empty()).map(Into::into).collect()),
+            b'l' => Self::Open(Handed::Link(words)),
+            b'i' => Self::Open(Handed::File(words.into())),
             _ => return None,
         })
     }
@@ -90,12 +112,13 @@ pub fn only(ask: Option<&Ask>) -> Option<Only> {
 
 /// Asks the app that runs already. False if it ended before it did anything.
 fn does(mut other: Stream, ask: Option<&Ask>) -> io::Result<bool> {
-    let (kind, words) = ask.map_or((HERE, ""), Ask::pack);
+    let (kind, words) = ask.map_or((HERE, "".into()), Ask::pack);
     if ask.is_some() {
         // Windows only lets the program that somebody just opened come to the front, unless that one allows it.
         hub_ui::let_others_come_to_front();
     }
-    let mut asked = vec![kind, u8::try_from(words.len()).map_err(io::Error::other)?];
+    let mut asked = vec![kind];
+    asked.extend(u32::try_from(words.len()).map_err(io::Error::other)?.to_le_bytes());
     asked.extend(words.as_bytes());
     if other.write_all(&asked).is_err() {
         return Ok(false);
@@ -167,9 +190,13 @@ impl Only {
 
 /// What the other one says, after how long that is.
 fn read_words(stream: &mut Stream) -> io::Result<String> {
-    let mut length = [0];
+    let mut length = [0; 4];
     stream.read_exact(&mut length)?;
-    let mut words = vec![0; length[0].into()];
+    let length = u32::from_le_bytes(length);
+    if length > LONGEST {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut words = vec![0; length as usize];
     stream.read_exact(&mut words)?;
     String::from_utf8(words).map_err(io::Error::other)
 }

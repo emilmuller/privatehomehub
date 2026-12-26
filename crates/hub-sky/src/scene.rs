@@ -25,6 +25,8 @@ pub struct Weather {
     pub wind: f32,
     /// Where it comes from, in degrees clockwise from north.
     pub wind_from: f32,
+    /// How strong the northern or southern lights are. They only show in the dark.
+    pub aurora: f32,
 }
 
 impl Weather {
@@ -42,6 +44,7 @@ impl Weather {
             thunder: mix(self.thunder, other.thunder),
             wind: mix(self.wind, other.wind),
             wind_from: (self.wind_from + turn * far).rem_euclid(360.),
+            aurora: mix(self.aurora, other.aurora),
         }
     }
 
@@ -81,13 +84,21 @@ pub struct Shot {
     pub glass: Glass,
     /// How far words reach from the upper left, from 0 to 1 to the right and down. It gets darker behind them.
     pub words: Option<[f32; 2]>,
-    /// How far a list on the left side reaches, in pixels. The sky goes on behind it, darker and out of focus.
-    pub list: f32,
 }
 
 impl Shot {
     fn is_south(&self) -> bool {
         self.place.0 < 0.
+    }
+
+    /// How strong the northern lights are in the picture. None can be seen before it is dark.
+    pub(crate) fn aurora(&self) -> f32 {
+        let much = self.weather.aurora.clamp(0., 1.);
+        if much < 0.02 {
+            return 0.;
+        }
+        let height = sun_stands(self.moment, self.place.0, self.place.1).height as f32;
+        much * (1. - smooth(-13., -6., height))
     }
 
     /// Which way the wind blows in the picture: to the right, and towards us. The picture looks south, or north for
@@ -113,9 +124,6 @@ impl Shot {
         let (middle, wide) = if self.words.is_some() { (0.60, 0.36) } else { (0.5, 0.40) };
         let aside = wide * stand.past.to_radians().sin() / reach;
         let x = middle + if self.is_south() { -aside } else { aside };
-        // Nor does anybody look for them behind a list.
-        let list = f64::from(self.list) / f64::from(self.size.0);
-        let x = list + x * (1. - list);
         let height = stand.height.to_radians();
         let up = (height.abs() / HIGHEST).powf(1. / 1.3).copysign(height);
         [x.clamp(-0.4, 1.4) as f32, self.horizon * (1. - up as f32 * 0.94)]
@@ -146,11 +154,12 @@ impl Shot {
             clouds: [low, middle, high, heavy],
             drift: [-self.drift[0], self.drift[1], -self.drift[0] * 1.6, self.drift[1] * 1.6],
             falls: [much(rain), much(snow * 1.6), -(aside / 13.).clamp(-0.9, 0.9), (self.weather.wind / 12.).min(1.)],
-            flash: [flash_at, flash, self.list, fog.clamp(0., 1.)],
+            flash: [flash_at, flash, 0., fog.clamp(0., 1.)],
             glass: [self.glass.left, self.glass.top, self.glass.right, self.glass.bottom],
             round: self.glass.round,
             shade: if self.words.is_some() { 1. } else { 0. },
             words: self.words.unwrap_or_default(),
+            aurora: [self.aurora(), 0., 0., 0.],
         };
         let sky = [turned(self.moment, longitude), latitude.to_radians() as f32, 0., 0.];
         (view, sky)

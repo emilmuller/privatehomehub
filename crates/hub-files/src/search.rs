@@ -8,6 +8,8 @@ use std::{
 };
 
 use futures::TryStreamExt;
+use hub_contacts::names::{named, words};
+use hub_home::Entry;
 use hub_index::Only;
 use hub_protocol::{Audience, File, Found};
 use hub_search::Folded;
@@ -38,6 +40,9 @@ const PICTURE_OF: f32 = 0.9;
 /// 5 of 400 photos of COCO instead of 46 without this, and the small one 19 of 800 instead of 101. Of the 80 things that they
 /// can show, 9 in 10 are still found. The search in the photos themselves shows them all.
 const LIKELY: f32 = 0.7;
+/// The same if somebody names a contact who is in it. Then it fits as well as anything with this name, and a little less if
+/// they also say what it should show and it does not.
+const NAMED: f32 = 1.0;
 /// More of them would hide everything else.
 const MOST_SHOWN: usize = 50;
 
@@ -49,6 +54,10 @@ struct Wanted {
     places: Vec<String>,
     /// The rest, which photos can show.
     shows: String,
+    /// The contacts that whoever looks can see. No others count, whoever they are in a photo with.
+    contacts: Vec<Uuid>,
+    /// Whether one of them is among the people.
+    names_contact: bool,
 }
 
 impl Wanted {
@@ -163,6 +172,8 @@ impl Files {
             .await?;
             if let Some(vector) = vector {
                 self.0.eyes.meanings.add(&source, audience, vector).await;
+                let said = Entry::hub("photo-search", "Analyzed photos").because("To find them by what they show");
+                self.say(audience, said.counting(1, "photo", "photos")).await?;
             }
         }
     }
@@ -191,8 +202,14 @@ impl Files {
         if words.is_empty() {
             return Ok(Found { files: Vec::new(), unseen: 0 });
         }
-        let wanted = self.wanted(&audiences, text, &words).await?;
+        let contacts = self.contacts_to_find(viewer).await?;
+        let wanted = self.wanted(&audiences, text, &words, &contacts).await?;
         let meaning = self.meaning(&wanted);
+        let called = (1..).zip(&words).flat_map(|(n, word)| {
+            let called = contacts.iter().filter(move |(_, name)| name.to_lowercase().contains(word));
+            called.map(move |(id, _)| (n, *id))
+        });
+        let called: (Vec<i64>, Vec<Uuid>) = called.unzip();
 
         let mut written: (Vec<i64>, Vec<Vec<u8>>) = Default::default();
         for (n, word) in (1..).zip(&words) {
@@ -218,6 +235,9 @@ impl Files {
                  union
                  select w.n, t.item, true from words w join tags t on strpos(lower(t.name), w.word) > 0
                  union
+                 select w.n, t.item, true from unnest($6::bigint[], $7::uuid[]) w (n, contact)
+                 join contact_tags t on t.contact = w.contact
+                 union
                  select w.n, i.id, true from unnest($4::bigint[], $5::bytea[]) w (n, source)
                  join items i on i.blob = w.source
                  where i.audience = any($1) and i.trashed_at is null
@@ -242,6 +262,8 @@ impl Files {
         .bind(SORTED)
         .bind(written.0)
         .bind(written.1)
+        .bind(called.0)
+        .bind(called.1)
         .fetch_all(&self.0.pool);
         let named = async { Ok::<Vec<(Uuid, Option<Vec<u8>>, bool)>, FilesError>(named.await?) };
         // The model takes the most time, so the database looks for names meanwhile.
@@ -313,19 +335,29 @@ impl Files {
     }
 
     /// What a text is about, as far as names in it can say. `words` are the words in it.
-    async fn wanted(&self, audiences: &[Uuid], text: &str, words: &[String]) -> Result<Wanted> {
+    /// `contacts` are those that whoever looks can see.
+    async fn wanted(
+        &self,
+        audiences: &[Uuid],
+        text: &str,
+        words: &[String],
+        contacts: &[(Uuid, String)],
+    ) -> Result<Wanted> {
         // Only the names these people can see anyway.
-        let names: Vec<(Uuid, String)> = sqlx::query_as(
+        let mut names: Vec<(Uuid, String)> = sqlx::query_as(
             "select distinct t.person, t.name from tags t join items i on i.id = t.item
              where i.audience = any($1) and i.trashed_at is null",
         )
         .bind(audiences)
         .fetch_all(&self.0.pool)
         .await?;
-        let (people, rest) = people(words, &names);
+        names.extend_from_slice(contacts);
+        let (people, rest) = named(words, &names);
         let (places, rest) = self.places_in(audiences, &rest).await?;
         let shows = if people.is_empty() && places.is_empty() { text.trim().to_owned() } else { rest.join(" ") };
-        Ok(Wanted { people, places, shows })
+        let contacts: Vec<Uuid> = contacts.iter().map(|(id, _)| *id).collect();
+        let names_contact = people.iter().flatten().any(|id| contacts.contains(id));
+        Ok(Wanted { people, places, shows, contacts, names_contact })
     }
 
     /// What pictures have to show, if there is anything and a model that knows.
@@ -352,17 +384,19 @@ impl Files {
         let (with, one_of): (Vec<Uuid>, Vec<i32>) =
             with.flat_map(|(n, any)| any.iter().map(move |id| (*id, n as i32))).unzip();
         let items = sqlx::query_as(
-            "select i.id, i.blob
+            "with who as (select item, person from tags
+                          union all select item, contact from contact_tags where contact = any($13))
+             select i.id, i.blob
              from items i
              where i.audience = any($1) and i.trashed_at is null and i.kind <> 'part'
                and ($4 = 0 or i.id in (
-                   select t.item from tags t join unnest($2::uuid[], $3::integer[]) g (person, n) on g.person = t.person
+                   select t.item from who t join unnest($2::uuid[], $3::integer[]) g (person, n) on g.person = t.person
                    group by t.item having count(distinct g.n) = $4))
                and ($6::text[] = '{}' or i.location = any($6))
                and ($7::bytea[] is null or i.blob = any($7))
                and ($8::timestamptz is null or i.taken_at >= $8) and ($9::timestamptz is null or i.taken_at <= $9)
                and ($12 = 0 or i.id in (
-                   select a.item from (select item, person as id from tags
+                   select a.item from (select item, person as id from who
                                        union all select item, album from album_items
                                        union all select id, parent from items where parent is not null
                                        union all select id, id from items) a
@@ -381,7 +415,8 @@ impl Files {
         .bind(only.until.map(|at| at.to_sqlx()))
         .bind(with)
         .bind(one_of)
-        .bind(only.with.len() as i64);
+        .bind(only.with.len() as i64)
+        .bind(&wanted.contacts);
         Ok(items.fetch_all(&self.0.pool).await?)
     }
 
@@ -389,25 +424,38 @@ impl Files {
     /// places, they have to be of those.
     pub(crate) async fn shown(&self, audience: Uuid, text: &str, only: &Only) -> Result<Vec<(Uuid, f32)>> {
         let (audiences, words) = ([audience], words(text));
-        // Nobody has looked at any picture yet.
-        if words.is_empty() || self.0.eyes.vision.get().is_none() {
+        if words.is_empty() {
             return Ok(Vec::new());
         }
-        let wanted = self.wanted(&audiences, text, &words).await?;
-        let Some(meaning) = self.meaning(&wanted).await? else { return Ok(Vec::new()) };
-        let similar = self.similar(&audiences, &meaning, self.0.eyes.kind.relevant).await?;
-        let blobs = similar.keys().map(|source| source.to_vec()).collect();
+        let contacts = self.contacts_on_shelves(&only.reach).await?;
+        // Nobody has looked at any picture yet.
+        if contacts.is_empty() && self.0.eyes.vision.get().is_none() {
+            return Ok(Vec::new());
+        }
+        let wanted = self.wanted(&audiences, text, &words, &contacts).await?;
+        let similar = match self.meaning(&wanted).await? {
+            Some(meaning) => self.similar(&audiences, &meaning, self.0.eyes.kind.relevant).await?,
+            // Of everybody else in a photo the index knows the name. It must not know those of contacts.
+            None if wanted.names_contact => HashMap::new(),
+            None => return Ok(Vec::new()),
+        };
+        let blobs = (!wanted.names_contact).then(|| similar.keys().map(|source| source.to_vec()).collect());
         let most = if wanted.is_plain() { PICTURE } else { PICTURE_OF };
         // Whoever names people or wants photos and nothing else can see more of them.
         let is_for_everything = wanted.is_plain() && only.kinds.is_empty() && only.with.is_empty();
         let least = if is_for_everything { LIKELY } else { 0.0 };
         let mut shown: HashMap<Vec<u8>, (Uuid, f32)> = HashMap::new();
-        for (id, blob) in self.with_people(&audiences, &wanted, Some(blobs), only).await? {
+        for (id, blob) in self.with_people(&audiences, &wanted, blobs, only).await? {
             let Some(blob) = blob else { continue };
             let sure = similar.get(blob.as_slice()).map(|similarity| self.0.eyes.kind.sure(*similarity));
-            if let Some(sure) = sure.filter(|sure| *sure >= least) {
+            let fits = match sure {
+                Some(sure) if wanted.names_contact => Some(most + (NAMED - most) * sure),
+                None if wanted.names_contact => Some(if wanted.shows.is_empty() { NAMED } else { most }),
+                sure => sure.filter(|sure| *sure >= least).map(|sure| most * sure),
+            };
+            if let Some(fits) = fits {
                 // The same picture twice says nothing more. The oldest is the original.
-                shown.insert(blob, (id, most * sure));
+                shown.insert(blob, (id, fits));
             }
         }
         let mut shown: Vec<(Uuid, f32)> = shown.into_values().collect();
@@ -428,57 +476,5 @@ impl Files {
         .fetch_all(&self.0.pool)
         .await?;
         Ok(files.into_iter().map(|item| item.show(viewer)).collect())
-    }
-}
-
-fn words(text: &str) -> Vec<String> {
-    let mut seen = HashSet::new();
-    let words = text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase);
-    words.filter(|word| seen.insert(word.clone())).collect()
-}
-
-/// Finds the people a text names, by their full or first name. Returns everyone each name can stand for, and the words
-/// that are not names.
-fn people(text: &[String], names: &[(Uuid, String)]) -> (Vec<Vec<Uuid>>, Vec<String>) {
-    // How many words of the text name this person.
-    let matching = |name: &[String]| match name.iter().take_while(|word| text.contains(word)).count() {
-        all if all == name.len() => all,
-        0 => 0,
-        _ => 1,
-    };
-    let mut named: Vec<(Vec<String>, Uuid)> = names
-        .iter()
-        .map(|(id, name)| (words(name), *id))
-        .filter_map(|(mut name, id)| {
-            name.truncate(matching(&name));
-            (!name.is_empty()).then_some((name, id))
-        })
-        .collect();
-    // "Anna Berg" means her, and not every Anna.
-    named.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
-    let mut groups: Vec<(Vec<String>, Vec<Uuid>)> = Vec::new();
-    for (name, id) in named {
-        match groups.iter_mut().find(|(other, _)| name.iter().any(|word| other.contains(word))) {
-            Some((other, same)) if *other == name => same.push(id),
-            Some(_) => {}
-            None => groups.push((name, vec![id])),
-        }
-    }
-    let rest = text.iter().filter(|word| !groups.iter().any(|(name, _)| name.contains(word))).cloned().collect();
-    (groups.into_iter().map(|(_, same)| same).collect(), rest)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_in_a_search() {
-        let [berg, holm, leo] = [1, 2, 3].map(Uuid::from_u128);
-        let names = [(berg, "Anna Berg".into()), (holm, "Anna Holm".into()), (leo, "Leo".into())];
-        let find = |text| people(&words(text), &names);
-        assert_eq!(find("Anna, on the beach"), (vec![vec![berg, holm]], words("on the beach")));
-        assert_eq!(find("anna berg and LEO"), (vec![vec![berg], vec![leo]], words("and")));
-        assert_eq!(find("Leopard on a berg"), (vec![], words("leopard on a berg")));
     }
 }

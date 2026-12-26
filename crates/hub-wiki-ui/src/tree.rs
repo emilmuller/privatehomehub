@@ -7,8 +7,18 @@ use hub_ui::search_key;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row<'a> {
-    Folder { path: String, name: String, depth: usize, is_open: bool },
-    Page { card: &'a WikiCard, depth: usize },
+    /// `conflicts` are those on all the pages in it.
+    Folder {
+        path: String,
+        name: String,
+        depth: usize,
+        is_open: bool,
+        conflicts: u32,
+    },
+    Page {
+        card: &'a WikiCard,
+        depth: usize,
+    },
 }
 
 #[derive(Default)]
@@ -18,8 +28,13 @@ struct Folder<'a> {
     pages: Vec<&'a WikiCard>,
 }
 
-/// Folders first, and everything by its name. What is in a folder that is `folded` is left out.
-pub fn rows<'a>(cards: impl IntoIterator<Item = &'a WikiCard>, folded: &HashSet<String>) -> Vec<Row<'a>> {
+/// Folders first, and everything by its name. What is in a folder that is `folded` is left out, unless it was closed a
+/// moment ago.
+pub fn rows<'a>(
+    cards: impl IntoIterator<Item = &'a WikiCard>,
+    folded: &HashSet<String>,
+    just_closed: &dyn Fn(&str) -> bool,
+) -> Vec<Row<'a>> {
     let mut root = Folder::default();
     for card in cards {
         let steps = card.folder.split('/').filter(|step| !step.is_empty());
@@ -29,28 +44,41 @@ pub fn rows<'a>(cards: impl IntoIterator<Item = &'a WikiCard>, folded: &HashSet<
         folder.pages.push(card);
     }
     let mut rows = Vec::new();
-    root.put(&mut rows, "", 0, folded);
+    root.put(&mut rows, "", 0, folded, just_closed);
     rows
 }
 
 impl<'a> Folder<'a> {
-    fn put(mut self, rows: &mut Vec<Row<'a>>, above: &str, depth: usize, folded: &HashSet<String>) {
+    fn put(
+        mut self,
+        rows: &mut Vec<Row<'a>>,
+        above: &str,
+        depth: usize,
+        folded: &HashSet<String>,
+        just_closed: &dyn Fn(&str) -> bool,
+    ) {
         for (name, folder) in self.folders.into_values() {
             let path = if above.is_empty() { name.clone() } else { format!("{above}/{name}") };
             let is_open = !folded.contains(&path);
-            rows.push(Row::Folder { path: path.clone(), name, depth, is_open });
-            if is_open {
-                folder.put(rows, &path, depth + 1, folded);
+            let conflicts = folder.conflicts();
+            rows.push(Row::Folder { path: path.clone(), name, depth, is_open, conflicts });
+            if is_open || just_closed(&path) {
+                folder.put(rows, &path, depth + 1, folded, just_closed);
             }
         }
         self.pages.sort_by_cached_key(|card| search_key(&card.name));
         rows.extend(self.pages.into_iter().map(|card| Row::Page { card, depth }));
     }
+
+    fn conflicts(&self) -> u32 {
+        let below = self.folders.values().map(|(_, folder)| folder.conflicts());
+        below.chain(self.pages.iter().map(|card| card.open)).sum()
+    }
 }
 
 /// Every folder there is, also those that only have other folders in them.
 pub fn folders<'a>(cards: impl IntoIterator<Item = &'a WikiCard>) -> Vec<String> {
-    let all = rows(cards, &HashSet::new()).into_iter();
+    let all = rows(cards, &HashSet::new(), &|_| false).into_iter();
     all.filter_map(|row| if let Row::Folder { path, .. } = row { Some(path) } else { None }).collect()
 }
 
@@ -103,14 +131,22 @@ mod tests {
             card("Family", "Emma"),
             card("House", "Address"),
         ];
-        let all = rows(&cards, &HashSet::new());
+        let all = rows(&cards, &HashSet::new(), &|_| false);
         assert_eq!(
             drawn(&all),
             ["Family/", " Émilie", " Emma", "House/", " Kitchen/", "  Dishwasher", " Address", " Boiler", "Wi-Fi"]
         );
         let folded = HashSet::from(["House".to_owned()]);
-        assert_eq!(drawn(&rows(&cards, &folded)), ["Family/", " Émilie", " Emma", "House", "Wi-Fi"]);
+        let shown = |just_closed: bool| drawn(&rows(&cards, &folded, &|_| just_closed));
+        assert_eq!(shown(false), ["Family/", " Émilie", " Emma", "House", "Wi-Fi"]);
+        assert_eq!(shown(true).len(), all.len());
         assert_eq!(folders(&cards), ["Family", "House", "House/Kitchen"]);
+
+        // A folder says what waits for somebody in it, also deep down.
+        let cards = cards.map(|card| WikiCard { open: u32::from(card.name.starts_with(['D', 'B'])), ..card });
+        let in_folder = |row: &Row<'_>| if let Row::Folder { conflicts, .. } = row { Some(*conflicts) } else { None };
+        let conflicts: Vec<u32> = rows(&cards, &folded, &|_| true).iter().filter_map(in_folder).collect();
+        assert_eq!(conflicts, [0, 2, 1]);
         assert!(fits(&cards[3], "emilie know") && !fits(&cards[3], "emma"));
     }
 }

@@ -20,13 +20,13 @@ use hub_client::{
     Session,
     protocol::{
         Audience,
-        ai::{AiModel, AiProtocol, AiProvider, AiSettings, ConversationState, NewConversation},
+        ai::{AiModel, AiPrice, AiProtocol, AiProvider, AiSettings, ConversationState, NewConversation},
     },
 };
 use jiff::ToSpan;
 use serde_json::{Value, json};
 
-use crate::{coding, day, ideas, letters, mail, projects, tasks, wiki};
+use crate::{coding, day, designs, ideas, letters, mail, pretend_web, projects, tasks, wiki};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -39,6 +39,9 @@ pub const NAME: &str = "Pretend";
 
 /// The provider that counts as one outside of the home.
 const ELSEWHERE: &str = "Pretend elsewhere";
+
+/// The provider that searches the web, and its model.
+const SEARCHER: &str = "Pretend search";
 
 /// A model whose account is always empty, to see how others step in for it.
 const BROKE: &str = "pretend-broke";
@@ -58,7 +61,10 @@ pub struct Say {
 /// Runs for as long as the test home does.
 pub async fn start(hub: SocketAddr) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(address(hub)).await.context("another test home runs already")?;
-    let app = Router::new().route("/v1/chat/completions", post(answer)).route("/v1/models", get(models));
+    let app = Router::new()
+        .route("/v1/chat/completions", post(answer))
+        .route("/v1/models", get(models))
+        .merge(pretend_web::router(address(hub)));
     tokio::spawn(async move { axum::serve(listener, app).await });
     Ok(())
 }
@@ -96,14 +102,34 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
     let outside = AiProvider {
         name: ELSEWHERE.into(),
         address: provider.address.as_ref().map(|address| address.replace("127.0.0.1", "0.0.0.0")),
+        // Who wants a key wants money, so there are costs and limits to look at.
+        key: Some("pretend".into()),
+        has_key: true,
         ..provider.clone()
     };
-    settings.providers.extend([provider, outside]);
+    let searcher = AiProvider {
+        name: SEARCHER.into(),
+        protocol: AiProtocol::Claude,
+        address: Some(format!("http://{}", address(hub))),
+        key: Some("pretend".into()),
+        has_key: true,
+    };
+    settings.providers.extend([provider, outside, searcher]);
     let quick = AiModel { name: format!("{NAME}, quick"), model: "pretend-quick".into(), ..model.clone() };
     let broke =
         AiModel { name: format!("{NAME}, broke"), provider: ELSEWHERE.into(), model: BROKE.into(), ..model.clone() };
-    settings.models.splice(0..0, [model, quick, broke]);
-    settings.standins = vec![format!("{NAME}, quick")];
+    let price = Some(AiPrice { input: 4., cached: 0.2, output: 20. });
+    let paid = AiModel { name: format!("{NAME}, paid"), provider: ELSEWHERE.into(), price, ..model.clone() };
+    let search = AiModel {
+        name: SEARCHER.into(),
+        provider: SEARCHER.into(),
+        model: pretend_web::MODEL.into(),
+        web_search: true,
+        price: Some(AiPrice { input: 0.1, cached: 0.01, output: 0.5 }),
+        ..model.clone()
+    };
+    settings.models.splice(0..0, [model, quick, broke, paid, search]);
+    settings.standins = vec![format!("{NAME}, quick"), SEARCHER.into()];
     let small_model = Some(NAME.into());
     ai.change_settings(&AiSettings { small_model, ..settings }).await?;
     Ok(())
@@ -116,8 +142,8 @@ pub async fn is_used(owner: &Session) -> anyhow::Result<bool> {
 
 /// Leaves only what is not pretended.
 pub fn take_out(settings: &mut AiSettings) {
-    settings.providers.retain(|provider| ![NAME, ELSEWHERE].contains(&provider.name.as_str()));
-    settings.models.retain(|model| ![NAME, ELSEWHERE].contains(&model.provider.as_str()));
+    settings.providers.retain(|provider| ![NAME, ELSEWHERE, SEARCHER].contains(&provider.name.as_str()));
+    settings.models.retain(|model| ![NAME, ELSEWHERE, SEARCHER].contains(&model.provider.as_str()));
     let is_there = |name: &String| settings.models.iter().any(|model| model.name == *name);
     settings.small_model = settings.small_model.take().filter(is_there);
     settings.standins.retain(is_there);
@@ -140,7 +166,8 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
     }
     projects::fill(owner).await?;
     tasks::fill(owner).await?;
-    change_the_app(owner).await
+    change_the_app(owner).await?;
+    designs::fill(owner).await
 }
 
 /// Lets it add something to pages of the app, as a family would want it.
@@ -250,7 +277,7 @@ pub fn be_watched() {
     IS_WATCHED.store(true, Ordering::Relaxed);
 }
 
-async fn pause(milliseconds: u64) {
+pub async fn pause(milliseconds: u64) {
     if IS_WATCHED.load(Ordering::Relaxed) {
         tokio::time::sleep(Duration::from_millis(milliseconds)).await;
     }
@@ -286,9 +313,13 @@ fn decide(messages: &[Value]) -> Say {
     // The hub shows a chat as lines that begin with the time, and the last one is what is new.
     let last = question.lines().rfind(|line| line.starts_with('[')).unwrap_or_default();
     if is_told("Decide whether the AI should say something now") {
-        let is_for_me =
-            ["dentist", "shopping list", "pack", "remind", "electricity"].iter().any(|word| last.contains(word));
+        let is_for_me = ["dentist", "shopping list", "pack", "remind", "electricity", "snow"]
+            .iter()
+            .any(|word| last.contains(word));
         return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
+    }
+    if is_told("Decide whether that needs a yes") {
+        return Say { text: if about("order") { "yes" } else { "no" }, ..Say::default() };
     }
     if is_told("Somebody writes to their assistant") {
         return Say { text: goes_to(&question), ..Say::default() };
@@ -362,6 +393,8 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("write its title") {
         let text = match () {
+            () if about("order the stroller") => "Order the stroller",
+            () if about("stroller") => "Price of a travel stroller",
             () if about("engineer-visit") => "Engineer visit from FibreNet",
             () if about("football-season") => "Football in spring",
             () if about("oliver") => "Oliver's birthday party",
@@ -369,6 +402,12 @@ fn decide(messages: &[Value]) -> Say {
             () if about("this weekend") => "Ideas for the weekend",
             () if about("birthday page") || about("pocket money") => coding::title(&question),
             () if about("birthday") => "Planning a birthday",
+            () if about("boarding pass") => "The flight to Lisbon",
+            () if about("bread") => "Bread in the oven",
+            () if about("next bus") => "The next bus",
+            () if about("mortgage") => "The mortgage",
+            () if about("sits where") => "Seats at the table",
+            () if about("postcard") => "A postcard",
             () if about("game night") => "A page for game nights",
             () if about("shopping") => "Added to the shopping list",
             () if about("who drives") => "Drivers for events",
@@ -395,6 +434,9 @@ fn decide(messages: &[Value]) -> Say {
     {
         return say;
     }
+    if let Some(say) = designs::turn(&question, turn) {
+        return say;
+    }
     if about("who drives") {
         return drivers().turn(turn);
     }
@@ -418,6 +460,17 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("electricity") {
         return piece("This is best shown as a chart.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
+    }
+    if about("order the stroller") {
+        // The hub may add a note after the result.
+        let result = messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
+        return pretend_web::order(result.as_deref());
+    }
+    if about("in the shop") {
+        return pretend_web::in_the_shop(turn);
+    }
+    if about("stroller") {
+        return pretend_web::stroller(turn);
     }
     if about("every departure") {
         return departures(turn);
@@ -504,6 +557,14 @@ fn in_a_chat(last: &str, turn: usize) -> Say {
         _ if about("dentist") => {
             Say { text: "Leo has a dentist appointment on Wednesday from 14:15 to 15:00.", ..Say::default() }
         }
+        // Whoever comes second has read the answer of the other one, and knows something that is not in it.
+        _ if about("snow") && about("(the ai of ") => {
+            Say { text: "The last part of the road is steep, so take snow chains.", ..Say::default() }
+        }
+        _ if about("snow") => Say {
+            text: "There's about 30 cm on the ground, and another 10 cm of snow is expected on Saturday.",
+            ..Say::default()
+        },
         _ if about("shopping list") => shopping(turn),
         _ if about("pack") => packing(last, turn),
         _ if about("electricity") => piece("", ELECTRICITY, "Electricity", ELECTRICITY_CODE),

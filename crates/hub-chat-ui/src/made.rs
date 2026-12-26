@@ -6,8 +6,8 @@ use hub_client::protocol::{
     ai::{Absence, Cost, CostOf, Instead, Made},
 };
 
-/// Which model it was, how long it took and what it cost, in a few words.
-pub fn in_short(made: &[Made]) -> Option<SharedString> {
+/// Which model it was, how many milliseconds all of it took and what it cost, in a few words.
+pub fn in_short(made: &[Made], took: u64) -> Option<SharedString> {
     let mut names: Vec<&str> = Vec::new();
     for one in made {
         if !names.contains(&one.by.name.as_str()) {
@@ -22,7 +22,7 @@ pub fn in_short(made: &[Made]) -> Option<SharedString> {
         Some((standin, instead)) => format!("{standin}{place}, fallback for {}", instead.of),
         None => format!("{}{place}", names.join(" and ")),
     };
-    let seconds = made.iter().map(|one| one.milliseconds).sum::<u64>().div_ceil(1000);
+    let seconds = took.div_ceil(1000);
     let time = if seconds < 90 { format!("{seconds} s") } else { format!("{} min", (seconds + 30) / 60) };
     let mut words = format!("{who} · {time}");
     let dollars = made.iter().map(|one| one.dollars).sum::<f64>();
@@ -32,17 +32,16 @@ pub fn in_short(made: &[Made]) -> Option<SharedString> {
     Some(words.into())
 }
 
-/// What left the home, one line for each place where it went: `duckduckgo.com: Web search: “…”`.
+/// What left the home, one line for each thing and where it went: `duckduckgo.com: Web search: “…”`.
 pub fn sent_in_full(all: &[Sent]) -> Vec<SharedString> {
-    let mut lines: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut lines: Vec<SharedString> = Vec::new();
     for Sent { to, what } in all {
-        match lines.iter_mut().find(|(known, _)| known == to) {
-            Some((_, whats)) if whats.contains(&what.as_str()) => {}
-            Some((_, whats)) => whats.push(what),
-            None => lines.push((to, vec![what])),
+        let line = format!("{to}: {what}").into();
+        if !lines.contains(&line) {
+            lines.push(line);
         }
     }
-    lines.into_iter().map(|(to, whats)| format!("{to}: {}", whats.join(", ")).into()).collect()
+    lines
 }
 
 /// What the providers of the models got, which is all that the models read, unless they run at home.
@@ -77,9 +76,9 @@ pub fn costs(made: &[Made]) -> Vec<SharedString> {
             CostOf::Background => "Background",
             CostOf::Conversation => "Conversation",
             CostOf::Output => "Output",
-            CostOf::WebSearch => return format!("Web search: ${dollars:.4}").into(),
+            CostOf::WebSearch => return format!("Web search: {}", in_parts_of_a_cent(dollars)).into(),
         };
-        format!("{name}: ${dollars:.4} ({} tokens)", thousands(tokens)).into()
+        format!("{name}: {} ({} tokens)", in_parts_of_a_cent(dollars), thousands(tokens)).into()
     };
     all.into_iter().map(line).collect()
 }
@@ -90,8 +89,13 @@ fn thousands(count: u64) -> String {
     parts.join("\u{202f}")
 }
 
-fn price(dollars: f64) -> String {
+pub fn price(dollars: f64) -> String {
     if dollars < 0.01 { "less than $0.01".into() } else { format!("${dollars:.2}") }
+}
+
+/// To a hundredth of a cent, for whoever wants to know what the parts of an answer cost.
+fn in_parts_of_a_cent(dollars: f64) -> String {
+    if dollars < 0.0001 { "less than $0.0001".into() } else { format!("${dollars:.4}") }
 }
 
 /// The same for each model, with everything there is to know.
@@ -112,8 +116,9 @@ pub fn in_full(made: &[Made]) -> Vec<SharedString> {
     }
     let words = |(sum, times): (Made, usize)| {
         let place = if sum.by.at_home { "local" } else { "cloud" };
+        let place = if sum.by.own { format!("{place}, your account") } else { place.to_owned() };
         let times = if times == 1 { "1 request".to_owned() } else { format!("{times} requests") };
-        let cost = if sum.dollars > 0. { format!("${:.4}", sum.dollars) } else { "free".into() };
+        let cost = if sum.dollars > 0. { in_parts_of_a_cent(sum.dollars) } else { "free".into() };
         format!(
             "{} ({}), {}, {place}. {times}. Input: {} tokens ({} cached). Output: {} tokens. Cost: {cost}.",
             sum.by.name,

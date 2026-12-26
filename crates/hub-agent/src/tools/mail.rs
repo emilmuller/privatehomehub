@@ -6,10 +6,11 @@
 
 use hub_protocol::{
     Audience, Destination, File,
-    ai::Area,
+    ai::{AiUse, Area},
     mail::{
-        Begins, Change, ChangeThreads, Doubt, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Label,
-        Last, Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread, ThreadLine, Threads,
+        Author, Begins, Change, ChangeThreads, Deed as Happened, Doubt, Draft, DraftContent, DraftState, FindThreads,
+        FolderRole, Kind, Label, Last, Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread,
+        ThreadLine, Threads,
     },
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -24,6 +25,7 @@ use crate::{
     books::{Body, Talk, text_of},
     chat, clock,
     deeds::{HubRequest, in_an_address},
+    recorder,
     secrecy::Secrecy,
     unasked::Back,
 };
@@ -31,6 +33,8 @@ use crate::{
 /// How much of one mail the AI reads if it does not ask for all of it, and of a conversation, in characters.
 const OF_A_MAIL: usize = 12_000;
 const OF_A_CONVERSATION: usize = 40_000;
+/// How much of what happened to a conversation it reads.
+const MOST_DEEDS: usize = 30;
 
 pub(super) async fn ask<T: DeserializeOwned>(
     account: &Account,
@@ -104,8 +108,9 @@ pub struct BrowseMailInput {
     label: Option<String>,
     #[serde(default)]
     only_unread: bool,
-    /// Only what fits this, the way it's written in mail programs: from:, to:, subject:, has:attachment, filename:,
-    /// after:2026-03-01, before:, newer_than:30d, older_than:, is:read, is:flagged.
+    /// Only what fits this, the way it's written in mail programs: from:, to: and with: an address, a name or who it is to
+    /// them, such as from:mother, subject:, has:attachment, filename:, after:2026-03-01, before:, newer_than:30d,
+    /// older_than:, is:read, is:flagged.
     #[serde(default)]
     fits: Option<String>,
     /// The address of one of their mailboxes, if they have several and mean one.
@@ -189,8 +194,25 @@ impl Job for BrowseMail {
         unread or flagged, what waits for an answer, what they have to do, and what is from someone or from a certain time, with the ids of \
         the conversations. To find mail about something, use search with the kind mail.";
 
-    fn title(_: &Self::Input) -> String {
-        "Checking the mail".into()
+    fn title(input: &Self::Input) -> String {
+        let place = match input.place {
+            Where::Everywhere => None,
+            Where::Inbox => Some("inbox"),
+            Where::ToAnswer => Some("needs a reply"),
+            Where::ToDo => Some("to do"),
+            Where::Flagged => Some("flagged"),
+            Where::Snoozed => Some("snoozed"),
+            Where::Sent => Some("sent"),
+            Where::Archive => Some("archive"),
+            Where::Spam => Some("spam"),
+            Where::Trash => Some("trash"),
+        };
+        let given = [place, input.only_unread.then_some("unread"), input.label.as_deref(), input.fits.as_deref()];
+        let given: Vec<_> = given.into_iter().chain([input.mailbox.as_deref()]).flatten().collect();
+        if given.is_empty() {
+            return "Checking the mail".into();
+        }
+        format!("Checking the mail: {}", first_words(&given.join(", "), 120))
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -224,8 +246,14 @@ impl Job for BrowseMail {
             }
             None => place,
         };
-        let find =
-            FindThreads { place, mailbox, words: input.fits.unwrap_or_default(), unread: input.only_unread, after };
+        let find = FindThreads {
+            place,
+            mailbox,
+            words: input.fits.unwrap_or_default(),
+            unread: input.only_unread,
+            person: None,
+            after,
+        };
         let found: Threads = post(work, "/mail/threads/find", &find).await?;
         let closed = closed(mailboxes.iter().filter(|one| mailbox.is_none_or(|id| id == one.id)));
         if found.threads.is_empty() {
@@ -257,6 +285,25 @@ pub struct ReadMailInput {
     /// The id of one mail in it, to read all of it, with the earlier mails that it repeats.
     #[serde(default)]
     whole: Option<Uuid>,
+    /// Also says who sorted, moved or changed it, when and why. For questions such as why it's in spam or who archived it.
+    #[serde(default)]
+    history: bool,
+}
+
+/// What happened to a conversation, as the AI reads it. An address or a reason can come from whoever wrote the mail.
+fn happened(deed: &Happened, zone: &TimeZone) -> String {
+    let by = match &deed.by {
+        Author::Person => "the person".to_owned(),
+        Author::Assistant => "you, because the person asked".into(),
+        Author::Sorter => "the AI that sorts new mail".into(),
+        Author::Rule { id, .. } => format!("the rule {id}"),
+        Author::Hub => "the hub, without any AI".into(),
+        Author::Service => "the mail service, before the mail came to the hub".into(),
+        Author::Elsewhere => "another program, a phone or the mail service".into(),
+    };
+    let did: Vec<_> = deed.did.iter().map(|did| did.in_words(|at| clock::written(at, zone))).collect();
+    let why = deed.why.as_ref().map(|why| format!(". Reason: {}", first_words(why, 300))).unwrap_or_default();
+    format!("- [{}] {} by {by}{why}\n", clock::written(deed.at, zone), first_words(&did.join(", "), 400))
 }
 
 /// A mail as the AI reads it. Whatever is written in one, only the hub can begin a line without a space.
@@ -301,6 +348,7 @@ impl Job for ReadMail {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let thread: Thread = get(work, format!("/mail/threads/{}", input.id)).await?;
+        recorder::about([&*thread.line.subject]);
         let zone = zone(work).await?;
         if let Some(whole) = input.whole {
             let mail = thread.mails.iter().find(|mail| mail.id == whole);
@@ -324,6 +372,14 @@ impl Job for ReadMail {
             shown.push(format!("{earlier} earlier mails, to read with whole: {}\n", ids.join(", ")));
         }
         shown.reverse();
+        if input.history {
+            let history: Vec<Happened> = get(work, format!("/mail/threads/{}/history", thread.line.id)).await?;
+            let lines: String = history.iter().take(MOST_DEEDS).map(|deed| happened(deed, &zone)).collect();
+            shown.push(match lines.is_empty() {
+                true => "The hub knows nothing about what happened to it before.\n".into(),
+                false => format!("What happened to it, the newest first:\n{lines}"),
+            });
+        }
         let text = format!("“{}”\n\n{}", first_words(&thread.line.subject, 300), shown.join("\n"));
         Ok(Output::new(text, Secrecy::Own))
     }
@@ -353,6 +409,7 @@ impl Job for KeepMailFile {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let to = Destination { space: Audience::Private, parent: None };
         let kept: File = post(work, &format!("/mail/mails/{}/files/{}/keep", input.mail, input.file), &to).await?;
+        recorder::about([&*kept.name]);
         Ok(Output::new(format!("“{}” is in their files, with the id {}.", kept.name, kept.id), Secrecy::Own))
     }
 }
@@ -558,6 +615,7 @@ impl Job for ChangeMail {
             for id in &input.ids {
                 threads.push(get(work, format!("/mail/threads/{id}")).await?);
             }
+            recorder::about(threads.iter().map(|thread| &*thread.line.subject));
             work.can_go_back(Back::Mail { changes: opposites(change, &threads, &mailboxes) }).await?;
         }
         let _: Value = post(work, "/mail/threads/change", &ChangeThreads { threads: input.ids, change }).await?;
@@ -603,13 +661,13 @@ pub struct WriteMailInput {
 async fn receiver(work: &Work, written: &str) -> Result<Party, Failure> {
     let written = written.trim();
     if let Some((name, address)) = written.trim_end_matches('>').rsplit_once('<') {
-        return Ok(Party { name: name.trim().trim_matches('"').into(), address: address.trim().into() });
+        return Ok(Party::new(name.trim().trim_matches('"'), address.trim()));
     }
     let mut found: Vec<Party> = get(work, format!("/mail/people?beginning={}", in_an_address(written))).await?;
     if written.contains('@') {
         // With the name that they know.
         let known = found.into_iter().find(|party| party.address.eq_ignore_ascii_case(written));
-        return Ok(known.unwrap_or_else(|| Party { name: String::new(), address: written.into() }));
+        return Ok(known.unwrap_or_else(|| Party::new("", written)));
     }
     match found.len() {
         1 => Ok(found.remove(0)),
@@ -855,7 +913,7 @@ async fn says_too_much(work: &Work, letter: &Letter) -> Result<Option<String>, F
     let head = account.books.talk(work.talk.shown.id).await?.and_then(|talk| talk.head);
     let path = account.books.path(head).await?;
     let told = path.iter().filter_map(|entry| match &entry.body {
-        Body::Person { content, .. } => Some(text_of(content)),
+        Body::Person { content, pressed: None, .. } => Some(text_of(content)),
         _ => None,
     });
     let question = format!(
@@ -864,7 +922,7 @@ async fn says_too_much(work: &Work, letter: &Letter) -> Result<Option<String>, F
         cut(&told.collect::<Vec<_>>().join("\n\n"), OF_A_MAIL),
         letter.whole()
     );
-    let line = account.hub.settings.small_line(account.books.model().await?.as_deref());
+    let line = account.line_for(AiUse::Reading).await?;
     let occasion = account.part_of(&work.talk.shown, "Checked an email for private information");
     let job = "whether an email says too much";
     let answer = chat::ask(account, &line, job, &occasion, SAYS_TOO_MUCH, question).await;
@@ -937,12 +995,13 @@ impl Job for SendMail {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        as_it_was(work, &input).await?;
+        let letter = as_it_was(work, &input).await?;
+        recorder::about([&*letter.draft.content.subject]);
         // Checked once more where it is sent, because somebody can be writing on it right now.
         let how = input.how(work).await?;
         let draft: Draft = post(work, &format!("/mail/drafts/{}/send", input.draft), &how).await?;
         Ok(match draft.state {
-            DraftState::Waiting { until } if how.at.is_some() => {
+            DraftState::Waiting { until, .. } if how.at.is_some() => {
                 let at = clock::written(until, &zone(work).await?);
                 format!("It will be sent on {at}. Until then the person can stop it under Mail, in Drafts.").into()
             }

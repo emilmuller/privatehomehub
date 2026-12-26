@@ -1,18 +1,22 @@
-//! Choosing the AI of the home. Only the person who runs the hub can do that.
+//! Choosing the AI of the home, which only administrators can do, and the models that people bring for themselves.
 //!
 //! - `source` is where an AI can come from, and `adding` connects it.
 //! - `models` is which ones there are, what each is for, and who steps in when one does not answer.
 //! - `services` is where they run, with their keys, and `limits` what they may cost and do.
+//! - `own` is what somebody brought for themselves. It uses the same parts.
+//! - `web` is who searches the web when the models can't.
 //! - `search` is about the models that the search uses, and has nothing to do with the others.
 
 mod adding;
 mod limits;
 mod models;
+mod own;
 mod search;
 mod services;
 mod source;
+mod web;
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Context, Entity, EventEmitter, SharedString, Window, div, px};
@@ -20,40 +24,63 @@ use hub_app::{Account, Loaded, Part, Section, could_not_load, failure, keep_in, 
 use hub_client::{
     Error, Session,
     protocol::{
-        ProblemCode,
-        ai::{AiProvider, AiSettings, AiSpending, AiTrouble},
+        PersonSummary, ProblemCode,
+        ai::{AiProvider, AiSettings, AiSpending, AiTrouble, AiUses, ChosenBy, MyAiSpending},
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, motion::Rise, page, progress_ring,
-    row, smooth,
+    ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, fold_arrow, motion::Rise, page,
+    place, progress_ring, row, smooth, wide,
 };
 
 use adding::Adding;
 use models::Details;
+pub use own::OWN_MODELS;
 use search::Search;
 use source::Source;
+use web::Choosing;
+
+use crate::uses::{Shown, list};
 
 /// Everything about the models, in the window with the settings.
 pub const MODELS: Section =
     Section::new("ai-models", "AI models", Icon::Chip, Setup::open).for_administrators().setting().parts(&[
         Part::of("Providers", Icon::Chip),
+        Part::of("Models by task", Icon::Chip),
         Part::of("Fallback models", Icon::Chip),
+        Part::of("Web search", Icon::Search),
         Part::of("Usage and limits", Icon::Chip),
         Part::of("Embedding model", Icon::Search).entered(Setup::enter_advanced),
         Part::of("Reranker", Icon::Search).entered(Setup::enter_advanced),
     ]);
 
+/// Where it stands, and for whom.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// A page of the settings, for the home.
+    Page,
+    /// Where the first AI of the home is still missing.
+    Welcome,
+    /// In the settings, for whoever looks at it.
+    Own,
+}
+
 pub struct Setup {
-    /// Whether it is a page of the settings. Otherwise it stands where the first AI is still missing.
-    is_page: bool,
+    place: Place,
     settings: Loaded<AiSettings>,
     spending: Loaded<AiSpending>,
+    /// What this person has cost. Only where it is about them.
+    mine: Loaded<MyAiSpending>,
+    /// Everyone at home, for the limits.
+    people: Loaded<Vec<PersonSummary>>,
+    uses: Loaded<AiUses>,
     troubles: Vec<AiTrouble>,
     /// Programs on the hub that run a model.
     at_home: Vec<AiProvider>,
     adding: Option<Adding>,
     details: Option<Details>,
+    /// Another service for the web search that still needs something.
+    choosing: Option<Choosing>,
     /// The models that find things, as soon as somebody wants to see what is advanced.
     search: Option<Entity<Search>>,
     is_advanced: bool,
@@ -77,7 +104,9 @@ fn explain(error: &Error, cx: &mut App) -> SharedString {
 fn heading(title: &'static str, text: &'static str, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
     div()
+        .relative()
         .pt(px(12.))
+        .child(place(title.into()))
         .child(div().text_subtitle(&style).child(title))
         .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text))
 }
@@ -86,20 +115,28 @@ impl Setup {
     /// As the hub has it now, whenever somebody comes to the page.
     fn open(window: &mut Window, cx: &mut App) -> AnyView {
         let page = Self::of(window, cx);
-        page.update(cx, |_, cx| Self::load(cx));
+        page.update(cx, |this, cx| this.load(cx));
         page.into()
     }
 
-    fn load(cx: &mut Context<Self>) {
+    fn load(&self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        let costs = ai.clone();
+        if self.place == Place::Own {
+            let costs = ai.clone();
+            Loaded::fetch(cx, |this: &mut Self| &mut this.mine, async move { costs.my_spending().await });
+            return Loaded::fetch(cx, |this: &mut Self| &mut this.settings, async move { ai.own_settings().await });
+        }
+        let session = Account::session(cx);
+        Loaded::fetch(cx, |this: &mut Self| &mut this.people, async move { session.people().await });
+        let (costs, uses) = (ai.clone(), ai.clone());
+        Loaded::fetch(cx, |this: &mut Self| &mut this.uses, async move { uses.uses().await });
         Loaded::fetch(cx, |this: &mut Self| &mut this.spending, async move { costs.spending().await });
         Loaded::fetch(cx, |this: &mut Self| &mut this.settings, async move { ai.settings().await });
     }
 
     /// The page of the settings.
     fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
-        keep_in(window, cx, |window, cx| Self::new(true, window, cx))
+        keep_in(window, cx, |_, cx| Self::new(Place::Page, cx))
     }
 
     fn enter_advanced(window: &mut Window, cx: &mut App) {
@@ -115,7 +152,6 @@ impl Setup {
     fn advanced(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let is_open = self.is_advanced;
-        let chevron = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
         let trouble = self.search.as_ref().and_then(|search| search.read(cx).trouble()).filter(|_| !is_open);
         let (icon, color) = match &trouble {
             Some(_) => (Icon::Warning, style.colors.waiting_text),
@@ -125,7 +161,7 @@ impl Setup {
             icon.size(px(20.)).text_color(color),
             "Advanced",
             trouble.unwrap_or_else(|| "Search models".into()),
-            vec![chevron.size(px(16.)).text_color(style.colors.text_tertiary).into_any_element()],
+            vec![fold_arrow(is_open, px(16.), cx)],
             true,
             cx,
         );
@@ -142,9 +178,18 @@ impl Setup {
         )
     }
 
-    pub fn new(is_page: bool, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        if cx.global::<Account>().me.role.is_in_charge() {
-            Self::load(cx);
+    pub fn new(place: Place, cx: &mut Context<Self>) -> Self {
+        let is_page = place == Place::Page;
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
+        if is_page || place == Place::Own {
+            cx.spawn(async move |this, cx| {
+                while this.update(cx, Self::look_after).is_ok() {
+                    cx.background_executor().timer(Duration::from_secs(15)).await;
+                }
+            })
+            .detach();
+        }
+        if is_in_charge && place != Place::Own {
             let ai = Account::session(cx).ai();
             let spending = |session: Session| async move { session.ai().spending().await };
             Loaded::follow(cx, &[], |this: &mut Self| &mut this.spending, spending);
@@ -160,39 +205,40 @@ impl Setup {
                 }
             })
             .detach();
-            if is_page {
-                cx.spawn(async move |this, cx| {
-                    while this.update(cx, Self::look_after).is_ok() {
-                        cx.background_executor().timer(Duration::from_secs(15)).await;
-                    }
-                })
-                .detach();
-            }
         }
-        let search = (is_page && cx.global::<Account>().me.role.is_in_charge()).then(|| {
+        let search = (is_page && is_in_charge).then(|| {
             let search = cx.new(Search::new);
             cx.observe(&search, |_, _, cx| cx.notify()).detach();
             search
         });
-        Self {
-            is_page,
+        let this = Self {
+            place,
             settings: Loaded::Loading,
             spending: Loaded::Loading,
+            mine: Loaded::Loading,
+            people: Loaded::Loading,
+            uses: Loaded::Loading,
             troubles: Vec::new(),
             at_home: Vec::new(),
             adding: None,
             details: None,
+            choosing: None,
             search,
             is_advanced: false,
             is_saving: false,
             problem: None,
+        };
+        if is_in_charge || place == Place::Own {
+            this.load(cx);
         }
+        this
     }
 
     /// Asks the hub whether a model does not answer.
     fn look_after(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.troubles().await });
+        let is_own = self.place == Place::Own;
+        let answer = online(cx, async move { if is_own { ai.own_troubles().await } else { ai.troubles().await } });
         cx.spawn(async move |this, cx| {
             if let Ok(troubles) = answer.await {
                 let _ = this.update(cx, |this, cx| {
@@ -207,10 +253,29 @@ impl Setup {
     }
 
     fn save(&mut self, settings: AiSettings, cx: &mut Context<Self>) {
+        self.save_and_use(settings, None, cx);
+    }
+
+    /// `first` is a model that this person wants to use from now on, by the provider and its name there.
+    fn save_and_use(&mut self, settings: AiSettings, first: Option<(String, String)>, cx: &mut Context<Self>) {
         self.is_saving = true;
         self.problem = None;
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.change_settings(&settings).await });
+        let is_own = self.place == Place::Own;
+        let answer = online(cx, async move {
+            if !is_own {
+                return ai.change_settings(&settings).await;
+            }
+            let settings = ai.change_own_settings(&settings).await?;
+            let is_first = |provider: &String, model: &String| {
+                first.as_ref().is_some_and(|(at, name)| at == provider && name == model)
+            };
+            // The hub may have given it another name.
+            if let Some(model) = settings.models.iter().find(|model| is_first(&model.provider, &model.model)) {
+                ai.choose_model(Some(model.name.clone())).await?;
+            }
+            Ok(settings)
+        });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -219,6 +284,11 @@ impl Setup {
                     Ok(settings) => {
                         this.settings = Loaded::Ready(settings);
                         this.adding = None;
+                        if this.place != Place::Own {
+                            let ai = Account::session(cx).ai();
+                            Loaded::fetch(cx, |this: &mut Self| &mut this.uses, async move { ai.uses().await });
+                        }
+                        this.choosing = None;
                         // Everybody gets a new chance.
                         this.troubles.clear();
                         cx.emit(Changed);
@@ -239,53 +309,91 @@ impl Setup {
         }
     }
 
+    /// Which of them does what, unless somebody chooses another one for themselves.
+    fn tasks(&self, settings: &AiSettings, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let uses = self.uses.ready().filter(|_| settings.models.len() > 1)?;
+        let this = cx.weak_entity();
+        let on_pick = move |what, model: Option<String>, cx: &mut App| {
+            let change = |settings: &mut AiSettings| {
+                settings.uses.remove(&what);
+                settings.uses.extend(model.map(|model| (what, model)));
+            };
+            let _ = this.update(cx, |this, cx| this.change(change, cx));
+        };
+        let shown = Shown {
+            uses,
+            now: &uses.home,
+            by: ChosenBy::Home,
+            models: settings.models.iter().map(|model| (model.name.clone(), false)).collect(),
+            spent: self.spending.ready().map(|spending| &spending.uses),
+            on_pick: Rc::new(on_pick),
+        };
+        let words = "Anyone at home can choose a different model for themselves.";
+        Some(div().flex().flex_col().gap(px(10.)).child(heading("Models by task", words, cx)).child(list(shown, cx)))
+    }
+
     /// The places an AI can come from.
     fn sources(&self, turn: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
-        div().flex().flex_wrap().w_full().gap(px(16.)).children(Source::ALL.into_iter().enumerate().map(
-            |(index, source)| {
-                let found = match (source, self.at_home.as_slice()) {
-                    (Source::Home, [first, ..]) => Some(format!("{} is running on your hub's computer", first.name)),
-                    _ => None,
-                };
-                let open = cx.listener(move |this, _, window, cx| this.add(source, window, cx));
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w(px(200.))
-                    .child(
-                        Tile::new(source.name(), format!("Use {}", source.name()), open)
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(px(40.))
-                                    .mb(px(16.))
-                                    .rounded(px(13.))
-                                    .bg(c.selected)
-                                    .border_1()
-                                    .border_color(c.selected_border)
-                                    .child(source.icon().size(px(20.)).text_color(c.accent_text)),
-                            )
-                            .child(div().pb(px(6.)).text_subtitle(&style).child(source.name()))
-                            .child(div().text_body(&style).text_color(c.text_secondary).child(source.about()))
-                            .children(found.map(|found| {
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(7.))
-                                    .pt(px(12.))
-                                    .text_caption(&style)
-                                    .text_color(c.text_secondary)
-                                    .child(Icon::Success.size(px(14.)))
-                                    .child(found)
-                            })),
-                    )
-                    .rise(("source", index), turn + index)
-            },
-        ))
+        const GAP: f32 = 16.;
+        const WIDTH: f32 = 200.;
+        // As wide as it likes if there is room, and otherwise under the others.
+        let part = |width: f32| div().flex().flex_grow_1().flex_shrink_1().flex_basis(wide(width)).min_w_0();
+        let tiles = Source::ALL.into_iter().enumerate().map(|(index, source)| {
+            let found = match (source, self.at_home.as_slice()) {
+                (Source::Home, [first, ..]) => Some(format!("{} is running on your hub's computer", first.name)),
+                _ => None,
+            };
+            let open = cx.listener(move |this, _, window, cx| this.add(source, window, cx));
+            part(WIDTH)
+                .child(
+                    Tile::new(source.name(), format!("Use {}", source.name()), open)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(px(40.))
+                                .mb(px(16.))
+                                .rounded(px(13.))
+                                .bg(c.selected)
+                                .border_1()
+                                .border_color(c.selected_border)
+                                .child(source.icon().size(px(20.)).text_color(c.accent_text)),
+                        )
+                        .child(div().pb(px(6.)).text_subtitle(&style).child(source.name()))
+                        .child(div().text_body(&style).text_color(c.text_secondary).child(source.about()))
+                        .children(found.map(|found| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(7.))
+                                .pt(px(12.))
+                                .text_caption(&style)
+                                .text_color(c.text_secondary)
+                                .child(Icon::Success.size(px(14.)))
+                                .child(found)
+                        })),
+                )
+                .rise(("source", index), turn + index)
+        });
+        // Two and two, so that no one is left alone in a row.
+        let mut tiles = tiles.peekable();
+        let mut pairs = Vec::new();
+        while tiles.peek().is_some() {
+            let pair: Vec<_> = tiles.by_ref().take(2).collect();
+            pairs.push(part(2. * WIDTH + GAP).flex_wrap().gap(px(GAP)).children(pair));
+        }
+        let words = "A provider gets each question, together with what the assistant looks up to answer it, such as events \
+                     or emails. With local AI, everything stays at home.";
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(div().flex().flex_wrap().gap(px(GAP)).children(pairs))
+            .child(div().text_caption(&style).text_color(c.text_secondary).child(words))
     }
 
     fn trouble(&self) -> impl IntoElement + use<> {
@@ -307,12 +415,15 @@ impl Setup {
             Some(settings) if settings.models.is_empty() => body.child(self.sources(0, cx)).child(self.advanced(cx)),
             Some(settings) => body
                 .child(self.models(settings, cx))
+                .children(self.tasks(settings, cx))
                 .child(self.standins(settings, cx))
                 .child(self.services(settings, cx))
+                .child(self.web(settings, cx))
                 .child(heading("Add a model", "From a provider or your own computer.", cx))
                 .child(self.sources(0, cx))
-                .child(heading("Usage and limits", "Set a monthly limit to control costs.", cx))
+                .child(heading("Usage and limits", "Costs this month, and limits for everyone at home.", cx))
                 .children(self.limit(settings, cx))
+                .children(self.people_limits(settings, cx))
                 .child(self.allowance(settings, cx))
                 .child(self.advanced(cx)),
         };
@@ -379,6 +490,10 @@ impl Setup {
 
 impl Render for Setup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.is_page { self.as_a_page(cx) } else { self.as_a_welcome(cx) }
+        match self.place {
+            Place::Page => self.as_a_page(cx),
+            Place::Welcome => self.as_a_welcome(cx),
+            Place::Own => self.as_own(cx),
+        }
     }
 }

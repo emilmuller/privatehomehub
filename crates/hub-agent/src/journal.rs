@@ -97,7 +97,12 @@ pub fn output(reply: &Reply) -> String {
     hidden::text(&parts.collect::<Vec<_>>().join("\n"))
 }
 
-pub fn made((model, choice): &Candidate, request: &Request<'_>, usage: Usage, milliseconds: u64) -> Made {
+pub fn made(
+    Candidate { model, choice, .. }: &Candidate,
+    request: &Request<'_>,
+    usage: Usage,
+    milliseconds: u64,
+) -> Made {
     Made {
         by: choice.clone(),
         dollars: cost(model, usage),
@@ -107,7 +112,6 @@ pub fn made((model, choice): &Candidate, request: &Request<'_>, usage: Usage, mi
         milliseconds,
         costs: costs(model, request, usage),
         instead: None,
-        is_simple: false,
     }
 }
 
@@ -134,7 +138,8 @@ fn costs(model: &Model, request: &Request<'_>, usage: Usage) -> Vec<Cost> {
     }
     let mut remembered = usage.cached;
     let read = parts.map(|(of, tokens)| {
-        let input = (tokens as f64 / sum * usage.input as f64).round() as u64;
+        // The shortest message is still a part of it, next to long instructions.
+        let input = ((tokens as f64 / sum * usage.input as f64).round() as u64).max(u64::from(tokens > 0));
         let cached = input.min(remembered);
         remembered -= cached;
         (of, input, Usage { input, cached, ..Usage::default() })
@@ -165,10 +170,18 @@ impl Shared {
         })
     }
 
-    /// Writes down what a model was asked for this, and what it answered.
-    pub(crate) async fn note_request(&self, occasion: &Occasion, request: &Request<'_>, reply: &Reply, made: Made) {
+    /// Writes down what a model was asked for this, and what it answered. People find it again under this id.
+    pub(crate) async fn note_request(
+        &self,
+        occasion: &Occasion,
+        request: &Request<'_>,
+        reply: &Reply,
+        made: Made,
+    ) -> Uuid {
+        let id = Uuid::now_v7();
         let request = ModelRequest { at: Timestamp::now(), made, input: input(request), output: output(reply) };
-        self.note(occasion.owners.clone(), occasion.entry.clone().asked(request)).await;
+        self.note(occasion.owners.clone(), occasion.entry.clone().asked(id, request)).await;
+        id
     }
 
     pub(crate) async fn note_problem(&self, occasion: &Occasion, problem: String) {

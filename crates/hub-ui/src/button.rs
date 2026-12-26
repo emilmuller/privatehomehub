@@ -8,10 +8,11 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Colors, Icon, StyledText,
+    cancel::hears_escape,
     focus::KeyboardFocus,
     frame::page_width,
     motion::{Late, Warm, blend, hovered},
-    parts::progress_ring_on,
+    parts::{fold_arrow, progress_ring_on},
     style::wide,
 };
 
@@ -47,6 +48,8 @@ pub struct Button {
     disabled: bool,
     held: bool,
     leads_to_menu: bool,
+    is_open: Option<bool>,
+    cancels: bool,
     hint: Option<SharedString>,
     on_click: Option<OnClick>,
 }
@@ -56,9 +59,19 @@ impl Button {
         Self { label: Some(label.into()), ..Self::empty(id.into()) }
     }
 
+    /// Leaves something as it was. Escape does the same for as long as this is shown.
+    pub fn cancel(id: impl Into<ElementId>) -> Self {
+        Self { cancels: true, ..Self::new(id, "Cancel") }
+    }
+
     /// A button with only an icon. `name` is what a screen reader says.
     pub fn icon_only(id: impl Into<ElementId>, icon: Icon, name: impl Into<SharedString>) -> Self {
         Self { icon: Some(icon), name: Some(name.into()), kind: Kind::Subtle, ..Self::empty(id.into()) }
+    }
+
+    /// Only the arrow that [`unfolds`](Self::unfolds) shows. `name` is what a screen reader says.
+    pub fn arrow_only(id: impl Into<ElementId>, is_open: bool, name: impl Into<SharedString>) -> Self {
+        Self { is_open: Some(is_open), name: Some(name.into()), kind: Kind::Subtle, ..Self::empty(id.into()) }
     }
 
     fn empty(id: ElementId) -> Self {
@@ -76,6 +89,8 @@ impl Button {
             disabled: false,
             held: false,
             leads_to_menu: false,
+            is_open: None,
+            cancels: false,
             hint: None,
             on_click: None,
         }
@@ -142,6 +157,12 @@ impl Button {
         self
     }
 
+    /// With an arrow that says whether what this button opens and closes below it is open.
+    pub fn unfolds(mut self, is_open: bool) -> Self {
+        self.is_open = Some(is_open);
+        self
+    }
+
     pub fn on_click(mut self, listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(listener));
         self
@@ -178,6 +199,9 @@ impl RenderOnce for Button {
         let radius = style.metrics.button_radius;
         let only_icon = self.label.is_none();
         let quiet = self.disabled || self.busy;
+        if self.cancels {
+            hears_escape(&self.id, self.on_click.clone().filter(|_| !quiet), window, cx);
+        }
         let name = self.name.clone().or_else(|| self.label.clone()).unwrap_or_default();
         let text = match self.kind {
             _ if self.disabled => c.text_disabled,
@@ -193,8 +217,9 @@ impl RenderOnce for Button {
             .hint
             .map(|hint| div().text_caption(&style).text_color(hint_color).font_weight(FontWeight::NORMAL).child(hint));
         let arrow = self.leads_to_menu.then(|| Icon::ChevronDown.size(px(12.)).plain().text_color(c.text_tertiary));
+        let folds = self.is_open.map(|is_open| fold_arrow(is_open, px(if only_icon { 16. } else { 12. }), cx));
         let words = div().flex().items_center().gap(px(7.));
-        let words = words.children(front).children(self.label).children(hint).children(arrow);
+        let words = words.children(front).children(self.label).children(hint).children(arrow).children(folds);
         // The ring takes the place of the words, so that the button keeps its size.
         let words = match self.busy {
             true => words.late("makes-room", |this, t| this.opacity(1. - t)).into_any_element(),
@@ -220,6 +245,7 @@ impl RenderOnce for Button {
             .id(self.id)
             .role(Role::Button)
             .aria_label(name)
+            .when_some(self.is_open, |this, is_open| this.aria_expanded(is_open))
             .relative()
             .flex()
             .flex_none()

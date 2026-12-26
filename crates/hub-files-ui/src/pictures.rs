@@ -16,8 +16,8 @@ use hub_client::{
     Error,
     protocol::{File, PreviewSize},
 };
-use hub_ui::is_text;
-use image::{Frame, RgbaImage, imageops::FilterType};
+use hub_ui::{for_screen, is_text};
+use image::{RgbaImage, imageops::FilterType};
 use uuid::Uuid;
 
 use crate::{moving::Movement, text::show_text};
@@ -26,6 +26,8 @@ use crate::{moving::Movement, text::show_text};
 const LOADING: usize = 8;
 /// In bytes, for everything not in view. A small preview takes about a megabyte, a large one eight.
 const ROOM: usize = 400 << 20;
+/// How many of the blurs that stand in for a picture. Together they are about as large as seventy small previews.
+const GLIMPSES: usize = 2000;
 /// Before asking again for a preview the hub could not give, such as while it gets its files back from a backup.
 const PAUSE: Duration = Duration::from_secs(4);
 
@@ -48,7 +50,8 @@ struct Kept {
 pub struct Pictures {
     user: Uuid,
     kept: HashMap<Key, Kept>,
-    glimpses: HashMap<Uuid, Arc<RenderImage>>,
+    /// And when each was last drawn.
+    glimpses: HashMap<Uuid, (Arc<RenderImage>, u64)>,
     /// The last one is wanted most, because it came into view last.
     wanted: Vec<Key>,
     loading: HashSet<Key>,
@@ -121,7 +124,9 @@ impl Pictures {
 
     /// The blur that stands in for a picture.
     pub fn glimpse(&mut self, id: Uuid, hash: &[u8]) -> Option<Arc<RenderImage>> {
-        if let Some(glimpse) = self.glimpses.get(&id) {
+        self.clock += 1;
+        if let Some((glimpse, used)) = self.glimpses.get_mut(&id) {
+            *used = self.clock;
             return Some(glimpse.clone());
         }
         let (width, height, pixels) = thumbhash::thumb_hash_to_rgba(hash).ok()?;
@@ -129,7 +134,7 @@ impl Pictures {
         // Enlarged smoothly here, because the graphics card would show the edges between the few pixels.
         let smooth = image::imageops::resize(&tiny, width as u32 * 3, height as u32 * 3, FilterType::CatmullRom);
         let image = for_screen(smooth);
-        self.glimpses.insert(id, image.clone());
+        self.glimpses.insert(id, (image.clone(), self.clock));
         Some(image)
     }
 
@@ -223,6 +228,14 @@ impl Pictures {
             cx.drop_image(old.picture.image, None);
         }
         self.kept.insert(key, Kept { picture, bytes, used: self.clock });
+        if self.glimpses.len() > GLIMPSES {
+            let mut used: Vec<u64> = self.glimpses.values().map(|(_, used)| *used).collect();
+            used.sort_unstable();
+            let since = used[used.len() - GLIMPSES / 2];
+            for (_, (image, _)) in self.glimpses.extract_if(|_, (_, used)| *used < since) {
+                cx.drop_image(image, None);
+            }
+        }
         if self.bytes > ROOM {
             let mut oldest: Vec<(u64, Key)> = self.kept.iter().map(|(key, kept)| (kept.used, *key)).collect();
             oldest.sort_unstable_by_key(|(used, _)| *used);
@@ -237,14 +250,6 @@ impl Pictures {
             }
         }
     }
-}
-
-/// The graphics card wants blue first.
-pub fn for_screen(mut pixels: RgbaImage) -> Arc<RenderImage> {
-    for pixel in pixels.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
-    Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
 }
 
 /// Opens a file from the hub: a text here, and everything else in the program this person likes to use for it.

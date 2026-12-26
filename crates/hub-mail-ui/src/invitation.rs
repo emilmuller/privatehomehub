@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui_kit::component::{input::InputState, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Entity, FontWeight, Hsla, SharedString, Window, div, px};
-use hub_app::{Account, HomePeople, can_undo, did_not_work, gone, online};
-use hub_calendar_ui::{open_event_of, when as said_when};
+use hub_app::{Account, can_undo, did_not_work, gone, online};
+use hub_calendar_ui::{here, open_event_of, when as said_when};
 use hub_client::{
     Session,
     protocol::{
@@ -14,7 +14,7 @@ use hub_client::{
         mail::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, ReplyIdea, Told},
     },
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Kind, StyledText, region, smooth};
+use hub_ui::{ActiveStyle, Button, Field, Icon, Kind, StyledText, region, smooth};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -184,7 +184,7 @@ fn is_open(one: &Invitation) -> bool {
 fn leaf(when: &When, is_open: bool, size: f32, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
-    let day = when.start().date();
+    let day = here(when).start().date();
     let (band, on_band) = if is_open { (c.accent, c.on_accent) } else { (c.selected, c.text_secondary) };
     div()
         .flex_none()
@@ -353,7 +353,7 @@ fn guests(all: &[Guest], cx: &App) -> AnyElement {
             .id(index)
             .relative()
             .flex_none()
-            .child(Avatar::new(name.clone()).of(HomePeople::called(&name, cx)).size(px(26.)))
+            .child(crate::who::avatar(&guest.party, px(26.)))
             .children(mark)
             .tooltip(move |window, cx| Tooltip::new(said.clone()).build(window, cx))
     });
@@ -393,7 +393,10 @@ fn that_day(one: &Invitation, cx: &App) -> Option<Div> {
     let c = &style.colors;
     let plans = one.plans.as_ref()?;
     let itself = DayPlan { title: one.details.title.clone(), when: one.when.clone(), clashes: false };
-    let mut day: Vec<(bool, &DayPlan)> = plans.iter().map(|plan| (false, plan)).chain([(true, &itself)]).collect();
+    // Whoever invites may live by other clocks.
+    let here_too = |plan: &DayPlan| DayPlan { when: here(&plan.when), ..plan.clone() };
+    let plans = plans.iter().map(|plan| (false, here_too(plan)));
+    let mut day: Vec<(bool, DayPlan)> = plans.chain([(true, here_too(&itself))]).collect();
     // What takes the whole day stands above the hours. On the same hour, the invitation comes first.
     day.sort_by_key(|(is_itself, plan)| (matches!(plan.when, When::Times { .. }), plan.when.start(), !is_itself));
     let rows = day.into_iter().map(|(is_itself, plan)| {
@@ -461,7 +464,7 @@ fn buttons(shown: &Shown, on: &OnDeed) -> Option<Div> {
     let is_whole = matches!(shown.size, Size::Whole { .. });
     // On the page about its mail there is room to say where it is.
     let kept = one.event.filter(|_| is_whole).map(|event| {
-        let day = one.when.start().date();
+        let day = here(&one.when).start().date();
         Button::new(id("kept"), "In your calendar")
             .kind(Kind::Subtle)
             .icon(Icon::Calendar)
@@ -538,7 +541,7 @@ mod tests {
             when: details.when.clone(),
             details,
             repeats: None,
-            from: Some(Party { name: "Kari Holm".into(), address: "kari@holm.example".into() }),
+            from: Some(Party::new("Kari Holm", "kari@holm.example")),
             guests: vec![],
             link: None,
             answer: None,

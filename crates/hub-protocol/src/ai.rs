@@ -2,9 +2,11 @@
 //!
 //! An app loads what it shows with ordinary requests and keeps it current with one stream of [`AiEvent`]s.
 
+pub mod browser;
 pub mod computer;
 pub mod computers;
 pub mod page;
+pub mod record;
 
 use std::collections::BTreeMap;
 
@@ -13,7 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use self::computer::{FileChange, Picture, RunningCommand};
+use self::{
+    computer::{FileChange, Picture, RunningCommand},
+    record::Record,
+};
 use crate::{activity::Sent, changes::ChangedThing, notices::Notice, screens::Look};
 
 /// Whether the AI can be used, and what this person may choose from.
@@ -41,6 +46,9 @@ pub struct AiChoice {
     pub provider: String,
     /// Nothing that is said to it leaves the home.
     pub at_home: bool,
+    /// Somebody brought it for themselves. Only they can use it, and they pay for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 /// Chooses a model for everything the AI does for this person. The default one when empty.
@@ -66,9 +74,6 @@ pub struct Made {
     /// Set when it stepped in for the model that was chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instead: Option<Instead>,
-    /// The model for small tasks answered, because the message needed nothing else.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_simple: bool,
 }
 
 /// A part of what an answer cost.
@@ -139,13 +144,53 @@ pub struct AiSettings {
     /// Names of the models that step in when another one does not answer, in this order. What was meant for a model at
     /// home only goes to others at home.
     pub standins: Vec<String>,
+    /// Names of the models that the owner chose for some kinds of work. The hub chooses for the others.
+    pub uses: BTreeMap<AiUse, String>,
+    /// Who searches the web when no model can, or none of those that can answers.
+    pub web_search: WebSearch,
     /// How many tokens the AI may use per person and day for work it does on its own. Conversations with a person are
     /// never cut off.
     pub daily_tokens: Option<u64>,
     /// How many dollars the AI may cost in a month, for everybody together. No limit when empty.
     pub monthly_dollars: Option<u32>,
+    /// How many of these dollars the AI may cost for one person, by the id of the person. Those who aren't here have no limit
+    /// of their own.
+    pub people_dollars: BTreeMap<Uuid, u32>,
     /// Changed on its own, and not together with the rest.
     pub household: HouseholdAutonomy,
+}
+
+/// A search on the web that works with every model. Claude and OpenAI have one of their own, which comes first.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebSearch {
+    pub engine: SearchEngine,
+    /// Only for one that runs at home, such as `http://192.168.1.20:8080`.
+    pub address: Option<String>,
+    /// Only ever sent to the hub, like the key of an [`AiProvider`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub has_key: bool,
+}
+
+impl std::fmt::Debug for WebSearch {
+    /// Leaves out the key, so that it cannot end up in a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebSearch")
+            .field("engine", &self.engine)
+            .field("address", &self.address)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchEngine {
+    /// Needs no account.
+    #[default]
+    Parallel,
+    Brave,
+    Searxng,
 }
 
 /// What the AI has cost since the beginning of the month.
@@ -159,14 +204,30 @@ pub struct AiSpending {
     pub models: BTreeMap<String, f64>,
     /// By what it was for. Together a little less than all of it in the month in which this began to be counted.
     pub uses: BTreeMap<AiUse, f64>,
+    /// For whom it was, by the id of the person. What was for several people is not in it.
+    #[serde(default)]
+    pub people: BTreeMap<Uuid, f64>,
 }
 
-/// What people get from the AI.
+/// What the AI costs because of one person.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MyAiSpending {
+    /// What the home paid this month, in dollars.
+    pub home: f64,
+    /// What it pays at most.
+    pub limit: Option<u32>,
+    /// What this person paid themselves.
+    pub own: AiSpending,
+}
+
+/// What people get from the AI. Each of these can have a model of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AiUse {
     /// Somebody talks to it.
     Assistant,
+    /// It works in a folder on somebody's computer.
+    Coding,
     /// It listens to the chats that it is a member of, and answers there.
     Messages,
     /// Somebody told it to keep doing something.
@@ -177,9 +238,71 @@ pub enum AiUse {
     Wiki,
     /// It reads emails and documents, and gives things their names.
     Reading,
+    /// It finds a title for a chat, or decides something with a word.
+    Small,
     /// Something that a later hub counts.
     #[serde(other)]
     Other,
+}
+
+impl AiUse {
+    /// In the order in which people see them, without what this hub does not know.
+    pub const ALL: [Self; 8] = [
+        Self::Assistant,
+        Self::Coding,
+        Self::Messages,
+        Self::Tasks,
+        Self::Suggestions,
+        Self::Reading,
+        Self::Wiki,
+        Self::Small,
+    ];
+
+    /// Whether this is work in the background, which the model for small tasks does unless somebody chooses another one. For
+    /// everything else it is the default model.
+    pub fn is_small(self) -> bool {
+        !matches!(self, Self::Assistant | Self::Coding | Self::Messages | Self::Tasks)
+    }
+}
+
+/// Which model does what, and what the models cost.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AiUses {
+    /// For the person who asks.
+    pub own: Vec<AiUseNow>,
+    /// For whoever has not chosen anything.
+    pub home: Vec<AiUseNow>,
+    /// About how many dollars a hundred messages cost, by the name of the model. Not there for models that are free.
+    pub hundred: BTreeMap<String, f64>,
+}
+
+/// Which model does this kind of work for somebody, and who chose it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AiUseNow {
+    pub what: AiUse,
+    /// None if there is no model.
+    pub model: Option<AiChoice>,
+    pub chosen_by: ChosenBy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChosenBy {
+    /// This person, for this kind of work.
+    Person,
+    /// This person, for everything.
+    Default,
+    /// The owner of the home.
+    Home,
+    #[serde(other)]
+    Hub,
+}
+
+/// Chooses a model for one kind of work, for the person who asks. The home and the hub choose when it is empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChooseForUse {
+    pub what: AiUse,
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -429,6 +552,9 @@ pub struct Suggestion {
 /// The answer to a [`Suggestion`] that nobody wants.
 pub const NOT_NOW: &str = "Not now";
 
+/// The [problem](Conversation::problem) of a conversation that goes on once the owner allows more money for the month.
+pub const LIMIT_REACHED: &str = "Monthly AI limit reached";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IdeaOutcome {
@@ -476,6 +602,9 @@ pub struct Conversation {
     pub state: ConversationState,
     /// Why it failed, or why it is taking so long.
     pub problem: Option<String>,
+    /// What somebody has to answer or allow before it goes on, such as `Should I invite Rose as well?`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<String>,
     /// Set when it does not use the default model.
     pub model: Option<String>,
     /// The [project](crate::projects::Project) it belongs to.
@@ -566,6 +695,10 @@ pub struct ConversationDetails {
     pub entries: Vec<Entry>,
     /// Tool calls that are not finished yet.
     pub calls: Vec<Call>,
+    /// What came out of those that are done, while others that the AI made together with them are not. Each is an
+    /// [`EntryBody::Result`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<EntryBody>,
     /// Messages the AI has not seen yet.
     pub queued: Vec<Queued>,
     /// What the AI is writing right now.
@@ -624,6 +757,10 @@ pub struct NewMessage {
     /// Where the person is, such as `Europe/Oslo`. The AI needs it for times.
     #[serde(default)]
     pub time_zone: Option<String>,
+    /// The AI wrote these words, and the person pressed something of it that sends them. This is what stood there, or
+    /// nothing if nobody can tell what they saw, such as in a design. So the words prove nothing about what they want.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressed: Option<String>,
 }
 
 /// A conversation that begins with a message, so that there is never one with nothing in it.
@@ -682,6 +819,9 @@ pub enum EntryBody {
         /// The letter it read, which is shown with what the hub would add because of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paper: Option<Uuid>,
+        /// What it did on the way.
+        #[serde(default, skip_serializing_if = "Record::is_empty")]
+        record: Record,
         /// What left the home with it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         sent: Vec<Sent>,
@@ -779,6 +919,8 @@ pub struct ChatStep {
     /// Nothing while it is still going on.
     pub output: Option<String>,
     pub failed: bool,
+    #[serde(default, skip_serializing_if = "Record::is_empty")]
+    pub record: Record,
     /// What left the home with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent: Vec<Sent>,
@@ -797,6 +939,12 @@ pub struct Call {
     pub name: String,
     pub title: String,
     pub waits_for: Option<WaitsFor>,
+    /// Since when it runs. None while it waits for a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began_at: Option<Timestamp>,
+    /// What it has done so far.
+    #[serde(default, skip_serializing_if = "Record::is_empty")]
+    pub record: Record,
 }
 
 fn yes() -> bool {
@@ -819,6 +967,9 @@ pub enum WaitsFor {
         /// Whether [`Answer::AllowInConversation`] means more than this one time.
         #[serde(default = "yes")]
         can_repeat: bool,
+        /// How it looks, if it is something to look at, such as a screen.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<Box<Look>>,
     },
     /// The AI has a question. Any text is an answer, the choices are only suggestions.
     Question {
@@ -848,8 +999,42 @@ pub enum WaitsFor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         computer: Option<String>,
     },
+    /// The person goes on with a web page themselves, because it needs something that only they may enter, such as a password
+    /// or the number of a card. The AI sees nothing of it. [`Answer::AllowOnce`] gives the page back.
+    TakeOver {
+        /// What there is to do, such as `Enter the code from your phone`.
+        what: String,
+        /// The website, such as `example.com`.
+        site: String,
+        /// Where they sign in, see [`BeginSignIn`]. None if they go on with the page that the AI has open, which belongs to
+        /// this conversation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_in: Option<String>,
+    },
     /// That computer has to do it.
     Computer { device_id: Uuid },
+}
+
+/// A website that the person has signed in to for the AI. It belongs to them alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Website {
+    pub id: Uuid,
+    /// As people read it, such as `example.com`.
+    pub site: String,
+    /// Where they signed in.
+    pub address: String,
+    /// None until they are done.
+    pub signed_in_at: Option<Timestamp>,
+    /// When the AI used it last.
+    pub used_at: Option<Timestamp>,
+}
+
+/// Opens a page on which the person signs in. It can be seen and used under the id of the [`Website`], in the place of a
+/// conversation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BeginSignIn {
+    /// People can leave out `https://`.
+    pub address: String,
 }
 
 /// What a change would do that nobody has made yet.
@@ -1163,13 +1348,16 @@ pub enum AiEvent {
     DraftDropped {
         conversation: Uuid,
     },
-    /// A call has started or begins to wait for somebody.
+    /// A call has started, begins to wait for somebody, or has done something more, see [`Call::record`].
     Call {
         call: Call,
     },
     CallDone {
         conversation: Uuid,
         call: String,
+        /// The [`EntryBody::Result`]. The entry itself only comes when all calls that the AI made together are done.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<EntryBody>,
     },
     /// How a command on the person's computer is getting on. Sent again and again while it prints, and once at its end.
     Command {
@@ -1194,6 +1382,8 @@ pub enum AiEvent {
     ProjectsChanged,
     /// One of this person's computers is on or off now, or allows something else.
     ComputersChanged,
+    /// The person has signed in to a website or removed one, or the AI has used one.
+    WebsitesChanged,
     #[serde(other)]
     Unknown,
 }

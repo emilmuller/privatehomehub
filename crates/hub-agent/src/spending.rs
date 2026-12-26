@@ -1,4 +1,5 @@
-//! What the AI costs, for everybody at home together, and the limit that the owner sets.
+//! What the AI costs, for everybody at home together and for each person, and the limits that the owner sets. What people
+//! pay themselves is counted on its own.
 //!
 //! Every request to a model goes through [`Spending::reply`], so that nothing can be spent that is not counted. The
 //! amounts are worked out from the tokens, because providers do not say what an answer cost.
@@ -13,8 +14,9 @@ use hub_ai::{Client, Error, Message, Model, Piece, Reply, Request, ToolDefinitio
 use hub_protocol::ai::{AiSpending, AiUse};
 use hub_safe::write_file;
 use jiff::ZonedDateTime;
+use uuid::Uuid;
 
-use crate::{account::lock, context};
+use crate::{account::lock, context, settings::Limits};
 
 pub struct Spending {
     client: Client,
@@ -41,26 +43,33 @@ impl Spending {
         now.clone()
     }
 
-    /// Whether there is anything left of the limit. An answer that has begun is finished, so a little more than the
-    /// limit can be spent.
-    pub fn has_room(&self, model: &Model, limit: Option<u32>) -> bool {
+    /// What it has cost for this person.
+    pub fn of(&self, person: Uuid) -> f64 {
+        self.this_month().people.get(&person).copied().unwrap_or_default()
+    }
+
+    /// Whether there is anything left of the limits, for everyone and for this person. An answer that has begun is finished,
+    /// so a little more than the limit can be spent.
+    pub fn has_room(&self, model: &Model, limits: Limits, person: Option<Uuid>) -> bool {
+        let is_left = |limit: Option<u32>, spent: f64| limit.is_none_or(|limit| spent < f64::from(limit));
         // What costs nothing goes on.
-        let is_free = hub_ai::Price::of(model).is_none();
-        is_free || limit.is_none_or(|limit| self.this_month().dollars < f64::from(limit))
+        hub_ai::Price::of(model).is_none()
+            || is_left(limits.all, self.this_month().dollars)
+                && person.is_none_or(|person| is_left(limits.person, self.of(person)))
     }
 
     /// Asks a model, and counts what it costs, also when nobody waits for the end of the answer.
     pub async fn reply(
         &self,
-        limit: Option<u32>,
+        (limits, person): (Limits, Option<Uuid>),
         model: &Model,
         request: &Request<'_>,
         mut on_piece: impl FnMut(Piece) + Send,
     ) -> hub_ai::Result<Reply> {
-        if !self.has_room(model, limit) {
+        if !self.has_room(model, limits, person) {
             return Err(Error::LimitReached);
         }
-        let mut open = Open::of(self, model, request);
+        let mut open = Open::of(self, person, model, request);
         let mut has_begun = false;
         let reply = self
             .client
@@ -88,7 +97,7 @@ impl Spending {
         reply
     }
 
-    fn add(&self, model: &Model, job: &str, usage: Usage) {
+    fn add(&self, person: Option<Uuid>, model: &Model, job: &str, usage: Usage) {
         let dollars = cost(model, usage);
         if dollars <= 0. {
             return;
@@ -98,6 +107,9 @@ impl Spending {
         now.dollars += dollars;
         *now.models.entry(model.name.clone()).or_default() += dollars;
         *now.uses.entry(what_for(job)).or_default() += dollars;
+        if let Some(person) = person {
+            *now.people.entry(person).or_default() += dollars;
+        }
         let written =
             serde_json::to_vec_pretty(&*now).map_err(Into::into).and_then(|json| write_file(&self.file, &json));
         if let Err(error) = written {
@@ -109,6 +121,7 @@ impl Spending {
 /// An answer that is being written. Counts when it ends, however that happens.
 struct Open<'a> {
     spending: &'a Spending,
+    person: Option<Uuid>,
     model: &'a Model,
     request: &'a Request<'a>,
     usage: Usage,
@@ -121,16 +134,16 @@ struct Open<'a> {
 }
 
 impl<'a> Open<'a> {
-    fn of(spending: &'a Spending, model: &'a Model, request: &'a Request<'a>) -> Self {
+    fn of(spending: &'a Spending, person: Option<Uuid>, model: &'a Model, request: &'a Request<'a>) -> Self {
         let (began, usage) = (Instant::now(), Usage::default());
-        Self { spending, model, request, usage, began, first_word: None, bits: 0, has_ended: false }
+        Self { spending, person, model, request, usage, began, first_word: None, bits: 0, has_ended: false }
     }
 }
 
 impl Drop for Open<'_> {
     fn drop(&mut self) {
-        let Self { spending, model, request, usage, .. } = *self;
-        spending.add(model, request.job, usage);
+        let Self { spending, person, model, request, usage, .. } = *self;
+        spending.add(person, model, request.job, usage);
         // Where time and money go. Never what it was about.
         tracing::info!(
             job = request.job,
@@ -156,21 +169,16 @@ impl Drop for Open<'_> {
 }
 
 /// What people have from a [job](Request::job).
-fn what_for(job: &str) -> AiUse {
+pub fn what_for(job: &str) -> AiUse {
     match job {
-        "answer"
-        | "whether they want to share it"
-        | "simple answer"
-        | "helper"
-        | "search"
-        | "title"
-        | "notes"
-        | "the same question about many things" => AiUse::Assistant,
+        "answer" | "helper" | "search" | "notes" | "the same question about many things" => AiUse::Assistant,
+        "coding" => AiUse::Coding,
         "chat" | "whether to speak" | "whether it is a yes" => AiUse::Messages,
         "task" | "whether it waits for this" => AiUse::Tasks,
         "idea" | "search for an idea" | "whether there is something to do" => AiUse::Suggestions,
         "tidying" | "what is worth keeping" | "whether it was said" => AiUse::Wiki,
-        "part of the hub" | "few words" => AiUse::Reading,
+        "part of the hub" | "few words" | "whether an email says too much" => AiUse::Reading,
+        "title" | "whether they want to share it" | "whether a step needs a yes" => AiUse::Small,
         _ => AiUse::Other,
     }
 }

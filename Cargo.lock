@@ -5128,6 +5128,7 @@ dependencies = [
  "gpui_shared_string",
  "gpui_sum_tree",
  "gpui_util",
+ "hdrhistogram",
  "heapless",
  "icu_segmenter",
  "image",
@@ -5298,6 +5299,7 @@ dependencies = [
  "gpui_shared_string",
  "gpui_sum_tree",
  "gpui_util",
+ "hdrhistogram",
  "heapless",
  "icu_properties",
  "icu_segmenter",
@@ -5639,6 +5641,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "431e4389c1a6e6b03f0b0f594c23e414071e800cf7a4b0c5c9ae44de20ac2ce7"
 dependencies = [
+ "gpui",
  "gpui-base",
  "gpui-component",
  "gpui-fast",
@@ -6522,6 +6525,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hdrhistogram"
+version = "7.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f49d1053f4708f0af3cf9fc5bffc7e68a914a3c45becb231c80068c9c3f78bea"
+dependencies = [
+ "byteorder",
+ "num-traits",
+]
+
+[[package]]
 name = "headers"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6883,14 +6896,15 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "croner",
+ "data-encoding",
  "futures",
- "htmd",
  "hub-ai",
  "hub-atlas",
  "hub-blobs",
  "hub-browser",
  "hub-calendar",
  "hub-changes",
+ "hub-crypto",
  "hub-dates",
  "hub-emoji",
  "hub-facts",
@@ -6908,6 +6922,8 @@ dependencies = [
  "hub-protocol",
  "hub-safe",
  "hub-screens",
+ "hub-sites",
+ "hub-snapshot",
  "hub-web",
  "hub-wiki",
  "jiff 1.1.1",
@@ -6926,6 +6942,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -7031,6 +7048,7 @@ dependencies = [
  "bytes",
  "flate2",
  "futures",
+ "hub-home",
  "hub-map",
  "hub-places",
  "hub-protocol",
@@ -7079,6 +7097,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-autostart"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "auto-launch",
+ "dirs 7.0.0",
+ "rustix",
+ "tracing",
+]
+
+[[package]]
 name = "hub-away"
 version = "0.1.0"
 dependencies = [
@@ -7103,6 +7132,7 @@ dependencies = [
  "futures",
  "hub-blobs",
  "hub-files",
+ "hub-home",
  "hub-internet",
  "hub-live",
  "hub-notice",
@@ -7184,18 +7214,23 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "futures",
+ "hub-crypto",
  "hub-internet",
  "hub-protocol",
+ "hub-sites",
  "image",
+ "percent-encoding",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-tungstenite",
  "tracing",
  "url",
  "uuid",
+ "windows 0.62.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -7208,6 +7243,7 @@ dependencies = [
  "calcard",
  "futures",
  "hub-accounts",
+ "hub-contacts",
  "hub-dates",
  "hub-dav",
  "hub-emoji",
@@ -7391,6 +7427,8 @@ dependencies = [
  "hub-files-ui",
  "hub-local",
  "hub-papers-ui",
+ "hub-release",
+ "hub-sites",
  "hub-ui",
  "image",
  "jiff 1.1.1",
@@ -7554,6 +7592,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-design"
+version = "0.1.0"
+dependencies = [
+ "hub-icons",
+ "hub-protocol",
+ "jiff 1.1.1",
+ "kurbo",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "hub-desktop"
 version = "0.1.0"
 dependencies = [
@@ -7573,6 +7623,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-export-ui",
  "hub-files-ui",
+ "hub-find-ui",
  "hub-homes-ui",
  "hub-house-ui",
  "hub-import-ui",
@@ -7590,13 +7641,16 @@ dependencies = [
  "hub-ui",
  "hub-weather-ui",
  "hub-wiki-ui",
+ "image",
  "interprocess",
  "jiff 1.1.1",
+ "notify",
  "raw-window-handle",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "tracing-appender",
  "tracing-subscriber",
  "tray-icon",
  "uuid",
@@ -7626,6 +7680,7 @@ dependencies = [
  "hub-app",
  "hub-client",
  "hub-dates",
+ "hub-design",
  "hub-figures",
  "hub-repeat-ui",
  "hub-ui",
@@ -7633,6 +7688,7 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "markdown",
+ "resvg",
  "serde",
  "serde_json",
  "tracing",
@@ -7653,6 +7709,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "clap",
  "futures",
  "hub-ai",
@@ -7662,6 +7719,7 @@ dependencies = [
  "hub-pretend-mail",
  "hub-screens",
  "hub-server",
+ "hub-snapshot",
  "hub-vision",
  "include_dir",
  "jiff 1.1.1",
@@ -7747,6 +7805,7 @@ dependencies = [
  "futures",
  "hub-blobs",
  "hub-calendar",
+ "hub-contacts",
  "hub-front",
  "hub-home",
  "hub-homes",
@@ -7802,6 +7861,21 @@ dependencies = [
  "thumbhash",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hub-find-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-elements-ui",
+ "hub-files-ui",
+ "hub-ui",
+ "jiff 1.1.1",
+ "serde_json",
  "uuid",
 ]
 
@@ -7869,6 +7943,33 @@ dependencies = [
  "serde_json",
  "tokio",
  "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "hub-helper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "dirs 7.0.0",
+ "futures",
+ "hub-autostart",
+ "hub-client",
+ "hub-local",
+ "hub-postgres",
+ "hub-release",
+ "hub-server",
+ "image",
+ "keepawake",
+ "self-replace",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
  "tracing",
  "tracing-subscriber",
  "uuid",
@@ -8034,6 +8135,8 @@ name = "hub-internet"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "htmd",
+ "html-escape",
  "hub-sites",
  "reqwest",
  "tokio",
@@ -8229,9 +8332,11 @@ dependencies = [
  "hub-ui",
  "image",
  "jiff 1.1.1",
+ "percent-encoding",
  "serde_json",
  "tokio",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -8869,6 +8974,7 @@ dependencies = [
  "futures",
  "hub-calendar",
  "hub-dates",
+ "hub-design",
  "hub-emoji",
  "hub-front",
  "hub-home",
@@ -8954,7 +9060,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-stream",
- "auto-launch",
  "aws-lc-rs",
  "axum",
  "axum-server",
@@ -8970,6 +9075,7 @@ dependencies = [
  "hub-ai",
  "hub-apps",
  "hub-atlas",
+ "hub-autostart",
  "hub-away",
  "hub-backup",
  "hub-blobs",
@@ -9092,6 +9198,21 @@ dependencies = [
  "hub-gpu",
  "image",
  "jiff 1.1.1",
+]
+
+[[package]]
+name = "hub-snapshot"
+version = "0.1.0"
+dependencies = [
+ "hub-design",
+ "hub-emoji",
+ "hub-icons",
+ "hub-page",
+ "hub-protocol",
+ "image",
+ "jiff 1.1.1",
+ "resvg",
+ "serde_json",
 ]
 
 [[package]]
@@ -9278,6 +9399,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
+ "backtrace",
  "file_icon_provider",
  "futures",
  "gpui-fast-d3d11",
@@ -9301,6 +9423,7 @@ dependencies = [
  "unicode-normalization",
  "uuid",
  "windows 0.62.2",
+ "x11rb",
 ]
 
 [[package]]
@@ -9442,6 +9565,7 @@ dependencies = [
  "hub-home",
  "hub-homes",
  "hub-index",
+ "hub-internet",
  "hub-live",
  "hub-postgres",
  "hub-protocol",
@@ -9468,6 +9592,7 @@ dependencies = [
  "hub-app",
  "hub-client",
  "hub-elements-ui",
+ "hub-find-ui",
  "hub-ui",
  "jiff 1.1.1",
  "uuid",

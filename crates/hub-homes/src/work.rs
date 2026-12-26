@@ -120,6 +120,7 @@ impl Homes {
                         tracing::warn!(%error, "it could not be noted that a connection has ended");
                     }
                 }
+                Ok(News::Rerouted(_)) => self.changed(),
                 Ok(News::Moved) => self.introduce_everywhere(),
                 Err(RecvError::Lagged(_)) => {
                     self.changed();
@@ -161,8 +162,9 @@ impl Homes {
             let card = self.card(bridge.place()).await?;
             self.post::<()>(home.id, "/card", &card).await
         };
-        if let Err(error) = introduced.await {
-            tracing::debug!(%error, "another home does not know where this one is now");
+        match introduced.await {
+            Ok(()) => self.note_introduced(home),
+            Err(error) => tracing::debug!(%error, "another home does not know where this one is now"),
         }
     }
 

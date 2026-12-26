@@ -13,8 +13,9 @@ use hub_client::{
     protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig, Role},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, motion::Rise, open_dialog, page, page_width, paper, progress_ring, pt, row, smooth,
+    ActiveStyle, Button, Card, DetailRows, Details, Field, Icon, Kind, Notice, Segmented, StyledText, Tone,
+    close_dialog, dialog_buttons, dialog_content, in_order, motion::Rise, open_dialog, page, page_width, paper,
+    progress_ring, pt, row, smooth,
 };
 use uuid::Uuid;
 
@@ -375,7 +376,7 @@ impl BackupsPage {
                         this.call(cx, async move |session| session.remove_backup(id).await, |_, ()| {});
                     }))
                     .into_any_element(),
-                Button::new("stay", "Cancel")
+                Button::cancel("stay")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.leaving = None;
                         cx.notify();
@@ -465,9 +466,39 @@ impl BackupsPage {
                     this.call(cx, async move |session: Session| session.run_backups().await, |_, ()| {});
                 },
             )));
-        let rows: Vec<_> =
-            overview.backups.iter().enumerate().map(|(n, it)| self.backup(it, n == 0, running, cx)).collect();
-        Some(Card::new().flush().child(head).children(rows).into_any_element())
+        let rows = overview.backups.iter().enumerate();
+        let rows: Vec<_> = rows.map(|(n, it)| (it.id, self.backup(it, n == 0, running, cx))).collect();
+        let rows = in_order("backups", px(0.), rows);
+        // A disk at home belongs to nobody else.
+        let is_away = overview.backups.iter().any(|it| !it.on_a_disk);
+        let details = DetailRows::new()
+            .lines("Schedule", ["Every 6 hours, and within an hour after files are added or deleted"])
+            .lines("Includes", ["Files, photos, chats, calendars, emails and accounts of everyone at home"])
+            .lines(
+                "Encryption",
+                ["Encrypted on the hub before anything is copied. Only the recovery key opens a backup"],
+            )
+            .lines("Checks", ["Every file is read once a month. Damaged files are repaired from another copy"])
+            .lines(
+                "Provider",
+                is_away.then_some("Sees the number, size and date of the encrypted files, and nothing else"),
+            );
+        Some(Card::new().flush().child(head).child(rows).child(Details::new("details", details)).into_any_element())
+    }
+
+    /// What happens to every file, wherever it is.
+    fn storage(overview: &BackupOverview) -> impl IntoElement + use<> {
+        let home = &overview.home;
+        let details = DetailRows::new()
+            .lines("Location", [home.place.clone()])
+            .lines("Encryption", ["Every file is encrypted with its own key before it's stored, on the hub too"])
+            .lines("Checks", ["Every file is read once a month. Damaged files are repaired from a backup"])
+            .lines("Trash", ["Deleted files are kept for 30 days"])
+            .lines(
+                "Provider",
+                (!home.on_a_disk).then_some("Sees the number, size and date of the encrypted files, and nothing else"),
+            );
+        Card::new().flush().child(Details::new("storage", details).alone("File storage"))
     }
 
     fn recovery_key(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -663,7 +694,8 @@ impl Render for BackupsPage {
                 .child(self.stations(&overview, page_width(window, cx), cx))
                 .children(self.places(&overview, cx))
                 .child(self.recovery_key(cx))
-                .child(self.restore_points.clone()),
+                .child(self.restore_points.clone())
+                .child(Self::storage(&overview)),
             cx,
         )
     }
@@ -1023,7 +1055,7 @@ impl Render for DiskForm {
                     .busy(self.busy)
                     .disabled(self.place(cx).is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
-                Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ))

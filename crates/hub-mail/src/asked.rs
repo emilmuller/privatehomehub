@@ -4,12 +4,15 @@
 use hub_protocol::mail::Place;
 use hub_search::Folded;
 use jiff::{Span, Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use serde_json::{Value, json};
 
 /// Something that has to be there, or must not be.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wanted {
     pub text: String,
     pub not: bool,
+    /// The addresses of whoever the person calls that, which count as well.
+    pub addresses: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,6 +22,8 @@ pub struct Asked {
     /// Parts of a name or an address.
     pub from: Vec<Wanted>,
     pub to: Vec<Wanted>,
+    /// From them or to them.
+    pub with: Vec<Wanted>,
     pub subject: Vec<Wanted>,
     /// Parts of the name of a file.
     pub files: Vec<Wanted>,
@@ -41,10 +46,11 @@ struct Part {
     is_phrase: bool,
 }
 
-const ABOUT: [&str; 16] = [
+const ABOUT: [&str; 17] = [
     "from",
     "to",
     "cc",
+    "with",
     "subject",
     "has",
     "is",
@@ -167,7 +173,7 @@ impl Asked {
         let text = part.text.to_lowercase();
         let ago = |span: Span| now.to_zoned_datetime(zone.clone()).checked_sub(span).ok().map(|at| at.timestamp());
         let begins = |day: Date| zone.to_timestamp(day.at(0, 0, 0, 0)).ok();
-        let wanted = |text| Wanted { text, not: part.not };
+        let wanted = |text| Wanted { text, not: part.not, addresses: vec![] };
         // Not before a day is from it on.
         let (until, since) = match part.not {
             true => (&mut self.since, &mut self.until),
@@ -176,6 +182,7 @@ impl Asked {
         match about {
             "from" => self.from.push(wanted(text)),
             "to" | "cc" => self.to.push(wanted(text)),
+            "with" => self.with.push(wanted(text)),
             "subject" => self.subject.push(wanted(text)),
             "filename" => self.files.push(wanted(text)),
             "label" => self.labels.push(wanted(text)),
@@ -221,7 +228,7 @@ impl Asked {
             || self.since.is_some()
             || self.until.is_some()
             || self.has_files.is_some()
-            || [&self.from, &self.to, &self.subject, &self.files].into_iter().any(|all| !all.is_empty())
+            || [&self.from, &self.to, &self.with, &self.subject, &self.files].into_iter().any(|all| !all.is_empty())
     }
 
     /// Where to look: at what somebody named, if they do not look at one place already.
@@ -238,10 +245,20 @@ impl Wanted {
         if self.not { '-' } else { '+' }
     }
 
-    /// For the database: a sign, and what `ilike` looks for, which takes every letter as it is.
+    /// What `ilike` looks for, which takes every letter as it is.
+    fn like(&self) -> String {
+        format!("%{}%", self.text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
+    }
+
+    /// For the database: a sign, and what to look for.
     pub fn as_part(&self) -> String {
-        let text = self.text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-        format!("{}%{text}%", self.sign())
+        format!("{}{}", self.sign(), self.like())
+    }
+
+    /// The same for somebody. Without a text, only the addresses count.
+    pub fn as_party(&self) -> Value {
+        let like = if self.text.is_empty() { String::new() } else { self.like() };
+        json!({ "is": !self.not, "like": like, "addresses": self.addresses })
     }
 
     /// The same for something that has exactly this name.
@@ -273,7 +290,9 @@ mod tests {
     fn what_other_mail_programs_know_works_here() {
         let asked = of("from:Kari to: me@x.example subject:\"summer party\" has:attachment is:unread offer");
         assert_eq!((asked.from[0].as_part(), asked.to[0].as_part()), ("+%kari%".into(), "+%me@x.example%".into()));
+        assert_eq!(asked.from[0].as_party(), json!({ "is": true, "like": "%kari%", "addresses": [] }));
         assert_eq!(asked.subject[0].as_part(), "+%summer party%");
+        assert_eq!(of("with:\"Kari Holm\"").with[0].text, "kari holm");
         assert_eq!(of("-from:kari_b").from[0].as_part(), "-%kari\\_b%");
         assert_eq!((asked.has_files, asked.unread, asked.words.as_deref()), (Some(true), Some(true), Some("offer:*")));
         assert_eq!(of("-has:attachment").has_files, Some(false));

@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use hub_ui::{
     ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, Picked, Sign, Style, StyledText, app_window_options,
-    drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
+    drag_area, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
     progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon,
     show_window_menu, smooth, turns, window_buttons, window_menu_arrow,
 };
@@ -34,10 +34,11 @@ use crate::{Account, HubIs, in_use::notice_use, kept, last_heard, taskbar, test_
 /// How the system knows the app. One that keeps its files apart from the real one is another app to it, so that trying
 /// things out changes nothing about what somebody pinned or allowed.
 pub fn app_id() -> &'static str {
-    if is_apart() { "PrivateHomeHub.Test" } else { "PrivateHomeHub" }
+    if is_test_copy() { "PrivateHomeHub.Test" } else { "PrivateHomeHub" }
 }
 
-fn is_apart() -> bool {
+/// Whether this app keeps its files apart from the real one, to try things out.
+pub fn is_test_copy() -> bool {
     std::env::var_os("HOMEHUB_APP_DATA").is_some() || test_account().is_some()
 }
 
@@ -46,7 +47,7 @@ fn is_apart() -> bool {
 fn mark() -> Option<SharedString> {
     match std::env::var("HOMEHUB_MARK") {
         Ok(mark) => (mark != "off").then(|| mark.into()),
-        Err(_) => (cfg!(target_os = "windows") && is_apart()).then(|| "Test copy".into()),
+        Err(_) => (cfg!(target_os = "windows") && is_test_copy()).then(|| "Test copy".into()),
     }
 }
 
@@ -287,9 +288,14 @@ pub(crate) fn init(cx: &mut App) {
         forget_window(id, cx);
         kept::window_closed(id, cx);
         let open = cx.global_mut::<Open>();
+        let had_windows = !open.used.is_empty();
         open.used.retain(|window| window.window_id() != id);
+        let was_last = had_windows && open.used.is_empty();
         open.shows.remove(&id);
         cx.set_global(Shown);
+        if was_last {
+            cx.set_global(NoneLeft);
+        }
         let open = cx.global_mut::<Open>();
         if let Some(at) = open.windows.iter().position(|(window, _)| window.window_id() == id) {
             let (_, view) = open.windows.remove(at);
@@ -479,6 +485,11 @@ pub fn show(thing: Thing, cx: &mut App) {
 pub fn show_and(thing: Thing, then: Option<Then>, cx: &mut App) {
     // Whoever asks may be in the middle of something with their own window.
     cx.defer(move |cx| {
+        // Everybody who asks while it opens has their turn when it is there, in the order in which they asked.
+        if let Some(waiting) = cx.global_mut::<Open>().opening.get_mut(&thing.opens_as()) {
+            waiting.extend(then);
+            return;
+        }
         if let Some((window, view, at)) = find(&thing, cx) {
             let _ = window.update(cx, |_, window, cx| {
                 view.update(cx, |view, cx| view.turn_to(at, window, cx));
@@ -487,10 +498,6 @@ pub fn show_and(thing: Thing, then: Option<Then>, cx: &mut App) {
                     then(window, cx);
                 }
             });
-            return;
-        }
-        if let Some(waiting) = cx.global_mut::<Open>().opening.get_mut(&thing.opens_as()) {
-            waiting.extend(then);
             return;
         }
         // Whoever comes for something else does not have to see what was there before.
@@ -689,7 +696,9 @@ fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &
     let options = app_window_options(first.title.clone(), app_id(), at, first.least);
     // It shows itself once it has everything, so nobody sees it empty.
     let (options, arrival) = (WindowOptions { show: false, ..options }, Arrival::new(cx));
+    hub_ui::mark("a window is asked for");
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+        hub_ui::mark("the window is there");
         let view = cx.new(|cx| HubWindow::new(on_top, window, cx));
         let handle = window.window_handle();
         // Pages ask for it while they are made.
@@ -700,11 +709,14 @@ fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &
             }
             view.turn_to(active.min(view.tabs.len() - 1), window, cx);
         });
+        hub_ui::mark("its page is made");
         view
     });
     cx.spawn(async move |cx| {
         let opened = opening.await;
+        hub_ui::mark("the page is drawn, and waits for what it shows");
         arrival.complete(cx).await;
+        hub_ui::mark("the window has everything");
         cx.update(|cx| {
             let then = cx.global_mut::<Open>().opening.remove(&first.opens_as()).unwrap_or_default();
             match opened {
@@ -785,6 +797,21 @@ pub fn on_windows_change<V: 'static>(
     then: impl Fn(&mut V, &mut Context<V>) + 'static,
 ) -> Subscription {
     cx.observe_global::<Shown>(then)
+}
+
+/// Set when somebody closes the last window.
+struct NoneLeft;
+
+impl Global for NoneLeft {}
+
+/// Calls this whenever somebody closes the last window. What comes up by itself, such as a call, does not count.
+pub fn when_none_is_left(then: fn(&mut App), cx: &mut App) {
+    cx.observe_global::<NoneLeft>(then).detach();
+}
+
+/// The window that somebody used last, if there is any. Not one that came up by itself.
+pub fn window_used_last(cx: &App) -> Option<AnyWindowHandle> {
+    cx.global::<Open>().used.last().copied()
 }
 
 /// The same for something that is not a view.
@@ -1124,7 +1151,7 @@ impl HubWindow {
             (Sign::Icon(_), Some(Sign::Icon(whole))) => set_window_icon(whole, window, cx),
             (Sign::Icon(icon), _) => set_window_icon(*icon, window, cx),
             (Sign::Face { name, person }, _) => {
-                set_window_face(name, |pixels, cx| face_icon((*person)?, pixels, cx), window, cx);
+                set_window_face(name, *person, window, cx);
             }
         }
         if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {

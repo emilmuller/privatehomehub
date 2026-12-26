@@ -10,6 +10,8 @@
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use anyhow::Context;
+use futures::future::join_all;
+use hub_protocol::ai::AiUse;
 use hub_wiki::{KeptFrom, NewMemo, Origin};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use jiff_sqlx::Timestamp as SqlTimestamp;
@@ -65,11 +67,16 @@ Not worth keeping is
 - questions, and ideas that nobody has agreed to,
 - passwords, codes, the numbers of cards, and what someone asks to keep secret from the hub,
 - what is kept already, and what the AI says.
-Most of the time there is nothing. Then answer with the word none.
 
-Otherwise answer with one line for each fact: the numbers of the messages that say it, a colon, and the fact, such as
+Go through the new messages from the first to the last, and answer with one line for each: its number, a colon, and the \
+fact in it that is worth keeping, or a hyphen if there is none. Most have none, such as
+3: -
 4: Anna is allergic to nuts
+5: -
+6: -
 6, 7: Emma starts at the new school in August
+- Something worth keeping can stand in the middle of small talk. Look at every sentence of a message.
+- A message with several facts gets a line for each of them.
 - One sentence that can be understood without the chat, with names instead of I, she and here, in the language of the chat.
 - No more than the messages say, and no surer. What may be so may be so, and whoever wants something only wants it.
 - Numbers, days and times exactly as they were said, such as “next Friday”. The day of the message is kept with it.
@@ -145,12 +152,13 @@ pub async fn run(account: Arc<Account>) {
 
 /// How long it is until somebody should look at what is new. Forever if there is nothing.
 async fn due_in(account: &Account) -> anyhow::Result<Option<Duration>> {
-    let new: (Option<SqlTimestamp>, Option<SqlTimestamp>) =
-        sqlx::query_as("select min(said_at), max(said_at) from heard where not looked_over and who is not null")
-            .fetch_one(&account.books.pool)
-            .await?;
+    let new: (Option<SqlTimestamp>, Option<SqlTimestamp>) = sqlx::query_as(
+        "select min(said_at), max(said_at) from heard where not looked_over and who is not null and not by_ai",
+    )
+    .fetch_one(&account.books.pool)
+    .await?;
     let (Some(first), Some(last)) = new else { return Ok(None) };
-    if account.hub.settings.model(None).is_none() {
+    if account.models().is_empty() {
         return Ok(Some(AGAIN));
     }
     let due = (last.to_jiff() + QUIET).min(first.to_jiff() + LONGEST_WAIT);
@@ -175,8 +183,20 @@ async fn look_over(account: &Account, chat: &Chat) -> anyhow::Result<()> {
     let new = || lines.iter().filter(|line| !line.looked_over && line.counts());
     let words: usize = new().map(|line| line.text.split_whitespace().count()).sum();
     if words >= FEWEST_WORDS {
-        for fact in find(account, chat, &lines).await? {
-            keep(account, &lines, fact).await?;
+        let facts = find(account, chat, &lines).await?;
+        // They have nothing to do with each other, so everybody sees all of them at once and not one after the other.
+        let checked = join_all(facts.into_iter().map(|fact| check(account, &lines, fact))).await;
+        let mut problem = None;
+        for fact in checked {
+            match fact {
+                Ok(Some(memo)) => keep(account, memo).await?,
+                Ok(None) => {}
+                Err(error) => problem = Some(error),
+            }
+        }
+        // What is kept already is known at the next try.
+        if let Some(problem) = problem {
+            return Err(problem);
         }
     }
     // Somebody may have changed one of them in the meantime, and then it is looked at again.
@@ -240,7 +260,7 @@ fn written(line: &Line, you: &str, zone: &TimeZone) -> String {
     }
 }
 
-/// Lines such as `6, 7: Emma starts at the new school in August`. Everything else is talk.
+/// Lines such as `6, 7: Emma starts at the new school in August`. Everything else is talk, or says that there is nothing.
 fn read(answer: &str) -> Vec<Fact> {
     let lines = answer.lines().filter_map(|line| {
         let (numbers, text) = line.trim().trim_start_matches(['-', '*', ' ']).split_once(':')?;
@@ -249,16 +269,18 @@ fn read(answer: &str) -> Vec<Fact> {
             from.insert(number.parse::<usize>().ok()?.checked_sub(1)?);
         }
         let text = text.trim();
-        (!from.is_empty() && !text.is_empty()).then(|| Fact { from: from.into_iter().collect(), text: text.into() })
+        let says_something = text.contains(char::is_alphanumeric) && !text.eq_ignore_ascii_case("none");
+        (!from.is_empty() && says_something).then(|| Fact { from: from.into_iter().collect(), text: text.into() })
     });
     lines.collect()
 }
 
-async fn keep(account: &Account, lines: &[Line], fact: Fact) -> anyhow::Result<()> {
+/// The memo that a fact becomes, if a second look finds that the messages really say so.
+async fn check(account: &Account, lines: &[Line], fact: Fact) -> anyhow::Result<Option<NewMemo>> {
     let from: Vec<&Line> = fact.from.iter().map(|place| &lines[*place]).collect();
     // The last one says it, and those before it are what it is about.
-    let Some((said, others)) = from.split_last() else { return Ok(()) };
-    let (Some(who), Some(message)) = (&said.who, said.message) else { return Ok(()) };
+    let Some((said, others)) = from.split_last() else { return Ok(None) };
+    let (Some(who), Some(message)) = (&said.who, said.message) else { return Ok(None) };
     let quote = if others.is_empty() {
         said.text.trim().to_owned()
     } else {
@@ -276,9 +298,9 @@ async fn keep(account: &Account, lines: &[Line], fact: Fact) -> anyhow::Result<(
     let answer = ask(account, "whether it was said", IS_IT_SO, question).await?.to_lowercase();
     if answer.trim_matches(|c: char| !c.is_alphabetic()) != "yes" {
         tracing::info!("Something in a chat is not kept, because a second look found that nobody said so");
-        return Ok(());
+        return Ok(None);
     }
-    let memo = NewMemo {
+    Ok(Some(NewMemo {
         text: fact.text,
         quote,
         by: said.account,
@@ -287,7 +309,11 @@ async fn keep(account: &Account, lines: &[Line], fact: Fact) -> anyhow::Result<(
         origin: Some(Origin { talk: chat_of(account)?, message, is_chat: true }),
         also_from: others.iter().filter_map(|line| line.message).collect(),
         outside: said.account.is_none(),
-    };
+    }))
+}
+
+async fn keep(account: &Account, memo: NewMemo) -> anyhow::Result<()> {
+    let zone = account.zone().await?;
     match account.hub.wikis.remember(memo, &account.who_keeps_it(false), &zone).await {
         // Such as a number that nobody said.
         Err(hub_wiki::WikiError::Refused(why)) => tracing::info!("Something in a chat is not kept: {why}"),
@@ -304,7 +330,7 @@ fn chat_of(account: &Account) -> anyhow::Result<Uuid> {
 }
 
 async fn ask(account: &Account, job: &'static str, instructions: &str, question: String) -> anyhow::Result<String> {
-    let line = account.hub.settings.small_line(account.books.model().await?.as_deref());
+    let line = account.line_for(AiUse::Wiki).await?;
     let chat = account.chat().context("this is not a chat")?;
     let title = format!("Looked for things to remember in {}", chat.called());
     let occasion = account.occasion(format!("minutes:{}", chat.memory()), title);
@@ -390,7 +416,7 @@ impl Agents {
 
         let gone = shown.kept.iter().filter(|memo| kept.iter().all(|kept| kept.memo != **memo));
         let mut amends = Amends { new: Vec::new(), gone: gone.copied().collect() };
-        let has_guests = room.people.iter().any(|member| member.is_guest);
+        let has_guests = room.has_guests();
         for KeptFrom { memo, whose, messages } in kept {
             // What was said before somebody came in is not for them, unless they live here and all of the family knows it.
             let everybody_may_know = whose.contains(&Some(room.memory)) || whose.contains(&None) && !has_guests;
@@ -426,6 +452,7 @@ mod tests {
         let fact = |from: &[usize], text: &str| Fact { from: from.to_vec(), text: text.into() };
         assert_eq!(read("none"), []);
         assert_eq!(read("Here is what I found:\nNone: nothing"), []);
+        assert_eq!(read("1: -\n2: –\n3: none\n4, 5: -"), []);
         assert_eq!(
             read("4: Anna is allergic to nuts\n- 7, 6: Emma starts at 8:15 in August\n0: Nobody\n3:"),
             [fact(&[3], "Anna is allergic to nuts"), fact(&[5, 6], "Emma starts at 8:15 in August")]

@@ -389,6 +389,21 @@ pub struct Participant {
     pub reply: Reply,
 }
 
+/// A contact who comes to an event. Only those who can see both get to know it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Guest {
+    pub contact: Uuid,
+    /// The hub fills in what they are called and who can see the contact.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "nobody_else")]
+    pub audience: Audience,
+}
+
+fn nobody_else() -> Audience {
+    Audience::Private
+}
+
 /// Everything about an event that people can change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventDetails {
@@ -417,6 +432,10 @@ pub struct EventDetails {
     pub reminders: Vec<i32>,
     #[serde(default)]
     pub people: Vec<Participant>,
+    /// Contacts who come as well, out of those that whoever asks can see. Without a list, whoever is there already stays,
+    /// and so does everybody whom they cannot see.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guests: Option<Vec<Guest>>,
     /// Anything else in the hub it has to do with: a person, a photo, a list.
     #[serde(default)]
     pub about: Vec<Uuid>,
@@ -537,6 +556,9 @@ pub struct Occurrence {
     pub status: EventStatus,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<Participant>,
+    /// See [`EventDetails::guests`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guests: Vec<Guest>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reminders: Vec<i32>,
     /// See [`EventDetails::meeting`].
@@ -724,6 +746,9 @@ pub struct EventDraft {
     pub location: String,
     /// People of the family who were mentioned.
     pub people: Vec<Uuid>,
+    /// And contacts, if the text says that something is with them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guests: Vec<Guest>,
     /// Where events like this one went before, if that is clear.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calendar: Option<Uuid>,
@@ -820,6 +845,21 @@ pub struct ReadyMade {
     pub name: String,
     pub about: String,
     pub icon: String,
+}
+
+/// What is in a calendar file, for somebody who decides whether they want it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarFile {
+    /// What it calls itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// How many there are.
+    pub count: usize,
+    /// The first ones of them. They are in no calendar yet.
+    pub events: Vec<EventDetails>,
+    /// How many could not be read.
+    #[serde(default)]
+    pub skipped: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

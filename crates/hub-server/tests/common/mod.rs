@@ -2,6 +2,7 @@
 #![allow(dead_code, reason = "not every test needs everything")]
 
 pub mod friends;
+pub mod model;
 pub mod people;
 
 use std::{

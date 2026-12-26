@@ -161,6 +161,9 @@ pub struct Change {
     pub members: Vec<Address>,
     /// Every device in the chat from now on.
     pub devices: Vec<Uuid>,
+    /// AIs that may come in later, whoever brings them. Only their own home can name them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expected: Vec<Address>,
 }
 
 /// Starts a chat with the sending device in it. The devices of the others come in through the door.
@@ -197,6 +200,10 @@ pub struct NewLetter {
     /// nobody should do again what it asks for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub again: Option<Spot>,
+    /// Set if whoever writes it has not necessarily read what is above. People have, but AIs say by themselves how far
+    /// they are.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

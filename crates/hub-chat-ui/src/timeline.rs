@@ -98,8 +98,12 @@ impl Timeline {
                     self.scroller.update(cx, |scroller, cx| scroller.scroll_to_item(place, cx));
                 }
             }
-            Moved::End => self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx)),
+            Moved::End => {
+                self.held = Held::default();
+                self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+            }
             Moved::Hold => self.held.begin(&self.scroller, cx),
+            Moved::Ticked => {}
         }
         cx.notify();
     }

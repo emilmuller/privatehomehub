@@ -5,7 +5,7 @@ use gpui_kit::component::input::EditorState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online};
-use hub_client::{Error, Session, protocol::activity::ModelRequest};
+use hub_client::{Ai, Error, Session, protocol::activity::ModelRequest};
 use hub_ui::{ActiveStyle, Button, Choice, Icon, Picked, Segmented, StyledText, open_beside, region};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -23,6 +23,16 @@ pub enum Of {
     Conversation(Uuid),
     /// A chat between people.
     Chat(Uuid),
+}
+
+impl Of {
+    /// Something large that a step put aside.
+    pub async fn kept(self, ai: &Ai, id: Uuid) -> Result<Vec<u8>, Error> {
+        match self {
+            Self::Conversation(conversation) => ai.kept(conversation, id).await,
+            Self::Chat(chat) => ai.chat_kept(chat, id).await,
+        }
+    }
 }
 
 struct ModelInput {
@@ -50,9 +60,35 @@ pub fn open_answer(of: Of, answer: Uuid, window: &mut Window, cx: &mut App) {
     open("Model input".into(), ask, window, cx);
 }
 
+/// For a request that a step made, which the hub has put aside with it.
+pub fn open_kept(of: Of, kept: Uuid, window: &mut Window, cx: &mut App) {
+    let ask = move |session: Session| -> Asking {
+        Box::pin(async move {
+            let request = of.kept(&session.ai(), kept).await?;
+            Ok(vec![serde_json::from_slice(&request).map_err(|_| Error::Protocol)?])
+        })
+    };
+    open("Model input".into(), ask, window, cx);
+}
+
 /// For something in Activity that took one request or more.
 pub fn open_activity(id: Uuid, title: SharedString, window: &mut Window, cx: &mut App) {
     open(title, move |session| Box::pin(async move { session.model_requests(id).await }), window, cx);
+}
+
+/// For a single request, which a part of the hub has written down with what came of it.
+pub fn open_request(id: Uuid, window: &mut Window, cx: &mut App) {
+    let ask = move |session: Session| -> Asking {
+        Box::pin(async move {
+            match session.model_request(id).await {
+                Ok(request) => Ok(vec![request]),
+                // It is kept for a month.
+                Err(error) if error.is_not_found() => Ok(vec![]),
+                Err(error) => Err(error),
+            }
+        })
+    };
+    open("Model input".into(), ask, window, cx);
 }
 
 type Asking = BoxFuture<'static, Result<Vec<ModelRequest>, Error>>;

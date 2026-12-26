@@ -45,7 +45,11 @@ pub fn list(person: &PersonSummary, facts: &[Fact], cx: &App) -> AnyElement {
         });
         div().flex().flex_col().gap(px(2.)).children(title).children(lines.collect::<Vec<_>>())
     });
-    let parts: Vec<_> = parts.collect();
+    let mut parts: Vec<_> = parts.collect();
+    if parts.is_empty() {
+        let words = "Such as a clothing size, an allergy or a personal number. You choose who can see each one.";
+        parts.push(div().px(px(8.)).text_body(&style).text_color(style.colors.text_secondary).child(words));
+    }
     let about = person.clone();
     let add =
         Button::new("add-fact", "Add detail").icon(Icon::Add).on_click(move |_, window, cx| add(&about, window, cx));
@@ -274,7 +278,7 @@ impl Render for Form {
             .disabled(written.name.is_empty() || written.value.is_empty())
             .busy(self.busy)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         let delete = self.before.is_some().then(|| {
             Button::new("delete", "Delete")
                 .icon(Icon::Delete)

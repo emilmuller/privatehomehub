@@ -62,6 +62,8 @@ pub struct Visit {
     pub can: Can,
     /// The folder that is open there.
     pub open: Option<String>,
+    /// How many mails came that the hub did not have before, since somebody last looked at this.
+    pub fetched: u64,
 }
 
 /// What a service knows how to do.
@@ -95,7 +97,7 @@ impl Visit {
             counts: said.has_str("CONDSTORE") || said.has_str("QRESYNC"),
             expunges_some: said.has_str("UIDPLUS"),
         };
-        Ok(Self { room, store, mailbox, can, open: None })
+        Ok(Self { room, store, mailbox, can, open: None, fetched: 0 })
     }
 
     /// Finds out which folders there are.
@@ -195,9 +197,11 @@ impl Visit {
         fresh.truncate(BATCH);
         if !fresh.is_empty() {
             let arrived = self.fetch(folder, &fresh).await?;
+            let new = arrived.iter().filter(|one| matches!(one.is, Is::New(_))).count();
             if !self.store.take_in(&self.mailbox, folder, arrived).await? {
                 return Ok(Looked::Interrupted);
             }
+            self.fetched += new as u64;
         }
         if left > 0 {
             return Ok(Looked::More { left });

@@ -13,6 +13,7 @@ pub enum Guide {
     LaterWork,
     Making,
     Wiki,
+    Designing,
 }
 
 impl Guide {
@@ -25,6 +26,7 @@ impl Guide {
             Self::LaterWork => "Working later and by yourself",
             Self::Making => "How you make things",
             Self::Wiki => "How you keep what you know",
+            Self::Designing => "How you design",
         }
     }
 
@@ -36,6 +38,7 @@ impl Guide {
             Self::LaterWork => LATER_WORK,
             Self::Making => MAKING,
             Self::Wiki => WIKI,
+            Self::Designing => hub_screens::DESIGNING,
         };
         text.replace("{person}", person)
     }
@@ -48,9 +51,9 @@ group yet, the hub makes it. The others at home cannot tell that it exists, so m
 Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
 of their own get a table whose id refers to entities. Look for a fitting table before you create one. When people want to \
 keep track of something new, create what it needs, describe it with COMMENT ON, and give them a screen for it. Look at the \
-data after you changed it.
+data after you changed it. now() and current_date go by the clocks of {person}.
 What is good to know about someone at home and is looked up again, such as a personal number, an allergy or a shoe size, \
-goes on their page: facts.add in use_hub. In home, the entity with the kind assistant is you. Change its name there when \
+goes on their page: facts.add in the group people. Events go into the calendar with save_event in the group events. In home, the entity with the kind assistant is you. Change its name there when \
 someone asks you to go by another one, because it counts for everyone at home.
 Documents, scans and photos are not in these databases. search finds them.";
 
@@ -96,7 +99,7 @@ would be sorry to find out later.
 const MAKING: &str = "\
 You have a computer of {person} for this, and a folder there that is only for this conversation. Nobody has to prepare it.
 - run_python draws, calculates and writes files without a question, because it reaches nothing but that folder. Give it \
-data from elsewhere as text in the script.
+data from elsewhere as text in the script, and copy photos and files of the hub there with bring_files.
 - With the other tools you work there like a programmer: run commands, write programs in any language, build websites \
 and look at them.
 - If the work is in a folder that {person} already has or belongs on another computer of theirs, such as an app for the \

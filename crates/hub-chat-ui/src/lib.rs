@@ -8,6 +8,9 @@
 //!   something new begins (`start`). `list` stands beside it.
 //! - `jobs` is the page of what the AI does by itself. [`tasks`] is what people have asked for there, and also stands in
 //!   other sections. `news` is what it says without being asked, and `mind` what it knows and may do.
+//! - `acts` is all that a step did on the way to its result, `exactly` what went in and came out, and `how` what an answer
+//!   as a whole took.
+//! - `watch` is the assistant's browser on the hub while it is used.
 //! - `glance` is what Home says about it.
 //! - `folder` is the work in a folder, and `background` the commands that go on meanwhile. `changes` shows what is different
 //!   there afterwards, and `terminal` the commands.
@@ -17,6 +20,7 @@
 //! - `setup` is where the owner chooses the models of the home, and who steps in when one does not answer.
 //! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
+mod acts;
 mod assistant;
 mod attached;
 mod autonomy;
@@ -47,6 +51,7 @@ pub mod motion;
 mod naming;
 mod news;
 pub mod offers;
+mod own_hands;
 mod page;
 mod places;
 mod planned;
@@ -55,17 +60,21 @@ mod project;
 mod setup;
 mod skill;
 mod start;
+mod take_over;
 pub mod talk;
 pub mod tasks;
 mod terminal;
 mod timeline;
 mod transcript;
+mod uses;
+mod watch;
+mod websites;
 mod workplace;
 
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::App;
-use hub_app::{Create, Section, kept};
+use hub_app::{Create, Section, Taker, kept};
 use hub_ui::Icon;
 
 pub use assistant::Assistant;
@@ -100,6 +109,7 @@ pub const ASSISTANT: Section =
             Assistant::listening(cx);
         })
         .things(page::thing)
+        .takes(|_, _| vec![Taker::new(ASSISTANT.icon, "Assistant", "In a new chat", ask_about)])
         .opens(|thing, cx| {
             if let Some(project) = thing.is("home", "project") {
                 return Some(Rc::new(move |_, cx| begin(Some(project), cx)));
@@ -112,7 +122,17 @@ pub const ASSISTANT: Section =
             Some(Rc::new(move |_, cx| list::open(chat, entry, cx)))
         });
 
+/// Begins a chat about files of this computer, from anywhere in the app. Whoever asks writes the question.
+pub fn ask_about(files: Vec<PathBuf>, cx: &mut App) {
+    page::in_the_window(move |page, window, cx| page.ask_about(&files, window, cx), cx);
+}
+
 /// Asks the AI from anywhere in the app, and shows the answer.
 pub fn ask(words: String, cx: &mut App) {
-    page::in_the_window(move |page, window, cx| page.ask(words, window, cx), cx);
+    page::in_the_window(move |page, window, cx| page.ask(words, None, window, cx), cx);
+}
+
+/// The same for words that the AI wrote itself, on something that somebody pressed.
+pub fn press(hub_elements_ui::Pressed { words, on }: hub_elements_ui::Pressed, cx: &mut App) {
+    page::in_the_window(move |page, window, cx| page.ask(words, Some(on), window, cx), cx);
 }

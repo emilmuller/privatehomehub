@@ -13,11 +13,11 @@ use gpui_kit::{
 use hub_app::{Account, HomeAssistant, Loaded, PICTURES, ask_file, failure, online, words};
 use hub_client::{
     Error, Session,
-    protocol::{Face, FileKind, Person, PreviewSize, WallPhoto},
+    protocol::{Face, FileKind, Person, PreviewSize, Tagged, WallPhoto},
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Faces, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons,
-    open_dialog, progress_ring_on, smooth,
+    for_screen, open_dialog, progress_ring_on, smooth,
 };
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use uuid::Uuid;
@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::{
     cover::{follow, framed, photo},
     files::as_photo,
-    pictures::{Pictures, for_screen},
+    pictures::Pictures,
 };
 
 const WIDTH: Pixels = px(640.);
@@ -665,7 +665,7 @@ impl Render for Choosing {
             .busy(self.saving)
             .disabled(self.chosen.is_none() || self.opening.is_some())
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         let has_picture = self.subject.person.filter(|person| Faces::knows(*person, cx) && self.chosen.is_none());
         let remove = has_picture.map(|person| {
             Button::new("remove", "Remove picture")
@@ -723,7 +723,7 @@ async fn read(file: PathBuf) -> Result<Vec<u8>, Option<Error>> {
 async fn face_of(session: &Session, photo: Uuid, person: Option<Uuid>) -> Option<Face> {
     let person = person?;
     let (tags, faces) = tokio::join!(session.tags(photo), session.faces(photo));
-    let theirs = tags.ok()?.into_iter().find(|tag| tag.tag.person == person && tag.tag.home.is_none());
+    let theirs = tags.ok()?.into_iter().find(|tag| tag.tag.who == Tagged::Person(person));
     theirs.and_then(|tag| tag.tag.face).or_else(|| match faces.unwrap_or_default().as_slice() {
         [only] => Some(*only),
         _ => None,

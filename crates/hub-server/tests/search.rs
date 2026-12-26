@@ -9,7 +9,7 @@ use data_encoding::BASE64;
 use hub_client::{
     Session, Topic,
     protocol::{
-        Audience, ChangeFile, Destination, File, NewAlbum, NewFolder, NewTag, ProblemCode, RestorePointReason,
+        Audience, ChangeFile, Destination, File, NewAlbum, NewFolder, NewTag, ProblemCode, RestorePointReason, Tagged,
         calendar::*,
         search::{EmbeddingModel, Find, Finds, Found, ModelServer, SearchModels, SearchStage},
     },
@@ -46,6 +46,7 @@ fn event(calendar: Uuid, title: &str, notes: &str) -> EventDetails {
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     }
@@ -323,7 +324,7 @@ async fn photos_are_found_by_what_people_say_about_them() {
     assert_eq!(find(&anna, "4211").await, Finds::default());
 
     let person = anna.me().await.unwrap().person;
-    let tag = NewTag { person: person.id, home: None, name: String::new(), face: None };
+    let tag = NewTag::of(Tagged::Person(person.id));
     let tag = emil.add_tag(photo.id, &tag).await.unwrap();
     soon_all(&emil, "anna", &["Anna", "Photo"]).await;
     emil.remove_tag(photo.id, tag.id).await.unwrap();

@@ -203,7 +203,7 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
             .fetch_all(&account.books.pool)
             .await?;
             let said = rows.into_iter().find(|(.., body)| match &body.0 {
-                Body::Person { content, .. } => says(&text_of(content), quote),
+                Body::Person { content, pressed: None, .. } => says(&text_of(content), quote),
                 Body::Result { output, failed, .. } => !failed && says(output, quote),
                 _ => false,
             });
@@ -222,7 +222,8 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
         WorksFor::Chat(chat) => {
             type Heard = (String, String, SqlTimestamp, Option<Uuid>, Option<Uuid>);
             let heard: Vec<Heard> = sqlx::query_as(
-                "select who, text, said_at, message, account from heard where who is not null order by id desc",
+                "select who, text, said_at, message, account from heard
+                 where who is not null and not by_ai order by id desc",
             )
             .fetch_all(&account.books.pool)
             .await?;

@@ -5,14 +5,15 @@
 
 use std::{collections::BTreeSet, sync::LazyLock};
 
-use hub_protocol::mail::{Doubt, Party};
+use hub_protocol::mail::{Author, Did, Doubt, Party};
 use hub_sites::{are_alike, site_of_mail};
 use regex_lite::Regex;
-use sqlx::{FromRow, types::Json};
+use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::{
     Result,
+    history::{By, note},
     store::{Store, refresh},
 };
 
@@ -145,7 +146,8 @@ impl Store {
 
     /// Looks closely at the mail of the last days, and says whether anything about it is different now. The hub knows whom
     /// the person knows only after all mail of a new mailbox is here, so it looks more than once.
-    pub async fn look_closely(&self) -> Result<bool> {
+    /// `contacts` are the names and addresses of whom the person knows, whether they ever had mail with them or not.
+    pub async fn look_closely(&self, contacts: &[(String, String)]) -> Result<bool> {
         let recent: Vec<Recent> = sqlx::query_as(
             "select id, thread, sender, is_proven, is_automatic, doubts,
                  exists (select from vouched where address = lower(sender ->> 'address')) as is_fine
@@ -156,7 +158,9 @@ impl Store {
         if recent.is_empty() {
             return Ok(false);
         }
-        let known = self.acquainted().await?;
+        let mut known = self.acquainted().await?;
+        let contacts = contacts.iter().cloned();
+        known.extend(contacts.map(|(name, address)| Known { address, name, is_friend: true }));
         let mut tx = self.pool.begin().await?;
         let mut threads = vec![];
         for mail in recent {
@@ -169,11 +173,14 @@ impl Store {
             if found == mail.doubts.0 {
                 continue;
             }
+            let words: Vec<String> = found.iter().map(Doubt::in_words).collect();
+            let deed = By::new(Author::Hub).because(words.join(" ")).did(vec![Did::Suspected(!found.is_empty())]);
             sqlx::query("update mails set doubts = $2 where id = $1")
                 .bind(mail.id)
                 .bind(Json(found))
                 .execute(&mut *tx)
                 .await?;
+            note(&mut tx, &[mail.thread], &deed).await?;
             threads.push(mail.thread);
         }
         refresh(&mut tx, &threads).await?;
@@ -196,23 +203,20 @@ impl Store {
         .fetch_one(&self.pool)
         .await?)
     }
+}
 
-    /// The AI thinks that the newest mail of others in a conversation is a scam.
-    pub async fn is_scam(&self, thread: Uuid) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query(
-            "update mails set doubts = $2 || doubts
-             where id = (select id from mails where thread = $1 and not is_mine order by at desc limit 1)
-                 and not doubts @> $2",
-        )
-        .bind(thread)
-        .bind(Json([Doubt::Scam]))
-        .execute(&mut *tx)
-        .await?;
-        refresh(&mut tx, &[thread]).await?;
-        tx.commit().await?;
-        Ok(())
-    }
+/// The AI thinks that the newest mail of others in a conversation is a scam.
+pub async fn is_scam(tx: &mut PgConnection, thread: Uuid) -> Result<()> {
+    sqlx::query(
+        "update mails set doubts = $2 || doubts
+         where id = (select id from mails where thread = $1 and not is_mine order by at desc limit 1)
+             and not doubts @> $2",
+    )
+    .bind(thread)
+    .bind(Json([Doubt::Scam]))
+    .execute(&mut *tx)
+    .await?;
+    refresh(tx, &[thread]).await
 }
 
 #[cfg(test)]
@@ -232,7 +236,7 @@ mod tests {
     }
 
     fn found(name: &str, address: &str) -> Vec<Doubt> {
-        doubts(&Party { name: name.into(), address: address.into() }, None, false, false, &known())
+        doubts(&Party::new(name, address), None, false, false, &known())
     }
 
     #[test]
@@ -270,14 +274,14 @@ mod tests {
 
     #[test]
     fn what_the_service_says_counts_even_for_friends() {
-        let from = |address: &str| Party { name: "Mormor Rose".into(), address: address.into() };
+        let from = |address: &str| Party::new("Mormor Rose", address);
         let forged = Doubt::Forged { site: "bergs.example".into() };
         assert_eq!(doubts(&from("rose@bergs.example"), Some(false), false, true, &known()), [forged]);
         assert_eq!(doubts(&from("rose1948@gmail.com"), Some(true), false, true, &known()), []);
         // A company that proves who it is may write from wherever it likes.
         assert_eq!(doubts(&from("news@rose.example"), Some(true), true, false, &known()), []);
         // Services that send for others.
-        let docs = Party { name: "kari@holm.no via Documents".into(), address: "share@docs.example".into() };
+        let docs = Party::new("kari@holm.no via Documents", "share@docs.example");
         assert_eq!(doubts(&docs, Some(true), true, false, &known()), []);
         assert_eq!(doubts(&docs, None, true, false, &known()), [Doubt::OtherName { shown: "kari@holm.no".into() }]);
     }

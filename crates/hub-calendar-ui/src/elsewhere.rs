@@ -198,6 +198,12 @@ impl Elsewhere {
         }
     }
 
+    /// Goes on with a link that somebody opened somewhere else.
+    pub fn find_link(&mut self, link: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.typed.update(cx, |field, cx| field.set_value(link, window, cx));
+        self.find(window, cx);
+    }
+
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.typed.read(cx).value().trim().to_owned();
         if text.is_empty() {
@@ -531,7 +537,7 @@ impl Elsewhere {
         match &self.step {
             Step::SignIn(_) => div().into_any_element(),
             Step::Begin => {
-                let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+                let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
                 dialog_buttons(go_on(main("Continue")), cancel, None, cx).into_any_element()
             }
             Step::Link { .. } => dialog_buttons(go_on(main("Add calendar")), back(), None, cx).into_any_element(),
@@ -543,7 +549,7 @@ impl Elsewhere {
                         .kind(Kind::Danger)
                         .busy(self.busy)
                         .on_click(cx.listener(move |this, _, window, cx| this.leave(id, window, cx)));
-                    let no = Button::new("stay", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                    let no = Button::cancel("stay").on_click(cx.listener(|this, _, _, cx| {
                         this.leaving = None;
                         cx.notify();
                     }));

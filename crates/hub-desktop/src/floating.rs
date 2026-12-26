@@ -84,6 +84,13 @@ pub fn toggle<V: Render + 'static>(
     });
 }
 
+/// Closes the one of this kind, if there is one, to open it for something else.
+pub fn close_kind(kind: &'static str, cx: &mut App) {
+    if let Some(open) = cx.default_global::<Open>().0.remove(kind) {
+        cx.defer(move |cx| drop(open.update(cx, |_, window, _| window.remove_window())));
+    }
+}
+
 /// Closes the one that this window is.
 pub fn close(kind: &'static str, window: &mut Window, cx: &mut App) {
     cx.default_global::<Open>().0.remove(kind);
@@ -99,7 +106,8 @@ pub fn close_all(cx: &mut App) {
 
 /// What somebody sees of such a window. It is as high as what is in it.
 pub fn card(largest: Size<Pixels>, cx: &App) -> Div {
-    let radius = cx.style().metrics.card_radius;
+    let style = cx.style();
+    let radius = style.metrics.card_radius;
     div()
         .relative()
         .flex()
@@ -110,7 +118,7 @@ pub fn card(largest: Size<Pixels>, cx: &App) -> Div {
         // What is next to the card is nothing, but a click in it is not for nothing.
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(floating_sheet(radius))
+        .child(floating_sheet(radius, &style))
 }
 
 /// Puts the [`card`] into its window. A click beside it closes the window.

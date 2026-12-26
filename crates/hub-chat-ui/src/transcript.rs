@@ -15,22 +15,22 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, ObjectFit, SharedString, Stateful,
-    Subscription, Transformation, Window, div, img, percentage, px, svg,
+    Subscription, Task, Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{Account, Loaded, failure, go_to_screen_called, kept, online};
+use hub_app::{Account, Loaded, failure, go_to_part, go_to_screen_called, kept, online};
 use hub_client::{
     Session,
     protocol::{
         ai::{
             AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, NewMessage, WaitsFor,
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, WaitsFor,
             computer::{CommandState, RunningCommand},
         },
         projects::Project,
         screens::{Look, Touch},
     },
 };
-use hub_elements_ui::{Live, Program, Room, ready, with_figures};
+use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone,
@@ -40,6 +40,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
+    acts::{self, Headline, Stills},
     assistant::Assistant,
     bubble::{self, Side},
     changes::{self, Card, Lines, Resizes},
@@ -47,13 +48,15 @@ use crate::{
     exactly, hands,
     how::How,
     look,
-    made::{in_short, sent_in_full},
+    made::{in_full, in_short, read_elsewhere, sent_in_full},
     model_input::Of,
     motion::{FOLDING, appear, quick},
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
+    take_over,
     talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
+    watch::{self, Watch},
     workplace::{Workplace, Workplaces},
     written::Writings,
 };
@@ -68,6 +71,8 @@ const SHINING: Duration = Duration::from_millis(1600);
 /// another place.
 pub struct InChat {
     pub chat: Uuid,
+    /// It is the AI of this home. What is behind the answers of another one stays on the hub of its home.
+    pub is_ours: bool,
     /// Says something in the chat, for whoever presses a button.
     pub ask: Rc<dyn Fn(String, &mut App)>,
 }
@@ -89,6 +94,8 @@ struct Written {
 }
 
 const SAYS_COPIED: Duration = Duration::from_secs(2);
+/// With this, the assistant asks for a yes to one step on the web page that it has open.
+const CONFIRMS: &str = "browser_confirm";
 
 #[derive(Debug, Clone, PartialEq)]
 enum Copied {
@@ -107,7 +114,7 @@ pub struct Transcript {
     pub id: Option<Uuid>,
     talk: Loaded<Talk>,
     /// What was said before it had an id.
-    later: Vec<Vec<Content>>,
+    later: Vec<NewMessage>,
     /// How often it is being loaded right now, and what came since the first of them began.
     loads: usize,
     since: Vec<AiEvent>,
@@ -127,6 +134,8 @@ pub struct Transcript {
     letters: HashMap<SharedString, Entity<Suggestions>>,
     /// The changes that the AI shows before it makes them, for as long as nobody has answered.
     planned: HashMap<Uuid, Entity<Planned>>,
+    /// What the AI wants to add looks like, by the calls that wait for a yes.
+    samples: HashMap<Uuid, Entity<Live>>,
     /// How the answers came about that somebody looked into.
     hows: HashMap<usize, Entity<How>>,
     /// What the AI did to files, by the number of its row.
@@ -135,6 +144,8 @@ pub struct Transcript {
     lines: HashMap<SharedString, Rc<[(SharedString, Option<Lines>)]>>,
     /// What went into the steps that were opened, and what came out.
     written: HashMap<SharedString, Rc<Written>>,
+    /// What the web pages looked like that steps opened.
+    stills: Entity<Stills>,
     opened: HashSet<Fold>,
     /// The row that is opening or closing, and since when.
     folding: Option<(usize, Instant)>,
@@ -146,6 +157,10 @@ pub struct Transcript {
     shining: Option<(usize, Instant)>,
     /// Said in the conversation itself, such as that a message did not get to the hub.
     trouble: Option<SharedString>,
+    /// The browser of the assistant, as long as it uses it.
+    watch: Option<Entity<Watch>>,
+    /// Counts the seconds as long as something runs.
+    clock: Option<Task<()>>,
 }
 
 /// Something that can be folded open.
@@ -156,7 +171,12 @@ enum Fold {
     /// How an answer came about, and one step of it.
     Turn(usize),
     TurnStep(usize, usize),
+    /// All pages that a search found, by its number in the step.
+    Pages(StepPlace, usize),
 }
+
+/// Whether it is a step of an answer as a whole, the number of the row and the one of the step in it.
+type StepPlace = (bool, usize, usize);
 
 /// Where a row stands among what was said by the same one.
 #[derive(Debug, Clone, Copy)]
@@ -181,13 +201,15 @@ pub enum Moved {
     End,
     /// What was clicked should stay where it is, also at the end of the conversation.
     Hold,
+    /// Only something in a line is different, such as how long it runs already.
+    Ticked,
 }
 
 impl EventEmitter<Moved> for Transcript {}
 
 impl Transcript {
     pub fn open(id: Uuid, cx: &mut Context<Self>) -> Self {
-        let mut this = Self::empty(Some(id), Loaded::Loading);
+        let mut this = Self::empty(Some(id), Loaded::Loading, cx);
         this.load(cx);
         this
     }
@@ -203,6 +225,7 @@ impl Transcript {
             call: None,
             state: ConversationState::Idle,
             problem: None,
+            asks: None,
             model: None,
             project: project.map(|project| project.id),
             computer: project.and_then(|project| project.computer.clone()),
@@ -218,8 +241,9 @@ impl Transcript {
             queued: vec![],
             draft: None,
             commands: vec![],
+            results: vec![],
         };
-        let mut this = Self::empty(None, Loaded::Ready(Talk::new(details)));
+        let mut this = Self::empty(None, Loaded::Ready(Talk::new(details)), cx);
         this.show_sending(content, cx);
         this
     }
@@ -232,8 +256,8 @@ impl Transcript {
             talk.conversation = conversation;
             talk.sent(Some(queued));
         }
-        for content in std::mem::take(&mut self.later) {
-            self.post(id, content, cx);
+        for words in std::mem::take(&mut self.later) {
+            self.post(id, words, cx);
         }
         // Events only find their way here once the id is known, so some may have been missed.
         self.load(cx);
@@ -247,7 +271,7 @@ impl Transcript {
         is_writing: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::empty(None, Loaded::Loading);
+        let mut this = Self::empty(None, Loaded::Loading, cx);
         this.within = Some(within);
         this.set_answer(answer, at, is_writing, cx);
         this
@@ -272,8 +296,12 @@ impl Transcript {
 
     /// Gets what is behind a step.
     fn look_into(&mut self, step: SharedString, cx: &mut Context<Self>) {
-        let Some(InChat { chat, .. }) = self.within else { return };
+        let Some(InChat { chat, is_ours, .. }) = self.within else { return };
         if step.is_empty() || matches!(self.behind.get(&step), Some(Behind::Loading | Behind::Known(_))) {
+            return;
+        }
+        if !is_ours {
+            self.behind.insert(step, Behind::OutOfReach);
             return;
         }
         self.behind.insert(step.clone(), Behind::Loading);
@@ -305,8 +333,17 @@ impl Transcript {
         .detach();
     }
 
-    fn empty(id: Option<Uuid>, talk: Loaded<Talk>) -> Self {
+    fn empty(id: Option<Uuid>, talk: Loaded<Talk>, cx: &mut Context<Self>) -> Self {
+        let stills = cx.new(Stills::new);
+        cx.observe(&stills, |_, _, cx| {
+            cx.emit(Moved::Ticked);
+            cx.notify();
+        })
+        .detach();
         Self {
+            stills,
+            watch: None,
+            clock: None,
             within: None,
             behind: HashMap::new(),
             hows: HashMap::new(),
@@ -326,6 +363,7 @@ impl Transcript {
             pieces: HashMap::new(),
             letters: HashMap::new(),
             planned: HashMap::new(),
+            samples: HashMap::new(),
             changes: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
@@ -423,17 +461,21 @@ impl Transcript {
     }
 
     pub fn send(&mut self, content: Vec<Content>, cx: &mut Context<Self>) {
+        self.say(message(content), cx);
+    }
+
+    fn say(&mut self, words: NewMessage, cx: &mut Context<Self>) {
         self.trouble = None;
-        self.show_sending(&content, cx);
+        self.show_sending(&words.content, cx);
         match self.id {
-            Some(id) => self.post(id, content, cx),
-            None => self.later.push(content),
+            Some(id) => self.post(id, words, cx),
+            None => self.later.push(words),
         }
     }
 
-    fn post(&self, id: Uuid, content: Vec<Content>, cx: &mut Context<Self>) {
+    fn post(&self, id: Uuid, words: NewMessage, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.send(id, &message(content)).await });
+        let answer = online(cx, async move { ai.send(id, &words).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| match answer {
@@ -604,8 +646,13 @@ impl Transcript {
         {
             folder.look_again(cx);
         }
-        // The box around a running command opens and closes.
-        let runs = |rows: &[Row], index: usize| matches!(rows.get(index), Some(Row::Work { steps, .. }) if awaited(steps).is_some());
+        // The box around a running command opens and closes, and the line under a step that says what goes on.
+        let runs = |rows: &[Row], index: usize| match rows.get(index) {
+            Some(Row::Work { steps, .. }) => {
+                (awaited(steps).is_some(), Headline::of(steps).now.is_some(), is_browsing(steps))
+            }
+            _ => (false, false, false),
+        };
         if let Some(index) = (start..new).find(|index| runs(&rows, *index) != runs(&self.rows, *index)) {
             self.folding = Some((index, Instant::now()));
         }
@@ -618,19 +665,95 @@ impl Transcript {
             }
         }
         self.rows = rows;
+        self.count_seconds(cx);
+        self.look_on(cx);
         let waits = |id: &Uuid| self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.id == *id));
         self.planned.retain(|id, _| waits(id));
+        self.samples.retain(|id, _| waits(id));
         cx.emit(Moved::Rows(start..new));
         cx.notify();
+    }
+
+    /// Draws the lines again every second that say how long something runs, as long as something does.
+    fn count_seconds(&mut self, cx: &mut Context<Self>) {
+        let runs = |row: &Row| matches!(row, Row::Work { steps, .. } if steps.iter().any(|step| step.began.is_some()));
+        if !self.rows.iter().any(runs) {
+            self.clock = None;
+        } else if self.clock.is_none() {
+            self.clock = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let ticked = this.update(cx, |_, cx| {
+                        cx.emit(Moved::Ticked);
+                        cx.notify();
+                    });
+                    if ticked.is_err() {
+                        return;
+                    }
+                }
+            }));
+        }
+    }
+
+    fn browsing(&self) -> Option<usize> {
+        self.rows.iter().rposition(|row| matches!(row, Row::Work { steps, .. } if is_browsing(steps)))
+    }
+
+    /// Whether it asks about a step on the page that it has open.
+    fn asks_about_page(&self) -> bool {
+        self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.name == CONFIRMS))
+    }
+
+    /// Shows the browser of the assistant for as long as it uses it.
+    fn look_on(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.id.filter(|_| self.browsing().is_some() || self.asks_about_page()) else {
+            self.watch = None;
+            return;
+        };
+        if self.watch.is_some() {
+            return;
+        }
+        let watch = cx.new(|cx| Watch::new(id, cx));
+        let mut was_there = false;
+        cx.observe(&watch, move |this, watch, cx| {
+            let is_there = watch.read(cx).is_there();
+            if is_there != was_there {
+                was_there = is_there;
+                this.folding = this.browsing().map(|row| (row, Instant::now()));
+            }
+            cx.emit(Moved::Ticked);
+            cx.notify();
+        })
+        .detach();
+        self.watch = Some(watch);
+    }
+
+    fn of(&self) -> Option<Of> {
+        match &self.within {
+            Some(InChat { chat, is_ours, .. }) => is_ours.then_some(Of::Chat(*chat)),
+            None => self.id.map(Of::Conversation),
+        }
     }
 
     fn toggle(&mut self, fold: Fold, row: usize, cx: &mut Context<Self>) {
         if !self.opened.remove(&fold) {
             self.opened.insert(fold);
+            self.open_only_step(fold, row, cx);
         }
         cx.emit(Moved::Hold);
         self.folding = Some((row, Instant::now()));
         cx.notify();
+    }
+
+    /// Whoever opens some steps wants to know about the one that did something, if there is only one.
+    fn open_only_step(&mut self, fold: Fold, row: usize, cx: &mut Context<Self>) {
+        let (Fold::Work(number), Some(Row::Work { steps, .. })) = (fold, self.rows.get(row)) else { return };
+        let mut did = steps.iter().enumerate().filter(|(_, step)| step.kind != StepKind::Thinking);
+        if let (Some((at, step)), None) = (did.next(), did.next()) {
+            let call = step.call.clone();
+            self.opened.insert(Fold::Step(number, at));
+            self.look_into(call, cx);
+        }
     }
 
     /// All of it as one, for a chat where the answer is one of the messages. `reactions` go under the words, in front of
@@ -761,15 +884,16 @@ impl Transcript {
         let call = shown.call.clone();
         let this = cx.weak_entity();
         type Touches = Rc<dyn Fn(Session, Touch) -> BoxFuture<'static, Result<Look, hub_client::Error>>>;
-        type Asks = Rc<dyn Fn(String, &mut App)>;
+        type Asks = Rc<dyn Fn(Pressed, &mut App)>;
         let (touch, ask): (Touches, Asks) = match &self.within {
-            Some(InChat { chat, ask }) => {
+            Some(InChat { chat, ask, .. }) => {
                 let chat = *chat;
                 let touch = move |session: Session, touch: Touch| -> BoxFuture<'static, _> {
                     let call = call.clone();
                     Box::pin(async move { session.ai().chat_piece(chat, &call, &touch).await })
                 };
-                (Rc::new(touch), ask.clone())
+                let ask = ask.clone();
+                (Rc::new(touch), Rc::new(move |Pressed { words, .. }, cx: &mut App| ask(words, cx)))
             }
             None => {
                 let conversation = self.id?;
@@ -778,8 +902,9 @@ impl Transcript {
                     Box::pin(async move { session.ai().piece(conversation, &call, &touch).await })
                 };
                 // The conversation simply goes on.
-                let ask = move |words, cx: &mut App| {
-                    let _ = this.update(cx, |this, cx| this.send(vec![Content::Text { text: words }], cx));
+                let ask = move |Pressed { words, on }, cx: &mut App| {
+                    let words = message(vec![Content::Text { text: words }]);
+                    let _ = this.update(cx, |this, cx| this.say(NewMessage { pressed: Some(on), ..words }, cx));
                 };
                 (Rc::new(touch), Rc::new(ask))
             }
@@ -826,6 +951,28 @@ impl Transcript {
         cx.subscribe(&letter, |_, _, _: &hub_papers_ui::Resizes, cx| cx.emit(Moved::Hold)).detach();
         self.letters.insert(call, letter.clone());
         letter
+    }
+
+    /// How something looks that is not there before somebody allows it. So nothing in it does anything yet.
+    fn sample(&mut self, call: Uuid, look: Look, cx: &mut Context<Self>) -> Entity<Live> {
+        if let Some(sample) = self.samples.get(&call) {
+            return sample.clone();
+        }
+        let same = look.clone();
+        let program = Program {
+            name: "Preview".into(),
+            room: Room::Between,
+            on: None,
+            is_live: false,
+            touch: Rc::new(move |_, _| {
+                let look = same.clone();
+                Box::pin(async move { Ok(look) })
+            }),
+            ask: Rc::new(|_, _| {}),
+        };
+        let sample = cx.new(|cx| Live::from_picture(program, look, cx));
+        self.samples.insert(call, sample.clone());
+        sample
     }
 
     /// A change that waits for somebody to apply or discard it.
@@ -1005,7 +1152,7 @@ impl Transcript {
             window,
             cx,
         );
-        let words: Vec<SharedString> = time.into_iter().chain(in_short(&turn.made)).collect();
+        let words: Vec<SharedString> = time.into_iter().chain(in_short(&turn.made, turn.took)).collect();
         let words = (!words.is_empty()).then(|| {
             div()
                 .id(("how", number))
@@ -1033,11 +1180,13 @@ impl Transcript {
             let all = all.child(how).opacity(openness);
             MotionReveal::new(("turn-steps", number), openness, all.into_any_element())
         });
+        let sources = acts::draw_sources(&format!("turn-{}-{number}", cx.entity_id()), &turn.sources, cx);
         div()
             .w_full()
             .flex()
             .flex_col()
             .items_start()
+            .children(sources.map(|sources| div().w_full().max_w(px(WIDTH)).pl(px(8.)).pt(px(6.)).child(sources)))
             .child(div().ml(px(8.)).children(words))
             .children(more)
             .into_any_element()
@@ -1047,11 +1196,7 @@ impl Transcript {
         if let Some(how) = self.hows.get(&number).filter(|how| how.read(cx).turn == *turn) {
             return how.clone();
         }
-        let of = match &self.within {
-            Some(InChat { chat, .. }) => Some(Of::Chat(*chat)),
-            None => self.id.map(Of::Conversation),
-        };
-        let turn = turn.clone();
+        let (of, turn) = (self.of(), turn.clone());
         let how = cx.new(|cx| How::new(turn, of, cx));
         // It gets higher when the hub answers.
         cx.observe(&how, |_, _, cx| {
@@ -1078,18 +1223,12 @@ impl Transcript {
         let is_open = self.opened.contains(&fold);
         let running = steps.iter().rev().find(|step| step.state == StepState::Running);
         let did = || steps.iter().filter(|step| step.kind != StepKind::Thinking);
-        let words: SharedString = match (did().next_back(), did().count()) {
-            // What it did last stays there while it thinks, because words that come and go only disturb.
-            (last, _) if running.is_some_and(|step| last.is_none() || !step.is_vague()) => {
-                running.map(Step::words).unwrap_or_default()
-            }
-            (None, _) => "Thought process".into(),
-            (Some(last), 1) => last.words(),
-            (Some(last), count) => {
-                let more = count - 1;
-                format!("{} and {more} more step{}", last.words(), if more == 1 { "" } else { "s" }).into()
-            }
-        };
+        let Headline { words, facts, now } = Headline::of(steps);
+        // Below it stands what they are called then, and nothing should be there twice.
+        let is_list = steps.len() > 1;
+        let words = if is_open && is_list { acts::counted(steps.len(), "step").into() } else { words };
+        let facts = facts.filter(|_| !(is_open && is_list));
+        let now = now.filter(|_| !is_open);
         let openness = transition(
             SharedString::from(format!("work-{}-{number}", cx.entity_id())),
             if is_open { 1.0_f32 } else { 0. },
@@ -1113,8 +1252,13 @@ impl Transcript {
         let is_over = did().next_back().is_some_and(Step::has_failed);
         let failed = failed.filter(|_| running.is_none()).map(|words| failure_note(words, is_over, cx));
         let (added, removed) = Changed::by(steps.iter()).lines();
-        let live = awaited(steps)
-            .map(|command| div().w_full().pl(px(26.)).pt(px(6.)).pb(px(6.)).child(terminal::live(&command, cx)));
+        let below = |live: AnyElement| div().w_full().pl(px(26.)).pt(px(6.)).pb(px(6.)).child(live);
+        let watch = self.watch.clone().filter(|watch| is_browsing(steps) && watch.read(cx).is_there());
+        let live = match (awaited(steps), watch) {
+            (Some(command), _) => Some(below(terminal::live(&command, cx).into_any_element())),
+            (None, Some(watch)) => Some(below(watch::in_chat(&watch, cx).into_any_element())),
+            (None, None) => None,
+        };
         let alone = match steps {
             [step] => Some(step.call.clone()),
             _ => None,
@@ -1127,7 +1271,7 @@ impl Transcript {
             .max_w_full()
             .ml(px(-10.))
             .px(px(10.))
-            .h(high(34.))
+            .min_h(high(34.))
             .rounded(px(10.))
             .hover(|this| this.bg(c.subtle_hover))
             .text_color(c.text_secondary)
@@ -1138,7 +1282,19 @@ impl Transcript {
                 this.toggle(fold, index, cx);
             }))
             .child(front)
-            .child(div().text_body(&style).text_color(c.text_secondary).truncate().child(words))
+            .child(
+                div()
+                    .text_body(&style)
+                    .text_color(c.text_secondary)
+                    .min_w_0()
+                    // Open, it is there with all of its words.
+                    .when(!is_open, |this| this.truncate())
+                    .when(is_open, |this| this.py(px(6.)))
+                    .child(words),
+            )
+            .children(
+                facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts)),
+            )
             .children(changes::counts(added, removed, cx))
             .children(failed)
             .child(
@@ -1153,7 +1309,7 @@ impl Transcript {
             let all: Vec<AnyElement> = match steps {
                 // Its name stands there already.
                 [step] if self.has_more(step) => {
-                    let details = self.details(0, step, window, cx);
+                    let details = self.details((false, number, 0), index, step, window, cx);
                     let details = smooth("step-more").children(details);
                     vec![div().w_full().pl(px(26.)).pb(px(8.)).child(details).into_any_element()]
                 }
@@ -1173,6 +1329,10 @@ impl Transcript {
             .items_start()
             .w_full()
             .child(line)
+            .child(smooth(("now", number)).children(now.map(|now| {
+                let now = div().w_full().truncate().text_caption(&style).text_color(c.text_tertiary).child(now);
+                div().w_full().pl(px(26.)).pb(px(6.)).child(now)
+            })))
             .children(list)
             .child(smooth(("live", number)).children(live))
             .into_any_element()
@@ -1216,22 +1376,33 @@ impl Transcript {
     }
 
     fn has_more(&self, step: &Step) -> bool {
-        let is_known =
-            !(step.input.is_empty() && step.output.is_empty() && step.changes.is_empty() && step.sent.is_empty());
+        let is_known = !(step.input.is_empty()
+            && step.output.is_empty()
+            && step.changes.is_empty()
+            && step.sent.is_empty()
+            && step.record.acts.is_empty());
         // In a chat, what is behind a step comes when somebody wants to see it.
         step.kind != StepKind::Thinking && (is_known || (self.within.is_some() && !step.call.is_empty()))
     }
 
     /// What went into a step and what came out. Nothing while that is on its way.
-    fn details(&mut self, place: usize, step: &Step, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    fn details(
+        &mut self,
+        at: StepPlace,
+        row: usize,
+        step: &Step,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let style = cx.style();
         let c = &style.colors;
+        let (.., place) = at;
         if matches!(self.behind.get(&step.call), Some(Behind::OutOfReach)) {
             let words =
                 "Only people from the assistant's home who were in this chat from the start can see the details.";
             return Some(div().text_caption(&style).text_color(c.text_tertiary).child(words));
         }
-        if step.input.is_empty() && step.output.is_empty() {
+        if step.input.is_empty() && step.output.is_empty() && step.record.acts.is_empty() {
             return None;
         }
         let exact = |name: &'static str, inside: Vec<AnyElement>| {
@@ -1256,10 +1427,10 @@ impl Transcript {
                 }));
             (!step.output.trim().is_empty()).then_some(copy)
         } else {
-            let step = step.clone();
+            let (of, step) = (self.of(), step.clone());
             let all = Button::new(("exactly", place), "Show all")
                 .kind(Kind::Subtle)
-                .on_click(move |_, window, cx| exactly::open(&step, window, cx));
+                .on_click(move |_, window, cx| exactly::open(&step, of, window, cx));
             Some(all)
         };
         let helper = (step.kind == StepKind::Helper && !step.call.is_empty() && self.id.is_some()).then(|| {
@@ -1269,6 +1440,21 @@ impl Transcript {
             )
         });
         let mut parts: Vec<AnyElement> = Vec::new();
+        if !step.record.acts.is_empty() {
+            let this = cx.weak_entity();
+            let show_all = move |act: usize, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.toggle(Fold::Pages(at, act), row, cx));
+            };
+            let place = acts::Place {
+                key: format!("acts-{}-{at:?}", cx.entity_id()).into(),
+                of: self.of(),
+                stills: &self.stills,
+                shows_all: &|act| self.opened.contains(&Fold::Pages(at, act)),
+                show_all: Rc::new(show_all),
+            };
+            let all = acts::draw(&step.record, &place, window, cx);
+            parts.push(div().flex().flex_col().gap(px(10.)).pt(px(2.)).pb(px(6.)).children(all).into_any_element());
+        }
         match command {
             Some(_) if step.state == StepState::Running => {}
             Some(command) => parts.push(terminal::done(command, &step.output, cx).into_any_element()),
@@ -1301,9 +1487,21 @@ impl Transcript {
             let lines = lines.as_ref().map(|lines| lines.draw(window, cx));
             parts.push(div().flex().flex_col().gap(px(4.)).children(name).children(lines).into_any_element());
         }
-        if !step.sent.is_empty() {
-            parts.push(DetailRows::new().sent(sent_in_full(&step.sent)).into_any_element());
-        }
+        let made = acts::made(&step.record);
+        let mut sent = step.sent.to_vec();
+        sent.extend(read_elsewhere(&made));
+        let rows = DetailRows::new().model(in_full(&made));
+        let rows = rows.lines("Duration", step.record.milliseconds.map(acts::time));
+        let rows = if sent.is_empty() { rows } else { rows.sent(sent_in_full(&sent)) };
+        let whole = step.record.whole.as_ref().map(|whole| {
+            format!(
+                "The model received a shortened version. “Show all” has the whole output ({} KB).",
+                whole.size / 1024
+            )
+        });
+        let rows = rows.lines("Shortened", whole);
+        let rows = rows.lines("Hidden", acts::hides(step).then_some("Passwords and keys"));
+        parts.push(rows.into_any_element());
         let links = div().flex().ml(px(-8.)).children(exactly).children(helper);
         Some(div().flex().flex_col().gap(px(6.)).children(parts).child(links))
     }
@@ -1352,9 +1550,20 @@ impl Transcript {
         let (added, removed) = Changed::by(std::iter::once(step)).lines();
         let place = match fold {
             Fold::Work(place) | Fold::Step(_, place) | Fold::Turn(place) | Fold::TurnStep(_, place) => place,
+            Fold::Pages((.., place), _) => place,
+        };
+        let at = match fold {
+            Fold::TurnStep(number, place) => (true, number, place),
+            Fold::Step(number, _) | Fold::Work(number) | Fold::Turn(number) => (false, number, place),
+            Fold::Pages(at, _) => at,
         };
         let is_open = self.opened.contains(&fold);
         let has_more = self.has_more(step);
+        let facts = match step.state {
+            StepState::Running => acts::running(step.began),
+            _ => acts::facts(&[step]),
+        };
+        let facts = facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts));
         let icon = match step.state {
             StepState::Running => AssistantIcon::new(("step-light", place), px(14.)).working(true).into_any_element(),
             StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text).into_any_element(),
@@ -1367,9 +1576,14 @@ impl Transcript {
             .gap(px(6.))
             .text_body(&style)
             .text_color(c.text_secondary)
-            .child(step.words())
+            .child(div().min_w_0().child(step.words()))
+            .children(facts)
             .children(changes::counts(added, removed, cx))
             .children(step.has_failed().then(|| failure_note("Failed".into(), true, cx)))
+            .when(has_more, |this| {
+                let chevron = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
+                this.child(chevron.size(px(12.)).flex_none().text_color(c.text_tertiary))
+            })
             .when(has_more, |this| {
                 this.hover(|this| this.text_color(c.text)).on_click({
                     let call = step.call.clone();
@@ -1404,7 +1618,10 @@ impl Transcript {
                     .gap(px(6.))
                     .pb(px(12.))
                     .map(|this| {
-                        if is_thought {
+                        // Many models only say that they think, and not what.
+                        if is_thought && step.output.trim().is_empty() {
+                            this.child(title)
+                        } else if is_thought {
                             let thoughts = div().text_body(&style).text_color(c.text_secondary);
                             this.child(thoughts.w_full().child(step.output.clone()))
                         } else {
@@ -1412,7 +1629,7 @@ impl Transcript {
                         }
                     })
                     .when(has_more, |this| {
-                        let more = is_open.then(|| self.details(place, step, window, cx)).flatten();
+                        let more = is_open.then(|| self.details(at, index, step, window, cx)).flatten();
                         this.child(smooth(("step-more", place)).in_gap(px(6.)).children(more))
                     }),
             )
@@ -1436,15 +1653,34 @@ impl Transcript {
             div().relative().rounded(radius).child(paper(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
         match call.waits_for {
             Some(WaitsFor::Preview { .. }) => self.planned(call, cx).into_any_element(),
-            Some(WaitsFor::Approval { question, details, can_always, always, can_repeat }) => {
+            Some(WaitsFor::Approval { question, details, can_always, always, can_repeat, look }) => {
+                let sample = look.map(|look| self.sample(id, *look, cx));
+                let page = self.watch.clone().filter(|watch| call.name == CONFIRMS && watch.read(cx).is_there());
+                let page = page.map(|watch| watch::beside_question(&watch, cx));
                 let button = |name: &'static str, label: SharedString, answer: Answer| {
                     Button::new((name, id.as_u128() as u64), label)
                         .on_click(cx.listener(move |this, _, _, cx| this.answer(id, answer.clone(), cx)))
                 };
                 card.child(head(Icon::Shield, question))
+                    .children(sample.map(|sample| {
+                        div()
+                            .id("sample")
+                            .max_h(px(420.))
+                            .p(px(16.))
+                            .rounded(style.metrics.card_radius)
+                            .bg(c.subtle_hover)
+                            .child(sample)
+                            .scrolls()
+                    }))
                     .when(!details.trim().is_empty(), |this| {
                         let exactly = match call.name.as_str() {
-                            "send_mail" | "answer_invitation" => email(&details, &style).id("details").max_h(px(320.)),
+                            "send_mail" | "answer_invitation" => letter(&details, &style).id("details").max_h(px(320.)),
+                            CONFIRMS => {
+                                let words =
+                                    letter(&details, &style).id("details").flex_1().min_w(px(240.)).max_h(px(320.));
+                                let both = div().flex().flex_wrap().items_start().gap(px(12.));
+                                return this.child(both.child(words.scrolls()).children(page));
+                            }
                             _ => look::exact(&style)
                                 .id("details")
                                 .max_h(px(180.))
@@ -1486,6 +1722,33 @@ impl Transcript {
                 card.child(head(Icon::Folder, question))
                     .child(div().flex().flex_col().gap(px(8.)).children(choices))
                     .child(div().flex().justify_end().child(none))
+                    .into_any_element()
+            }
+            Some(WaitsFor::TakeOver { what, site, sign_in }) => {
+                let (about, button) = match &sign_in {
+                    Some(_) => (
+                        format!(
+                            "You sign in to {site} yourself. Your assistant can't see your password, and can use the \
+                             website as you afterwards."
+                        ),
+                        "Sign in",
+                    ),
+                    None => (format!("Your assistant can't see the page on {site} until you're done."), "Open page"),
+                };
+                let conversation = call.conversation;
+                let open =
+                    Button::new(("take-over", id.as_u128() as u64), button).primary().on_click(move |_, window, cx| {
+                        match &sign_in {
+                            Some(address) => take_over::sign_in(address, Some(id), window, cx),
+                            None => take_over::take_over(conversation, id, window, cx),
+                        }
+                    });
+                let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
+                    cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
+                );
+                card.child(head(Icon::Globe, what))
+                    .child(div().text_note(&style).text_color(c.text_secondary).child(about))
+                    .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
                     .into_any_element()
             }
             Some(WaitsFor::Question { question, details, choices }) => {
@@ -1587,10 +1850,15 @@ impl Transcript {
             return aside(Icon::Clock, problem, cx).into_any_element();
         }
         let (others, leaves) = self.others(cx);
+        let is_limit = problem == LIMIT_REACHED;
+        let may_raise = cx.global::<Account>().me.role.is_in_charge();
         let words = match leaves {
+            _ if is_limit && !may_raise => format!("{problem}. An administrator can raise the limit."),
             true => format!("{problem}. If you switch models, this chat is sent to a cloud provider."),
             false => problem.to_string(),
         };
+        let raise = Button::new("raise", "Raise the limit")
+            .on_click(|_, _, cx| go_to_part("ai-models", "Usage and limits", cx));
         let others = others.into_iter().enumerate().map(|(place, name)| {
             Button::new(("other", place), format!("Continue with {name}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.go_on_with(name.clone(), cx)))
@@ -1603,6 +1871,7 @@ impl Transcript {
                     .flex_wrap()
                     .gap(px(8.))
                     .pt(px(8.))
+                    .children((is_limit && may_raise).then_some(raise))
                     .child(Button::new("go-on", "Try again").on_click(cx.listener(|this, _, _, cx| this.go_on(cx))))
                     .children(others),
             )
@@ -1628,8 +1897,9 @@ fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
         .active(|this| this.bg(c.control_pressed))
 }
 
-/// An email that wants to go out, the way a mail program shows it: who and what about on top, then what it says.
-fn email(whole: &str, style: &Style) -> Div {
+/// Words that belong to somebody else or go out to them, the way a mail program shows an email: who and what about on top,
+/// then what it says.
+fn letter(whole: &str, style: &Style) -> Div {
     let c = &style.colors;
     let (head, text) = whole.split_once("\n\n").unwrap_or(("", whole));
     let lines = head.lines().filter_map(|line| line.split_once(": ")).map(|(name, what)| {
@@ -1658,6 +1928,12 @@ fn email(whole: &str, style: &Style) -> Div {
                 .children(lines.collect::<Vec<_>>()),
         )
         .child(div().px(px(14.)).py(px(12.)).text_reading(style).child(text.trim_end().to_owned()))
+}
+
+/// Whether the AI uses its browser right now, or thinks about what to do there next.
+fn is_browsing(steps: &[Step]) -> bool {
+    let last = steps.iter().rev().find(|step| step.kind != StepKind::Thinking);
+    last.is_some_and(|step| step.kind == StepKind::Browser) && steps.iter().any(|step| step.state == StepState::Running)
 }
 
 /// The command that the AI waits for right now.

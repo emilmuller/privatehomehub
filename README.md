@@ -64,6 +64,7 @@ This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose
 - `--fresh` starts again with new data.
 - `--friends` adds a second home that is connected to the first. Sign in there as `kari` or `nils`, for example with `HOMEHUB_SIGN_IN=kari:123@127.0.0.1:7446`.
 - `--practice-restore` backs up a new home, restores it as a new hub, and lists what is different there.
+- `--allow-local-web` lets the assistant use a sample shop. Ask it to “order the stroller” to see how it signs in and asks before it orders.
 - With `HOMEHUB_SIGN_IN=bob:123` the app signs in to the test home automatically and leaves the accounts of the real app unchanged.
 
 To add sample data for a feature, add a module to `crates/hub-test-home`.
@@ -151,6 +152,6 @@ cargo test -p hub-crypto
 
 On Linux or a Mac, `scripts/check-windows.sh -p hub-desktop` checks whether the app also compiles for Windows.
 
-Once an hour, if something was pushed to `main`, GitHub checks in the background that the programs build and a hub starts. The result is shown next to the commit. All tests run only for a release.
+After a push to `main`, but at most once an hour, GitHub checks in the background that the programs build and a hub starts. The result is shown next to the commit. All tests run only for a release.
 
 The tests of `hub-server` run complete hubs. They download PostgreSQL for each one, unless `HOMEHUB_POSTGRES_PROGRAMS` points to a folder that already has it, such as `postgres/programs/19.0.0` in a hub's data folder.

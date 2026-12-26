@@ -1,7 +1,8 @@
 //! Albums, folders and files that other homes share with this one, and other sets of photos such as those in posts.
 //!
-//! They stay where they are. This home only knows what there is and asks for each file when somebody looks at it. If the
-//! other home allows it, changes go there too. What they see of this home is in [`lending`](super::lending).
+//! They stay where they are. This home only knows what there is and asks for each file when somebody looks at it. It keeps
+//! nothing but the previews that somebody has looked at, for a while (see [`kept`](super::kept)). If the other home allows
+//! it, changes go there too. What they see of this home is in [`lending`](super::lending).
 
 use std::collections::HashSet;
 
@@ -28,8 +29,8 @@ use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Result, Viewer,
-    items::{Item, PAGE, clean_file_name},
-    lending::{LentChange, LentFolder, LentUpload, MAY_SAY_WHERE},
+    items::{Item, PAGE, clean_file_name, kind_name},
+    lending::{LentChange, LentFolder, LentUpload, MAY_SAY_WHERE, content_of},
 };
 
 /// What one home can make another one remember.
@@ -162,6 +163,7 @@ struct Away {
     /// What this hub calls the album, set or folder that they share.
     share: Uuid,
     home: Uuid,
+    area: String,
     /// What they call that.
     album: Uuid,
     theirs: Uuid,
@@ -173,7 +175,7 @@ struct Away {
 macro_rules! away {
     ($rest:literal) => {
         concat!(
-            "select i.id, i.parent, a.id as share, a.home, a.theirs as album, i.theirs, i.about, a.can_edit
+            "select i.id, i.parent, a.id as share, a.home, a.area, a.theirs as album, i.theirs, i.about, a.can_edit
              from items_elsewhere i join albums_elsewhere a on a.id = i.album ",
             $rest
         )
@@ -235,6 +237,7 @@ impl Files {
     async fn forget_homes(&self) -> Result<()> {
         let connected: Vec<Uuid> = self.0.homes.connected().iter().map(|home| home.id).collect();
         sqlx::query("delete from albums_elsewhere where home <> all($1)").bind(connected).execute(&self.0.pool).await?;
+        self.0.shared_otherwise.notify_one();
         Ok(())
     }
 
@@ -248,8 +251,11 @@ impl Files {
             .bind(got.iter().map(|got| got.id).collect::<Vec<_>>())
             .execute(&self.0.pool)
             .await?;
-        if area == FILES && gone.rows_affected() > 0 {
-            self.0.live.tell(To::Everyone, "files");
+        if gone.rows_affected() > 0 {
+            self.0.shared_otherwise.notify_one();
+            if area == FILES {
+                self.0.live.tell(To::Everyone, "files");
+            }
         }
         Ok(got)
     }
@@ -351,6 +357,7 @@ impl Files {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.0.shared_otherwise.notify_one();
         Ok(())
     }
 
@@ -540,6 +547,7 @@ impl Files {
         let change = LentChange { name: change.name, parent: theirs };
         let path = format!("/lent/{}/files/{}", away.album, away.theirs);
         let about = self.0.homes.send(away.home, Method::PATCH, &path, &change).await?;
+        self.changed_theirs(&away);
         self.keep_changed(away.share, parent, about).await
     }
 
@@ -554,6 +562,7 @@ impl Files {
         }
         let path = format!("/lent/{}/files/{}", away.album, away.theirs);
         self.0.homes.send::<()>(away.home, Method::DELETE, &path, &()).await?;
+        self.changed_theirs(&away);
         sqlx::query("delete from items_elsewhere where id = $1").bind(id).execute(&self.0.pool).await?;
         self.0.live.tell(To::Everyone, "files");
         Ok(())
@@ -563,6 +572,7 @@ impl Files {
         let away = self.away_to_edit(parent).await?;
         let new = LentFolder { parent: away.theirs, name: clean_file_name(&folder.name)? };
         let about = self.0.homes.post(away.home, &format!("/lent/{}/folders", away.album), &new).await?;
+        self.changed_theirs(&away);
         self.keep_changed(away.share, Some(parent), about).await
     }
 
@@ -614,19 +624,32 @@ impl Files {
             replaces: new.replaces.is_some().then_some(away.theirs),
             was: new.replaces.map(|replaces| replaces.content),
         };
-        let about = self.hand_over(away.home, away.album, lent, Body::from_stream(content)).await?;
+        let about = self.hand_over((away.home, &away.area, away.album), lent, Body::from_stream(content)).await?;
         let parent = if away.about.kind == FileKind::Folder { Some(away.id) } else { away.parent };
         self.keep_changed(away.share, parent, about).await
     }
 
-    async fn hand_over(&self, home: Uuid, thing: Uuid, about: LentUpload, content: Body) -> Result<LentPhoto> {
+    /// Somebody here changed something in what another home shares.
+    fn changed_theirs(&self, away: &Away) {
+        self.0.homes.changed_theirs(away.home, &away.area, &away.album.to_string(), None);
+    }
+
+    async fn hand_over(
+        &self,
+        (home, area, thing): (Uuid, &str, Uuid),
+        about: LentUpload,
+        content: Body,
+    ) -> Result<LentPhoto> {
+        let kind = content_of(kind_name(hub_media::kind(&about.mime, &about.name).0));
         // In the address, because the body is the file.
         let about = serde_json::to_string(&about).expect("plain data");
         let request =
             Request::post(format!("/lent/{thing}/files?about={}", utf8_percent_encode(&about, NON_ALPHANUMERIC)))
                 .body(content)
                 .map_err(|_| FilesError::NotFound)?;
-        Ok(hub_homes::Homes::read(self.0.homes.hand_over(home, request).await?).await?)
+        let there = hub_homes::Homes::read(self.0.homes.hand_over(home, request).await?).await?;
+        self.0.homes.changed_theirs(home, area, &thing.to_string(), Some(kind));
+        Ok(there)
     }
 
     /// Copies something from here, with everything in it, into a folder of another home.
@@ -659,7 +682,7 @@ impl Files {
                     after += count;
                 }
             }
-            let about = self.give(viewer, away.home, away.album, Some(away.theirs), &item).await?;
+            let about = self.give(viewer, (away.home, &away.area, away.album), Some(away.theirs), &item).await?;
             self.keep_changed(away.share, Some(folder), about).await
         }
         .boxed()
@@ -669,8 +692,7 @@ impl Files {
     async fn give(
         &self,
         viewer: &Viewer,
-        home: Uuid,
-        thing: Uuid,
+        to: (Uuid, &str, Uuid),
         parent: Option<Uuid>,
         item: &Item,
     ) -> Result<LentPhoto> {
@@ -688,7 +710,7 @@ impl Files {
             replaces: None,
             was: None,
         };
-        self.hand_over(home, thing, about, Body::from_stream(content)).await
+        self.hand_over(to, about, Body::from_stream(content)).await
     }
 
     /// An album of another home, and whether people here may add to it.
@@ -708,7 +730,7 @@ impl Files {
     /// Adds a photo from here to an album of another home, which keeps a copy of its own.
     pub(crate) async fn add_to_album_elsewhere(&self, viewer: &Viewer, album: Uuid, item: &Item) -> Result<()> {
         let (home, theirs) = self.album_away(album).await?;
-        self.give(viewer, home, theirs, None, item).await?;
+        self.give(viewer, (home, ALBUMS, theirs), None, item).await?;
         // They say so too, but whoever did this should see it at once.
         self.0.homes.learn(home, ALBUMS, {
             let files = self.clone();
@@ -728,6 +750,7 @@ impl Files {
         }
         let path = format!("/lent/{theirs}/files/{}", away.theirs);
         self.0.homes.send::<()>(home, Method::DELETE, &path, &()).await?;
+        self.0.homes.changed_theirs(home, ALBUMS, &theirs.to_string(), None);
         sqlx::query("delete from items_elsewhere where id = $1").bind(photo).execute(&self.0.pool).await?;
         self.0.live.tell(To::Everyone, "albums");
         Ok(())

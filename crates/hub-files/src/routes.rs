@@ -15,10 +15,10 @@ use axum::{
 use hub_blobs::ByteStream;
 use hub_homes::{FromHome, Homes};
 use hub_protocol::{
-    Album, Audience, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found,
-    HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts,
-    PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree, UploadState, WallPhoto,
-    homes::ALBUMS,
+    Album, Audience, Bytes, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace,
+    Found, HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload,
+    PhotoFacts, PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree, UploadState,
+    WallPhoto, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -69,6 +69,7 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
         .route("/files/{id}/faces", get(faces))
         .route("/photos/people", get(people_in_photos))
+        .route("/photos/contacts", get(contacts_in_photos))
         .route("/people/{id}/face", put(recognise).delete(forget_face))
         .route("/folders", get(folders).post(create_folder))
         .route("/photos", get(photos))
@@ -425,12 +426,12 @@ fn parse_range(text: &str, size: u64) -> Asked {
 
 async fn preview(As(files, me): As, Path((id, size)): Path<(Uuid, PreviewSize)>) -> Result<Response, ApiError> {
     match files.preview(&me, id, size).await {
-        Err(FilesError::NotFound) => Ok(files.fetch(id, Want::Preview(size), &HeaderMap::new()).await?),
+        Err(FilesError::NotFound) => Ok(files.preview_elsewhere(id, size).await?),
         body => Ok(picture(body?)),
     }
 }
 
-fn picture(body: ByteStream) -> Response {
+pub(crate) fn picture(body: ByteStream) -> Response {
     let headers = [
         (CONTENT_TYPE, HeaderValue::from_static("image/jpeg")),
         (CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400")),
@@ -540,7 +541,7 @@ async fn lent_content(
     Path((thing, id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (guest, item) = files.lent_file(home.id, thing, id).await?;
+    let (guest, item) = files.lent_content(home.id, thing, id).await?;
     let is_picture = matches!(item.kind.as_str(), "photo" | "video");
     let size = item.len.unwrap_or_default() as u64;
     send(&item.mime, 0..size, &headers, async |range| match is_picture {
@@ -556,7 +557,7 @@ async fn lent_motion(
     Path((thing, id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (guest, _) = files.lent_file(home.id, thing, id).await?;
+    let (guest, _) = files.lent_content(home.id, thing, id).await?;
     let motion = files.motion(&guest.viewer, id).await?;
     send(&motion.mime, motion.within, &headers, |range| files.unplaced(&guest.viewer, motion.item, range)).await
 }
@@ -566,7 +567,7 @@ async fn lent_preview(
     home: FromHome,
     Path((thing, id, size)): Path<(Uuid, Uuid, PreviewSize)>,
 ) -> Result<Response, ApiError> {
-    let (guest, _) = files.lent_file(home.id, thing, id).await?;
+    let (guest, _) = files.lent_content(home.id, thing, id).await?;
     Ok(picture(files.preview(&guest.viewer, id, size).await?))
 }
 
@@ -680,6 +681,10 @@ async fn remove_tag(As(files, me): As, Path((id, tag)): Path<(Uuid, Uuid)>) -> R
 
 async fn faces(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<Face>> {
     Ok(Json(files.faces(&me, id).await?))
+}
+
+async fn contacts_in_photos(As(files, me): As) -> Reply<Vec<ContactInPhotos>> {
+    Ok(Json(files.contacts_in_photos(&me).await?))
 }
 
 async fn people_in_photos(As(files, me): As) -> Reply<Vec<InPhotos>> {

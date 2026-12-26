@@ -38,6 +38,10 @@ struct Work<'a> {
     private: bool,
     /// The sources behind the footnotes, as far as they are still there.
     notes: Vec<Option<Uuid>>,
+    /// Whatever rests on one of these is private as well.
+    private_sources: HashSet<Uuid>,
+    /// The sources that stand for what this person has written before.
+    earlier: HashSet<Uuid>,
     /// The person as a source, once that is needed.
     hand: Uuid,
     needs_hand: bool,
@@ -67,11 +71,22 @@ impl Wiki {
             ),
         };
         let private = change.private && !self.is_shared;
-        let mut work =
-            Work { draft, who, private, notes: Vec::new(), hand: Uuid::nil(), needs_hand: false, both: Vec::new() };
+        let mut work = Work {
+            draft,
+            who,
+            private,
+            notes: Vec::new(),
+            private_sources: HashSet::new(),
+            earlier: HashSet::new(),
+            hand: Uuid::nil(),
+            needs_hand: false,
+            both: Vec::new(),
+        };
 
         let there = sources::hold(&mut work.draft.tx, &change.sources).await?;
-        work.notes = change.sources.iter().map(|source| there.contains(source).then_some(*source)).collect();
+        work.notes = change.sources.iter().map(|source| there.contains_key(source).then_some(*source)).collect();
+        work.private_sources = there.into_iter().filter_map(|(source, private)| private.then_some(source)).collect();
+        work.earlier = sources::written_by(&mut work.draft.tx, who, &change.sources).await?;
         // It has to be there before the first line names it. If none does, it goes again.
         let hand = sources::by_hand(who, private);
         work.hand = sources::add(&mut work.draft.tx, &hand).await?;
@@ -165,7 +180,7 @@ impl Wiki {
         let named: Vec<Uuid> = wanted.lines.iter().flat_map(|line| line.cites.iter()).map(|cite| cite.source).collect();
         let there = sources::hold(&mut draft.tx, &named).await?;
         for line in &wanted.lines {
-            if draft.line(line.id).is_none() && line.cites.iter().all(|cite| there.contains(&cite.source)) {
+            if draft.line(line.id).is_none() && line.cites.iter().all(|cite| there.contains_key(&cite.source)) {
                 // They want it like that, so the keeper leaves it alone from now on.
                 let line_again = NewLine { by: Some(who.clone()), against: None, ..again(line) };
                 draft.add(line.place.clone(), line_again).await?;
@@ -189,6 +204,9 @@ impl Wiki {
         draft.end(wrong.id).await?;
         draft.end(right.id).await?;
         let mut line = again(&right);
+        let named: Vec<Uuid> = line.cites.iter().map(|cite| cite.source).collect();
+        let earlier = sources::written_by(&mut draft.tx, who, &named).await?;
+        line.cites.retain(|cite| !earlier.contains(&cite.source));
         line.cites.push(Cited { source: hand.id, quote: String::new(), version: None });
         line.by = Some(who.clone());
         line.against = line.against.filter(|against| *against != wrong.id);
@@ -292,15 +310,20 @@ impl Work<'_> {
         new.text == line.text && sorted(new.notes.clone()) == sorted(written(line, &sources).notes)
     }
 
-    /// A line in the words of this person. It rests on the footnotes that they left, and on themselves.
+    /// A line in the words of this person. It rests on the footnotes that they left, and on themselves. What they said there
+    /// before counts no longer once they say something else.
     fn by_hand(&mut self, new: Written, before: Option<&Line>) -> NewLine {
         let known = |source: Uuid| before.and_then(|line| line.cites.iter().find(|cite| cite.source == source));
+        let is_theirs = |cite: &Cited| self.earlier.contains(&cite.source);
         let named = new.notes.iter().filter_map(|note| self.notes.get((*note as usize).checked_sub(1)?).copied()?);
         let mut cites: Vec<Cited> = named
             .map(|source| known(source).cloned().unwrap_or(Cited { source, quote: String::new(), version: None }))
             .collect();
+        let rests_on_private = cites.iter().any(|cite| self.private_sources.contains(&cite.source));
+        let still_says_it = before.is_some_and(|line| line.text == new.text) && cites.iter().any(is_theirs);
         // A heading says nothing that somebody would have to know from somewhere.
-        if heading(&new.text).is_none() {
+        if !still_says_it && heading(&new.text).is_none() {
+            cites.retain(|cite| !is_theirs(cite));
             cites.push(Cited { source: self.hand, quote: String::new(), version: None });
             self.needs_hand = true;
         }
@@ -308,7 +331,7 @@ impl Work<'_> {
             text: new.text,
             gap: new.gap,
             by: Some(self.who.clone()),
-            private: self.private || before.is_some_and(|line| line.private),
+            private: self.private || rests_on_private || before.is_some_and(|line| line.private),
             cites,
             instead_of: before.map(|line| line.id),
             against: before.and_then(|line| line.against),

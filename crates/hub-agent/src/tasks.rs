@@ -37,8 +37,7 @@ const REMEMBERED: i64 = 6;
 
 /// When the AI works so often in a day, something is wrong, such as two tasks that wake up each other. A small model may
 /// do it more often, because it costs next to nothing.
-const MOST_A_DAY: i64 = 100;
-const MOST_A_DAY_OF_THE_SMALL: i64 = 400;
+const MOST_A_DAY: i64 = 200;
 
 const LONGEST_WORDS: usize = 4000;
 
@@ -55,7 +54,6 @@ Their words are there every time, so do not repeat them.
 - ask_first: true if they want to see or approve what you send. The hub then shows them each email and message and waits, so \
 neither you nor the instructions have to take care of that. It replaces questions beforehand: each time, you write what fits best \
 with what you know, and they change it or say no.
-- routine: true, unless most of it takes judgement or good writing. The small model gives single things to you with hand_over.
 If it takes two different times, such as each new email and every morning, use create_schedule for the second one.
 
 Then do what can be done now. If their words mean what is there already as well, go through all of it, with run_script and \
@@ -82,7 +80,7 @@ that you know about it. Nobody is watching.
 - Do what the task says with what has happened this time. Leave everything else alone, and do not go through older things.
 - They have asked for this task, so do it without asking whether you should. If a step needs their yes, make the call: the hub shows \
 them what you want to do and waits. Never ask with notify.
-- If several things came at once, give away with hand_over what takes good writing, judgement or a yes from them, and do the rest \
+- If several things came at once, give away with hand_over what has to wait for their yes or their answer, and do the rest \
 yourself. What belongs to one person or one thing never goes to another.
 - notify is for what they wanted to hear about, or would be sorry to find out later. They see the rest in their list.
 - End with one sentence for that list, about what you did and for whom, in the language of their task and not longer than 15 words. If \
@@ -96,26 +94,13 @@ The hub shows {person} every email and message before it goes out, and they can 
 nothing beforehand. Write what fits best with what you know, such as a friendly no when the calendar is taken, and send it. Use \
 ask_person only if you could not even guess.";
 
-/// Added to that for a small model with a better one behind it.
-const REGULAR_PART: &str = "
-You are a small model that does the regular part. A better one writes the mail and asks {person} questions. As soon as you see that \
-something needs one of these, give it away with hand_over, with its id, and do not prepare it.";
-
 /// What the AI has to know in a conversation of a task.
-pub fn instructions(account: &Account, talk: &Talk, person: &str) -> String {
+pub fn instructions(talk: &Talk, person: &str) -> String {
     let mut text = if talk.is_run() { ONE_TIME.to_owned() } else { SETTING_UP.into() };
-    if is_regular_part(account, talk) {
-        text.push_str(REGULAR_PART);
-    } else if talk.is_run() && talk.asks_first {
+    if talk.is_run() && talk.asks_first {
         text.push_str(SEEN_FIRST);
     }
     text.replace("{person}", person)
-}
-
-/// Whether a small model works on this, and can give away what is too hard for it.
-pub fn is_regular_part(account: &Account, talk: &Talk) -> bool {
-    let is_small = account.hub.settings.is_for_routine(talk.shown.model.as_deref());
-    is_small && talk.is_run() && talk.shown.call.is_none()
 }
 
 impl Agents {
@@ -226,8 +211,12 @@ pub async fn begin(
     let (earlier, theirs) = earlier(&mut *tx, brief.task).await?;
     let secrecy = brief.secrecy.clone().and(theirs);
     let talk: Uuid = sqlx::query_scalar(
-        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, call, groups)
-         select 'task', id, $2, $3, $4, project_id, $5, $6, $7 from conversations where id = $1 returning id",
+        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, call, groups, used)
+         select 'task', id, $2, $3, $4, project_id, $5, $6, $7, array(
+             select distinct body->>'name' from entries where kind = 'result' and conversation_id in (
+                 select id from conversations where schedule_id = $2 order by id desc limit 3
+             )
+         ) from conversations where id = $1 returning id",
     )
     .bind(brief.talk)
     .bind(brief.task)
@@ -297,15 +286,13 @@ struct EarlierRow {
 }
 
 /// Whether it has worked much too often since somebody turned it on. Then something is wrong, and it is paused.
-pub async fn is_too_often(account: &Account, task: Uuid, model: Option<&str>) -> sqlx::Result<bool> {
-    let is_small = account.hub.settings.is_for_routine(model);
-    let most = if is_small { MOST_A_DAY_OF_THE_SMALL } else { MOST_A_DAY };
+pub async fn is_too_often(account: &Account, task: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar(
         "select count(*) >= $2 from conversations c join schedules s on s.id = c.schedule_id
          where s.id = $1 and c.created_at > greatest(s.on_since, now() - interval '1 day')",
     )
     .bind(task)
-    .bind(most)
+    .bind(MOST_A_DAY)
     .fetch_one(&account.books.pool)
     .await
 }
@@ -369,6 +356,7 @@ pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
         | WaitsFor::Question { question, .. }
         | WaitsFor::Folder { question, .. } => Some(question),
         WaitsFor::Preview { summary, .. } => Some(summary),
+        WaitsFor::TakeOver { what, .. } => Some(what),
         WaitsFor::Computer { .. } => None,
     };
     let run = |row: RunRow| TaskRun {

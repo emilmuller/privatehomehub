@@ -13,7 +13,7 @@ use crate::{
 
 /// Where the keyboard is. Lets a control show it with a ring, which takes a layer of its own: anything drawn behind a
 /// control shines through, because most controls are translucent.
-pub(crate) struct KeyboardFocus {
+pub struct KeyboardFocus {
     pub handle: FocusHandle,
     visible: bool,
     /// The keyboard has just come here.

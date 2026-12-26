@@ -1,25 +1,30 @@
 use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use axum::{
-    Json, Router,
+    Json, Router, body,
     extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, State, rejection::JsonRejection},
-    http::request::Parts,
-    response::sse::{Event as Sse, KeepAlive, KeepAliveStream, Sse as Stream},
+    http::{header::CONTENT_TYPE, request::Parts},
+    response::{
+        IntoResponse,
+        sse::{Event as Sse, KeepAlive, KeepAliveStream, Sse as Stream},
+    },
     routing::{any, delete, get, patch, post, put},
 };
 use futures::{StreamExt, stream::BoxStream};
+use hub_browser::{Held, Press, Size, View};
 use hub_notice::Here;
 use hub_protocol::{
-    RestorePoint,
+    Audience, Destination, File, ProblemCode, RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
-        AutonomySettings, Begun, ChooseModel, Computer, Content, Conversation, ConversationChange, ConversationDetails,
-        ConversationKind, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage, NewTask,
-        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
-        SkillVersion, Undone, WaitsFor,
+        AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUse,
+        AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChooseForUse, ChooseModel, Computer, Content,
+        Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords, HouseholdAutonomy, Ideas,
+        LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued,
+        Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor, Website,
+        browser::Hand,
         computer::{ComputerNews, RunningCommand},
-        computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KnownComputer, Told},
+        computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens,
@@ -32,7 +37,7 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 use uuid::Uuid;
 
 use crate::{
-    Agents,
+    Agents, Shared,
     account::{self, Account},
     answer,
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
@@ -40,9 +45,12 @@ use crate::{
     context,
     finds::CONVERSATIONS,
     hidden, ideas, mcp,
+    own::Own,
     projects::ProjectError,
     secrecy::Secrecy,
-    settings, show, skills, tasks, tidy, timer, tools,
+    settings::{self, Wishes},
+    show, skills, tasks, tidy, timer, tools, watching,
+    websites::{self as pages, WebsiteError},
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -67,11 +75,17 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/models", post(models))
         .route("/troubles", get(troubles).delete(forget_troubles))
         .route("/at-home", get(at_home))
+        .route("/own/settings", get(own_settings).put(change_own_settings))
+        .route("/own/models", post(own_models))
+        .route("/own/troubles", get(own_troubles))
+        .route("/own/spending", get(my_spending))
         .route("/events", get(events))
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
         .route("/conversations/{id}/answers/{answer}/request", get(model_request))
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
+        .route("/conversations/{id}/kept/{kept}", get(kept))
+        .route("/conversations/{id}/browser", get(browser).post(use_page))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/projects", get(all_projects).post(make_project))
@@ -79,6 +93,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/projects/{id}/things", get(project_things).post(add_things))
         .route("/projects/{id}/things/{thing}", delete(take_thing_out))
         .route("/model", put(choose_model))
+        .route("/uses", get(uses).put(choose_for_use))
         .route("/queued/{id}", delete(take_back))
         .route("/calls/{id}/answer", post(answer))
         .route("/calls/{id}/preview", get(preview))
@@ -87,6 +102,8 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/computer/ready", post(computer_ready))
         .route("/computer/commands", post(computer_command))
         .route("/computer/news/{conversation}", post(computer_news))
+        .route("/computer/parcels/{id}", get(open_parcel).put(fill_parcel))
+        .route("/computers/{id}/keep", post(keep_file))
         .route("/schedules", get(schedules).post(add_task))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/conversations/{id}/undo", post(undo_run))
@@ -105,6 +122,10 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/tidy", post(tidy_now))
         .route("/permissions", get(permissions))
         .route("/permissions/remove", post(take_permission))
+        .route("/websites", get(websites).post(begin_sign_in))
+        .route("/websites/{id}", delete(forget_website))
+        .route("/websites/{id}/done", post(end_sign_in))
+        .route("/websites/{id}/cancel", post(cancel_sign_in))
         .route("/restore-points", get(restore_points))
         .route("/restore-points/{id}/restore", post(restore))
         .layer(DefaultBodyLimit::max(256 * 1024));
@@ -156,25 +177,55 @@ impl Mine {
 
 async fn status(State(agents): State<Agents>, mine: Mine) -> Reply<AiStatus> {
     let settings = &agents.0.shared.settings;
-    let models = settings.choices();
+    let models: Vec<_> = mine.account.models().into_iter().map(|one| one.choice).collect();
+    let line = mine.account.line_for(AiUse::Assistant).await?;
     Ok(Json(AiStatus {
         ready: !models.is_empty(),
-        model: settings.choice(mine.account.books.model().await?.as_deref()).map(|choice| choice.name),
+        model: line.into_iter().next().map(|one| one.choice.name),
         models,
         standins: settings.get().standins.clone(),
     }))
 }
 
-async fn choose_model(State(agents): State<Agents>, mine: Mine, choice: Sent<ChooseModel>) -> Reply<()> {
+async fn choose_model(mine: Mine, choice: Sent<ChooseModel>) -> Reply<()> {
     let model = choice?.0.model.filter(|model| !model.is_empty());
-    if let Some(model) = &model
-        && !agents.0.shared.settings.choices().iter().any(|choice| choice.name == *model)
-    {
-        return Err(ApiError::bad_request("There is no such model"));
-    }
+    is_known(&mine.account, model.as_deref())?;
     mine.account.books.set_model(model.as_deref()).await?;
     mine.account.emit(AiEvent::ModelChosen { model });
     Ok(Json(()))
+}
+
+/// Which model does what for this person.
+async fn uses(mine: Mine) -> Reply<AiUses> {
+    let settings = &mine.account.hub.settings;
+    let now = |wishes: &Wishes| {
+        let now = AiUse::ALL.map(|what| {
+            let (line, chosen_by) = settings.line_and_why(what, wishes);
+            AiUseNow { what, model: line.into_iter().next().map(|one| one.choice), chosen_by }
+        });
+        now.into()
+    };
+    let (own, home) = (now(&mine.account.wishes().await?), now(&Wishes::default()));
+    Ok(Json(AiUses { own, home, hundred: settings::cost_of_a_hundred(&mine.account.models()) }))
+}
+
+async fn choose_for_use(mine: Mine, choice: Sent<ChooseForUse>) -> Reply<AiUses> {
+    let ChooseForUse { what, model } = choice?.0;
+    is_known(&mine.account, model.as_deref())?;
+    mine.account.books.set_model_for(what, model.as_deref()).await?;
+    if what == AiUse::Assistant {
+        mine.account.emit(AiEvent::ModelChosen { model });
+    }
+    uses(mine).await
+}
+
+fn is_known(account: &Account, model: Option<&str>) -> Result<(), ApiError> {
+    match model {
+        Some(name) if !account.models().iter().any(|one| one.choice.name == name) => {
+            Err(ApiError::bad_request("There is no such model"))
+        }
+        _ => Ok(()),
+    }
 }
 
 async fn settings(State(agents): State<Agents>, _: Administrator) -> Json<AiSettings> {
@@ -187,7 +238,51 @@ async fn spending(State(agents): State<Agents>, _: Administrator) -> Json<AiSpen
 
 /// What is wrong with the models right now.
 async fn troubles(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiTrouble>> {
-    Json(agents.0.shared.standins.troubles())
+    Json(agents.0.shared.standins.troubles(None))
+}
+
+// The models that somebody brings for themselves
+
+impl Mine {
+    fn own(&self) -> Result<&Own, ApiError> {
+        self.account.own.as_deref().ok_or_else(ApiError::not_found)
+    }
+}
+
+async fn own_settings(mine: Mine) -> Reply<AiSettings> {
+    Ok(Json(mine.own()?.settings.shown()))
+}
+
+async fn change_own_settings(mine: Mine, new: Sent<AiSettings>) -> Reply<AiSettings> {
+    let own = mine.own()?;
+    let shared = &mine.account.hub;
+    let of_the_home = shared.settings.get().models.iter().map(|model| model.name.clone()).collect();
+    own.change(new?.0, &of_the_home).map_err(ApiError::bad_request)?;
+    shared.standins.forget(Some(own.person()));
+    mine.account.go_on().await?;
+    mine.account.emit(AiEvent::Reload);
+    Ok(Json(own.settings.shown()))
+}
+
+async fn own_models(mine: Mine, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
+    let own = mine.own()?;
+    let provider = own.settings.with_known_key(provider?.0);
+    own.check(&provider).map_err(ApiError::bad_request)?;
+    offers(&mine.account.hub, &provider).await
+}
+
+async fn own_troubles(mine: Mine) -> Reply<Vec<AiTrouble>> {
+    Ok(Json(mine.account.hub.standins.troubles(Some(mine.own()?.person()))))
+}
+
+/// What this person has cost the home and themselves.
+async fn my_spending(mine: Mine) -> Reply<MyAiSpending> {
+    let (own, shared) = (mine.own()?, &mine.account.hub);
+    Ok(Json(MyAiSpending {
+        home: shared.spending.of(own.person()),
+        limit: shared.settings.limits(Some(own.person())).person,
+        own: own.spending.this_month(),
+    }))
 }
 
 /// The owner has done something about them, so everybody is asked again.
@@ -210,8 +305,11 @@ async fn change_settings(State(agents): State<Agents>, _: Administrator, new: Se
 /// Asks a provider what it offers. This also shows whether the address and the key are right.
 async fn models(State(agents): State<Agents>, _: Administrator, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
     let shared = &agents.0.shared;
-    let provider = shared.settings.with_known_key(provider?.0);
-    let models = shared.spending.client().models(&settings::endpoint(&provider)).await;
+    offers(shared, &shared.settings.with_known_key(provider?.0)).await
+}
+
+async fn offers(shared: &Shared, provider: &AiProvider) -> Reply<Vec<AiOffer>> {
+    let models = shared.spending.client().models(&settings::endpoint(provider)).await;
     let models = models.map_err(|error| ApiError::bad_request(error.to_string()))?;
     Ok(Json(
         models
@@ -313,17 +411,33 @@ async fn begin(mine: &Mine, new: NewConversation) -> Result<Conversation, ApiErr
 async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDetails> {
     let account = &mine.account;
     let look = account.books.look_at(id).await?.ok_or_else(ApiError::not_found)?;
-    let open = look.calls.iter().filter(|call| call.state != CallState::Done);
+    let (done, open): (Vec<_>, Vec<_>) = look.calls.iter().partition(|call| call.state == CallState::Done);
+    let result = |call: &StoredCall| show::result(&call.call.id, &call.output, call.failed, &call.extras);
     // Whatever was answered goes on in a moment, and cannot be answered twice.
     let waits_for = |call: &StoredCall| call.waits_for.clone().filter(|_| call.answer.is_none());
     Ok(Json(ConversationDetails {
         entries: look.path.iter().filter_map(show::entry).collect(),
-        calls: open.map(|call| show::call(call, waits_for(call))).collect(),
+        calls: open.iter().map(|call| show::call(call, waits_for(call), account.running.record(call.id))).collect(),
+        results: done.into_iter().map(result).collect(),
         queued: account::queued(look.letters),
         draft: account.draft(id),
         commands: account.commands(id),
         conversation: look.talk.shown,
     }))
+}
+
+/// Something that is too large for the conversation itself, see [`Kept`](hub_protocol::ai::record::Kept).
+async fn kept(mine: Mine, Path((id, kept)): Path<(Uuid, Uuid)>) -> Result<impl IntoResponse, ApiError> {
+    let (media_type, content) = mine.account.books.kept(id, kept).await?.ok_or_else(ApiError::not_found)?;
+    Ok(([(CONTENT_TYPE, media_type)], content))
+}
+
+/// The page that is open for this conversation, live for as long as somebody looks on.
+async fn browser(mine: Mine, Path(id): Path<Uuid>) -> Result<impl IntoResponse, ApiError> {
+    let view = page(&mine, id).await?;
+    let glimpses = watching::watch(mine.account.hub.browsers.clone(), id, view);
+    let content = axum::body::Body::from_stream(glimpses.map(Ok::<_, Infallible>));
+    Ok(([(CONTENT_TYPE, "application/octet-stream")], content))
 }
 
 /// Exactly what a model got to read before it wrote this, and what it wrote.
@@ -426,6 +540,7 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         replaces: message.replaces,
         schedule: None,
         private: false,
+        pressed: message.pressed,
     };
     let letter_id = Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
     mine.account.show_queue(id).await?;
@@ -512,9 +627,91 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::Folder { .. }), _) => return Err(ApiError::bad_request("Choose a folder")),
         (Some(WaitsFor::Preview { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
         (Some(WaitsFor::Preview { .. }), _) => return Err(ApiError::bad_request("Apply or discard this change")),
+        (Some(WaitsFor::TakeOver { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
         _ => return Err(ApiError::not_found()),
     }
     save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await
+}
+
+// Websites that somebody is signed in to, and the page that is open
+
+impl From<WebsiteError> for ApiError {
+    fn from(error: WebsiteError) -> Self {
+        match error {
+            WebsiteError::NotFound | WebsiteError::Closed => Self::new(ProblemCode::NotFound, error.to_string()),
+            WebsiteError::NoAddress | WebsiteError::Page(_) => Self::bad_request(error.to_string()),
+            WebsiteError::Database(error) => Self::internal(error),
+            WebsiteError::Other(error) => Self::internal(format!("{error:#}")),
+        }
+    }
+}
+
+async fn websites(mine: Mine) -> Reply<Vec<Website>> {
+    Ok(Json(mine.account.websites().await?))
+}
+
+async fn begin_sign_in(mine: Mine, new: Sent<BeginSignIn>) -> Reply<Website> {
+    Ok(Json(mine.account.begin_sign_in(&new?.0.address).await?))
+}
+
+async fn end_sign_in(mine: Mine, Path(id): Path<Uuid>) -> Reply<Website> {
+    Ok(Json(mine.account.end_sign_in(id).await?))
+}
+
+async fn cancel_sign_in(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
+    Ok(Json(mine.account.cancel_sign_in(id).await?))
+}
+
+async fn forget_website(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
+    Ok(Json(mine.account.forget_website(id).await?))
+}
+
+/// The page that is open in a conversation of this person, or on which they sign in. Nobody else gets to it.
+async fn page(mine: &Mine, id: Uuid) -> Result<View, ApiError> {
+    let account = &mine.account;
+    if account.books.talk(id).await?.is_none() && !account.is_my_website(id).await? {
+        return Err(ApiError::not_found());
+    }
+    account.hub.browsers.view(id).await.ok_or_else(ApiError::not_found)
+}
+
+async fn use_page(mine: Mine, Path(id): Path<Uuid>, hands: Sent<Vec<Hand>>) -> Reply<()> {
+    let view = page(&mine, id).await?;
+    if !view.is_private() {
+        // Until somebody takes over, the AI would read along.
+        return Err(ApiError::bad_request("The assistant is using this page"));
+    }
+    let mut opens = false;
+    for hand in hands?.0 {
+        let press = |is_down| if is_down { Press::Down } else { Press::Up };
+        match hand {
+            Hand::Point { at, drags } => view.point(at, drags),
+            Hand::Press { at, is_down, times } => {
+                opens |= !is_down;
+                view.press(press(is_down), at, times.into());
+            }
+            Hand::Scroll { at, by } => view.scroll(at, by),
+            Hand::Key { key, text, held, is_down } => {
+                opens |= key == "Enter" && !is_down;
+                let held = Held { alt: held.alt, control: held.control, command: held.command, shift: held.shift };
+                view.key(&key, text.as_deref(), held, press(is_down));
+            }
+            Hand::Write { text } => view.write(&text),
+            Hand::Open { address } => view.open(&pages::complete(&address).ok_or(WebsiteError::NoAddress)?),
+            Hand::Resize { width, height } => {
+                let (width, height) = (width.clamp(320, 2560), height.clamp(240, 1600));
+                view.set_size(Size { width, height, ..view.size() });
+            }
+            Hand::Back => view.back(),
+            Hand::Reload => view.reload(),
+        }
+    }
+    if opens {
+        // Many websites open another window to sign in.
+        let browsers = mine.account.hub.browsers.clone();
+        tokio::spawn(async move { browsers.follow(id).await });
+    }
+    Ok(Json(()))
 }
 
 /// What a change that waits for somebody would do by now.
@@ -597,6 +794,17 @@ async fn computer_told(mine: Mine, Path(id): Path<Uuid>, told: Sent<Told>) -> Re
     if mine.account.computer_told(mine.who.device_id, id, told?.0) { Ok(Json(())) } else { Err(ApiError::not_found()) }
 }
 
+/// A file that this computer was told to fetch.
+async fn open_parcel(mine: Mine, Path(id): Path<Uuid>) -> Result<body::Body, ApiError> {
+    mine.account.unpack(mine.who.device_id, id).await.ok_or_else(ApiError::not_found)?.map_err(ApiError::from)
+}
+
+/// A file that this computer was told to send. It can be as large as the hub said before.
+async fn fill_parcel(mine: Mine, Path(id): Path<Uuid>, body: body::Body) -> Reply<()> {
+    mine.account.fill(mine.who.device_id, id, body).await.ok_or_else(ApiError::not_found)??;
+    Ok(Json(()))
+}
+
 // The person's computers, for their apps
 
 impl From<NotDone> for ApiError {
@@ -616,6 +824,14 @@ async fn computers(mine: Mine) -> Reply<Vec<KnownComputer>> {
 async fn ask_computer(mine: Mine, Path(id): Path<Uuid>, ask: Sent<Ask>) -> Reply<serde_json::Value> {
     in_person(&mine)?;
     Ok(Json(mine.account.ask_computer(id, ask?.0).await?))
+}
+
+/// Puts something that the AI has made among the person's own files.
+async fn keep_file(mine: Mine, Path(id): Path<Uuid>, keep: Sent<KeepFile>) -> Reply<File> {
+    let KeepFile { folder, path } = keep?.0;
+    let viewer = mine.account.hub.files.viewer(mine.who.user_id, mine.who.person_id, false).await?;
+    let to = Destination { space: Audience::Private, parent: None };
+    Ok(Json(mine.account.keep_from(id, &folder, &path, &viewer, to).await?))
 }
 
 /// What the AI may do on a computer is up to people.
@@ -692,7 +908,7 @@ async fn schedules(mine: Mine) -> Reply<Vec<Schedule>> {
 
 /// Somebody has written down what they want. The AI works out the rest.
 async fn add_task(mine: Mine, task: Sent<NewTask>) -> Reply<Schedule> {
-    if mine.account.hub.settings.model(None).is_none() {
+    if mine.account.models().is_empty() {
         return Err(ApiError::bad_request("Set up an AI model first"));
     }
     let added = tasks::add(&mine.account, task?.0).await;

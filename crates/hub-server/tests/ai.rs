@@ -3,6 +3,7 @@
 mod common;
 
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -10,7 +11,11 @@ use std::{
     time::Duration,
 };
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{
+    Json, Router,
+    extract::{Query, State},
+    routing::post,
+};
 use common::{
     TestHub, family, family_with_leo,
     friends::{self, Friends, friends},
@@ -25,24 +30,27 @@ use hub_client::{
         Audience, Bytes, KeepsOrder, Location, ProblemCode,
         about::Fact,
         accounts::NewAccount,
-        activity::{By, Filter, State as Happened},
+        activity::{By, Filter, ModelRequest, State as Happened},
         ai::{
-            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Area, Autonomy,
-            AutonomySettings, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
-            ConversationState, CostOf, EntryBody, Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW,
-            NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SkillGoBack, SkillName, WaitsFor,
-            Watch, When,
+            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, AiStatus, AiUse, AiUseNow, Answer,
+            AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content,
+            ConversationChange, ConversationDetails, ConversationKind, ConversationState, CostOf, EntryBody, Freedom,
+            HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask, Preview,
+            Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
+            browser::{BrowserNews, Glimpse, Hand},
             computer::CommandState,
-            computers::{Ask, FoldersThere, Step, StepsThere, Undone},
+            computers::{Ask, FoldersThere, KeepFile, Step, StepsThere, Undone},
+            record::{self, Did, Record},
         },
         apps::{Access, Allowed},
-        calendar::{Calendar, CalendarContent, CalendarDetails, EventDetails, NewCalendar},
+        calendar::{Calendar, CalendarContent, CalendarDetails, Event, EventDetails, NewCalendar, Participant, Reply},
+        contacts::Contact,
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
-            Answer as Comes, Begins, Change, Doubt, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind,
-            MailAccess, Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview, OverviewLine, Party, Place, SendDraft,
-            ThreadLine, Told, Wish,
+            Answer as Comes, Author, Begins, Change, Did as MailDid, Doubt, Draft, DraftContent, DraftState,
+            FindThreads, FolderRole, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview,
+            OverviewLine, Party, Place, SendDraft, ThreadLine, Told, Wish,
         },
         notices::{Does, Notice, PressNotice},
         projects::{NewProject, ProjectChange},
@@ -118,6 +126,11 @@ impl Seen {
     fn is_about_sharing(&self) -> bool {
         self.last().ends_with("Have they asked for it?")
     }
+
+    /// Whether the hub wants to know if somebody has to say yes to a step on a website.
+    fn is_about_a_step(&self) -> bool {
+        self.last().ends_with("Does it need a yes?")
+    }
 }
 
 #[derive(Clone)]
@@ -190,6 +203,7 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
     let say = match () {
         () if seen.is_title() => say("A fitting title"),
         () if seen.is_about_sharing() => say(*model.shares.lock().unwrap()),
+        () if seen.is_about_a_step() => say(if seen.last().contains("<name>Delete") { "yes" } else { "no" }),
         () => (model.script)(&seen),
     };
     model.seen.lock().unwrap().push(seen.0);
@@ -304,6 +318,15 @@ fn results(details: &ConversationDetails) -> Vec<(String, bool)> {
     results.collect()
 }
 
+/// What the steps did on the way.
+fn records(details: &ConversationDetails) -> Vec<Record> {
+    let records = details.entries.iter().filter_map(|entry| match &entry.body {
+        EntryBody::Result { record, .. } => Some(record.clone()),
+        _ => None,
+    });
+    records.collect()
+}
+
 /// Conversations in which this was said.
 async fn said(session: &Session, text: &str) -> Vec<Found> {
     let find = Find { text: text.into(), kinds: vec!["conversation".into()], most: 10, ..Find::default() };
@@ -379,7 +402,7 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
     assert!(seen.all().contains("groceries: What to buy. The name is in entities."), "{}", seen.all());
     assert!(seen.all().contains("id uuid not null default uuidv7()"), "{}", seen.all());
     // Nobody has opened the calendar yet, but the AI has to know about it before it makes one of its own.
-    assert!(seen.all().contains("\nevents: Events. The title"), "{}", seen.all());
+    assert!(seen.all().contains("\nevents: Events."), "{}", seen.all());
     let private = seen.all();
     let private = private.split("like home: ").nth(1).and_then(|rest| rest.lines().next()).unwrap_or_default();
     assert!(["entities", "events", "people"].iter().all(|table| private.contains(table)), "{private}");
@@ -392,7 +415,7 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
 #[tokio::test]
 async fn somebody_else_searches_the_web_for_it() {
     let hub = TestHub::start().await;
-    let emil = owner(&hub).await;
+    let (emil, anna) = family(&hub).await;
     let model = model(&emil, 30_000, |seen| match () {
         () if seen.all().starts_with("You search the web") => say("It is 7 degrees, says https://example.com/oslo."),
         () if seen.last_is_result() => say(&format!("I heard: {}", seen.last())),
@@ -402,11 +425,6 @@ async fn somebody_else_searches_the_web_for_it() {
     let ai = emil.ai();
     let tools = |seen: &Value| seen["tools"].to_string().contains("search_web");
     let id = new_chat(&ai).await;
-    ai.say(id, "How warm is it?").await.unwrap();
-    let details = until_idle(&ai, id).await;
-    assert!(results(&details)[0].1, "no model here can search");
-    assert!(!model.seen.lock().unwrap().iter().any(tools));
-
     let mut settings = ai.settings().await.unwrap();
     settings.models[0].web_search = true;
     ai.change_settings(&settings).await.unwrap();
@@ -414,13 +432,96 @@ async fn somebody_else_searches_the_web_for_it() {
     let details = until_idle(&ai, id).await;
     assert!(answers(&details).last().unwrap().contains("I heard: It is 7 degrees"));
     let seen = model.seen.lock().unwrap();
-    assert!(tools(seen.last().unwrap()));
+    assert!(seen.iter().any(tools));
     // Whoever searches knows the question and nothing else.
     let search =
         seen.iter().map(|seen| Seen(seen.clone())).find(|seen| seen.all().contains("in Oslo?") && !tools(&seen.0));
     let search = search.unwrap();
     assert_eq!(search.messages().len(), 2);
     assert!(!search.all().contains("And now?"));
+    drop(seen);
+
+    // People can look up who was asked, and everything that was said to it.
+    let record = records(&details).pop().unwrap();
+    assert!(record.milliseconds.is_some());
+    let [
+        record::Act {
+            did: Did::Asked { made: Some(_), request: Some(kept), .. }, took: Some(_), problem: None, ..
+        },
+    ] = &record.acts[..]
+    else {
+        panic!("{record:?}");
+    };
+    let request: ModelRequest = serde_json::from_slice(&ai.kept(id, kept.id).await.unwrap()).unwrap();
+    assert!(request.input.iter().any(|part| part.text.contains("How warm is it in Oslo?")), "{request:?}");
+    assert!(request.output.contains("7 degrees"));
+    assert_eq!(refusal(anna.ai().kept(id, kept.id).await.unwrap_err()), ProblemCode::NotFound);
+}
+
+/// A SearXNG at home that knows one page.
+async fn searxng() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let search = async |Query(asked): Query<HashMap<String, String>>| {
+        assert_eq!((asked["format"].as_str(), asked["q"].as_str()), ("json", "oslo temperature now"));
+        let page = json!({ "url": "https://example.com/oslo", "title": "Oslo", "content": "It is 7 degrees.",
+            "publishedDate": "2026-12-25" });
+        Json(json!({ "results": [page] }))
+    };
+    let app = Router::new().route("/search", axum::routing::get(search));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    address
+}
+
+#[tokio::test]
+async fn the_hub_searches_the_web_when_no_model_can() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 30_000, |seen| match () {
+        // It should be able to, but finds nothing.
+        () if seen.all().starts_with("You search the web") => say(""),
+        () if seen.last_is_result() => say(&format!("I heard: {}", seen.last())),
+        () => {
+            let question = "How warm is it in Oslo?";
+            call("search_web", json!({ "question": question, "queries": ["oslo temperature now"] }))
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let mut settings = ai.settings().await.unwrap();
+    assert_eq!(settings.web_search.engine, SearchEngine::Parallel, "there is always one");
+    settings.web_search = WebSearch { engine: SearchEngine::Searxng, ..WebSearch::default() };
+    assert!(ai.change_settings(&settings).await.is_err(), "nobody knows where it is");
+    settings.web_search.address = Some(searxng().await);
+    for has_own in [false, true] {
+        settings.models[0].web_search = has_own;
+        ai.change_settings(&settings).await.unwrap();
+        let id = new_chat(&ai).await;
+        ai.say(id, "How warm is it?").await.unwrap();
+        let details = until_idle(&ai, id).await;
+        // The model that was chosen reads it itself.
+        let answer = answers(&details).pop().unwrap();
+        assert!(answer.contains("# Oslo (2026-12-25)\nhttps://example.com/oslo\nIt is 7 degrees."), "{answer}");
+        let asked = model
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| Seen((*seen).clone()).all().starts_with("You search the web"))
+            .count();
+        assert_eq!(asked, usize::from(has_own));
+
+        // People can look up who was asked, and for what.
+        let acts = records(&details).pop().unwrap().acts;
+        let Did::Searched { with, queries, pages } = &acts.last().unwrap().did else { panic!("{acts:?}") };
+        assert_eq!(
+            (with.as_str(), &queries[..], pages.len()),
+            ("SearXNG", &["oslo temperature now".to_owned()][..], 1)
+        );
+        assert_eq!(acts.len(), 1 + usize::from(has_own), "{acts:?}");
+        let sent = format!("{:?}", details.entries);
+        assert!(sent.contains("Web search: “oslo temperature now”"), "{sent}");
+    }
 }
 
 /// Who answered, and for whom.
@@ -1164,7 +1265,7 @@ async fn it_does_by_itself_only_what_can_be_undone() {
             _ if all.contains("Anna needs a list") => match results.len() {
                 0 => add("home", BAGS),
                 1 => add("private", "insert into entities (kind, name) values ('list', 'Presents')"),
-                2 => call("use_hub", json!({ "action": "people.add", "input": { "name": "Somebody new" } })),
+                2 => call("use_people", json!({ "action": "people.add", "input": { "name": "Somebody new" } })),
                 _ => call("report", json!({ "title": "My own list", "text": "It is for the presents." })),
             },
             _ => say("Done."),
@@ -1213,7 +1314,7 @@ async fn it_does_by_itself_only_what_can_be_undone() {
     assert!(!of_the_household.is_empty());
     let offered = of_the_household[0]["tools"].to_string();
     assert!(offered.contains("\"change_data\"") && offered.contains("\"report\""), "{offered}");
-    assert!(!offered.contains("\"use_hub\"") && !offered.contains("\"create_schedule\""), "{offered}");
+    assert!(!offered.contains("\"use_app\"") && !offered.contains("\"create_schedule\""), "{offered}");
     let refused = of_the_household.iter().any(|seen| seen.to_string().contains("can be undone, and not"));
     assert!(refused, "{of_the_household:#?}");
     let is_kept = of_the_household.iter().any(|seen| seen.to_string().contains("People have entered name in entities"));
@@ -1351,102 +1452,128 @@ async fn a_first_message_is_small() {
     }
     println!("{all:>6} in all");
     assert!(all <= MOST, "{all} characters go with every first message, more than {MOST}");
+
+    // The next chat begins with exactly the same, so that the provider only charges a fraction for it.
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "And now something else").await.unwrap();
+    until_idle(&emil.ai(), chat).await;
+    let all: Vec<_> = model.seen.lock().unwrap().iter().cloned().map(Seen).filter(|seen| !seen.is_title()).collect();
+    let (first, next) = (&all[0], all.last().unwrap());
+    assert_eq!(first.0["tools"], next.0["tools"]);
+    let is_same = |(one, other): &(&Value, &Value)| one == other;
+    let same = first.messages().iter().zip(next.messages()).take_while(is_same).count();
+    assert_eq!(same, 2, "the instructions and the background");
     hub.running.stop().await.unwrap();
 }
 
+/// Everything that comes with more tools is new to the provider, which charges the most for that. Prints what each group
+/// adds, which `cargo test -- --nocapture` shows.
 #[tokio::test]
-async fn a_small_model_answers_simple_messages_and_hands_on_the_others() {
+async fn opening_tools_adds_little() {
+    /// In characters.
+    const MOST: usize = 14_000;
     let hub = TestHub::start().await;
-    let emil = owner(&hub).await;
-    let model = model(&emil, 100_000, |seen| match seen.0["model"] == "little" {
-        true if seen.is_title() => say("Hello"),
-        true if seen.last().ends_with("hello") => say("Hello, Emil!"),
-        true => say("[more]"),
-        false => say("The dentist, at ten."),
-    })
-    .await;
-    let mut settings = emil.ai().settings().await.unwrap();
-    let small = AiModel { name: "Little".into(), model: "little".into(), ..settings.models[0].clone() };
-    settings.models.push(small);
-    settings.small_model = Some("Little".into());
-    emil.ai().change_settings(&settings).await.unwrap();
-    let ai = emil.ai();
-    let chat = new_chat(&ai).await;
-    ai.say(chat, "hello").await.unwrap();
-    let entries = until_idle(&ai, chat).await.entries;
-    let EntryBody::Ai { made: Some(made), .. } = &entries.last().unwrap().body else { panic!("{entries:?}") };
-    assert_eq!((made.by.name.as_str(), made.is_simple), ("Little", true));
-    let read = ai.model_request(chat, entries.last().unwrap().id).await.unwrap().input;
-    assert!(read.iter().any(|part| part.text.contains("only answer what needs nothing but a few words")), "{read:?}");
-    assert!(!format!("{read:?}").contains("open_tools"), "it gets no tools");
-
-    ai.say(chat, "What is on tomorrow?").await.unwrap();
-    let entries = until_idle(&ai, chat).await.entries;
-    let EntryBody::Ai { made: Some(made), .. } = &entries.last().unwrap().body else { panic!("{entries:?}") };
-    assert_eq!((made.by.name.as_str(), made.is_simple), ("Fake", false));
-    let shown = format!("{entries:?}");
-    assert!(shown.contains("The dentist, at ten.") && !shown.contains("[more]"), "{shown}");
-    let worked = |name: &str| model.seen.lock().unwrap().iter().filter(|seen| seen["model"] == name).count();
-    assert_eq!(worked("fake"), 1, "the best model only answers what needs it");
-
-    // Whoever chooses a model for a conversation gets answers from that one.
-    settings = emil.ai().settings().await.unwrap();
-    let other = AiModel { name: "Other".into(), model: "other".into(), ..settings.models[0].clone() };
-    settings.models.push(other);
-    emil.ai().change_settings(&settings).await.unwrap();
-    let chat = new_chat(&ai).await;
-    let change = ConversationChange { model: Some("Other".into()), ..ConversationChange::default() };
-    ai.change(chat, &change).await.unwrap();
-    ai.say(chat, "hello").await.unwrap();
-    until_idle(&ai, chat).await;
-    assert_eq!(worked("other"), 1);
-    hub.running.stop().await.unwrap();
-}
-
-#[tokio::test]
-async fn a_small_model_does_routine_work_and_hands_over_what_is_hard() {
-    let hub = TestHub::start().await;
-    let emil = owner(&hub).await;
+    let (emil, _) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last() {
-        last if last.contains("every morning") => call(
-            "create_schedule",
-            json!({
-                "title": "Bins", "instructions": "Say which bin is due.", "time": { "cron": "0 7 * * *" }, "routine": true,
-            }),
-        ),
-        last if last.contains("is due") && seen.0["model"] == "little" => {
-            call("hand_over", json!({ "why": "Two plans say different things." }))
+        last if last.contains("Open ") => {
+            let wanted = last.split("Open ").nth(1).unwrap().split_whitespace().next().unwrap().to_owned();
+            call("open_tools", json!({ "groups": [wanted] }))
         }
-        last if last.contains("You are the stronger model") => say("It is the paper bin."),
         _ => say("Done."),
     })
     .await;
-    let mut settings = emil.ai().settings().await.unwrap();
-    let small = AiModel { name: "Little".into(), model: "little".into(), ..settings.models[0].clone() };
-    settings.models.push(small);
-    settings.small_model = Some("Little".into());
-    emil.ai().change_settings(&settings).await.unwrap();
     let ai = emil.ai();
     let id = new_chat(&ai).await;
-    ai.say(id, "Tell me every morning which bin is due").await.unwrap();
+    ai.say(id, "hello").await.unwrap();
     until_idle(&ai, id).await;
-    let schedule = ai.schedules().await.unwrap().remove(0);
-    assert_eq!((schedule.model.as_deref(), schedule.dollars), (Some("Little"), Some(0.)));
-
-    let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
-    sqlx::raw_sql("update schedules set next_at = now()").execute(&mut books).await.unwrap();
-    let hub = hub.restart().await;
-    let run = until_task(&ai, "the bin", has_worked(1)).await.runs.remove(0);
-    assert_eq!(run.summary, "It is the paper bin.");
-    let details = ai.conversation(run.conversation).await.unwrap();
-    assert_eq!(details.conversation.model, None, "the better one goes on");
-    assert_eq!(ai.schedules().await.unwrap()[0].model.as_deref(), Some("Little"), "and only this time");
-    let by: Vec<_> = {
-        let seen = model.seen.lock().unwrap();
-        let worked = seen.iter().filter(|seen| seen["messages"].to_string().contains("Say which bin is due."));
-        worked.map(|seen| seen["model"].as_str().unwrap().to_owned()).collect()
+    let parts = |seen: &Seen| -> Vec<(String, usize)> {
+        let tools = seen.0["tools"].as_array().unwrap().iter();
+        let tools =
+            tools.map(|tool| (format!("Tool {}", tool["function"]["name"].as_str().unwrap()), tool.to_string().len()));
+        let background = seen.messages().into_iter().filter(|message| message["role"] != "system");
+        let sections = background.flat_map(|message| {
+            let text = Seen::text(message).to_owned();
+            text.split("\n## ")
+                .skip(1)
+                .map(|part| (part.lines().next().unwrap().to_owned(), part.len()))
+                .collect::<Vec<_>>()
+        });
+        tools.chain(sections).collect()
     };
-    assert_eq!(by[by.len() - 2..], ["little", "fake"]);
+    let last = || model.seen.lock().unwrap().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
+    let first = last();
+    let list =
+        first.0["tools"].as_array().unwrap().iter().find(|tool| tool["function"]["name"] == "open_tools").unwrap();
+    let list = list["function"]["description"].as_str().unwrap().to_owned();
+    let groups: Vec<&str> = list.lines().filter_map(|line| line.strip_prefix("- ")?.split(':').next()).collect();
+    assert!(groups.len() > 10, "{list}");
+    let known = parts(&first);
+    for group in groups {
+        let id = new_chat(&ai).await;
+        ai.say(id, &format!("Open {group} now")).await.unwrap();
+        until_idle(&ai, id).await;
+        let added: Vec<_> = parts(&last()).into_iter().filter(|part| !known.contains(part)).collect();
+        let all: usize = added.iter().map(|(_, size)| size).sum();
+        println!("{all:>6} {group}: {added:?}");
+        assert!(all <= MOST, "{all} characters come with {group}, more than {MOST}");
+    }
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn each_kind_of_work_has_a_model_and_people_can_choose_their_own() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| if seen.is_title() { say("A title") } else { say("Fine.") }).await;
+    let mut settings = emil.ai().settings().await.unwrap();
+    for name in ["Little", "Other"] {
+        settings.models.push(AiModel { name: name.into(), model: name.to_lowercase(), ..settings.models[0].clone() });
+    }
+    settings.small_model = Some("Little".into());
+    emil.ai().change_settings(&settings).await.unwrap();
+    let who = |uses: &[AiUseNow], what| {
+        let now = uses.iter().find(|now| now.what == what).unwrap();
+        (now.model.as_ref().unwrap().name.clone(), now.chosen_by)
+    };
+    let uses = anna.ai().uses().await.unwrap();
+    assert_eq!(uses.own.len(), AiUse::ALL.len());
+    assert_eq!(who(&uses.own, AiUse::Tasks), ("Fake".into(), ChosenBy::Hub));
+    assert_eq!(who(&uses.own, AiUse::Reading), ("Little".into(), ChosenBy::Hub));
+    assert!(uses.hundred["Fake"] > 0., "it has a key, so it costs something");
+
+    // The home decides for everyone, and Anna for herself.
+    settings.uses = [(AiUse::Small, "Other".into())].into();
+    emil.ai().change_settings(&settings).await.unwrap();
+    let choice = ChooseForUse { what: AiUse::Assistant, model: Some("Other".into()) };
+    let uses = anna.ai().choose_for_use(&choice).await.unwrap();
+    assert_eq!(who(&uses.own, AiUse::Assistant), ("Other".into(), ChosenBy::Person));
+    assert_eq!(who(&uses.own, AiUse::Small), ("Other".into(), ChosenBy::Home));
+    assert_eq!(who(&uses.home, AiUse::Assistant), ("Fake".into(), ChosenBy::Hub));
+    // Whoever was chosen answers everything, however short it is.
+    for (person, expected) in [(&emil, "fake"), (&anna, "other")] {
+        let chat = new_chat(&person.ai()).await;
+        person.ai().say(chat, "hello").await.unwrap();
+        until_idle(&person.ai(), chat).await;
+        // Finding a title comes after the answer.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let seen: Vec<_> = model.seen.lock().unwrap().drain(..).map(Seen).collect();
+        let by = |is_title| {
+            let mut all = seen.iter().filter(move |seen| seen.is_title() == is_title);
+            all.next().map(|seen| seen.0["model"].as_str().unwrap().to_owned())
+        };
+        assert_eq!((by(false).as_deref(), by(true).as_deref()), (Some(expected), Some("other")));
+    }
+
+    // Nothing chosen leaves it to the home again, and a model that is gone does not leave anybody without one.
+    let uses = anna.ai().choose_for_use(&ChooseForUse { model: None, ..choice.clone() }).await.unwrap();
+    assert_eq!(who(&uses.own, AiUse::Assistant), ("Fake".into(), ChosenBy::Hub));
+    anna.ai().choose_for_use(&choice).await.unwrap();
+    settings.models.retain(|model| model.name != "Other");
+    settings.uses.clear();
+    emil.ai().change_settings(&settings).await.unwrap();
+    assert_eq!(who(&anna.ai().uses().await.unwrap().own, AiUse::Assistant), ("Fake".into(), ChosenBy::Hub));
+    let unknown = ChooseForUse { what: AiUse::Wiki, model: Some("Nobody".into()) };
+    assert!(anna.ai().choose_for_use(&unknown).await.is_err());
     hub.running.stop().await.unwrap();
 }
 
@@ -1456,7 +1583,6 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
     let (emil, anna) = family(&hub).await;
     let model = model(&emil, 100_000, move |seen| {
         let (last, all) = (seen.last(), seen.all());
-        let is_small = seen.0["model"] == "little";
         match () {
             // Setting it up.
             () if last.contains("They have given you a task") && last.contains("Count to ten") => Say {
@@ -1483,7 +1609,6 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
                     "time": { "every_minutes": 5 },
                     "only_when_changed": { "new": ["event", "note"] },
                     "about": ["event"],
-                    "routine": true,
                 }),
             ),
             () if last.contains("They have changed the words") => {
@@ -1494,16 +1619,11 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
             () if last.contains("Take care of this one thing") => {
                 call("ask_person", json!({ "question": "Need a card?" }))
             }
-            () if last.contains("is due") && last.contains("): Dentist") && is_small => {
-                call("ask_person", json!({ "question": "Is a card needed?" }))
+            () if last.contains("is due") && last.contains("): Dentist") => {
+                let things = json!([{ "title": "Dentist", "what": "The dentist is on Friday." }]);
+                call("hand_over", json!({ "things": things }))
             }
-            () if last.contains("A better model writes mail and asks questions") => call(
-                "hand_over",
-                json!({
-                    "why": "It is important.", "things": [{ "title": "Dentist", "what": "The dentist is on Friday." }],
-                }),
-            ),
-            () if last.contains("is due") && last.contains("): Swimming") && is_small => call(
+            () if last.contains("is due") && last.contains("): Swimming") => call(
                 "change_data",
                 json!({
                     "database": "home", "summary": "Make a note about swimming",
@@ -1533,7 +1653,7 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
     assert!(!added.is_ready && !added.enabled && added.words == words);
     let task = until_task(&ai, "that it is set up", |task| task.is_ready && has_worked(1)(task)).await;
     assert_eq!((task.title.as_str(), task.words.as_str(), task.enabled), ("Notes about events", words, true));
-    assert_eq!((task.model.as_deref(), task.problem.as_deref()), (Some("Little"), None));
+    assert_eq!((task.model.as_deref(), task.problem.as_deref()), (None, None), "it goes to whoever does the tasks");
     assert_eq!(task.watches, Some(Watch::New(vec!["event".into(), "note".into()])));
     assert_eq!((task.runs[0].conversation, &*task.runs[0].summary), (task.conversation, "From now on I make notes."));
     // People see what they wrote there, and not how the hub explains it to the AI.
@@ -1574,6 +1694,14 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
         task.runs[0].question.is_some() && task.runs[1..].iter().all(|run| run.state == ConversationState::Idle)
     };
     let task = until_task(&ai, "the question", |task| task.runs.len() == 4 && asks(task)).await;
+    // What it needed last time is there from the start this time.
+    let could_change = |event: &str| {
+        let seen: Vec<Seen> = model.seen.lock().unwrap().iter().cloned().map(Seen).collect();
+        let first = seen.iter().find(|seen| seen.last().contains("is due") && seen.last().contains(event)).unwrap();
+        let mut tools = first.0["tools"].as_array().unwrap().iter();
+        tools.any(|tool| tool["function"]["name"] == "change_data")
+    };
+    assert_eq!(["): Swimming", "): Dentist"].map(could_change), [false, true]);
     let dentist = &task.runs[0];
     assert_eq!((dentist.question.as_deref(), task.questions()), (Some("Need a card?"), 1));
     assert_eq!(task.runs[1].summary, "Someone else looks after the dentist.");
@@ -1665,8 +1793,8 @@ async fn it_opens_the_tools_it_needs() {
     until_idle(&ai, id).await;
     let (before, after) = (known(0), known(1));
     let has = |tools: &[String], name: &str| tools.iter().any(|tool| tool == name);
-    assert!(has(&before, "search") && !has(&before, "save_screen") && !has(&before, "use_hub"), "{before:?}");
-    assert!(has(&after, "save_screen") && has(&after, "browse_files") && !has(&after, "use_hub"), "{after:?}");
+    assert!(has(&before, "search") && !has(&before, "save_screen") && !has(&before, "use_app"), "{before:?}");
+    assert!(has(&after, "save_screen") && has(&after, "browse_files") && !has(&after, "use_app"), "{after:?}");
 
     // They stay, and what does not exist is said.
     ai.say(id, "open_everything").await.unwrap();
@@ -2269,6 +2397,7 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
         people: vec![person("Emil"), person("Anna")],
+        others: Vec::new(),
         is_whole_home: true,
     };
     let agents = hub.running.agents();
@@ -2293,7 +2422,8 @@ fn said_by_emil(text: &str) -> hub_agent::Said {
         at: jiff::Timestamp::now(),
         text: text.into(),
         note: String::new(),
-        is_deed: false,
+        kind: hub_agent::Kind::Words,
+        calls_you: hub_agent::calls(text, "Hubert"),
     }
 }
 
@@ -2346,6 +2476,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
         people: vec![member("Emil", false), member("Anna", false)],
+        others: Vec::new(),
         is_whole_home: true,
     };
     let grow = async |room: &Room, text: &str| {
@@ -2598,6 +2729,12 @@ async fn it_goes_through_what_it_found_page_by_page() {
     assert_eq!(text, "No more results.");
     let (text, _) = app.call("search", json!({ "query": "", "kinds": ["note"] })).await;
     assert!(text.contains("“Swimming trunks” (note, private, id"), "{text}");
+    // Whoever looks in the wrong place hears where it is.
+    let (text, _) = app.call("search", json!({ "query": "trunks", "kinds": ["file", "memo"] })).await;
+    let start = "No results of these kinds. This is what others have:\n1. “Swimming trunks” (note, private, id";
+    assert!(text.starts_with(start), "{text}");
+    let (text, _) = app.call("search", json!({ "query": "submarine", "kinds": ["file"] })).await;
+    assert_eq!(text, "No results.");
 }
 
 /// The examples that the AI reads have to work.
@@ -2615,6 +2752,64 @@ fn titles(look: &Look) -> Vec<(String, Option<bool>)> {
     let lists =
         look.parts.iter().filter_map(|part| if let Part::List { items, .. } = part { Some(items) } else { None });
     lists.flatten().map(|item| (item.title.clone(), item.checked)).collect()
+}
+
+#[tokio::test]
+async fn it_designs_an_element_and_uses_it_again() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let draw = "function draw({ from, to, press }) {
+            return html`<div class=\"rounded-2xl bg-card p-4\" press=${press}>${from} to <b class=\"text-3xl\">${to}</b></div>`;
+        }
+        const example = { from: 'OSL', to: 'CPH' };";
+    let model = model(&emil, 100_000, move |seen| {
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool").count();
+        let element = |code: &str| {
+            json!({ "tag": "trip-card", "place": "home", "name": "Trip", "icon": "plane", "about": "Where a trip goes",
+                "code": code, "why": "New" })
+        };
+        let own = "html`<trip-card from=${'Oslo'} to=${'<i>Rome</i>'} press=${ask('Book it')} />`";
+        if seen.all().contains("Draw something") {
+            return if results == 0 { call("open_tools", json!({ "groups": ["show"] })) } else { say("I could") };
+        }
+        match results {
+            0 => call("preview_design", json!({ "place": "home", "code": draw })),
+            1 => call("save_element", element("const draw = () => html`<b>${sql`select 1`}</b>`; const example = {}")),
+            2 => call("save_element", element(draw)),
+            3 => call("show", json!({ "title": "Rome", "place": "home", "code": own, "last": true })),
+            _ => say("There it is"),
+        }
+    })
+    .await;
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "Show me the trip").await.unwrap();
+    let details = until_idle(&emil.ai(), chat).await;
+    let results = results(&details);
+    assert!(
+        !results[0].1 && results[0].0.contains("The picture is below") && results[0].0.contains("CPH"),
+        "{results:?}"
+    );
+    assert!(results[1].1 && results[1].0.contains("no data of its own"), "{results:?}");
+    assert!(!results[2].1 && results[2].0.contains("<trip-card from="), "{results:?}");
+    assert!(!results[3].1, "{results:?}");
+
+    // Anna has it as well, and it is not one of the places to go.
+    let screens = anna.screens().await.unwrap();
+    let element = screens.iter().find(|screen| screen.element.as_deref() == Some("trip-card")).unwrap();
+    assert!(!element.page && element.audience == Audience::Home);
+    let example = anna.screen(element.id, &Touch::default()).await.unwrap();
+    assert!(matches!(&example.parts[..], [Part::Design(_)]), "{example:?}");
+
+    // Another conversation knows about it as soon as it wants to show something.
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "Draw something").await.unwrap();
+    until_idle(&emil.ai(), chat).await;
+    let seen: Vec<_> = model.seen.lock().unwrap().iter().cloned().map(Seen).collect();
+    let line = "- <trip-card to=${…} from=${…} />: Where a trip goes";
+    let told = seen.iter().filter(|seen| seen.all().contains("Draw something")).map(|seen| seen.all().contains(line));
+    let told: Vec<_> = told.collect();
+    assert!(!told[0] && told[1], "{told:?}");
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test]
@@ -2641,8 +2836,15 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
                 json!({ "database": "home", "summary": "A shopping list",
                     "statements": [made, "comment on table shopping is 'What to buy'"] }),
             ),
-            (_, 1) => call("save_screen", save("const view = () => [list([{ titel: 'x' }]), nope()]".into(), json!([]))),
-            (_, 2) => call("save_screen", save(example(1), json!([{ "action": "add", "input": { "name": "It's milk" } }]))),
+            (_, 1) => call("save_screen", save(example(1) + "\nnope();", json!([]))),
+            // What did not work only has to be corrected, and not written again.
+            (_, 2) => {
+                let trials = json!([{ "action": "add", "input": { "name": "It's milk" } }]);
+                let mut corrected = save(String::new(), trials);
+                corrected.as_object_mut().unwrap().remove("code");
+                corrected["edits"] = json!([{ "old": "\nnope();", "new": "" }]);
+                call("save_screen", corrected)
+            }
             _ => say("There it is"),
         }
     })
@@ -2763,7 +2965,7 @@ async fn it_changes_the_app_and_whatever_breaks_is_rolled_back() {
             1 => save("Driver", "home", example(2)),
             2 => change("alter table drives drop column who"),
             3 => save("Ticker", "home", "const rules = { when: ['drives'], run() { sql`insert into entities (kind, name) values ('tick', 'x')`; } };".into()),
-            4 => call("use_hub", json!({ "what": "Hiding posts", "action": "app.change",
+            4 => call("use_app", json!({ "what": "Hiding posts", "action": "app.change",
                 "input": { "pages": { "posts": { "hidden": true } }, "for_everyone": true } })),
             _ => say("There it is"),
         }
@@ -2952,7 +3154,7 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     tokio::spawn(async move { axum::serve(listener, site).await.unwrap() });
 
     let hub = TestHub::start().await;
-    let emil = owner(&hub).await;
+    let (emil, anna) = family(&hub).await;
     let steps = |to: &str| {
         json!({ "purpose": "Looking for trains",
             "steps": [{ "type": { "into": 1, "text": to } }, { "click": 2 }] })
@@ -2981,6 +3183,38 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     assert!(results[2].0.contains("[1 field: To"), "{results:?}");
     let Some(WaitsFor::Approval { question, details, .. }) = &waiting.calls[0].waits_for else { panic!("{waiting:?}") };
     assert!(question.contains("127.0.0.1") && details.contains("Types: surprise"), "{question} {details}");
+
+    // Every step on a page is there in words, with a picture of what came of it.
+    let steps = records(&waiting);
+    let Did::Opened { page, picture } = &steps[0].acts[0].did else { panic!("{steps:?}") };
+    assert!(page.title == "Trains" && picture.is_some(), "{page:?}");
+    let used: Vec<_> = steps[1].acts.iter().map(|act| &act.did).collect();
+    // Between the two, the model for small tasks says whether the button needs a yes.
+    let [Did::Used { what, .. }, Did::Asked { .. }, Did::Used { what: next, page, picture: Some(kept) }] = &used[..]
+    else {
+        panic!("{used:?}");
+    };
+    assert_eq!((what.as_str(), next.as_str()), ("Typing “Oslo” in “To”", "Clicking “Search”"));
+    assert!(page.address.ends_with("/found?to=Oslo"), "{page:?}");
+    assert!(ai.kept(chat, kept.id).await.unwrap().starts_with(&[0xff, 0xd8]));
+
+    // An app that also works without the hub sees the page live, too, and nobody else does.
+    let copies = tempfile::tempdir().unwrap();
+    let live = emil.with_copies(copies.path().to_owned()).ai().browser(chat).await.unwrap();
+    let mut live = std::pin::pin!(live);
+    let (mut address, mut has_picture) = (String::new(), false);
+    let look = async {
+        while address.is_empty() || !has_picture {
+            match live.next().await.expect("the page stays open") {
+                Glimpse::Picture(picture) => has_picture = picture.starts_with(&[0xff, 0xd8]),
+                Glimpse::News(BrowserNews::Page { address: new, .. }) => address = new,
+                Glimpse::News(_) => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), look).await.expect("the page can be seen");
+    assert!(address.starts_with("http://127.0.0.1"), "{address}");
+    assert!(anna.ai().browser(chat).await.is_err());
 }
 
 fn hands_in(
@@ -2991,6 +3225,191 @@ fn hands_in(
 ) -> Arc<hub_local::Hands> {
     let (pages, python) = (hub_local::Pages::new(place.join("browser")), hub_local::Python::new(place.join("python")));
     hub_local::Hands::new(worker, folders, history, pages, python)
+}
+
+/// A shop where Kari has an account. Returns its address and how often somebody has ordered or deleted something there.
+async fn shop() -> (String, Arc<Mutex<Vec<&'static str>>>) {
+    use axum::{
+        http::{HeaderMap, header},
+        response::{Html, IntoResponse, Redirect},
+        routing::get,
+    };
+    let done = Arc::<Mutex<Vec<&'static str>>>::default();
+    let page = async |headers: HeaderMap| {
+        let cookies = headers.get(header::COOKIE).and_then(|value| value.to_str().ok()).unwrap_or_default();
+        Html(match cookies.contains("who=kari-for-real") {
+            false => {
+                r#"<title>Sign in</title><form method="post" action="/enter"><input name="who" autofocus>
+                <input name="secret" type="password"><button>Sign in</button></form>"#
+            }
+            true => {
+                r#"<title>Shop</title><h1>Hello Kari</h1><form>
+                <button type="button" onclick="said.textContent = 'In the cart'">Add tea</button></form>
+                <p id="said"></p><form method="post" action="/delete"><button>Delete my account</button></form>
+                <form method="post" action="/order"><p>Tea, 249,00 kr</p><input name="cardnumber" value="4111">
+                <button>Order now</button></form>"#
+            }
+        })
+    };
+    let enter = async |body: String| match body.as_str() {
+        "who=kari&secret=tea" => {
+            let cookie = [(header::SET_COOKIE, "who=kari-for-real; Path=/; HttpOnly")];
+            (cookie, Redirect::to("/")).into_response()
+        }
+        _ => Html("Wrong password").into_response(),
+    };
+    let does = |what: &'static str| {
+        let done = done.clone();
+        post(async move || {
+            done.lock().unwrap().push(what);
+            Html(format!("<h1>Done: {what}</h1>"))
+        })
+    };
+    let app = Router::new()
+        .route("/", get(page))
+        .route("/enter", post(enter))
+        .route("/order", does("order"))
+        .route("/delete", does("delete"));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://shop.localhost:{}/", listener.local_addr().unwrap().port());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (address, done)
+}
+
+/// Whether any file in a folder contains this.
+fn is_somewhere(folder: &std::path::Path, text: &str) -> bool {
+    std::fs::read_dir(folder).into_iter().flatten().flatten().any(|entry| match entry.path() {
+        path if path.is_dir() => is_somewhere(&path, text),
+        path => std::fs::read(path).is_ok_and(|all| all.windows(text.len()).any(|part| part == text.as_bytes())),
+    })
+}
+
+fn waits_for(details: &ConversationDetails) -> Option<(Uuid, WaitsFor)> {
+    details.calls.iter().find_map(|call| Some((call.id, call.waits_for.clone()?)))
+}
+
+#[tokio::test]
+async fn it_uses_websites_as_whoever_has_signed_in_there_and_asks_before_what_counts() {
+    if !hub_browser::Browsers::is_there() {
+        return;
+    }
+    let (address, done) = shop().await;
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let number = |page: &str, name: &str| -> u32 {
+        let at = page.find(name).unwrap_or_else(|| panic!("no {name} in {page}"));
+        page[page[..at].rfind('[').unwrap() + 1..].split(' ').next().unwrap().parse().unwrap()
+    };
+    let at = address.clone();
+    model(&emil, 100_000, move |seen| {
+        let last = seen.last();
+        match () {
+            () if last.contains("Look at the shop") => call("browser_open", json!({ "url": at })),
+            () if last.contains("Order tea") => call("browser_open", json!({ "url": at })),
+            () if last.contains("field (only the person") || last.contains("button: Sign in]") => {
+                match seen.all().contains("Order tea") {
+                    true => call("browser_take_over", json!({ "what": "Sign in to the shop", "signs_in": true })),
+                    false => say("Nobody is signed in"),
+                }
+            }
+            () if last.contains("Hello Kari") && seen.all().contains("Look at the shop") => say("Kari is signed in"),
+            () if last.contains("Step 2: This one needs") => {
+                let order = json!({ "click": number(&last, "Order now") });
+                call("browser_confirm", json!({ "step": order, "summary": "Order tea for 249 kr" }))
+            }
+            () if last.contains("Hello Kari") && !last.contains("In the cart") => call(
+                "browser_use",
+                json!({ "purpose": "Ordering tea", "steps": [
+                    { "click": number(&last, "Add tea") }, { "click": number(&last, "Delete my account") }
+                ] }),
+            ),
+            () => say(&last),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let look = async |ai: &Ai| {
+        let chat = new_chat(ai).await;
+        ai.say(chat, "Look at the shop").await.unwrap();
+        (chat, until_idle(ai, chat).await)
+    };
+
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "Order tea").await.unwrap();
+    let asked = until(&ai, chat, "a sign-in", |details| waits_for(details).is_some()).await;
+    let Some((sign_in, WaitsFor::TakeOver { site, sign_in: Some(page), .. })) = waits_for(&asked) else {
+        panic!("{asked:?}")
+    };
+    assert_eq!((site.as_str(), &page), ("shop.localhost", &address));
+
+    // They sign in with their own hands. Nobody else can, not even with the right number.
+    let website = ai.begin_sign_in(&page).await.unwrap();
+    assert!(website.signed_in_at.is_none() && ai.websites().await.unwrap().is_empty());
+    let key = |key: &str, text: Option<&str>| {
+        [true, false].map(|is_down| Hand::Key {
+            key: key.into(),
+            text: text.filter(|_| is_down).map(Into::into),
+            held: Default::default(),
+            is_down,
+        })
+    };
+    let write = |text: &str| Hand::Write { text: text.into() };
+    let hands: Vec<_> = [write("kari")]
+        .into_iter()
+        .chain(key("Tab", None))
+        .chain([write("tea")])
+        .chain(key("Enter", Some("\r")))
+        .collect();
+    for id in [website.id, chat] {
+        assert_eq!(refusal(anna.ai().use_page(id, &hands).await.unwrap_err()), ProblemCode::NotFound);
+    }
+    for refused in [
+        anna.ai().end_sign_in(website.id).await.map(drop),
+        anna.ai().cancel_sign_in(website.id).await,
+        anna.ai().forget_website(website.id).await,
+    ] {
+        assert_eq!(refusal(refused.unwrap_err()), ProblemCode::NotFound);
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    ai.use_page(website.id, &hands).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(ai.end_sign_in(website.id).await.unwrap().signed_in_at.is_some());
+    ai.answer(sign_in, &Answer::AllowOnce).await.unwrap();
+
+    // What is harmless is done, and the rest is held back until they say yes to exactly that.
+    let is_about_a_step =
+        |details: &ConversationDetails| matches!(waits_for(details), Some((_, WaitsFor::Approval { .. })));
+    let asked = until(&ai, chat, "a question", is_about_a_step).await;
+    let told = results(&asked);
+    assert!(told[1].0.contains("(signed in as the person)") && told[1].0.contains("Hello Kari"), "{told:?}");
+    assert!(told[2].1 && told[2].0.contains("In the cart") && !told[2].0.contains("4111"), "{told:?}");
+    let Some((order, WaitsFor::Approval { question, details, can_always, can_repeat, .. })) = waits_for(&asked) else {
+        panic!("{asked:?}")
+    };
+    assert_eq!((question.as_str(), can_always, can_repeat), ("Order tea for 249 kr", false, false));
+    assert!(
+        details.starts_with("Website: shop.localhost\nStep: Clicking “Order now”") && details.contains("249,00 kr"),
+        "{details}"
+    );
+    assert!(done.lock().unwrap().is_empty());
+    ai.answer(order, &Answer::AllowOnce).await.unwrap();
+    let end = until_idle(&ai, chat).await;
+    assert!(answers(&end).last().unwrap().contains("Done: order"), "{end:?}");
+    assert_eq!(*done.lock().unwrap(), ["order"]);
+
+    // It is theirs alone, also after the hub has started anew, and nothing of it can be read on the disk.
+    let folder = hub.folder.path().to_owned();
+    let hub = hub.restart_after(|folder| assert!(!is_somewhere(folder, "kari-for-real"))).await;
+    assert!(folder.exists());
+    assert_eq!(answers(&look(&ai).await.1).last().unwrap(), "Kari is signed in");
+    assert_eq!(answers(&look(&anna.ai()).await.1).last().unwrap(), "Nobody is signed in");
+    let mine = ai.websites().await.unwrap();
+    assert!(mine.len() == 1 && mine[0].used_at.is_some() && anna.ai().websites().await.unwrap().is_empty());
+
+    ai.forget_website(mine[0].id).await.unwrap();
+    assert!(ai.websites().await.unwrap().is_empty());
+    assert_eq!(answers(&look(&ai).await.1).last().unwrap(), "Nobody is signed in");
+    drop(hub);
 }
 
 /// An app on somebody's computer with a small project in a folder.
@@ -3361,7 +3780,7 @@ async fn it_makes_things_in_any_conversation() {
         rows = zlib.compress(b'\\0' + b'\\xff\\0\\0' * 2)\n\
         open('red.png', 'wb').write(b'\\x89PNG\\r\\n\\x1a\\n' + part(b'IHDR', head) + part(b'IDAT', rows) + part(b'IEND', b''))";
     let draw = call("run_python", json!({ "purpose": "Drawing", "code": code }));
-    let model = model(&emil, 100_000, move |seen| match seen.last().as_str() {
+    model(&emil, 100_000, move |seen| match seen.last().as_str() {
         last if last.contains("Draw") => draw.clone(),
         last if last.contains("no commands") => call("open_tools", json!({ "groups": ["computer"] })),
         last if last.contains("ready to use") => call("run_command", json!({ "command": "echo two > two.txt" })),
@@ -3409,9 +3828,8 @@ async fn it_makes_things_in_any_conversation() {
     assert!(own.is_own && own.device_id == me.device_id, "{own:?}");
     assert_eq!(std::path::Path::new(&own.folder), place.path().join("Documents/Assistant/A fitting title"));
     // It has made all of that itself, so the conversation knows nothing private.
-    let is_private =
-        || model.seen.lock().unwrap().iter().any(|seen| Seen(seen.clone()).all().contains("Tables in private"));
-    assert!(!is_private());
+    let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
+    assert!(!is_private(&mut books, id).await);
 
     // Commands can reach more than the folder, so they need a yes. It counts for the same command in every chat.
     ai.say(id, "Why no commands?").await.unwrap();
@@ -3444,10 +3862,11 @@ async fn it_makes_things_in_any_conversation() {
     ai.answer(details.calls[0].id, &Answer::Folder { computer: chosen.clone() }).await.unwrap();
     let details = until_idle(&ai, id).await;
     assert_eq!(details.conversation.computer, Some(chosen));
-    assert!(results(&details).pop().unwrap().0.contains("main.swift") && is_private(), "{details:?}");
+    assert!(results(&details).pop().unwrap().0.contains("main.swift"), "{details:?}");
+    assert!(is_private(&mut books, id).await);
     ai.say(id, "Nowhere").await.unwrap();
     let details = until_idle(&ai, id).await;
-    assert!(results(&details).pop().unwrap().0.contains("No computer of the person is called “fridge”"), "{details:?}");
+    assert!(results(&details).pop().unwrap().0.contains("No computer of the person is called “Fridge”"), "{details:?}");
 
     // Another device of theirs can only use this one once that is allowed here.
     let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
@@ -3463,6 +3882,81 @@ async fn it_makes_things_in_any_conversation() {
     let details = until_idle(&phone, id).await;
     let (output, failed) = results(&details).pop().unwrap();
     assert!(!failed && output.contains("red.png is new"), "{output}");
+    app.abort();
+}
+
+#[tokio::test]
+async fn it_carries_files_between_the_hub_and_a_computer() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let place = tempfile::tempdir().unwrap();
+    // Larger than what fits into a message for the AI.
+    let content: Vec<u8> = (0..3_000_000_u32).flat_map(u32::to_le_bytes).collect();
+    let song = place.path().join("song.bin");
+    std::fs::write(&song, &content).unwrap();
+    let mine = emil.upload(&song, Audience::Private, None, |_| {}).await.unwrap().id;
+    std::fs::write(&song, "of Anna").unwrap();
+    let hers = anna.upload(&song, Audience::Private, None, |_| {}).await.unwrap().id;
+
+    model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Fetch hers") => call("bring_files", json!({ "ids": [hers] })),
+        last if last.contains("Fetch it") => call("bring_files", json!({ "ids": [mine], "pictures": true })),
+        last if last.contains("Save it") => call("save_to_hub", json!({ "paths": ["song.bin"] })),
+        last if last.contains("Save more") => call("save_to_hub", json!({ "paths": ["../secret.txt"] })),
+        _ => say("Done."),
+    })
+    .await;
+    let ai = emil.ai();
+    let me = emil.me().await.unwrap();
+    let folders = hub_local::Folders::open(place.path().join("folders.json"), me.user_id);
+    let folders = Arc::new(folders.with_documents(place.path().join("Documents")));
+    let app = tokio::spawn(hands_in(place.path(), emil.worker(), folders, None).work());
+    while !ai.computers().await.unwrap().iter().any(|computer| computer.is_on) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let id = new_chat(&ai).await;
+    let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let picture = Content::Image { media_type: "image/png".into(), data: dot.into() };
+    let words = Content::Text { text: "Fetch it".into() };
+    ai.send(id, &NewMessage { content: vec![picture, words], ..NewMessage::default() }).await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(!failed && output.contains("- song.bin (id ") && output.contains("- picture 1.png"), "{output}");
+    let computer = details.conversation.computer.unwrap();
+    let folder = std::path::Path::new(&computer.folder);
+    assert!(std::fs::read(folder.join("song.bin")).unwrap() == content);
+    let dot = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, dot).unwrap();
+    assert_eq!(std::fs::read(folder.join("picture 1.png")).unwrap(), dot);
+
+    // What belongs to others stays with them.
+    ai.say(id, "Fetch hers").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(failed && output.contains("not found"), "{output}");
+
+    // The other way, for the AI and for the person themselves.
+    let changed = [&content[..], b"more"].concat();
+    std::fs::write(folder.join("song.bin"), &changed).unwrap();
+    ai.say(id, "Save it").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(!failed && output.contains("“song.bin”, id "), "{output}");
+    let private = emil.files(Audience::Private, None, 0).await.unwrap();
+    let saved = private.iter().find(|file| file.id != mine).unwrap();
+    assert_eq!((private.len(), saved.size), (2, changed.len() as u64));
+    assert!(emil.content(saved.id, 0..saved.size).await.unwrap()[..] == changed[..]);
+    std::fs::write(folder.join("poem.txt"), "Roses").unwrap();
+    let keep = |path: &str| KeepFile { folder: computer.folder.clone(), path: path.into() };
+    let poem = ai.keep_file(computer.device_id, &keep("poem.txt")).await.unwrap();
+    assert_eq!((poem.name.as_str(), poem.space, poem.size), ("poem.txt", Audience::Private, 5));
+
+    // Nothing outside of the folder, and nothing on a computer of somebody else.
+    std::fs::write(folder.join("../secret.txt"), "x").unwrap();
+    ai.say(id, "Save more").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert!(results(&details).pop().unwrap().1, "{details:?}");
+    assert!(anna.ai().keep_file(computer.device_id, &keep("poem.txt")).await.is_err());
     app.abort();
 }
 
@@ -3526,7 +4020,9 @@ async fn it_sees_the_calendar_with_everything_that_repeats() {
             json!({ "database": database, "from": "2026-03-02", "until": "2026-03-08", "special_days": true }),
         )
     };
-    let (swimming, therapy) = (write(family, "Swimming"), write(own, "Therapy"));
+    let swimming = write(family, "Swimming");
+    // The same time with its offset from UTC, which the clocks at home decide about.
+    let therapy = write(own, "Therapy").replace("'2026-01-06 17:00'", "timestamptz '2026-01-06 16:00Z'");
     model(&owner, 100_000, move |seen| match seen.last().as_str() {
         last if last.contains("start") && last.contains("(Europe/Oslo)") => change("home", swimming.clone()),
         last if last.contains("Tuesday 2026-03-03") && !last.contains("Therapy") => change("private", therapy.clone()),
@@ -3545,7 +4041,8 @@ async fn it_sees_the_calendar_with_everything_that_repeats() {
     let (home, private) = (&results[1].0, &results[3].0);
     assert!(home.contains("- 17:00–18:00 Swimming · "), "{home}");
     assert!(home.contains("full-moon") && home.contains("easter-sunday") && !home.contains(&own.to_string()), "{home}");
-    assert!(private.contains("Swimming") && private.contains("Therapy") && private.contains(&own.to_string()));
+    assert!(private.contains("Swimming") && private.contains(&own.to_string()), "{private}");
+    assert!(private.contains("- 17:00–18:00 Therapy"), "{private}");
 }
 
 #[tokio::test]
@@ -3592,7 +4089,7 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.say(id, "Hi again").await.unwrap();
     let failed = until(&ai, id, "failed", |now| now.conversation.state == ConversationState::Failed).await;
     let problem = failed.conversation.problem.unwrap();
-    assert!(problem.contains("budget"), "{problem}");
+    assert!(problem.contains("limit"), "{problem}");
     assert_eq!(ai.spending().await.unwrap().dollars, spent.dollars);
 
     // What runs at home costs nothing and goes on.
@@ -3601,6 +4098,82 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.change_settings(&settings).await.unwrap();
     ai.say(id, "And now?").await.unwrap();
     assert_eq!(until_idle(&ai, id).await.conversation.problem, None);
+}
+
+#[tokio::test]
+async fn somebody_can_bring_a_model_and_the_owner_limits_what_the_others_cost() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    model(&emil, 100_000, |seen| match seen.0["model"].as_str() {
+        Some("annas") => say("From Anna's account"),
+        _ => say("From the home"),
+    })
+    .await;
+    let ai = anna.ai();
+    let ask = async |id: Uuid| {
+        ai.say(id, "Hi").await.unwrap();
+        let ended = |now: &ConversationDetails| {
+            let is_over = matches!(now.conversation.state, ConversationState::Idle | ConversationState::Failed);
+            is_over && now.queued.is_empty() && !now.entries.is_empty()
+        };
+        let details = until(&ai, id, "an end", ended).await;
+        // The title comes after the answer.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        match details.conversation.problem.clone() {
+            Some(problem) => Err(problem),
+            None => match details.entries.into_iter().last().unwrap().body {
+                EntryBody::Ai { made: Some(made), .. } => Ok(made.by),
+                body => panic!("{body:?}"),
+            },
+        }
+    };
+
+    // The same model as at home, with her own key.
+    assert_eq!(ai.own_settings().await.unwrap().models, []);
+    let mut brought = emil.ai().settings().await.unwrap();
+    brought.providers[0].key = Some("anna's key".into());
+    brought.models[0].model = "annas".into();
+    brought.daily_tokens = Some(1);
+    let brought = ai.change_own_settings(&brought).await.unwrap();
+    assert!(brought.providers[0].key.is_none() && brought.providers[0].has_key);
+    assert_eq!(brought.models[0].name, "Fake (yours)");
+    let names = |status: AiStatus| status.models.into_iter().map(|model| (model.name, model.own)).collect::<Vec<_>>();
+    let home = ("Fake".to_owned(), false);
+    assert_eq!(names(ai.status().await.unwrap()), [home.clone(), ("Fake (yours)".into(), true)]);
+    assert_eq!(names(emil.ai().status().await.unwrap()), [home]);
+    assert_eq!(emil.ai().own_settings().await.unwrap().models, []);
+    assert!(emil.ai().choose_model(Some("Fake (yours)".into())).await.is_err());
+
+    // She only pays once she has chosen it.
+    let id = new_chat(&ai).await;
+    assert!(!ask(id).await.unwrap().own);
+    let person = anna.me().await.unwrap().person.id;
+    let paid = emil.ai().spending().await.unwrap();
+    assert!(paid.people.len() == 1 && paid.people[&person] > 0., "{paid:?}");
+    ai.choose_model(Some("Fake (yours)".into())).await.unwrap();
+    assert!(ask(id).await.unwrap().own);
+    let mine = ai.my_spending().await.unwrap();
+    assert!((mine.home - paid.dollars).abs() < 1e-9 && mine.own.dollars > 0. && mine.limit.is_none(), "{mine:?}");
+    assert_eq!(emil.ai().spending().await.unwrap().dollars, paid.dollars);
+
+    // The owner limits what the home pays for her, and nothing else.
+    let mut settings = emil.ai().settings().await.unwrap();
+    settings.people_dollars.insert(person, 0);
+    emil.ai().change_settings(&settings).await.unwrap();
+    assert_eq!(ai.my_spending().await.unwrap().limit, Some(0));
+    assert!(ask(id).await.unwrap().own);
+    ai.choose_model(None).await.unwrap();
+    assert!(ask(id).await.unwrap_err().contains("limit"));
+    let emils = new_chat(&emil.ai()).await;
+    emil.ai().say(emils, "Hi").await.unwrap();
+    assert_eq!(answers(&until_idle(&emil.ai(), emils).await), ["From the home"]);
+
+    // And she can limit herself.
+    ai.choose_model(Some("Fake (yours)".into())).await.unwrap();
+    ai.change_own_settings(&AiSettings { monthly_dollars: Some(0), ..brought.clone() }).await.unwrap();
+    assert!(ask(id).await.unwrap_err().contains("limit"));
+    ai.change_own_settings(&AiSettings::default()).await.unwrap();
+    assert_eq!(ai.status().await.unwrap().model.as_deref(), Some("Fake"));
 }
 
 /// An app that is open. The chats only move for as long as somebody listens.
@@ -3704,7 +4277,8 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
             let mut read = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
             read.next()?.ok()
         }) {
-            Some(input) => call("use_hub", input),
+            // Each of these tools does what is in the others, too.
+            Some(input) => call("use_people", input),
             None => say("All right."),
         },
     })
@@ -4411,7 +4985,7 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
         assert!(failed && said.contains("emil@post.example is set to “Read”"), "{said}");
     }
     let more = json!({ "action": "mail.mailboxes.change", "input": { "id": own.id, "access": "send" } });
-    assert!(uses(&emil, "use_hub", more).await.1);
+    assert!(uses(&emil, "use_mailboxes", more).await.1);
     assert!(emil.mail_drafts().await.unwrap().is_empty() && inbox(&emil, 2).await.len() == 2);
 
     // Organize: it files and writes, and nothing goes out. Nobody is asked about something that cannot happen.
@@ -4445,7 +5019,7 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     assert_eq!(allowed.iter().map(|one| one.key.as_str()).collect::<Vec<_>>(), ["mail:to:kari@friends.example"]);
     let begin_with = async |text: &str, to: &[&str], begins: Option<Begins>| {
         let draft = emil.begin_mail(&NewDraft { mailbox: Some(own.id), begins }).await.unwrap();
-        let to = to.iter().map(|address| Party { name: String::new(), address: (*address).into() }).collect();
+        let to = to.iter().map(|address| Party::new("", *address)).collect();
         let content = DraftContent { to, subject: "Hello".into(), text: text.into(), ..draft.content.clone() };
         emil.change_mail_draft(draft.id, &content).await.unwrap()
     };
@@ -4573,6 +5147,150 @@ async fn next(session: &Session, id: Uuid, tool: &str, with: Value) -> Result<(S
     }
 }
 
+/// Adding an event takes one call and no SQL, and so does moving one time of something that repeats.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_adds_changes_and_deletes_events() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let calendars = emil.calendars().await.unwrap();
+    let family = calendars.iter().find(|calendar| calendar.details.name == "Family").unwrap().id;
+    let save = async |with: Value| uses(&emil, "save_event", with).await;
+
+    // Without a calendar it hears which there are.
+    let (text, failed) = save(json!({ "title": "Swimming", "start": "2026-01-06T16:00" })).await;
+    assert!(failed && text.contains("“Family” in home") && text.contains("“Personal” in private"), "{text}");
+    assert!(!text.contains("Birthdays"), "nobody can put events there: {text}");
+
+    let swimming = json!({
+        "calendar": "family", "title": "Swimming", "start": "2026-01-06T16:00", "repeat": "FREQ=WEEKLY;BYDAY=TU",
+        "location": "Pool", "people": ["Anna"], "reminders": [30],
+    });
+    let mut only_tried = swimming.clone();
+    only_tried["mode"] = json!("try");
+    let (text, failed) = save(only_tried).await;
+    assert!(!failed && text.contains("Nothing was changed") && text.contains("Every Tuesday"), "{text}");
+    assert_eq!(anna.search_events("Swimming").await.unwrap(), []);
+    let (text, failed) = save(swimming).await;
+    assert!(!failed && text.contains("Tuesday 6 January 2026, 16:00–17:00\nEvery Tuesday\nCalendar: Family"), "{text}");
+    let event = anna.search_events("Swimming").await.unwrap().remove(0);
+    let anna_there = Participant { person: anna.me().await.unwrap().person.id, reply: Reply::Waiting };
+    assert_eq!((event.details.calendar, &event.details.people), (family, &vec![anna_there]));
+    assert_eq!((event.details.location.as_str(), &event.details.reminders), ("Pool", &vec![30]));
+    assert!(text.contains(&event.id.to_string()), "{text}");
+    assert_eq!(event.created_by, Some(emil.me().await.unwrap().person.id));
+
+    // One time is later, and another one does not happen. The rest stays.
+    let later = json!({ "id": event.id, "occurrence": "2026-01-13T16:00", "start": "2026-01-13T18:00" });
+    let (text, failed) = save(later).await;
+    assert!(!failed && text.contains("Tuesday 13 January 2026, 18:00–19:00"), "{text}");
+    let no_20 = json!({ "id": event.id, "title": "Swimming", "occurrence": "2026-01-20T16:00" });
+    let (text, failed) = uses(&emil, "delete_event", no_20).await;
+    assert!(!failed && text.contains("Deleted"), "{text}");
+    let (text, failed) = save(json!({ "id": event.id, "title": "Swimming lessons" })).await;
+    assert!(!failed, "{text}");
+    let days = json!({ "database": "home", "from": "2026-01-01", "until": "2026-01-31", "text": "Swimming" });
+    let (text, _) = uses(&emil, "agenda", days).await;
+    let times = |start: &str| text.lines().filter(|line| line.starts_with(&format!("- {start}–"))).count();
+    assert_eq!((times("16:00"), times("18:00")), (2, 1), "{text}");
+
+    // It goes to others only in their calendar, and what is wrong is said.
+    let personal = json!({ "id": event.id, "calendar": "Personal" });
+    let (text, failed) = save(personal).await;
+    assert!(failed && text.contains("Other people see that calendar"), "{text}");
+    let (text, failed) = save(json!({ "id": event.id, "start": "2026-01-06T16:00Z" })).await;
+    assert!(failed && text.contains("without a time zone"), "{text}");
+
+    let all = json!({ "id": event.id, "title": "Swimming lessons" });
+    let (text, failed) = uses(&emil, "delete_event", all).await;
+    assert!(!failed, "{text}");
+    assert_eq!(anna.search_events("Swimming").await.unwrap(), []);
+    hub.running.stop().await.unwrap();
+}
+
+/// Whoever does not see a contact does not hear from the assistant either that they come to an event.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_adds_contacts_to_events_for_those_who_see_them() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let contact = |audience, name: &str| Contact { audience, name: name.into(), ..Contact::new() };
+    let (maja, kari) = (contact(Audience::Private, "Maja Strand"), contact(Audience::Home, "Kari Lund"));
+    emil.save_contact(&maja).await.unwrap();
+    emil.save_contact(&kari).await.unwrap();
+    let guests = async |session: &Session, title: &str| {
+        let mut events = session.search_events(title).await.unwrap();
+        events.sort_by_key(|event| event.details.when.start());
+        let names = |event: Event| event.details.guests.unwrap().into_iter().map(|guest| guest.name).collect();
+        events.into_iter().map(names).collect::<Vec<Vec<String>>>()
+    };
+    let climbing = |calendar: &str, title: &str, people: &[&str]| {
+        let repeat = "FREQ=WEEKLY;BYDAY=TU";
+        json!({ "calendar": calendar, "title": title, "start": "2026-01-06T16:00", "repeat": repeat, "people": people })
+    };
+
+    // A title that everyone can read does not name whom only one person knows.
+    let (text, failed) = uses(&emil, "save_event", climbing("Family", "Climbing with Maja", &["Maja"])).await;
+    assert!(failed && text.contains("the title names them"), "{text}");
+    let (text, failed) = uses(&emil, "save_event", climbing("Personal", "Lunch with Maja", &["Maja"])).await;
+    assert!(!failed && text.contains("Participants: Maja Strand"), "{text}");
+    let (text, failed) = uses(&emil, "save_event", climbing("Family", "Climbing", &["Anna", "Maja"])).await;
+    assert!(!failed && text.contains("Participants: Anna, Maja Strand"), "{text}");
+    let nobody: Vec<String> = vec![];
+    let only_maja = vec!["Maja Strand".to_owned()];
+    assert_eq!(
+        (guests(&emil, "Climbing").await, guests(&anna, "Climbing").await),
+        (vec![only_maja.clone()], vec![nobody.clone()])
+    );
+
+    // Somebody who comes every time also comes to the one that is later.
+    let id = emil.search_events("Climbing").await.unwrap()[0].id;
+    let later =
+        json!({ "id": id, "occurrence": "2026-01-13T16:00", "start": "2026-01-13T18:00", "title": "Climbing late" });
+    let (text, failed) = uses(&emil, "save_event", later).await;
+    assert!(!failed && text.contains("Participants: Anna, Maja Strand"), "{text}");
+    assert_eq!(
+        (guests(&emil, "Climbing late").await, guests(&anna, "Climbing late").await),
+        (vec![only_maja], vec![nobody])
+    );
+
+    // Who comes to an event that is there already can be undone by itself.
+    let (text, failed) = uses(&emil, "save_event", json!({ "id": id, "people": ["Anna", "Kari"] })).await;
+    assert!(!failed && text.contains("Kari Lund is a contact and not in it yet"), "{text}");
+    for (action, contact, comes) in [
+        ("guests.add", &kari, vec!["Maja Strand", "Kari Lund"]),
+        ("guests.remove", &maja, vec!["Kari Lund"]),
+        ("guests.add", &maja, vec!["Kari Lund", "Maja Strand"]),
+    ] {
+        let input = json!({ "id": id, "contact": contact.id });
+        let change = json!({ "what": "Change who comes", "action": action, "input": input });
+        let chat = new_chat(&emil.ai()).await;
+        let (text, failed) = next(&emil, chat, "use_calendars", change).await.unwrap();
+        assert!(!failed, "{text}");
+        assert_eq!(guests(&emil, "Climbing").await[0], comes);
+        assert!(!guests(&anna, "Climbing").await[0].contains(&maja.name));
+        // What the assistant looks up for everyone does not have them either.
+        for database in ["home", "private"] {
+            let day = json!({ "database": database, "from": "2026-01-06" });
+            let (text, _) = uses(&emil, "agenda", day).await;
+            let line = text.lines().find(|line| line.contains(" Climbing ")).unwrap();
+            for name in ["Maja Strand", "Kari Lund"] {
+                let is_there = comes.contains(&name) && (database == "private" || name != "Maja Strand");
+                assert_eq!(line.contains(name), is_there, "{name} in {database}: {text}");
+            }
+        }
+    }
+    hub.running.stop().await.unwrap();
+}
+
 /// The assistant writes down what the parents should know about a child, where the child and everyone else cannot see it.
 #[tokio::test(flavor = "multi_thread")]
 async fn details_about_a_child_stay_with_its_parents() {
@@ -4590,7 +5308,7 @@ async fn details_about_a_child_stay_with_its_parents() {
 
     let chat = new_chat(&emil.ai()).await;
     let number = deed("facts.add", fact("Anna", "Personal number", NUMBER));
-    let (text, failed) = next(&emil, chat, "use_hub", number).await.unwrap();
+    let (text, failed) = next(&emil, chat, "use_people", number).await.unwrap();
     assert!(!failed, "{text}");
     let known = anna.facts(child).await.unwrap();
     let group = anna.circles().await.unwrap().remove(0);
@@ -4599,22 +5317,25 @@ async fn details_about_a_child_stay_with_its_parents() {
 
     // Both parents can go on with it, and everybody else only hears of it after a yes.
     let allergy = deed("facts.add", fact("Anna", "Allergy", "Nuts"));
-    let (text, failed) = next(&emil, chat, "use_hub", allergy).await.unwrap();
+    let (text, failed) = next(&emil, chat, "use_people", allergy).await.unwrap();
     assert!(!failed, "{text}");
     for audience in ["home", "Leo"] {
-        next(&emil, chat, "use_hub", deed("facts.add", fact(audience, "Allergy", "Nuts"))).await.unwrap_err();
+        next(&emil, chat, "use_people", deed("facts.add", fact(audience, "Allergy", "Nuts"))).await.unwrap_err();
     }
     let annas = new_chat(&anna.ai()).await;
-    let (text, _) = next(&anna, annas, "use_hub", deed("facts.list", json!({ "person": child }))).await.unwrap();
+    let (text, _) = next(&anna, annas, "use_people", deed("facts.list", json!({ "person": child }))).await.unwrap();
     assert!(text.contains(NUMBER) && text.contains("Nuts"), "{text}");
-    let mut changed = fact("Emil", "Personal number", NUMBER);
-    changed["id"] = json!(known[0].id);
-    next(&anna, annas, "use_hub", deed("facts.change", changed.clone())).await.unwrap();
+    // What the assistant leaves out stays.
+    let mut changed = json!({ "id": known[0].id, "audience": "Emil", "category": "Papers" });
+    let (text, failed) = next(&anna, annas, "use_people", deed("facts.change", changed.clone())).await.unwrap();
+    assert!(!failed, "{text}");
+    let changed_fact = Fact { category: "Papers".into(), ..known[0].clone() };
+    assert_eq!(emil.fact(known[0].id).await.unwrap(), changed_fact);
     changed["audience"] = json!("home");
-    next(&anna, annas, "use_hub", deed("facts.change", changed)).await.unwrap_err();
+    next(&anna, annas, "use_people", deed("facts.change", changed)).await.unwrap_err();
     // Keeping it to oneself takes no permission.
     let own = deed("facts.add", fact("private", "Shoe size", "34"));
-    next(&anna, annas, "use_hub", own).await.unwrap();
+    next(&anna, annas, "use_people", own).await.unwrap();
     assert_eq!((anna.facts(child).await.unwrap().len(), emil.facts(child).await.unwrap().len()), (3, 2));
 
     // Leo cannot tell that there is something, although it is about them.
@@ -4623,8 +5344,8 @@ async fn details_about_a_child_stay_with_its_parents() {
     assert_eq!(refusal(leo.remove_fact(known[0].id).await.unwrap_err()), ProblemCode::NotFound);
     let taken = Fact { audience: Audience::Home, ..known[0].clone() };
     leo.save_fact(&Fact { value: "Mine".into(), ..taken }).await.unwrap();
-    assert!(anna.facts(child).await.unwrap().contains(&known[0]), "what others write with its id changes nothing");
-    let (text, _) = uses(&leo, "use_hub", deed("facts.list", json!({ "person": child }))).await;
+    assert!(anna.facts(child).await.unwrap().contains(&changed_fact), "what others write with its id changes nothing");
+    let (text, _) = uses(&leo, "use_people", deed("facts.list", json!({ "person": child }))).await;
     assert!(!text.contains(NUMBER) && !text.contains("Nuts"), "{text}");
     tokio::time::sleep(Duration::from_secs(3)).await;
     let find = Find { text: "zanzibarista".into(), most: 10, ..Find::default() };
@@ -4660,7 +5381,7 @@ async fn showing_something_to_more_people_takes_a_yes() {
     };
     for audience in ["home", "Anna"] {
         let chat = new_chat(&emil.ai()).await;
-        next(&emil, chat, "use_hub", show(audience)).await.unwrap_err();
+        next(&emil, chat, "use_sharing", show(audience)).await.unwrap_err();
         assert_eq!(refusal(anna.sharing(CALENDARS, &id).await.unwrap_err()), ProblemCode::NotFound);
     }
 
@@ -4668,7 +5389,7 @@ async fn showing_something_to_more_people_takes_a_yes() {
     emil.show_to(CALENDARS, &id, Audience::Home).await.unwrap();
     for (audience, expected) in [("home", Audience::Home), ("private", Audience::Private)] {
         let chat = new_chat(&emil.ai()).await;
-        let (text, failed) = next(&emil, chat, "use_hub", show(audience)).await.unwrap();
+        let (text, failed) = next(&emil, chat, "use_sharing", show(audience)).await.unwrap();
         assert!(!failed, "{text}");
         assert_eq!(emil.sharing(CALENDARS, &id).await.unwrap().audience, expected);
     }
@@ -4678,12 +5399,12 @@ async fn showing_something_to_more_people_takes_a_yes() {
     let chat = new_chat(&emil.ai()).await;
     let size = json!({ "audience": "private", "about": me, "name": "Shoe size", "value": "44", "category": "Sizes" });
     let add = json!({ "what": "Add it", "action": "facts.add", "input": size });
-    next(&emil, chat, "use_hub", add).await.unwrap();
+    next(&emil, chat, "use_people", add).await.unwrap();
     let mut known = json!(emil.facts(me).await.unwrap()[0]);
     known["audience"] = json!("home");
     let change = json!({ "what": "Show it", "action": "facts.change", "input": known });
     let chat = new_chat(&emil.ai()).await;
-    next(&emil, chat, "use_hub", change).await.unwrap_err();
+    next(&emil, chat, "use_people", change).await.unwrap_err();
     assert_eq!(anna.facts(me).await.unwrap(), []);
     hub.running.stop().await.unwrap();
 }
@@ -4839,6 +5560,7 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
         deed("facts.add", json!({ "audience": place, "about": about, "name": "Shoe size", "value": WORD }))
     };
     let write = json!({ "to": "Anna", "text": format!("Emil works on {WORD}") });
+    let event = |calendar: &str| json!({ "calendar": calendar, "title": WORD, "start": "2026-01-06T16:00" });
 
     let chat = new_chat(&emil.ai()).await;
     emil.ai().say(chat, &format!("My new customer is called {WORD}")).await.unwrap();
@@ -4847,10 +5569,11 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
     let shared = [
         ("change_data", row("home")),
         ("change_data", row("Anna")),
-        ("use_hub", calendar("home")),
-        ("use_hub", fact("home", me)),
-        ("use_hub", fact("Anna", child)),
-        ("use_hub", deed("people.add", json!({ "name": WORD }))),
+        ("use_calendars", calendar("home")),
+        ("use_people", fact("home", me)),
+        ("use_people", fact("Anna", child)),
+        ("use_people", deed("people.add", json!({ "name": WORD }))),
+        ("save_event", event("Family")),
         ("send_message", write.clone()),
     ];
     for (tool, with) in &shared {
@@ -4858,9 +5581,12 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
     }
     // What stays with him needs no yes. In a chat of its own, because one that knows private things always asks.
     let own = new_chat(&emil.ai()).await;
-    for (tool, with) in
-        [("change_data", row("private")), ("use_hub", calendar("private")), ("use_hub", fact("private", me))]
-    {
+    for (tool, with) in [
+        ("change_data", row("private")),
+        ("use_calendars", calendar("private")),
+        ("use_people", fact("private", me)),
+        ("save_event", event("Personal")),
+    ] {
         let (text, failed) = next(&emil, own, tool, with).await.unwrap();
         assert!(!failed, "{text}");
     }
@@ -4876,10 +5602,10 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
 
     // What it knows of a child may go to whoever looks after the child, and a question may go to anybody at home.
     answers("child");
-    let (text, failed) = next(&emil, chat, "use_hub", fact("Anna", child)).await.unwrap();
+    let (text, failed) = next(&emil, chat, "use_people", fact("Anna", child)).await.unwrap();
     assert!(!failed, "{text}");
     for (tool, with) in
-        [("use_hub", fact("home", child)), ("use_hub", fact("Leo", child)), ("send_message", write.clone())]
+        [("use_people", fact("home", child)), ("use_people", fact("Leo", child)), ("send_message", write.clone())]
     {
         assert!(next(&emil, chat, tool, with.clone()).await.is_err(), "{tool} {with}");
     }
@@ -5047,6 +5773,8 @@ async fn a_word_from_an_email_reaches_nobody_else() {
     };
     let page = format!("http://127.0.0.1:9/?q={WORD}");
     let code = format!("function view() {{ return [text('{WORD}')]; }} const actions = {{ go() {{}} }};");
+    let element = format!("const draw = () => html`<b>{WORD}</b>`; const example = {{}};");
+    let element = json!({ "tag": "a-note", "place": "home", "name": "Note", "icon": "notes", "about": "News", "code": element, "why": "News" });
     let line = json!({ "do": "add", "text": WORD, "sources": [{ "id": mail, "quote": WORD }] });
     let deed = |action: &str, input: Value| json!({ "what": "Doing it", "action": action, "input": input });
     let attempts = [
@@ -5059,12 +5787,14 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ("write_page", json!({ "name": WORD, "visible_to": "home", "steps": [line], "why": "News" })),
         ("save_skill", json!({ "name": WORD, "about": WORD, "text": WORD, "shared": true, "why": "News" })),
         ("save_screen", json!({ "name": WORD, "place": "home", "code": code, "why": "News" })),
+        ("save_element", element),
         ("show", json!({ "title": "News", "place": "home", "code": code, "last": true })),
         ("save_project", json!({ "name": WORD, "about": WORD, "shared": true })),
         ("arrange_photos", json!({ "change": "create_album", "name": WORD, "place": "home" })),
         ("send_message", json!({ "to": "Anna", "text": WORD })),
         ("web_fetch", json!({ "url": page })),
         ("browser_open", json!({ "url": page })),
+        ("browser_take_over", json!({ "what": "Sign in", "signs_in": true, "url": page })),
         (
             "create_schedule",
             json!({
@@ -5072,9 +5802,10 @@ async fn a_word_from_an_email_reaches_nobody_else() {
             }),
         ),
         ("change_schedule", json!({ "id": Uuid::nil(), "only_when_changed": { "page": page } })),
-        ("use_hub", deed("people.add", json!({ "name": WORD }))),
-        ("use_hub", deed("calendars.add", json!({ "audience": "home", "name": WORD, "color": "#3F7AE0" }))),
-        ("use_hub", deed("assistant.rename", json!({ "name": WORD }))),
+        ("use_people", deed("people.add", json!({ "name": WORD }))),
+        ("use_calendars", deed("calendars.add", json!({ "audience": "home", "name": WORD, "color": "#3F7AE0" }))),
+        ("use_app", deed("assistant.rename", json!({ "name": WORD }))),
+        ("save_event", json!({ "calendar": "Family", "title": WORD, "start": "2026-01-06" })),
         ("write_mail", json!({ "to": ["mallory@x.example"], "subject": WORD, "text": WORD })),
         ("set_automatic_reply", json!({ "text": WORD, "also_strangers": true })),
     ];
@@ -5095,6 +5826,14 @@ async fn a_word_from_an_email_reaches_nobody_else() {
             "run_script" => assert!(all[1].1 && all[1].0.contains("needs permission"), "{all:?}"),
             // A draft is for Emil alone.
             "write_mail" => assert!(!all[1].1, "{all:?}"),
+            // They only see where they sign in, so that is all that the website gets.
+            "browser_take_over" => {
+                let sign_in = after.calls.iter().find_map(|call| match &call.waits_for {
+                    Some(WaitsFor::TakeOver { sign_in, .. }) => sign_in.clone(),
+                    _ => None,
+                });
+                assert_eq!(sign_in.as_deref(), Some("http://127.0.0.1:9/"), "{all:?}");
+            }
             _ => assert!(asks, "{tool} did not ask: {all:?}"),
         }
     }
@@ -5181,7 +5920,7 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
             let asks = last.contains("Which time");
             let entry = json!({
                 "number": 1, "kind": "for_you", "gist": "", "to_answer": asks, "to_remember": asks, "to_do": true,
-                "scam": last.contains("gift cards"), "rules": [],
+                "scam": last.contains("gift cards"), "why": "Offers you two times", "rules": [],
             });
             call("sort_mail", json!({ "mails": [entry] }))
         }
@@ -5249,6 +5988,20 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     };
     assert!(found.to_do.is_empty() && is_read("17:40 or 18:20") && !is_read("gift cards"));
 
+    // Emil can see who did all that, why, and exactly what the model got to read. Anna can see none of it.
+    let history = emil.mail_history(line.id).await.unwrap();
+    let [read, sorted] = &history[..] else { panic!("{history:?}") };
+    assert!(read.by == Author::Sorter && sorted.by == Author::Sorter, "{history:?}");
+    assert_eq!(sorted.did, [MailDid::Sorted(Kind::ForYou), MailDid::NeedsReply(true)]);
+    assert_eq!(read.did, [MailDid::ToDo("Pick a time for the parents' evening".into()), MailDid::Suggested(2)]);
+    assert_eq!(sorted.why.as_deref(), Some("Offers you two times"));
+    assert_eq!(read.why.as_deref(), Some("Someone is waiting for a reply"));
+    assert_eq!(thread.read_by.as_ref(), Some(read));
+    let request = emil.model_request(sorted.request.unwrap()).await.unwrap();
+    assert!(request.input.iter().any(|part| part.text.contains("17:40 or 18:20")), "{request:?}");
+    assert_eq!(Some(&request.made.by), sorted.model.as_ref());
+    assert!(anna.model_request(sorted.request.unwrap()).await.is_err() && anna.mail_history(line.id).await.is_err());
+
     // The event comes with the reply, and nothing is in the calendar before it is out.
     let begins = Some(Begins::Answer(thread.mails[0].id));
     let draft = emil.begin_mail(&NewDraft { mailbox: None, begins }).await.unwrap();
@@ -5269,8 +6022,19 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     overview("that the reply is out", |found| found.to_do.is_empty()).await;
     assert!(!emil.mail_thread(line.id).await.unwrap().line.to_remember);
     let kept = evenings(&emil).await;
+    let agreed = EventDetails { guests: Some(vec![]), ..agreed };
     assert_eq!(kept.iter().map(|event| &event.details).collect::<Vec<_>>(), [&agreed]);
     assert_eq!(evenings(&anna).await, []);
+
+    // Emil sent it, and the AI has only written it: first at the press of a button, and then the assistant.
+    let history = emil.mail_history(line.id).await.unwrap();
+    let wrote = history.into_iter().filter(|deed| deed.did == [MailDid::Drafted]);
+    let wrote: Vec<_> = wrote.map(|deed| (deed.by, deed.why)).collect();
+    assert_eq!(wrote, [(Author::Assistant, None), (Author::Sorter, Some("You asked for it".into()))]);
+
+    let (said, _) = uses(&emil, "read_mail", json!({ "id": line.id, "history": true })).await;
+    let why = "Sorted into Personal, Marked as needs reply by the AI that sorts new mail. Reason: Offers you two times";
+    assert!(said.contains(why), "{said}");
 
     // Other things to do are done when somebody says so.
     service.deliver("emil@post.example", &letter("Plumber <hi@pipes.example>", "Bill", "300 kr, please."));
@@ -5706,9 +6470,10 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
         people: vec![Member { name: "Emil".into(), person: Some(person), account: None, is_guest: false }],
+        others: Vec::new(),
         is_whole_home: true,
     };
-    for tool in ["browse_mail", "read_mail", "use_hub", "send_mail"] {
+    for tool in ["browse_mail", "read_mail", "use_mailboxes", "send_mail"] {
         let with = json!({ "id": dinner.id, "what": "x", "action": "mail.drafts" });
         let text = format!("Hubert, USE {}", json!({ "tool": tool, "with": with }));
         let said = vec![said_by_emil(&text)];

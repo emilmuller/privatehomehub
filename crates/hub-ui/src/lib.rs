@@ -20,6 +20,7 @@ mod arranged;
 mod assistant_icon;
 mod busy;
 mod button;
+mod cancel;
 mod choose;
 mod chosen;
 mod code_colors;
@@ -30,34 +31,41 @@ mod covered;
 pub mod daylight;
 mod details;
 mod dialog;
+mod drag_picture;
 mod drawer;
 mod emoji;
 mod faces;
 mod field;
 mod file_icon;
 mod file_kind;
-mod flow;
 mod focus;
 mod frame;
 mod glass;
 mod glide;
+mod home_tile;
 mod icon;
 mod icon_choice;
 mod in_view;
+#[cfg(target_os = "windows")]
+mod known_folder;
 mod lasso;
 mod list_keys;
 pub mod live;
+mod mosaic;
 pub mod motion;
 mod moving;
 mod name;
 mod nearby;
 mod on_photo;
+mod order;
 mod outside;
 mod page;
 mod painting;
 mod parts;
 mod passing;
+mod peek;
 mod people;
+mod picture;
 mod pull;
 mod region;
 mod scene;
@@ -67,6 +75,7 @@ mod shortcuts;
 mod sign;
 mod slider;
 mod smooth;
+mod spring;
 mod style;
 mod system;
 mod taskbar;
@@ -81,6 +90,7 @@ pub use arranged::{Arranged, set_arranged};
 pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
+pub use cancel::cancel;
 pub use choose::{
     Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
     menu_at, menu_layer, on_off, open_menu, options, switch,
@@ -90,53 +100,61 @@ pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
-pub use details::DetailRows;
+pub use details::{DetailRows, Details};
 pub use dialog::{
     Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, dialog_room, open_beside, open_dialog,
     open_one_beside,
 };
+pub use drag_picture::drag_picture;
 pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, open_list, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
-pub use faces::{Face, Faces, face_icon};
+pub use faces::{Face, Faces};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
-pub use flow::{Flow, Shape, flow};
-pub use focus::{Reachable, ring_inside};
+pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
-    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
-    set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item, side_item_with, side_title,
-    side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
+    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, page_bounds, page_width, screen,
+    set_corner, set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item, side_item_with,
+    side_title, side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, raised, sheet, well};
 pub use glide::{glides, takes_steps};
+pub use home_tile::{HomeTile, TILE_NAME, TILE_RADIUS, large_number, tile_figure, tile_message, tile_name};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_view::InView;
+#[cfg(target_os = "windows")]
+pub use known_folder::screenshots_folder;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use list_keys::{ListKey, ListKeys, Rows};
+pub use mosaic::{Cell, Filled, Grid, MOST_COLUMNS, Mosaic, Shape, fill_page, mosaic, shape};
 pub use moving::MovingPicture;
 pub use name::AskName;
 pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
+pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, heading, note_width, page, row};
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, head, name_and_time, plate,
-    progress_ring, progress_ring_on, quiet_badge, sign, tile_words, two_lines, words_below,
+    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, details_row, fold_arrow, front, head, name_and_time,
+    plate, progress_ring, progress_ring_on, quiet_badge, sign, two_lines, words_below,
 };
 pub use passing::passing;
+pub use peek::{Close, Peek};
 pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
+pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
-pub use scroll::{Scrolls, with_bar};
+pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
 pub use search::search_key;
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;
 pub use slider::Slider;
-pub use smooth::{Smooth, smooth};
+pub use smooth::{JustClosed, Smooth, smooth};
+pub use spring::{Spring, Springs};
 pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
     StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,
@@ -152,8 +170,9 @@ pub use tick::Tick;
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
-    CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, mark_windows, number_of,
-    remove_system_shadow, screen_in_use, see_through, set_title, window_buttons, window_options,
+    CAN_STAY_ON_TOP, TitleBar, app_window_options, hide_from_captures, is_screen_taken, keep_on_top,
+    let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
+    see_through, set_title, take_clicks_in, window_buttons, window_options,
 };
 pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
 

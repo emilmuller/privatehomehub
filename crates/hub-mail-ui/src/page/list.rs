@@ -55,8 +55,13 @@ impl MailPage {
         Some(line.into_any_element())
     }
 
-    pub(super) fn list(&self, mailboxes: &[Mailbox], is_alone: bool, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
+    pub(super) fn list(
+        &mut self,
+        mailboxes: &[Mailbox],
+        is_alone: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let words = self.words(cx);
         let place = self.place(cx);
         let title: SharedString = match self.here {
@@ -98,18 +103,7 @@ impl MailPage {
         let chips = (!chips.is_empty()).then(|| div().flex().flex_wrap().gap(px(6.)).children(chips));
         let head = match is_alone {
             true => Toolbar::new(title).inner().bare().right(div().children(filter)).into_any_element(),
-            false => div()
-                .relative()
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(style.metrics.title_bar_height)
-                .pl(px(16.))
-                .pr(px(10.))
-                .child(drag_area())
-                .child(div().relative().flex_1().min_w_0().truncate().text_subtitle(&style).child(title))
-                .child(div().relative().occlude().children(filter))
-                .into_any_element(),
+            false => list_title(title, div().children(filter), cx).into_any_element(),
         };
         let kinds = match place {
             Place::Inbox(kind) => Some(self.kinds(kind, cx)),
@@ -118,7 +112,7 @@ impl MailPage {
         let needs = self.needs(mailboxes, cx);
         let emptying = self.emptying(mailboxes, cx);
         let content = if is_of_writing {
-            self.drafts(cx)
+            self.drafts(window, cx)
         } else {
             match self.list.ready().map(Vec::len) {
                 Some(0) if self.filters.contains(&Filter::Unread) && self.filters.len() == 1 && words.is_empty() => {
@@ -126,7 +120,7 @@ impl MailPage {
                 }
                 Some(0) if !self.filters.is_empty() => nothing(("No results", "Try fewer filters."), cx),
                 Some(0) => nothing(words::nothing(place), cx),
-                Some(count) => self.lines(count, cx),
+                Some(_) => self.lines(window, cx),
                 None => self.list.show(cx, |_| div().into_any_element()),
             }
         };
@@ -149,7 +143,7 @@ impl MailPage {
                     .children(emptying)
                     .child(smooth("mail-needs").in_gap(px(10.)).children(needs)),
             )
-            .child(div().flex_1().min_h_0().child(content).rise(("list", self.turn), 0));
+            .child(div().flex_1().min_h_0().child(content));
         let on_key = cx.listener(|this, key: &ListKey, window, cx| this.on_key(*key, window, cx));
         self.keys
             .around(div(), self.rows(cx), move |key, window, cx| on_key(&key, window, cx))
@@ -261,7 +255,21 @@ impl MailPage {
         div().flex().items_center().justify_between().child(segments).children(subscriptions).into_any_element()
     }
 
-    fn lines(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// Lets everything in the list glide to where it is now.
+    pub(super) fn arrange(&mut self, ids: impl Iterator<Item = Uuid>, window: &mut Window, cx: &App) {
+        self.order.set(0, 1, ids, window, cx);
+    }
+
+    /// A line of the list, where it is on its way to its place.
+    pub(super) fn placed(&self, id: Uuid, line: impl IntoElement) -> AnyElement {
+        let size = size(px(0.), high(lines::HEIGHT));
+        self.order.cell(&id, size, div().w_full().child(line)).into_any_element()
+    }
+
+    fn lines(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let ids: Vec<_> = self.list.ready().into_iter().flatten().map(|line| line.id).collect();
+        let count = ids.len();
+        self.arrange(ids.into_iter(), window, cx);
         let is_more = usize::from(self.has_more);
         let rows = cx.processor(move |this: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
             let post = this.post.read(cx);
@@ -288,7 +296,7 @@ impl MailPage {
                 let labels = labels.iter().filter(|label| line.labels.contains(&label.id) && Some(label.id) != here);
                 let labels: Vec<&Label> = labels.collect();
                 let look = lines::Look { mine: &mine, labels: &labels, is_chosen, says_to_answer };
-                this.row(line, &look, is_open || is_chosen, &now, cx)
+                this.placed(line.id, this.row(line, &look, is_open || is_chosen, &now, cx))
             });
             rows.collect::<Vec<_>>()
         });
@@ -356,6 +364,7 @@ impl MailPage {
                 let dragged = DraggedMail { held, ..dragged.clone() };
                 cx.new(|_| dragged)
             })
+            .on_hover(cx.listener(move |this, is_there: &bool, _, cx| this.point_at(id, *is_there, cx)))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.click(id, event, window, cx)))
             .on_mouse_down(
                 MouseButton::Right,

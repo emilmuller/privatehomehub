@@ -65,10 +65,15 @@ jobs:
           # The oldest ones, so that the programs also start on systems that are a few years old.
           - { on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
           - { on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          # Only the helper, because there is no app for the Mac yet.
+          - { on: macos-15, target: aarch64-apple-darwin }
+          - { on: macos-15-intel, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 150
     env:
       HOMEHUB_VERSION: ${{ inputs.version || '0.0.0-test' }}
+      # So that it also starts on a Mac that is a few years old.
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
       # A Windows that nobody installed anything on does not have the libraries of the compiler.
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     defaults:
@@ -82,8 +87,12 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          programs="--bin homehub-server --bin homehub-background"
-          case "$TARGET" in *windows*) programs="$programs --bin homehub" ;; esac
+          hub="--bin homehub-server --bin homehub-background"
+          case "$TARGET" in
+            *windows*) programs="$hub --bin homehub" ;;
+            *apple*) programs="--bin homehub-helper" ;;
+            *) programs="$hub --bin homehub-helper" ;;
+          esac
           cargo build --release --locked $programs
           # It packs with the highest level, which takes long without this.
           cargo build --release --locked --bin homehub-release
@@ -97,6 +106,7 @@ jobs:
 
       # On a computer that never had one, the way people do it.
       - name: Install, start and stop a hub
+        if: runner.os != 'macOS'
         env:
           HOMEHUB_PROGRAMS: ${{ runner.temp }}/hub/programs
           HOMEHUB_DATA: ${{ runner.temp }}/hub/data
@@ -117,7 +127,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           pack="target/release/homehub-release pack --target $TARGET --from target/release --to out"
-          $pack --part hub
+          case "$TARGET" in *apple*) ;; *) $pack --part hub ;; esac
           case "$TARGET" in
             *windows*)
               $pack --part app
@@ -127,8 +137,12 @@ jobs:
               cp target/release/homehub-setup.exe out/PrivateHomeHubSetup.exe
               ;;
             *)
-              gzip -9 < target/release/homehub-server > "out/homehub-server-$TARGET.gz"
+              $pack --part helper
+              gzip -9 < target/release/homehub-helper > "out/homehub-helper-$TARGET.gz"
               ;;
+          esac
+          case "$TARGET" in
+            *linux*) gzip -9 < target/release/homehub-server > "out/homehub-server-$TARGET.gz" ;;
           esac
           ls -l out
 

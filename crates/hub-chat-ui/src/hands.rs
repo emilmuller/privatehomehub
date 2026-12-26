@@ -2,13 +2,15 @@
 //! runs on, where it works for as long as somebody is signed in, wherever they are in the app. The others are reached
 //! through the hub, and everything works the same there.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
-use hub_app::{Account, ask_folder, failure, folder, go_to, keep, kept, online, own_folder};
+use hub_app::{
+    Account, ask_folder, failure, folder, go_to, is_test_copy, keep, kept, online, online_at_quit, own_folder,
+};
 use hub_client::protocol::ai::{
     Computer, Freedom,
-    computers::{Ask, KnownComputer},
+    computers::{Ask, KeepFile, KnownComputer},
 };
 use hub_local::{Folders, History, Pages, Python, this_computer};
 use hub_ui::{Icon, Picked};
@@ -33,7 +35,9 @@ impl Hands {
     fn new(cx: &mut Context<Self>) -> Self {
         let Account { session, me } = cx.global::<Account>().clone();
         let place = own_folder(cx).unwrap_or_else(std::env::temp_dir);
-        let folders = Arc::new(Folders::open(place.join("folders-for-the-ai.json"), me.user_id));
+        let folders = Folders::open(place.join("folders-for-the-ai.json"), me.user_id);
+        // Trying things out leaves nothing among somebody's documents.
+        let folders = Arc::new(if is_test_copy() { folders.with_documents(place.join("documents")) } else { folders });
         let history = History::open(&place.join("changes-by-the-ai.redb"));
         let history = history.inspect_err(|error| tracing::warn!("Nothing can be undone: {error}")).ok();
         let pages = Pages::new(place.join("browser"));
@@ -52,8 +56,7 @@ impl Hands {
         // The browser would go on without the app.
         cx.on_app_quit(|this: &mut Self, cx| {
             let works = this.works.clone();
-            let stopped = online(cx, async move { works.pages().stop().await });
-            async move { stopped.await }
+            online_at_quit(cx, async move { works.pages().stop().await })
         })
         .detach();
         Self { folders, works, _work: work }
@@ -70,6 +73,15 @@ pub type Told<T> = Result<T, SharedString>;
 /// The one that this app runs on.
 pub fn here(cx: &App) -> Uuid {
     cx.global::<Account>().me.device_id
+}
+
+/// Shows the folder on the screen of this computer. The one of a chat isn't there while it's empty.
+pub fn show_folder(computer: &Computer, cx: &App) {
+    let folder = Path::new(&computer.folder);
+    if computer.is_own {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    cx.open_with_system(folder);
 }
 
 /// Whether this is the computer that a conversation works on.
@@ -121,6 +133,19 @@ pub fn ask<T: DeserializeOwned + Send + 'static>(computer: Uuid, ask: Ask, cx: &
         Ok(answer) => Ok(answer),
         Err(error) => Err(cx.update(|cx| failure(&error, cx))),
     })
+}
+
+/// Puts files from a folder on that computer among the person's own on the hub.
+pub fn save(computer: &Computer, paths: Vec<String>, cx: &mut App) -> Task<Told<()>> {
+    let ai = Account::session(cx).ai();
+    let (computer, folder) = (computer.device_id, computer.folder.clone());
+    let saved = online(cx, async move {
+        for path in paths {
+            ai.keep_file(computer, &KeepFile { folder: folder.clone(), path }).await?;
+        }
+        Ok(())
+    });
+    cx.spawn(async move |cx| saved.await.map_err(|error| cx.update(|cx| failure(&error, cx))))
 }
 
 /// Lets the AI work in a folder that the person has just picked, as freely as the last time.

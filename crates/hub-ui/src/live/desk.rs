@@ -4,19 +4,39 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use gpui_kit::Window;
 use hub_gpu::{Gpu, Paper, Picture, Scene};
+
+use crate::moving::NewSheets;
+#[cfg(windows)]
+use gpui_renderer_d3d11::fast::shared_textures::Sheets;
+
+/// The name of the graphics card that draws the windows, so that the same one draws the scene.
+#[cfg(windows)]
+pub(super) fn card(_: &Window) -> Option<String> {
+    gpui_renderer_d3d11::fast::shared_textures::card_name()
+        .inspect_err(|error| tracing::warn!("The graphics card has no name: {error:#}"))
+        .ok()
+}
+
+#[cfg(not(windows))]
+pub(super) fn card(window: &Window) -> Option<String> {
+    window.gpu_specs().map(|card| card.device_name)
+}
 
 /// What is needed for one picture.
 pub(super) struct Order<Shot> {
     pub shot: Shot,
-    /// New sheets to draw on, from the window.
-    pub easel: Option<Easel>,
+    /// Whether to draw straight into the window.
+    pub is_direct: bool,
     /// Whether to bring a small copy, for whatever shows the scene out of focus.
     pub still: bool,
 }
 
 pub(super) struct Drawn {
     pub picture: Done,
+    /// If the sheet is one of these, which the window does not have yet.
+    pub sheets: Option<NewSheets>,
     pub still: Option<Picture>,
     pub took: Duration,
 }
@@ -48,17 +68,19 @@ impl<S: Scene> Desk<S> {
 
     pub fn draw(&mut self, order: Order<S::Shot>) -> Result<Drawn> {
         let size = S::size(&order.shot);
-        if let Some(easel) = order.easel {
-            match easel.open(self.scene.gpu()) {
-                Ok(papers) => self.papers = Some(papers),
-                Err(error) => {
-                    self.papers = None;
-                    return Ok(Drawn { picture: Done::NotThere(error), still: None, took: Duration::ZERO });
-                }
-            }
-        }
+        let mut sheets = None;
         let papers = match self.papers.take().filter(|papers| papers.size() == size) {
             Some(papers) => papers,
+            None if order.is_direct => match Papers::in_window(self.scene.gpu(), size) {
+                Ok((papers, new)) => {
+                    sheets = Some(new);
+                    papers
+                }
+                Err(error) => {
+                    let picture = Done::NotThere(error);
+                    return Ok(Drawn { picture, sheets, still: None, took: Duration::ZERO });
+                }
+            },
             None => Papers::own(self.scene.gpu(), size),
         };
         let papers = self.papers.insert(papers);
@@ -75,7 +97,7 @@ impl<S: Scene> Desk<S> {
         };
         let took = began.elapsed();
         let still = order.still.then(|| gpu.read_small(paper, SMALL)).transpose()?;
-        Ok(Drawn { picture, still, took })
+        Ok(Drawn { picture, sheets, still, took })
     }
 }
 
@@ -83,7 +105,7 @@ impl<S: Scene> Desk<S> {
 struct Papers {
     papers: Vec<Paper>,
     #[cfg(windows)]
-    sheets: Option<gpui_renderer_d3d11::fast::shared_textures::Sheets>,
+    sheets: Option<Sheets>,
     #[cfg(windows)]
     last: usize,
 }
@@ -100,6 +122,23 @@ impl Papers {
         }
     }
 
+    /// Sheets that a window shows, once it has them as well.
+    #[cfg(windows)]
+    fn in_window(gpu: &Gpu, size: (u32, u32)) -> Result<(Self, NewSheets)> {
+        /// One is shown, one may still be in a frame that the graphics card works on, and one is drawn.
+        const SHEETS: usize = 3;
+        let new = NewSheets::new(crate::moving::in_pixels(size), SHEETS)?;
+        let papers = new.handles()?.iter().map(|handle| gpu.shared(size, handle)).collect::<Result<_>>()?;
+        gpu.finish()?;
+        Ok((Self { papers, sheets: Some(new.sheets()), last: 0 }, new))
+    }
+
+    /// Gpui draws with wgpu on the other systems, but does not let anybody else have its graphics card.
+    #[cfg(not(windows))]
+    fn in_window(_: &Gpu, _: (u32, u32)) -> Result<(Self, NewSheets)> {
+        anyhow::bail!("only on Windows")
+    }
+
     fn size(&self) -> (u32, u32) {
         self.papers[0].size()
     }
@@ -113,46 +152,5 @@ impl Papers {
             return Ok((Some(self.last), &self.papers[self.last]));
         }
         Ok((None, &self.papers[0]))
-    }
-}
-
-/// The sheets of a window, on their way to whoever draws on them.
-pub(super) struct Easel {
-    #[cfg(windows)]
-    size: (u32, u32),
-    #[cfg(windows)]
-    handles: Vec<std::os::windows::io::OwnedHandle>,
-    #[cfg(windows)]
-    sheets: gpui_renderer_d3d11::fast::shared_textures::Sheets,
-}
-
-#[cfg(windows)]
-impl Easel {
-    /// One is shown, one may still be in a frame that the graphics card works on, and one is drawn.
-    const SHEETS: usize = 3;
-
-    pub fn new(size: (u32, u32)) -> Result<(crate::MovingPicture, Self)> {
-        let pixels = crate::moving::in_pixels(size);
-        let texture = gpui_renderer_d3d11::fast::shared_textures::SharedTexture::new(pixels, Self::SHEETS)?;
-        let easel = Self { size, handles: texture.handles()?, sheets: texture.sheets() };
-        Ok((crate::MovingPicture::shared(texture, size), easel))
-    }
-
-    fn open(self, gpu: &Gpu) -> Result<Papers> {
-        let papers = self.handles.iter().map(|handle| gpu.shared(self.size, handle)).collect::<Result<_>>()?;
-        gpu.finish()?;
-        Ok(Papers { papers, sheets: Some(self.sheets), last: 0 })
-    }
-}
-
-#[cfg(not(windows))]
-impl Easel {
-    /// Gpui draws with wgpu on the other systems, but does not let anybody else have its graphics card.
-    pub fn new(_: (u32, u32)) -> Result<(crate::MovingPicture, Self)> {
-        anyhow::bail!("only on Windows")
-    }
-
-    fn open(self, _: &Gpu) -> Result<Papers> {
-        anyhow::bail!("only on Windows")
     }
 }

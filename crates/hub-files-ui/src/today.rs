@@ -4,12 +4,12 @@ use std::{sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Bounds, ClickEvent, Context, Corners, Entity, Pixels, SharedString, Task, Window, black,
-    canvas, div, linear_color_stop, linear_gradient, point, px, white,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Context, Corners, Entity, Pixels, SharedString, Size, Task, Window,
+    black, canvas, div, linear_color_stop, linear_gradient, point, px, white,
 };
 use hub_app::{Account, Loaded, can_undo, did_not_work, failure, gone, online, show};
 use hub_client::protocol::{HomePhoto, HomePhotos, HomeReason, PreviewSize};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, Scene, StyledText, menu};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, Scene, StyledText, TILE_RADIUS, menu};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -148,7 +148,7 @@ impl PhotoOfTheDay {
     /// Opens it in a window of its own.
     fn open_apart(&self, cx: &mut App) {
         let Some(chosen) = &self.chosen else { return };
-        if let Some(thing) = Viewer::apart(Arc::new(vec![chosen.photo.clone()]), 0, Vec::new()) {
+        if let Some(thing) = Viewer::apart(Arc::new(vec![chosen.photo.clone()]), 0) {
             show(thing, cx);
         }
     }
@@ -251,16 +251,12 @@ impl PhotoOfTheDay {
         (options, move |index: usize, cx: &mut App| Self::act(&photo, deeds[index], cx))
     }
 
-    /// As a picture on the page, `width` wide. A click opens it. None until there is one.
-    pub fn framed(this: &Entity<Self>, width: Pixels, window: &Window, cx: &mut App) -> Option<AnyElement> {
-        /// No photo is higher than this, however wide it is.
-        const HIGHEST: Pixels = px(340.);
-        let pixels = width.as_f32() * window.scale_factor();
+    /// As a tile that is nothing but the picture. A click opens it. None until there is one.
+    pub fn framed(this: &Entity<Self>, room: Size<Pixels>, window: &Window, cx: &mut App) -> Option<AnyElement> {
+        let pixels = room.width.max(room.height).as_f32() * window.scale_factor();
         let scene = this.update(cx, |photo, cx| photo.scene(pixels, cx))?;
-        let words = this.read(cx).words();
+        let (words, day) = (this.read(cx).words(), this.read(cx).anniversary());
         let style = cx.style();
-        let radius = style.metrics.card_radius;
-        let height = (width / 1.5).min(HIGHEST).round();
         let open = {
             let photo = this.clone();
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| photo.update(cx, |photo, cx| photo.open_apart(cx))
@@ -268,7 +264,7 @@ impl PhotoOfTheDay {
         let shade = linear_gradient(
             180.,
             linear_color_stop(black().opacity(0.), 0.),
-            linear_color_stop(black().opacity(0.55), 1.),
+            linear_color_stop(black().opacity(0.6), 1.),
         );
         let caption = words.map(|words| {
             div()
@@ -276,31 +272,39 @@ impl PhotoOfTheDay {
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .h(px(64.))
-                .rounded_b(radius)
+                .h(px(72.).min(room.height))
+                .rounded_b(TILE_RADIUS)
                 .bg(shade)
                 .flex()
-                .items_end()
-                .px(px(14.))
-                .pb(px(10.))
-                .text_body(&style)
-                .text_color(white())
-                .child(words)
+                .flex_col()
+                .justify_end()
+                .px(px(16.))
+                .pb(px(12.))
+                .child(div().truncate().text_strong(&style).text_color(white()).child(words))
+                .children(
+                    day.map(|day| div().truncate().text_caption(&style).text_color(white().opacity(0.82)).child(day)),
+                )
         });
-        let picture = canvas(|_, _, _| {}, move |bounds, (), window, _| fill(&scene, bounds, radius, window));
+        let picture = canvas(|_, _, _| {}, move |bounds, (), window, _| fill(&scene, bounds, TILE_RADIUS, window));
         Some(
             div()
                 .id("framed-photo")
                 .role(gpui_kit::Role::Button)
                 .aria_label("Open photo")
                 .relative()
-                .w(width)
-                .h(height)
+                .size_full()
                 .on_click(open)
                 .child(picture.absolute().inset_0())
                 .children(caption)
                 .into_any_element(),
         )
+    }
+
+    /// The day it was taken, if it is there because that was years ago.
+    fn anniversary(&self) -> Option<SharedString> {
+        let chosen = self.chosen.as_ref().filter(|it| matches!(it.reason, Some(HomeReason::YearsAgo(_))))?;
+        let taken = chosen.photo.taken_at.to_zoned_datetime(TimeZone::system());
+        Some(taken.strftime("%-d %B %Y").to_string().into())
     }
 }
 

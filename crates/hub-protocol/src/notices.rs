@@ -84,6 +84,8 @@ pub enum ThingKind {
     Paper,
     /// A conversation by mail.
     Mail,
+    /// An email that somebody writes, or that could not be sent.
+    Draft,
     /// A file or a photo.
     File,
     /// A screen that the assistant made, such as the chores.

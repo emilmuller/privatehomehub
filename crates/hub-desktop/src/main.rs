@@ -8,6 +8,7 @@ mod desktop;
 mod dock;
 mod drives;
 mod floating;
+mod handing;
 mod home;
 mod hub_details;
 mod installing;
@@ -17,10 +18,13 @@ mod look;
 mod menus;
 mod pages;
 mod passkeys;
+mod pill;
 mod quick_add;
 mod remember;
+mod screenshots;
 mod search;
 mod sections;
+mod send_to;
 mod settings;
 mod share;
 mod shortcuts;
@@ -41,7 +45,9 @@ fn main() {
     // The reader of web pages warns of every text that is misplaced in a table, which is in most emails.
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("warn,html5ever=error,hub_client=info,homehub=info"));
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    // A thread of its own writes it, because the one that says something is mostly the one that draws the windows.
+    let (log, _writes_the_rest_at_the_end) = tracing_appender::non_blocking(std::io::stdout());
+    tracing_subscriber::fmt().with_env_filter(filter).with_writer(log).init();
 
     let mut asked: Vec<String> = std::env::args().skip(1).collect();
     if installing::does(&mut asked) {
@@ -65,6 +71,8 @@ fn main() {
         [menus::NEW, section, ..] => Some(Ask::New(section.into())),
         [menus::SEARCH, ..] => Some(Ask::Search),
         [menus::QUICK_ADD, ..] => Some(Ask::QuickAdd),
+        [hub_setup::SEND_TO, ref files @ ..] => Some(Ask::SendTo(files.iter().map(Into::into).collect())),
+        [hub_setup::HANDLE, handed, ..] => Some(hub_app::Handed::from_words(handed).map_or(Ask::Home, Ask::Open)),
         // Only to be there, without a window.
         [start_by_itself::QUIET, ..] => None,
         _ => Some(Ask::Home),
@@ -89,23 +97,29 @@ fn main() {
     app.run(move |cx| {
         hub_ui::init(cx);
         hub_app::init(cx);
-        hub_elements_ui::asks(hub_chat_ui::ask, cx);
+        hub_find_ui::init(cx);
+        hub_elements_ui::asks(hub_chat_ui::ask, hub_chat_ui::press, cx);
         hub_elements_ui::draws(hub_calendar_ui::element, cx);
         hub_elements_ui::draws(hub_files_ui::element, cx);
         hub_elements_ui::draws(hub_house_ui::element, cx);
+        hub_elements_ui::shows_photos(hub_files_ui::designed_photo, cx);
         look::init(cx);
         desk::init(cx);
         commands::init(cx);
         menus::init(cx);
         search::init(cx);
         quick_add::init(cx);
+        pill::init(cx);
+        send_to::init(cx);
         anywhere::init(cx);
         window_menu::init(cx);
         tray::init(cx);
         drives::init(cx);
         lock::init(cx);
         updates::init(on_trial, cx);
-        cx.background_executor().spawn(async { hub_setup::keep_entry() }).detach();
+        cx.background_executor()
+            .spawn(async { hub_setup::keep_entry(hub_app::app_id(), &handing::all_opens()) })
+            .detach();
         only.listen(cx);
         let Some(ask) = ask else { return desk::wait_quietly(cx) };
         cx.activate(true);

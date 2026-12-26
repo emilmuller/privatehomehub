@@ -2,14 +2,14 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ExternalPaths, MouseButton, MouseDownEvent, Role, Stateful, Task, Window,
-    div, px,
+    AnyElement, App, ClickEvent, Context, ExternalPaths, MouseButton, MouseDownEvent, Role, SharedString, Stateful,
+    Task, Window, div, px,
 };
 use hub_app::{Circles, DraggedFiles, ToShare, edit_group, faces, go_to, share};
 use hub_client::protocol::{Audience, Circle, homes::FILES};
 use hub_ui::{
-    ActiveStyle, AskName, Edge, FileIcon, Icon, ListKey, Picked, Scrolls, Side, home_sign, open_menu, shortcut, side,
-    side_heading, side_item, side_title,
+    ActiveStyle, AskName, Branch, Edge, FileIcon, Icon, ListKey, Picked, Scrolls, Side, branches, fold_arrow,
+    home_sign, in_order, open_menu, shortcut, side, side_heading, side_item, side_title,
 };
 use uuid::Uuid;
 
@@ -40,14 +40,14 @@ impl Explorer {
         let selected = self.selected();
         let mut rows = Vec::new();
         // From the outside in, and only what is open.
-        let mut waiting: Vec<_> = folders.tops().rev().map(|top| (top, 0)).collect();
-        while let Some((place, depth)) = waiting.pop() {
+        let mut waiting: Vec<_> = folders.tops().rev().map(|top| (top, 0, true)).collect();
+        while let Some((place, depth, stays)) = waiting.pop() {
             let inside = folders.inside(&place);
             let open = self.unfolded.contains(&place);
-            rows.push((place, depth, (!inside.is_empty()).then_some(open)));
-            if open {
-                waiting.extend(inside.iter().rev().map(|id| (Where::Folder(*id), depth + 1)));
+            if open || self.just_folded.has(&place) {
+                waiting.extend(inside.iter().rev().map(|id| (Where::Folder(*id), depth + 1, stays && open)));
             }
+            rows.push((place, depth, (!inside.is_empty()).then_some(open), stays));
         }
         // A folder that somebody else deleted, or that is not known yet, is left out.
         let pinned = self.habits.read(cx).pinned().iter();
@@ -59,18 +59,23 @@ impl Explorer {
         };
         let mut all = vec![(Row::To(Where::Recent), "Recent".into())];
         all.extend(pinned.iter().map(|id| named(Row::Pinned(*id))));
-        all.extend(rows.iter().map(|(place, ..)| named(Row::To(place.clone()))));
+        // The keys don't go to what is about to disappear.
+        let staying = rows.iter().filter(|(.., stays)| *stays);
+        all.extend(staying.map(|(place, ..)| named(Row::To(place.clone()))));
         all.push((Row::To(Where::Trash), "Trash".into()));
 
-        let rows: Vec<AnyElement> =
-            rows.into_iter().map(|(place, depth, open)| self.branch(place, depth, open, cx)).collect();
-        let pins: Vec<AnyElement> = pinned
+        let rows = rows.into_iter().map(|(place, depth, open, _)| {
+            let id = SharedString::from(format!("in-{}", place.key()));
+            Branch { key: id.into(), line: self.branch(place, depth, open, cx), depth, opens: open }
+        });
+        let rows = branches("folders", px(1.), rows);
+        let pins: Vec<_> = pinned
             .into_iter()
             .map(|pinned| {
                 let name = self.folders.read(cx).name(&Where::Folder(pinned));
                 let (id, is_here) = (format!("pinned-{pinned}"), selected == Row::Pinned(pinned));
                 let item = self.tree_keys.item_with(id, FileIcon::folder(), name, None, is_here, cx);
-                self.place(item, Row::Pinned(pinned), cx).into_any_element()
+                (pinned, self.place(item, Row::Pinned(pinned), cx))
             })
             .collect();
         let is_at = |place: Where| selected == Row::To(place);
@@ -109,9 +114,11 @@ impl Explorer {
             .pb(px(8.))
             .child(recent)
             .child(photos)
-            .when(!pins.is_empty(), |this| this.child(side_heading("Pinned", cx)).children(pins))
+            .when(!pins.is_empty(), |this| {
+                this.child(side_heading("Pinned", cx)).child(in_order("pinned", px(1.), pins))
+            })
             .child(side_heading("Folders", cx))
-            .children(rows)
+            .child(rows)
             .child(div().flex_none().h(px(10.)))
             .child(trash);
         // The path is above it then, and the corner of the window says that these are the files.
@@ -150,7 +157,7 @@ impl Explorer {
                     None => {}
                 }
             }
-            ListKey::Fold(Row::To(place)) if !self.unfolded.remove(place) => {
+            ListKey::Fold(Row::To(place)) if !self.fold(place) => {
                 let up = self.folders.read(cx).up(place);
                 if let Some(up) = up {
                     self.go_to_row(&Row::To(up), window, cx);
@@ -198,13 +205,21 @@ impl Explorer {
         });
     }
 
+    /// Hides what is in a folder. Returns whether it was open.
+    fn fold(&mut self, place: &Where) -> bool {
+        let was_open = self.unfolded.remove(place);
+        if was_open {
+            self.just_folded.add(place.clone());
+        }
+        was_open
+    }
+
     /// One folder of the tree. `open` says whether its insides are shown, if it has any.
     fn branch(&self, place: Where, depth: usize, open: Option<bool>, cx: &mut Context<Self>) -> AnyElement {
         let c = cx.style().colors.clone();
         let is_here = self.selected() == Row::To(place.clone());
         let name = self.folders.read(cx).name(&place);
         let folding = place.clone();
-        let icon_of_arrow = if open == Some(true) { Icon::ChevronDown } else { Icon::ChevronRight };
         let arrow = div()
             .id("fold")
             .absolute()
@@ -219,12 +234,10 @@ impl Explorer {
                 this.occlude()
                     .rounded(px(4.))
                     .hover(|this| this.bg(c.subtle_hover))
-                    .child(icon_of_arrow.size(px(12.)).text_color(c.text_tertiary))
+                    .child(fold_arrow(open, px(12.), cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        if open {
-                            this.unfolded.remove(&folding);
-                        } else {
+                        if !this.fold(&folding) {
                             this.unfolded.insert(folding.clone());
                         }
                         cx.notify();

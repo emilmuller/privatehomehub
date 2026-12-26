@@ -13,12 +13,13 @@ use std::{
 };
 
 use futures::TryStreamExt;
+use hub_home::Entry;
 use hub_protocol::{Face, FaceIn, Guess, InPhotos};
 use hub_vision::{Faces, Seen, Vector};
 use image::RgbImage;
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Result, Viewer, items::blob_id};
+use crate::{Files, FilesError, Result, Viewer, albums::At, items::blob_id};
 
 /// Two places that share more than this are the same face.
 const SAME_PLACE: f32 = 0.3;
@@ -43,20 +44,6 @@ struct There {
     confirmed: bool,
     #[sqlx(flatten)]
     at: At,
-}
-
-#[derive(sqlx::FromRow)]
-struct At {
-    face_x: Option<f32>,
-    face_y: Option<f32>,
-    face_w: Option<f32>,
-    face_h: Option<f32>,
-}
-
-impl At {
-    fn face(&self) -> Option<Face> {
-        Some(Face { x: self.face_x?, y: self.face_y?, width: self.face_w?, height: self.face_h? })
-    }
 }
 
 impl Files {
@@ -207,6 +194,8 @@ impl Files {
             .bind(round)
             .execute(&self.0.pool)
             .await?;
+            let said = Entry::hub("faces", "Looked for people in photos").because("Someone turned on face recognition");
+            self.say(audience, said.counting(1, "photo", "photos")).await?;
         }
     }
 
