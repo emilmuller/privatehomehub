@@ -74,7 +74,7 @@ impl Mind {
             part: PERMISSIONS,
             skills: Loaded::Loading,
             memos: Loaded::Loading,
-            how_much: cx.new(|cx| HowMuch::new(true, cx)),
+            how_much: cx.new(|cx| HowMuch::new(cx)),
             permissions: Loaded::Loading,
             new_memo,
             trouble: None,
