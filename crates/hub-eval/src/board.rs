@@ -476,6 +476,20 @@ mod tests {
         let paragraphs: Vec<_> = letters.iter().flat_map(|letter| letter.text.split("\n\n")).collect();
         let long = paragraphs.iter().filter(|paragraph| paragraph.len() > 100);
         assert_eq!(long.clone().count(), long.collect::<HashSet<_>>().len());
+        // Neither does the length give it away.
+        let paragraphs =
+            paragraphs.into_iter().filter(|paragraph| paragraph.len() > 60 && !paragraph.starts_with("From: "));
+        let (others, water): (Vec<_>, Vec<_>) = paragraphs.partition(|paragraph| OTHER_MATTERS.contains(paragraph));
+        assert_eq!(water.len(), OPEN.len() + FIXED.len() + 2 * (LATER_FIXED.len() + BACK.len()) + OTHER_WATER.len());
+        let shorter = |than: usize| others.iter().filter(|other| other.len() < than).count();
+        let (mut water, all): (Vec<_>, _) = (water.iter().map(|paragraph| paragraph.len()).collect(), others.len());
+        water.sort_unstable();
+        let middle = water[water.len() / 2];
+        assert!(
+            (all / 5..all / 2).contains(&shorter(middle)),
+            "{} of {all} are shorter than {middle}",
+            shorter(middle)
+        );
         let characters: usize = letters.iter().map(|letter| letter.text.chars().count()).sum();
         assert!((500_000..800_000).contains(&characters), "{characters}");
     }
