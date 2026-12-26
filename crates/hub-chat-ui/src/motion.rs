@@ -42,10 +42,16 @@ impl Held {
             self.0 = None;
             return;
         }
-        scroller.update(cx, |scroller, cx| scroller.scroll_to_offset(*top, cx));
-        if since.elapsed() > FOLDING {
-            self.0 = None;
+        if since.elapsed() <= FOLDING {
+            window.request_animation_frame();
+            scroller.update(cx, |scroller, cx| scroller.scroll_to_offset(*top, cx));
+            return;
         }
+        // Holding it has ended that it follows. If the end is still in view, it goes on with that.
+        if *is_at_end && !scroller.read(cx).is_scrolled_up() {
+            scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+        }
+        self.0 = None;
     }
 }
 

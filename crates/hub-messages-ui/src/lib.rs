@@ -35,7 +35,7 @@ mod voices;
 mod whereabouts;
 
 pub use group::{GroupTalk, message_group};
-pub use page::{Friend, begin_message, can_write_to, friends, show_message, write_to};
+pub use page::{begin_message, can_write_to, friends, show_message, write_to};
 pub use person::{ShareWith, WhereIs};
 pub use places::{InShort, Steady, where_people_are};
 pub use share_where::ShareWhere;

@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+/// In metres. Whoever is less sure than this where something is cannot tell the street.
+pub const SURE: f64 = 120.;
+
 /// Somewhere on Earth, in degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Spot {

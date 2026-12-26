@@ -882,6 +882,7 @@ impl Render for Composer {
         let there = 1. - bare;
         let field = writing_field(there, cx)
             .id("composer")
+            .block_mouse_except_scroll()
             .children(self.light(window, cx))
             .gap(px(10.))
             .cursor_text()

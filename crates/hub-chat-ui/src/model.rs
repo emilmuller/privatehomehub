@@ -69,6 +69,27 @@ pub fn where_it_goes(what: &str, cx: &mut App) -> String {
     models::where_it_goes(what, status.map(|status| status.sends_to.as_slice()))
 }
 
+/// The model of a chat that has one of its own, such as that of a helper. What somebody chooses for themselves changes
+/// nothing there.
+pub fn of_its_own(name: Option<&String>, effort: Option<AiEffort>, cx: &mut App) -> Option<Button> {
+    if name.is_none() && effort.is_none() {
+        return None;
+    }
+    let listening = Assistant::listening(cx);
+    let status = listening.read(cx).status()?;
+    let name = name.or(status.model.as_ref())?;
+    let choice = status.models.iter().find(|one| one.name == *name)?;
+    let shown = in_words(choice, effort.unwrap_or(status.effort));
+    Some(Button::new("own-model", shown).icon(icon(choice)).kind(Kind::Subtle).hint(where_it_runs(choice)))
+}
+
+fn in_words(choice: &AiChoice, effort: AiEffort) -> String {
+    match effort {
+        AiEffort::Medium => choice.name.clone(),
+        effort => format!("{}, {}", choice.name, effort_name(effort)),
+    }
+}
+
 impl Render for ModelInUse {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let listening = Assistant::listening(cx);
@@ -96,11 +117,7 @@ impl Render for ModelInUse {
         }
         options.push(Picked::from("Manage models").icon(Icon::Chip).divided());
         let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
-        let name = match status.effort {
-            AiEffort::Medium => now.name.clone(),
-            effort => format!("{}, {}", now.name, effort_name(effort)),
-        };
-        let trigger = Button::new("model", name).icon(icon).kind(Kind::Subtle).opens_menu();
+        let trigger = Button::new("model", in_words(now, status.effort)).icon(icon).kind(Kind::Subtle).opens_menu();
         let trigger = match &self.trouble {
             Some(trouble) => trigger.hint(trouble.clone()),
             None => trigger,
