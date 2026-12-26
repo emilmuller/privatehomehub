@@ -15,8 +15,8 @@ use hub_protocol::ai::ConversationKind;
 
 use super::{
     ASK_WHO_SEES, Failure, Job, OPEN, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element,
-    event, find, house, is_offered, letter, library, loose, map, memory, message, offered, page, piece, places, plugin,
-    project, schedule, screen, script, skill, whereabouts,
+    event, feature, find, house, is_offered, letter, library, loose, map, memory, message, offered, page, piece,
+    places, plugin, project, schedule, screen, script, skill, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -45,6 +45,8 @@ impl Group {
             talk.shown.task.is_none() && matches!(talk.shown.kind, ConversationKind::Idea | ConversationKind::Task);
         let was_used = |tool: &&str| talk.used.iter().any(|one| one == tool);
         talk.is_run() && (self.kinds.iter().any(is_about) || self.tools.iter().any(was_used))
+            // Most of what comes in belongs into one of these.
+            || talk.source.is_some() && [EVENTS, FILES, WIKI].contains(&self.name)
             || self.name == DATA && is_idea
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
@@ -61,6 +63,9 @@ pub const HOUSE: &str = "house";
 pub const PLUGINS: &str = "plugins";
 pub const WIKI: &str = "wiki";
 pub const BROWSER: &str = "browser";
+pub const FEATURES: &str = "feature_requests";
+const EVENTS: &str = "events";
+const FILES: &str = "files";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
 const COMPUTER: &str = "computer";
@@ -101,7 +106,7 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        name: "events",
+        name: EVENTS,
         about: "add, change, move and delete events in the calendar",
         tools: &[<event::SaveEvent as Job>::NAME, <event::DeleteEvent as Job>::NAME],
         guides: &[],
@@ -123,7 +128,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "posts",
-        about: "posts of the family and of friends in other homes",
+        about: "notes on the wall at home, such as where someone is, and posts of the family and of friends in other \
+                homes",
         tools: &[of(deeds::POSTS)],
         guides: &[],
         kinds: &[],
@@ -216,7 +222,7 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        name: "files",
+        name: FILES,
         about: "organize, rename, save and like photos, videos and files, also those from emails and chats",
         tools: &[
             <library::ChangeFiles as Job>::NAME,
@@ -269,6 +275,14 @@ const GROUPS: &[Group] = &[
         about: "connect a smart home, a device or a service",
         tools: &[<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME],
         guides: &[Guide::Building],
+        kinds: &[],
+    },
+    Group {
+        name: FEATURES,
+        about: "note what neither you nor this app can do yet, or what someone wants added or changed in it, so that it \
+            gets built",
+        tools: &[<feature::RequestFeature as Job>::NAME],
+        guides: &[],
         kinds: &[],
     },
     Group {

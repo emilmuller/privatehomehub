@@ -66,8 +66,8 @@ pub fn looked_after_by(person: &PersonSummary, people: &[PersonSummary], cx: &Ap
     let me = cx.global::<Account>().me.person.id;
     let carers = people.iter().filter(|other| person.carers.contains(&other.person.id));
     let (mine, others): (Vec<_>, Vec<_>) = carers.partition(|other| other.person.id == me);
-    let names = mine.iter().map(|_| "you").chain(others.iter().map(|other| first_name(&other.person.name)));
-    Some(format!("Managed by {}", and(&names.collect::<Vec<_>>())?))
+    let others = others.iter().map(|other| first_name(&other.person.name));
+    Some(format!("Managed by {}", and(mine.iter().map(|_| "you").chain(others))?))
 }
 
 /// Asks for the day somebody was born.

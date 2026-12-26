@@ -211,23 +211,16 @@ impl Details {
     fn part(name: impl Into<SharedString>, tool: Option<Button>, cx: &App) -> Div {
         let style = cx.style();
         let c = &style.colors;
-        div()
-            .flex()
-            .flex_col()
-            .rounded(style.metrics.card_radius)
-            .bg(c.card)
-            .border_1()
-            .border_color(c.card_border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(high(40.))
-                    .pl(px(14.))
-                    .pr(px(6.))
-                    .child(div().flex_1().min_w_0().truncate().text_strong(&style).child(name.into()))
-                    .children(tool),
-            )
+        div().flex().flex_col().rounded(style.metrics.card_radius).bg(c.card).child(
+            div()
+                .flex()
+                .items_center()
+                .h(high(40.))
+                .pl(px(14.))
+                .pr(px(6.))
+                .child(div().flex_1().min_w_0().truncate().text_strong(&style).child(name.into()))
+                .children(tool),
+        )
     }
 
     fn quiet(words: impl Into<SharedString>, cx: &App) -> Div {
@@ -519,6 +512,7 @@ fn icon_of(kind: &str) -> Icon {
         "mail" => Icon::Named("mail"),
         "conversation" | "message" => Icon::Comment,
         "post" => Icon::Named("posts"),
+        "note" => Icon::Named("pin"),
         _ => Icon::File,
     }
 }

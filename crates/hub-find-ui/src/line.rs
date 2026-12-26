@@ -7,7 +7,7 @@ use gpui_kit::{App, Div, ElementId, FontWeight, HighlightStyle, Role, Stateful, 
 use hub_app::{Hit, Reference, kind_in_words, places_in_words, seen_by, seen_by_icon, words::ago};
 use hub_client::protocol::search::Found;
 use hub_files_ui::Shelf;
-use hub_ui::{ActiveStyle, AppIcon, StyledText, high};
+use hub_ui::{ActiveStyle, AppIcon, StyledText, high, region};
 use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
 use uuid::Uuid;
 
@@ -184,8 +184,7 @@ fn plain(text: &str, marks: &[(u32, u32)]) -> (String, Vec<Range<usize>>) {
 fn on(at: Timestamp) -> String {
     let (at, now) = (at.to_zoned_datetime(TimeZone::system()), ZonedDateTime::now());
     let day = at.strftime(if at.year() == now.year() { "%a %-d %b" } else { "%a %-d %b %Y" });
-    let time = if at.time() == Time::midnight() { String::new() } else { at.strftime(", %H:%M").to_string() };
-    format!("{day}{time}")
+    if at.time() == Time::midnight() { day.to_string() } else { format!("{day}, {}", region().time(at.time())) }
 }
 
 #[cfg(test)]

@@ -38,9 +38,10 @@ use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
+use futures::future::BoxFuture;
 use hands::Inside;
 use hub_accounts::{Accounts, Connections, PartOfHub};
-use hub_agent::{Agents, AskError, Occasion};
+use hub_agent::{Agents, Arrival, AskError, Occasion};
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
@@ -50,9 +51,10 @@ use hub_chat_ai::ChatAi;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
 use hub_facts::Facts;
+use hub_features::Features;
 use hub_files::{Files, SharedAlbums, SharedFiles};
 use hub_front::Fronts;
-use hub_home::{Entry, Journal, PrivateHome, PrivateHomes};
+use hub_home::{Asking, Entry, Journal, PrivateHome, PrivateHomes};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
@@ -63,7 +65,13 @@ use hub_notice::Notices;
 use hub_papers::{Papers, Reader};
 use hub_plugins::Plugins;
 use hub_posts::Posts;
-use hub_protocol::{Audience, HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, normalize_username};
+use hub_protocol::{
+    Audience, HubKey, HubLink, RestorePoint, RestorePointReason,
+    ai::Absence,
+    normalize_username,
+    notices::{Thing, ThingKind},
+    wiki::Topic,
+};
 use hub_screens::{Screens, Things};
 use hub_sources::Sources;
 use hub_to_dos::ToDos;
@@ -72,7 +80,7 @@ use hub_vault::{Vault, VaultError};
 use hub_weather::{NightSky, WeatherService};
 use hub_web::Gate;
 use hub_wiki::{SharedPages, Wikis};
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -392,7 +400,7 @@ impl Hub {
             era,
             databases: databases.accounts.clone(),
             accounts: outside_accounts.clone(),
-            internet,
+            internet: internet.clone(),
             home: databases.home.clone(),
             files: files.clone(),
             papers: papers.clone(),
@@ -406,17 +414,38 @@ impl Hub {
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
             tasks: tasks(agents.clone(), databases.vault.clone()),
             person: person(databases.vault.clone()),
+            handler: Box::new(MailHandler {
+                agents: agents.clone(),
+                vault: databases.vault.clone(),
+                wikis: wikis.clone(),
+            }),
             pretend: config.mail_service.clone(),
         })?;
         wikis.add_topics(Arc::new(mail.clone()));
-        let posts = Posts::open(
-            databases.posts.clone(),
-            databases.home.clone(),
-            homes.clone(),
-            files.clone(),
-            index.clone(),
-            live.clone(),
-        )
+        let posts = Posts::open(hub_posts::Setup {
+            pool: databases.posts.clone(),
+            home: databases.home.clone(),
+            homes: homes.clone(),
+            files: files.clone(),
+            index: index.clone(),
+            live: live.clone(),
+            has_ai: Box::new({
+                let agents = agents.clone();
+                move || agents.is_ready()
+            }),
+            ask: Box::new({
+                let (agents, vault) = (agents.clone(), databases.vault.clone());
+                move |person, system, facts| {
+                    let (agents, vault) = (agents.clone(), vault.clone());
+                    Box::pin(async move {
+                        let owner = vault.owners().await.ok()?.into_iter().find(|(_, known)| *known == person)?;
+                        let occasion = Occasion::new(Some(owner.0), "wall", "Read a note on the wall")
+                            .because("To remove it automatically when it's over");
+                        agents.ask_briefly_for(owner, &occasion, system, facts).await
+                    })
+                }
+            }),
+        })
         .await?;
         index.add(Arc::new(files.clone()));
         index.add(Arc::new(posts.clone()));
@@ -499,12 +528,44 @@ impl Hub {
                 }
             }),
         });
+        let features = Features::new(hub_features::Setup {
+            home: databases.home.clone(),
+            private: databases.private_homes.clone(),
+            internet: internet.clone(),
+            journal: journal.clone(),
+            repository: match config.updates_from()? {
+                hub_release::Source::GitHub(project) => {
+                    Some(hub_features::Repository::new(project, config.issue_service.as_deref()))
+                }
+                _ => None,
+            },
+            version: this_version(&updates),
+            accounts: Box::new({
+                let vault = databases.vault.clone();
+                move || {
+                    let vault = vault.clone();
+                    Box::pin(async move { by_charge(&vault).await })
+                }
+            }),
+            ask: Box::new({
+                let agents = agents.clone();
+                move |who, system, question| {
+                    let agents = agents.clone();
+                    let occasion = Occasion::new(Some(who.user), "feature requests", "Compared feature requests");
+                    Box::pin(async move {
+                        agents.ask_briefly_for((who.user, who.person), &occasion, system, question).await
+                    })
+                }
+            }),
+        });
+        notices.add(features.clone());
         fronts.add(days.clone());
         fronts.add(notices.clone());
         fronts.add(weather.clone());
         fronts.add(plugins.clone());
         fronts.add(screens.clone());
         fronts.add(files.clone());
+        fronts.add(posts.clone());
         fronts.add(for_home::Earth);
         fronts.add(for_home::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
@@ -541,6 +602,7 @@ impl Hub {
             connections,
             contacts: contacts.clone(),
             facts,
+            features: features.clone(),
             history: History::new(
                 databases.home.clone(),
                 databases.private_homes.clone(),
@@ -658,6 +720,7 @@ impl Hub {
         jobs.keep("Posts", posts, Posts::work);
         jobs.keep("Photos", sources, Sources::work);
         jobs.keep("Updates", updates.clone(), Updates::work);
+        jobs.keep("Customize", features, Features::work);
         jobs.keep("Other homes", homes.clone(), Homes::work);
         jobs.keep("Search", (index.clone(), audiences, live.clone()), |(index, audiences, live)| {
             index.work(audiences, live)
@@ -745,6 +808,26 @@ impl Hub {
     }
 }
 
+/// What this program can do is in the release notes. Who builds it from source has none, but the program has an age.
+fn this_version(updates: &Updates) -> hub_features::Version {
+    let name = hub_release::VERSION.into();
+    let release = updates.this();
+    let built = || std::env::current_exe()?.metadata()?.modified();
+    let made = match &release {
+        Some(release) => Some(release.made),
+        None => built().ok().and_then(|at| at.try_into().ok()),
+    };
+    hub_features::Version { name, made, news: release.map(|release| release.news).unwrap_or_default() }
+}
+
+/// Everybody with an account, those who take care of the hub first.
+async fn by_charge(vault: &Vault) -> anyhow::Result<Vec<Asking>> {
+    let in_charge = vault.in_charge().await?;
+    let mut all = vault.owners().await?;
+    all.sort_by_key(|one| !in_charge.contains(one));
+    Ok(all.into_iter().map(|(user, person)| Asking { user, person }).collect())
+}
+
 /// The model that reads letters is the one of the AI chat, but it gets none of its tools.
 fn letter_reader(agents: Agents) -> Box<hub_papers::AskFor> {
     Box::new(move |reader, system, tools, messages| {
@@ -793,6 +876,59 @@ fn tasks(agents: Agents, vault: Vault) -> Box<hub_mail::AskTask> {
             agents.task(user, person, task).await
         })
     })
+}
+
+/// Lets the AI handle new mail, where people have turned that on.
+struct MailHandler {
+    agents: Agents,
+    vault: Vault,
+    wikis: Wikis,
+}
+
+impl MailHandler {
+    async fn owner(&self, user: Uuid) -> anyhow::Result<(Uuid, Uuid)> {
+        let owner = self.vault.owners().await?.into_iter().find(|(known, _)| *known == user);
+        owner.context("there is no such account")
+    }
+}
+
+impl hub_mail::Handler for MailHandler {
+    fn since(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Timestamp>>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            self.agents.handles(user, person, &Topic::mail_account(mailbox)).await
+        })
+    }
+
+    fn take(&self, user: Uuid, mailbox: Uuid, mails: Vec<hub_mail::Handed>) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            let arrivals = mails.into_iter().map(|mail| Arrival {
+                id: mail.mail,
+                thing: Thing { kind: ThingKind::Mail, id: mail.thread.to_string() },
+                from: mail.from,
+                title: mail.subject,
+                text: mail.text,
+                facts: mail.facts,
+                // Nobody else ever hears of it, unless its owner wants that.
+                audience: Audience::Private,
+                at: mail.at,
+                is_doubtful: mail.is_doubtful,
+                is_seen: mail.is_seen,
+                is_news: mail.is_news,
+            });
+            self.agents.arrived(user, person, &Topic::mail_account(mailbox), arrivals.collect()).await
+        })
+    }
+
+    fn forget(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            let topic = Topic::mail_account(mailbox);
+            self.agents.stop_handling(user, person, &topic).await?;
+            Ok(self.wikis.of(Audience::Private, user, person).await?.drop_topic(&topic).await?)
+        })
+    }
 }
 
 fn person(vault: Vault) -> Box<hub_mail::AskPerson> {

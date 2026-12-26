@@ -3,8 +3,8 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Stateful, Window, div, px};
-use hub_app::{Account, HomeAssistant, words::ago};
-use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification};
+use hub_app::{Account, HomeAssistant, open_thing_from_afar, words::ago};
+use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification, handling::CameFrom};
 use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText, high, side_heading};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -128,7 +128,7 @@ impl Page {
     fn news_card(&self, news: &Notification, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let about = news.conversation;
+        let (chat, about) = (news.conversation, news.about.clone());
         div()
             .id(("news", news.id.as_u64_pair().1))
             .flex()
@@ -136,11 +136,15 @@ impl Page {
             .px(px(12.))
             .py(px(10.))
             .rounded(style.metrics.control_radius)
-            .when_some(about, |this, about| {
+            .when(chat.is_some() || about.is_some(), |this| {
                 this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)).on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        this.show(about, cx);
-                        this.write(window, cx);
+                    cx.listener(move |this, _, window, cx| match (&about, chat) {
+                        (Some(CameFrom { thing, .. }), _) => open_thing_from_afar(thing, cx),
+                        (None, Some(chat)) => {
+                            this.show(chat, cx);
+                            this.write(window, cx);
+                        }
+                        (None, None) => {}
                     }),
                 )
             })

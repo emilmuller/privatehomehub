@@ -33,14 +33,25 @@ pub struct Ways(pub fn(&Reference, &App) -> Option<Go>);
 impl Global for Ways {}
 
 /// Opens what a notice, a task or a page of the assistant is about. The app knows all sections and sets this.
-pub struct Opens(pub fn(&Thing, &mut Window, &mut App));
+pub struct Opens {
+    /// Next to where somebody clicked if it is small.
+    pub here: fn(&Thing, &mut Window, &mut App),
+    pub from_afar: fn(&Thing, &mut App),
+}
 
 impl Global for Opens {}
 
 /// Shows it in the part of the app that it belongs to, next to where somebody clicked if it is small.
 pub fn open_thing(thing: &Thing, window: &mut Window, cx: &mut App) {
-    if let Some(opens) = cx.try_global::<Opens>() {
-        opens.0(thing, window, cx);
+    if let Some(open) = cx.try_global::<Opens>().map(|opens| opens.here) {
+        open(thing, window, cx);
+    }
+}
+
+/// The same for whoever is in no window, such as somebody who clicks a notification.
+pub fn open_thing_from_afar(thing: &Thing, cx: &mut App) {
+    if let Some(open) = cx.try_global::<Opens>().map(|opens| opens.from_afar) {
+        open(thing, cx);
     }
 }
 
@@ -104,6 +115,7 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "mail" => Icon::Named("mail"),
         "paper" => Icon::Named("mail-open"),
         "post" => Icon::Named("posts"),
+        "note" => Icon::Named("pin"),
         "message" | "chat" => Icon::Comment,
         "conversation" => Icon::Assistant,
         "scheduled_task" => Icon::Clock,
