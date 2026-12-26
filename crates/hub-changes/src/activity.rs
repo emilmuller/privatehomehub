@@ -14,7 +14,7 @@ use hub_protocol::{
 use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{ChangesError, History, PAGE, Part, ROWS, Result, Viewer};
+use crate::{Asked, ChangesError, History, PAGE, Part, ROWS, Result, THINGS, Viewer, joined};
 
 /// The newest requests are enough to see what a model gets.
 const REQUESTS: usize = 50;
@@ -52,11 +52,28 @@ impl History {
                 }
                 parts.extend(deeds.into_iter().map(|deed| Part { audience: *audience, deed }));
             }
+            let mut elsewhere = match filter {
+                Filter::Everything | Filter::People | Filter::Assistant => {
+                    self.elsewhere(viewer, Asked::Newest { before, most: PAGE }, &mut next).await?
+                }
+                Filter::Hub | Filter::Outside => Vec::new(),
+            };
+            elsewhere.retain(|change| match filter {
+                Filter::People => !change.by_assistant,
+                Filter::Assistant => change.by_assistant,
+                _ => true,
+            });
+            elsewhere.retain(|change| next.is_none_or(|next| change.at >= next));
             kept.retain(|(_, entry)| next.is_none_or(|next| entry.at >= next));
             parts.retain(|part| next.is_none_or(|next| part.deed.at >= next));
-            let belongs = belongs_to_something(&homes, &parts).await?;
+            let of_the_assistant = parts.iter().filter(|part| part.deed.by_assistant).map(|part| part.deed.id);
+            let of_the_assistant =
+                of_the_assistant.chain(elsewhere.iter().filter(|one| one.by_assistant).map(|one| one.id));
+            let belongs = belongs_to_something(&homes, of_the_assistant.collect()).await?;
             parts.retain(|part| !belongs.contains(&part.deed.id));
-            let alone: HashSet<Uuid> = parts.iter().map(|part| part.deed.id).collect();
+            elsewhere.retain(|change| !belongs.contains(&change.id));
+            let mut alone: HashSet<Uuid> = parts.iter().map(|part| part.deed.id).collect();
+            alone.extend(elsewhere.iter().map(|change| change.id));
 
             let wanted: Vec<Uuid> = kept.iter().flat_map(|(_, entry)| &entry.entry.deeds).copied().collect();
             if !wanted.is_empty() {
@@ -64,12 +81,12 @@ impl History {
                     let deeds = home.deeds_among(&wanted, ROWS).await?;
                     parts.extend(deeds.into_iter().map(|deed| Part { audience: *audience, deed }));
                 }
+                elsewhere.extend(self.elsewhere(viewer, Asked::Among(&wanted), &mut None).await?);
             }
-            let (own, mut came): (Vec<Change>, Vec<Change>) = self
-                .described(viewer, &homes, parts, zone)
-                .await?
-                .into_iter()
-                .partition(|change| alone.contains(&change.id));
+            let (own, mut came): (Vec<Change>, Vec<Change>) =
+                joined(self.described(viewer, &homes, parts, zone, THINGS).await?, elsewhere, THINGS)
+                    .into_iter()
+                    .partition(|change| alone.contains(&change.id));
             items.extend(own.into_iter().map(only_changes));
             let people: HashMap<Uuid, Person> = match kept.iter().any(|(_, entry)| entry.entry.person.is_some()) {
                 true => self.family.people().await?.into_iter().map(|person| (person.id, person)).collect(),
@@ -107,8 +124,7 @@ impl History {
 }
 
 /// Those that are a part of something else that this person can see.
-async fn belongs_to_something(homes: &[(Audience, Home)], parts: &[Part]) -> Result<HashSet<Uuid>> {
-    let ids: Vec<Uuid> = parts.iter().filter(|part| part.deed.by_assistant).map(|part| part.deed.id).collect();
+async fn belongs_to_something(homes: &[(Audience, Home)], ids: Vec<Uuid>) -> Result<HashSet<Uuid>> {
     let mut belongs = HashSet::new();
     if !ids.is_empty() {
         for (_, home) in homes {

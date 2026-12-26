@@ -4,10 +4,9 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla,
-    MouseMoveEvent, Pixels, Point, SharedString, Size, SpringAnimation, TimedTransformation, Transformation,
-    WeakEntity, Window, WindowBounds, canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, rgb,
-    size, svg,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, MouseMoveEvent, Pixels,
+    Point, SharedString, Size, TimedTransformation, Transformation, WeakEntity, Window, WindowBounds, canvas, div,
+    fill, hsla, linear_color_stop, linear_gradient, point, px, rgb, size, svg,
 };
 use hub_app::{For, app_id, awaited, go_to, on_awaited, plain_frame};
 use hub_call_in::Waiting;
@@ -15,8 +14,8 @@ use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble
 use hub_colors::Hue;
 use hub_ui::{
     ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Faces, Follows, GROUP, Icon, Link, OnGlass, Picked, Sign, Style,
-    StyledText, TitleBar, app_window_options, by_night, colors_of, glass, high, keep_on_top, motion::GLIDE, open_menu,
-    pt, set_corner, set_title, smooth,
+    StyledText, TitleBar, app_window_options, by_night, colors_of, glass, high, keep_on_top, motion::Appears,
+    open_menu, pt, set_corner, set_title, smooth,
 };
 
 use crate::{
@@ -1110,11 +1109,7 @@ impl Render for CallWindow {
                                 .child(TitleBar::new().in_the_dark().child(title)),
                         )
                         .child(bottom)
-                        .with_spring(
-                            "tools",
-                            SpringAnimation::new(GLIDE).to(if shows { 1.0_f32 } else { 0. }),
-                            |this, t| this.opacity(t.clamp(0., 1.)),
-                        ),
+                        .shown("tools", shows),
                 )
                 // In front of the shade, or the person themselves would get dark with it.
                 .children(mine.map(|picture| {

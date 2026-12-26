@@ -7,11 +7,7 @@ use gpui_kit::{
     relative, white,
 };
 use hub_client::protocol::{Face, FaceIn, WallPhoto};
-use hub_ui::{
-    ActiveStyle, Avatar, Icon, Reachable, StyledText, Travels,
-    motion::{mix, spring},
-    pt, travels,
-};
+use hub_ui::{ActiveStyle, Avatar, Icon, Reachable, StyledText, Travels, motion::mix, pt, travels};
 use uuid::Uuid;
 
 use super::{Card, EDGE, Photos, Showing, album_card, album_menu};
@@ -51,8 +47,6 @@ struct Poster {
     title: SharedString,
     text: SharedString,
     cover: Option<WallPhoto>,
-    /// How much larger the photo is than its frame.
-    zoom: f32,
     pictures: Entity<Pictures>,
 }
 
@@ -68,7 +62,7 @@ impl Poster {
             let sign = Icon::Album.size(px(32.)).text_color(style.colors.text_tertiary);
             div().absolute().inset_0().flex().items_center().justify_center().pb(px(28.)).child(sign)
         });
-        let cover = self.cover.map(|cover| photo(&cover, share > 0., radius, self.zoom, &self.pictures, window, cx));
+        let cover = self.cover.map(|cover| photo(&cover, share > 0., radius, &self.pictures, window, cx));
         let text =
             div().text_caption(&style).text_as_large_as(pt(between(TEXT))).text_color(Hsla { a: 0.86, ..white() });
         let title = div().text_strong(&style).text_as_large_as(pt(between(TITLE))).text_color(white());
@@ -103,7 +97,7 @@ impl RenderOnce for InPhotos {
         let round = px(RING / 2.);
         let face = match &self.of {
             Some((of, Some(face))) => portrait(of, *face, round, &self.pictures, window, cx),
-            Some((of, None)) => photo(of, false, round, 1., &self.pictures, window, cx),
+            Some((of, None)) => photo(of, false, round, &self.pictures, window, cx),
             None => self.avatar.into_any_element(),
         };
         div().relative().flex_none().size(px(RING)).child(face)
@@ -111,17 +105,8 @@ impl RenderOnce for InPhotos {
 }
 
 impl Photos {
-    pub(super) fn card(
-        &self,
-        n: usize,
-        card: Card,
-        height: Pixels,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn card(&self, n: usize, card: Card, height: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let hovered = window.use_keyed_state(("card", n), cx, |_, _| false);
-        let lift = spring(("card-lift", n), f32::from(*hovered.read(cx)), window, cx);
         let is_ours = card.front.is_none();
         let (opens, title) = (card.opens.clone(), card.title.clone());
         let album = if let Showing::Album(id) = &opens { Some(*id).filter(|_| is_ours) } else { None };
@@ -129,7 +114,6 @@ impl Photos {
             title: card.title,
             text: card.text,
             cover: card.front.or_else(|| self.photo(card.cover?).cloned()),
-            zoom: mix(1., 1.05, lift),
             pictures: self.pictures.clone(),
         };
         div()
@@ -142,12 +126,6 @@ impl Photos {
             .h(height)
             .rounded(style.metrics.card_radius)
             .bg(style.colors.control_disabled)
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                })
-            })
             .when_some(album, |this, album| this.on_mouse_down(MouseButton::Right, album_menu(album, title)))
             .child(div().absolute().inset_0().child(poster.whole(opens.key())))
             .on_click(cx.listener(move |this, _, window, cx| this.go(opens.clone(), window, cx)))
@@ -204,7 +182,7 @@ impl Photos {
             let (x, y) = cover.focus.unwrap_or((0.5, 0.45));
             cover.focus = Some((x, y - gone.clamp(0., height) * SLOWER / whole));
         }
-        let poster = Poster { title, text, cover: Some(cover), zoom: 1., pictures: self.pictures.clone() };
+        let poster = Poster { title, text, cover: Some(cover), pictures: self.pictures.clone() };
         let poster = div().size_full().child(poster.whole(self.showing.key()));
         let place = div().h(px(height + 24.)).px(px(EDGE)).py(px(12.)).child(poster);
         Some((height + 24., place.into_any_element()))

@@ -20,10 +20,10 @@ use gpui_kit::{
     Pixels, Size, Style, Window, WindowId, bounds, point, px, size,
 };
 
-use crate::motion::{GLIDE, mix};
+use crate::motion::{Moves as _, PHOTO_OPENS, mix};
 
 /// After this long it is so close that nobody sees a difference.
-pub(crate) const TRIP: Duration = Duration::from_millis(330);
+pub(crate) const TRIP: Duration = Duration::from_millis(250);
 
 /// What opens later than this after a click has nothing to do with it, or took so long that nobody expects it to move.
 const SOON: Duration = Duration::from_secs(1);
@@ -90,14 +90,6 @@ thread_local! {
     static PLACES: RefCell<HashMap<(WindowId, ElementId), Vec<Weak<Place>>>> = RefCell::default();
 }
 
-/// How much of the way it has gone after so many seconds. It follows a spring that goes a little too far and comes back.
-pub(crate) fn share(seconds: f32) -> f32 {
-    let (frequency, damping) = GLIDE.canonical();
-    let swing = frequency * (1. - damping * damping).max(0.).sqrt();
-    let turned = swing * seconds;
-    1. - (-damping * frequency * seconds).exp() * (turned.cos() + damping * frequency / swing * turned.sin())
-}
-
 fn between(from: Bounds<Pixels>, to: Bounds<Pixels>, share: f32) -> Bounds<Pixels> {
     let mix = |from: Pixels, to: Pixels| px(mix(from.into(), to.into(), share));
     // Something that goes too far doesn't get smaller than nothing.
@@ -144,7 +136,7 @@ impl Place {
     fn on_the_way(&self, to: Bounds<Pixels>, now: Instant) -> Option<Bounds<Pixels>> {
         let mut trip = self.trip.borrow_mut();
         let at = trip.as_ref().filter(|trip| !trip.is_over());
-        let at = at.map(|trip| between(trip.from, to, share(now.duration_since(trip.since).as_secs_f32())));
+        let at = at.map(|trip| between(trip.from, to, PHOTO_OPENS.share(now.duration_since(trip.since))));
         if at.is_none() {
             *trip = None;
         }
