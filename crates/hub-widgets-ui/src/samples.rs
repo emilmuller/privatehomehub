@@ -38,8 +38,6 @@ pub fn sample(face: &Entity<Face>, name: SharedString, cx: &App) -> AnyElement {
         .h(room.height)
         .rounded(TILE_RADIUS)
         .bg(style.colors.card)
-        .border_1()
-        .border_color(style.colors.card_border)
         .child(face.clone())
         .child(cover);
     let button = match is_there {

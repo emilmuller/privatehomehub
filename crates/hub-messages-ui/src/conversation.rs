@@ -918,7 +918,7 @@ impl Conversation {
                 .rounded_full()
                 .bg(c.flyout)
                 .border_1()
-                .border_color(if is_mine { c.accent } else { c.card_border })
+                .border_color(if is_mine { c.accent } else { c.edge })
                 .shadow_sm()
                 .hover(|this| this.border_color(c.accent))
                 .on_click(cx.listener(move |this, _, _, cx| {

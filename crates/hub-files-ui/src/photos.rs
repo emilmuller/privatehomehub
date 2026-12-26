@@ -1746,8 +1746,6 @@ impl Photos {
                 .p(px(8.))
                 .rounded(px(12.))
                 .bg(c.control)
-                .border_1()
-                .border_color(c.card_border)
                 .child(div().relative().size(px(SIDE)).child(face))
                 .child(div().text_strong(&style).text_center().max_w(px(SIDE)).truncate().child(format!("{first}?")))
                 .child(
