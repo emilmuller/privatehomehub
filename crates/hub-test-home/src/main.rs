@@ -14,6 +14,7 @@ mod day;
 mod designs;
 mod facts;
 mod family;
+mod features;
 mod files;
 mod friends;
 mod groups;
@@ -222,6 +223,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     calendar::fill(family).await?;
     places::save(&family.alice).await?;
     let parents = facts::save(family).await?;
+    features::save(family).await?;
     to_do::for_a_surprise(&family.bob, parents).await?;
     let samples = data.join("samples");
     match photos::add(family, &samples).await {
@@ -241,6 +243,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     if let Err(error) = wiki::fill(family).await {
         tracing::warn!("The wiki is not complete: {error:#}");
     }
+    mail::arrivals::fill(family, post, &samples).await?;
     pretend_ai::move_in(&family.bob).await
 }
 
@@ -254,9 +257,11 @@ fn prepare(data: &Path, fresh: bool) -> anyhow::Result<()> {
     if fresh {
         empty(data, &[MARK, "secrets", "postgres", "models", "samples"])?;
         empty(&data.join("postgres"), &["programs"])?;
-        let backups = data.join("secrets/backups.json");
-        if backups.exists() {
-            remove(&backups)?;
+        for file in ["secrets/backups.json", "secrets/ai-consents.json"] {
+            let file = data.join(file);
+            if file.exists() {
+                remove(&file)?;
+            }
         }
         forget_people(&data.join("secrets"))?;
     }

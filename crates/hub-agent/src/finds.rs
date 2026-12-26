@@ -67,7 +67,9 @@ impl Library {
     async fn tasks(&self, audience: Audience) -> anyhow::Result<Vec<Thing>> {
         let Some(books) = self.books(audience).await? else { return Ok(Vec::new()) };
         let all: Vec<(Uuid, String, String, String)> =
-            sqlx::query_as("select id, title, words, instructions from schedules").fetch_all(&books.pool).await?;
+            sqlx::query_as("select id, title, words, instructions from schedules where source is null")
+                .fetch_all(&books.pool)
+                .await?;
         let things = all.into_iter().map(|(id, title, words, instructions)| Thing {
             key: Key::new(TASKS, id),
             version: 0,

@@ -3,13 +3,14 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Stateful, Window, div, px};
-use hub_app::{Account, HomeAssistant, words::ago};
-use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification};
+use hub_app::{Account, HomeAssistant, open_thing_from_afar, words::ago};
+use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification, handling::CameFrom};
 use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText, high, side_heading};
+use hub_views::conversation::listening;
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::{assistant::InView, composer::WIDEST, news::beginning, page::Page, talk::listening};
+use crate::{assistant::InView, composer::WIDEST, news::beginning, page::Page, signs::mood};
 
 /// The icon of the assistant over the greeting.
 pub(crate) const GREETING: &str = "greeting";
@@ -19,14 +20,8 @@ impl Page {
     /// higher by `below` then, and it stays where it is until it glides to its place in the chat.
     pub(crate) fn greeting(&self, calm: f32, below: f32, cx: &App) -> AnyElement {
         let style = cx.style();
-        let name = &cx.global::<Account>().me.person.name;
-        let name = name.split_whitespace().next().unwrap_or(name).to_owned();
-        let greeting = match ZonedDateTime::now().hour() {
-            5..=11 => "Good morning",
-            12..=17 => "Good afternoon",
-            _ => "Good evening",
-        };
-        let (mood, letters) = listening(self.doing(cx), self.written);
+        let greeting = hub_views::home::greeting(&cx.global::<Account>().me.person.name, ZonedDateTime::now().hour());
+        let (mood, letters) = mood(listening(self.doing(cx), self.written));
         div()
             .size_full()
             .flex()
@@ -43,7 +38,7 @@ impl Page {
                     .items_center()
                     .gap(px(4.))
                     .opacity(calm)
-                    .child(div().text_title(&style).child(format!("{greeting}, {name}")))
+                    .child(div().text_title(&style).child(greeting))
                     .child(
                         div()
                             .letters(style.metrics.subtitle)
@@ -128,7 +123,7 @@ impl Page {
     fn news_card(&self, news: &Notification, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let about = news.conversation;
+        let (chat, about) = (news.conversation, news.about.clone());
         div()
             .id(("news", news.id.as_u64_pair().1))
             .flex()
@@ -136,11 +131,15 @@ impl Page {
             .px(px(12.))
             .py(px(10.))
             .rounded(style.metrics.control_radius)
-            .when_some(about, |this, about| {
+            .when(chat.is_some() || about.is_some(), |this| {
                 this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)).on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        this.show(about, cx);
-                        this.write(window, cx);
+                    cx.listener(move |this, _, window, cx| match (&about, chat) {
+                        (Some(CameFrom { thing, .. }), _) => open_thing_from_afar(thing, cx),
+                        (None, Some(chat)) => {
+                            this.show(chat, cx);
+                            this.write(window, cx);
+                        }
+                        (None, None) => {}
                     }),
                 )
             })

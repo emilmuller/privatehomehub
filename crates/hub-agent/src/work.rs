@@ -35,12 +35,13 @@ use crate::{
     claims,
     context::{self, Scene, Seen},
     finds::CONVERSATIONS,
-    hidden, ideas, initiative, journal,
+    handling, hidden, ideas, initiative, journal,
     previews::consequences,
     recorder::Recorder,
     saved,
     secrecy::Secrecy,
-    show, spending,
+    show::{self, Ending},
+    spending,
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{self, AnswerFor, AskWhoSees, BrowserTakeOver, Failure, Work, consent::SAID_NO},
@@ -55,6 +56,12 @@ const MOST_REPEATS: usize = 3;
 const STUCK: &str = "You have made exactly this call several times already with the same result. Do something else.";
 
 const LONGEST_RESULT: usize = 30_000;
+/// And of what a helper has found out, which is the only thing that is left of its work.
+const LONGEST_REPORT: usize = 60_000;
+
+/// What the AI hears when somebody stops a single helper.
+const HELPER_STOPPED: &str = "Someone stopped it before it was done. What it did until then stays. Go on with what you have, \
+and only give this to a helper again when they ask for it.";
 /// How much is kept of what somebody said yes to.
 const LONGEST_ALLOWED: usize = 1_500;
 
@@ -169,8 +176,8 @@ impl Thread {
             return Ok(Next::Again);
         }
         if !is_my_turn {
-            if claims::is_untrue(&self.account, &talk, self.path()).await {
-                let remark = Body::Notice { text: show::nothing_changed(), note: String::new() };
+            if let Some(text) = claims::remark(&self.account, &talk, self.path()).await {
+                let remark = Body::Notice { text, note: String::new() };
                 self.append(&talk, vec![remark], async |_| Ok(())).await?;
                 return Ok(Next::Again);
             }
@@ -658,20 +665,23 @@ impl Thread {
         account.hub.browsers.take_back(talk.shown.id).await;
         // Whoever waits for an answer stops waiting as soon as the work is over, so this has to be known before.
         let is_awaited = account.chat().is_some_and(|chat| chat.is_awaited());
+        let answer = context::answer(self.path());
+        if talk.shown.task.is_some() {
+            tasks::sum_up(&account, talk, &answer).await?;
+        }
         account.books.set_run_state(run.id, RunState::Done).await?;
         account.show(account.books.set_state(talk.shown.id, ConversationState::Idle, None).await?.shown);
-        let answer = context::answer(self.path());
         let mut entry = account.work_in(&talk.shown);
         if let Some(chat) = account.chat().filter(|_| answer.trim() == crate::chat::QUIET) {
             entry.title = format!("Read new messages in {}", chat.called());
         }
         account.note(entry).await;
-        self.report(talk, run, &answer).await?;
+        self.report(talk, run, Ending::Finished, &answer).await?;
         if talk.shown.kind == ConversationKind::Idea {
             ideas::finished(&account, talk.shown.id, &answer).await?;
         }
         if talk.shown.task.is_some() {
-            tasks::finished(&account, talk, &answer).await?;
+            tasks::finished(&account, talk).await?;
         }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&account, talk.shown.id, true).await?;
@@ -707,7 +717,7 @@ impl Thread {
         books.set_run_state(run.id, RunState::Failed).await?;
         self.account.show(books.set_state(talk.shown.id, ConversationState::Failed, Some(problem)).await?.shown);
         self.account.note(self.account.work_in(&talk.shown).failed(problem)).await;
-        self.report(talk, run, &format!("It failed: {problem}")).await?;
+        self.report(talk, run, Ending::Failed, problem).await?;
         // Nobody waits for helpers, and what could not be put in order now has time.
         let is_idea = talk.shown.kind == ConversationKind::Idea;
         if is_idea {
@@ -715,6 +725,10 @@ impl Thread {
         }
         if talk.shown.task.is_some() {
             self.account.emit(AiEvent::SchedulesChanged);
+        }
+        if talk.source.is_some() {
+            handling::finished(&self.account, talk.shown.id, Some(problem)).await?;
+            return Ok(Next::Again);
         }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&self.account, talk.shown.id, false).await?;
@@ -746,11 +760,15 @@ impl Thread {
     }
 
     /// Tells the conversation a helper works for how it went.
-    async fn report(&self, talk: &Talk, run: &Run, answer: &str) -> Result<()> {
+    async fn report(&self, talk: &Talk, run: &Run, ending: Ending, answer: &str) -> Result<()> {
         let Some(parent) = talk.shown.parent.filter(|_| talk.shown.kind == ConversationKind::Helper) else {
             return Ok(());
         };
-        let text = show::report(&talk.shown.title, &tools::cut(answer, LONGEST_RESULT));
+        let mut said = tools::cut(answer, LONGEST_REPORT);
+        if said.len() != answer.len() {
+            said += "\nIf the rest matters, give the same helper the task to say it in parts.";
+        }
+        let text = show::report(&talk.shown.title, ending, &said);
         let secrecy = self.account.books.talk(talk.shown.id).await?.map_or(Secrecy::Own, |talk| talk.secrecy);
         self.account.books.mark(parent, &secrecy).await?;
         let letter = NewLetter::notice(run.origin(), text, secrecy == Secrecy::Own);
@@ -772,6 +790,12 @@ impl Thread {
         books.set_run_state(run.id, RunState::Stopped).await?;
         account.note(Happened { status: Some("Stopped".into()), ..account.work_in(&talk.shown) }).await;
         account.show(books.set_state(id, ConversationState::Idle, None).await?.shown);
+        // Whoever it works for waits for it, unless all of the work was stopped.
+        if let Some(parent) = talk.shown.parent
+            && !books.was_stopped(parent).await?
+        {
+            self.report(talk, run, Ending::Stopped, HELPER_STOPPED).await?;
+        }
         // Whoever stops a task does not want its helpers to go on either.
         let helpers: Vec<Uuid> = sqlx::query_scalar(
             "update runs set stop = true from conversations c
@@ -987,6 +1011,9 @@ impl Thread {
         if talk.shown.task.is_some() {
             account.emit(AiEvent::SchedulesChanged);
         }
+        if talk.source.is_some() {
+            handling::may_go_on(account);
+        }
         if account.chat().is_some() {
             return Ok(()); // The question is what the AI says next, see `chat`.
         }
@@ -1121,11 +1148,8 @@ impl Thread {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
         };
-        // Whoever steps in has to be able to read it as well.
-        let line = self.account.line(&work.talk.shown).await?;
-        let room = line.iter().map(|one| context::room(&one.model) * 3 / 4).min();
-        let longest = room.map_or(LONGEST_RESULT, |room| LONGEST_RESULT.min(room));
-        let cut = tools::cut(&output, longest);
+        let longest = self.tool(work, call).map_or(LONGEST_RESULT, |tool| tool.longest());
+        let cut = tools::cut(&output, work.room(longest).await?);
         if cut != output {
             // People can still read all of it.
             let whole = hidden::text(&output);
@@ -1329,13 +1353,10 @@ impl Thread {
             return Ok(());
         }
         let Some(tool) = tools::find(&call.call.name) else { return Ok(()) };
-        let request = tool.permission(work, &call.call.input).await.ok().flatten();
+        let request = tools::permission(tool, work, &call.call.input).await.ok().flatten();
         let Some(request) = request else { return Ok(()) };
         let counts_for = match answer {
-            // Each time that a task does its work is a conversation of its own, and people mean the task.
-            Answer::AllowInConversation => {
-                Some(work.talk.shown.parent.filter(|_| work.talk.is_run()).unwrap_or(work.talk.shown.id))
-            }
+            Answer::AllowInConversation => Some(self.account.books.whole(work.talk.shown.id).await?),
             Answer::AllowAlways if request.can_always => None,
             _ => return Ok(()),
         };

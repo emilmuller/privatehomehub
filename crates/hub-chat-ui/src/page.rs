@@ -27,11 +27,11 @@ use hub_client::protocol::{
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, AssistantLight, Button, Icon, Kind, Mood, Notice, Tone, Toolbar, Turn, floats_below,
-    list_room,
+    ActiveStyle, AfterClick, AssistantLight, Button, Icon, Kind, Notice, Tone, Toolbar, Turn, floats_below, list_room,
     motion::{MOVES, Moves as _, USUAL},
     on_page, page_bounds, page_width, screen, smooth as smooth_box, stays_above, tools_height, wide, with_list,
 };
+use hub_views::conversation::Doing;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
@@ -41,6 +41,7 @@ use crate::{
     composer::{self, Composer, Said, WIDEST},
     details::Details,
     hands::{self, Where},
+    helpers::Helpers,
     jobs::{self, Jobs},
     list::{self, List},
     model::ModelInUse,
@@ -75,6 +76,8 @@ pub struct Page {
     /// Open while the owner chooses the AI, or as long as there is none.
     setup: Option<Entity<Setup>>,
     model: Option<Entity<ModelInUse>>,
+    /// Those of the chat that is open.
+    pub(crate) helpers: Option<Entity<Helpers>>,
     pub(crate) list: List,
     /// About the project whose page is open.
     pub(crate) details: Option<Entity<Details>>,
@@ -173,6 +176,7 @@ impl Page {
             jobs: None,
             setup: None,
             model: None,
+            helpers: None,
             list: List::new(cx),
             details: None,
             watched: None,
@@ -717,7 +721,7 @@ impl Page {
     }
 
     /// What the assistant does in the chat that is open, for its icon.
-    pub(crate) fn doing(&self, cx: &App) -> (Mood, usize) {
+    pub(crate) fn doing(&self, cx: &App) -> (Doing, usize) {
         self.open().map(|open| open.read(cx).doing()).unwrap_or_default()
     }
 
@@ -907,6 +911,7 @@ impl Page {
             div().w_full().pb(px(10.)).child(Notice::new(Tone::Critical, "Something went wrong").text(words))
         });
         let background = self.background(cx);
+        let helpers = self.helpers_now(cx);
         // A letter can be dropped anywhere, and nobody has to aim for the field.
         let (paths_to, files_to) = (composer.clone(), composer.clone());
         let dropped = cx.style().colors.subtle_hover;
@@ -921,6 +926,7 @@ impl Page {
                         .flex_col()
                         .items_center()
                         .child(smooth_box("trouble").children(trouble))
+                        .child(smooth_box("helpers").children(helpers))
                         .child(smooth_box("background").children(background))
                         .child(composer),
                 ),

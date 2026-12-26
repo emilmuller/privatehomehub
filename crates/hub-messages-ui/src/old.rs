@@ -12,7 +12,7 @@ use gpui_kit::{
 use hub_app::{Account, Loaded, Thing, failure, keep, keep_in, online, words};
 use hub_chat_ui::{
     bubble::{self, Side, WIDTH},
-    days::{between, day_name},
+    days::between,
     written::Writings,
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
@@ -20,13 +20,13 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, messages, progress_ring,
     pt, screen,
 };
+use hub_views::chat::{SAME_BREATH, first_name, is_only_emoji, is_same_day};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
     MESSAGES,
     conversation::{FACE, aside},
-    rows::{SAME_BREATH, first_name, is_only_emoji, is_same_day},
     sent::Files,
 };
 
@@ -222,7 +222,7 @@ impl OldTalk {
         let is_last = index + 1 == self.rows.len();
         let content = match row {
             Row::Beginning => self.beginning(cx),
-            Row::Day(day) => between(day_name(day, ZonedDateTime::now().date()).into(), cx),
+            Row::Day(day) => between(words::day_name(day, ZonedDateTime::now().date()).into(), cx),
             Row::Notice(number) => aside(self.messages[number - self.before].text.clone().into(), cx),
             Row::Said { number, opens, closes } => self.said(number, opens, closes, window, cx),
         };
@@ -319,8 +319,7 @@ impl OldTalk {
             )
         };
         let time = closes.then(|| {
-            let time = message.at.to_zoned_datetime(TimeZone::system()).strftime("%H:%M").to_string();
-            let time = div().px(px(8.)).pt(px(5.)).text_caption(&style).child(time);
+            let time = div().px(px(8.)).pt(px(5.)).text_caption(&style).child(words::time(message.at));
             time.text_color(c.text_tertiary)
         });
         let named = (opens && is_group && !is_mine).then(|| {

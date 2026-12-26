@@ -13,6 +13,7 @@ use hub_protocol::{
     Audience, POSTS,
     homes::{ALBUMS, Access, CALENDARS, FILES, PEOPLE, SCREENS},
 };
+use hub_words::capital;
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -86,11 +87,6 @@ fn thing(area: &str, label: &str) -> String {
         POSTS => format!("the post “{label}”"),
         _ => label.to_owned(),
     }
-}
-
-fn capital(words: &str) -> String {
-    let mut letters = words.chars();
-    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 /// What a home gets of something all the time.
@@ -256,8 +252,8 @@ fn is_doer(person: &str) -> bool {
     Doer::now().is_some_and(|doer| !doer.is_assistant && doer.person.is_some_and(|doer| doer.to_string() == person))
 }
 
-/// What every connected home has to know, so that it can find this one.
-const ADDRESS: &str = "The name of this home and its address on the internet";
+/// What every connected home has to know, so that it can find this one and knows what the two can do together.
+const ADDRESS: &str = "The name of this home, its address on the internet, and the version and features of its hub";
 
 fn updates(home: &FromHome) -> Entry {
     Entry::hub(format!("updates:{}", home.id), format!("Sent updates to {}", home.name))

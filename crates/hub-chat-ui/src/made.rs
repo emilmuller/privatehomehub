@@ -3,8 +3,20 @@
 use gpui_kit::SharedString;
 use hub_client::protocol::{
     activity::Sent,
-    ai::{Absence, Cost, CostOf, Instead, Made},
+    ai::{Absence, AiChoice, AiEffort, Cost, CostOf, Instead, Made},
 };
+
+/// How hard a model can think, and what that means for whoever chooses it.
+pub const EFFORTS: [(AiEffort, &str, &str); 4] = [
+    (AiEffort::Low, "Low", "Fastest and cheapest"),
+    (AiEffort::Medium, "Medium", "Good for most things"),
+    (AiEffort::High, "High", "Better at hard tasks, but slower"),
+    (AiEffort::Highest, "Max", "Slowest and most expensive"),
+];
+
+pub fn effort_name(effort: AiEffort) -> &'static str {
+    EFFORTS.iter().find(|(one, ..)| *one == effort).map_or("", |(_, name, _)| name)
+}
 
 /// Which model it was, how many milliseconds all of it took and what it cost, in a few words.
 pub fn in_short(made: &[Made], took: u64) -> Option<SharedString> {
@@ -30,6 +42,14 @@ pub fn in_short(made: &[Made], took: u64) -> Option<SharedString> {
         words.push_str(&format!(" · {}", price(dollars)));
     }
     Some(words.into())
+}
+
+/// Which model it was, and whether anything left the home for it.
+pub fn name_of(by: &AiChoice) -> String {
+    match by.at_home {
+        true => format!("{} (local)", by.name),
+        false => format!("{} ({}, cloud)", by.name, by.provider),
+    }
 }
 
 /// What left the home, one line for each thing and where it went: `duckduckgo.com: Web search: “…”`.
@@ -163,4 +183,16 @@ fn why_absent(Instead { of, why }: &Instead) -> SharedString {
         Absence::Failed => format!("{of} couldn't continue this chat."),
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_says_whether_a_model_is_at_home() {
+        let by = AiChoice { name: "Claude Haiku 5.5".into(), provider: "Claude".into(), ..AiChoice::default() };
+        assert_eq!(name_of(&by), "Claude Haiku 5.5 (Claude, cloud)");
+        assert_eq!(name_of(&AiChoice { name: "Qwen".into(), at_home: true, ..by }), "Qwen (local)");
+    }
 }

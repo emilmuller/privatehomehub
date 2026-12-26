@@ -1,4 +1,4 @@
-//! Tells people about new posts and about what others say about posts, wherever they are in the app.
+//! Tells people about new posts and notes, and about what others say about them, wherever they are in the app.
 
 use std::{collections::HashSet, rc::Rc};
 
@@ -12,15 +12,18 @@ use hub_client::{
 use hub_talk_ui::Listener;
 use uuid::Uuid;
 
-use crate::{POSTS, alone::open, feed::show_newest};
+use crate::{POSTS, alone::open, feed::show_newest, notes::Notes};
 
 /// Nobody reads a longer list of what was missed.
 const NEWEST: u32 = 10;
 
 pub struct News {
     posts: Loaded<Posts>,
+    notes: Entity<Notes>,
     /// Those that this computer has told about.
     told: HashSet<Uuid>,
+    /// The notes among them, for as long as they are on the wall.
+    hanging: HashSet<Uuid>,
     _said: Entity<Listener>,
 }
 
@@ -34,7 +37,9 @@ impl News {
         Loaded::follow(cx, &[CHANGED], |this: &mut Self| &mut this.posts, fetch);
         cx.observe_self(Self::tell).detach();
         let said = cx.new(|cx| Listener::new(Topics::Posts, POSTS.id, "post", open, cx));
-        Self { posts: Loaded::Loading, told: HashSet::new(), _said: said }
+        let notes = Notes::of(cx);
+        cx.observe(&notes, |this, _, cx| this.tell_of_notes(cx)).detach();
+        Self { posts: Loaded::Loading, notes, told: HashSet::new(), hanging: HashSet::new(), _said: said }
     }
 
     fn tell(&mut self, cx: &mut Context<Self>) {
@@ -42,10 +47,7 @@ impl News {
         set_badge(POSTS.id, posts.unseen as usize, cx);
         // Somebody has seen them, here or on another device.
         for post in posts.posts.iter().filter(|post| !post.is_new) {
-            let id = nudge_of(post.id);
-            if nudges(cx).iter().any(|nudge| *nudge == id) {
-                take_back(&id, cx);
-            }
+            forget(post.id, cx);
         }
         let new: Vec<&Post> = posts.posts.iter().filter(|post| post.is_new).collect();
         let is_in_view = is_in_view(cx);
@@ -68,6 +70,47 @@ impl News {
         });
         let news = news.collect();
         nudge_all(news, cx);
+    }
+
+    fn tell_of_notes(&mut self, cx: &mut Context<Self>) {
+        let Some(notes) = self.notes.read(cx).known().map(<[Post]>::to_vec) else { return };
+        // What somebody has removed or read is no news anymore.
+        let new: Vec<&Post> = notes.iter().filter(|note| note.is_new).collect();
+        for note in std::mem::take(&mut self.hanging) {
+            match new.iter().any(|new| new.id == note) {
+                true => _ = self.hanging.insert(note),
+                false => forget(note, cx),
+            }
+        }
+        let is_in_view = is_in_view(cx);
+        let mut news = Vec::new();
+        for note in new.into_iter().rev() {
+            if !self.told.insert(note.id) || is_in_view {
+                continue;
+            }
+            self.hanging.insert(note.id);
+            let id = note.id;
+            let title = format!("New note from {}", note.author.first_name());
+            news.push(Nudge {
+                id: nudge_of(id).into(),
+                about: About::Posts,
+                says: Says {
+                    everything: line(title.clone(), in_short(note)),
+                    name: line(title, ""),
+                    nothing: line("New note", ""),
+                },
+                open: Rc::new(move |cx| open(id, cx)),
+                or: None,
+            });
+        }
+        nudge_all(news, cx);
+    }
+}
+
+fn forget(post: Uuid, cx: &mut App) {
+    let id = nudge_of(post);
+    if nudges(cx).iter().any(|nudge| *nudge == id) {
+        take_back(&id, cx);
     }
 }
 

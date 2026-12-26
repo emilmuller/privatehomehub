@@ -79,7 +79,7 @@ pub struct World {
     /// How the last answer ends, without the updates that people got while the AI worked.
     pub ending: String,
     /// What the AI did before its last answer, for whoever judges it.
-    did: Vec<String>,
+    pub did: Vec<String>,
     /// Where the pages of [`World::page`] are.
     pub site: String,
     web: Arc<Mutex<Web>>,
@@ -110,6 +110,7 @@ impl World {
             relays: vec![],
             guest_page: None,
             homes_only_here: true,
+            between_homes: None,
             guests_only_here: true,
             unlisted: true,
             apps_listen: "127.0.0.1:0".parse()?,
@@ -126,6 +127,7 @@ impl World {
             kept: false,
             weather_service: None,
             sign_in_service: None,
+            issue_service: None,
             mail_service: Some(post.address().into()),
             // No question needs a map, and the real one is large.
             map: Some("http://127.0.0.1:9/no.pmtiles".into()),
@@ -203,21 +205,35 @@ impl World {
     // Mail
 
     /// Emil gets a mailbox, and the AI may do this much with it.
-    pub async fn mailbox(&self, access: MailAccess) -> anyhow::Result<()> {
+    pub async fn mailbox(&self, access: MailAccess) -> anyhow::Result<Uuid> {
         let password = "password".to_owned();
         self.post.add_mailbox(ADDRESS, &password);
         let mailbox = self.emil.add_mailbox(&NewAccount::mailbox(ADDRESS, &password)).await?;
         self.emil.change_mailbox(mailbox.id, &MailboxDetails { access, ..mailbox.details }).await?;
-        Ok(())
+        Ok(mailbox.id)
     }
 
     /// Somebody writes to Emil.
     pub fn deliver(&self, from: &str, subject: &str, text: &str) {
+        self.deliver_with(from, subject, text, None);
+    }
+
+    /// The same with a PDF, by its name.
+    pub fn deliver_with(&self, from: &str, subject: &str, text: &str, pdf: Option<(&str, &[u8])>) {
         let now = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
         let id = Uuid::now_v7();
+        let words = format!("Content-Type: text/plain; charset=utf-8\n\n{text}\n");
+        let content = match pdf {
+            Some((name, bytes)) => format!(
+                "MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"parts\"\n\n--parts\n{words}\n--parts\n\
+                 Content-Type: application/pdf; name=\"{name}\"\nContent-Disposition: attachment; filename=\"{name}\"\n\
+                 Content-Transfer-Encoding: base64\n\n{}\n--parts--\n",
+                BASE64_STANDARD.encode(bytes)
+            ),
+            None => words,
+        };
         let mail = format!(
-            "From: {from}\nTo: Emil Müller <{ADDRESS}>\nSubject: {subject}\nMessage-ID: <{id}@x.example>\nDate: {now}\n\
-             Content-Type: text/plain; charset=utf-8\n\n{text}\n"
+            "From: {from}\nTo: Emil Müller <{ADDRESS}>\nSubject: {subject}\nMessage-ID: <{id}@x.example>\nDate: {now}\n{content}"
         );
         self.post.deliver(ADDRESS, &mail);
     }
@@ -523,6 +539,10 @@ impl World {
         let mut web = self.web.lock().unwrap_or_else(|e| e.into_inner());
         web.pages.insert(path.into(), html.into());
         format!("{}{path}", self.site)
+    }
+
+    pub fn take_down(&self, path: &str) {
+        self.web.lock().unwrap_or_else(|e| e.into_inner()).pages.remove(path);
     }
 
     /// The paths and queries that were opened.

@@ -5,7 +5,6 @@
 //! A [`Listener`] tells people what others said, wherever they are.
 
 mod listen;
-mod pending;
 mod words;
 
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -34,8 +33,8 @@ use std::{
 };
 use uuid::Uuid;
 
+use hub_views::pending::Pending;
 pub use listen::Listener;
-use pending::Pending;
 use words::{homes_in_words, lovers};
 
 /// Half as high as the field with one line, so that its ends are round.

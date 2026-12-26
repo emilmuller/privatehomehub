@@ -8,12 +8,15 @@ mod model;
 #[macro_use]
 mod tasks;
 mod acts;
+mod again;
 mod alone;
+mod arrivals;
 mod audience;
 mod builds;
 mod chats;
 mod coding;
 mod designs;
+mod features;
 mod judgment;
 mod keeper;
 mod letters;
@@ -133,14 +136,17 @@ async fn start() -> anyhow::Result<()> {
         .chain(coding::ALL.iter().map(|task| (Place::Folder, task)))
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(standing::ALL.iter().map(|task| (Place::Alone, task)))
+        .chain(arrivals::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
         .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))
         .chain(audience::ALL.iter().map(|task| (Place::Audience, task)))
         .chain(builds::ALL.iter().map(|task| (Place::Builds, task)))
+        .chain(features::ALL.iter().map(|task| (Place::Features, task)))
         .chain(designs::ALL.iter().map(|task| (Place::Designs, task)))
         .chain(keeper::ALL.iter().map(|task| (Place::Keeper, task)))
         .chain(letters::ALL.iter().map(|task| (Place::Letters, task)))
         .chain(teams::ALL.iter().map(|task| (Place::Teams, task)))
+        .chain(again::ALL.iter().map(|task| (Place::Again, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),
             names => names.iter().any(|name| task.name.contains(name.as_str())),

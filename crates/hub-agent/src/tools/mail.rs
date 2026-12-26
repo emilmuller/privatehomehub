@@ -25,7 +25,7 @@ use super::{
     loose::FileId,
     mail_care, mail_invitation,
     open::{As, Asked, Opened},
-    reading,
+    reading, stranger,
 };
 use crate::{
     account::{Account, WorksFor},
@@ -458,7 +458,8 @@ fn told(change: Change, thread: &Thread, mailboxes: &[Mailbox], label: &str, zon
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ChangeMailInput {
-    /// The ids of the conversations, or of mails in them.
+    /// The ids of the conversations, or of mails in them. With the id of a mail, only that one is marked as read or as
+    /// unread.
     ids: Vec<Uuid>,
     what: Deed,
     /// The name of a folder of that mailbox.
@@ -471,8 +472,23 @@ pub struct ChangeMailInput {
     until: Option<String>,
 }
 
+/// Whether nothing else is changed than these conversations and mails.
+pub(super) fn changes_only(input: &serde_json::Value, these: &[String]) -> bool {
+    ChangeMailInput::deserialize(input).is_ok_and(|input| input.ids.iter().all(|id| these.contains(&id.to_string())))
+}
+
 /// What brings conversations back to what they are now, after this change. Nothing for those that it leaves as they are.
-fn opposites(change: Change, threads: &[Thread], mailboxes: &[Mailbox]) -> Vec<ChangeThreads> {
+/// `ids` are what the change was asked for, which can be mails in them.
+fn opposites(change: Change, ids: &[Uuid], threads: &[Thread], mailboxes: &[Mailbox]) -> Vec<ChangeThreads> {
+    if let Change::Read(on) = change {
+        let is_meant = |thread: &Thread, mail: &Mail| ids.contains(&thread.line.id) || ids.contains(&mail.id);
+        let differ = threads.iter().flat_map(|thread| {
+            thread.mails.iter().filter(move |mail| is_meant(thread, mail) && mail.unread == on).map(|mail| mail.id)
+        });
+        let mails: Vec<Uuid> = differ.collect();
+        let back = ChangeThreads { threads: mails, change: Change::Read(!on) };
+        return if back.threads.is_empty() { vec![] } else { vec![back] };
+    }
     let is_in = |thread: &Thread| {
         let folders = mailboxes.iter().find(|one| one.id == thread.line.mailbox).map_or(&[][..], |one| &one.folders);
         let its = || folders.iter().filter(|folder| thread.folders.contains(&folder.id));
@@ -487,7 +503,7 @@ fn opposites(change: Change, threads: &[Thread], mailboxes: &[Mailbox]) -> Vec<C
     for thread in threads {
         let line = &thread.line;
         let back = match change {
-            Change::Read(on) => (line.unread == on).then_some(Change::Read(!on)),
+            Change::Read(_) => None,
             Change::Flag(on) => (line.flagged != on).then_some(Change::Flag(!on)),
             Change::ToAnswer(on) => (line.to_answer != on).then_some(Change::ToAnswer(!on)),
             Change::Done(on) => line.to_do.as_ref().filter(|to_do| to_do.is_done != on).map(|_| Change::Done(!on)),
@@ -624,9 +640,11 @@ impl Job for ChangeMail {
         }
         recorder::about(threads.iter().map(|thread| &*thread.line.subject));
         let changed = ChangeThreads { threads: input.ids, change };
-        let changes = opposites(change, &threads, &mailboxes);
+        let changes = opposites(change, &changed.threads, &threads, &mailboxes);
         // Those that were like that before stay like that.
-        let is_new = |thread: &&Thread| changes.iter().any(|back| back.threads.contains(&thread.line.id));
+        let is_in =
+            |thread: &Thread, id: &Uuid| thread.line.id == *id || thread.mails.iter().any(|mail| mail.id == *id);
+        let is_new = |thread: &&Thread| changes.iter().flat_map(|back| &back.threads).any(|id| is_in(thread, id));
         let zone = zone(work).await?;
         let label = input.label.as_deref().unwrap_or_default();
         let told = threads.iter().filter(is_new).map(|thread| told(change, thread, &mailboxes, label, &zone)).collect();
@@ -931,6 +949,12 @@ async fn says_too_much(work: &Work, letter: &Letter) -> Result<Option<String>, F
         Body::Person { content, pressed: None, .. } => Some(text_of(content)),
         _ => None,
     });
+    // What they want for everything that comes in there is what they told it as well.
+    let standing = match &work.talk.source {
+        Some(topic) => account.instructions(topic).await?,
+        None => String::new(),
+    };
+    let told = told.chain((!standing.trim().is_empty()).then_some(standing));
     let question = format!(
         "<conversation>\n{conversation}\n</conversation>\n\n<the_person_told_the_assistant>\n{}\n\
          </the_person_told_the_assistant>\n\n<goes_out>\n{}\n</goes_out>",
@@ -985,7 +1009,8 @@ impl Job for SendMail {
             None => format!("Send this email to {whom}?"),
         };
         // What somebody always allows is meant for what they ask for.
-        let mut keys = if work.is_unasked() { vec![] } else { letter.keys() };
+        let own = if work.is_unasked() { vec![] } else { letter.keys() };
+        let mut keys = stranger::keys(work, own.clone());
         let mut is_allowed = !keys.is_empty();
         for key in &keys {
             is_allowed = is_allowed && work.account.books.is_allowed(work.talk.shown.id, key, true).await?;
@@ -994,7 +1019,8 @@ impl Job for SendMail {
             question += &format!(" {what}");
             keys.clear();
         }
-        let always = match keys.as_slice() {
+        let always = match own.as_slice() {
+            _ if keys.is_empty() => None,
             [] => None,
             [one] => Some(format!("emails to {}", one.trim_start_matches(SENDS_TO))),
             _ => Some("emails to these people".into()),

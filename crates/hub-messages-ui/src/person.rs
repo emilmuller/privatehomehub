@@ -3,8 +3,9 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, Context, Entity, Subscription, Window, div, px};
 use hub_client::messenger::{Address, Sharing};
-use hub_map_ui::{MapEvent, MapView, Pieces};
+use hub_map_ui::{MapEvent, MapView, Names};
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, flyout};
+use hub_views::chat::first_name;
 use uuid::Uuid;
 
 use crate::{
@@ -12,7 +13,6 @@ use crate::{
     how_long::{Done, HowLong, To},
     page::{address_of, direct},
     places::Places,
-    rows::first_name,
     whereabouts::{Somebody, show_on_map},
 };
 
@@ -26,12 +26,12 @@ pub struct WhereIs {
 
 impl WhereIs {
     pub fn new(person: Uuid, cx: &mut Context<Self>) -> Self {
-        let (chats, places, pieces) = (Chats::of(cx), Places::of(cx), Pieces::of(cx));
+        let (chats, places, names) = (Chats::of(cx), Places::of(cx), Names::of(cx));
         let map = cx.new(|cx| MapView::new(cx).still().rounded(cx.style().metrics.card_radius));
         let changes = [
             cx.observe(&chats, |this, _, cx| this.arrange(cx)),
             cx.observe(&places, |this, _, cx| this.arrange(cx)),
-            cx.observe(&pieces, |_, _, cx| cx.notify()),
+            cx.observe(&names, |_, _, cx| cx.notify()),
             cx.subscribe(&map, |this, _, event, cx| {
                 if matches!(event, MapEvent::Opened) {
                     show_on_map(this.somebody.as_ref().map(|somebody| somebody.address), cx);

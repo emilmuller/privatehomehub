@@ -9,7 +9,6 @@ publish.workspace = true
 [dependencies]
 bytes.workspace = true
 dirs.workspace = true
-emojis.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
@@ -22,12 +21,12 @@ hub-files-ui.workspace = true
 hub-map-ui.workspace = true
 hub-position.workspace = true
 hub-ui.workspace = true
+hub-views.workspace = true
 image.workspace = true
 jiff.workspace = true
 thumbhash.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-unicode-segmentation = "1.14.0"
 uuid.workspace = true
 
 [lints]

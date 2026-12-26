@@ -113,7 +113,12 @@ impl Pixels {
             self.context.Map(&self.copy, 0, D3D11_MAP_READ, 0, Some(&mut read))?;
             for row in 0..self.side {
                 let row = read.pData.cast::<u8>().add((row * read.RowPitch) as usize);
-                into.extend_from_slice(std::slice::from_raw_parts(row.cast::<[u8; 4]>(), self.side as usize));
+                let row = std::slice::from_raw_parts(row.cast::<[u8; 4]>(), self.side as usize);
+                // On something dark the glow adds a little light to it, which such a window can't.
+                let whole = |&[blue, green, red, opacity]: &[u8; 4]| {
+                    [blue.min(opacity), green.min(opacity), red.min(opacity), opacity]
+                };
+                into.extend(row.iter().map(whole));
             }
             self.context.Unmap(&self.copy, 0);
         }

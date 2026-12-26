@@ -5,12 +5,14 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Window, div, px};
-use hub_app::{Account, HomeAssistant, Loaded, failure, on_change, online};
-use hub_chat_ui::{days::day_name, model_input};
+use hub_app::{
+    Account, HomeAssistant, Loaded, failure, on_change, online,
+    words::{capital, day_name},
+};
+use hub_chat_ui::{made::name_of, model_input};
 use hub_client::{
     Error, Session,
     protocol::{
-        ai::AiChoice,
         contacts::{CONTACTS, KNOWN},
         mail::{Author, Deed, Did, MAIL, Party, Thread},
     },
@@ -128,14 +130,6 @@ fn deeds(did: &[Did]) -> String {
     words.join(", ")
 }
 
-/// Which model it was, and whether the mail left the home for it.
-pub fn model(by: &AiChoice) -> String {
-    match by.at_home {
-        true => format!("{} (local)", by.name),
-        false => format!("{} ({}, cloud)", by.name, by.provider),
-    }
-}
-
 /// What stands for whoever has no face.
 pub fn sign(by: &Author) -> Icon {
     match by {
@@ -220,7 +214,7 @@ impl Activity {
                     Author::Assistant | Author::Sorter => assistant(),
                     Author::Rule { .. } => (sign(&deed.by), "Rule".into()),
                     Author::Hub => (sign(&deed.by), "Hub".into()),
-                    Author::Service => (sign(&deed.by), hub_app::words::capital(&service())),
+                    Author::Service => (sign(&deed.by), capital(&service())),
                     Author::Elsewhere => (sign(&deed.by), "Another app or device".into()),
                     Author::ToDo => (sign(&deed.by), "To-do".into()),
                 };
@@ -287,7 +281,7 @@ impl Activity {
             _ => deed.why.clone(),
         };
         let fits = match &deed.by {
-            Author::Rule { fits, .. } => Some(hub_app::words::capital(&words::fitting(fits))),
+            Author::Rule { fits, .. } => Some(capital(&words::fitting(fits))),
             _ => None,
         };
         if why.is_none() && fits.is_none() && deed.model.is_none() {
@@ -306,7 +300,7 @@ impl Activity {
                 .kind(Kind::Subtle)
                 .on_click(move |_, _, cx| go(Go::Rules, cx))
         });
-        let rows = DetailRows::new().reason(why).lines("Applies to", fits).model(deed.model.as_ref().map(model));
+        let rows = DetailRows::new().reason(why).lines("Applies to", fits).model(deed.model.as_ref().map(name_of));
         let buttons: Vec<_> = rules.into_iter().chain(input).collect();
         let buttons = (!buttons.is_empty()).then(|| div().flex().gap(px(4.)).ml(px(-8.)).children(buttons));
         Some(div().flex().flex_col().gap(px(4.)).pt(px(6.)).child(rows).children(buttons).into_any_element())
@@ -381,12 +375,5 @@ mod tests {
         ];
         assert_eq!(deeds(&did), "Sorted into Personal, marked as needs reply, added the label House");
         assert_eq!(deeds(&[]), "");
-    }
-
-    #[test]
-    fn it_says_whether_a_model_is_at_home() {
-        let by = AiChoice { name: "Claude Haiku 5.5".into(), provider: "Claude".into(), ..AiChoice::default() };
-        assert_eq!(model(&by), "Claude Haiku 5.5 (Claude, cloud)");
-        assert_eq!(model(&AiChoice { name: "Qwen".into(), at_home: true, ..by }), "Qwen (local)");
     }
 }

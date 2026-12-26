@@ -30,7 +30,6 @@ impl Account {
     /// what is only for this. Empty if they want nothing.
     ///
     /// What others at home write is not part of it, because it is about something that only this person has.
-    #[allow(dead_code, reason = "the work on incoming mail is about to begin with it")]
     pub async fn instructions(&self, topic: &Topic) -> anyhow::Result<String> {
         let shelf = self.own_shelf(true).await?;
         let about: Vec<AppliesTo> =

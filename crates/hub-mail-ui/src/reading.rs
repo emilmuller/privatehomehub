@@ -22,12 +22,14 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, HomeAssistant, Loaded, failure, go_to_screen_called, on_change, online, online_aside, open,
-    words::ago,
+    words::{ago, capital, short_time},
 };
 use hub_chat_ui::{
-    days::short_time,
+    Assistant,
+    handling::Arrivals,
     links::{is_meant, safe_links},
     look,
+    made::name_of,
 };
 use hub_client::{
     Error, Session,
@@ -53,6 +55,7 @@ use uuid::Uuid;
 
 use crate::{
     activity,
+    automatic::EMAIL,
     composer::{Composer, Done},
     designed::{Designed, Did, Made, expect, trackers_said, whole},
     ideas::ideas,
@@ -116,6 +119,8 @@ pub struct Reading {
     said: Option<(Tone, SharedString)>,
     /// What the hub would add because of it, once it has read it like a letter.
     letter: Option<(Uuid, Entity<Suggestions>)>,
+    /// What the assistant did with it by itself. It is asked for once somebody sees the conversation.
+    handled: Option<Entity<Arrivals>>,
     /// What came with the mails, in small.
     looks: Entity<Looks>,
     /// One of the files, over the whole window.
@@ -136,6 +141,8 @@ pub enum Wants {
     Change(Change),
     /// Its mails have been seen.
     Seen,
+    /// The assistant had marked this mail in it as read, but they would rather read it themselves.
+    Unread(Uuid),
     Sent(Uuid),
     /// Something that waits for its time should not leave after all, because somebody wants to change it.
     Edit(Uuid),
@@ -149,6 +156,11 @@ pub enum Wants {
 }
 
 impl EventEmitter<Wants> for Reading {}
+
+/// Whether the person has not seen all of it yet, also if the assistant has marked it as read for them.
+fn is_unseen(line: &ThreadLine) -> bool {
+    line.unread || line.read_by_assistant
+}
 
 /// The one to answer: the last that somebody else wrote.
 fn last_of(thread: &Thread) -> Option<Uuid> {
@@ -205,6 +217,7 @@ impl Reading {
             busy: None,
             said: None,
             letter: None,
+            handled: None,
             looks: Looks::of(cx),
             viewer: None,
         };
@@ -225,8 +238,9 @@ impl Reading {
     /// Somebody opens it.
     pub fn come(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_ahead = false;
+        self.show_handled(cx);
         match &self.thread {
-            Loaded::Ready(thread) if thread.line.unread => cx.emit(Wants::Seen),
+            Loaded::Ready(thread) if is_unseen(&thread.line) => cx.emit(Wants::Seen),
             Loaded::Ready(_) => {}
             Loaded::Loading => self.coming = Some(Coming::new(cx)),
             // It may work now.
@@ -247,6 +261,22 @@ impl Reading {
         }
     }
 
+    /// Whoever sees the conversation has seen what they were told about it.
+    fn show_handled(&mut self, cx: &mut Context<Self>) {
+        let thing = Thing::new(ThingKind::Mail, self.id);
+        let assistant = Assistant::listening(cx);
+        assistant.update(cx, |assistant, cx| assistant.read_about_thing(&thing, cx));
+        let this = cx.weak_entity();
+        self.handled.get_or_insert_with(|| {
+            cx.new(|cx| {
+                Arrivals::about(thing, EMAIL, cx).marks_unread(move |mail, cx| {
+                    let _ = this.update(cx, |_, cx| cx.emit(Wants::Unread(mail)));
+                    Task::ready(Ok(()))
+                })
+            })
+        });
+    }
+
     /// Asks for it, one time after the other. What is there already stays until the answer comes.
     fn load(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.is_loading, true) {
@@ -264,7 +294,7 @@ impl Reading {
                     Ok(thread) => {
                         let new = thread.mails.iter().filter(|mail| mail.unread).map(|mail| mail.id);
                         this.were_new.extend(new);
-                        if thread.line.unread && !this.is_ahead {
+                        if is_unseen(&thread.line) && !this.is_ahead {
                             cx.emit(Wants::Seen);
                         }
                         // Whoever came here from a search may have named one of its mails.
@@ -793,7 +823,7 @@ impl Reading {
                 .cursor_pointer()
                 .hover(|this| this.underline())
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Activity)))
-                .child(format!("Read by {}", activity::model(model)))
+                .child(format!("Read by {}", name_of(model)))
         });
         Some(
             div()
@@ -1158,7 +1188,7 @@ impl Reading {
                     )
                     .child(div().flex().child(details)),
             )
-            .child(div().flex_none().text_caption(&style).child(hub_app::words::capital(&ago(mail.at))))
+            .child(div().flex_none().text_caption(&style).child(capital(&ago(mail.at))))
             .children(trackers)
             .child(more);
         // Its words are there at once, and the page may not be.
@@ -1268,8 +1298,6 @@ impl Reading {
                 .py(px(16.))
                 .rounded(px(14.))
                 .bg(c.card)
-                .border_1()
-                .border_color(c.card_border)
                 .child(answer.clone())
                 .appears("answer")
                 .into_any_element();
@@ -1364,7 +1392,7 @@ impl Render for Reading {
                 .rounded(style.metrics.control_radius)
                 .bg(c.on_pane(c.card))
                 .border_1()
-                .border_color(c.card_border)
+                .border_color(c.edge)
                 .truncate()
                 .text_caption(&style)
                 .child(to)
@@ -1396,6 +1424,7 @@ impl Render for Reading {
                         )
                         .child(smooth("states").children(self.states(&thread, cx)))
                         .child(smooth("advice").children(self.advice(&thread, cx)))
+                        .children(self.handled.clone())
                         .child(smooth("letter").in_gap(px(12.)).children(letter))
                         .child(smooth("said").in_gap(px(12.)).children(said.map(IntoElement::into_any_element)))
                         .child(smooth("opening").in_gap(px(12.)).children(opening))
