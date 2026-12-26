@@ -64,7 +64,7 @@ use anyhow::Context as _;
 use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
 use hub_accounts::{Account, Accounts};
-use hub_ai::{Message, Reply, ToolDefinition, fill_in};
+use hub_ai::{Message, Reply, ToolDefinition};
 use hub_calendar::{CalendarError, Calendars};
 use hub_contacts::{Contacts, ContactsError};
 use hub_files::{Files, FilesError};
@@ -297,7 +297,7 @@ fn servers_of(account: &Account) -> Option<Servers> {
 impl Mail {
     /// Has a model write something down about mail, in a form of the hub. Without one nothing is written down, instead of
     /// asking for it again and again.
-    async fn write_down<T: DeserializeOwned + Default>(
+    async fn fill_in<T: DeserializeOwned + Default>(
         &self,
         user: Uuid,
         purpose: Purpose,
@@ -307,7 +307,7 @@ impl Mail {
     ) -> anyhow::Result<(T, Answered)> {
         let tools = std::slice::from_ref(&form);
         let ask = async |messages: &[Message]| (self.0.setup.sorter)(user, purpose, system, tools, messages).await;
-        let mut filled = fill_in(&form, vec![Message::user(facts)], ask, check).await?;
+        let mut filled = hub_ai::fill_in(&form, vec![Message::user(facts)], ask, check).await?;
         let written = filled.form.unwrap_or_else(|why| {
             tracing::warn!("Nothing about mail was written down with {}: {why}", form.name);
             T::default()

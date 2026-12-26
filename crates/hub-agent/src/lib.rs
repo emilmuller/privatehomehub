@@ -344,7 +344,7 @@ impl Shared {
             |one: Candidate| Candidate { model: Model { effort: Effort::Low, web_search: false, ..one.model }, ..one };
         let line: Vec<_> = line.into_iter().map(at_ease).collect();
         let (who, reply, request) = self.reply_in_turn(&line, occasion, &request).await?;
-        let dollars = cost(&who.model, reply.usage);
+        let dollars = hub_ai::cost(&who.model, reply.usage);
         Ok(Answered { reply, by: who.choice, request, dollars })
     }
 

@@ -264,7 +264,7 @@ impl Mail {
                 reason: Some("No one replied by the next day"),
             };
             let (form, answered): (Form, _) =
-                self.write_down(user, purpose, (PROMPT, tool()), facts, |_| None).await?;
+                self.fill_in(user, purpose, (PROMPT, tool()), facts, |_| None).await?;
             let by = By::new(Author::Sorter).asked(&answered);
             for (index, one) in sent.iter().enumerate() {
                 // Whatever it left out is not asked for again and again.

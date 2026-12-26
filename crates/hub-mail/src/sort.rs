@@ -179,7 +179,7 @@ impl Mail {
             let facts = self.describe(user, &store, &threads, &rules, &to_judge).await?;
             let purpose = Purpose { title: "Sorted new mail", reason: Some("New mail arrived") };
             let is_whole = |form: &Form| left_out(form.mails.iter().map(|entry| entry.number), threads.len());
-            let (form, answered) = self.write_down(user, purpose, (SORTER, tool()), facts, is_whole).await?;
+            let (form, answered) = self.fill_in(user, purpose, (SORTER, tool()), facts, is_whole).await?;
             for entry in form.mails {
                 let Some(at) = entry.number.checked_sub(1).filter(|at| *at < threads.len()) else { continue };
                 let thread = threads[at];
