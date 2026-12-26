@@ -101,9 +101,18 @@ impl MailPage {
         });
         let chips: Vec<_> = chips.collect();
         let chips = (!chips.is_empty()).then(|| div().flex().flex_wrap().gap(px(6.)).children(chips));
+        let subscriptions = (place == Place::Inbox(Some(Kind::News)) && words.is_empty()).then(|| {
+            let mailbox = self.mailbox;
+            Button::icon_only("subscriptions", Icon::Settings, "Manage subscriptions").on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.go_to(Here::Settings(Topic::Subscriptions), mailbox, window, cx);
+                },
+            ))
+        });
+        let right = div().flex().items_center().gap(px(4.)).children(subscriptions).children(filter);
         let head = match is_alone {
-            true => Toolbar::new(title).inner().bare().right(div().children(filter)).into_any_element(),
-            false => list_title(title, div().children(filter), cx).into_any_element(),
+            true => Toolbar::new(title).inner().bare().right(right).into_any_element(),
+            false => list_title(title, right, cx).into_any_element(),
         };
         let kinds = match place {
             Place::Inbox(kind) => Some(self.kinds(kind, cx)),
@@ -242,17 +251,8 @@ impl MailPage {
             });
         };
         let segments = Segmented::of("kinds", names.into(), at, pick);
-        let subscriptions = (here == Some(Kind::News)).then(|| {
-            let mailbox = self.mailbox;
-            Button::icon_only("subscriptions", Icon::Settings, "Manage subscriptions").on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.go_to(Here::Settings(Topic::Subscriptions), mailbox, window, cx);
-                },
-            ))
-        });
         // Large text can need more room than the list has.
-        let segments = div().id("kinds-room").min_w_0().overflow_x_scroll().child(segments);
-        div().flex().items_center().justify_between().child(segments).children(subscriptions).into_any_element()
+        div().id("kinds-room").flex().min_w_0().overflow_x_scroll().child(segments).into_any_element()
     }
 
     /// Lets everything in the list glide to where it is now.

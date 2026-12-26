@@ -461,7 +461,10 @@ async fn arrange(bob: &Session, post: &PretendMail, now: &ZonedDateTime) -> anyh
         anyhow::Ok(day.to_datetime(time(8, 0, 0, 0)).to_zoned_datetime(now.time_zone().clone())?.timestamp())
     };
     bob.change_mail(vec![about("The library misses three books")?], Change::Snooze(Some(morning(3)?))).await?;
-    let mailbox = bob.mailboxes().await?.first().context("bob has a mailbox")?.id;
+    let mailbox = bob.mailboxes().await?.into_iter().next().context("bob has a mailbox")?;
+    let signature = "Bob Berg\nSkogveien 12, Oslo".into();
+    bob.change_mailbox(mailbox.id, &MailboxDetails { signature, ..mailbox.details }).await?;
+    let mailbox = mailbox.id;
     let person = |(name, address): (&str, &str)| Party::new(name, address);
     let drafts = [
         (
@@ -476,7 +479,7 @@ async fn arrange(bob: &Session, post: &PretendMail, now: &ZonedDateTime) -> anyh
     for (to, subject, text, at) in drafts {
         let draft = bob.begin_mail(&NewDraft { mailbox: Some(mailbox), begins: None }).await?;
         let (to, subject, text) = (vec![person(to)], subject.into(), text.into());
-        let content = DraftContent { mailbox, to, cc: vec![], bcc: vec![], subject, text, event: None, answer: None };
+        let content = DraftContent { to, subject, text, ..DraftContent::new(mailbox) };
         bob.change_mail_draft(draft.id, &content).await?;
         if at.is_some() {
             bob.send_mail(draft.id, &SendDraft { at, ..SendDraft::default() }).await?;

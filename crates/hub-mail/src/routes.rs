@@ -73,6 +73,8 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/drafts/{id}/send", post(send))
         .route("/mail/drafts/{id}/stop", post(stop_sending))
         .route("/mail/drafts/{id}/restore", post(restore_draft))
+        .route("/mail/drafts/{id}/original", get(draft_original))
+        .route("/mail/drafts/{id}/original/pictures/{number}", get(draft_picture))
         .route("/mail/drafts/{id}/files/hub/{file}", post(attach_from_hub))
         .route("/mail/drafts/{id}/files/{index}", delete(detach))
         .route("/mail/drafts/{id}/files", post(attach).layer(DefaultBodyLimit::max(LARGEST_MAIL as usize)))
@@ -187,6 +189,18 @@ async fn remember(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) 
 
 async fn page(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<MailPage> {
     Ok(Json(mail.page(reader(&me), id).await?))
+}
+
+async fn draft_original(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<MailPage> {
+    Ok(Json(mail.draft_original(reader(&me), id).await?))
+}
+
+async fn draft_picture(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path((id, number)): Path<(Uuid, u32)>,
+) -> Result<Response, ApiError> {
+    Ok(as_bytes(mail.draft_picture(reader(&me), id, number).await?))
 }
 
 async fn show_pictures(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
