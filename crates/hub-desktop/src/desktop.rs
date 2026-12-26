@@ -12,8 +12,6 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use uuid::Uuid;
-
 use crate::{
     desk, drives,
     home::Home,
