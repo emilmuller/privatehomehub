@@ -1,5 +1,5 @@
 //! What has its place on a page that isn't a list, such as an event between the days of a month. When somebody moves it,
-//! here or on another device, it glides from where it was to where it is now, and something new comes into view softly.
+//! here or on another device, it glides from where it was to where it is now, and something new fades in.
 //!
 //! ```ignore
 //! let spots = settling("month", self.month, window, cx);
@@ -21,16 +21,10 @@ use gpui_kit::{
     Style, Window, div, point, px, relative, size,
 };
 
-use crate::{
-    motion::settle,
-    travel::{TRIP, share},
-};
+use crate::motion::{MOVES, Moves as _, ROOM};
 
 /// What a page shows doesn't all come at once. Until so long after it is opened, nothing on it is new.
 const OPENS: Duration = Duration::from_millis(900);
-const COMES: Duration = Duration::from_millis(220);
-/// How far below its place something new begins.
-const BELOW: Pixels = px(7.);
 
 /// What a page remembers. It doesn't matter in which part of the page something is, so it can go from one to another.
 #[derive(Default)]
@@ -119,11 +113,11 @@ impl Known {
             };
             known.spot = item.spot;
         }
-        known.from = known.from.filter(|(_, since)| now.duration_since(*since) < TRIP);
-        known.new = known.new.filter(|since| now.duration_since(*since) < COMES);
+        known.from = known.from.filter(|(_, since)| now.duration_since(*since) < MOVES.takes());
+        known.new = known.new.filter(|since| now.duration_since(*since) < ROOM.takes());
         known.at = match known.from {
             Some((from, since)) => {
-                let left = 1. - share(now.duration_since(since).as_secs_f32());
+                let left = 1. - MOVES.share(now.duration_since(since));
                 to.origin + point((from.x - to.origin.x) * left, (from.y - to.origin.y) * left)
             }
             None => to.origin,
@@ -178,9 +172,8 @@ impl Element for Settles {
         self.page.spots.borrow_mut().now.insert(self.key, known);
         let mut item = match known.new {
             Some(since) => {
-                let there = settle(now.duration_since(since).as_secs_f32() / COMES.as_secs_f32());
-                let below = BELOW * (1. - there);
-                div().size_full().relative().top(below).opacity(there).child(item).into_any_element()
+                let there = ROOM.share(now.duration_since(since));
+                div().size_full().opacity(there).child(item).into_any_element()
             }
             None => item,
         };
@@ -237,9 +230,9 @@ mod tests {
         assert_eq!((wider.from, wider.at), (None, at(40., 0.).origin), "only the window is wider");
         let moved = Known::next(Some(wider), &page(true).item(7, 1, div()), at(340., 90.), start);
         assert_eq!(moved.at, at(40., 0.).origin);
-        let half = Known::next(Some(moved), &page(true).item(7, 1, div()), at(340., 90.), start + TRIP / 3);
+        let half = Known::next(Some(moved), &page(true).item(7, 1, div()), at(340., 90.), start + MOVES.takes() / 3);
         assert!(half.at.x > px(140.) && half.at.y > px(20.), "{:?}", half.at);
-        let there = Known::next(Some(half), &page(true).item(7, 1, div()), at(340., 90.), start + TRIP);
+        let there = Known::next(Some(half), &page(true).item(7, 1, div()), at(340., 90.), start + MOVES.takes());
         assert_eq!((there.from, there.at), (None, at(340., 90.).origin));
     }
 

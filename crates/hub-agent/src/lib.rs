@@ -7,6 +7,7 @@
 mod account;
 mod allowed;
 mod answer;
+mod backs;
 mod begun;
 mod books;
 mod chat;
@@ -16,11 +17,13 @@ mod clock;
 mod computers;
 mod context;
 mod deeds;
+mod doubts;
 mod engines;
 mod finds;
 mod folder;
 mod groups;
 mod guides;
+mod handling;
 mod happenings;
 mod hidden;
 mod ideas;
@@ -40,6 +43,7 @@ mod programs;
 mod projects;
 mod recorder;
 mod routes;
+mod saved;
 mod secrecy;
 mod settings;
 mod show;
@@ -60,6 +64,7 @@ mod writing;
 
 pub use chat::{Kind, Member, OtherAi, Room, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
+pub use handling::Arrival;
 pub use happenings::Happening;
 pub use journal::Occasion;
 pub use mcp::AREA;
@@ -212,6 +217,10 @@ pub struct Shared {
     whereabouts: Whereabouts,
     post: Post,
     hands: deeds::Held,
+    /// Tells the apps what is new.
+    live: Live,
+    /// Deeds that somebody has undone since the hub was started. What is done after that belongs to another one.
+    undone: Mutex<HashSet<Uuid>>,
     stopping: AtomicBool,
 }
 
@@ -336,11 +345,11 @@ impl Shared {
         job: &'static str,
         occasion: &Occasion,
         system: &str,
-        question: String,
+        question: Message,
     ) -> Result<String, AskError> {
         const MOST: u32 = 6000;
         const MOST_THINKING: u32 = 3000;
-        let messages = [Message::user(question)];
+        let messages = [question];
         let request = |max_thinking| Request {
             system,
             messages: &messages,
@@ -391,7 +400,6 @@ struct Inner {
     shared: Arc<Shared>,
     books: PerAccount<Books>,
     private_homes: PrivateHomes,
-    live: Live,
     accounts: Mutex<HashMap<Uuid, Arc<OnceCell<Arc<Account>>>>>,
     /// What the AI says in chats without being asked right then.
     spoken: broadcast::Sender<Spoken>,
@@ -434,13 +442,14 @@ impl Agents {
             whereabouts: Whereabouts::new(),
             post: Post::default(),
             hands: Default::default(),
+            live: setup.live,
+            undone: Mutex::default(),
             stopping: AtomicBool::new(false),
         };
         let agents = Self(Arc::new(Inner {
             shared: Arc::new(shared),
             books: setup.databases.each("chats"),
             private_homes: setup.private_homes,
-            live: setup.live,
             accounts: Mutex::default(),
             spoken: broadcast::channel(256).0,
             closing: broadcast::channel(1).0,
@@ -520,6 +529,19 @@ impl Agents {
     /// Whether the owner has chosen an AI, so that somebody can be asked.
     pub fn is_ready(&self) -> bool {
         self.0.shared.settings.has_models()
+    }
+
+    /// Who runs the models that may read something for this person, such as `Anthropic`. Those at home are left out, because
+    /// nothing leaves the home on the way to them.
+    pub async fn sends_to(&self, user: Uuid, person: Uuid) -> anyhow::Result<Vec<String>> {
+        let wishes = self.account(user, person).await?.wishes().await?;
+        let mut all: Vec<String> = Vec::new();
+        for one in AiUse::ALL.into_iter().flat_map(|what| self.0.shared.settings.line(what, &wishes)) {
+            if !one.choice.at_home && !all.contains(&one.choice.provider) {
+                all.push(one.choice.provider);
+            }
+        }
+        Ok(all)
     }
 
     /// What all parts of the hub noticed for somebody, the AI among them.
@@ -603,7 +625,7 @@ impl Agents {
         // Searching the web would tell others what is in the request.
         let alone = |one: Candidate| Candidate { model: Model { web_search: false, ..one.model }, ..one };
         let line: Vec<_> = line.into_iter().map(alone).collect();
-        let answer = self.0.shared.few_words(&line, "few words", occasion, system, facts).await;
+        let answer = self.0.shared.few_words(&line, "few words", occasion, system, Message::user(facts)).await;
         answer.ok().filter(|text| !text.is_empty())
     }
 
@@ -648,7 +670,7 @@ impl Agents {
             WorksFor::Person { person, .. } => Some(person),
             WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
-        let news = self.0.live.listen(id, person);
+        let news = self.0.shared.live.listen(id, person);
         let groups = Groups::new(&works_for, self.0.shared.home.home.clone(), self.0.private_homes.clone());
         let own = person.map(|person| self.0.shared.own.open(id, person)).transpose()?;
         let account = Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news);

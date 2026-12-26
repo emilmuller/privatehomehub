@@ -7414,6 +7414,7 @@ dependencies = [
 name = "hub-changes"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "futures",
  "hub-dates",
@@ -8450,6 +8451,7 @@ dependencies = [
  "hub-papers-ui",
  "hub-sites",
  "hub-ui",
+ "hub-wiki-ui",
  "image",
  "jiff 1.1.1",
  "percent-encoding",

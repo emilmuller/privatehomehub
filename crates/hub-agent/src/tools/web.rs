@@ -316,7 +316,7 @@ const FOR_MAKERS: &[&str] = &[
 /// An address can carry data out of the house. Once the conversation knows something private, only addresses that
 /// somebody else came up with are free to open.
 pub async fn permission_to_open(work: &Work, address: &str) -> Result<Option<Request>, Failure> {
-    if !work.is_private() {
+    if !work.keeps_to_itself() {
         return Ok(None);
     }
     let url = match address.contains("://") {

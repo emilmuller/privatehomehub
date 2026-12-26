@@ -13,7 +13,7 @@ use hub_app::{online, words::capital};
 use hub_client::{Error, Hub, protocol::HubLink};
 use hub_setup::{Computer, Done, Place, Stage};
 use hub_ui::{
-    ActiveStyle, Button, Door, Icon, Link, Notice, StyledText, Tone, high, motion::Rise, progress_ring, share_ring,
+    ActiveStyle, Button, Door, Icon, Link, Notice, StyledText, Tone, high, motion::Appears, progress_ring, share_ring,
     smooth, switch,
 };
 use tokio::sync::mpsc::unbounded_channel;
@@ -279,9 +279,11 @@ impl Welcome {
         column()
             .child(heading("Where do you want to install the hub?", text, cx))
             .child(self.notice(cx))
-            .child(div().flex().flex_col().gap(px(10.)).children(
-                doors.into_iter().enumerate().map(|(turn, door)| div().child(door).rise(("place", turn), turn)),
-            ))
+            .child(
+                div().flex().flex_col().gap(px(10.)).children(
+                    doors.into_iter().enumerate().map(|(turn, door)| div().child(door).appears(("place", turn))),
+                ),
+            )
             .child(
                 div().text_caption(&cx.style()).child("You can move the hub and its data to another computer later."),
             )
@@ -376,7 +378,7 @@ impl Welcome {
                 .when(part > now, |this| this.text_color(style.colors.text_secondary))
                 .child(front)
                 .child(div().flex_1().min_w_0().truncate().child(words))
-                .rise(("part", turn), turn)
+                .appears(("part", turn))
         });
         let words: SharedString = match &making.stage {
             Stage::Doing(words) => format!("{words}.").into(),
@@ -447,7 +449,7 @@ fn numbered<const N: usize>(steps: [&'static str; N], cx: &Context<Welcome>) -> 
             .text_body(&style)
             .child(number)
             .child(div().flex_1().min_w_0().pt(px(4.)).child(words))
-            .rise(("step", turn), turn)
+            .appears(("step", turn))
     }))
 }
 

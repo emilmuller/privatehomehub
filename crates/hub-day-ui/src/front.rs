@@ -1,4 +1,5 @@
-//! What is on Home right now. The hub chooses it, see `hub-front`.
+//! What matters to somebody right now. The hub chooses it, see `hub-front`. Home shows all of it, and the widget "For you"
+//! the first thing that is not on the desktop anyway.
 //!
 //! Nothing moves while somebody looks at it. What the hub chose in the meantime waits until they look away, unless it is
 //! urgent, or they decided something themselves, here or in the settings. Only what is no longer true goes at once, and comes
@@ -12,7 +13,7 @@ use hub_client::{
     Session,
     protocol::front::{ChosenBy, HomeKind, HomePage, HomePlaced, HomeSize, HomeThing, HomeWish, Wish},
 };
-use hub_ui::region;
+use hub_ui::{on_desktop::has_place, region};
 
 /// Several things often change together, and they are fetched once.
 const SOON: Duration = Duration::from_millis(400);
@@ -194,6 +195,7 @@ impl Front {
                     Ok(_) => {
                         let back = move |session: Session| async move { session.want_on_home(&old).await.map(drop) };
                         match show == Some(false) {
+                            true if has_place(cx) => gone(format!("“{name}” won't be suggested again"), back, cx),
                             true => gone(format!("“{name}” is hidden from Home"), back, cx),
                             false => can_undo(back, cx),
                         }
@@ -311,8 +313,8 @@ fn meanwhile(shown: &HomePage, gone: &[(usize, HomePlaced)], new: &HomePage) -> 
 /// Why it is there, in one sentence.
 pub fn why(placed: &HomePlaced) -> &str {
     match (placed.by, placed.wish.show) {
-        (_, Some(true)) => "You always show this on Home",
-        (ChosenBy::Person, _) => "You chose this for Home",
+        (_, Some(true)) => "You always show this",
+        (ChosenBy::Person, _) => "You chose this",
         _ if placed.why.is_empty() => &placed.name,
         _ => &placed.why,
     }

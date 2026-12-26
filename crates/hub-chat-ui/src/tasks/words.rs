@@ -1,7 +1,7 @@
 //! When a task does its work and what that costs, in words.
 
 use hub_app::words::{ago, capital};
-use hub_client::protocol::ai::{AnswerWatch, Passing, PersonWatch, Schedule, Watch, When};
+use hub_client::protocol::ai::{AnswerWatch, Passing, PersonWatch, Schedule, TaskRun, Watch, When};
 use jiff::{Timestamp, tz::TimeZone};
 
 /// When it works, such as `Weekdays at 07:00 · Next on Thursday at 07:00`.
@@ -57,6 +57,15 @@ pub fn worked(schedule: &Schedule) -> String {
         _ => format!("${dollars:.2} in the last 30 days"),
     });
     [last, schedule.model.clone(), cost].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// How many things a run has changed. None if it only looked.
+pub fn changes(run: &TaskRun) -> Option<String> {
+    match run.did.len() {
+        0 => None,
+        1 => Some("1 change".into()),
+        count => Some(format!("{count} changes")),
+    }
 }
 
 fn soon(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
