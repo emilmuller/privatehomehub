@@ -11,11 +11,21 @@ jobs:
       matrix:
         os: [windows-2025, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      - run: cargo test -p hub-sandbox -- --nocapture --test-threads=1
-      - if: always()
-        run: cargo test -p hub-python -- --nocapture --test-threads=1
+      - run: cargo test -p hub-autostart -p hub-python -- --nocapture --test-threads=1
       - if: always()
         run: cargo test -p hub-local -- --test-threads=2
+  helper:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo test -p hub-helper -- --nocapture
+        env:
+          RUST_MIN_STACK: "8388608"
