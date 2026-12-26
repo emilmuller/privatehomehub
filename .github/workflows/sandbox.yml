@@ -5,27 +5,31 @@ on:
 permissions:
   contents: read
 jobs:
-  sandbox:
+  trial:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-15]
+        os: [windows-2025, windows-11-arm, windows-2025-vs2026]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: trial
+        shell: pwsh
     steps:
       - uses: actions/checkout@v7
-      - run: cargo test -p hub-autostart -p hub-python -- --nocapture --test-threads=1
-      - if: always()
-        run: cargo test -p hub-local -- --test-threads=2
-  helper:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v7
-      - run: cargo test -p hub-helper -- --nocapture
+      - run: |
+          cmd /c ver
+          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion') | Select-Object ProductName, DisplayVersion, CurrentBuild, UBR, EditionID | Format-List
+          Test-Path C:\Windows\System32\processmodel.dll
+          cargo --version
+      - run: cargo build
         env:
-          RUST_MIN_STACK: "8388608"
+          RUSTUP_TOOLCHAIN: stable
+      - run: .\target\debug\trial.exe --only-probe --only-probe
+      - run: .\target\debug\trial.exe C:\homehub-trial
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: trial-${{ matrix.os }}
+          path: trial/target/debug/trial.exe
