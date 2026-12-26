@@ -60,7 +60,7 @@ async fn within<T>(what: &str, mut look: impl FnMut() -> BoxFuture<'static, Opti
 }
 
 /// Waits until the conversations at a place are like this.
-async fn threads(session: &Session, place: Place, fits: fn(&[ThreadLine]) -> bool) -> Vec<ThreadLine> {
+async fn threads(session: &Session, place: Place, fits: impl Fn(&[ThreadLine]) -> bool) -> Vec<ThreadLine> {
     let session = session.clone();
     within("what should be in the list", move || {
         let session = session.clone();
