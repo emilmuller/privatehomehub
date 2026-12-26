@@ -5,18 +5,18 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, Role, SharedString, Toggled, WeakEntity, Window, div, px};
 use hub_client::protocol::calendar::{ReadText, Repeat, TaskRepeat, When};
-use hub_dates::{read::read_event, without_end};
+use hub_dates::{
+    read::read_event,
+    rule::{Fields, InMonth, Unit},
+    weekday_name, without_end,
+};
 use hub_ui::{
     ActiveStyle, Button, Choice, Field, Icon, Segmented, StyledText, close_dialog, date_state, dialog_buttons,
     dialog_content, high, region,
 };
 use jiff::civil::{Date, Weekday};
 
-use crate::{
-    Preview, RepeatChoice, end_fields,
-    rule::{Fields, InMonth, Unit, name_of},
-    usual_end,
-};
+use crate::{Preview, RepeatChoice, end_fields, usual_end};
 
 pub struct Custom {
     choice: WeakEntity<RepeatChoice>,
@@ -200,7 +200,7 @@ impl Custom {
         let first = region().first_weekday;
         let days = (0..7).map(|after| first.wrapping_add(after)).map(|day: Weekday| {
             let picked = self.fields.weekdays.contains(&day);
-            let name = name_of(day);
+            let name = weekday_name(day);
             let toggle = cx.listener(move |this, _, window, cx| {
                 match this.fields.weekdays.iter().position(|known| *known == day) {
                     // It has to be on some day.

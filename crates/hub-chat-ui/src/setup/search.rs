@@ -12,8 +12,7 @@ use hub_ui::{
     ActiveStyle, Button, Card, Choice, Field, Icon, Notice, Picked, StyledText, Tone, motion::Appears, progress_ring,
     smooth,
 };
-
-use crate::offers::{is_for_meaning, is_reranker};
+use hub_views::models::{is_for_meaning, is_reranker};
 
 /// How often to look how far it is, while it is on its way and otherwise.
 const SOON: Duration = Duration::from_secs(2);

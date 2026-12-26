@@ -3,7 +3,7 @@
 //! It is made like the desktop of a Mac: a whole and sharp picture, with panes of clear glass on it. From top to bottom there
 //! are the greeting with the day in a sentence, one row of panes, and the [`dock`] with every page.
 //!
-//! [`front`] knows what the hub chose, and keeps it still while somebody looks. [`tiles`] says which panes that makes,
+//! [`front`] knows what the hub chose, and keeps it still while somebody looks. [`tiles`] how wide its panes are,
 //! [`things`] draws them, and [`by_hand`] is what somebody can do with them. [`bar`] is the top of the window. A photo is
 //! one of the things too: it can be behind all the others, on a pane, or not there.
 //!
@@ -46,7 +46,7 @@ use crate::{
 };
 use dock::{Dock, Stands};
 use hub_day_ui::Front;
-use tiles::Pane;
+use hub_views::home::{Pane, panes};
 
 /// Between the panes and the edges, in a narrow window that has no room to give away, and in a wide one with plenty.
 const EDGE: Pixels = px(24.);
@@ -258,8 +258,8 @@ impl Home {
             let content = self.by_hand(placed, content).h_auto();
             div().pb(GAP).child(content).appears("danger")
         });
-        let panes = Pane::of(there.into_iter().filter(|placed| !self.is_dangerous(placed, cx)).collect());
-        let wide: Vec<_> = panes.iter().map(|pane| pane.wide(self.is_list(pane, cx))).collect();
+        let panes = panes(there.into_iter().filter(|placed| !self.is_dangerous(placed, cx)).collect());
+        let wide: Vec<_> = panes.iter().map(|pane| tiles::width(pane, self.is_list(pane, cx))).collect();
         let mut places = stand(&wide, room.width, high(PANE), GAP);
         if room.width >= NARROW {
             // A row that would only be there after scrolling is left out. The most important things come first.
@@ -269,7 +269,7 @@ impl Home {
         let mut row = shelf("things").from_bottom(self.is_on_picture).leaves(|cx| ground(TILE_RADIUS, false, cx));
         for (pane, place) in panes.iter().zip(places) {
             let content = self.pane(pane, place.size, window, cx);
-            row = row.pane(pane.key(), place, ground(TILE_RADIUS, false, cx), content);
+            row = row.pane(tiles::key(pane), place, ground(TILE_RADIUS, false, cx), content);
         }
         let headline = headline.first().map(|placed| {
             let content = self.headline(placed.size, window.viewport_size().width, cx);

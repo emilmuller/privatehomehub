@@ -3,7 +3,6 @@
 mod backups;
 mod bring;
 mod choose;
-mod collage;
 mod cover;
 mod designed;
 mod edit;
@@ -30,13 +29,11 @@ mod today;
 mod together;
 mod uploads;
 mod viewer;
-mod wall;
 mod when_where;
 
 pub use backups::BACKUPS;
 pub use bring::{open_by_id, save, upload_into};
 pub use choose::{choose_one_photo, choose_photos};
-pub use collage::{Fill, Tile, arrange};
 pub use cover::photo as photo_filling;
 pub use designed::designed_photo;
 pub use element::{Shown, element, files_in, photos_in, photos_of};

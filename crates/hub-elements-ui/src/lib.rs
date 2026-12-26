@@ -41,7 +41,7 @@ pub use figures::{ready, with_figures};
 pub use gallery::Gallery;
 pub use live::{Live, Program, Room};
 pub use own::{Pressed, asks, draws, press, shows_photos};
-pub use screens::{SCREEN, Screens, Whereabouts};
+pub use screens::{SCREEN, Screens};
 
 use hub_ui::Icon;
 

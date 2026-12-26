@@ -1,6 +1,6 @@
 //! The screens for talking to the hub's AI.
 //!
-//! - [`talk`] turns what the hub sends into what people see. It draws nothing, so it can be tested without a window.
+//! - `hub_views::conversation` turns what the hub sends into what people see, and `signs` has the icons and pictures for it.
 //! - `assistant` is everything the app knows about the chats and projects, for all windows that show something of them.
 //! - `transcript` draws one chat, `timeline` puts the days and what was said without being asked into it, and `composer` is
 //!   where people write.
@@ -55,7 +55,6 @@ pub mod model_input;
 pub mod motion;
 mod naming;
 mod news;
-pub mod offers;
 mod own_hands;
 mod page;
 mod places;
@@ -64,10 +63,10 @@ mod preview;
 mod project;
 mod saved;
 mod setup;
+mod signs;
 mod skill;
 mod start;
 mod take_over;
-pub mod talk;
 pub mod tasks;
 mod terminal;
 mod timeline;
@@ -93,6 +92,7 @@ pub use model::{ModelInUse, where_it_goes};
 pub use naming::Naming;
 pub use page::{AtField, PANEL, PANEL_RADIUS, Page, at_field, begin, panel, show, when_at_field};
 pub use setup::MODELS;
+pub use signs::mood;
 pub use transcript::{InChat, Moved, Shape, Transcript};
 
 /// Chats with the assistant, and the projects they belong to.

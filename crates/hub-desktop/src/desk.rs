@@ -18,8 +18,10 @@ use hub_app::{
     keep_windows_for_later, nudge, online, open::ShowText, own_section, reopen_windows, show, show_and, show_window,
     shown_in, usual_place,
 };
-use hub_screens_ui::{Screens, Whereabouts, section_thing};
+use hub_client::here::{Again, Start, try_again};
+use hub_screens_ui::{Screens, section_thing};
 use hub_ui::{close_dialogs, on_desktop, scroll_to_place};
+use hub_views::screens::Whereabouts;
 
 use crate::{
     NAME, as_apps, assistant_panel, at_taskbar,
@@ -34,7 +36,7 @@ use crate::{
     settings::Settings,
     single::Ask,
     start_by_itself, wallpaper,
-    welcome::{Again, Arrival, Start, try_again},
+    welcome::Arrival,
 };
 
 /// The name of the window with Home, under which its place is remembered.

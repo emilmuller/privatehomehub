@@ -1,7 +1,7 @@
 //! Which models the app suggests, with what providers really offer.
 
-use hub_chat_ui::offers::{Purpose, add, best, remove, small, title, to_talk};
-use hub_client::protocol::ai::{AiOffer, AiProtocol, AiProvider, AiSettings};
+use hub_protocol::ai::{AiOffer, AiProtocol, AiProvider, AiSettings};
+use hub_views::models::{Purpose, add, best, remove, small, title, to_talk};
 
 fn offers(names: &[&str]) -> Vec<AiOffer> {
     let offer = |name: &&str| AiOffer {

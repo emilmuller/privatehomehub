@@ -24,11 +24,12 @@ use hub_client::protocol::{
     ai::{Computer, Content, Freedom, computers::Ask},
 };
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Mood, Picked, SendButton, Sends, StyledText, go_on_with, halo,
-    high, menu,
+    ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, SendButton, Sends, StyledText, go_on_with, halo, high,
+    menu,
     motion::{Moves as _, USUAL, ease, mix},
     progress_ring, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
+use hub_views::conversation::{Doing, listening};
 
 use uuid::Uuid;
 
@@ -36,7 +37,7 @@ use crate::{
     attached::{self, Attached, AttachedFile, Found},
     hands::{self, Where, name},
     mention::{self, Mention},
-    talk::listening,
+    signs::mood,
     transcript::WIDTH,
     workplace::Workplace,
 };
@@ -53,7 +54,7 @@ pub struct Composer {
     /// It is all that a small window has, which looks like a field then.
     pub is_bare: bool,
     /// What the assistant does, where its icon stands in the field.
-    pub icon: Option<(Mood, usize)>,
+    pub icon: Option<(Doing, usize)>,
     /// The AI asked something, and what is written here is the answer.
     pub is_answering: bool,
     /// Where the AI may work.
@@ -810,7 +811,7 @@ impl Render for Composer {
         let more = self.more_menu(cx);
         // It stands where people look for who listens.
         let icon = self.icon.map(|doing| {
-            let (mood, letters) = listening(doing, self.written(cx));
+            let (mood, letters) = mood(listening(doing, self.written(cx)));
             let icon = HomeAssistant::face("icon", px(26.), cx).mood(mood).letters(letters);
             div().flex().flex_none().items_center().h(writing_height(&style)).pl(px(8.)).child(icon)
         });
