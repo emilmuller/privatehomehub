@@ -12,16 +12,15 @@ use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
     ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picture,
     Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, cheer, fitting_icon, high, list_room, motion::Appears,
-    page_width, paper, progress_ring, screen, side, side_heading, side_icon, side_item, side_title, smooth, wide,
-    with_list,
+    page_width, paper, progress_ring, region, screen, side, side_heading, side_icon, side_item, side_title, smooth,
+    wide, with_list,
 };
+use hub_views::house::{self, Note, Room, Weight, notes, rooms};
 
 use crate::{
-    HOUSE, PLUGINS, controls,
-    notes::{Note, Weight, notes, warmth},
+    HOUSE, PLUGINS, controls, signs,
     state::{House, act},
     tile::{Tiles, menu},
-    words,
 };
 
 const LIST: &str = "house-rooms-list";
@@ -32,47 +31,6 @@ const WIDEST: f32 = 1180.;
 const BETWEEN: f32 = 28.;
 /// From this many devices without a room on, it is work to sort them.
 const MANY: usize = 4;
-
-/// What stands under each other for one room, or for everything that is in none.
-struct Room<'a> {
-    name: Option<&'a str>,
-    scenes: Vec<&'a Device>,
-    /// What can be used.
-    tiles: Vec<&'a Device>,
-    /// What can only be looked at.
-    readings: Vec<&'a Device>,
-    /// Both, of what nobody looks for.
-    more: Vec<&'a Device>,
-    warmth: Option<(f64, String)>,
-}
-
-/// The room with the most in it first, and what is in none of them at the end.
-fn rooms(all: &[Device], with_hidden: bool) -> Vec<Room<'_>> {
-    let shown: Vec<&Device> = all.iter().filter(|device| with_hidden || !device.hidden).collect();
-    let mut names: Vec<Option<&str>> = shown.iter().map(|device| device.room.as_deref()).collect();
-    names.sort_by_key(|name| (name.is_none(), name.map(str::to_lowercase)));
-    names.dedup();
-    let room = |name: Option<&'_ str>| {
-        let here: Vec<&Device> = shown.iter().copied().filter(|device| device.room.as_deref() == name).collect();
-        let of = |wanted: &dyn Fn(&Device) -> bool| -> Vec<&Device> {
-            let mut some: Vec<&Device> = here.iter().copied().filter(|device| wanted(device)).collect();
-            some.sort_by_key(|device| (device.kind, device.name.to_lowercase()));
-            some
-        };
-        let is_scene = |device: &Device| device.kind == DeviceKind::Scene;
-        Room {
-            scenes: of(&|device| !device.minor && is_scene(device)),
-            tiles: of(&|device| !device.minor && !is_scene(device) && !device.can.is_empty()),
-            readings: of(&|device| !device.minor && !is_scene(device) && device.can.is_empty()),
-            more: of(&|device| device.minor),
-            warmth: name.and_then(|_| warmth(&here)),
-            name: None,
-        }
-    };
-    let mut rooms: Vec<_> = names.into_iter().map(|name| Room { name, ..room(name) }).collect();
-    rooms.sort_by_key(|room| (room.name.is_none(), std::cmp::Reverse(room.tiles.len())));
-    rooms
-}
 
 /// What a room looks like in the list. Many of them are the name of an icon.
 fn sign_of(room: &str) -> Icon {
@@ -126,7 +84,8 @@ impl HousePage {
         });
         let items =
             rooms.iter().filter_map(|room| Some((room.name?, room))).enumerate().map(|(index, (name, room))| {
-                let count = room.warmth.as_ref().map(|(value, unit)| words::measure(*value, Some(unit)).into());
+                let count =
+                    room.warmth.as_ref().map(|(value, unit)| house::measure(*value, Some(unit), region()).into());
                 let to = name.to_owned();
                 let is_here = self.room.as_deref() == Some(name);
                 let front = side_icon(sign_of(name), cx);
@@ -219,7 +178,7 @@ impl HousePage {
         });
         let has_heading = name.is_some() || off.is_some();
         let warm = room.warmth.as_ref().filter(|_| !is_alone);
-        let warm = warm.map(|(value, unit)| words::measure(*value, Some(unit)));
+        let warm = warm.map(|(value, unit)| house::measure(*value, Some(unit), region()));
         let heading = has_heading.then(|| {
             div()
                 .flex()
@@ -284,7 +243,7 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
         div()
             .id(SharedString::from(format!("{key} reading {index}")))
             .role(gpui_kit::Role::Button)
-            .aria_label(format!("{}. {}", device.name, words::how(device)))
+            .aria_label(format!("{}. {}", device.name, house::how(device, region())))
             .relative()
             .flex()
             .flex_none()
@@ -303,13 +262,13 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
                 menu(&menued, event.position, window, cx);
             })
             .child(paper(px(17.)))
-            .child(words::icon(device).size(px(16.)).flex_none())
+            .child(signs::icon(device).size(px(16.)).flex_none())
             .child(
                 div()
                     .flex_none()
                     .text_strong(&style)
                     .when(is_lively, |this| this.text_color(c.accent_text))
-                    .child(words::how(device)),
+                    .child(house::how(device, region())),
             )
             .child(div().min_w_0().truncate().text_caption(&style).child(device.name.clone()))
     });
@@ -337,7 +296,7 @@ impl RenderOnce for Scene {
             .use_keyed_state((ElementId::from(id.clone()), "icon"), cx, |_, _| fitting_icon(&device.name, &[], None));
         let icon = match guess.read(cx) {
             Some(emoji) => Picture::new(emoji).size(px(19.)).into_any_element(),
-            None => words::icon(&device).size(px(18.)).into_any_element(),
+            None => signs::icon(&device).size(px(18.)).into_any_element(),
         };
         let icon = div()
             .relative()
@@ -373,7 +332,7 @@ impl RenderOnce for Scene {
                     .active(|this| this.bg(c.subtle_pressed))
                     .reachable(cx)
                     .on_click(move |_, window, cx| {
-                        if let Some(command) = words::by_click(&device) {
+                        if let Some(command) = house::by_click(&device) {
                             act(&device, command, window, cx);
                             done.update(cx, |done, _| *done += 1);
                         }
@@ -424,7 +383,7 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
             .when_some(first.filter(|_| note.devices.len() == 1), |this, device| {
                 this.on_click(move |_, window, cx| controls::open(&device, window, cx))
             })
-            .child(note.icon.size(px(20.)).flex_none())
+            .child(signs::named(note.icon).size(px(20.)).flex_none())
             .child(div().min_w_0().truncate().text_strong(&style).child(note.words))
             .children(act_on)
     });
@@ -507,7 +466,7 @@ impl HousePage {
             .collect();
         let title: SharedString = here.unwrap_or("All devices").to_owned().into();
         let detail = shown.first().filter(|_| is_alone).and_then(|room| room.warmth.as_ref());
-        let detail = detail.map(|(value, unit)| words::measure(*value, Some(unit))).unwrap_or_default();
+        let detail = detail.map(|(value, unit)| house::measure(*value, Some(unit), region())).unwrap_or_default();
         let scenes = rooms.iter().find(|room| room.name.is_none() && !is_alone).and_then(|room| scenes(&room.scenes));
         // Rooms with little in them share a line, or most of the page would be empty.
         let is_small = |room: &Room<'_>| room.tiles.len() <= 2;
@@ -533,7 +492,7 @@ impl HousePage {
                 }
             }
         }
-        let known = known(notes(&here_now), all, cx);
+        let known = known(notes(&here_now, region()), all, cx);
         let content = div().id("house").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(32.)).child(
             div()
                 .flex()
@@ -566,37 +525,12 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     }
     found.sort_by_key(|(is_far, device)| (*is_far, device.kind, device.name.to_lowercase()));
     let hits = found.into_iter().take(6).map(|(_, device)| {
-        let how = words::how(&device);
+        let how = house::how(&device, region());
         let note: Vec<String> =
             device.room.clone().into_iter().chain(Some(how).filter(|how| !how.is_empty())).collect();
-        Hit::new(words::icon(&device), device.name.clone(), note.join(" · "), move |window, cx| {
+        Hit::new(signs::icon(&device), device.name.clone(), note.join(" · "), move |window, cx| {
             controls::open(&device, window, cx);
         })
     });
     Task::ready(hits.collect())
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-    use crate::state::tests::device;
-
-    #[test]
-    fn everything_has_its_place() {
-        let all = [
-            device(json!({ "name": "Roof", "can": ["on"] })),
-            device(json!({ "name": "Spots", "room": "kitchen", "can": ["on", "off"] })),
-            device(json!({ "name": "Battery", "room": "kitchen", "kind": "sensor", "minor": true })),
-            device(json!({ "name": "Air", "room": "Bath", "kind": "sensor", "what": "temperature", "value": 23 })),
-            device(json!({ "name": "Old", "room": "Attic", "hidden": true })),
-        ];
-        let names = |with_hidden| rooms(&all, with_hidden).iter().map(|room| room.name).collect::<Vec<_>>();
-        assert_eq!(names(false), [Some("kitchen"), Some("Bath"), None]);
-        assert_eq!(names(true)[1], Some("Attic"));
-        let rooms = rooms(&all, false);
-        assert_eq!((rooms[1].readings.len(), rooms[1].warmth.clone()), (1, Some((23., "°C".into()))));
-        assert_eq!((rooms[0].tiles.len(), rooms[0].more.len()), (1, 1));
-    }
 }

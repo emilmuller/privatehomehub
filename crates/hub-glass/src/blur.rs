@@ -190,6 +190,7 @@ mod tests {
             sides: 0.,
             shadow: Shadow::default(),
             light: Light::default(),
+            arrow: None,
         };
         Pane::new(&glass, place, [0., 0., 10_000., 10_000.], 1.)
     }

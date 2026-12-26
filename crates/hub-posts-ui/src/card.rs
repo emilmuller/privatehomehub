@@ -20,7 +20,9 @@ use hub_client::{
 use hub_elements_ui::written::Writings;
 use hub_files_ui::{Room, Shelf, Shot, show_photos};
 use hub_talk_ui::Conversation;
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Link, Picked, RightClickMenu, StyledText, Sure, menu, smooth};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Card, Icon, Kind, Link, Picked, RightClickMenu, StyledText, Sure, menu, smooth,
+};
 
 use crate::{
     audience::{Friends, in_words},
