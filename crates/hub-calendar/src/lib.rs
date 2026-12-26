@@ -43,8 +43,7 @@ use hub_protocol::{
     Audience,
     calendar::{
         Agenda, AgendaRequest, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar, EditEvent, Event,
-        EventDetails, EventDraft, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview, SpecialDay,
-        TouchProvided,
+        EventDetails, EventDraft, NewCalendar, ProviderAbout, ReadText, SpecialDay, TouchProvided,
     },
     colors,
 };
@@ -123,6 +122,11 @@ impl Stores {
         std::iter::once(&self.family).chain(&self.own)
     }
 
+    /// The same in the order in which to look for something by its id, see [`PrivateHomes::everywhere`].
+    fn for_one(&self) -> impl Iterator<Item = &Store> {
+        self.own.iter().chain([&self.family])
+    }
+
     /// Whoever is not in a circle does not hear that there is one.
     fn of(&self, audience: Audience) -> Result<&Store> {
         self.all().find(|store| store.audience == audience).ok_or(CalendarError::NotFound)
@@ -137,7 +141,7 @@ impl Stores {
     }
 
     async fn calendar(&self, id: Uuid) -> Result<Calendar> {
-        let found = try_join_all(self.all().map(|store| store.calendar(id))).await?;
+        let found = try_join_all(self.for_one().map(|store| store.calendar(id))).await?;
         found.into_iter().flatten().next().ok_or(CalendarError::NotFound)
     }
 
@@ -190,7 +194,7 @@ impl Stores {
     }
 
     async fn event(&self, id: Uuid) -> Result<(&Store, Row)> {
-        for store in self.all() {
+        for store in self.for_one() {
             if let Some(row) = store.event(id).await? {
                 return Ok((store, row));
             }
@@ -274,9 +278,9 @@ impl Calendars {
         (providers, ties): (Providers, Ties),
         accounts: Accounts,
         live: Live,
+        journal: Journal,
     ) -> Self {
         let (undos, worker) = Default::default();
-        let journal = Journal::new(family.clone(), private.clone());
         Self { family, private, homes, internet, providers, ties, undos, accounts, live, journal, worker }
     }
 
@@ -500,7 +504,8 @@ impl Calendars {
             let (arrive, leave) = move_between(before, changes, calendar.id);
             // First where it goes, then where it was: an interruption leaves it twice, but never loses it.
             let arrived = self.save(target, arrive).await?;
-            let left = self.save(source, leave).await?;
+            self.know_people_in(source, &leave).await?;
+            let left = source.give_away(leave).await?;
             vec![(target.audience, arrived), (source.audience, left)]
         };
         if let Some(coming) = &coming {
@@ -522,6 +527,12 @@ impl Calendars {
 
     /// Returns what takes the changes back.
     async fn save(&self, store: &Store, changes: Vec<Change>) -> Result<Vec<Back>> {
+        self.know_people_in(store, &changes).await?;
+        store.change(changes).await
+    }
+
+    /// Makes sure that whoever comes to these can be linked to there.
+    async fn know_people_in(&self, store: &Store, changes: &[Change]) -> Result<()> {
         let people: Vec<Uuid> = changes
             .iter()
             .filter_map(|change| match change {
@@ -530,8 +541,7 @@ impl Calendars {
             })
             .flatten()
             .collect();
-        store.know_people(&self.family, &people).await?;
-        store.change(changes).await
+        store.know_people(&self.family, &people).await
     }
 
     /// Reads an event written in plain English. Nothing is saved. `household` is everyone who has calendars here.
@@ -598,16 +608,6 @@ impl Calendars {
 /// The days of the catalogue with the next times they happen.
 pub fn special_days(from: Date, zone: &TimeZone) -> Vec<SpecialDay> {
     catalogue::all().iter().map(|day| day.info(from, zone)).collect()
-}
-
-/// What a repeat would do, in words and in dates.
-pub fn preview(preview: &PreviewRepeat, zone: &TimeZone) -> Result<RepeatPreview> {
-    let (when, repeat) = hub_dates::tidy_rule(&preview.when, &preview.repeat, zone)?;
-    let next = hub_dates::next(&when, &repeat, 6, zone)?;
-    Ok(RepeatPreview {
-        description: hub_dates::describe(&when, &repeat),
-        next: next.into_iter().map(|happening| happening.when).collect(),
-    })
 }
 
 /// The whole series an event belongs to, and which occurrence of it was meant.

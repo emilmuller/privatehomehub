@@ -14,7 +14,8 @@
 //! - **Many can write at once.** A change says which lines somebody saw and what they made of them. It is worked into the
 //!   page as it is by then. If two change the same line, both stay until somebody takes one away.
 //! - **The AI is told what to do in the same place.** Some pages are [instructions](instructions), for everything or only for
-//!   something such as mail. A line there rests on what a person said, and on nothing that comes from outside.
+//!   something such as mail. A line there rests on what a person said, and on nothing that comes from outside. The skills
+//!   of the AI are such pages as well, and can have [files](files).
 //! - **Each has their own.** There is a wiki for the family, one for each account, one for each circle of people at home and
 //!   one for each chat that the AI is in, each in a database of its own. What is private to a person never gets into the
 //!   one of the family.
@@ -27,6 +28,7 @@ mod care;
 mod check;
 mod data;
 mod edit;
+mod files;
 mod finds;
 mod history;
 mod instructions;
@@ -66,6 +68,7 @@ use uuid::Uuid;
 pub use activity::Edited;
 pub use check::{has_id, says};
 pub use data::{Data, OnPage, Viewing, Visit, Wrong};
+pub use files::{Brought, PageFile};
 pub use finds::{MEMOS, PAGES, add_to};
 pub use instructions::{FOLDER as INSTRUCTIONS, Told, Topics};
 pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};

@@ -4,6 +4,7 @@
 //! Texts are [`Arc<str>`], because the rows are made anew with every word that comes.
 
 pub mod acts;
+pub mod begin;
 pub mod code;
 pub mod json;
 pub mod made;
@@ -380,6 +381,17 @@ impl Step {
         self.state == StepState::Failed
     }
 
+    /// Whether there is more to see than its words. In a chat with others, what is behind a step comes only when somebody
+    /// wants to see it.
+    pub fn has_more(&self, is_in_chat: bool) -> bool {
+        let is_known = !(self.input.is_empty()
+            && self.output.is_empty()
+            && self.changes.is_empty()
+            && self.sent.is_empty()
+            && self.record.acts.is_empty());
+        self.kind != StepKind::Thinking && (is_known || (is_in_chat && !self.call.is_empty()))
+    }
+
     /// What it does, or did once it is over.
     pub fn words(&self) -> Arc<str> {
         match self.state {
@@ -648,6 +660,7 @@ impl Talk {
             effort: None,
             project: None,
             computer: None,
+            also_on: Vec::new(),
             task: None,
             archived: false,
             created_at: at,
@@ -1091,6 +1104,8 @@ impl Talk {
             | WaitsFor::Folder { .. }
             | WaitsFor::Preview { .. }
             | WaitsFor::TakeOver { .. }
+            | WaitsFor::Form { .. }
+            | WaitsFor::Connect { .. }
             | WaitsFor::SignIn(_) => true,
             WaitsFor::Computer { .. } => false,
         };
@@ -1325,8 +1340,9 @@ impl StepKind {
             "browser_open" | "browser_use" | "browser_look" | "browser_confirm" | "browser_take_over"
             | "browser_sites" | "visit_site" => Self::Browser,
             "search" => Self::Search,
-            "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember" | "forget"
-            | "use_people" | "use_history" => Self::Knowledge,
+            "write_page" | "leave_out" | "save_detail" | "remember" | "forget" | "use_people" | "use_history" => {
+                Self::Knowledge
+            }
             "create_schedule" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" | "save_element" | "preview_design" => Self::Screen,
             "show" => Self::Showing,

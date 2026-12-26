@@ -17,8 +17,7 @@ pub const QUESTION: &str = "You arrange the home screen of a family's home syste
 that could be on it right now, each with a number, the sizes it can have, and what it says. You choose what this person \
 sees, in which order, and how large.
 
-The page is one calm row that they take in at a glance. What needs someone and what is left to set up shares the first \
-place in it, as a list. Beside that there is room for three other things, and two are often better. The summary of the \
+The page is one calm row that they take in at a glance. What needs someone shares the first place in it, as a list. Beside that there is room for three other things, and two are often better. The summary of the \
 day is the headline above the row, and takes no place in it.
 
 Choose what is worth a look at this time of the day. In the morning that is what the day brings and what to take along. \
@@ -61,7 +60,10 @@ pub fn facts(table: &Table, asked: &Asked, habits: &[String]) -> String {
         Part::of(now.time()).words(),
     );
     for (number, offer) in offers(table) {
-        let sizes: Vec<&str> = offer.sizes.iter().map(|size| name(*size)).collect();
+        // They have chosen how large it is.
+        let wanted = table.wish(offer).size.filter(|_| !offer.is_behind());
+        let sizes = wanted.map_or_else(|| offer.sizes.to_vec(), |size| vec![size]);
+        let sizes: Vec<&str> = sizes.into_iter().map(name).collect();
         let says = if offer.facts.is_empty() { String::new() } else { format!(" Says: {}", one_line(&offer.facts)) };
         let only = if sizes.len() == 1 { "only " } else { "" };
         let (sizes, worth) = (format!("{only}{}", sizes.join(" or ")), offer.worth.words());
@@ -146,7 +148,12 @@ pub fn name(size: HomeSize) -> &'static str {
 /// What people often open now, in words.
 pub fn habits(table: &Table, opened: &[String]) -> Vec<String> {
     let named = |opened: &String| {
-        let offer = table.offers.iter().find(|offer| key(&offer.thing) == *opened)?;
+        // Whoever opens a program often, cares about what it has on its widgets.
+        let is_it = |offer: &&Offer| {
+            let name = key(&offer.thing);
+            name.strip_prefix(opened).is_some_and(|rest| rest.is_empty() || rest.starts_with('@'))
+        };
+        let offer = table.offers.iter().find(is_it)?;
         Some(offer.name.clone())
     };
     opened.iter().filter_map(named).collect()

@@ -24,6 +24,8 @@ pub struct Overview {
     /// What was done to the pages lately.
     activity: Entity<Activity>,
     questions: Loaded<Vec<WikiQuestion>>,
+    /// The suggested instruction that is on its way to the hub.
+    adding: Option<Uuid>,
     answering: Option<Answering>,
     trouble: Option<SharedString>,
 }
@@ -53,6 +55,7 @@ impl Overview {
             pages: pages.clone(),
             activity: cx.new(|cx| Activity::of(Area::Wiki, cx)),
             questions: Loaded::Loading,
+            adding: None,
             answering: None,
             trouble: None,
         }
@@ -115,6 +118,33 @@ impl Overview {
         cx.notify();
     }
 
+    /// Makes the instruction that the hub suggests one of theirs.
+    fn accept(&mut self, of: Audience, id: Uuid, cx: &mut Context<Self>) {
+        if self.adding.replace(id).is_some() {
+            return;
+        }
+        self.trouble = None;
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.accept_wiki_suggestion(of, id).await });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                this.adding = None;
+                match answer {
+                    Ok(_) => {
+                        if let Loaded::Ready(questions) = &mut this.questions {
+                            questions.retain(|question| question.id != id);
+                        }
+                    }
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn review(&self, subjects: &[Subject], cx: &mut Context<Self>) -> Option<AnyElement> {
         let mut rows = self.conflicts(subjects, cx);
         rows.extend(self.questions(rows.is_empty(), cx));
@@ -156,9 +186,13 @@ impl Overview {
                 .on_click(cx.listener(move |this, _, _, cx| this.settle(of, id, None, cx)));
             let answer = Button::new(("answer", at), "Answer")
                 .on_click(cx.listener(move |this, _, window, cx| this.begin_to_answer(id, window, cx)));
-            let actions = match answering {
-                Some(_) => vec![],
-                None => vec![dismiss.into_any_element(), answer.into_any_element()],
+            let add = Button::new(("add-instruction", at), "Add instruction")
+                .busy(self.adding == Some(id))
+                .on_click(cx.listener(move |this, _, _, cx| this.accept(of, id, cx)));
+            let actions = match (answering, &question.instruction) {
+                (Some(_), _) => vec![],
+                (None, Some(_)) => vec![dismiss.into_any_element(), add.into_any_element()],
+                (None, None) => vec![dismiss.into_any_element(), answer.into_any_element()],
             };
             let field = answering.map(|answering| {
                 div()
@@ -183,7 +217,10 @@ impl Overview {
                     )
             });
             let front = Icon::Named("help").size(px(18.)).text_color(style.colors.accent_text);
-            let about = place(of, question.page.as_deref(), cx);
+            let about = match &question.instruction {
+                Some(instruction) => instruction.text.clone().into(),
+                None => place(of, question.page.as_deref(), cx),
+            };
             div()
                 .child(row(front, question.question.clone(), about, actions, is_first && at == 0, cx))
                 .child(smooth(("answer-to", at)).children(field))

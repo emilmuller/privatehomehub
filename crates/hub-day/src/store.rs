@@ -7,11 +7,13 @@ use hub_protocol::{Audience, day::Piece};
 use jiff::civil::Date;
 use jiff_sqlx::ToSqlx;
 use sqlx::{AssertSqlSafe, migrate::Migrator, types::Json};
+use uuid::Uuid;
 
 use crate::{Result, nature::Nature};
 
 const NATURES: &[Part] = &[
     ("plan_natures", "words", "text"),
+    ("plan_natures", "event", "uuid"),
     ("plan_natures", "outside", "boolean"),
     ("plan_natures", "visit", "boolean"),
     ("plan_natures", "away", "boolean"),
@@ -32,7 +34,7 @@ static FOR_WORDS: Migrator = sqlx::migrate!("migrations/words");
 const NATURES_DONE: &str = "_nature_migrations";
 const WORDS_DONE: &str = "_day_word_migrations";
 
-/// In the database of the family or in the one of a person. Only the second has words for days.
+/// In the database of whoever can see the plans. Only the one of a person has words for days.
 pub struct Store(Home);
 
 /// Where somebody looked at their day the last time.
@@ -100,14 +102,23 @@ impl Store {
         Ok(rows.into_iter().map(nature).collect())
     }
 
-    pub async fn learn(&self, natures: &HashMap<String, Nature>) -> Result<()> {
+    /// Each with its words and one of the events that have them, which it is forgotten with.
+    pub async fn learn(&self, natures: impl IntoIterator<Item = (String, Uuid, Nature)>) -> Result<()> {
         let mut connection = self.connection().await?;
-        for (words, nature) in natures {
+        for (words, event, nature) in natures {
+            // It was called something else before.
+            sqlx::query("delete from plan_natures where event = $1 and words <> $2")
+                .bind(event)
+                .bind(&words)
+                .execute(&mut *connection)
+                .await?;
             sqlx::query(
-                "insert into plan_natures (words, outside, visit, away, no_ride) values ($1, $2, $3, $4, $5)
+                "insert into plan_natures (words, event, outside, visit, away, no_ride)
+                 select $1, e.id, $3, $4, $5, $6 from entities e where e.id = $2
                  on conflict (words) do nothing",
             )
             .bind(words)
+            .bind(event)
             .bind(nature.outside)
             .bind(nature.visit)
             .bind(nature.away)
@@ -120,7 +131,7 @@ impl Store {
 
     pub async fn words(&self, day: Date, facts: &str) -> Result<Option<Vec<Piece>>> {
         let words: Option<Json<Vec<Piece>>> =
-            sqlx::query_scalar("select pieces from day_words where day = $1 and facts = $2")
+            sqlx::query_scalar("select pieces from day_words where day = $1 and facts = $2 and pieces <> '[]'")
                 .bind(day.to_sqlx())
                 .bind(facts)
                 .fetch_optional(&mut *self.connection().await?)
@@ -137,6 +148,12 @@ impl Store {
     pub async fn keep_words(&self, day: Date, facts: &str, pieces: &[Piece], look: &LastLook) -> Result<()> {
         let mut connection = self.connection().await?;
         sqlx::query("delete from day_words where day < $1 - 3").bind(day.to_sqlx()).execute(&mut *connection).await?;
+        // Only how often it was matters from now on. What they said may be about something that is private again.
+        sqlx::query("update day_words set pieces = '[]' where day = $1 and facts <> $2")
+            .bind(day.to_sqlx())
+            .bind(facts)
+            .execute(&mut *connection)
+            .await?;
         sqlx::query(
             "insert into day_words (day, facts, pieces, time_zone, clock_24) values ($1, $2, $3, $4, $5)
              on conflict (day, facts) do update set pieces = excluded.pieces, made_at = now()",

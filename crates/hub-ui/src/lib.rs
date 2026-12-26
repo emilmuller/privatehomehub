@@ -62,6 +62,7 @@ mod knob;
 #[cfg(target_os = "windows")]
 mod known_folder;
 mod lasso;
+mod leaf;
 mod list_keys;
 pub mod live;
 pub mod motion;
@@ -116,8 +117,8 @@ pub use cancel::cancel;
 pub use chat::{floats_below, height_below, messages, stays_above};
 pub use cheer::{Cheer, cheer};
 pub use choose::{
-    Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, menu, menu_at,
-    menu_layer, on_off, open_menu, options, switch,
+    Choice, DateField, Menu, MenuRows, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, menu,
+    menu_at, menu_layer, on_off, open_menu, options, switch,
 };
 pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
@@ -126,8 +127,8 @@ pub use colors::{Colors, contrast, hue, legible};
 pub use copyable::Copyable;
 pub use details::{DetailRows, Details};
 pub use dialog::{
-    Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content, dialog_room,
-    open_beside, open_dialog, open_one_beside,
+    AROUND_DIALOG, Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content,
+    dialog_room, expect_height, open_beside, open_dialog, open_one_beside, waits_for_a_dialog,
 };
 pub use drag_picture::drag_picture;
 pub use drawer::{
@@ -138,7 +139,7 @@ pub use effects::{
     AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_anywhere, effects_choice,
     init_effects, when_effects_change,
 };
-pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
+pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, emoji_row, languages};
 pub use face_tabs::{FaceTab, FaceTabs};
 pub use faces::{Face, Faces};
 pub use field::{Field, LongField, go_on_with, is_searching};
@@ -146,7 +147,8 @@ pub use file_icon::FileIcon;
 pub use flyout::{Flyout, flyout};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use form::{
-    FormGroup, FormOption, Labeled, form_block, form_clickable, form_name, form_row, form_words, is_in_group,
+    FORM_PICTURE, FormGroup, FormOption, Labeled, form_block, form_clickable, form_item, form_name, form_row,
+    form_words, is_in_group,
 };
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, Tools, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,
@@ -175,6 +177,7 @@ pub use in_view::InView;
 #[cfg(target_os = "windows")]
 pub use known_folder::screenshots_folder;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
+pub use leaf::Leaf;
 pub use list_keys::{ListKey, ListKeys, Rows};
 pub use moving::MovingPicture;
 pub use name::AskName;
@@ -184,12 +187,13 @@ pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene};
 pub use page::{
     CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, intro, note_width, offer, page,
-    page_column, row, section,
+    page_column, row, row_within, section,
 };
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, behind_lines, details_row, fold_arrow, front, head,
-    icon_badge, name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, two_lines, words_below,
+    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, behind_lines, details_row, edges, fold_arrow, front,
+    head, icon_badge, letter_tile, name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, two_lines,
+    words_below,
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
@@ -213,8 +217,8 @@ pub use style::{
 pub use swatches::{Swatch, Swatches};
 pub use system::{AccentColor, lets_through};
 pub use taskbar::{
-    Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
-    set_taskbar_marks, set_taskbar_tasks,
+    Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, is_opened_by_another, program,
+    set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
 };
 pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
 pub use tick::Tick;
@@ -222,10 +226,10 @@ pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
-    CAN_STAY_ON_TOP, TitleBar, WindowMenuArea, app_window_options, buttons_without_maximize, hide_from_captures,
-    is_screen_taken, keep_on_top, left_of_window, let_others_come_to_front, mark_windows, never_take_keys, number_of,
-    remove_system_shadow, screen_in_use, see_through, set_title, take_clicks_in, unused_for, window_buttons,
-    window_options,
+    CAN_STAY_ON_TOP, TitleBar, WindowMenuArea, app_window_options, buttons_without_maximize, come_back_to_front,
+    hide_from_captures, is_screen_taken, keep_on_top, left_of_window, let_others_come_to_front, mark_windows,
+    never_take_keys, number_of, remove_system_shadow, screen_in_use, see_through, set_title, take_clicks_in,
+    unused_for, window_buttons, window_options,
 };
 pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
 pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_emoji, set_window_face, set_window_icon};

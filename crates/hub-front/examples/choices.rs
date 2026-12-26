@@ -20,7 +20,7 @@ use hub_protocol::front::{ChosenBy, HomeKind, HomeSize, HomeThing, Wish};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
-use HomeKind::{Day, House, Schedule, Screen, SetUp, Upcoming, Weather};
+use HomeKind::{Day, House, Schedule, Screen, Upcoming, Weather};
 use HomeSize::{Background, Large, Medium, Small};
 use Worth::{Little, Matters, Useful, Usual};
 
@@ -62,7 +62,7 @@ impl Default for Situation {
 }
 
 fn offer(kind: HomeKind, name: &str, sizes: &'static [HomeSize], worth: Worth, facts: &str) -> Offer {
-    let id = if matches!(kind, Screen | SetUp) { name } else { "" };
+    let id = if kind == Screen { name } else { "" };
     Offer::new(HomeThing::new(kind, id), name, sizes).facts(facts).worth(worth, facts)
 }
 
@@ -280,8 +280,8 @@ fn situations() -> Vec<Situation> {
             offers: vec![
                 day("Nothing is on today."),
                 upcoming(Little, "No events this week"),
-                offer(SetUp, "Set your home's location", &[Medium], Useful, "For weather, sunrise and holidays"),
-                offer(SetUp, "Invite your family", &[Medium], Useful, "You're the only one here"),
+                notice("Set your home's location", Usual, "For weather, sunrise and holidays"),
+                notice("Invite your family", Usual, "You're the only one here"),
                 earth_behind(),
             ],
             has: vec!["Set your home's location", "Invite your family", "Background"],
@@ -299,7 +299,10 @@ fn situations() -> Vec<Situation> {
         Situation {
             name: "always and never",
             offers: usual(),
-            wishes: vec![("Weather", Wish { show: Some(true) }), ("Background", Wish { show: Some(false) })],
+            wishes: vec![
+                ("Weather", Wish { show: Some(true), ..Wish::default() }),
+                ("Background", Wish { show: Some(false), ..Wish::default() }),
+            ],
             has: vec!["Weather"],
             ..Default::default()
         },
@@ -370,7 +373,7 @@ impl Situation {
             (format!("{} things in front", front.len()), (fits.min(3)..=6).contains(&front.len())),
             ("one more thing is large at most".into(), large <= 1),
             ("not more than one row".into(), {
-                let is_to_do = |pick: &&&Pick| pick.key.starts_with("notice") || pick.key.starts_with("set_up");
+                let is_to_do = |pick: &&&Pick| pick.key.starts_with("notice");
                 let others = front.iter().filter(|pick| !is_day(pick) && !is_to_do(pick)).count();
                 others + usize::from(front.iter().any(|pick| is_to_do(&pick))) <= 4
             }),

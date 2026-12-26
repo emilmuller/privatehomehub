@@ -31,7 +31,7 @@ use hub_protocol::{
     notices::ThingKind,
     screens::{
         Act, Button, Column, Dated, Form, Item, Look, NamedAct, NoticeButton, Noticed, OnDevice, Part, Screen,
-        TableRow, Tag, Touch,
+        TableRow, Tag, Touch, USE,
     },
 };
 use hub_web::{ApiError, Body};
@@ -252,6 +252,7 @@ impl Screens {
             return Err(ScreenError::NotFound);
         }
         let name = self.family.person(asking.person).await?.map(|person| person.name).unwrap_or_default();
+        let touch = Touch { agreed: None, ..touch };
         let answer = self.homes.post(got.home, &format!("/screens/{}", got.item), &Visit { touch, name }).await;
         let look: Value = answer.map_err(|error| match error {
             // Why it could not be done, such as that something is on the list already, is a part of the page.
@@ -351,6 +352,7 @@ pub(crate) fn only_harmless(ran: run::Result, guest: &Guest) -> run::Result {
         dated: ran.dated.into_iter().map(dated).collect(),
         noticed: ran.noticed.into_iter().map(noticed).collect(),
         additions: ran.additions.into_iter().map(added).collect(),
+        on_widgets: added(ran.on_widgets),
         brings: guest.named_here(ran.brings),
         ..ran
     }
@@ -365,7 +367,7 @@ struct Harmless<'a> {
 
 impl Harmless<'_> {
     fn look(&self, look: Look) -> Look {
-        Look { parts: self.parts(look.parts), state: look.state, say: look.say, may_share: vec![] }
+        Look { parts: self.parts(look.parts), state: look.state, say: look.say, may_share: vec![], asks: None }
     }
 
     /// Whether it may show events, because it knows of them.
@@ -474,6 +476,7 @@ impl Harmless<'_> {
             person,
             people,
             check: self.press(item.check),
+            uncheck: self.press(item.uncheck),
             press: self.press(item.press),
             buttons: item.buttons.into_iter().filter_map(|button| self.button(button)).collect(),
             drag: item.drag.filter(|_| self.can_edit),
@@ -500,6 +503,8 @@ impl Harmless<'_> {
 
     fn act(&self, act: Act) -> Option<Act> {
         match act {
+            // Nobody does anything with the app of somebody else, and what another home wrote does nothing with this one.
+            Act::Run { action, .. } if action == USE => None,
             // What others have here is not a part of what somebody shares.
             Act::Run { at, .. } => (self.can_edit && at.is_none()).then_some(act),
             Act::Set { .. } => Some(act),

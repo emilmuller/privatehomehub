@@ -24,6 +24,7 @@ hub-notice.workspace = true
 hub-plugins.workspace = true
 hub-protocol.workspace = true
 hub-snapshot.workspace = true
+hub-tables.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true
 jiff.workspace = true

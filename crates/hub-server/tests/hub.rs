@@ -51,8 +51,11 @@ async fn setting_up_signing_in_and_inviting() {
     assert!(!locked.is_open() && Session::restore(locked.clone()).await.is_err());
     assert!(matches!(found.sign_in_again(&locked, "wrong horse").await, Err(Error::WrongPassword)));
     let device = second.me().await.unwrap().device_id;
+    first.rename_device(device, " Kitchen  laptop ").await.unwrap();
     let again = found.sign_in_again(&locked, "correct horse").await.unwrap();
     assert_eq!(again.me().await.unwrap().device_id, device);
+    let named = again.devices().await.unwrap().into_iter().find(|one| one.id == device).unwrap();
+    assert_eq!(named.name, "Kitchen laptop");
     assert!(second.me().await.unwrap_err().is_signed_out());
     assert_eq!(again.devices().await.unwrap().len(), 2);
     let second = again;

@@ -1,5 +1,5 @@
-//! What a click with the right button offers on Home: why something is there, what can be done with it, and never to see it
-//! again. Where things stand and how large they are is up to the hub.
+//! What a click with the right button offers on Home: why something is there, what can be done with it, how large it is, and
+//! never to see it again. Where things stand is up to the hub.
 
 use std::rc::Rc;
 
@@ -8,12 +8,13 @@ use gpui_kit::{AnyElement, App, Div, Entity, Stateful, Window, div};
 use hub_app::HomeBackground;
 use hub_client::protocol::{
     background::Background,
-    front::{HomeKind, HomePlaced, HomeSize},
+    front::{HomePlaced, HomeSize, Wish},
 };
 use hub_day_ui::Front;
 use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{Icon, Picked, RightClickMenu};
 use hub_views::home::why_and_who;
+use hub_widgets_ui::{Face, Kind, show_gallery};
 
 use super::{Home, things::name};
 use crate::{
@@ -30,24 +31,26 @@ type Offers = Vec<(Picked, Run)>;
 #[derive(Clone)]
 pub(super) struct Hands {
     front: Entity<Front>,
-    photo: Entity<PhotoOfTheDay>,
     behind: Entity<PhotoOfTheDay>,
+    /// The widget that somebody clicked.
+    face: Option<Entity<Face>>,
 }
 
 impl Home {
     pub(super) fn hands(&self) -> Hands {
-        Hands { front: self.front.clone(), photo: self.photo.clone(), behind: self.behind.clone() }
+        Hands { front: self.front.clone(), behind: self.behind.clone(), face: None }
     }
 
     /// Puts what there is to do with a thing in a menu.
     pub(super) fn by_hand(&self, placed: &HomePlaced, content: AnyElement) -> Stateful<Div> {
-        let (hands, placed) = (self.hands(), placed.clone());
+        let face = Kind::of_thing(&placed.thing).and_then(|kind| self.faces.get(&kind).cloned());
+        let (hands, placed) = (Hands { face, ..self.hands() }, placed.clone());
         div()
             .id(name(&placed.thing))
             .size_full()
             .right_click_menu(move |_, cx| {
                 let mut offers = about(&hands, &placed, cx);
-                offers.push(customize());
+                offers.extend(customize());
                 split(offers)
             })
             .child(content)
@@ -68,19 +71,34 @@ fn about(hands: &Hands, placed: &HomePlaced, cx: &App) -> Offers {
     let mut offers = Offers::new();
     let is_behind = placed.size == HomeSize::Background;
     let is_scene = matches!(HomeBackground::get(cx), Background::Scene(_));
-    let photo = match placed.thing.kind {
-        _ if is_behind => (!is_scene).then_some(&hands.behind),
-        HomeKind::Photo => Some(&hands.photo),
-        _ => None,
+    let (options, act): (Vec<Picked>, Rc<dyn Fn(usize, &mut App)>) = match &hands.face {
+        _ if is_behind && is_scene => (Vec::new(), Rc::new(|_, _| {})),
+        _ if is_behind => {
+            let (options, act) = PhotoOfTheDay::offers(&hands.behind, cx);
+            (options, Rc::new(act))
+        }
+        Some(face) => face.read(cx).offers(cx),
+        None => (Vec::new(), Rc::new(|_, _| {})),
     };
-    if let Some(photo) = photo {
-        let (options, act) = PhotoOfTheDay::offers(photo, cx);
-        let act = Rc::new(act);
-        let run = |index: usize| {
-            let act = act.clone();
-            does(move |_, cx| act(index, cx))
-        };
-        offers.extend(options.into_iter().enumerate().map(|(index, option)| (option, run(index))));
+    let run = |index: usize| {
+        let act = act.clone();
+        does(move |_, cx| act(index, cx))
+    };
+    offers.extend(options.into_iter().enumerate().map(|(index, option)| (option, run(index))));
+    let kind = Kind::of_thing(&placed.thing).filter(|kind| !is_behind && kind.thing().is_some());
+    let extents = kind.map(|kind| kind.extents()).filter(|extents| extents.len() > 1).unwrap_or_default();
+    let is_first = offers.is_empty();
+    for (index, extent) in extents.iter().enumerate() {
+        let size = extent.on_home();
+        let (front, thing) = (hands.front.clone(), placed.thing.clone());
+        let resize = does(move |_, cx| {
+            front.update(cx, |front, cx| {
+                let wish = Wish { size: Some(size), ..front.wish(&thing) };
+                front.want(thing.clone(), wish, cx);
+            });
+        });
+        let option = Picked::from(extent.name()).chosen(size == placed.size);
+        offers.push((if index == 0 && !is_first { option.divided() } else { option }, resize));
     }
     if is_behind {
         let open = does(|_, cx| desk::open_settings(sections::section(BACKGROUND.id), cx));
@@ -88,7 +106,7 @@ fn about(hands: &Hands, placed: &HomePlaced, cx: &App) -> Offers {
         offers.push((if offers.is_empty() { option } else { option.divided() }, open));
     }
     let (front, thing) = (hands.front.clone(), placed.thing.clone());
-    let hide = does(move |_, cx| front.update(cx, |front, cx| front.want(thing.clone(), Some(false), cx)));
+    let hide = does(move |_, cx| front.update(cx, |front, cx| front.hide(thing.clone(), cx)));
     let option = Picked::from("Hide from Home").icon(Icon::Named("eye-off"));
     offers.push((if offers.is_empty() { option } else { option.divided() }, hide));
     let first = &mut offers[0].0;
@@ -96,9 +114,13 @@ fn about(hands: &Hands, placed: &HomePlaced, cx: &App) -> Offers {
     offers
 }
 
-pub(super) fn customize() -> (Picked, Run) {
+pub(super) fn customize() -> [(Picked, Run); 2] {
+    let edit = does(|_, cx| show_gallery(cx));
     let open = does(|_, cx| desk::open_settings(sections::section(HOME_SCREEN.id), cx));
-    (Picked::from("Customize Home…").icon(Icon::Settings).divided(), open)
+    [
+        (Picked::from("Edit widgets…").icon(Icon::Edit).divided(), edit),
+        (Picked::from("Customize Home…").icon(Icon::Settings), open),
+    ]
 }
 
 /// For a screen on the wall. The display stays on as long as Home fills it.
@@ -120,7 +142,7 @@ pub(super) fn page_menu(
     let things = hands.front.read(cx).things();
     let behind = things.iter().find(|placed| placed.size == HomeSize::Background);
     let mut offers = behind.map(|behind| about(hands, behind, cx)).unwrap_or_default();
-    offers.push(customize());
+    offers.extend(customize());
     offers.push(full_screen(window));
     split(offers)
 }

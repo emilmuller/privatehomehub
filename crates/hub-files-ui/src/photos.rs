@@ -17,9 +17,9 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
-    ToShare, Turns, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to,
+    ToShare, Turns, Whose, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to,
     go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show,
-    soon, who_can_see, words,
+    show_on_desktop_words, soon, who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -41,7 +41,7 @@ use hub_ui::{
     progress_ring, pt, screen, side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
 };
 use hub_views::{
-    photos::{self, Memory},
+    photos::{self, Memory, albums_by_home},
     wall::{GAP, Wall, What},
 };
 use jiff::tz::TimeZone;
@@ -51,8 +51,8 @@ use crate::{
     cover::{portrait, with_missing},
     files::{as_photo, source_of_photo},
     library::Library,
-    on_desktop::{has_widget, show_on_desktop},
-    order::{Order, OrderEvent, OrderRow},
+    on_desktop::show_on_desktop,
+    order::{Order, OrderEvent, OrderLine},
     pick,
     pictures::Pictures,
     shelf::unavailable,
@@ -72,7 +72,8 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
 .size(1180., 780.)
 .starts(|cx| {
     drop(keep(cx, Talk::new));
-    offer_access(PHOTOS.id, |cx| cx.new(OrderRow::new).into(), cx);
+    offer_access(PHOTOS.id, Whose::Mine, |cx| cx.new(|cx| OrderLine::new(true, cx)).into(), cx);
+    offer_access(PHOTOS.id, Whose::Household, |cx| cx.new(|cx| OrderLine::new(false, cx)).into(), cx);
 })
 .creates("Upload photos", |window, cx| {
     let uploads = keep_in(window, cx, Photos::new).read(cx).uploads.clone();
@@ -799,10 +800,8 @@ impl Photos {
         if !is_video && self.chosen.len() <= 1 {
             let behind = Picked::from("Set as background").icon(Icon::Named("wallpaper"));
             all.push((behind, Box::new(move |_, _, cx| HomeBackground::choose_photo(photo, cx))));
-            if has_widget(cx) {
-                let show = Picked::from("Show on desktop").icon(Icon::Named("computer"));
-                all.push((show, Box::new(move |_, _, cx| show_on_desktop(photo, cx))));
-            }
+            let show = Picked::from(show_on_desktop_words(cx)).icon(Icon::Named("computer"));
+            all.push((show, Box::new(move |_, _, cx| show_on_desktop(photo, cx))));
         }
         if let Showing::Album(album) = self.showing {
             let leave: Does = Box::new(move |this, _, cx| {
@@ -971,7 +970,7 @@ impl Photos {
                 }))
             };
         let count = self.wall.ready().map(|wall| wall.len() as u64);
-        let albums = self.albums_by_home();
+        let albums = albums_by_home(self.albums.ready().map(Vec::as_slice).unwrap_or_default());
         let all = Some(albums.len() as u64).filter(|all| *all > 0);
         let mut items = vec![
             item(Showing::Timeline, "timeline".into(), Icon::Photos, "All photos".into(), count, cx),
@@ -1132,16 +1131,6 @@ impl Photos {
             toolbar.right(search)
         };
         toolbar.right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone(), cx)))
-    }
-
-    /// Our own first, and then those of each home that shares some.
-    fn albums_by_home(&self) -> Vec<&Album> {
-        let mut albums: Vec<&Album> = self.albums.ready().into_iter().flatten().collect();
-        albums.sort_by(|a, b| {
-            let home = |album: &Album| album.home.as_ref().map(|home| (home.name.to_lowercase(), home.id));
-            home(a).cmp(&home(b))
-        });
-        albums
     }
 
     fn album(&self, id: Uuid) -> Option<&Album> {

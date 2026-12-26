@@ -34,6 +34,7 @@ pub enum Deed {
     Background,
     /// In the photo widget.
     OnDesktop,
+    OnHome,
     /// Asks what somebody has to do because of it.
     AddToDo,
     /// Photos in a folder are not among the photos, or are again.
@@ -66,6 +67,7 @@ impl Deed {
             Self::Dismiss => "Hide",
             Self::Background => "Set as background",
             Self::OnDesktop => "Show on desktop",
+            Self::OnHome => "Show on Home",
             Self::AddToDo => "Add to To-do",
             Self::OutOfPhotos => "Hide from Photos",
             Self::IntoPhotos => "Show in Photos",
@@ -101,8 +103,8 @@ pub struct Setting<'a> {
     pub here: &'a Where,
     /// The folders at the side.
     pub pinned: &'a [Uuid],
-    /// There is a widget for photos.
-    pub has_widget: bool,
+    /// Widgets are on the desktop, and not on Home.
+    pub has_desktop: bool,
     /// Something was cut or copied. It is only asked when it matters, because that can take a while.
     pub can_paste: &'a dyn Fn() -> bool,
 }
@@ -151,7 +153,7 @@ impl Setting<'_> {
         match file.kind {
             FileKind::Photo => {
                 deeds.push(Deed::Background);
-                deeds.extend(self.has_widget.then_some(Deed::OnDesktop));
+                deeds.push(if self.has_desktop { Deed::OnDesktop } else { Deed::OnHome });
             }
             FileKind::Folder => deeds.push(if file.keep_out_of_photos { Deed::IntoPhotos } else { Deed::OutOfPhotos }),
             _ => {}
@@ -242,7 +244,7 @@ mod tests {
     use crate::files::tests::file;
 
     fn deeds(here: &Where, files: &[File]) -> Vec<Deed> {
-        Setting { here, pinned: &[], has_widget: false, can_paste: &|| true }.deeds(files)
+        Setting { here, pinned: &[], has_desktop: true, can_paste: &|| true }.deeds(files)
     }
 
     #[test]

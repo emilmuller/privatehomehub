@@ -30,8 +30,12 @@ impl Messages {
         self.require_old_chat(me, chat).await
     }
 
+    /// Whoever brings a chat along says which id it has, and that must not get them into a chat of other people.
     pub(crate) async fn has_old_chat(&self, me: Sender, chat: Uuid) -> Result<bool> {
-        let found = sqlx::query_scalar("select exists (select from old_chats where id = $1 and account = $2)");
+        let found = sqlx::query_scalar(
+            "select exists (select from old_chats where id = $1 and account = $2)
+                 and not exists (select from chats where id = $1)",
+        );
         Ok(found.bind(chat).bind(me.address.account).fetch_one(&self.0.pool).await?)
     }
 
@@ -94,7 +98,7 @@ impl Messages {
             .await?;
         tx.commit().await?;
         if let Some(files) = &new.files {
-            self.drop_files_except(chat, files).await?;
+            self.drop_files_except(chat, Some(me.address.account), files).await?;
         }
         self.0.live.tell(To::User(me.address.account), OLD_CHATS);
         Ok(())
@@ -102,7 +106,7 @@ impl Messages {
 
     pub async fn delete_old_chat(&self, me: Sender, chat: Uuid) -> Result<()> {
         self.require_old_chat(me, chat).await?;
-        self.drop_files_except(chat, &[]).await?;
+        self.drop_files_except(chat, Some(me.address.account), &[]).await?;
         sqlx::query("delete from old_chats where id = $1 and account = $2")
             .bind(chat)
             .bind(me.address.account)

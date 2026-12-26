@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::{
     Freedom,
-    computer::{FileChange, Picture},
+    computer::{FileChange, Picture, Rules},
 };
 use crate::Bytes;
 
@@ -85,6 +85,10 @@ pub struct ComputerResult {
     pub pictures: Vec<Picture>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileChange>,
+    /// What the project wants for the file that this was about, besides the rules for everything. They come every time, and
+    /// the hub knows which of them the AI has got.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rules>,
     /// Everything it saw was made in this conversation, so nothing private of the person can be in it.
     #[serde(default)]
     pub is_all_own: bool,
@@ -94,12 +98,22 @@ pub struct ComputerResult {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AboutComputer {
+    /// The same for everything that runs on this computer, whoever is signed in to the hub there. It says nothing else.
+    /// Empty when the computer doesn't say.
+    pub machine: String,
     /// Such as `macOS 26.2`.
     pub system: String,
     /// What commands run in there, such as `Git Bash`.
     pub shell: String,
     /// Programs for making things, such as `Xcode 26.2`.
     pub programs: Vec<String>,
+    /// Such as `Apple M4 Max`. Empty when it doesn't say.
+    pub processor: String,
+    pub cores: usize,
+    /// In bytes.
+    pub memory: u64,
+    /// Such as `NVIDIA GeForce RTX 5090`. Only those that aren't a part of the processor.
+    pub graphics: Vec<String>,
     /// Whether Python can run there in a way that it only reaches the folder of its conversation. Nobody has to allow that.
     pub has_sandbox: bool,
     /// Whether commands can run there in a sandbox as well. They reach the folder, installed programs, and the places
@@ -111,6 +125,22 @@ pub struct AboutComputer {
     /// Whether the person has allowed on this computer that their other devices use it: choose folders there, and say how
     /// much the AI may do in them.
     pub is_shared: bool,
+}
+
+impl AboutComputer {
+    /// How strong it is, such as `Apple M4 Max with 16 cores, 64 GB of memory`.
+    pub fn strength(&self) -> Option<String> {
+        const GB: u64 = 1024 * 1024 * 1024;
+        let processor = match (self.processor.as_str(), self.cores) {
+            (_, 0) => return None,
+            ("", cores) => format!("{cores} cores"),
+            (processor, cores) => format!("{processor} with {cores} cores"),
+        };
+        // The system keeps a little of it for itself, and people know the size that they bought.
+        let memory = format!("{} GB of memory", (self.memory + GB / 2) / GB);
+        let parts = [processor, memory].into_iter().chain(self.graphics.iter().cloned());
+        Some(parts.collect::<Vec<_>>().join(", "))
+    }
 }
 
 /// One of the person's computers.
@@ -171,7 +201,14 @@ pub enum Ask {
     /// Puts a file into a folder. Answered with what it is called there.
     AddFile { folder: String, name: String, data: Bytes },
     /// Gets a file from the hub, however large, and puts it into a folder. Answered with what it is called there.
-    Fetch { folder: String, name: String, parcel: Uuid },
+    Fetch {
+        folder: String,
+        /// The way from there to where it goes, such as `Weekly menu/scripts`. Folders that are missing are made.
+        #[serde(default)]
+        within: String,
+        name: String,
+        parcel: Uuid,
+    },
     /// Says what the hub has to know about a file before it takes it. Answered with a [`FileKnown`].
     Measure { folder: String, path: String },
     /// Sends a file to the hub, however large. Answered with nothing.

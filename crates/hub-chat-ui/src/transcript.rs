@@ -30,11 +30,14 @@ use hub_client::{
             ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, SignIn, TheirPart, Viewers, WaitsFor,
             is_signed_out_of,
         },
+        connectors::Form,
         projects::Project,
         screens::{Look, Touch},
     },
 };
+use hub_connectors_ui::{Answered, Questions, sentence, sign_in_again};
 use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
+use hub_files_ui::open_by_id;
 use hub_papers_ui::Suggestions;
 use hub_ui::{
     ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone, high,
@@ -148,6 +151,8 @@ pub struct Transcript {
     letters: HashMap<Arc<str>, Entity<Suggestions>>,
     /// The changes that the AI shows before it makes them, for as long as nobody has answered.
     planned: HashMap<Uuid, Entity<Planned>>,
+    /// What connectors want to know, with what somebody has filled in so far.
+    questions: HashMap<Uuid, Entity<Questions>>,
     /// What the AI wants to add looks like, by the calls that wait for a yes.
     samples: HashMap<Uuid, Entity<Live>>,
     /// How the answers came about that somebody looked into.
@@ -248,6 +253,7 @@ impl Transcript {
             effort: None,
             project: project.map(|project| project.id),
             computer: project.and_then(|project| project.computer.clone()),
+            also_on: project.map(|project| project.also_on.clone()).unwrap_or_default(),
             task: None,
             archived: false,
             created_at: now,
@@ -382,6 +388,7 @@ impl Transcript {
             pieces: HashMap::new(),
             letters: HashMap::new(),
             planned: HashMap::new(),
+            questions: HashMap::new(),
             samples: HashMap::new(),
             changes: HashMap::new(),
             saved: HashMap::new(),
@@ -699,6 +706,7 @@ impl Transcript {
         self.look_on(cx);
         let waits = |id: &Uuid| self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.id == *id));
         self.planned.retain(|id, _| waits(id));
+        self.questions.retain(|id, _| waits(id));
         self.samples.retain(|id, _| waits(id));
         cx.emit(Moved::Rows(start..new));
         cx.notify();
@@ -883,7 +891,7 @@ impl Transcript {
             }
             Row::Foot { number, turn } => self.foot(index, number, &turn, time, window, cx),
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
-            Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(index, call, cx)).into_any_element(),
+            Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(index, call, window, cx)).into_any_element(),
             Row::Beginning => begins(cx).into_any_element(),
             Row::Notice(text) => aside(Icon::Clock, text.into(), cx).into_any_element(),
             Row::Interrupted => aside(Icon::Info, "Stopped".into(), cx).into_any_element(),
@@ -945,6 +953,7 @@ impl Transcript {
             name: format!("Output of “{}”", shown.title).into(),
             room: Room::Between,
             on: None,
+            widget: None,
             is_live: shown.is_live,
             touch,
             ask,
@@ -995,6 +1004,7 @@ impl Transcript {
             name: "Preview".into(),
             room: Room::Between,
             on: None,
+            widget: None,
             is_live: false,
             touch: Rc::new(move |_, _| {
                 let look = same.clone();
@@ -1028,6 +1038,31 @@ impl Transcript {
         .detach();
         self.planned.insert(id, planned.clone());
         planned
+    }
+
+    /// The questions of a connector.
+    fn questions(&mut self, id: Uuid, form: Form, window: &mut Window, cx: &mut Context<Self>) -> Entity<Questions> {
+        if let Some(questions) = self.questions.get(&id) {
+            return questions.clone();
+        }
+        let questions = cx.new(|cx| Questions::new(form, window, cx));
+        cx.observe(&questions, move |this, _, cx| {
+            let is_it = |row: &Row| matches!(row, Row::Wait(call) if call.id == id);
+            if let Some(row) = this.rows.iter().position(is_it) {
+                cx.emit(Moved::Rows(row..row + 1));
+            }
+        })
+        .detach();
+        cx.subscribe(&questions, move |this, _, answered: &Answered, cx| {
+            let answer = match answered {
+                Answered::Filled(answers) => Answer::Filled { answers: answers.clone() },
+                Answered::Declined => Answer::Deny { text: String::new() },
+            };
+            this.answer(id, answer, cx);
+        })
+        .detach();
+        self.questions.insert(id, questions.clone());
+        questions
     }
 
     /// What the AI did to files, with the way back.
@@ -1370,7 +1405,7 @@ impl Transcript {
         let list = (openness > 0.).then(|| {
             let all: Vec<AnyElement> = match steps {
                 // Its name stands there already.
-                [step] if self.has_more(step) => {
+                [step] if step.has_more(self.within.is_some()) => {
                     let details = self.details((false, number, 0), index, step, window, cx);
                     let details = smooth("step-more").children(details);
                     vec![div().w_full().pl(px(26.)).pb(px(8.)).child(details).into_any_element()]
@@ -1424,16 +1459,6 @@ impl Transcript {
             this.update(cx, |_, cx| cx.notify())
         })
         .detach();
-    }
-
-    fn has_more(&self, step: &Step) -> bool {
-        let is_known = !(step.input.is_empty()
-            && step.output.is_empty()
-            && step.changes.is_empty()
-            && step.sent.is_empty()
-            && step.record.acts.is_empty());
-        // In a chat, what is behind a step comes when somebody wants to see it.
-        step.kind != StepKind::Thinking && (is_known || (self.within.is_some() && !step.call.is_empty()))
     }
 
     /// What went into a step and what came out. Nothing while that is on its way.
@@ -1607,7 +1632,7 @@ impl Transcript {
             Fold::Asked(_) => (false, index, 0),
         };
         let is_open = self.opened.contains(&fold);
-        let has_more = self.has_more(step);
+        let has_more = step.has_more(self.within.is_some());
         let facts = match step.state {
             StepState::Running => did::running(step.began, Timestamp::now()),
             _ => did::facts(&[step]),
@@ -1686,7 +1711,7 @@ impl Transcript {
     }
 
     /// The AI needs an answer.
-    fn wait(&mut self, index: usize, call: Call, cx: &mut Context<Self>) -> AnyElement {
+    fn wait(&mut self, index: usize, call: Call, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = call.id;
@@ -1806,6 +1831,23 @@ impl Transcript {
                     cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
                 );
                 card.child(head(Icon::Globe, what))
+                    .child(div().text_note(&style).text_color(c.text_secondary).child(about))
+                    .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
+                    .into_any_element()
+            }
+            Some(WaitsFor::Form { form }) => card.child(self.questions(id, form, window, cx)).into_any_element(),
+            Some(WaitsFor::Connect { connector, name, reason }) => {
+                let about = match reason {
+                    Some(reason) => format!("{} Your assistant continues once you're signed in.", sentence(&reason)),
+                    None => "Your assistant continues once you're signed in.".into(),
+                };
+                let title = format!("Sign in to {name}?");
+                let open = Button::new(("sign-in", id.as_u128() as u64), "Sign in").primary();
+                let open = open.on_click(move |_, window, cx| sign_in_again(connector, name.clone(), window, cx));
+                let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
+                    cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
+                );
+                card.child(head(Icon::Key, title))
                     .child(div().text_note(&style).text_color(c.text_secondary).child(about))
                     .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
                     .into_any_element()
@@ -2115,7 +2157,7 @@ pub fn said_bubble(
                 .children(shots)
         });
     let files = said.files.iter().enumerate().map(|(index, (file, name))| {
-        let key = format!("photos:{file}");
+        let file = *file;
         div()
             .id(SharedString::from(format!("file-{id}-{index}")))
             .role(gpui_kit::Role::Button)
@@ -2133,11 +2175,7 @@ pub fn said_bubble(
             .text_color(ink)
             .child(Icon::File.size(px(16.)).flex_none())
             .child(div().min_w_0().truncate().child(SharedString::from(name.clone())))
-            .on_click(move |_, _, cx| {
-                if let Some(thing) = hub_app::thing(&key, cx) {
-                    hub_app::show(thing, cx);
-                }
-            })
+            .on_click(move |_, _, cx| open_by_id(file, cx))
     });
     let files = (!said.files.is_empty()).then(|| {
         let below = !said.text.is_empty();
@@ -2294,7 +2332,7 @@ fn sign_in_facts(sign_in: &SignIn, has_home: bool) -> Vec<(Icon, SharedString)> 
     facts.push(match &sign_in.reader {
         Some(who) => {
             let words = format!("{who} reads the pages that your assistant opens there.");
-            let how = "To use an AI at home instead, go to Settings > Assistant > Websites.";
+            let how = "To use an AI at home instead, go to Settings > Connections.";
             (Icon::Eye, if has_home { format!("{words} {how}").into() } else { words.into() })
         }
         None => (Icon::Home, "An AI at home reads the pages, so they don't leave your home.".into()),

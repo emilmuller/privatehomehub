@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use hub_colors::Hue;
 use hub_contacts::Tie;
 use hub_dates::read::KnownPerson;
-use hub_home::{Home, HomeConnection, Part, Preview};
+use hub_home::{Home, HomeConnection, Part, Preview, made_by};
 use hub_postgres::{quote_name, quote_text};
 use hub_protocol::{
     Audience,
@@ -295,7 +295,7 @@ impl Store {
         /// Only one at a time, so that nobody sees half of it.
         static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         home.needs(NEEDED);
-        home.brings(&["offered_calendars"]);
+        home.brings(DONE, || made_by(sqlx::migrate!().iter().map(|migration| migration.sql.as_str())));
         let store = Self { home, audience };
         Preview::none(async {
             if !store.is_ready().await? {
@@ -474,6 +474,20 @@ impl Store {
     /// Deletes a calendar with all its events.
     pub async fn delete_calendar(&self, id: Uuid) -> Result<()> {
         sqlx::query("delete from calendars where id = $1").bind(id).execute(&mut *self.connection().await?).await?;
+        Ok(())
+    }
+
+    /// Takes away a calendar that is with other people from now on. Whoever cannot see it any more does not find it or
+    /// what is in it among the last changes either.
+    pub async fn give_away_calendar(&self, id: Uuid) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        let mut gone: Vec<Uuid> =
+            sqlx::query_scalar("select id from events where calendar_id = $1").bind(id).fetch_all(&mut *tx).await?;
+        gone.push(id);
+        sqlx::query("delete from calendars where id = $1").bind(id).execute(&mut *tx).await?;
+        hub_home::forget_about(&mut tx, &gone).await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -723,6 +737,16 @@ impl Store {
 
     /// Like [`Store::apply`], and returns what takes the changes back.
     pub async fn change(&self, changes: Vec<Change>) -> Result<Vec<Back>> {
+        self.change_and_forget(changes, false).await
+    }
+
+    /// Like [`Store::change`], for events that are with other people from now on. Whoever cannot see them any more does
+    /// not find what is deleted among the last changes either.
+    pub async fn give_away(&self, changes: Vec<Change>) -> Result<Vec<Back>> {
+        self.change_and_forget(changes, true).await
+    }
+
+    async fn change_and_forget(&self, changes: Vec<Change>, forgets: bool) -> Result<Vec<Back>> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         let mut back = vec![];
@@ -742,18 +766,28 @@ impl Store {
             });
             make(&mut tx, change).await?;
         }
+        if forgets {
+            let gone = changes.iter().filter_map(|change| match change {
+                Change::Delete(id) => Some(*id),
+                Change::Add(_) | Change::Update(_) => None,
+            });
+            hub_home::forget_about(&mut tx, &gone.collect::<Vec<_>>()).await?;
+        }
         tx.commit().await?;
         back.reverse();
         Ok(back)
     }
 
-    /// Takes changes back: all of them or none.
-    pub async fn go_back(&self, back: Vec<Back>) -> Result<()> {
+    /// Takes changes back: all of them or none. If they moved something, whatever goes from here is only with other people
+    /// again, and nothing about it stays among the last changes.
+    pub async fn go_back(&self, back: Vec<Back>, has_moved: bool) -> Result<()> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
+        let mut gone = vec![];
         for step in back {
             match step {
                 Back::Remove(id, version) => {
+                    gone.push(id);
                     let removed = sqlx::query("delete from events where id = $1 and version = $2");
                     if removed.bind(id).bind(version).execute(&mut *tx).await?.rows_affected() == 0 {
                         return Err(CalendarError::Conflict);
@@ -762,6 +796,9 @@ impl Store {
                 Back::Return(row) => make(&mut tx, &Change::Update(*row)).await?,
                 Back::Restore(whole) => restore(&mut tx, whole).await?,
             }
+        }
+        if has_moved {
+            hub_home::forget_about(&mut tx, &gone).await?;
         }
         tx.commit().await?;
         Ok(())

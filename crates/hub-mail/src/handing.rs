@@ -6,7 +6,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use futures::future::BoxFuture;
-use hub_protocol::mail::{Doubt, FindNews, Kind, MailAccess, MailFile, MailNews};
+use hub_protocol::{
+    ai::Autonomy,
+    mail::{Doubt, FindNews, Kind, MailFile, MailNews},
+};
 use jiff::Timestamp;
 use sqlx::{AssertSqlSafe, FromRow};
 use uuid::Uuid;
@@ -20,8 +23,12 @@ use crate::{
 /// So many at once.
 const MOST: i64 = 100;
 
-/// The assistant, as far as it handles new mail by itself.
+/// The assistant, as far as it does something with mail by itself.
 pub trait Handler: Send + Sync {
+    /// How much it does by itself with the mail in this mailbox. From [`Autonomy::Suggests`] on it reads and sorts what is
+    /// new and says what there is to do. Where it works freely, it handles each new mail.
+    fn autonomy(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<Autonomy>>;
+
     /// Since when it does that in this mailbox. None if it does not.
     fn since(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Timestamp>>>;
 
@@ -30,6 +37,9 @@ pub trait Handler: Send + Sync {
 
     /// The assistant has marked these mails as read, or somebody wants to have them unread after all.
     fn marked(&self, user: Uuid, mails: Vec<Uuid>, is_read: bool) -> BoxFuture<'_, anyhow::Result<()>>;
+
+    /// They have marked mail from this address as unread again and again.
+    fn wants_unread(&self, user: Uuid, mailbox: Uuid, address: String) -> BoxFuture<'_, anyhow::Result<()>>;
 
     /// The mailbox is gone.
     fn forget(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<()>>;
@@ -166,12 +176,39 @@ pub(crate) fn is_handled(handled: &HashMap<Uuid, Timestamp>, mailbox: Uuid, mail
 }
 
 impl Mail {
+    /// The mailboxes in which the assistant looks at what is new without being asked.
+    pub(crate) async fn reads_by_itself(&self, user: Uuid, store: &Store) -> anyhow::Result<Vec<Uuid>> {
+        let mut all = Vec::new();
+        for mailbox in store.mailboxes().await? {
+            let handler = &self.0.setup.handler;
+            if mailbox.assistant && handler.autonomy(user, mailbox.id).await? > Autonomy::OnlyWhenAsked {
+                all.push(mailbox.id);
+            }
+        }
+        Ok(all)
+    }
+
+    /// Somebody wants the assistant to do more or less by itself. What it handles from now on begins at this moment.
+    pub fn levels_changed(&self, user: Uuid) {
+        if !self.is_used_by(user) {
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            let store = this.store(user).await;
+            let handled = async { anyhow::Ok(this.handled(user, &store?).await?) };
+            if let Err(error) = handled.await {
+                tracing::warn!("Mail does not know how much the assistant does by itself: {error:#}");
+            }
+            this.sort_soon(user);
+        });
+    }
+
     /// Since when the assistant handles new mail, for each mailbox where it does.
     async fn handled(&self, user: Uuid, store: &Store) -> anyhow::Result<HashMap<Uuid, Timestamp>> {
         let mut handled = HashMap::new();
         for mailbox in store.mailboxes().await? {
-            // It has to be allowed to do something with the mail.
-            if mailbox.access() >= MailAccess::Organize
+            if mailbox.assistant
                 && let Some(since) = self.0.setup.handler.since(user, mailbox.id).await?
             {
                 handled.insert(mailbox.id, since);
@@ -194,7 +231,9 @@ impl Mail {
             let mails = store.unread_again().await?;
             if !mails.is_empty() {
                 self.0.setup.handler.marked(user, mails.clone(), false).await?;
-                store.is_unread_again(&mails).await?;
+                for (mailbox, address) in store.is_unread_again(&mails).await? {
+                    self.0.setup.handler.wants_unread(user, mailbox, address).await?;
+                }
             }
             anyhow::Ok(())
         };

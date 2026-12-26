@@ -202,8 +202,14 @@ async fn private_stays_private() {
     assert_eq!(list(&agenda(&anna, from, to, &[family]).await), expected);
     assert_eq!(agenda(&emil, from, to, &[private.id]).await, []);
 
-    // And back.
+    // And back. Then nobody else finds it among the last changes either.
+    let mut noted = async || -> i64 {
+        let query = "select count(*) from hub.changes where concat(was, became) like '%surprise%'";
+        sqlx::query_scalar(query).fetch_one(&mut home).await.unwrap()
+    };
+    assert_ne!(noted().await, 0);
     move_to(&shared, private.id).await;
+    assert_eq!(noted().await, 0);
     assert_eq!(agenda(&anna, from, to, &[family]).await, []);
     assert_eq!(list(&agenda(&emil, from, to, &[private.id]).await), expected);
     home.close().await.unwrap();
@@ -292,9 +298,6 @@ async fn calendars_that_fill_themselves() {
     rule.shifts.push(Shift::Days { days: -2 });
     let repeat = Repeat::Days { days: rule, until: None };
     let bake = event(family, "Bake", days(date(2027, 1, 1), date(2027, 1, 1)), Some(repeat));
-    let preview = PreviewRepeat { when: bake.when.clone(), repeat: bake.repeat.clone().unwrap() };
-    let preview = emil.preview_repeat(&preview).await.unwrap();
-    assert_eq!(preview.next[0].start().date(), date(2027, 3, 26));
     emil.add_event(&bake).await.unwrap();
     let shown = list(&self::agenda(&emil, date(2027, 1, 1), date(2029, 1, 1), &[family]).await);
     assert_eq!(shown, ["Bake 03-26T00", "Bake 04-14T00"]);
@@ -494,6 +497,21 @@ async fn changes_can_be_taken_back() {
     emil.undo_event_change(undo.unwrap()).await.unwrap();
     assert_eq!(anna.search_events("Game").await.unwrap().len(), 1);
     assert_eq!((moved.details.calendar, emil.search_events("Game").await.unwrap().len()), (personal, 1));
+
+    // Somebody shows everyone a private event by mistake. After Undo, nothing says that it was there.
+    let gift = emil.add_event(&event(personal, "Gift", times(date(2027, 5, 20), 18, 20), None)).await.unwrap();
+    let undo = Some(Uuid::now_v7());
+    let details = EventDetails { calendar: home, ..gift.details.clone() };
+    let edit = EditEvent { version: gift.version, scope: Scope::All, original: None, undo, details };
+    emil.change_event(gift.id, &edit).await.unwrap();
+    assert_eq!(anna.search_events("Gift").await.unwrap().len(), 1);
+    emil.undo_event_change(undo.unwrap()).await.unwrap();
+    assert!(anna.search_events("Gift").await.unwrap().is_empty());
+    let noted: i64 = sqlx::query_scalar("select count(*) from hub.changes where concat(was, became) like '%Gift%'")
+        .fetch_one(&mut hub.home().await)
+        .await
+        .unwrap();
+    assert_eq!(noted, 0);
 
     // What somebody else did since is worth more.
     let game = emil.search_events("Game").await.unwrap().remove(0);

@@ -351,21 +351,30 @@ pub struct Destination(pub Option<(Goal, Option<Then>)>);
 
 impl Global for Destination {}
 
+/// Whose things the assistant does something with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Whose {
+    Mine,
+    /// What everyone at home shares.
+    Household,
+}
+
 /// See [`offer_access`].
 #[derive(Default)]
-struct AccessRows(BTreeMap<&'static str, fn(&mut App) -> AnyView>);
+struct AccessRows(BTreeMap<(Whose, &'static str), fn(&mut App) -> AnyView>);
 
 impl Global for AccessRows {}
 
-/// Adds something to the page where people say how much the assistant does: what it may do in this section, as a
-/// [`row`](hub_ui::row). Call it when the section [starts](Section::starts).
-pub fn offer_access(section: &'static str, make: fn(&mut App) -> AnyView, cx: &mut App) {
-    cx.default_global::<AccessRows>().0.insert(section, make);
+/// Adds something to the page where people say how much the assistant does: how much it does in this section, as
+/// a [`row_within`](hub_ui::row_within). Call it when the section [starts](Section::starts).
+pub fn offer_access(section: &'static str, whose: Whose, make: fn(&mut App) -> AnyView, cx: &mut App) {
+    cx.default_global::<AccessRows>().0.insert((whose, section), make);
 }
 
 /// What the sections have offered.
-pub fn access_rows(cx: &mut App) -> Vec<AnyView> {
-    let all: Vec<_> = cx.default_global::<AccessRows>().0.values().copied().collect();
+pub fn access_rows(whose: Whose, cx: &mut App) -> Vec<AnyView> {
+    let all = cx.default_global::<AccessRows>().0.iter();
+    let all: Vec<_> = all.filter(|((one, _), _)| *one == whose).map(|(_, make)| *make).collect();
     all.into_iter().map(|make| make(cx)).collect()
 }
 
@@ -460,6 +469,10 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
 /// The [`Section::id`] of the page where people bring along what they have elsewhere. Pages with nothing in them yet lead
 /// there.
 pub const BRING: &str = "bring";
+
+/// The [`Section::id`] of the page with everything that the hub is connected with, see
+/// [`Connected`](crate::Connected).
+pub const CONNECTIONS: &str = "connections";
 
 /// The [`Section::id`] of the page where people decide what the assistant may do, see [`offer_access`].
 pub const ASSISTANT_MAY: &str = "assistant-mind";

@@ -2,9 +2,9 @@
 
 use std::{collections::HashMap, fs, path::PathBuf, time::Duration};
 
-use gpui_kit::{App, Bounds, Context, Entity, Global, Pixels, Task, px};
+use gpui_kit::{App, Bounds, Context, Entity, Global, Pixels, Subscription, Task, px};
 use hub_app::{keep, kept, own_folder};
-use hub_screens_ui::Screens;
+use hub_screens_ui::{Brought, Screens};
 use hub_ui::on_desktop::{Screen, Spot, has_place, on_screens, screens};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -18,8 +18,11 @@ use crate::{
 /// Screens come one by one, and the taskbar after them.
 const SETTLES: Duration = Duration::from_millis(400);
 
+/// What a program brings is gone for a moment while somebody moves it from one place to another.
+const COMES_BACK: Duration = Duration::from_secs(3);
+
 /// One that is there, also while its screen is not.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Placed {
     pub id: Uuid,
     pub kind: Kind,
@@ -47,6 +50,9 @@ pub struct Widgets {
     file: Option<PathBuf>,
     saving: Option<Task<()>>,
     arranging: Option<Task<()>>,
+    /// Set as long as there is one that a program brings.
+    brought: Option<Subscription>,
+    losing: Option<Task<()>>,
 }
 
 impl Widgets {
@@ -79,12 +85,7 @@ impl Widgets {
             let made = made.read(cx);
             let is_gone = |placed: &Placed| matches!(placed.kind, Kind::Screen(id) if made.is_gone(id));
             let gone: Vec<Uuid> = this.all.iter().filter(|placed| is_gone(placed)).map(|placed| placed.id).collect();
-            if !gone.is_empty() {
-                this.all.retain(|placed| !gone.contains(&placed.id));
-                this.arrange(cx);
-                this.save(cx);
-                cx.notify();
-            }
+            this.lose(&gone, cx);
         })
         .detach();
         let this = cx.weak_entity();
@@ -111,7 +112,10 @@ impl Widgets {
             file,
             saving: None,
             arranging: None,
+            brought: None,
+            losing: None,
         };
+        this.follow_brought(cx);
         if kept.is_none() {
             for kind in [Kind::Events, Kind::Weather, Kind::Attention, Kind::ForYou] {
                 this.put(kind, Extent::Medium, cx);
@@ -119,6 +123,73 @@ impl Widgets {
             this.save(cx);
         }
         this
+    }
+
+    /// Keeps up with what programs bring, if there is anything of that.
+    fn follow_brought(&mut self, cx: &mut Context<Self>) {
+        let has_any = self.all.iter().any(|placed| matches!(placed.kind, Kind::Brought { .. }));
+        if has_any && self.brought.is_none() {
+            let brought = Brought::all(cx);
+            self.brought = Some(cx.observe(&brought, |this, _, cx| this.look_at_brought(cx)));
+        }
+    }
+
+    /// A list that is with other people now takes its widget along, and one that somebody deleted does as well.
+    fn look_at_brought(&mut self, cx: &mut Context<Self>) {
+        let brought = Brought::all(cx).read(cx);
+        if !brought.is_known() {
+            return;
+        }
+        let mut moved = Vec::new();
+        let mut is_any_gone = false;
+        for placed in &mut self.all {
+            let Kind::Brought { screen, id } = &placed.kind else { continue };
+            if brought.get(*screen, id).is_some() {
+                continue;
+            }
+            match brought.list().iter().find(|other| !id.is_empty() && *id == other.id) {
+                Some(other) => {
+                    placed.kind = Kind::brought(other);
+                    moved.push(placed.id);
+                }
+                None => is_any_gone = true,
+            }
+        }
+        if !moved.is_empty() {
+            // It opens again as what it is now.
+            for shown in moved.iter().filter_map(|id| self.windows.remove(id)) {
+                shown.window.close(cx);
+            }
+            self.arrange(cx);
+            self.save(cx);
+            cx.notify();
+        }
+        self.losing = is_any_gone.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(COMES_BACK).await;
+                let _ = this.update(cx, Self::lose_gone);
+            })
+        });
+    }
+
+    fn lose_gone(&mut self, cx: &mut Context<Self>) {
+        let brought = Brought::all(cx).read(cx);
+        let is_gone = |placed: &Placed| match &placed.kind {
+            Kind::Brought { screen, id } => brought.is_known() && brought.get(*screen, id).is_none(),
+            _ => false,
+        };
+        let gone: Vec<Uuid> = self.all.iter().filter(|placed| is_gone(placed)).map(|placed| placed.id).collect();
+        self.lose(&gone, cx);
+    }
+
+    /// Takes away what nobody has any more.
+    fn lose(&mut self, gone: &[Uuid], cx: &mut Context<Self>) {
+        if !gone.is_empty() {
+            self.all.retain(|placed| !gone.contains(&placed.id));
+            self.arrange(cx);
+            self.save(cx);
+            cx.notify();
+        }
     }
 
     pub fn is_on(&self) -> bool {
@@ -144,17 +215,17 @@ impl Widgets {
     }
 
     /// Whether what this shows is on the desktop anyway, in any size.
-    pub fn shows(&self, kind: Kind) -> bool {
-        self.all.iter().any(|placed| placed.kind == kind)
+    pub fn shows(&self, kind: &Kind) -> bool {
+        self.all.iter().any(|placed| placed.kind == *kind)
     }
 
-    pub fn has(&self, kind: Kind, extent: Extent) -> Option<Uuid> {
-        self.all.iter().find(|placed| placed.kind == kind && placed.extent == extent).map(|placed| placed.id)
+    pub fn has(&self, kind: &Kind, extent: Extent) -> Option<Uuid> {
+        self.all.iter().find(|placed| placed.kind == *kind && placed.extent == extent).map(|placed| placed.id)
     }
 
     /// Puts one on the desktop, or takes it away if it is there.
     pub fn turn_over(&mut self, kind: Kind, extent: Extent, cx: &mut Context<Self>) {
-        match self.has(kind, extent) {
+        match self.has(&kind, extent) {
             Some(id) => self.remove(id, cx),
             None => self.add(kind, extent, cx),
         }
@@ -162,17 +233,27 @@ impl Widgets {
 
     /// Puts one of this kind on the desktop if there is none, whatever its size.
     pub fn have(&mut self, kind: Kind, cx: &mut Context<Self>) {
-        match self.shows(kind) {
-            false => self.add(kind, kind.extents()[0], cx),
+        match self.shows(&kind) {
+            false => {
+                let extent = kind.extents()[0];
+                self.add(kind, extent, cx);
+            }
             true if self.is_off => self.turn(true, cx),
             true => {}
         }
+    }
+
+    /// Takes all of this kind off the desktop.
+    pub fn have_no(&mut self, kind: &Kind, cx: &mut Context<Self>) {
+        self.all.retain(|placed| placed.kind != *kind);
+        self.changed(cx);
     }
 
     /// Puts one on the desktop, where there is room for it.
     fn add(&mut self, kind: Kind, extent: Extent, cx: &mut Context<Self>) {
         self.is_off = false;
         self.put(kind, extent, cx);
+        self.follow_brought(cx);
         self.changed(cx);
     }
 
@@ -201,13 +282,13 @@ impl Widgets {
     /// One of them, if its window is there.
     pub fn get(&self, id: Uuid) -> Option<(Placed, &Shown)> {
         let placed = self.all.iter().find(|placed| placed.id == id)?;
-        Some((*placed, self.windows.get(&id)?))
+        Some((placed.clone(), self.windows.get(&id)?))
     }
 
     pub fn resize(&mut self, id: Uuid, extent: Extent, cx: &mut Context<Self>) {
         let screens = screens(cx);
         let Some(index) = self.all.iter().position(|placed| placed.id == id) else { return };
-        let placed = self.all[index];
+        let placed = self.all[index].clone();
         if let Some(screen) = screen_of(&placed, &screens) {
             let others = self.on(screen.id, Some(id), &screens);
             let bounds = settled(placed.at.on(extent.room(), screen.free), &others, screen);
@@ -215,7 +296,7 @@ impl Widgets {
         }
         self.all[index].extent = extent;
         if let Some(face) = self.windows.get(&id).and_then(|shown| shown.face(cx).cloned()) {
-            face.update(cx, |face, cx| face.set_extent(extent, cx));
+            face.update(cx, |face, cx| face.fit(extent.room(), cx));
         }
         self.changed(cx);
     }
@@ -264,7 +345,7 @@ impl Widgets {
             for (id, shown) in locked {
                 match self.all.iter().find(|placed| placed.id == id) {
                     Some(placed) => {
-                        shown.unlock(*placed, cx.weak_entity(), cx);
+                        shown.unlock(placed.clone(), cx.weak_entity(), cx);
                         self.windows.insert(id, shown);
                     }
                     None => shown.window.fade(cx),
@@ -278,7 +359,10 @@ impl Widgets {
             .filter(|_| !self.is_off && has_place(cx))
             .filter_map(|placed| {
                 let screen = screen_of(placed, &screens)?;
-                Some((*placed, Spot { screen: screen.id, bounds: placed.at.on(placed.extent.room(), screen.free) }))
+                Some((
+                    placed.clone(),
+                    Spot { screen: screen.id, bounds: placed.at.on(placed.extent.room(), screen.free) },
+                ))
             })
             .collect();
         self.windows.retain(|id, shown| {
@@ -292,12 +376,13 @@ impl Widgets {
             match self.windows.get(&placed.id) {
                 Some(shown) if !is_same(shown.window.spot(cx), spot) => shown.window.move_to(spot, cx),
                 Some(_) => {}
-                None => match Shown::open(placed, spot, cx.weak_entity(), cx) {
-                    Ok(shown) => {
-                        self.windows.insert(placed.id, shown);
+                None => {
+                    let id = placed.id;
+                    match Shown::open(placed, spot, cx.weak_entity(), cx) {
+                        Ok(shown) => _ = self.windows.insert(id, shown),
+                        Err(error) => tracing::warn!(%error, "a widget doesn't open"),
                     }
-                    Err(error) => tracing::warn!(%error, "a widget doesn't open"),
-                },
+                }
             }
         }
     }

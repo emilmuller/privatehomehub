@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{AiChoice, TaskRun};
-use crate::{notices::Thing, wiki::Topic};
+use crate::notices::Thing;
 
 /// How the assistant handles what comes in at one place, such as a mailbox.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -26,13 +26,6 @@ pub struct Handling {
     /// What has come in lately, the newest first.
     #[serde(default)]
     pub handled: Vec<Handled>,
-}
-
-/// Turns it on or off.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SetHandling {
-    pub topic: Topic,
-    pub is_on: bool,
 }
 
 /// Something that came in, and what became of it.

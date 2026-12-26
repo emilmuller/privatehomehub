@@ -72,9 +72,3 @@ pub fn is_same(one: &Occurrence, other: &Occurrence) -> bool {
     (one.calendar, one.event, one.starts_at) == (other.calendar, other.event, other.starts_at)
         && one.title == other.title
 }
-
-/// Somebody writes `85`, and it is understood as a year to come.
-pub fn born(day: Date, today: Date) -> Option<Date> {
-    let day = if day.year() > today.year() + 1 { day.checked_sub(100.years()).ok()? } else { day };
-    (day <= today).then_some(day)
-}

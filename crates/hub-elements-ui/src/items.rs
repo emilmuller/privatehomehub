@@ -7,19 +7,24 @@ use gpui_kit::{
     AnyElement, App, Context, Div, EntityId, FontWeight, Pixels, Role, SharedString, Stateful, Window, div, px,
 };
 use hub_app::HomePeople;
-use hub_client::protocol::screens::{Act, Column, Item, Tag};
+use hub_client::protocol::screens::{Act, Color, Column, Item, Tag};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Icon, LineAbove, Nearby, OnGlass, Reachable, Scrolls, Style, StyledText,
-    Tick, glass, in_order, page_width, together, up_and_down, wide,
+    Tick, glass, high, in_order, page_width, together, up_and_down, wide,
 };
 use serde_json::{Map, Value};
 
 use crate::{
     draw::Draw,
     icon,
-    live::{Live, Room},
+    live::{Live, OnWidget, Room},
     paint::{ink, paint},
 };
+
+/// How high a row on a widget is, for [`high`], and how large what can be ticked there. Four of them fit a small and a
+/// medium one, and eleven a large one.
+pub const LINE: f32 = 26.;
+pub const LINE_TICK: Pixels = px(17.);
 
 /// Something on its way from one column to another.
 struct Dragged {
@@ -128,7 +133,83 @@ impl Draw<'_, '_, '_> {
             .into_any_element()
     }
 
+    /// A list on a widget: only what matters of each item, in one line.
+    fn lines(&mut self, items: &[Item], title: Option<&str>, path: &str) -> AnyElement {
+        let style = self.style.clone();
+        let is_narrow = self.page.widget().is_some_and(OnWidget::is_narrow);
+        let mut lines = Vec::new();
+        for (item, key) in items.iter().zip(keys(items, path)) {
+            let line = self.line(item, &key, is_narrow);
+            lines.push((key, line));
+        }
+        let head = title.map(|title| {
+            let title = div().truncate().child(title.to_owned());
+            div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).pt(px(4.)).child(title)
+        });
+        let id = SharedString::from(format!("{path} lines"));
+        div().flex().flex_col().w_full().children(head).child(in_order(id, px(0.), lines)).into_any_element()
+    }
+
+    fn line(&mut self, item: &Item, key: &str, is_narrow: bool) -> AnyElement {
+        let style = self.style.clone();
+        let c = &style.colors;
+        let checked = item.checked.map(|checked| self.page.ticked.get(key).copied().unwrap_or(checked));
+        let done = checked == Some(true);
+        let loud = item.tags.iter().filter_map(|tag| tag.color).find(|color| *color != Color::Gray);
+        // Where a tag has no room, the box says that there is one.
+        let edge = loud.filter(|_| is_narrow).map_or(c.text.opacity(0.7), |color| ink(color, &style));
+        let tick = self.tick(item, checked, key).map(|tick| tick.size(LINE_TICK).colors(edge, c.accent, c.on_accent));
+        let icon = item.icon.as_deref().filter(|_| tick.is_none()).map(|name| {
+            icon(name).size(px(16.)).text_color(item.color.map_or(c.accent_text, |color| ink(color, &style)))
+        });
+        let dot = item.color.filter(|_| tick.is_none() && icon.is_none());
+        let dot = dot.map(|color| div().flex_none().size(px(8.)).rounded_full().bg(paint(color, &style)));
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_body(&style)
+            .when(done, |this| this.text_color(c.text_tertiary).line_through())
+            .child(item.title.clone());
+        let tags = item.tags.iter().filter(|_| !is_narrow && !done).map(|tag| {
+            let color = tag.color.filter(|color| *color != Color::Gray);
+            let color = color.map_or(c.text_secondary, |color| ink(color, &style));
+            div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(color).child(tag.text.clone())
+        });
+        let end = item.end.clone().map(|end| {
+            div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(c.text_secondary).child(end)
+        });
+        let faces = item.person.iter().chain(&item.people).take(if is_narrow { 1 } else { 2 });
+        let faces = faces.map(|name| Avatar::new(name.clone()).of(HomePeople::called(name, self.cx)).size(px(18.)));
+        let faces: Vec<_> = faces.collect();
+        let seen = self.page.shows_row(key);
+        let line = div()
+            .id(SharedString::from(key.to_owned()))
+            .relative()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(high(LINE))
+            .gap(px(10.))
+            .rounded(px(8.))
+            .children(seen)
+            .children(tick)
+            .children(icon)
+            .children(dot)
+            .child(title)
+            .children(tags.collect::<Vec<_>>())
+            .children(end)
+            .children(
+                (!faces.is_empty())
+                    .then(|| div().flex().flex_none().gap(px(3.)).when(done, |this| this.opacity(0.5)).children(faces)),
+            );
+        self.pressable(line, &item.title, item.press.as_ref()).into_any_element()
+    }
+
     pub fn list(&mut self, items: &[Item], title: Option<&str>, path: &str) -> AnyElement {
+        if self.page.room() == Room::Widget {
+            return self.lines(items, title, path);
+        }
         let style = self.style.clone();
         // What is ticked off no longer counts, unless all of it is, and then a tick says so.
         let open = items.iter().filter(|item| item.checked != Some(true)).count();
@@ -242,9 +323,10 @@ impl Draw<'_, '_, '_> {
     fn tick(&mut self, item: &Item, checked: Option<bool>, key: &str) -> Option<Tick> {
         let tick = Tick::new(SharedString::from(format!("{key} tick")), item.title.clone(), checked?);
         let Some(check) = item.check.clone() else { return Some(tick) };
-        let key = key.to_owned();
+        let (key, uncheck) = (key.to_owned(), item.uncheck.clone());
         let change = self.cx.listener(move |page, on: &bool, window, cx| {
-            page.tick(key.clone(), *on, &check, window, cx);
+            let act = uncheck.as_ref().filter(|_| !on).unwrap_or(&check);
+            page.tick(key.clone(), *on, act, window, cx);
         });
         Some(tick.on_change(move |on, window, cx| change(&on, window, cx)))
     }

@@ -1,14 +1,12 @@
-//! The page of what the AI does without being told each time: the scheduled tasks of whoever is signed in, and what it
-//! did and suggested without being asked.
+//! The page of what the AI does without being told each time: the scheduled tasks of whoever is signed in.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Pixels, Window, div, px};
-use hub_ui::{ActiveStyle, Card, Icon, Scrolls, Style, StyledText, section};
+use gpui_kit::{App, Context, Entity, EventEmitter, Window, div, px};
+use hub_ui::{PAGE_EDGE, Scrolls, section};
 use uuid::Uuid;
 
 use crate::{
     bubble::WIDTH,
-    ideas::Noticed,
     tasks::{ShowChat, Tasks},
 };
 
@@ -19,7 +17,6 @@ const EXAMPLES: [&str; 3] =
 
 pub struct Jobs {
     tasks: Entity<Tasks>,
-    noticed: Entity<Noticed>,
 }
 
 impl EventEmitter<ShowChat> for Jobs {}
@@ -29,9 +26,7 @@ impl Jobs {
         let tasks = cx.new(|cx| Tasks::new(None, &EXAMPLES, cx));
         cx.subscribe(&tasks, |_, _, ShowChat(chat), cx| cx.emit(ShowChat(*chat))).detach();
         cx.observe(&tasks, |_, _, cx| cx.notify()).detach();
-        let noticed = cx.new(Noticed::new);
-        cx.subscribe(&noticed, |_, _, ShowChat(chat), cx| cx.emit(ShowChat(*chat))).detach();
-        Self { tasks, noticed }
+        Self { tasks }
     }
 
     /// Somebody comes back to the page.
@@ -52,37 +47,14 @@ impl Jobs {
 
 impl Render for Jobs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let words = "What your assistant did and suggested without being asked.";
         let asked = "They run on your hub, even when your computer is off. You can also ask for one in a chat.";
         div().id("jobs").size_full().scrolls().child(
-            div().flex().justify_center().px(px(24.)).pt(px(16.)).pb(px(48.)).child(
+            div().flex().justify_center().px(PAGE_EDGE).pt(px(16.)).pb(px(48.)).child(
                 div()
                     .w_full()
                     .max_w(px(WIDTH))
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .child(section("Scheduled tasks", asked, cx).pt_0().child(self.tasks.clone()))
-                    .child(section("Suggestions", words, cx).child(self.noticed.clone())),
+                    .child(section("Scheduled tasks", asked, cx).pt_0().child(self.tasks.clone())),
             ),
         )
     }
-}
-
-/// The light under the pointer has the corners of the card, where the row touches them.
-pub fn edges<E: Styled>(row: E, is_first: bool, is_last: bool, style: &Style) -> E {
-    let round = |row: E, is_there: bool, with: fn(E, Pixels) -> E| {
-        if is_there { with(row, style.metrics.card_radius) } else { row }
-    };
-    round(round(row, is_first, |row, radius| row.rounded_t(radius)), is_last, |row, radius| row.rounded_b(radius))
-}
-
-pub fn nothing(icon: Icon, title: &'static str, text: &'static str, cx: &App) -> AnyElement {
-    let style = cx.style();
-    let words = div().flex().flex_col().items_center().gap(px(6.)).py(px(28.)).px(px(24.)).text_center();
-    let words = words
-        .child(icon.size(px(28.)).text_color(style.colors.text_tertiary).mb(px(6.)))
-        .child(div().text_strong(&style).child(title))
-        .child(div().max_w(px(460.)).text_body(&style).text_color(style.colors.text_secondary).child(text));
-    Card::new().child(words).into_any_element()
 }

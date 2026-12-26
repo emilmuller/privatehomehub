@@ -9,6 +9,7 @@ use hub_protocol::{
         Subscription, Template, TriedRule, Unsubscribe,
     },
 };
+use hub_words::shortened;
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -16,8 +17,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
-    mail::{ask, get, mailbox_called, may_send, post, zone},
+    Failure, Job, Output, Request, Sent, Work, is_helper,
+    mail::{ask, get, mailbox_called, may_act_in, may_send, post, zone},
 };
 use crate::{backs::Back, books::Talk, clock, secrecy::Secrecy};
 
@@ -389,7 +390,7 @@ impl Job for SaveMailRule {
     const UNASKED: Option<Area> = Some(Area::Mail);
 
     fn cannot_undo(work: &Work, input: &Self::Input) -> Option<String> {
-        if input.id.is_some() && !work.may_replace() {
+        if input.id.is_some() && !work.may_replace(Area::Mail) {
             return Some("People have this rule as they want it".into());
         }
         let hides = input.then.iter().flatten().any(|then| then.hides());
@@ -432,7 +433,7 @@ impl Job for SaveMailRule {
         if !tried.newest.is_empty() {
             let line = |line: &hub_protocol::mail::ThreadLine| {
                 let from = line.people.last().map(|party| party.called()).unwrap_or_default();
-                format!("- {from}: {}", first_words(&line.subject, 80))
+                format!("- {from}: {}", shortened(&line.subject, 80))
             };
             let lines: Vec<_> = tried.newest.iter().map(line).collect();
             text += &format!("\n\nFor example:\n{}", lines.join("\n"));
@@ -459,6 +460,12 @@ impl Job for SaveMailRule {
         }
         let mut names = Names::of(work).await?;
         let details = details(work, &input, before.as_ref(), &mut names, true).await?;
+        if work.is_unasked() {
+            let mailboxes: Vec<Mailbox> = get(work, "/mail/mailboxes").await?;
+            for mailbox in mailboxes.iter().filter(|one| details.mailbox.is_none_or(|only| only == one.id)) {
+                may_act_in(work, mailbox.id)?;
+            }
+        }
         let rule: Rule = match &before {
             Some(before) => ask(&work.account, "PUT", format!("/mail/rules/{}", before.id), Some(&details)).await?,
             None => {
@@ -512,7 +519,7 @@ impl Job for UnsubscribeFrom {
 
     fn title(input: &Self::Input) -> String {
         match input.senders.as_slice() {
-            [one] => format!("Unsubscribing from {}", first_words(one, 60)),
+            [one] => format!("Unsubscribing from {}", shortened(one, 60)),
             all => format!("Unsubscribing from {} newsletters", all.len()),
         }
     }

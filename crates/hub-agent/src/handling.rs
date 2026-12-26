@@ -1,7 +1,7 @@
 //! What comes in from others, such as new mail, and what the AI does about it by itself.
 //!
-//! People turn it on for one place, such as a mailbox, which is a [`Topic`]. From then on the hub does not tell them about
-//! everything that comes in there. The AI looks at it first and decides, by what they have written down for this topic in
+//! It does that where people let it work freely, such as in one mailbox, which is a [`Topic`]. From then on the hub does not
+//! tell them about everything that comes in there. The AI looks at it first and decides, by what they have written down for this topic in
 //! their wiki: it is nothing that they have to hear of right away, or they are told what it says, or there is something to
 //! do. Then the AI does its work, in a conversation of its own each time, like a [task](crate::tasks). So it can use
 //! everything that it has, what needs a yes waits for one, and what it did can be undone.
@@ -21,13 +21,14 @@ use hub_ai::{Effort, Message, Model, ToolDefinition};
 use hub_protocol::{
     Audience,
     ai::{
-        AiChoice, AiEvent, AiUse, ConversationKind, TaskRun, When,
+        AiChoice, AiEvent, AiUse, Autonomy, AutonomySettings, ChooseLevel, ConversationKind, TaskRun, When,
         handling::{CameFrom, Handled, Handling, Outcome, Reading, Told},
     },
     mail::{Change, ChangeThreads},
     notices::{Thing, ThingKind},
     wiki::Topic,
 };
+use hub_words::shortened;
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::Deserialize;
@@ -39,7 +40,7 @@ use crate::{
     Agents, AskError, HubRequest,
     account::{Account, WorksFor},
     books::{from_word, word},
-    clock, journal, knowledge,
+    clock, ideas, journal, knowledge,
     secrecy::Secrecy,
     standins::Candidate,
     tasks::{self, Brief},
@@ -135,7 +136,8 @@ what you want to do and waits. Never ask with notify.
 that they should read, answer or do themselves. Leave it unread if someone wrote something personal to them, if you could not \
 handle it, or if you are not sure. Otherwise leave the {noun} as it is, unless their instructions say what to do with such ones.
 - Use notify at most once, at the end, and only if they would want to hear of it now: you have done something that matters to them, \
-there is something that only they can do or decide, or you could not handle it. Say what is new for them and what you have done, not \
+there is something that only they can do or decide, or you could not handle it. If this app is missing something for it, note that \
+with feature_requests first. Say what is new for them and what you have done, not \
 that a {noun} came. If there is more in it that they should read themselves, say that as well. If they do not want to hear about such \
 things, or if it can wait until they look, leave it out. They see everything in their list.
 - When the hub asks them for a yes, they hear of that anyway, so do not notify them as well.
@@ -191,11 +193,27 @@ pub fn instructions(topic: &Topic, person: &str) -> String {
 impl Agents {
     /// Since when the AI handles what comes in there. None if it does not.
     pub async fn handles(&self, user: Uuid, person: Uuid, topic: &Topic) -> anyhow::Result<Option<Timestamp>> {
-        // Whoever never used the AI has turned nothing on.
+        // Whoever never used the AI has chosen nothing.
         if !self.0.books.is_there(user).await? {
             return Ok(None);
         }
-        Ok(since(&*self.account(user, person).await?, topic).await?)
+        let account = self.account(user, person).await?;
+        let since = since(&account, topic).await?;
+        let works_freely = account.autonomy_in(topic) == Autonomy::WorksFreely;
+        if since.is_some() == works_freely {
+            return Ok(since);
+        }
+        turn(&account, topic, works_freely).await?;
+        Ok(self::since(&account, topic).await?)
+    }
+
+    /// How much the AI does there by itself.
+    pub async fn autonomy(&self, user: Uuid, person: Uuid, topic: &Topic) -> anyhow::Result<Autonomy> {
+        if !self.0.books.is_there(user).await? {
+            let chosen = AutonomySettings::default().at_most(self.0.shared.settings.household().most);
+            return Ok(chosen.of(topic));
+        }
+        Ok(self.account(user, person).await?.autonomy_in(topic))
     }
 
     /// Hands over what has come in there. What the AI has already got is left out, and so is everything if it is turned off.
@@ -231,6 +249,7 @@ impl Agents {
                 .bind(Json(topic))
                 .execute(&account.books.pool)
                 .await?;
+            ideas::choose_level(&account, ChooseLevel { topic: topic.clone(), level: None }).await?;
             account.emit(AiEvent::HandlingChanged);
         }
         Ok(())
@@ -246,8 +265,8 @@ async fn since(account: &Account, topic: &Topic) -> sqlx::Result<Option<Timestam
     Ok(since.map(|since| since.to_jiff()))
 }
 
-/// Turns it on or off.
-pub async fn turn(account: &Account, topic: &Topic, is_on: bool) -> anyhow::Result<()> {
+/// Begins with it or ends it.
+async fn turn(account: &Account, topic: &Topic, is_on: bool) -> anyhow::Result<()> {
     let pool = &account.books.pool;
     let done = sqlx::query(
         "update schedules set enabled = $2, problem = null,
@@ -522,10 +541,10 @@ fn decision(row: &Row, entry: Option<Entry>) -> Decision {
     let Some(entry) = entry else {
         return Decision { outcome: Outcome::Work, why: String::new(), told: None, urgent: false, mark_read: false };
     };
-    let title = tools::first_words(&entry.title, 100);
+    let title = shortened(&entry.title, 100);
     let told = (entry.what == What::Tell).then(|| Told {
-        title: if title.is_empty() { tools::first_words(&row.title, 100) } else { title },
-        text: tools::first_words(&entry.text, 500),
+        title: if title.is_empty() { shortened(&row.title, 100) } else { title },
+        text: shortened(&entry.text, 500),
     });
     let outcome = match entry.what {
         What::Nothing => Outcome::Nothing,
@@ -534,7 +553,7 @@ fn decision(row: &Row, entry: Option<Entry>) -> Decision {
     };
     // Whatever else it says, what matters to them stays unread.
     let mark_read = entry.mark_read && outcome == Outcome::Nothing;
-    Decision { outcome, why: tools::first_words(&entry.why, 160), told, urgent: entry.urgent, mark_read }
+    Decision { outcome, why: shortened(&entry.why, 160), told, urgent: entry.urgent, mark_read }
 }
 
 /// The hub's own words, because everything else in it could be a part of the trick.
@@ -699,7 +718,7 @@ async fn unread_again(account: &Account, topic: &Topic) -> sqlx::Result<Vec<Stri
     .fetch_all(&account.books.pool)
     .await?;
     let line = |(from, title): (String, String)| {
-        format!("- From {}: {}", plain(&tools::first_words(&from, 80)), plain(&tools::first_words(&title, 120)))
+        format!("- From {}: {}", plain(&shortened(&from, 80)), plain(&shortened(&title, 120)))
     };
     Ok(kept.into_iter().map(line).collect())
 }
@@ -729,8 +748,10 @@ async fn begin(account: &Arc<Account>) -> anyhow::Result<()> {
         if tasks::is_too_often(account, row.schedule_id).await? {
             let noun = noun(&row.source.0);
             let problem = format!(
-                "Paused because unusually many {noun}s took work in one day. Turn it on again if that's right."
+                "Paused because unusually many {noun}s took work in one day. Choose “Works freely” again if that's right."
             );
+            let level = ChooseLevel { topic: row.source.0.clone(), level: Some(Autonomy::HelpsOut) };
+            ideas::choose_level(account, level).await?;
             sqlx::query("update schedules set enabled = false, problem = $2 where id = $1")
                 .bind(row.schedule_id)
                 .bind(&problem)
@@ -757,11 +778,11 @@ async fn begin_one(account: &Account, row: &Row) -> anyhow::Result<Uuid> {
     if row.is_seen || row.is_announced {
         news += "\nThey know that it is there, so only notify them of what you have done.";
     }
-    let title = tools::first_words(&row.title, 100);
+    let title = shortened(&row.title, 100);
     let brief = Brief {
         task: row.schedule_id,
         talk: row.place,
-        title: &format!("New {noun} from {}", tools::first_words(&row.sender, 80)),
+        title: &format!("New {noun} from {}", shortened(&row.sender, 80)),
         words: instructions.trim(),
         instructions: "",
         model: None,

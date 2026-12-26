@@ -18,10 +18,11 @@ use std::{fmt::Write as _, sync::Arc, time::Duration};
 use hub_index::Ahead;
 use hub_notice::Asked;
 use hub_protocol::{
-    ai::{AiEvent, AiUse, Autonomy, IdeaOutcome},
+    ai::{AiEvent, AiUse, Area, Autonomy, IdeaOutcome},
     notices::Thing,
     wiki::Topic,
 };
+use hub_words::shortened;
 use jiff::{SignedDuration, Timestamp, ToSpan, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde_json::Value;
@@ -192,7 +193,8 @@ They see what you finish with, so do not write to them about it as well: whateve
 goes in there. Ask someone at home only for what nobody else knows and what you cannot do without.";
 
 const MAY_ADD: &str = "\
-You can add things and fill in what is empty. The hub refuses to change or delete what people entered.";
+You can add things and fill in what is empty. The hub refuses to change or delete what people entered, unless it says \
+otherwise here.";
 
 const MAY_REPLACE: &str = "\
 You can also change what is there when it is clearly wrong or out of date, but not what someone may have meant that way.";
@@ -210,15 +212,40 @@ sentence about why. Nobody hears of it then, and that is fine.";
 
 /// What the AI has to know when it does something that nobody has asked for.
 pub fn instructions(account: &Account, person: &str) -> String {
-    let (may, ends) = match account.autonomy() {
-        Autonomy::OnlyWhenAsked | Autonomy::Suggests => (ONLY_LOOKS, ENDS_WITH_A_SUGGESTION),
-        Autonomy::HelpsOut | Autonomy::WorksFreely => (MAY_ACT, ENDS_WITH_A_REPORT),
+    let (may, ends) = match account.autonomy().acts() {
+        false => (ONLY_LOOKS, ENDS_WITH_A_SUGGESTION),
+        true => (MAY_ACT, ENDS_WITH_A_REPORT),
     };
-    let limit = if account.autonomy() == Autonomy::WorksFreely { MAY_REPLACE } else { MAY_ADD };
-    let text = NOBODY_ASKED.replace("{may}", may).replace("{limit}", limit).replace("{ends}", ends);
+    let limit = limits(|area| account.autonomy_in_some(area), areas(account));
+    let text = NOBODY_ASKED.replace("{may}", may).replace("{limit}", &limit).replace("{ends}", ends);
     // Nobody in particular has no place and no time.
     let text = if matches!(account.works_for, WorksFor::Home) { text.replace("{person}'s", "their") } else { text };
     text.replace("{person}", person)
+}
+
+/// Where it may do something by itself at all.
+fn areas(account: &Account) -> Vec<Area> {
+    match account.works_for {
+        WorksFor::Home => Area::OF_THE_HOUSEHOLD.to_vec(),
+        _ => [&Area::OF_A_PERSON[..], &[Area::Mail]].concat(),
+    }
+}
+
+/// What it may do in each area, for the AI.
+fn limits(level: impl Fn(Area) -> Autonomy, areas: Vec<Area>) -> String {
+    let named = |at: fn(Autonomy) -> bool| {
+        let names: Vec<_> =
+            areas.iter().filter(|area| at(level(**area))).map(|area| area.name().to_lowercase()).collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    };
+    let mut text = MAY_ADD.to_owned();
+    if let Some(names) = named(|level| level == Autonomy::WorksFreely) {
+        text += &format!(" {} That goes for: {names}.", MAY_REPLACE);
+    }
+    if let Some(names) = named(|level| !level.acts()) {
+        text += &format!(" They want you to change nothing in these without asking, so suggest it instead: {names}.");
+    }
+    text
 }
 
 /// How much it may look up on the web for one idea. A page counts once and a search twice. Reading a page costs as much
@@ -293,7 +320,7 @@ impl Earlier {
 impl Moment {
     async fn now(account: &Account) -> anyhow::Result<Self> {
         let pool = &account.books.pool;
-        let autonomy = account.autonomy();
+        let autonomy = account.pace();
         let (looked_at, has_news): (Option<SqlTimestamp>, bool) = sqlx::query_as(
             "select looked_at, exists (
                  select from happenings where (looked_at is null or at > looked_at)
@@ -396,7 +423,7 @@ async fn find_something(account: &Arc<Account>) -> anyhow::Result<bool> {
     let now = Timestamp::now();
     let facts = facts(account, now).await?;
     let line = account.line_for(AiUse::Suggestions).await?;
-    let occasion = account.occasion("initiative", "Looked for something to help with").because(why(account.autonomy()));
+    let occasion = account.occasion("initiative", "Looked for something to help with").because(why(account.pace()));
     let job = "whether there is something to do";
     let question = question(account, IS_THERE_SOMETHING);
     let answer =
@@ -409,13 +436,8 @@ async fn find_something(account: &Arc<Account>) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-fn why(autonomy: Autonomy) -> &'static str {
-    match autonomy {
-        Autonomy::OnlyWhenAsked => "Autonomy is set to “Only when asked”",
-        Autonomy::Suggests => "Autonomy is set to “Suggests”",
-        Autonomy::HelpsOut => "Autonomy is set to “Helps out”",
-        Autonomy::WorksFreely => "Autonomy is set to “Works freely”",
-    }
+fn why(autonomy: Autonomy) -> String {
+    format!("Autonomy is set to “{}”", autonomy.name())
 }
 
 /// Something that somebody who lives here has written for everyone at home.
@@ -456,8 +478,7 @@ pub async fn heard(account: &Arc<Account>, heard: &Heard) -> anyhow::Result<bool
     };
     let facts = format!("{}\n{wishes}{written}\n\nDoes something follow from it?", facts(account, now).await?);
     let line = account.line_for(AiUse::Suggestions).await?;
-    let occasion =
-        account.occasion("initiative", format!("Read a new {}", heard.kind)).because(why(account.autonomy()));
+    let occasion = account.occasion("initiative", format!("Read a new {}", heard.kind)).because(why(account.pace()));
     let question = question(account, DOES_SOMETHING_FOLLOW);
     let answer = chat::ask(account, &line, "whether something follows from it", &occasion, &question, facts).await?;
     drop(one_at_a_time);
@@ -470,8 +491,8 @@ pub async fn heard(account: &Arc<Account>, heard: &Heard) -> anyhow::Result<bool
 /// What the small model has to decide for this account.
 fn question(account: &Account, question: &str) -> String {
     let is_for_all = matches!(account.works_for, WorksFor::Home);
-    let may_act = account.autonomy() >= Autonomy::HelpsOut;
-    let shares_the_work = !is_for_all && account.hub.settings.household().shared.level > Autonomy::OnlyWhenAsked;
+    let may_act = account.autonomy().acts();
+    let shares_the_work = !is_for_all && account.hub.settings.household().shared.highest() > Autonomy::OnlyWhenAsked;
     let mut limits = String::new();
     if shares_the_work {
         limits += ONLY_THEIRS;
@@ -505,9 +526,9 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
         _ => "everyone at home".into(),
     };
 
-    let mut news: Vec<(SqlTimestamp, String)> = sqlx::query_as(
+    let mut news: Vec<(SqlTimestamp, String, Option<Uuid>)> = sqlx::query_as(
         // What came in and is handled needs no second look.
-        "select at, text from happenings, settings
+        "select at, text, thing from happenings, settings
          where (looked_at is null or at > looked_at)
              and not exists (select from arrivals a where a.id = happenings.thing)
          order by happenings.id desc limit $1",
@@ -516,7 +537,10 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     .fetch_all(pool)
     .await?;
     news.reverse();
-    let news = news.iter().map(|(at, text)| {
+    // Somebody can have taken it back since.
+    let seen = account.still_sees(news.iter().filter_map(|(.., thing)| *thing)).await;
+    news.retain(|(.., thing)| thing.is_none_or(|thing| seen.contains(&thing)));
+    let news = news.iter().map(|(at, text, _)| {
         format!("- {}: {}\n", clock::written(at.to_jiff(), &zone), tools::cut(text, LONGEST_NEWS).replace('\n', "\n  "))
     });
 
@@ -538,7 +562,7 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     }
     dates.sort_by_key(|date| date.on);
     let dates = dates.iter().map(|Ahead { on, what, thing }| {
-        let more = tools::first_words(&thing.parts.iter().map(|part| part.text.as_str()).collect::<String>(), 200);
+        let more = shortened(&thing.parts.iter().map(|part| part.text.as_str()).collect::<String>(), 200);
         format!("- {on} {what}: “{}” ({}). {more}\n", thing.title, thing.kind)
     });
 
@@ -557,8 +581,7 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
 
     let planned = timer::list(account).await?;
     let planned = planned.iter().map(|(schedule, _)| schedule).filter(|schedule| schedule.enabled);
-    let planned =
-        planned.map(|schedule| format!("- {}: {}\n", schedule.title, tools::first_words(&schedule.instructions, 160)));
+    let planned = planned.map(|schedule| format!("- {}: {}\n", schedule.title, shortened(&schedule.instructions, 160)));
 
     let known = knowledge::always_known(account).await?;
 
@@ -593,7 +616,7 @@ async fn begin(account: &Arc<Account>, lead: &str, about: Option<(&Thing, String
     let mut tx = account.books.pool.begin().await?;
     let talk: Uuid =
         sqlx::query_scalar("insert into conversations (kind, title, private) values ('idea', $1, $2) returning id")
-            .bind(tools::first_words(lead, 60))
+            .bind(shortened(lead, 60))
             .bind(private)
             .fetch_one(&mut *tx)
             .await?;

@@ -86,6 +86,10 @@ pub struct Deed {
     pub shorten: Option<fn(Value) -> Value>,
     /// It changes nothing that anybody would want to undo, so the AI may also do it without being asked.
     pub is_harmless: bool,
+    /// It only adds something if this is true of what it takes. The hub can undo that, whatever is there already stays as
+    /// it is, and nothing comes in from the internet later because of it. So the AI may also do it when nobody asked for
+    /// exactly this, such as because of a mail. Whether others may see it is a question of its own.
+    pub adds: Option<fn(&Map<String, Value>) -> bool>,
 }
 
 const fn deed(
@@ -111,6 +115,7 @@ const fn deed(
         onto: None,
         shorten: None,
         is_harmless,
+        adds: None,
     }
 }
 
@@ -143,9 +148,95 @@ impl Deed {
     const fn harmless(self) -> Self {
         Self { is_harmless: true, ..self }
     }
+
+    const fn adds(self) -> Self {
+        self.adds_if(|_| true)
+    }
+
+    const fn adds_if(self, adds: fn(&Map<String, Value>) -> bool) -> Self {
+        Self { adds: Some(adds), ..self }
+    }
+
+    /// What nobody has written down here could do something else, so it counts only without that.
+    pub fn only_adds(&self, input: &Map<String, Value>) -> bool {
+        self.adds.is_some_and(|adds| adds(input)) && input.keys().all(|name| self.takes(name))
+    }
+
+    /// Whether this is one of the things to give, and not only a part of one.
+    pub fn takes(&self, name: &str) -> bool {
+        given_names(self.input).any(|given| given == name)
+    }
+
+    /// What says who sees something, or takes the place of everything else, has to be what the hub goes by as well. It leaves
+    /// out what it does not know, so otherwise somebody could be asked about one thing and get another.
+    pub fn check(&self, input: &Map<String, Value>) -> Result<(), String> {
+        for name in SEEN_BY.into_iter().chain([BODY]) {
+            if input.contains_key(name) && !self.takes(name) {
+                let why = if name == BODY {
+                    "Give each thing by its own name"
+                } else {
+                    "Who sees it is decided where it is kept, so leave that out"
+                };
+                return Err(format!("{} does not take {name}. {why}", self.name));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where the input says who gets to see something.
+pub const SEEN_BY: [&str; 2] = ["audience", "space"];
+
+/// What the hub gets instead of an object with everything else, such as a date.
+const BODY: &str = "body";
+
+/// The names of what to give, from the notation of TypeScript. What is inside of another thing is left out.
+fn given_names(input: &'static str) -> impl Iterator<Item = &'static str> {
+    let (mut depth, mut starts, mut rest) = (0, false, input);
+    std::iter::from_fn(move || {
+        loop {
+            let first = rest.chars().next()?;
+            // Words and examples between quotes, and remarks.
+            let quoted = match first {
+                '"' => Some(rest[1..].find('"').map_or(rest.len(), |end| end + 2)),
+                '/' if rest.starts_with("/*") => Some(rest.find("*/").map_or(rest.len(), |end| end + 2)),
+                _ => None,
+            };
+            if let Some(end) = quoted {
+                rest = &rest[end..];
+                continue;
+            }
+            let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            if starts && is_name(first) {
+                let (name, after) = rest.split_at(rest.find(|c| !is_name(c)).unwrap_or(rest.len()));
+                (starts, rest) = (false, after);
+                // Anything else is a sentence.
+                if after.trim_start().starts_with(['?', ':', ',', '}']) {
+                    return Some(name);
+                }
+                continue;
+            }
+            match first {
+                '{' | '[' | '(' => depth += 1,
+                '}' | ']' | ')' => depth -= 1,
+                _ => {}
+            }
+            starts = depth == 1 && (matches!(first, '{' | ',') || starts && first.is_whitespace());
+            rest = &rest[first.len_utf8()..];
+        }
+    })
 }
 
 use Effect::{Final, Looks, Mine, Shared};
+
+/// Whether what is in a new calendar comes from people here or from the hub, and not from an address that somebody else
+/// could have chosen.
+fn is_filled_at_home(calendar: &Map<String, Value>) -> bool {
+    let content = calendar.get("content").filter(|content| !content.is_null());
+    content.is_none_or(|content| {
+        matches!(content["type"].as_str(), Some("events" | "combined" | "special_days" | "holidays"))
+    })
+}
 
 /// The deeds about one thing, which are a tool of their own.
 pub struct Part {
@@ -205,8 +296,9 @@ pub const PARTS: [Part; 14] = [
     },
     Part {
         tool: "use_hub",
-        about: "the hub: its name, updates, backups, reaching it from anywhere, signed-in devices, connected accounts and apps",
-        names: &["hub", "backups", "devices", "accounts", "apps"],
+        about: "the hub: its name, updates, backups, reaching it from anywhere, signed-in devices, connected accounts, \
+                apps and connectors",
+        names: &["hub", "backups", "devices", "accounts", "apps", "connectors"],
     },
     Part {
         tool: "use_assistant",
@@ -457,17 +549,28 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/ai/autonomy",
         Final,
-        "{ level: \"only_when_asked\" | \"suggests\" | \"helps_out\" | \"works_freely\", asks?: (\"plans\" | \"files\" | \"mail\")[] }",
-        "How much the assistant does without being asked, and where it asks first whatever the level is.",
+        "{ level: \"only_when_asked\" | \"suggests\" | \"helps_out\" | \"works_freely\", areas?: { [area]: level } }",
+        "How much the assistant does without being asked: in everything, and in the areas that have a level of their own, \
+         which are plans, files and mail/{id of a mailbox}. Give all of them, as assistant.suggestions shows them.",
+    ),
+    deed(
+        "assistant.area_autonomy",
+        "PUT",
+        "/ai/autonomy/area",
+        Final,
+        "{ topic: \"plans\" | \"files\" | \"mail/{id of a mailbox}\", level: \"only_when_asked\" | \"suggests\" | \"helps_out\" | \"works_freely\" | null }",
+        "The same for one area only. null is as in everything else. In a mailbox, suggests means that the assistant reads \
+         and summarizes new email, and works_freely that it handles each new email by itself and only notifies the person \
+         when it matters. How they want that goes into their wiki, as instructions for this topic.",
     ),
     deed(
         "assistant.household_autonomy",
         "PUT",
         "/ai/autonomy/household",
         Final,
-        "{ shared: { level, asks }, most: level }",
-        "The same as assistant.autonomy for what everyone shares, and the most that anyone can choose. Only for \
-         administrators.",
+        "{ shared: { level, areas }, most: level }",
+        "The same as assistant.autonomy for what everyone shares, with the areas plans, files, messages and devices, and \
+         the most that anyone can choose. Only for administrators.",
     ),
     deed(
         "assistant.handling",
@@ -476,15 +579,6 @@ pub static DEEDS: &[Deed] = &[
         Looks,
         "{ topic: \"mail/{id of a mailbox}\" }",
         "Whether the assistant handles what comes in there by itself, such as new email, what became of each, and why.",
-    ),
-    deed(
-        "assistant.handle",
-        "PUT",
-        "/ai/handling",
-        Final,
-        "{ topic: \"mail/{id of a mailbox}\", is_on: boolean }",
-        "Turns on or off that the assistant handles everything that comes in there by itself. How the person wants it \
-         goes into their wiki, as instructions for this topic. A mailbox has to let the assistant organize its mail.",
     ),
     deed(
         "assistant.suggestions",
@@ -771,7 +865,8 @@ pub static DEEDS: &[Deed] = &[
          { type: \"events\" } | { type: \"followed\", address: string } | { type: \"combined\", calendars: id[] } | \
          { type: \"special_days\", days: id[] } | { type: \"holidays\", country?: \"NO\", region?: string } }",
         "Undo it with calendars.delete.",
-    ),
+    )
+    .adds_if(is_filled_at_home),
     deed(
         "calendars.change",
         "PUT",
@@ -909,7 +1004,8 @@ pub static DEEDS: &[Deed] = &[
         "Adds a task that leads back to its source, and shows it there too. Whoever can't open the source doesn't hear of \
          it. Undo it with to_dos.remove.",
     )
-    .tells(Tells::WhoeverSeesIt("/to-dos/lists/{list}")),
+    .tells(Tells::WhoeverSeesIt("/to-dos/lists/{list}"))
+    .adds(),
     deed(
         "to_dos.tick",
         "POST",
@@ -991,8 +1087,8 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/mail/mailboxes/{id}",
         Final,
-        "{ id, name: string, signature: string, access: \"off\" | \"read\" | \"organize\" | \"send\", loads_pictures: boolean, syncs_drafts: boolean, follows_up: boolean }",
-        "Changes the settings of a mailbox, such as the signature or what the assistant can do in it. Give all of them, \
+        "{ id, name: string, signature: string, assistant: boolean /* whether you get to see its mail */, loads_pictures: boolean, syncs_drafts: boolean, follows_up: boolean }",
+        "Changes the settings of a mailbox, such as the signature or whether the assistant can see it. Give all of them, \
          as mail.mailboxes shows them.",
     ),
     deed("mail.labels", "GET", "/mail/labels", Looks, "", "The labels with their ids."),
@@ -1360,7 +1456,8 @@ pub static DEEDS: &[Deed] = &[
         "{ audience: \"private\" | \"home\" | names of the others, name: \"School\", address?: string, latitude: number, longitude: number, icon?: one emoji }",
         "Gives a place a name. places.find knows where an address is. Undo it with places.remove.",
     )
-    .says_who(),
+    .says_who()
+    .adds(),
     deed(
         "places.change",
         "PUT",
@@ -1468,6 +1565,23 @@ pub static DEEDS: &[Deed] = &[
         Final,
         "{ id }",
         "Takes a plugin out, with its devices and everything it wrote. Only for administrators.",
+    ),
+    deed(
+        "connectors.list",
+        "GET",
+        "/connectors",
+        Looks,
+        "",
+        "The connectors of the person: servers elsewhere such as GitHub's that you can use, what each can do, what you may \
+         do there and what is wrong with it. Only people add and change them, in Settings › Connections.",
+    ),
+    deed(
+        "connectors.refresh",
+        "POST",
+        "/connectors/{id}/refresh",
+        Mine,
+        "{ id }",
+        "Connects to one again and asks it what it can do.",
     ),
     // Safety
     deed(
@@ -1588,6 +1702,14 @@ pub static DEEDS: &[Deed] = &[
         "Where the person is signed in, such as to find a lost phone. ",
     ),
     deed(
+        "devices.rename",
+        "PUT",
+        "/devices/{id}/name",
+        Mine,
+        "{ id, name: string }",
+        "Gives one of the person's devices another name, also a computer that you work on. Undo it with the old name.",
+    ),
+    deed(
         "devices.sign_out",
         "DELETE",
         "/devices/{id}",
@@ -1686,6 +1808,14 @@ pub static DEEDS: &[Deed] = &[
     )
     .so_far("/shares/{area:word}/{item}"),
     deed(
+        "share.who_can_see",
+        "POST",
+        "/access",
+        Looks,
+        "{ source: \"files\" | \"mail\" | \"posts\" | \"wiki\" | \"memos\" | \"conversations\" | \"home\" /* \"home\" for events, contacts, lists and everything else in entities */, id: string }",
+        "Who can see one thing at home and in other homes, whether the assistant and connected apps can read it, where it is kept and who added it. For whoever asks who can see something, instead of a guess.",
+    ),
+    deed(
         "homes.shared_with",
         "GET",
         "/shares/{area:word}/{item}",
@@ -1734,6 +1864,16 @@ pub fn find(name: &str) -> Option<&'static Deed> {
 }
 
 impl Deed {
+    /// The tool that it belongs to.
+    pub fn part(&self) -> &'static Part {
+        PARTS.iter().find(|part| part.has(self)).expect("a test makes sure that every deed has a part")
+    }
+
+    /// Whether it changes nothing. It can still ask a service on the internet for something.
+    pub fn only_gets(&self) -> bool {
+        self.effect == Effect::Looks || self.method == "GET"
+    }
+
     /// The request that does it. An error says what is missing, for the AI.
     pub fn request(&self, mut input: Map<String, Value>, time_zone: &str) -> Result<HubRequest, String> {
         let (path, asked) = self.path.split_once('?').unwrap_or((self.path, ""));
@@ -1771,7 +1911,7 @@ impl Deed {
         if !query.is_empty() {
             whole += &format!("?{}", query.join("&"));
         }
-        let body = match input.remove("body") {
+        let body = match self.takes(BODY).then(|| input.remove(BODY)).flatten() {
             Some(body) => Some(body),
             None if self.method == "GET" || self.input.is_empty() => None,
             None => Some(Value::Object(input)),
@@ -1886,7 +2026,11 @@ mod tests {
     fn answered() -> BTreeSet<String> {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut answered = BTreeSet::new();
-        for part in fs::read_dir(crates).unwrap().flatten().filter(|part| part.file_name() != "hub-test-home") {
+        let is_real = |part: &fs::DirEntry| {
+            let name = part.file_name().to_string_lossy().into_owned();
+            name != "hub-test-home" && !name.starts_with("hub-pretend-")
+        };
+        for part in fs::read_dir(crates).unwrap().flatten().filter(is_real) {
             let mut folders = vec![part.path().join("src")];
             while let Some(folder) = folders.pop() {
                 for path in fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
@@ -1944,7 +2088,7 @@ mod tests {
             DEEDS.iter().map(|deed| format!("{} {}", deed.method, plain(deed.path))).collect();
         for line in include_str!("deeds/left_out.txt").lines() {
             if let Some(tool) = line.strip_prefix("# With the tool ") {
-                assert!(crate::tools::find(tool).is_some(), "there is no tool {tool} any more");
+                assert!(crate::tools::own(tool).is_some(), "there is no tool {tool} any more");
             }
             let Some((methods, path)) = line.split_once(" /") else { continue };
             for method in methods.split(',') {
@@ -1968,6 +2112,33 @@ mod tests {
         let add = find("calendars.add").unwrap();
         for color in hub_protocol::colors::COLORS {
             assert!(add.input.contains(color), "{color} is missing");
+        }
+    }
+
+    #[test]
+    fn only_what_is_written_down_counts() {
+        let names = |name| given_names(find(name).unwrap().input).collect::<Vec<_>>();
+        assert_eq!(names("to_dos.add"), ["list", "name", "due", "notes", "who", "source"]);
+        assert_eq!(names("calendars.add"), ["audience", "name", "description", "color", "icon", "content"]);
+        assert_eq!(names("calendars.change"), ["id", "version"]);
+        assert_eq!(names("people.birthday"), ["id", "body"]);
+        let check = |name, input| find(name).unwrap().check(&given(input));
+        assert!(check("calendars.add", json!({ "audience": "private", "name": "Trips" })).is_ok());
+        assert!(check("people.birthday", json!({ "id": Uuid::nil(), "body": null })).is_ok());
+        // It would be kept in the list, for whoever sees that.
+        assert!(check("to_dos.add", json!({ "list": Uuid::nil(), "audience": "private" })).is_err());
+        assert!(check("calendars.add", json!({ "audience": "private", "body": { "audience": "home" } })).is_err());
+        let adds = |input| find("to_dos.add").unwrap().only_adds(&given(input));
+        assert!(adds(json!({ "list": Uuid::nil(), "name": "Pay" })));
+        assert!(!adds(json!({ "list": Uuid::nil(), "name": "Pay", "instead_of": Uuid::nil() })));
+        // Whoever sees something can only be known if it is among what to give.
+        for deed in DEEDS {
+            let names: Vec<_> = given_names(deed.input).collect();
+            let of_the_path =
+                deed.path.split(['/', '?', '&']).filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'));
+            for name in of_the_path.map(|name| name.trim_end_matches(":word")) {
+                assert!(names.contains(&name), "{} does not say that it takes {name}: {names:?}", deed.name);
+            }
         }
     }
 

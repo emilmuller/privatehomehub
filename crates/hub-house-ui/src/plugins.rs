@@ -1,25 +1,32 @@
-//! The page in the settings where the owner of the hub connects it with other things: with a plugin that comes with the
-//! hub, or with one that the AI writes.
+//! What an administrator has connected the home with: with a plugin that comes with the hub, or with one that the AI
+//! wrote.
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, go_to, online, words::many};
+use hub_app::{
+    AccessChip, Account, Connected, Fact, IsFor, Loaded, Meant, ToConnect, failure, go_to, online, sign_on_plate,
+    words::many,
+};
 use hub_client::{
     Error, Session,
-    protocol::plugins::{ChangePlugin, Offer, PLUGINS as TOPIC, Plugin, PluginProgram, PluginState, Plugins},
+    protocol::{
+        Audience,
+        plugins::{ChangePlugin, PLUGINS as TOPIC, Plugin, PluginProgram, PluginState, Plugins},
+    },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Card, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Sure, Tone,
-    close_dialog, dialog_buttons, in_order, menu, open_dialog, page, progress_ring, row, section, smooth,
+    ActiveStyle, AssistantIcon, Button, Card, Icon, Kind, Notice, Picked, Scrolls, StyledText, Sure, Tone,
+    close_dialog, dialog_buttons, in_order, menu, open_dialog, plate, progress_ring, row, section, smooth,
 };
+use hub_views::{house::how_it_is, search::is_address};
 use uuid::Uuid;
 
 use crate::{HOUSE, form};
 
-pub struct PluginsPage {
+pub struct PluginList {
     all: Loaded<Plugins>,
-    wish: Entity<InputState>,
     trouble: Option<SharedString>,
 }
 
@@ -27,48 +34,11 @@ fn sign(name: &str) -> Icon {
     Icon::named(name).unwrap_or(Icon::Named("puzzle"))
 }
 
-/// What a plugin is up to, in one line.
-fn how_it_is(plugin: &Plugin) -> String {
-    let devices = (plugin.devices > 0).then(|| many(plugin.devices as usize, "device", "devices"));
-    let account = plugin.account.clone();
-    let known: Vec<String> = account.into_iter().chain(devices).collect();
-    let known = known.join(" · ");
-    match &plugin.state {
-        _ if plugin.paused => "Paused".into(),
-        PluginState::Unfinished => "Needs setup".into(),
-        PluginState::Starting => "Starting".into(),
-        PluginState::Working if known.is_empty() => plugin.about.about.clone(),
-        PluginState::Working => known,
-        PluginState::Trouble { why, broken } => {
-            let why = hub_app::words::capital(why);
-            let end = if why.ends_with(['.', '?', '!']) { "" } else { "." };
-            let then = if *broken { "This plugin has an error" } else { "The hub will try again" };
-            format!("{why}{end} {then}")
-        }
-    }
-}
-
-impl PluginsPage {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl PluginList {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let fetch = |session: Session| async move { session.plugins().await };
         Loaded::follow(cx, &[TOPIC], |this: &mut Self| &mut this.all, fetch);
-        let wish =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Electricity prices, bus times, a robot vacuum…"));
-        cx.subscribe(&wish, |this, _, event, cx| match event {
-            InputEvent::PressEnter { .. } => this.build(cx),
-            InputEvent::Change => cx.notify(),
-            _ => {}
-        })
-        .detach();
-        Self { all: Loaded::Loading, wish, trouble: None }
-    }
-
-    /// The AI asks back in the chat if it has to know more.
-    fn build(&mut self, cx: &mut Context<Self>) {
-        let wish = self.wish.read(cx).value().trim().to_owned();
-        if !wish.is_empty() {
-            hub_chat_ui::ask(format!("Build a plugin that connects our home with this: {wish}"), cx);
-        }
+        Self { all: Loaded::Loading, trouble: None }
     }
 
     fn call<F>(&mut self, call: impl FnOnce(Session) -> F, cx: &mut Context<Self>)
@@ -91,15 +61,23 @@ impl PluginsPage {
         let c = &style.colors;
         let id = plugin.id;
         let key = |name: &str| SharedString::from(format!("{name} {id}"));
-        let front = match &plugin.state {
-            _ if plugin.paused => Icon::Moon.size(px(24.)).text_color(c.text_secondary).into_any_element(),
-            PluginState::Starting => progress_ring(key("starts"), px(24.), cx).into_any_element(),
-            PluginState::Trouble { .. } | PluginState::Unfinished => {
-                Icon::Warning.size(px(24.)).text_color(c.waiting_text).into_any_element()
-            }
-            PluginState::Working => sign(&plugin.about.icon).size(px(24.)).into_any_element(),
-        };
-        let mut ends = Vec::new();
+        let front = plate(
+            match &plugin.state {
+                _ if plugin.paused => Icon::Moon.size(px(20.)).text_color(c.text_secondary).into_any_element(),
+                PluginState::Starting => progress_ring(key("starts"), px(20.), cx).into_any_element(),
+                PluginState::Trouble { .. } | PluginState::Unfinished => {
+                    Icon::Warning.size(px(20.)).text_color(c.waiting_text).into_any_element()
+                }
+                PluginState::Working => sign(&plugin.about.icon).size(px(24.)).into_any_element(),
+            },
+            c.subtle_hover,
+        );
+        let facts = [
+            Fact::new(Icon::People, "Everyone at home can use what it adds."),
+            Fact::new(Icon::Shield, "Only administrators can add, change and remove plugins."),
+        ];
+        let who = AccessChip::for_all_of(key("who"), Audience::Home, facts, cx).plain();
+        let mut ends = vec![who.into_any_element()];
         let of = plugin.clone();
         let main = match &plugin.state {
             _ if plugin.paused => None,
@@ -146,45 +124,64 @@ impl PluginsPage {
         let title = plugin.about.name.clone();
         row(front, title, how_it_is(plugin), ends, first, cx).into_any_element()
     }
+}
 
-    /// With a field for what somebody wants, because hardly anything comes with the hub and everything can be built.
-    fn wish(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
-        let is_empty = self.wish.read(cx).value().trim().is_empty();
-        let words =
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_strong(&style).child("Create a plugin with AI"))
-                .child(div().text_note(&style).child(
-                "Describe what you want to connect. The AI writes the plugin, and you can see what it has access to.",
-            ));
-        let button = Button::new("build", "Create").needs(is_empty.then_some("Describe what you want to connect"));
-        Card::new()
-            .child(
-                div().flex().items_center().gap(px(16.)).child(AssistantIcon::new("wish-light", px(24.))).child(words),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(div().flex_1().min_w_0().child(Field::new(&self.wish, "What to connect").bare()))
-                    .child(button.on_click(cx.listener(|this, _, _, cx| this.build(cx)))),
-            )
+/// In letters, so that it fits in a line.
+const LONGEST_WISH: usize = 80;
+
+/// The heading of what is added here.
+const KIND: &str = "Smart home and other plugins";
+
+impl Connected for PluginList {
+    fn is_empty(&self) -> Option<bool> {
+        match &self.all {
+            Loaded::Loading => None,
+            Loaded::Ready(all) => Some(all.added.is_empty()),
+            Loaded::Failed(_) => Some(false),
+        }
+    }
+
+    fn to_connect(&self, _: &App) -> Vec<ToConnect> {
+        let offers = self.all.ready().map(|all| all.offers.clone()).unwrap_or_default();
+        let each = offers.into_iter().map(|offer| {
+            let icon = sign(&offer.about.icon);
+            ToConnect {
+                key: format!("plugin-{}", offer.key).into(),
+                name: offer.about.name.clone().into(),
+                about: offer.about.about.clone().into(),
+                kind: KIND,
+                is_for: IsFor::Always(Audience::Home),
+                sign: sign_on_plate(move |size, _| icon.size(size * 1.2).into_any_element()),
+                connect: Rc::new(move |window, cx| form::add(&offer, window, cx)),
+            }
+        });
+        each.collect()
+    }
+
+    /// Hardly anything comes with the hub, and everything can be built. The AI asks back in the chat if it has to know
+    /// more. An address, a configuration or a command is none of that.
+    fn understands(&self, words: &str, _: &App) -> Vec<(Meant, ToConnect)> {
+        let is_wish = !words.contains(['{', '/', '@', '\n']) && is_address(words).is_none();
+        if !is_wish || words.chars().count() > LONGEST_WISH {
+            return Vec::new();
+        }
+        let wish = words.to_owned();
+        let build = ToConnect {
+            key: "build".into(),
+            name: format!("Create a plugin for “{words}” with AI").into(),
+            about: "The AI writes it, and you can see what it has access to".into(),
+            kind: KIND,
+            is_for: IsFor::Always(Audience::Home),
+            sign: sign_on_plate(|size, _| AssistantIcon::new("build-light", size).into_any_element()),
+            connect: Rc::new(move |_, cx| {
+                hub_chat_ui::ask(format!("Build a plugin that connects our home with this: {wish}"), cx);
+            }),
+        };
+        vec![(Meant::Otherwise, build)]
     }
 }
 
-fn offered(offer: &Offer, first: bool, cx: &App) -> AnyElement {
-    let of = offer.clone();
-    let add = Button::new(SharedString::from(format!("add {}", offer.key)), "Connect");
-    let add = add.on_click(move |_, window, cx| form::add(&of, window, cx));
-    let front = sign(&offer.about.icon).size(px(24.));
-    let (title, words) = (offer.about.name.clone(), offer.about.about.clone());
-    row(front, title, words, vec![add.into_any_element()], first, cx).into_any_element()
-}
-
-fn remove(plugin: &Plugin, page: &Entity<PluginsPage>, window: &mut Window, cx: &mut App) {
+fn remove(plugin: &Plugin, page: &Entity<PluginList>, window: &mut Window, cx: &mut App) {
     let (id, page) = (plugin.id, page.clone());
     let words = match plugin.devices {
         0 => "This also deletes everything it added to the hub.".to_owned(),
@@ -276,75 +273,20 @@ impl Render for Inside {
     }
 }
 
-impl Render for PluginsPage {
+impl Render for PluginList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = match self.all.ready().cloned() {
             None => self.all.show(cx, |_| div().into_any_element()),
-            Some(Plugins { offers, added }) => {
-                let trouble = self.trouble.clone();
-                let trouble = trouble.map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words));
-                let count = added.len();
-                let rows: Vec<_> =
-                    added.iter().enumerate().map(|(index, one)| (one.id, self.added(one, index == 0, cx))).collect();
-                let offers: Vec<_> =
-                    offers.iter().enumerate().map(|(index, offer)| offered(offer, index == 0, cx)).collect();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .child(smooth("trouble").in_gap(px(14.)).children(trouble))
-                    .when(count > 0, |this| {
-                        let rows = Card::new().flush().child(in_order("added", px(0.), rows));
-                        this.child(section("Connected", "", cx).child(rows))
-                    })
-                    .when(!offers.is_empty(), |this| {
-                        let part = if count > 0 { section("More plugins", "", cx) } else { div() };
-                        this.child(part.child(Card::new().flush().children(offers)))
-                    })
-                    .child(self.wish(cx))
-                    .into_any_element()
+            Some(Plugins { added, .. }) => {
+                let rows = added.iter().enumerate().map(|(index, one)| (one.id, self.added(one, index == 0, cx)));
+                let rows: Vec<_> = rows.collect();
+                Card::new().flush().child(in_order("added", px(0.), rows)).into_any_element()
             }
         };
-        page(
-            "plugins",
-            "Plugins",
-            "Connect your smart home and other services. Everyone at home and the AI can use them.",
-            shown,
-            cx,
-        )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use hub_client::protocol::plugins::{About, Given};
-
-    use super::*;
-
-    #[test]
-    fn a_plugin_says_how_it_is() {
-        let about = About {
-            name: "Lamps".into(),
-            icon: "idea".into(),
-            about: "All your lamps.".into(),
-            settings: Vec::new(),
-            reaches: Vec::new(),
-        };
-        let mut plugin = Plugin {
-            id: Uuid::nil(),
-            about,
-            account: Some("Our house".into()),
-            made_here: true,
-            paused: false,
-            state: PluginState::Working,
-            devices: 3,
-            given: Given::new(),
-            secrets: Vec::new(),
-        };
-        assert_eq!(how_it_is(&plugin), "Our house · 3 devices");
-        plugin.state = PluginState::Trouble { why: "it does not answer".into(), broken: false };
-        assert_eq!(how_it_is(&plugin), "It does not answer. The hub will try again");
-        plugin.paused = true;
-        assert_eq!(how_it_is(&plugin), "Paused");
+        let trouble = self.trouble.clone();
+        let trouble = trouble.map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words));
+        section(KIND, "Everyone at home and the AI can use them.", cx)
+            .child(smooth("trouble").children(trouble))
+            .child(shown)
     }
 }

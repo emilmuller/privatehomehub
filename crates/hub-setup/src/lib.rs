@@ -29,6 +29,8 @@ pub use hub::{
 };
 pub use parts::{Part, keep_parts};
 pub use ssh::{Computer, host, likely_computer};
+#[cfg(windows)]
+pub use windows::enter_start_menu;
 
 /// A kind of link or file that the app can open for other programs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +170,8 @@ pub enum Error {
     /// The hub is there, and says itself why it does not run.
     #[error("{0}")]
     Hub(String),
+    #[error("the hub stopped without an error message")]
+    Silent,
     #[error(transparent)]
     Release(#[from] hub_release::Error),
     #[error("the connection was lost: {0}")]

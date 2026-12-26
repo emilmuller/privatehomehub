@@ -2,15 +2,19 @@
 //! when somebody does something. [`invitation`] is about an invitation in a mail.
 
 mod changes;
+mod drafts;
 mod filter;
 mod history;
 pub mod invitation;
 mod lines;
 mod link;
+pub mod links;
+pub mod page;
 mod people;
 mod places;
 
 pub use changes::{and_tasks, change_line, does, done, erases, labeled, leaves, next_of};
+pub use drafts::{open_drafts, scheduled};
 pub use filter::Filter;
 pub use history::{Entry, What, history, in_words};
 pub use lines::{about_to_do, checked, named, overview, sent, subject, warning, with_closing};

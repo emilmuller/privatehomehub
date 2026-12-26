@@ -39,6 +39,15 @@ pub fn shortened(text: &str, most: usize) -> String {
     format!("{}…", text[..words].trim_end_matches([' ', ',', ';', ':', '.']))
 }
 
+/// The first letters of a text the way they are, such as of a line of code. A text that has no more than `most` stays as it
+/// is.
+pub fn cut(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", text[..end].trim_end()),
+        None => text.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,5 +76,7 @@ mod tests {
         assert_eq!(shortened("The dentist is on Tuesday", 17), "The dentist is on…");
         assert_eq!(shortened(&"å".repeat(61), 60), "å".repeat(60) + "…");
         assert_eq!(shortened("", 3), "");
+        assert_eq!(cut("let a  = 1;", 7), "let a…");
+        assert_eq!(cut("let a  = 1;", 11), "let a  = 1;");
     }
 }

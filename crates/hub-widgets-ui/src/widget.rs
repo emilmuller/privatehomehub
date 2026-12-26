@@ -6,8 +6,6 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Context, Entity, SharedString, WeakEntity, Window, div, px};
 use hub_app::{desktop_frame, is_watched};
-use hub_client::protocol::Audience;
-use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, HomeTile, Icon, Picked, RightClickMenu, StyledText, TILE_RADIUS,
     on_desktop::{Drag, OnDesktop, Spot},
@@ -30,13 +28,14 @@ pub struct Shown {
 
 impl Shown {
     pub fn open(placed: Placed, spot: Spot, widgets: WeakEntity<Widgets>, cx: &mut App) -> anyhow::Result<Self> {
+        let id = placed.id;
         let inside = cx.new(|cx| Inside::new(placed, widgets.clone(), cx));
         let window = OnDesktop::open(spot, TILE_RADIUS, cx, {
             let inside = inside.clone();
             move |_, _| inside
         })?;
         let shown = Self { window, inside };
-        shown.listen(placed.id, widgets, cx);
+        shown.listen(id, widgets, cx);
         Ok(shown)
     }
 
@@ -63,11 +62,12 @@ impl Shown {
 
     /// Whoever locked it is back.
     pub fn unlock(&self, placed: Placed, widgets: WeakEntity<Widgets>, cx: &mut App) {
+        let id = placed.id;
         self.inside.update(cx, |inside, cx| {
             *inside = Inside::new(placed, widgets.clone(), cx);
             cx.notify();
         });
-        self.listen(placed.id, widgets, cx);
+        self.listen(id, widgets, cx);
     }
 
     /// What is in it, unless it is locked.
@@ -96,7 +96,7 @@ enum Shows {
 
 impl Inside {
     fn new(Placed { id, kind, extent, .. }: Placed, widgets: WeakEntity<Widgets>, cx: &mut Context<Self>) -> Self {
-        let face = cx.new(|cx| Face::new(kind, extent, cx));
+        let face = cx.new(|cx| Face::new(kind.clone(), extent.room(), cx));
         cx.observe(&face, |_, _, cx| cx.notify()).detach();
         Self { kind, title: "".into(), shows: Shows::Face { id, face, widgets }, shows_others: false }
     }
@@ -122,12 +122,7 @@ impl Inside {
 
     /// What others may read. What the assistant made can have a name that is only for some.
     fn name(&self, cx: &mut App) -> SharedString {
-        let is_for_all = match self.kind {
-            Kind::Screen(id) => {
-                Screens::all(cx).read(cx).get(id).is_some_and(|screen| screen.audience == Audience::Home)
-            }
-            _ => true,
-        };
+        let is_for_all = self.kind.is_for_all(cx);
         self.kind.name(cx).filter(|_| is_for_all).unwrap_or_else(|| "Widget".into())
     }
 }

@@ -14,6 +14,7 @@ use hub_protocol::{
     ai::{Answer, Conversation, WaitsFor},
     notices::{Does, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
+use hub_words::shortened;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, types::Json};
@@ -24,7 +25,7 @@ use crate::{
     account::{Account, WorksFor, lock},
     books::Books,
     ideas::account_of,
-    tools::{SUGGEST, first_words},
+    tools::SUGGEST,
 };
 
 /// What each of them is called in the list, in front of its id.
@@ -70,7 +71,7 @@ async fn open(books: &Books) -> sqlx::Result<Vec<Row>> {
 }
 
 fn notice(Row { call, conversation, title, waits_for: Json(waits_for) }: Row) -> Option<Notice> {
-    let mut question = waits_for.asks()?.to_owned();
+    let mut question = waits_for.asks()?.into_owned();
     let chat = if title.is_empty() { "In a chat with your assistant".to_owned() } else { format!("In “{title}”") };
     let (text, presses) = match waits_for {
         WaitsFor::Question { details, choices, .. } => {
@@ -80,7 +81,7 @@ fn notice(Row { call, conversation, title, waits_for: Json(waits_for) }: Row) ->
                 Press { label: choice, does: Does::Touch(serde_json::to_value(chosen).unwrap_or_default()) }
             };
             let presses = if fit { choices.into_iter().map(press).collect() } else { vec![] };
-            (if details.is_empty() { chat } else { first_words(&details, LONGEST) }, presses)
+            (if details.is_empty() { chat } else { shortened(&details, LONGEST) }, presses)
         }
         WaitsFor::SignIn(sign_in) => {
             let why = std::mem::replace(&mut question, sign_in.question());

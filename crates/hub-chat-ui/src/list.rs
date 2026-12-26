@@ -27,14 +27,13 @@ use hub_ui::{
     Style, StyledText, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading, side_item,
     side_title, smooth,
 };
+use hub_views::conversations::{self, words};
 use hub_views::search::{around, plain};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    ASSISTANT,
-    assistant::Assistant,
-    hands,
+    ASSISTANT, hands,
     helpers::{self, Helpers},
     jobs,
     page::{self, Page, Place, Shown, thing_of},
@@ -251,13 +250,9 @@ impl Page {
         }
         let projects: Vec<Project> = assistant.projects().cloned().collect();
         let archived = assistant.all_projects().iter().filter(|project| project.archived).count()
-            + assistant.archived_chats().count();
+            + assistant.lists().archived().count();
         // Those of a project are listed there, and only there.
-        let chats: Vec<Conversation> = assistant
-            .chats()
-            .filter(|chat| assistant.project_of(chat).is_none_or(|project| project.archived))
-            .cloned()
-            .collect();
+        let chats: Vec<Conversation> = assistant.lists().of_no_project().cloned().collect();
         let most = self.list.shows.unwrap_or(AT_FIRST);
         let is_more = chats.len() > most;
         let style = cx.style();
@@ -347,7 +342,7 @@ impl Page {
         let assistant = self.assistant.read(cx);
         let projects: Vec<Project> =
             assistant.all_projects().iter().filter(|project| project.archived).cloned().collect();
-        let chats: Vec<Conversation> = assistant.archived_chats().cloned().collect();
+        let chats: Vec<Conversation> = assistant.lists().archived().cloned().collect();
         let projects = projects.iter().map(|project| (project.id, self.project_lines(project, cx)));
         let projects: Vec<_> = projects.collect();
         let chats = chats.iter().map(|chat| (chat.id, self.line(chat, cx)));
@@ -359,7 +354,7 @@ impl Page {
     fn project_lines(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let id = project.id;
         let number = id.as_u64_pair().1;
-        let chats: Vec<Conversation> = self.assistant.read(cx).chats_of(id).cloned().collect();
+        let chats: Vec<Conversation> = self.assistant.read(cx).lists().of_project(id).cloned().collect();
         let style = cx.style();
         let c = &style.colors;
         let is_here = matches!(self.shown, Shown::Start(Some(open)) if open == id);
@@ -367,7 +362,7 @@ impl Page {
         let is_unfolded = self.list.unfolded.contains(&id);
         // What needs a look can be seen although nobody unfolds it.
         let first = |state| (!is_unfolded).then(|| chats.iter().find(|chat| chat.state == state)).flatten();
-        let is_new = !is_unfolded && chats.iter().any(|chat| self.assistant.read(cx).is_new(chat));
+        let is_new = !is_unfolded && chats.iter().any(|chat| self.assistant.read(cx).lists().is_new(chat));
         let mark = match (first(ConversationState::Waiting), first(ConversationState::Working)) {
             (Some(_), _) => Some(waits(&style).into_any_element()),
             (_, Some(_)) => {
@@ -484,7 +479,7 @@ impl Page {
         }
         self.list.rows.borrow_mut().push((Row::Chat(id), title(&chat.title)));
         let is_here = self.open_id() == Some(id);
-        let is_new = !is_here && self.assistant.read(cx).is_new(chat);
+        let is_new = !is_here && self.assistant.read(cx).lists().is_new(chat);
         let number = id.as_u64_pair().1;
         let dot = |color| Some(div().flex_none().size(px(8.)).rounded_full().bg(color).into_any_element());
         let mark = match chat.state {
@@ -571,7 +566,7 @@ impl Page {
             .filter(|project| chat.project != Some(project.id))
             .map(|project| (project.id, project.name.clone().into()))
             .collect();
-        let is_in_one = assistant.project_of(&chat).is_some();
+        let is_in_one = assistant.lists().project_of(&chat).is_some();
         let mut options = Vec::new();
         let mut deeds = Vec::new();
         let mut add = |option: Picked, deed: Deed| {
@@ -764,14 +759,14 @@ impl Page {
 
     fn first_found(&self, cx: &App) -> Option<Uuid> {
         let words = self.list.words(cx);
-        let named = named(self.assistant.read(cx), &words).next().map(|chat| chat.id);
+        let named = self.assistant.read(cx).lists().named(&words).next().map(|chat| chat.id);
         named.or_else(|| self.list.found.first().map(|found| found.id))
     }
 
     fn found_lines(&self, words: &[String], cx: &mut Context<Self>) -> AnyElement {
         let assistant = self.assistant.read(cx);
-        let chats: Vec<Conversation> = named(assistant, words).take(8).cloned().collect();
-        let projects: Vec<Project> = called(assistant, words).take(5).cloned().collect();
+        let chats: Vec<Conversation> = assistant.lists().named(words).take(8).cloned().collect();
+        let projects: Vec<Project> = assistant.lists().projects_named(words).take(5).cloned().collect();
         // As they stand below each other.
         let projects: Vec<_> = projects.iter().map(|project| self.project_lines(project, cx)).collect();
         let chats: Vec<_> = chats.iter().map(|one| self.line(one, cx)).collect();
@@ -848,22 +843,6 @@ enum Deed {
     Delete,
 }
 
-/// Those whose name has all of the words, also when they were put away.
-fn named<'a>(assistant: &'a Assistant, words: &'a [String]) -> impl Iterator<Item = &'a Conversation> {
-    let all = assistant.conversations().iter();
-    let is_shown = |chat: &&Conversation| matches!(chat.kind, ConversationKind::Chat | ConversationKind::Task);
-    all.filter(is_shown).filter(|chat| has(&chat.title, words))
-}
-
-fn called<'a>(assistant: &'a Assistant, words: &'a [String]) -> impl Iterator<Item = &'a Project> {
-    assistant.all_projects().iter().filter(|project| has(&project.name, words))
-}
-
-fn has(name: &str, words: &[String]) -> bool {
-    let name = name.to_lowercase();
-    !words.is_empty() && words.iter().all(|word| name.contains(word))
-}
-
 /// Shows a chat, and if there is an entry, the place where it is.
 pub fn open(chat: Uuid, entry: Option<Uuid>, cx: &mut App) {
     match entry {
@@ -879,12 +858,5 @@ async fn was_said(session: &Session, text: String) -> Result<Vec<Found>, Error> 
 }
 
 pub(crate) fn title(title: &str) -> SharedString {
-    match title.trim() {
-        "" => "New chat".into(),
-        title => title.to_owned().into(),
-    }
-}
-
-fn words(text: &str) -> Vec<String> {
-    text.split_whitespace().map(str::to_lowercase).collect()
+    conversations::title(title).to_owned().into()
 }

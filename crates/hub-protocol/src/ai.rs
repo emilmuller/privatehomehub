@@ -9,7 +9,7 @@ pub mod handling;
 pub mod page;
 pub mod record;
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -25,9 +25,11 @@ use crate::{
     access::Saved,
     activity::Sent,
     changes::ChangedThing,
+    connectors::{Form, FormAnswers},
     known_look::from_elsewhere,
     notices::{Notice, Thing},
     screens::Look,
+    wiki::Topic,
 };
 
 /// Whether the AI can be used, and what this person may choose from.
@@ -505,7 +507,8 @@ pub enum ConversationKind {
     Idea,
 }
 
-/// How much the AI does that nobody has asked for.
+/// How much the AI does that nobody has asked for. The same four words stand everywhere where people decide that, and each
+/// place says what they mean there.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Autonomy {
@@ -520,6 +523,25 @@ pub enum Autonomy {
     WorksFreely,
 }
 
+impl Autonomy {
+    pub const ALL: [Self; 4] = [Self::OnlyWhenAsked, Self::Suggests, Self::HelpsOut, Self::WorksFreely];
+
+    /// What people call it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OnlyWhenAsked => "Only when asked",
+            Self::Suggests => "Suggests",
+            Self::HelpsOut => "Helps out",
+            Self::WorksFreely => "Works freely",
+        }
+    }
+
+    /// Whether it changes something by itself.
+    pub fn acts(self) -> bool {
+        self >= Self::HelpsOut
+    }
+}
+
 /// What the AI can change without being asked, once it does more than suggest. All of it can be undone, apart from what
 /// it has said to someone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -528,7 +550,7 @@ pub enum Area {
     /// Events, lists and everything else that people keep track of.
     Plans,
     Files,
-    /// Where it is, and drafts. Without being asked it never sends one.
+    /// Where it is, and drafts. Without being asked it never sends one. Each mailbox can have a level of its own.
     Mail,
     /// Questions to people at home, when nobody else knows. What it has to tell them stands in its report.
     Messages,
@@ -536,18 +558,77 @@ pub enum Area {
 }
 
 impl Area {
-    /// In somebody's own things.
-    pub const OF_A_PERSON: [Self; 3] = [Self::Plans, Self::Files, Self::Mail];
+    /// In somebody's own things, besides mail.
+    pub const OF_A_PERSON: [Self; 2] = [Self::Plans, Self::Files];
     /// In what everyone at home shares.
     pub const OF_THE_HOUSEHOLD: [Self; 4] = [Self::Plans, Self::Files, Self::Messages, Self::Devices];
+
+    /// What people call it, where they choose how much the AI does there.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plans => "Calendars and lists",
+            Self::Files => "Files and albums",
+            Self::Mail => "Email",
+            Self::Messages => "Questions to people at home",
+            Self::Devices => "Lights and devices",
+        }
+    }
+
+    pub fn topic(self) -> Topic {
+        Topic::all(match self {
+            Self::Plans => "plans",
+            Self::Files => "files",
+            Self::Mail => "mail",
+            Self::Messages => "messages",
+            Self::Devices => "devices",
+        })
+    }
 }
 
+/// How much the AI does by itself, in everything and in some of it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutonomySettings {
+    /// Wherever people have not chosen another one.
     pub level: Autonomy,
-    /// Where it asks first, whatever the level is.
-    #[serde(default)]
-    pub asks: Vec<Area>,
+    /// Where they want more or less of it, such as in their files or in one mailbox.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub areas: BTreeMap<Topic, Autonomy>,
+}
+
+impl AutonomySettings {
+    /// What counts there: the level of this one, of what it is a part of, or the one for everything.
+    pub fn of(&self, topic: &Topic) -> Autonomy {
+        let own = topic.with_all_above().into_iter().rev().find_map(|topic| self.areas.get(&topic).copied());
+        own.unwrap_or(self.level)
+    }
+
+    /// The highest level that there is anywhere.
+    pub fn highest(&self) -> Autonomy {
+        self.areas.values().copied().fold(self.level, Autonomy::max)
+    }
+
+    /// With none, it is as in everything from now on.
+    pub fn choose(&mut self, topic: Topic, level: Option<Autonomy>) {
+        match level {
+            Some(level) => _ = self.areas.insert(topic, level),
+            None => _ = self.areas.remove(&topic),
+        }
+    }
+
+    /// As far as somebody allows it who may allow less.
+    pub fn at_most(mut self, most: Autonomy) -> Self {
+        self.level = self.level.min(most);
+        self.areas.values_mut().for_each(|level| *level = (*level).min(most));
+        self
+    }
+}
+
+/// How much the AI does by itself in one place, such as a mailbox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChooseLevel {
+    pub topic: Topic,
+    /// None if it is as in everything.
+    pub level: Option<Autonomy>,
 }
 
 /// What the owner decides for everyone.
@@ -738,11 +819,25 @@ pub struct Conversation {
     /// The [project](crate::projects::Project) it belongs to.
     #[serde(default)]
     pub project: Option<Uuid>,
-    /// The folder of its project, if that has one for this person. The AI works there.
+    /// Where the AI works: in the folder of its project, if that has one for this person, or in one of its own.
     pub computer: Option<Computer>,
+    /// The other computers that it uses as well, one folder on each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_on: Vec<Computer>,
     pub archived: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl Conversation {
+    /// Everywhere that the AI works, the main place first.
+    pub fn places(&self) -> impl Iterator<Item = &Computer> {
+        self.computer.iter().chain(&self.also_on)
+    }
+
+    pub fn place_on(&self, device: Uuid) -> Option<&Computer> {
+        self.places().find(|place| place.device_id == device)
+    }
 }
 
 /// A folder on somebody's own computer that the AI may work in. The app or the helper there does the work.
@@ -766,6 +861,16 @@ impl Computer {
     /// However freely the AI may work there.
     pub fn is_same_place(&self, other: &Self) -> bool {
         self.device_id == other.device_id && self.folder == other.folder
+    }
+
+    /// Takes the place of the one on the same computer. Without a folder it only makes that one go away.
+    pub fn put_among(self, places: &mut Vec<Self>) {
+        match places.iter().position(|place| place.device_id == self.device_id) {
+            Some(at) if self.folder.is_empty() => drop(places.remove(at)),
+            Some(at) => places[at] = self,
+            None if self.folder.is_empty() => {}
+            None => places.push(self),
+        }
     }
 }
 
@@ -814,8 +919,27 @@ pub struct ConversationChange {
     /// Where it works, and how freely. In a project with a folder, the project decides that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computer: Option<Computer>,
+    /// Another computer that it uses as well, and how freely. An empty folder ends that. In a project with a folder, it
+    /// counts for the project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub also_on: Option<Computer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
+}
+
+impl ConversationChange {
+    /// What an app shows until the hub says it too.
+    pub fn apply_to(&self, known: &mut Conversation) {
+        if let Some(title) = &self.title {
+            known.title.clone_from(title);
+        }
+        if let Some(archived) = self.archived {
+            known.archived = archived;
+        }
+        if let Some(project) = self.project {
+            known.project = Some(project).filter(|project| !project.is_nil());
+        }
+    }
 }
 
 /// A helper of a conversation, and how far it is.
@@ -1212,6 +1336,19 @@ pub enum WaitsFor {
         /// The website, such as `example.com`. The page that is open there belongs to this conversation.
         site: String,
     },
+    /// A connector wants to know something before it goes on. [`Answer::Filled`] tells it, and with [`Answer::Deny`] it has to
+    /// do without.
+    Form { form: Form },
+    /// A connector does not let the hub in any more, so the person signs in there. It goes on by itself then, or with
+    /// [`Answer::AllowOnce`].
+    Connect {
+        connector: Uuid,
+        /// What the person calls it, such as `GitHub`.
+        name: String,
+        /// Why, if it is more than that they are signed out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// The AI has something to do on a website where the person has to sign in first. They do it on the page that
     /// [`BeginSignIn`] opens, and as soon as they are in, the hub answers this for everybody who waits for that website.
     SignIn(Box<SignIn>),
@@ -1274,18 +1411,23 @@ pub enum TheirPart {
 }
 
 impl WaitsFor {
-    /// What it asks somebody. Nothing if it only waits for a computer.
-    pub fn asks(&self) -> Option<&str> {
-        match self {
-            Self::Approval { question: asks, .. }
-            | Self::Question { question: asks, .. }
-            | Self::WhoSees { question: asks, .. }
-            | Self::Preview { summary: asks, .. }
-            | Self::Folder { question: asks, .. }
-            | Self::TakeOver { what: asks, .. } => Some(asks),
-            Self::SignIn(sign_in) => Some(&sign_in.why),
-            Self::Computer { .. } => None,
-        }
+    /// What somebody has to do, in a line for people. `None` if nobody has to do anything.
+    pub fn asks(&self) -> Option<Cow<'_, str>> {
+        Some(match self {
+            Self::Approval { question, .. }
+            | Self::Question { question, .. }
+            | Self::WhoSees { question, .. }
+            | Self::Folder { question, .. } => question.into(),
+            Self::Preview { summary, .. } => summary.into(),
+            Self::TakeOver { what, .. } => what.into(),
+            Self::Form { form } => match form.questions.first() {
+                Some(question) => format!("{}: {}", form.connector, question.message).into(),
+                None => format!("{} needs an answer", form.connector).into(),
+            },
+            Self::Connect { name, .. } => format!("Sign in to {name}?").into(),
+            Self::SignIn(sign_in) => (&*sign_in.why).into(),
+            Self::Computer { .. } => return None,
+        })
     }
 }
 
@@ -1409,6 +1551,10 @@ pub enum Answer {
     /// These people can see it, and nobody else.
     SeenBy {
         viewers: Viewers,
+    },
+    /// What somebody filled in for a connector.
+    Filled {
+        answers: FormAnswers,
     },
 }
 
@@ -1602,52 +1748,6 @@ pub struct InView {
     pub conversation: Option<Uuid>,
 }
 
-/// Something the AI remembers about a person across conversations.
-/// How the AI does something, or how it behaves. It writes and improves its skills by itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Skill {
-    #[serde(flatten)]
-    pub name: SkillName,
-    /// When it is useful, in one sentence.
-    pub about: String,
-    /// Markdown.
-    pub text: String,
-    /// Always in the AI's mind instead of being looked up.
-    pub always: bool,
-    pub changed_at: Timestamp,
-}
-
-/// Which skill is meant. Skills with the same name can exist beside each other.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillName {
-    pub name: String,
-    /// For everyone in the household. Otherwise only for this person.
-    pub shared: bool,
-    /// Contains something the AI only learned from private data. It is not used in conversations that could tell others.
-    #[serde(default)]
-    pub private: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillVersion {
-    pub id: Uuid,
-    /// It was removed at this point.
-    pub removed: bool,
-    /// What was changed and where it comes from.
-    pub why: String,
-    /// The conversation in which the AI learned it, if whoever asks can open it.
-    #[serde(default)]
-    pub learned_in: Option<Uuid>,
-    pub skill: Skill,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillGoBack {
-    #[serde(flatten)]
-    pub skill: SkillName,
-    pub version: Uuid,
-}
-
 /// Something the person allowed for good.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Permission {
@@ -1726,7 +1826,6 @@ pub enum AiEvent {
     /// Something came in that the assistant handles, or it has done something about it, see [`handling`].
     HandlingChanged,
     IdeasChanged,
-    SkillsChanged,
     /// What this person has of a project is different, such as its folder. What everybody has of it is a topic of
     /// [`Changed`](crate::Changed).
     ProjectsChanged,

@@ -27,7 +27,8 @@ use jiff::ToSpan;
 use serde_json::{Value, json};
 
 use crate::{
-    access, clinic, coding, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks, wiki,
+    access, clinic, coding, connectors, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects,
+    tasks, wiki,
 };
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
@@ -472,6 +473,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("electricity") => "Our electricity use",
             () if about("keep track of the boiler") => "Boiler service and pressure",
             () if about("boiler") => "Humming boiler",
+            () if about("notebook") => "The notebook",
             () if about("film") => "Living room for a film",
             () if about("loan") => "Loan payments",
             () if about("erik") => "The boat",
@@ -554,6 +556,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("erik") {
         return mail::tell_erik(messages.last().map(text).filter(|_| turn > 0), turn);
+    }
+    if about("notebook") {
+        return connectors::notebook(&question, turn);
     }
     if about("film") || about("turn on movie night") {
         return film(question.contains("turn on"), turn);
@@ -785,28 +790,52 @@ fn game_nights() -> Build {
 /// Makes the tables that the page about the boiler shows.
 fn boiler(turn: usize) -> Say {
     let tables = [
-        "create table boiler_services (day date primary key, done_by text not null, work text not null, \
-         cost numeric(10, 2))",
-        "comment on table boiler_services is 'Every service and repair of the boiler. The cost is in NOK.'",
-        "insert into boiler_services values \
-         ('2022-10-03', 'Rune, Oslo Varme', 'Service', 1890), \
-         ('2023-10-12', 'Rune, Oslo Varme', 'Service', 1950), \
-         ('2024-02-08', 'Ida, Oslo Varme', 'New flue gas sensor', 3480), \
-         ('2024-10-09', 'Rune, Oslo Varme', 'Service', 2050), \
-         ('2025-10-21', 'Rune, Oslo Varme', 'Service', 2190), \
-         ('2026-10-14', 'Rune, Oslo Varme', 'Service', 2290)",
+        "create table boiler_services (id uuid primary key default uuidv7(), day date not null, work text not null, \
+         cost numeric(10, 2), done_by text, paid boolean not null default false, \
+         booked text check (booked in ('By phone', 'Online')))",
+        "comment on table boiler_services is 'Every service and repair of the boiler'",
+        "comment on column boiler_services.work is 'Service for the yearly one, otherwise what was repaired'",
+        "comment on column boiler_services.cost is 'In NOK, with tax'",
+        "comment on column boiler_services.done_by is 'The technician and the company'",
+        "insert into boiler_services (day, done_by, work, cost, paid, booked) values \
+         ('2022-10-03', 'Rune, Oslo Varme', 'Service', 1890, true, 'By phone'), \
+         ('2023-10-12', 'Rune, Oslo Varme', 'Service', 1950, true, 'By phone'), \
+         ('2024-02-08', 'Ida, Oslo Varme', 'New flue gas sensor', 3480, true, 'By phone'), \
+         ('2024-10-09', 'Rune, Oslo Varme', 'Service', 2050, true, 'Online'), \
+         ('2025-10-21', 'Rune, Oslo Varme', 'Service', 2190, true, 'Online'), \
+         ('2026-10-14', 'Rune, Oslo Varme', 'Service', 2290, false, 'Online')",
         "create table boiler_pressure (day date primary key, bar numeric(3, 2) not null)",
         "comment on table boiler_pressure is 'What the needle of the boiler shows when the heating is cold, in bar.'",
         "insert into boiler_pressure select current_date - 7 * weeks, \
          round((case when weeks > 9 then 1.72 - 0.035 * (24 - weeks) else 1.58 - 0.02 * (9 - weeks) end)::numeric, 2) \
          from generate_series(0, 24) weeks",
+        "create table electricity (day date primary key, kwh numeric(6, 1) not null, price numeric(6, 2) not null)",
+        "comment on table electricity is 'What the meter in the hall says for each day'",
+        "comment on column electricity.price is 'The average of the day in NOK for one kWh'",
+        "insert into electricity select current_date - days, \
+         round((38 + 22 * cos((extract(doy from current_date - days) - 20) / 58.1) + 4 * sin(days * 1.7))::numeric, 1), \
+         round((0.92 + 0.38 * cos((extract(doy from current_date - days) - 20) / 58.1) + 0.12 * sin(days * 2.3))::numeric, 2) \
+         from generate_series(1, 640) days",
     ];
+    let notes = "- `work` is “Service” for the yearly service. A repair says what was replaced.\n\
+                 - The next service is due a year after the last row with “Service”.\n\
+                 - A new row needs `day` and `work`. The invoice comes a week later, so leave `cost` empty until then.";
     match turn {
         0 => Say {
             thinking: "Nothing keeps track of this yet, so I create a table for the services and one for the pressure.",
             calls: vec![(
                 "change_data",
                 json!({ "database": "home", "summary": "Keep track of the boiler", "statements": tables }),
+            )],
+            ..Say::default()
+        },
+        1 => Say {
+            calls: vec![(
+                "write_page",
+                json!({
+                    "name": "Boiler services", "when_using": "table/boiler_services", "how_to": notes,
+                    "visible_to": "home", "why": "Noted how the table is used",
+                }),
             )],
             ..Say::default()
         },
@@ -1108,11 +1137,11 @@ fn keep_an_eye(turn: usize) -> Say {
                 ),
                 ("remember", json!({ "text": "Emma is allergic to nuts.", "quote": "Emma is allergic to nuts." })),
                 (
-                    "save_skill",
+                    "write_page",
                     json!({
-                        "name": "weekly plan",
-                        "about": "How to put together the plan for the week",
-                        "text": "1. Read the calendar of the coming week and look for days with little time.\n2. \
+                        "name": "Weekly plan",
+                        "about": { "text": "How to put together the plan for the week" },
+                        "how_to": "1. Read the calendar of the coming week and look for days with little time.\n2. \
                                  Check the weather before planning anything in the garden.\n3. Keep it to three lines.",
                         "why": "Learned while planning"
                     }),

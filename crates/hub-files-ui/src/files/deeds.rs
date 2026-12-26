@@ -13,7 +13,7 @@ use hub_client::{
     Error, FilesDone, Session,
     protocol::{Destination, File, FileKind, free_name, homes::FILES, split_name},
 };
-use hub_ui::{Icon, Picked, Sure};
+use hub_ui::{Icon, Picked, Sure, on_desktop::has_place};
 use hub_views::files::{
     deeds::{Deed, Setting, next_after, to_put},
     named,
@@ -23,10 +23,7 @@ use hub_views::files::{
 use uuid::Uuid;
 
 use super::{Explorer, Renaming, keys::keys, open_document, source_of};
-use crate::{
-    on_desktop::{has_widget, show_on_desktop},
-    pictures::open_elsewhere,
-};
+use crate::{on_desktop::show_on_desktop, pictures::open_elsewhere};
 
 pub fn icon(deed: Deed) -> Icon {
     match deed {
@@ -44,7 +41,7 @@ pub fn icon(deed: Deed) -> Icon {
         Deed::Share => Icon::Named("share"),
         Deed::Dismiss | Deed::OutOfPhotos => Icon::Named("eye-off"),
         Deed::Background => Icon::Named("wallpaper"),
-        Deed::OnDesktop => Icon::Named("computer"),
+        Deed::OnDesktop | Deed::OnHome => Icon::Named("computer"),
         Deed::AddToDo => Icon::Named("chores"),
         Deed::IntoPhotos => Icon::Photos,
         Deed::About => Icon::Named("properties"),
@@ -94,7 +91,7 @@ pub fn is_cut(id: Uuid, cx: &App) -> bool {
 impl Explorer {
     pub fn deeds(&self, files: &[File], cx: &App) -> Vec<Deed> {
         let (pinned, can_paste) = (self.habits.read(cx).pinned(), || self.can_paste(cx));
-        Setting { here: &self.here, pinned, has_widget: has_widget(cx), can_paste: &can_paste }.deeds(files)
+        Setting { here: &self.here, pinned, has_desktop: has_place(cx), can_paste: &can_paste }.deeds(files)
     }
 
     pub fn act(&mut self, deed: Deed, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
@@ -133,7 +130,12 @@ impl Explorer {
             (Deed::Rename, [file, ..]) => self.rename(file, window, cx),
             (Deed::AddToDo, [file, ..]) => {
                 let source = source_of(file.id, file.title(), file.space);
-                add_to_do(source, "", window, cx);
+                // What stands below a picture in a document has no ending.
+                let name = match file.within {
+                    Some(_) => file.title(),
+                    None => split_name(&file.name, file.kind == FileKind::Folder).0,
+                };
+                add_to_do(source, name, window, cx);
             }
             (Deed::Pin | Deed::Unpin, [file, ..]) => {
                 let id = file.id;
@@ -156,7 +158,7 @@ impl Explorer {
                 hide_shared(files.iter().map(|file| file.id).collect(), named(files), cx);
             }
             (Deed::Background, [file, ..]) => HomeBackground::choose_photo(file.id, cx),
-            (Deed::OnDesktop, [file, ..]) => show_on_desktop(file.id, cx),
+            (Deed::OnDesktop | Deed::OnHome, [file, ..]) => show_on_desktop(file.id, cx),
             (Deed::OutOfPhotos | Deed::IntoPhotos, [file, ..]) => self.keep_out(file, deed == Deed::OutOfPhotos, cx),
             (Deed::Trash, _) => self.trash(files, cx),
             (Deed::BringBack, _) => self.bring_back(files, cx),

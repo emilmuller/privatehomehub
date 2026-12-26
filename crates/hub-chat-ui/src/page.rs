@@ -801,7 +801,7 @@ impl Page {
             (Shown::Chat(_), _) => "Write a message".into(),
             _ => "Ask anything".into(),
         };
-        let has_nothing_else = is_start && self.assistant.read(cx).waiting().next().is_none();
+        let has_nothing_else = is_start && self.assistant.read(cx).lists().waiting().next().is_none();
         composer::Now {
             place: self.writing_place(),
             computer: self.computer(cx),
@@ -931,7 +931,9 @@ impl Render for Page {
         let pane = div().relative().size_full().flex().flex_col();
         let status = self.assistant.read(cx).status_now().clone();
         match &status {
-            Loaded::Ready(status) if !status.ready && self.setup.is_none() => self.set_up(cx),
+            // Somebody else may have connected one while this was open.
+            Loaded::Ready(status) if status.ready => self.setup = None,
+            Loaded::Ready(_) if self.setup.is_none() => self.set_up(cx),
             Loaded::Ready(_) => {}
             other => {
                 let waiting = other.show(cx, |_| div().into_any_element());

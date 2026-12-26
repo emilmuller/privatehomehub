@@ -6,22 +6,19 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, DragMoveEvent, Pixels, Point, Render, SharedString, Stateful, WeakEntity, Window, div, px,
 };
-use hub_client::protocol::calendar::{Occurrence, When};
+use hub_client::protocol::calendar::Occurrence;
 use hub_ui::{ActiveStyle, Picture, Settling, StyledText, settling};
+use hub_views::calendar::moving::{self, DAY, lasts_days, minute, start_at};
 use jiff::{
-    ToSpan, Unit,
     civil::{Date, DateTime},
     tz::TimeZone,
 };
 
 use crate::{
     page::CalendarPage,
-    pull::{STEP, minute},
     tint::Tint,
     week::{hour_high, labels},
 };
-
-const DAY: i64 = 24 * 60;
 
 /// An event on its way.
 pub struct Dragged {
@@ -39,31 +36,9 @@ impl Dragged {
         self.grab.set(minutes_after_start);
     }
 
-    fn start(&self, zone: &TimeZone) -> DateTime {
-        zone.to_datetime(self.occurrence.starts_at)
-    }
-
-    fn lasts_days(&self) -> bool {
-        matches!(self.occurrence.when, When::Days { .. })
-    }
-
-    /// When it starts if the spot where it was grabbed goes to this day. The time stays.
+    /// When it starts if it is let go over this day. The time stays.
     pub fn start_on(&self, day: Date, zone: &TimeZone) -> DateTime {
-        let start = self.start(zone);
-        let grabbed = start.saturating_add(self.grab.get().minutes()).date();
-        start.saturating_add(day - grabbed)
-    }
-
-    /// When it starts if the spot where it was grabbed goes to this moment. It moves in steps, so that an event at
-    /// twenty past stays at twenty past.
-    fn start_at(&self, to: DateTime, zone: &TimeZone) -> DateTime {
-        if self.lasts_days() {
-            return self.start_on(to.date(), zone);
-        }
-        let start = self.start(zone);
-        let grabbed = start.saturating_add(self.grab.get().minutes());
-        let by = (to - grabbed).total((Unit::Minute, jiff::SpanRelativeTo::days_are_24_hours())).unwrap_or_default();
-        start.saturating_add(((by / STEP as f64).round() as i64 * STEP).minutes())
+        moving::start_on(&self.occurrence, self.grab.get(), day, zone)
     }
 }
 
@@ -147,13 +122,13 @@ impl CalendarPage {
     }
 
     fn landing(&self, dragged: &Dragged, pointer: Point<Pixels>) -> Option<Landing> {
-        let from = dragged.start_at(self.moment_at(pointer)?, &self.zone);
         let o = &dragged.occurrence;
+        let from = start_at(o, dragged.grab.get(), self.moment_at(pointer)?, &self.zone);
         let length = self.zone.to_datetime(o.ends_at) - self.zone.to_datetime(o.starts_at);
         Some(Landing {
             from,
             to: from.saturating_add(length),
-            lasts_days: dragged.lasts_days(),
+            lasts_days: lasts_days(o),
             title: Some(o.title.clone().into()),
         })
     }
@@ -185,52 +160,5 @@ pub fn take(hours: Stateful<gpui_kit::Div>, cx: &mut Context<CalendarPage>) -> S
 /// How many minutes after its start something is grabbed that is drawn over whole days: `x` from the left of a part
 /// that begins on `drawn_from`.
 pub fn grab_in_days(first: Date, drawn_from: Date, x: Pixels, day_width: f32) -> i64 {
-    let days = (drawn_from - first).get_days().max(0);
-    (i64::from(days) + (f32::from(x) / day_width.max(1.)).floor() as i64) * DAY
-}
-
-#[cfg(test)]
-pub mod tests {
-    use super::*;
-
-    /// Something in Paris from one moment to another.
-    pub fn event(start: &str, end: &str) -> Occurrence {
-        let there = |moment: &str| {
-            let zone = TimeZone::get("Europe/Paris").unwrap();
-            zone.to_datetime(moment.parse().unwrap())
-        };
-        let when =
-            When::Times { start: there(start), end: there(end), time_zone: "Europe/Paris".into(), end_time_zone: None };
-        let event = serde_json::json!({
-            "calendar": uuid::Uuid::nil(), "event": null, "title": "Dentist", "when": when, "starts_at": start,
-            "ends_at": end, "busy": true, "status": "confirmed",
-        });
-        serde_json::from_value(event).unwrap()
-    }
-
-    #[test]
-    fn stays_where_it_was_grabbed() {
-        let zone = TimeZone::get("Europe/Paris").unwrap();
-        // From 10:20 to 11:20, grabbed in the middle.
-        let dragged = Dragged::new(event("2026-12-22T09:20:00Z", "2026-12-22T10:20:00Z"));
-        dragged.grabbed(30);
-        let to = |to: &str| dragged.start_at(to.parse().unwrap(), &zone).to_string();
-        assert_eq!(to("2026-12-22T10:50"), "2026-12-22T10:20:00");
-        assert_eq!(to("2026-12-22T08:52"), "2026-12-22T08:20:00");
-        assert_eq!(to("2026-12-24T11:05"), "2026-12-24T10:35:00");
-        assert_eq!(dragged.start_on("2026-12-25".parse().unwrap(), &zone).to_string(), "2026-12-25T10:20:00");
-    }
-
-    #[test]
-    fn a_holiday_is_grabbed_on_one_of_its_days() {
-        let zone = TimeZone::get("Europe/Paris").unwrap();
-        let mut holiday = event("2026-12-20T23:00:00Z", "2026-12-25T23:00:00Z");
-        let day = |day: &str| -> Date { day.parse().unwrap() };
-        holiday.when = When::Days { first: day("2026-12-21"), last: day("2026-12-25") };
-        let dragged = Dragged::new(holiday);
-        // Drawn from Tuesday on, and grabbed in the second column of that.
-        dragged.grabbed(grab_in_days(day("2026-12-21"), day("2026-12-22"), px(130.), 100.));
-        assert_eq!(dragged.start_on(day("2026-12-24"), &zone).date(), day("2026-12-22"));
-        assert_eq!(dragged.start_at("2026-12-23T15:00".parse().unwrap(), &zone).date(), day("2026-12-21"));
-    }
+    moving::grab_in_days(first, drawn_from, (f32::from(x) / day_width.max(1.)).floor() as i64)
 }

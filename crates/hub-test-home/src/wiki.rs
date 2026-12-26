@@ -265,6 +265,9 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     ] {
         family.bob.instruct(&NewInstruction { of: Audience::Private, applies_to, text: text.into() }).await?;
     }
+    let text = "Always write down the technician, so that we can ask for the same one.".into();
+    let applies_to = Topic::table("boiler_services").into();
+    family.alice.instruct(&NewInstruction { of: Audience::Home, applies_to, text }).await?;
     Ok(())
 }
 

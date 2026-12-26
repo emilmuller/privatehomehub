@@ -120,6 +120,7 @@ fn program(screen: &Screen) -> Program {
         name: format!("The element “{}”", screen.name).into(),
         room: Room::Between,
         on: None,
+        widget: None,
         is_live: true,
         touch: Rc::new(move |session, touch| Box::pin(async move { session.screen(id, &touch).await })),
         ask: Rc::new(|_, _| {}),
