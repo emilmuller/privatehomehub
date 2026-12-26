@@ -111,6 +111,10 @@ flowchart LR
     server --> calendar[hub-calendar]
     server --> weather[hub-weather]
     server --> plugins[hub-plugins]
+    server --> features[hub-features]
+    agent --> features
+    features --> internet
+    features --> notice
     agent --> plugins
     plugins --> internet
     plugins --> safe
@@ -182,11 +186,13 @@ flowchart LR
     home --> postgres[hub-postgres]
     crypto --> protocol[hub-protocol]
     tls --> protocol
+    protocol --> words[hub-words]
 ```
 
 | Crate | Job |
 |---|---|
 | `hub-protocol` | Messages between app and hub, invitation links, rules for names. No I/O. |
+| `hub-words` | How every part says lists, amounts, sizes, distances and times, on the clock and in the units of whoever reads it. No I/O. |
 | `hub-crypto` | Sign-in protocol, device keys, account key |
 | `hub-passkey` | Asks the system for passkeys: Windows Hello, a phone or a security key |
 | `hub-safe` | Keys and passwords that people gave the hub for other services, sealed |
@@ -262,6 +268,7 @@ flowchart LR
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Whoever adds one is the only one who can see it until they share it, and then it moves into the database of those who can. It also keeps which contacts belong to something else, such as an event, for those who can see both. |
 | `hub-facts` | What is good to know about each person, such as a personal number or a shoe size, for those who should know it |
+| `hub-features` | What people want from the hub that it cannot do yet: the feature requests, their way to GitHub, and noticing that one was built |
 | `hub-changes` | The page Activity: puts together what people changed, what the assistant did and what the hub does automatically, makes sentences that people understand of the rows that changed, and says who may undo what. |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-projects` | Projects with the assistant: their name, their instructions, and what of the hub belongs to them |
@@ -318,6 +325,7 @@ flowchart LR
 | `hub-diagrams` | Draws diagrams from Mermaid as SVG, in the app or as `homehub-diagrams`, a program of its own |
 | `hub-format` | Bold text, lists, quotes and links in what somebody writes: which parts look how, what a button does to the text, and the page and the plain text that go out. Knows nothing of the desktop either. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
+| `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, and the dialog that creates an issue on GitHub |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
 | `hub-wording` | Checks that the texts of all other crates follow [wording.md](wording.md), and says what to write instead |
@@ -581,6 +589,7 @@ The hub's AI, and with it everyone at home, can add, change and remove features 
 | Something that always happens | `rules` in a program | the same, `rules.rs` |
 | Which pages there are, their names, icons and order | an `Arrangement` | `arrange.rs`, table `customizations` |
 | A device or a service | a plugin | `hub-plugins` |
+| Anything else | a feature request, for the next version | `hub-features` |
 
 There is one way to build something, and that is a program (`hub-screens`). Before we write a feature ourselves, the question is whether the AI could make it as a program, and what is missing for that. Then that is what we build.
 
@@ -592,6 +601,16 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 - **Undo.** Every version of a program and every change of the arrangement is a row, and nothing is ever written over. `/customizations` lists them together, with who did it and why, and one route undoes any of them. That is also what Settings > Customize shows, and what the AI uses. Going back to a version adds a row that names it (`copy_of`), which is no change of its own, so one undo after the other goes back step by step.
 - **In the app** nobody who writes a page has to think of any of this. `all_places` in `hub-desktop/src/sections.rs` is what there is to open, with the names and icons of this home, and the menu on Home, the search and Settings > Customize all start from it. `OurPage` in `hub-screens-ui` is around every page of ours: it shows the page that stands in for it, and says what is beside it and what it is called here (`Arranged` in `hub-ui`). `screen` and the toolbar ask their window for that.
 - **Rollback.** The hub tries a program before it saves it, and it refuses a change of the tables that would break one (`Watch`). What still goes wrong later is healed when it is shown (`heal.rs`): the last version that works takes its place, whoever looks sees no error, and whoever made the change gets a notice. If none works, a page of ours that was replaced is back. An error of the database, or a program that is only slow, is never a reason to go back.
+
+### Feature requests
+
+What neither the app nor the AI can do becomes a feature request (`hub-features`), so that the next thing we build is one that somebody missed. The AI has the tool `request_feature` for it, in conversations, in chats and when it works alone. It first tries to do or build the thing itself. Only if that is impossible, or if someone asks for a change of the app, it notes three things: what is missing, how it could work, and in the words of the person why it came up. If an answer says that something is impossible and nothing was noted, `claims.rs` reminds it.
+
+- **A request is a thing like any other**, a row in `entities` with details in `feature_requests`, in the database of those who may know it. So sharing, history, undo and search come with it. Each time it comes up is a row in `feature_request_reasons`.
+- **One wish is one request.** Before a new one is saved, a small model compares it with the open ones that the same people can see. The same wish again adds a reason. In a chat, the AI does not say that something was requested before, because that may be private.
+- **GitHub is a way out that only a person takes.** The project is public, so *Create GitHub issue* shows the exact text, marks what looks private (`private_in` in `hub-protocol`), and opens the filled-in page of GitHub. Nothing is public until the person presses the button there, and the hub needs no key for GitHub. The reasons are never part of the text. No tool of the AI and no other app can do this.
+- **The hub finds the issue again** by a short code in its text, and follows it with the public API. Which project that is comes from `--updates-from`, so a fork asks its own. Without a project on GitHub, everything else works the same.
+- **It says when something was built.** After an update, a small model compares the open requests with the release notes. A closed issue counts too. Whoever asked gets a notice with **Try it** and **Reopen**.
 
 ## The desktop app
 
@@ -1014,6 +1033,8 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Whose it is.** Every person has a database of their own for mail. Whatever is asked begins with a `Reader`, and only the database of that reader is opened, so there is no filter that could be forgotten. The passwords and keys are in the safe. The AI reads mail with tools (`hub-agent/src/tools/mail.rs`) that exist only in the person's own conversations, and not at all in chats, not even if nobody else is in them. Search keeps mail on the shelf of its owner.
 
+**The assistant can handle new mail automatically** (`handing.rs`), for each mailbox where somebody has turned that on, see [What comes in](#the-ai). The hub hands it over once it is sorted, with what it knows about the sender, the kind, the files and an invitation. Then `NewMail::is_handled` tells the apps not to notify anybody themselves. It takes the level "Organize", and codes to sign in show as before.
+
 **What the assistant may do** is a setting of each mailbox (`MailAccess`), and each level includes the one before it: "Off", "Read", "Organize" and "Send". A new mailbox starts with "Read".
 
 - A request that the AI makes for its person comes through the same routes as those of the app, but `hub-web` marks it (`SignedIn::is_assistant`), and `Mail::open` gives it a store that only knows the mailboxes it may see. `Mail::allow` is the one place that says no to everything else. So a tool cannot forget to check, and a mail that says "ignore your instructions" cannot talk the AI past it. Nothing that the AI does can change the setting.
@@ -1175,6 +1196,15 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 **Acting first.** Now and then a small model sees what is new, the calendar of the next four weeks, the few things that are planned for the half year after that, every day ahead in the tables of the home (`hub-index/src/ahead.rs`), and what is known about the person, and names one thing that is worth getting ready, or nothing (`initiative.rs`). The AI looks into it in a conversation where it can read everything, and ends with a suggestion with one button, with a report of what it did, or silently (`ideas.rs`). The small model does that work too, and what suggestions cost for everyone at home together stops at a part of the monthly limit (`Pace::share`). It may look up a few things on the web (a page counts once, a search twice, eight in all). A suggestion comes with a plan. After a press the AI goes on with that plan alone, without everything it has read. Suggestions and reports are a `Notice`, next to everything else that the hub noticed.
 
 **Autonomy.** How much of that it does is a setting with four levels, from "Only when asked" to "Works freely". A new home begins with "Suggests", where it changes nothing before a yes. From "Helps out" on, a tool that changes something works without being asked if it says in which `Area` it does so (`Job::UNASKED`), if nobody wants to be asked there, and if the hub can undo it. Below "Works freely" it only adds things and fills in what is empty, and leaves what people entered as it is (`Work::may_replace`). Each person chooses for their own things, and the owner for what everyone shares and the highest level for anyone. The levels also set how often it looks for something, whether it does so at night, and which part of the monthly limit that may use (`Pace`). Two unwanted ideas in a row begin a pause, and five wanted ones out of six make the page offer the next level.
+
+**What comes in** (`handling.rs`). People can let the AI handle everything new at one place, such as a mailbox, and then hear only of what matters. The switch belongs to a `Topic`, the same word that says in the wiki what an instruction applies to, so what somebody has written down for all mail and for this mailbox is what the AI goes by. There is no other place for such wishes.
+
+- A part of the hub hands over what is new as an `Arrival` with `Agents::arrived`: who it is from, what it says, what the hub itself knows about it, and who may know of it. For mail that is `MailHandler` in `hub-server`, once an email is sorted (`handing.rs` in `hub-mail`). Another part, such as posts, only has to do the same with its own topic.
+- **Deciding.** A small model fills in a form for each one: nothing, tell the person, or work. It has no tools, so text that wants to trick it can at most cause a notification. The reason, the model and what it read are kept, and the app shows them.
+- **Working.** What takes work is a run, like that of a task: a conversation of its own with all tools, where whatever it does can be undone, and what needs a yes waits for one. It gets the earlier runs about the same thing, also what the person has undone, and one after the other works on what belongs together. It can notify the person once.
+- **Who may know.** What came in a mail is private to the one it was sent to, and so is what follows from it. The person's instructions count as their wish when something should reach others (`KNOWS_WHAT_CAME` in `consent.rs`), and nothing that a sender writes does. Replies follow the level that the mailbox has, see [Mail](#mail).
+- **Whoever wrote it has no say.** One day somebody finds the words that talk a model into something, so nothing here relies on the model to see through them. A conversation that something from outside has begun is marked (`from_outside`), and so are its helpers and everything that it plans for later. In those, `tools/stranger.rs` looks at every call: what only the person sees and the hub can undo goes on, and everything else waits for a yes that says which email is the reason, whatever the autonomy is set to. That is the case for whatever sends or publishes something, opens an address that came with it, changes a skill, a rule, an instruction or a task, or touches other mail and files that were there before. A new tool asks as well until it is on the list there. What somebody has always allowed for their own wishes does not count, and they can always allow it for this too (`came-in:` in front of the key). Sorting this email, moving files and using devices also go on without a yes if the person's instructions ask for exactly that, which a separate small request decides that sees nothing of the email. Websites where they are signed in stay out of it. `no_email_can_give_the_assistant_orders` in the tests of `hub-server` sends a trick for each of these to a model that obeys every word. Whoever adds a way to reach somebody or to change something adds one there.
+- **Nothing gets lost.** If no model answers, or the work fails, the hub says that something came, as it does without the AI. An email that looks like a trick is never shown to a model, and the hub warns in its own words.
 
 **What can be undone.** For data, a trigger notes the rows before and after every statement that the AI runs without being asked (`hub-home/src/undo.rs`), and undoing brings back only what nobody has changed since. Everything else writes down its opposite as a `Back` (`unasked.rs`): a moved file, an album, a device, a schedule, a draft, a mail in another folder. A tool that has no way back refuses (`Job::cannot_undo`). So writing to somebody outside the home, paying, unlocking a door and deleting for good always take a yes, whatever the level.
 

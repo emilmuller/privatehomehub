@@ -1,3 +1,4 @@
+use hub_app::words::listed;
 use hub_client::protocol::Who;
 use uuid::Uuid;
 
@@ -13,11 +14,7 @@ pub fn lovers(hearts: &[Who], me: Uuid) -> String {
         names.truncate(NAMED - 1);
         names.push(&more);
     }
-    match names.split_last() {
-        Some((last, [])) => format!("{last} {love}"),
-        Some((last, others)) => format!("{} and {last} {love}", others.join(", ")),
-        None => String::new(),
-    }
+    if names.is_empty() { String::new() } else { format!("{} {love}", listed(&names)) }
 }
 
 /// The names of homes, such as `Kari's place and 2 other homes`.

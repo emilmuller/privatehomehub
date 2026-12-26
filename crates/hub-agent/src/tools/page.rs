@@ -335,6 +335,27 @@ pub struct SourceInput {
     quote: String,
 }
 
+/// Whether a page tells the AI how to work, or is in mind whatever it does. Then somebody from outside could want to have
+/// a say in everything that it does later, so the person sees it first.
+async fn stays_in_mind(work: &Work, input: &WriteInput) -> Result<Option<Request>, Failure> {
+    let mut stays = input.always.is_some();
+    for shelf in work.account.shelves(&work.secrecy()).await? {
+        match shelf.wiki.page_called(&input.name, shelf.sight).await {
+            Ok(page) => stays |= page.card.always || page.card.applies_to.is_some(),
+            Err(WikiError::NotFound) => {}
+            Err(other) => return Err(other.into()),
+        }
+    }
+    let lines: Vec<&str> = input.steps.iter().map(|step| step.text.as_str()).collect();
+    Ok(stays.then(|| Request {
+        keys: vec![],
+        question: format!("Edit the page “{}”, which the assistant always follows?", input.name),
+        details: lines.join("\n"),
+        can_always: false,
+        always: None,
+    }))
+}
+
 pub struct WritePage;
 
 impl Job for WritePage {
@@ -352,6 +373,11 @@ impl Job for WritePage {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        if work.talk.from_outside
+            && let Some(request) = stays_in_mind(work, input).await?
+        {
+            return Ok(Some(request));
+        }
         let spot = match &input.visible_to {
             Some(place) if !work.account.is_the_whole_home() => place.find(&work.account).await?,
             _ => return Ok(None),

@@ -13,6 +13,7 @@ use hub_protocol::{
     Audience, POSTS,
     homes::{ALBUMS, Access, CALENDARS, FILES, PEOPLE, SCREENS},
 };
+use hub_words::capital;
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -86,11 +87,6 @@ fn thing(area: &str, label: &str) -> String {
         POSTS => format!("the post “{label}”"),
         _ => label.to_owned(),
     }
-}
-
-fn capital(words: &str) -> String {
-    let mut letters = words.chars();
-    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 /// What a home gets of something all the time.

@@ -199,8 +199,8 @@ pub const PARTS: [Part; 13] = [
     Part { tool: "use_house", about: "the devices in the house and plugins", names: &["house", "plugins"] },
     Part {
         tool: "use_app",
-        about: "the app itself: its pages, Home, notices, projects and muted chats",
-        names: &["app", "home", "notices", "projects", "chats"],
+        about: "the app itself: its pages, feature requests, Home, notices, projects and muted chats",
+        names: &["app", "features", "home", "notices", "projects", "chats"],
     },
     Part {
         tool: "use_hub",
@@ -455,6 +455,23 @@ pub static DEEDS: &[Deed] = &[
          administrators.",
     ),
     deed(
+        "assistant.handling",
+        "GET",
+        "/ai/handling?topic",
+        Looks,
+        "{ topic: \"mail/{id of a mailbox}\" }",
+        "Whether the assistant handles what comes in there by itself, such as new email, what became of each, and why.",
+    ),
+    deed(
+        "assistant.handle",
+        "PUT",
+        "/ai/handling",
+        Final,
+        "{ topic: \"mail/{id of a mailbox}\", is_on: boolean }",
+        "Turns on or off that the assistant handles everything that comes in there by itself. How the person wants it \
+         goes into their wiki, as instructions for this topic. A mailbox has to let the assistant organize its mail.",
+    ),
+    deed(
         "assistant.suggestions",
         "GET",
         "/ai/ideas",
@@ -617,6 +634,35 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Does an undone change again, or brings back this version of a screen.",
     ),
+    // Feature requests, which request_feature adds
+    deed(
+        "features.list",
+        "GET",
+        "/features",
+        Looks,
+        "",
+        "What is missing in the app and was requested, with what became of it. The person sees it in Settings > Customize and can take a request to GitHub there. Only they can do that, because it is public.",
+    ),
+    deed(
+        "features.change",
+        "PUT",
+        "/features/{id}",
+        Shared,
+        "{ id, title?: string, missing?: string, idea?: string }",
+        "Changes the text of a feature request. No private details in it. Undo it with changes.undo.",
+    )
+    .tells(Tells::WhoeverSeesIt("/features/{id}"))
+    .onto("/features/{id}"),
+    deed(
+        "features.settle",
+        "PUT",
+        "/features/{id}/state",
+        Shared,
+        "{ id, state: \"open\" | \"done\" | \"declined\" }",
+        "Marks a feature request as done, such as when you have built it, or opens it again.",
+    )
+    .tells(Tells::WhoeverSeesIt("/features/{id}")),
+    deed("features.delete", "DELETE", "/features/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     // Projects
     deed(
         "projects.remove",

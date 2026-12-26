@@ -106,13 +106,15 @@ pub use live::{
 pub use loaded::{Loaded, TryAgain, could_not_load};
 pub use news::{HubIs, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
 pub use nudge::{
-    About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, is_screen_locked, line, nudge,
-    nudge_all, nudges, others_watch, reveals, take_back, tell_about, tells_about,
+    About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, is_screen_locked, is_watched, line,
+    nudge, nudge_all, nudges, others_watch, reveals, take_back, tell_about, tells_about,
 };
 pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
 pub use own::{copies_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
-pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, kind_in_words, open_thing, places_in_words};
+pub use reference::{
+    Go, Opens, Reference, Ways, icon_of_kind, kind_in_words, open_thing, open_thing_from_afar, places_in_words,
+};
 pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use section::{

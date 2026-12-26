@@ -81,7 +81,7 @@ pub fn init(cx: &mut App) {
     on_desktop::keep_free(is_on_wall, cx);
     cx.set_global(Things(sections::thing));
     cx.set_global(Ways(sections::way));
-    cx.set_global(Opens(hub_day_ui::open));
+    cx.set_global(Opens { here: hub_day_ui::open, from_afar: hub_day_ui::open_from_afar });
     cx.set_global(Openers(handing::opener));
     cx.set_global(ShowText(hub_files_ui::show_sent));
     cx.observe_global::<Destination>(|cx| {
@@ -132,6 +132,18 @@ pub fn has_home(cx: &App) -> bool {
 /// What somebody gets who opens the hub, and nothing in particular. Until they are in, it is the door.
 pub fn open_hub(cx: &mut App) {
     if has_home(cx) { show_home(cx) } else { when_in(show_front, cx) }
+}
+
+/// The app was away for a moment, for a new version. Whoever uses it finds the same windows, and nothing over them.
+pub fn go_on(cx: &mut App) {
+    if has_home(cx) {
+        return show_home(cx);
+    }
+    let bring_back = |cx: &mut App| {
+        cx.global_mut::<Desk>().is_quiet = false;
+        reopen_windows(cx);
+    };
+    when_in(bring_back, cx);
 }
 
 /// Brings Home to the front, or opens it. Until somebody is in, it is the door.

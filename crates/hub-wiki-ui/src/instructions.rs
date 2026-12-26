@@ -32,7 +32,8 @@ use crate::{
 
 /// The instructions for one thing, to read, to add to and to change. Goes into any page.
 pub struct Instructions {
-    applies_to: AppliesTo,
+    /// What is shown together. A new one applies to the first.
+    applies_to: Vec<AppliesTo>,
     /// Those who can have a page about it, the ones that are asked for a new instruction first.
     whose: Vec<Audience>,
     pages: Loaded<Vec<WikiPage>>,
@@ -55,10 +56,20 @@ struct Writing {
 impl Instructions {
     /// For something that only this person has, such as a mail account.
     pub fn own(applies_to: impl Into<AppliesTo>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::of(applies_to.into(), vec![Audience::Private], window, cx)
+        Self::own_together([applies_to.into()], window, cx)
     }
 
-    fn of(applies_to: AppliesTo, whose: Vec<Audience>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The same for several that belong together, such as all mail and the only mail account. A new instruction applies
+    /// to the first.
+    pub fn own_together(
+        applies_to: impl IntoIterator<Item = AppliesTo>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::of(applies_to.into_iter().collect(), vec![Audience::Private], window, cx)
+    }
+
+    fn of(applies_to: Vec<AppliesTo>, whose: Vec<Audience>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let new = cx.new(|cx| InputState::new(window, cx).placeholder("Add an instruction"));
         let typing = cx.subscribe_in(&new, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { .. } => this.add(window, cx),
@@ -74,7 +85,9 @@ impl Instructions {
                 async move {
                     let mut pages = Vec::new();
                     for of in all {
-                        pages.extend(session.wiki_instructions(of, &about).await?);
+                        for about in &about {
+                            pages.extend(session.wiki_instructions(of, about).await?);
+                        }
                     }
                     Ok(pages)
                 }
@@ -126,7 +139,7 @@ impl Instructions {
             return;
         }
         self.new.update(cx, |new, cx| new.set_value("", window, cx));
-        let new = NewInstruction { of: self.new_of, applies_to: self.applies_to.clone(), text };
+        let new = NewInstruction { of: self.new_of, applies_to: self.applies_to[0].clone(), text };
         self.ask(async move |session: Session| session.instruct(&new).await, |_, _| {}, cx);
     }
 
@@ -323,7 +336,7 @@ impl AllInstructions {
                 whose
             }
         };
-        let new = cx.new(|cx| Instructions::of(applies_to.clone(), whose, window, cx));
+        let new = cx.new(|cx| Instructions::of(vec![applies_to.clone()], whose, window, cx));
         self.each.insert(applies_to, new.clone());
         new
     }

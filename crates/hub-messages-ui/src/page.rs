@@ -11,9 +11,9 @@ use gpui_kit::{
 use hub_app::{
     AccessChip, BRING, Fact, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept,
     own_window, show, show_and,
-    words::{and, capital},
+    words::{capital, listed, short_time},
 };
-use hub_chat_ui::{days::short_time, where_it_goes};
+use hub_chat_ui::where_it_goes;
 use hub_client::{
     Source,
     messenger::{Address, Body, ChatKind, ChatView, Emblem, HomeAi, MemberRole, MemberView, Message},
@@ -1085,7 +1085,7 @@ fn who_sees_it(chat: &ChatView, cx: &mut App) -> AccessChip {
     facts.extend(elsewhere.into_iter().map(|home| {
         Fact::new(Icon::Named("homes"), format!("The assistant from {home} uses models chosen by that home."))
     }));
-    AccessChip::of("chat-access", Audience::Private, and(&names).unwrap_or_default(), facts).words(words)
+    AccessChip::of("chat-access", Audience::Private, listed(&names), facts).words(words)
 }
 
 impl Render for Messages {
