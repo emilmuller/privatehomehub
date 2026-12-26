@@ -97,9 +97,13 @@ pub fn text(bytes: &[u8]) -> Option<String> {
     if old::is_rich_text(bytes) {
         return old::rich_text(bytes);
     }
+    text_of(&mut Archive::open(&old::word(bytes)?)?)
+}
+
+pub fn text_of(archive: &mut Archive<'_>) -> Option<String> {
     let mut whole = String::new();
     // Letterheads often have the only mention of who a document is from.
-    for flow in flows(&mut Archive::open(&old::word(bytes)?)?)? {
+    for flow in flows(archive)? {
         let text = flow.text();
         if !whole.contains(text.trim()) {
             whole += &text;

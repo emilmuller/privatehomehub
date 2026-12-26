@@ -1,7 +1,7 @@
 //! What is in files, whether they are the family's or were sent by someone, and in anything else that can be found: as text
 //! that the AI reads in parts, or as pictures.
 
-use hub_files::{Closely, FilesError, TextPage, Viewer, passages};
+use hub_files::{Closely, FilesError, Glance, TextPage, Viewer, passages};
 use hub_index::{Audience as Kept, OUTSIDE, is_private};
 use hub_protocol::{Audience, File, FileKind};
 use hub_words::shortened;
@@ -129,8 +129,12 @@ pub(super) async fn file(work: &Work, id: Uuid, asked: &Asked<'_>, zone: &TimeZo
         return Ok(Some(opened(format!("{about}{count}{nothing}{said}")).with_pictures(seen.pictures)));
     }
     let read = files.text_of(&viewer, id).await?;
-    let text = format!("# {about}, {}\n{}", size(&read.pages), shown(&read.pages, asked, BEGINNING));
     let is_heard = hub_files::is_sound(&file.mime);
+    let glance = match !is_seen && !is_heard && is_better_at_a_glance(&read.pages, asked) {
+        true => Some(files.glance(&viewer, id).await?),
+        false => None,
+    };
+    let text = format!("# {about}, {}\n{}", size(&read.pages), written(&read.pages, glance, asked));
     let is_picture = !is_heard && (read.unseen || characters(&read.pages) == 0);
     let left = missing(hub_files::can_read(&file.name, &file.mime, file.size), read.unseen, read.is_cut, &read.pages);
     let mut opened = opened(text + &left + if is_heard { HEARD } else { "" });
@@ -139,6 +143,28 @@ pub(super) async fn file(work: &Work, id: Uuid, asked: &Asked<'_>, zone: &TimeZo
         opened.pictures = files.look_at(&viewer, id, closely(asked, &pages)).await?.pictures;
     }
     Ok(Some(opened))
+}
+
+/// Whether what something is about helps more than its beginning: nothing is written in it, or more than what fits.
+fn is_better_at_a_glance(pages: &[TextPage], asked: &Asked<'_>) -> bool {
+    let is_for_all = asked.find.is_none() && !asked.is_for_a_part();
+    is_for_all && !(1..=asked.room()).contains(&characters(pages))
+}
+
+/// What was asked for of a file. The columns of a long table and some of its rows say more than its first pages.
+fn written(pages: &[TextPage], glance: Option<Glance>, asked: &Asked<'_>) -> String {
+    match glance {
+        Some(glance) if characters(pages) == 0 => {
+            format!("{}\n{}", shown(pages, asked, BEGINNING), glance.show(asked.room()))
+        }
+        Some(glance) if !glance.tables.is_empty() => {
+            format!(
+                "\n{}\n[These are only some of the rows. Use find, or page and line, to read others.]\n",
+                glance.show(asked.room())
+            )
+        }
+        _ => shown(pages, asked, BEGINNING),
+    }
 }
 
 /// Stands below what was transcribed.
@@ -165,7 +191,7 @@ const WITH_A_SCRIPT: &str =
 /// What was not read of a document, and what to do about it.
 fn missing(can_read: bool, unseen: bool, is_cut: bool, pages: &[TextPage]) -> String {
     if !can_read {
-        return format!("\n[The hub has no reader for this file, or it is too large for it. To see what is in it, {WITH_A_SCRIPT}");
+        return format!("\n[The hub does not read all of this file. For the rest, {WITH_A_SCRIPT}");
     }
     let mut text = String::new();
     if unseen {
@@ -208,8 +234,12 @@ pub(super) async fn came_along(work: &Work, id: FileId, found: &Found, asked: &A
     }
     let loose = found.open(work).await?;
     let read = files.text_of_loose(&loose).await?;
-    let text = format!("# {about}, {}\n{}", size(&read.pages), shown(&read.pages, asked, BEGINNING));
     let is_heard = hub_files::is_sound(&loose.mime);
+    let glance = match !found.is_seen() && !is_heard && is_better_at_a_glance(&read.pages, asked) {
+        true => Some(files.glance_at_loose(&loose).await?),
+        false => None,
+    };
+    let text = format!("# {about}, {}\n{}", size(&read.pages), written(&read.pages, glance, asked));
     let is_picture = !is_heard && (read.unseen || characters(&read.pages) == 0);
     let left = missing(hub_files::can_read(&loose.name, &loose.mime, found.size), read.unseen, read.is_cut, &read.pages);
     let mut opened = opened(text + &left + if is_heard { HEARD } else { "" });

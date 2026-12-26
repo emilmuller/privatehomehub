@@ -76,7 +76,11 @@ fn flows(archive: &mut Archive<'_>) -> Option<Vec<Flow>> {
 }
 
 pub fn texts(bytes: &[u8]) -> Option<Vec<String>> {
-    Some(flows(&mut Archive::open(&old::slides(bytes)?)?)?.iter().map(Flow::text).collect())
+    texts_of(&mut Archive::open(&old::slides(bytes)?)?)
+}
+
+pub fn texts_of(archive: &mut Archive<'_>) -> Option<Vec<String>> {
+    Some(flows(archive)?.iter().map(Flow::text).collect())
 }
 
 pub fn take(bytes: &[u8], taker: &mut impl Take) -> Option<()> {

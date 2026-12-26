@@ -5,8 +5,8 @@ use std::{collections::HashSet, path::PathBuf, rc::Rc, sync::Arc};
 use futures::FutureExt;
 use gpui_kit::{App, Context, SharedString, Task, Window};
 use hub_app::{
-    Account, Doing, Step, ask_files, ask_folders, done_doing, failure, folder, follow_work, go_to, keep, now_doing,
-    online,
+    Account, AskHub, Doing, Step, ask_files, ask_folders, done_doing, failure, folder, follow_work, go_to, keep,
+    now_doing,
 };
 use hub_import::{Choices, Found, Hints, Import, Outcome, Progress, Unfinished, give_up, look, unfinished};
 use jiff::ZonedDateTime;
@@ -78,10 +78,9 @@ impl Importer {
         self.trouble = None;
         let hints = hints(cx);
         let chosen = paths.clone();
-        let found = online(cx, async move { tokio::task::spawn_blocking(move || look(paths, &hints)).await });
-        self.work = Some(cx.spawn(async move |this, cx| {
-            let found = found.await;
-            let _ = this.update(cx, |this, cx| {
+        self.work = Some(cx.ask(
+            async move { tokio::task::spawn_blocking(move || look(paths, &hints)).await },
+            move |this, found, cx| {
                 match found {
                     Err(crashed) => {
                         tracing::error!(%crashed, "files could not be looked at");
@@ -97,8 +96,8 @@ impl Importer {
                     }
                 }
                 cx.notify();
-            });
-        }));
+            },
+        ));
         cx.notify();
     }
 

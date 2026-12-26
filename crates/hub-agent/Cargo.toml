@@ -52,6 +52,7 @@ hub-wiki.workspace = true
 hub-words.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true
+parking_lot.workspace = true
 regex-lite.workspace = true
 reqwest = { workspace = true, features = ["rustls", "gzip", "brotli"] }
 rmcp.workspace = true

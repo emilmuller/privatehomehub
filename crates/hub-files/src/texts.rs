@@ -3,12 +3,15 @@
 //! Reading a picture takes seconds even on a fast computer, so it happens once, a file at a time, with breaks. Until
 //! then, whoever asks for a file has it read right away.
 
-use std::time::{Duration, Instant};
+use std::{
+    io::Cursor,
+    time::{Duration, Instant},
+};
 
 use futures::TryStreamExt;
 use hub_home::Entry;
 use hub_protocol::File;
-use hub_reader::{Page, ReadError, Reading};
+use hub_reader::{Glance, Page, ReadError, Reading, Source};
 use hub_search::{Folded, grams};
 use hub_vision::Words;
 use tokio::sync::OnceCell;
@@ -19,6 +22,8 @@ use crate::{Files, FilesError, Loose, Result, Viewer, items::blob_id};
 /// Anything larger is no document that people read.
 const LARGEST: i64 = 100 << 20;
 pub(crate) const TRIES: i32 = 3;
+/// Characters that say what a file is about that can't be read, or is too large for that.
+const OVERVIEW: usize = 20_000;
 /// Characters in a part.
 const PART: usize = 6_000;
 /// Of one word, as many parts are looked at.
@@ -177,7 +182,8 @@ impl Files {
             _ => (&job.source, job.name.clone(), job.mime.clone()),
         };
         if hub_reader::Kind::of(&name, &mime).is_none() || job.len > LARGEST {
-            return Ok(Reading::default());
+            let reader = self.reader_of(&job.source, job.audience, job.len).await?;
+            return Ok(overview(glance_at(name, mime, reader).await?));
         }
         let content = self.0.store.read(&blob_id(blob)?, &self.key(job.audience).await?, 0..u64::MAX).await?;
         let content: Vec<u8> = content.map_ok(|bytes| bytes.to_vec()).try_concat().await?;
@@ -295,7 +301,7 @@ impl Files {
                     reading => reading?,
                 }
             }
-            _ => Reading::default(),
+            _ => overview(self.glance_at_loose(loose).await?),
         };
         let pages = (1..).zip(reading.pages).map(|(number, page)| TextPage {
             page: number,
@@ -304,6 +310,19 @@ impl Files {
             seen: page.seen,
         });
         Ok(LooseText { pages: pages.collect(), is_cut: reading.is_cut, unseen: reading.unseen })
+    }
+
+    /// What a file is about, from a small part of it. Also of what is huge, or of a kind that has no text.
+    pub async fn glance(&self, viewer: &Viewer, id: Uuid) -> Result<Glance> {
+        let item = self.item(viewer, id).await?;
+        let (Some(blob), Some(len)) = (&item.blob, item.len) else { return Err(FilesError::NotFound) };
+        let reader = self.reader_of(blob, item.audience, len).await?;
+        glance_at(item.name, item.mime, reader).await
+    }
+
+    /// The same for something that is not stored among the files.
+    pub async fn glance_at_loose(&self, loose: &Loose) -> Result<Glance> {
+        glance_at(loose.name.clone(), loose.mime.clone(), Cursor::new(loose.content.clone())).await
     }
 
     /// The files that have a folded word in their text.
@@ -339,6 +358,27 @@ impl Files {
         .await?;
         Ok(count as u64)
     }
+}
+
+/// Files come from anywhere, so whatever crashes on one just knows nothing about it.
+async fn glance_at(name: String, mime: String, source: impl Source + 'static) -> Result<Glance> {
+    match tokio::task::spawn_blocking(move || hub_reader::glance(&name, &mime, source)).await {
+        Ok(glance) => Ok(glance.map_err(hub_blobs::Error::Io)?),
+        Err(crashed) => {
+            tracing::warn!("Looking at a part of a file failed: {crashed}");
+            Ok(Glance { kind: "Damaged file".into(), ..Glance::default() })
+        }
+    }
+}
+
+/// What a file is about, in place of what is written in it. It can be found by the names of its columns, or by what is
+/// in an archive.
+fn overview(glance: Glance) -> Reading {
+    if !glance.is_known() {
+        return Reading::default();
+    }
+    let page = Page { name: None, text: glance.show(OVERVIEW), seen: false };
+    Reading { pages: vec![page], is_cut: true, ..Reading::default() }
 }
 
 /// Cuts a long text at the ends of lines, or of words.

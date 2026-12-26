@@ -4,7 +4,7 @@ use std::{
     fmt::Write,
     path::Path,
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     },
     time::{Duration, Instant},
@@ -16,6 +16,7 @@ use hub_client::protocol::ai::{
 };
 use hub_shell::{Input, Order, Process, Runner};
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use regex::Regex;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
@@ -26,7 +27,6 @@ use uuid::Uuid;
 
 use crate::{
     calls::{Calls, Going, printed_by, write_down},
-    lock,
     printed::{Copy, Printed},
 };
 
@@ -175,7 +175,7 @@ impl Commands {
             }
             _ => job.end_is_known.store(true, Relaxed),
         }
-        if let Some(trouble) = lock(&job.trouble).clone() {
+        if let Some(trouble) = job.trouble.lock().clone() {
             return Err(trouble);
         }
         let out = job.new_output();
@@ -193,7 +193,7 @@ impl Commands {
     }
 
     fn add(&self, step: &Step, input: &Program) -> Arc<Job> {
-        let mut all = lock(&self.all);
+        let mut all = self.all.lock();
         let mine = |job: &&Arc<Job>| job.step.conversation == step.conversation;
         let number = all.iter().filter(mine).map(|job| job.number).max().unwrap_or(0) + 1;
         let over = all.iter().filter(mine).filter(|job| *job.state.borrow() != CommandState::Running);
@@ -226,7 +226,7 @@ impl Commands {
     }
 
     fn find(&self, conversation: Uuid, number: u32) -> Result<Arc<Job>, String> {
-        let all = lock(&self.all);
+        let all = self.all.lock();
         let mine = || all.iter().filter(|job| job.step.conversation == conversation);
         if let Some(job) = mine().find(|job| job.number == number) {
             return Ok(job.clone());
@@ -257,7 +257,7 @@ impl Commands {
             (None, None) => job.new_output(),
             (find, from) => {
                 let find = find.as_deref().map(Regex::new).transpose().map_err(|error| error.to_string())?;
-                lock(&job.printed).0.lines(from.unwrap_or(1), find.as_ref())
+                job.printed.lock().0.lines(from.unwrap_or(1), find.as_ref())
             }
         };
         let mut text = if out.trim().is_empty() { "No new output".to_owned() } else { out.trim_end().to_owned() };
@@ -295,7 +295,7 @@ impl Commands {
 
     /// Whoever waits for a command goes on without it, because there is something else to do.
     pub fn hurry(&self, conversation: Uuid) {
-        let all = lock(&self.all);
+        let all = self.all.lock();
         let running = |job: &&Arc<Job>| *job.state.borrow() == CommandState::Running;
         for job in all.iter().filter(|job| job.step.conversation == conversation).filter(running) {
             job.in_background.send_replace(true);
@@ -304,24 +304,24 @@ impl Commands {
 
     /// Whether a command of a conversation still runs.
     pub fn is_running(&self, conversation: Uuid) -> bool {
-        lock(&self.all).iter().any(|job| job.step.conversation == conversation && job.is_running())
+        self.all.lock().iter().any(|job| job.step.conversation == conversation && job.is_running())
     }
 
     /// The steps whose commands still run.
     pub fn running(&self) -> Vec<Step> {
-        lock(&self.all).iter().filter(|job| job.is_running()).map(|job| job.step.clone()).collect()
+        self.all.lock().iter().filter(|job| job.is_running()).map(|job| job.step.clone()).collect()
     }
 
     /// The hub was away, and may have forgotten all of them.
     pub fn tell_again(&self) {
-        lock(&self.all).iter().filter(|job| job.is_running()).for_each(|job| job.again.notify_one());
+        self.all.lock().iter().filter(|job| job.is_running()).for_each(|job| job.again.notify_one());
     }
 
     /// Whether the computer should stay awake for a command: somebody waits for its end, or it has printed something not so
     /// long ago. A server that nobody uses is no reason.
     pub fn are_at_work(&self, not_so_long: Duration) -> bool {
-        let is_at_work = |job: &Arc<Job>| job.is_awaited || lock(&job.last).elapsed() < not_so_long;
-        lock(&self.all).iter().any(|job| job.is_running() && is_at_work(job))
+        let is_at_work = |job: &Arc<Job>| job.is_awaited || job.last.lock().elapsed() < not_so_long;
+        self.all.lock().iter().any(|job| job.is_running() && is_at_work(job))
     }
 
     /// For what else the hub should hear.
@@ -330,7 +330,7 @@ impl Commands {
     }
 
     pub fn forget(&self, conversation: Uuid) {
-        lock(&self.all).retain(|job| {
+        self.all.lock().retain(|job| {
             let is_other = job.step.conversation != conversation;
             if !is_other {
                 job.end_is_known.store(true, Relaxed);
@@ -343,7 +343,7 @@ impl Commands {
 
 impl Drop for Commands {
     fn drop(&mut self) {
-        lock(&self.all).iter().for_each(|job| job.stop.notify_one());
+        self.all.lock().iter().for_each(|job| job.stop.notify_one());
     }
 }
 
@@ -369,9 +369,9 @@ impl Job {
     }
 
     fn print(&self, bytes: &[u8]) {
-        *lock(&self.last) = Instant::now();
+        *self.last.lock() = Instant::now();
         let all = {
-            let (printed, copy) = &mut *lock(&self.printed);
+            let (printed, copy) = &mut *self.printed.lock();
             printed.add(bytes);
             if let Some(copy) = copy {
                 copy.add(bytes, printed);
@@ -402,7 +402,7 @@ impl Job {
     }
 
     fn new_output(&self) -> String {
-        let printed = &lock(&self.printed).0;
+        let printed = &self.printed.lock().0;
         let seen = self.seen.swap(printed.count(), Relaxed);
         printed.since(seen, self.number)
     }
@@ -415,7 +415,7 @@ impl Job {
             number: self.number,
             command: self.command.clone(),
             purpose: self.purpose.clone(),
-            printed: lock(&self.printed).0.end(SHOWN),
+            printed: self.printed.lock().0.end(SHOWN),
             state: *self.state.borrow(),
             in_background: *self.in_background.borrow(),
             started_at: self.started_at,
@@ -456,12 +456,12 @@ async fn keep(
         begun = begin => Some(begun),
         () = job.stop.notified() => None,
     };
-    job.seen.store(lock(&job.printed).0.count(), Relaxed);
+    job.seen.store(job.printed.lock().0.count(), Relaxed);
     let state = match begun {
         Some(Ok(process)) => watch_over(&job, process).await,
         Some(Err(trouble)) => {
             job.print(trouble.as_bytes());
-            *lock(&job.trouble) = Some(trouble);
+            *job.trouble.lock() = Some(trouble);
             CommandState::Ended { code: Some(1) }
         }
         None => CommandState::Stopped,
@@ -479,7 +479,7 @@ async fn keep(
         }
         let _ = tell.send(Happened::News(job.step.conversation, ComputerNews { text, now: true }));
     }
-    lock(&job.printed).1 = None;
+    job.printed.lock().1 = None;
     let step = job.step.clone();
     // Without the book, the app has ended the command by closing. The book still says that it goes on, so the AI hears
     // about it the next time.

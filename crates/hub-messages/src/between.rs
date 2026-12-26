@@ -9,7 +9,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
@@ -31,6 +31,7 @@ use hub_protocol::{
     meet::{GUESTS, Guest, GuestDoor},
 };
 use hub_web::{ApiError, Body};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as Written;
 use tokio::sync::{Notify, broadcast::error::RecvError};
@@ -188,10 +189,6 @@ struct KeptState {
     #[serde(deserialize_with = "all_known")]
     files: Vec<FileNote>,
     files_last: i64,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Messages {
@@ -434,13 +431,13 @@ impl Messages {
     }
 
     pub(crate) async fn catch_up(&self, keeper: Uuid, chat: Uuid) -> Result<()> {
-        let turn = lock(&self.0.between.turns).entry(chat).or_default().clone();
+        let turn = self.0.between.turns.lock().entry(chat).or_default().clone();
         let result = {
             let _turn = turn.lock().await;
             self.catch_up_now(keeper, chat).await
         };
         drop(turn);
-        lock(&self.0.between.turns).retain(|_, turn| Arc::strong_count(turn) > 1);
+        self.0.between.turns.lock().retain(|_, turn| Arc::strong_count(turn) > 1);
         result
     }
 

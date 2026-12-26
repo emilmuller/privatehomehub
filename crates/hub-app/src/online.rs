@@ -8,7 +8,7 @@ use futures::{
     Stream, StreamExt,
     future::{Either, select},
 };
-use gpui_kit::{App, AsyncApp, Context, Global, SharedString, Task};
+use gpui_kit::{App, AsyncApp, Context, Global, SharedString, Task, Window};
 use hub_client::{Error, Session};
 use hub_ui::{Coming, PATIENCE};
 use tokio::{
@@ -89,6 +89,51 @@ fn run<T: Send + 'static>(coming: Option<Coming>, cx: &App, call: impl Future<Ou
             Err(error) => std::panic::resume_unwind(error.into_panic()),
         }
     })
+}
+
+/// What a page does with the answer of the hub. The task ends with the page, and when it is dropped.
+pub trait AskHub<V> {
+    /// Runs a call to the hub like [`online`], and then `then` with the answer.
+    fn ask<T: Send + 'static>(
+        &mut self,
+        call: impl Future<Output = T> + Send + 'static,
+        then: impl FnOnce(&mut V, T, &mut Context<V>) + 'static,
+    ) -> Task<()>;
+
+    /// The same for what needs the window as well.
+    fn ask_in<T: Send + 'static>(
+        &mut self,
+        window: &mut Window,
+        call: impl Future<Output = T> + Send + 'static,
+        then: impl FnOnce(&mut V, T, &mut Window, &mut Context<V>) + 'static,
+    ) -> Task<()>;
+}
+
+impl<V: 'static> AskHub<V> for Context<'_, V> {
+    fn ask<T: Send + 'static>(
+        &mut self,
+        call: impl Future<Output = T> + Send + 'static,
+        then: impl FnOnce(&mut V, T, &mut Context<V>) + 'static,
+    ) -> Task<()> {
+        let call = online(self, call);
+        self.spawn(async move |this, cx| {
+            let answer = call.await;
+            _ = this.update(cx, |this, cx| then(this, answer, cx));
+        })
+    }
+
+    fn ask_in<T: Send + 'static>(
+        &mut self,
+        window: &mut Window,
+        call: impl Future<Output = T> + Send + 'static,
+        then: impl FnOnce(&mut V, T, &mut Window, &mut Context<V>) + 'static,
+    ) -> Task<()> {
+        let call = online(self, call);
+        self.spawn_in(window, async move |this, cx| {
+            let answer = call.await;
+            _ = this.update_in(cx, |this, window, cx| then(this, answer, window, cx));
+        })
+    }
 }
 
 /// Runs a last call when the app quits, for `on_app_quit`. What [`online`] gives back comes through the user interface, and

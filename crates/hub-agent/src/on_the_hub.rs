@@ -19,13 +19,14 @@ use hub_protocol::{
 };
 use hub_web::ApiError;
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use sqlx::types::Json;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use uuid::Uuid;
 
 use crate::{
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     computers::Connected,
 };
 
@@ -56,7 +57,7 @@ packages that you name for it. It can be a small device: read large files in par
 /// The line between the AI and the hub as a computer.
 pub struct HubLine {
     account: Arc<Account>,
-    events: std::sync::Mutex<Option<(UnboundedReceiver<ComputerEvent>, Connected)>>,
+    events: Mutex<Option<(UnboundedReceiver<ComputerEvent>, Connected)>>,
 }
 
 type Said<T = ()> = Result<T, ApiError>;
@@ -64,7 +65,7 @@ type Said<T = ()> = Result<T, ApiError>;
 impl HubLine {
     /// There only the first time.
     pub fn events(&self) -> BoxStream<'static, ComputerEvent> {
-        let Some((events, connected)) = lock(&self.events).take() else { return futures::stream::empty().boxed() };
+        let Some((events, connected)) = self.events.lock().take() else { return futures::stream::empty().boxed() };
         let events = UnboundedReceiverStream::new(events).inspect(move |_| {
             // Lasts as long as the stream.
             let _connected = &connected;
@@ -159,11 +160,11 @@ impl Account {
     /// Has the hub begin to work for this account, unless it does already.
     pub(crate) fn wake_the_hub(self: &Arc<Self>) {
         let Some(workroom) = &self.hub.workroom else { return };
-        let mut works = lock(&self.computers.the_hub_works);
+        let mut works = self.computers.the_hub_works.lock();
         if self.hub.is_stopping() || works.as_ref().is_some_and(|task| !task.is_finished()) {
             return;
         }
-        let events = std::sync::Mutex::new(Some(self.connect_computer(THE_HUB)));
+        let events = Mutex::new(Some(self.connect_computer(THE_HUB)));
         *works = Some(tokio::spawn(workroom.work(self.room(), HubLine { account: self.clone(), events })));
     }
 }

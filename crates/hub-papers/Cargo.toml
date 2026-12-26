@@ -39,6 +39,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 clap.workspace = true
+parking_lot.workspace = true
 
 [lints]
 workspace = true

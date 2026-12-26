@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{App, Context, Entity};
-use hub_app::{Account, Loaded, did_not_work, gone, keep, on_change, online};
+use hub_app::{Account, AskHub, Loaded, did_not_work, gone, keep, on_change};
 use hub_client::{
     Session,
     protocol::{Post, Wall, free_paper},
@@ -55,18 +55,12 @@ impl Notes {
             cx.notify();
         }
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.remove_note(id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(()) => {
-                    gone("Note removed", move |session| async move { session.put_on_wall(id).await.map(drop) }, cx)
-                }
-                Err(error) => {
-                    did_not_work("Couldn't remove the note.", &error, cx);
-                    this.fetch.clone()(cx);
-                }
-            });
+        cx.ask(async move { session.remove_note(id).await }, move |this, answer, cx| match answer {
+            Ok(()) => gone("Note removed", move |session| async move { session.put_on_wall(id).await.map(drop) }, cx),
+            Err(error) => {
+                did_not_work("Couldn't remove the note.", &error, cx);
+                this.fetch.clone()(cx);
+            }
         })
         .detach();
     }

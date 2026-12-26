@@ -4,7 +4,6 @@ use std::{
     cmp::Reverse,
     collections::HashMap,
     ops::RangeInclusive,
-    sync::PoisonError,
     time::{Duration, Instant},
 };
 
@@ -115,14 +114,14 @@ struct Ear<'a>(&'a Inner, Uuid);
 
 impl<'a> Ear<'a> {
     fn on(inner: &'a Inner, file: Uuid) -> Option<Self> {
-        let is_free = inner.ears.lock().unwrap_or_else(PoisonError::into_inner).insert(file);
+        let is_free = inner.ears.lock().insert(file);
         is_free.then_some(Self(inner, file))
     }
 }
 
 impl Drop for Ear<'_> {
     fn drop(&mut self) {
-        self.0.ears.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.1);
+        self.0.ears.lock().remove(&self.1);
     }
 }
 

@@ -56,7 +56,7 @@ pub use routes::router;
 
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
@@ -86,6 +86,7 @@ use hub_protocol::{
 };
 use hub_to_dos::{ToDoError, ToDos};
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::{OnceCell, Semaphore, mpsc};
 use uuid::Uuid;
@@ -279,10 +280,6 @@ struct Inner {
     drawing: Semaphore,
 }
 
-fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
-    what.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// What the safe says about an account that has mail.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Use {
@@ -398,7 +395,7 @@ impl Mail {
         for row in store.mailboxes().await? {
             // Without the account it is about to go.
             let Some(account) = accounts.iter().find(|account| account.id == row.id) else { continue };
-            let state = lock(&self.0.workers).get(&row.id).map(Worker::state);
+            let state = self.0.workers.lock().get(&row.id).map(Worker::state);
             let is_closed = reader.is_assistant && !row.assistant;
             mailboxes.push(Mailbox {
                 id: row.id,
@@ -634,7 +631,7 @@ impl Mail {
     /// The same for a mail that somebody may see. Whoever asks for it while it is on its way waits for the same one.
     pub(crate) async fn whole(&self, user: Uuid, store: &Store, mail: &MailRow) -> Result<Arc<Vec<u8>>, Stopped> {
         let place = {
-            let mut raws = lock(&self.0.raws);
+            let mut raws = self.0.raws.lock();
             match raws.iter().find(|(known, _)| *known == mail.id) {
                 Some((_, place)) => place.clone(),
                 None => {

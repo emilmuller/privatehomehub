@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
@@ -13,6 +13,7 @@ use hub_client::protocol::ai::{
 };
 use hub_python::{Python, Script};
 use hub_shell::{Process, Runner};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::{
@@ -24,7 +25,6 @@ use crate::{
     folder::rules_at,
     folders::Folders,
     history::{self, History},
-    lock,
     pages::Pages,
     pictures, place, read, room, said,
 };
@@ -41,7 +41,7 @@ pub struct Tools {
 
 impl Tools {
     pub fn desk(&self, conversation: Uuid) -> Arc<Desk> {
-        lock(&self.desks).entry(conversation).or_default().clone()
+        self.desks.lock().entry(conversation).or_default().clone()
     }
 
     pub async fn perform(&self, call: ComputerCall) -> Outcome {

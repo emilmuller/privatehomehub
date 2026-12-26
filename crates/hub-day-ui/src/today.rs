@@ -3,7 +3,7 @@
 use std::{rc::Rc, time::Duration};
 
 use gpui_kit::{App, Context, Entity, SharedString, Task};
-use hub_app::{Account, Loaded, can_undo, failure, gone, keep, on_any_change, online};
+use hub_app::{Account, AskHub, Loaded, can_undo, failure, gone, keep, on_any_change, online};
 use hub_calendar_ui::{Everybody, next_for_everybody};
 use hub_client::protocol::{
     Person,
@@ -189,27 +189,22 @@ impl Today {
             // The hub only remembers that it was of use, and nobody waits for that.
             return online(cx, async move { session.press_notice(&wish).await }).detach();
         }
-        let answer = online(cx, async move { session.press_notice(&wish).await });
         self.trouble = None;
         self.known.press(notice, &press.label);
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(done) => {
-                    if let Some(with) = done.back {
-                        let back = TakeBack { id: id.clone(), with };
-                        let undo =
-                            move |session: hub_client::Session| async move { session.take_back_press(&back).await };
-                        match done.said {
-                            Some(said) => gone(said, undo, cx),
-                            None => can_undo(undo, cx),
-                        }
+        cx.ask(async move { session.press_notice(&wish).await }, |this, answer, cx| match answer {
+            Ok(done) => {
+                if let Some(with) = done.back {
+                    let back = TakeBack { id: id.clone(), with };
+                    let undo = move |session: hub_client::Session| async move { session.take_back_press(&back).await };
+                    match done.said {
+                        Some(said) => gone(said, undo, cx),
+                        None => can_undo(undo, cx),
                     }
-                    this.is_known(&id, cx);
                 }
-                Err(error) => this.failed(id, &error, cx),
-            });
+                this.is_known(&id, cx);
+            }
+            Err(error) => this.failed(id, &error, cx),
         })
         .detach();
     }

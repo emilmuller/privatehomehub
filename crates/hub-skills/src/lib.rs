@@ -21,13 +21,15 @@ mod unpack;
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use hub_connectors::{Connectors, Who, words};
 use hub_internet::{Internet, is_at_home, owner_of};
 use hub_protocol::skills::{FoundSkills, Package};
+use hub_wiki::Brought;
+use parking_lot::{Mutex, MutexGuard};
 use url::Url;
 use uuid::Uuid;
 
@@ -76,6 +78,8 @@ struct Opened {
     at: Instant,
     package: Package,
     placed: Option<Placed>,
+    /// What the file is called that somebody has chosen.
+    file: Option<String>,
     files: Folder,
 }
 
@@ -176,6 +180,11 @@ impl Skills {
         Ok(std::str::from_utf8(bytes).ok().filter(|text| !text.contains('\0')).map(str::to_owned))
     }
 
+    /// Everything that somebody has picked, as pages of a wiki.
+    fn picked(&self, who: Who, id: Uuid, paths: &[String]) -> Result<Vec<Brought>, Error> {
+        picked::picked(&*self.opened(who, id)?, paths)
+    }
+
     /// `file` is the name of the file that somebody has chosen.
     fn keep(&self, who: Who, file: &str, from: From, contents: Contents) -> Result<Package, Error> {
         let Contents { name, about, version, skills, instructions, servers, left_out, files } = contents;
@@ -212,8 +221,14 @@ impl Skills {
             servers: self.0.connectors.offers(who, servers),
             left_out,
         };
-        let opened =
-            Opened { user: who.user, at: Instant::now(), package: package.clone(), placed: from.placed, files };
+        let opened = Opened {
+            user: who.user,
+            at: Instant::now(),
+            package: package.clone(),
+            placed: from.placed,
+            file: Some(file.to_owned()).filter(|file| !file.is_empty()),
+            files,
+        };
         let mut all = self.all();
         all.insert(package.id, Arc::new(opened));
         make_room(&mut all, package.id);
@@ -231,7 +246,7 @@ impl Skills {
     }
 
     fn all(&self) -> MutexGuard<'_, HashMap<Uuid, Arc<Opened>>> {
-        self.0.opened.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.opened.lock()
     }
 }
 

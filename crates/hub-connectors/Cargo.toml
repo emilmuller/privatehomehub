@@ -22,6 +22,7 @@ hub-safe.workspace = true
 hub-web.workspace = true
 hub-words.workspace = true
 jiff.workspace = true
+parking_lot.workspace = true
 rmcp = { workspace = true, features = ["auth", "client", "elicitation", "transport-streamable-http-client-reqwest"] }
 serde.workspace = true
 serde_json.workspace = true

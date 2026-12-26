@@ -1,11 +1,7 @@
 //! The computers that the AI can work on for somebody. Each has a line of its own to the hub, on which it hears what it
 //! should do: calls of the AI, and what the person asks for in an app on another device. Nobody else ever hears that.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use hub_protocol::{
     Device, DeviceKind,
@@ -21,6 +17,7 @@ use hub_protocol::{
 };
 use hub_web::ApiError;
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sqlx::types::Json;
@@ -31,7 +28,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     books::{Books, NewLetter, Origin, Talk},
     hidden,
     parcels::Parcels,
@@ -107,7 +104,7 @@ impl Account {
         let (events, line) = mpsc::unbounded_channel();
         let _ = events.send(ComputerEvent::Connected);
         let id = Uuid::now_v7();
-        lock(&self.computers.lines).entry(device).or_default().push(Line { id, events });
+        self.computers.lines.lock().entry(device).or_default().push(Line { id, events });
         let account = self.clone();
         tokio::spawn(async move { account.computer_changed(device).await });
         (line, Connected { account: self.clone(), device, line: id })
@@ -115,13 +112,13 @@ impl Account {
 
     pub fn is_connected(&self, device: Uuid) -> bool {
         // The hub begins as soon as there is something to do.
-        device == THE_HUB && self.the_hub().is_some() || lock(&self.computers.lines).contains_key(&device)
+        device == THE_HUB && self.the_hub().is_some() || self.computers.lines.lock().contains_key(&device)
     }
 
     /// Since when a computer is off, for all that anybody can tell. Connections break and come back all the time, so it is
     /// an error for a moment, with how long to wait before asking again.
     pub fn is_off_since(&self, device: Uuid) -> Result<Timestamp, Duration> {
-        let since = lock(&self.computers.left).get(&device).copied().unwrap_or(self.computers.began);
+        let since = self.computers.left.lock().get(&device).copied().unwrap_or(self.computers.began);
         let is_off_for = Timestamp::now().duration_since(since).unsigned_abs();
         match GONE_AFTER.checked_sub(is_off_for) {
             Some(rest) if !rest.is_zero() => Err(rest),
@@ -134,13 +131,13 @@ impl Account {
         if device == THE_HUB {
             self.wake_the_hub();
         }
-        for line in lock(&self.computers.lines).get(&device).into_iter().flatten() {
+        for line in self.computers.lines.lock().get(&device).into_iter().flatten() {
             let _ = line.events.send(event.clone());
         }
     }
 
     pub fn tell_computers(&self, event: &ComputerEvent) {
-        for line in lock(&self.computers.lines).values().flatten() {
+        for line in self.computers.lines.lock().values().flatten() {
             let _ = line.events.send(event.clone());
         }
     }
@@ -414,16 +411,16 @@ impl Account {
 
     async fn answer_of(self: &Arc<Self>, computer: Uuid, ask: Ask, longest: Duration) -> Option<Told> {
         let (id, (tell, told)) = (Uuid::now_v7(), oneshot::channel());
-        lock(&self.computers.asked).insert(id, (computer, tell));
+        self.computers.asked.lock().insert(id, (computer, tell));
         self.tell_computer(computer, &ComputerEvent::Ask { id, ask });
         let told = tokio::time::timeout(longest, told).await;
-        lock(&self.computers.asked).remove(&id);
+        self.computers.asked.lock().remove(&id);
         told.ok()?.ok()
     }
 
     /// Takes what a computer answers. False if nobody has asked it, or not any more.
     pub fn computer_told(&self, device: Uuid, id: Uuid, told: Told) -> bool {
-        let mut asked = lock(&self.computers.asked);
+        let mut asked = self.computers.asked.lock();
         if asked.get(&id).is_none_or(|(computer, _)| *computer != device) {
             return false;
         }
@@ -471,12 +468,12 @@ pub struct Connected {
 
 impl Drop for Connected {
     fn drop(&mut self) {
-        let mut lines = lock(&self.account.computers.lines);
+        let mut lines = self.account.computers.lines.lock();
         let Some(mine) = lines.get_mut(&self.device) else { return };
         mine.retain(|line| line.id != self.line);
         if mine.is_empty() {
             lines.remove(&self.device);
-            lock(&self.account.computers.left).insert(self.device, Timestamp::now());
+            self.account.computers.left.lock().insert(self.device, Timestamp::now());
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                 runtime.spawn(self.account.clone().computer_left(self.device));
             }
