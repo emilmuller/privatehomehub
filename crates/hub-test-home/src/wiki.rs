@@ -263,6 +263,7 @@ async fn save(who: &Session, page: &WikiPage, text: String) -> anyhow::Result<()
         name: card.name.clone(),
         about: card.about.clone(),
         always: card.always,
+        applies_to: card.applies_to.clone(),
         private: false,
         text,
         version: *version,

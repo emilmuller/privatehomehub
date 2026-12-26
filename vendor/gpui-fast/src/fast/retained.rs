@@ -48,9 +48,9 @@ pub(crate) fn begin_frame(window: &mut Window, cx: &App) {
         window.refreshing = true;
         window.fast_layers.layers.clear();
     }
-    window.retained_state.glides_at =
-        (!cx.reduce_motion()).then(|| cx.background_executor().now());
+    window.retained_state.glides_at = (!cx.reduce_motion()).then(|| cx.background_executor().now());
     window.retained_state.looks_glide = false;
+    crate::fast::hover_look::restore(window);
     note_dragged(window, cx);
     window.mark_changed_retained_views_dirty(cx);
 }
@@ -346,11 +346,13 @@ pub(crate) struct RetainedState {
     /// The address of what was dragged when the last frame was drawn. See
     /// [`note_dragged`].
     pub(crate) dragged: Option<usize>,
-    /// Whether the element whose style is computed counts as hovered, whatever the pointer does.
-    /// See [`crate::fast::hover_look`].
-    pub(crate) assumed_hover: Option<bool>,
-    /// What the element that is painted next looks like without the pointer over it.
+    /// Whether the style that is computed is the one that the element has while the pointer does nothing. See
+    /// [`crate::fast::hover_look`].
+    pub(crate) at_rest: bool,
+    /// What the element that is painted next has in its looks.
     pub(crate) next_look: Option<crate::fast::hover_look::NextLook>,
+    /// The color that the text of the element that is painted next was laid out in, and the one that it has now.
+    pub(crate) other_text: Option<(crate::Hsla, crate::Hsla)>,
     /// When the frame began, for what glides from one look to the other. Nothing if the person prefers less motion.
     pub(crate) glides_at: Option<gpui_scheduler::Instant>,
     /// Whether anything still does, so that there has to be another frame.
@@ -381,7 +383,8 @@ impl RetainedState {
             installed_input_focus: None,
             font_generation: None,
             dragged: None,
-            assumed_hover: None,
+            at_rest: false,
+            other_text: None,
             next_look: None,
             glides_at: None,
             looks_glide: false,
@@ -507,7 +510,7 @@ impl PaintIndex {
                     + to.fast.window_control_hitboxes,
                 a11y_actions: self.fast.a11y_actions - from.fast.a11y_actions
                     + to.fast.a11y_actions,
-                hover_looks: self.fast.hover_looks - from.fast.hover_looks + to.fast.hover_looks,
+                look_marks: self.fast.look_marks - from.fast.look_marks + to.fast.look_marks,
             },
             mouse_listeners_index: self.mouse_listeners_index - from.mouse_listeners_index
                 + to.mouse_listeners_index,
@@ -1366,7 +1369,7 @@ impl Window {
 pub(crate) struct FastPaintIndex {
     pub(crate) window_control_hitboxes: usize,
     pub(crate) a11y_actions: usize,
-    pub(crate) hover_looks: usize,
+    pub(crate) look_marks: usize,
 }
 
 impl FastPaintIndex {
@@ -1375,7 +1378,7 @@ impl FastPaintIndex {
         FastPaintIndex {
             window_control_hitboxes: window.next_frame.window_control_hitboxes.len(),
             a11y_actions: crate::fast::a11y::actions_index(window),
-            hover_looks: window.next_frame.hover_looks.len(),
+            look_marks: window.next_frame.looks.marks.len(),
         }
     }
 }

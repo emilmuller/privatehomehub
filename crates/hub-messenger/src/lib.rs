@@ -17,6 +17,7 @@ mod group;
 mod growing;
 mod identity;
 mod messenger;
+pub mod pieces;
 mod post;
 mod signals;
 mod state;

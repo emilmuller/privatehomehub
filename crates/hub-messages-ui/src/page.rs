@@ -34,7 +34,7 @@ use crate::{
     conversation::Conversation,
     deeds::{deeds, describe, leave},
     details::Details,
-    faces::{face, face_at_top, others},
+    faces::{face, others},
     old::{self, OldChats, OldTalk, old_face},
     rows::{first_name, in_short, last_words, writer_of},
     start::{NewChat, NewMeeting},
@@ -568,7 +568,7 @@ impl Messages {
         };
         let words = home.map_or(words.clone(), |home| format!("{home} · {words}"));
         let mut toolbar = Toolbar::new(chat.title.clone())
-            .sign(div().pr(px(4.)).child(face_at_top(chat, px(28.), cx)))
+            .sign(div().pr(px(4.)).child(face(chat, px(28.), cx)))
             .detail(words)
             .on_title(if names.len() < 2 { "Contact info" } else { "Members" }, move |_, window, cx| {
                 Details::show(id, window, cx)
@@ -696,8 +696,7 @@ impl Messages {
                     first_name(&contact.name).to_owned(),
                     start,
                 )
-                .of(contact.person)
-                .travels();
+                .of(contact.person);
                 let portrait = match my_home == Some(address.home) {
                     true => portrait,
                     false => portrait.note(contact.home.clone()),

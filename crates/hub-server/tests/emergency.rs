@@ -57,6 +57,7 @@ async fn a_contact_gets_a_copy_when_nobody_denies_it() {
         name: "Insurance".into(),
         about: "Where the papers are".into(),
         always: false,
+        applies_to: None,
         private: true,
         text: "The second drawer".into(),
         version: 0,

@@ -11,6 +11,7 @@ base64.workspace = true
 blake3.workspace = true
 anyhow.workspace = true
 axum.workspace = true
+bytes.workspace = true
 croner.workspace = true
 data-encoding.workspace = true
 futures.workspace = true

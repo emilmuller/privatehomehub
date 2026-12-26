@@ -56,7 +56,6 @@ use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
 use hub_live::Live;
-use hub_look::Looks;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -400,6 +399,7 @@ impl Hub {
             person: person(databases.vault.clone()),
             pretend: config.mail_service.clone(),
         })?;
+        wikis.add_topics(Arc::new(mail.clone()));
         let posts = Posts::open(
             databases.posts.clone(),
             databases.home.clone(),
@@ -466,7 +466,6 @@ impl Hub {
         notices.add(hub_backup::Watch { backups: backups.clone(), vault: databases.vault.clone() });
         let crashes = Crashes::new(live.clone());
         notices.add(CrashNotices { crashes: crashes.clone(), vault: databases.vault.clone() });
-        let looks = Looks::new(databases.private_homes.clone());
         let fronts = Fronts::new(hub_front::Setup {
             vault: databases.vault.clone(),
             private_homes: databases.private_homes.clone(),
@@ -497,7 +496,7 @@ impl Hub {
         fronts.add(plugins.clone());
         fronts.add(screens.clone());
         fronts.add(files.clone());
-        fronts.add(for_home::Scenes { home: databases.home.clone(), looks: looks.clone() });
+        fronts.add(for_home::Earth);
         fronts.add(for_home::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         resting.iter().for_each(|(user, _)| sources.set_resting(*user, true));
@@ -542,7 +541,6 @@ impl Hub {
             mail: mail.clone(),
             posts: posts.clone(),
             notices,
-            looks,
             fronts: fronts.clone(),
             days: days.clone(),
             sources: sources.clone(),

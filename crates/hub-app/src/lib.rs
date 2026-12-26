@@ -14,7 +14,6 @@
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers. While it does not, pages go on with what this computer kept of its answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
-//! - [`HomeThemes`] is the theme that somebody chose, and when another one takes its place.
 //! - [`OtherHomes`] are the homes of friends, and what each of them sees.
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
 //! - [`share`] asks who can see something, whatever it is.
@@ -63,7 +62,6 @@ mod section;
 mod share;
 mod takes;
 mod taskbar;
-mod themes;
 pub mod tint;
 mod undo;
 mod visible;
@@ -113,7 +111,6 @@ pub use section::{
 pub use share::{ToShare, access_words, hide_shared, share};
 pub use takes::Taker;
 pub use taskbar::{OPEN, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons};
-pub use themes::HomeThemes;
 pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
 pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, seen_by_option, visible_to};
 pub use who::{names, who};

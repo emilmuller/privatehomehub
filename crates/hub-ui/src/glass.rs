@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use hub_glass::{Behind, Edge, Light, Range, Shadow, Through};
 
-use crate::{ActiveStyle, Effects, Style, effects, has_scene, motion::blend, system::lets_through, window::mark};
+use crate::{ActiveStyle, Effects, Style, effects, motion::blend, system::lets_through, window::mark};
 
 /// A pane of glass, as large as what it is put in. That has to be `relative`, with the glass as its first child, or
 /// [`OnGlass::on_glass`] does both.
@@ -168,20 +168,21 @@ impl Glass {
     }
 
     fn paint(self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        self.paint_in(bounds, &cx.style(), window, cx);
-    }
-
-    fn paint_in(self, bounds: Bounds<Pixels>, style: &Style, window: &mut Window, cx: &mut App) {
+        let style = &cx.style();
         if !is_glass(window, cx) {
             return self.paint_paper(bounds, style, window);
         }
         // Something that has left its window lies on nothing that can be seen here. It gets the ground of the window, which
         // is what glass this thick would show anyway.
         let is_beyond = window.beyond_window_area().is_some();
+        let mut material = self.material(window.scale_factor(), style);
         if is_beyond && !self.is_clear {
+            // What is drawn beyond a window gets as much room as gpui knows about, and it doesn't know about the shadow that
+            // belongs to the glass.
+            material.shadow.dark = 0.;
+            self.paint_shadow(bounds, style, window);
             window.paint_quad(fill(bounds, style.colors.window).corner_radii(self.corners));
         }
-        let mut material = self.material(window.scale_factor(), style);
         if !bends(window, cx) {
             material.edge = Edge { bends: 0., apart: 0., ..material.edge };
         }
@@ -191,6 +192,13 @@ impl Glass {
         paint_material(material, bounds, window);
     }
 
+    /// The shadow as gpui draws it, for what one doesn't see through.
+    fn paint_shadow(&self, bounds: Bounds<Pixels>, style: &Style, window: &mut Window) {
+        let Shadow { down, blur, dark } = self.shadow(1., style.dark);
+        let shadow = BoxShadow::new(px(0.), px(down), black().opacity(dark)).blur_radius(px(blur));
+        window.paint_drop_shadows(bounds, self.corners, &[shadow]);
+    }
+
     /// The same without anything to see through it.
     fn paint_paper(self, bounds: Bounds<Pixels>, style: &Style, window: &mut Window) {
         let c = &style.colors;
@@ -198,9 +206,7 @@ impl Glass {
             let edge = white().opacity(0.3);
             return window.paint_quad(quad(bounds, self.corners, c.selected, px(1.), edge, BorderStyle::Solid));
         }
-        let Shadow { down, blur, dark } = self.shadow(1., style.dark);
-        let shadow = BoxShadow::new(px(0.), px(down), black().opacity(dark)).blur_radius(px(blur));
-        window.paint_drop_shadows(bounds, self.corners, &[shadow]);
+        self.paint_shadow(bounds, style, window);
         let ground = Hsla { a: 1., ..c.flyout };
         let color = match self.tint {
             Some(tint) => blend(ground, Hsla { a: 1., ..tint }, tint.a),
@@ -296,20 +302,10 @@ pub fn pane(radius: Pixels) -> impl IntoElement {
     either(radius, thin, |cx| cx.style().on_photo)
 }
 
-/// The one thing in front of a scene that everything is about: thicker than most [`glass`], with a shadow that lifts it
-/// off. Put it in like [`glass`].
-pub fn sheet(radius: Pixels) -> impl IntoElement {
-    let thick = glass(radius).thick(0.8).high(2.);
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, cx| match has_scene(cx) {
-            // It is always night in a scene.
-            true => thick.paint_in(bounds, &cx.style().by_night(cx), window, cx),
-            false => thick.paint(bounds, window, cx),
-        },
-    )
-    .absolute()
-    .inset_0()
+/// The one thing in front of a picture that everything is about: thicker than most [`glass`], with a shadow that lifts
+/// it off. Put it in like [`glass`].
+pub fn sheet(radius: Pixels) -> Glass {
+    glass(radius).thick(0.8).high(2.)
 }
 
 /// What lifts off a page for as long as somebody needs it, such as the menu on Home. Nothing below it can be read

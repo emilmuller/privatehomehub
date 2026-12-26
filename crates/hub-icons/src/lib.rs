@@ -9,8 +9,8 @@
 //!
 //! The hub knows them too, because the AI chooses icons for the screens that it makes.
 
+mod app;
 mod draw;
-mod lead;
 mod read;
 
 use std::{
@@ -18,16 +18,15 @@ use std::{
     sync::LazyLock,
 };
 
+pub use app::Look;
 use draw::MIDDLE;
-pub use lead::Lead;
 use read::{Icon, Icons, Point, Shape};
 
 /// What to draw of an icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Layer {
-    /// Painted in its own colors, which are blue unless a theme leads with another one. An action has none, and is drawn in
-    /// lines.
-    Colors(Lead),
+    /// Painted in its own colors. An action has none, and is drawn in lines.
+    Colors,
     /// All lines, for one color of your choice.
     Shape,
     /// The lines that take the color of the text.
@@ -97,12 +96,19 @@ pub fn svg(name: &str, pixels: u32, layer: Layer) -> Option<String> {
     Some(draw::svg(icon(name)?, &ICONS.colors, pixels.max(1), layer))
 }
 
+/// Draws an icon as that of an app, as an SVG for a square of this many pixels. `air` is the part of the square that stays
+/// free on each side, for the shadow of the tile. With 0 the tile fills all of it, and has none. Icons of things look best,
+/// but all of them can be on a tile.
+pub fn app_svg(name: &str, pixels: u32, look: Look, air: f32) -> Option<String> {
+    Some(app::svg(icon(name)?, &ICONS, pixels.max(1), look, air))
+}
+
 /// The shapes of a painted icon, to draw with [`Layer::Part`] and [`Layer::PartLight`]. Empty for one that has only lines.
-pub fn parts(name: &str, lead: Lead) -> Vec<Part> {
+pub fn parts(name: &str) -> Vec<Part> {
     let shapes = icon(name).into_iter().flat_map(Icon::painted);
     let part = |(shape, color): (&Shape, &str)| {
         let Point { x, y } = shape.form.middle();
-        Part { colors: ICONS.colors[color].led_by(lead), place: [x, y].map(|at| (at - MIDDLE) / (2. * MIDDLE)) }
+        Part { colors: ICONS.colors[color].both(), place: [x, y].map(|at| (at - MIDDLE) / (2. * MIDDLE)) }
     };
     shapes.map(part).collect()
 }
@@ -131,9 +137,7 @@ mod tests {
     fn draws_every_icon_at_every_size() {
         for name in names() {
             for pixels in 8..=128 {
-                for layer in
-                    [Layer::Colors(Lead::default()), Layer::Shape, Layer::Ink, Layer::Accent, Layer::PartLight(0)]
-                {
+                for layer in [Layer::Colors, Layer::Shape, Layer::Ink, Layer::Accent, Layer::PartLight(0)] {
                     let svg = svg(name, pixels, layer).unwrap();
                     assert!(!svg.contains("NaN") && !svg.contains("inf"), "{name} at {pixels}: {svg}");
                 }
@@ -155,14 +159,28 @@ mod tests {
                 .collect();
             assert!(telling.len() < 2, "{name} has {telling:?}, and only one color may say something");
         }
-        assert!(ICONS.colors.len() <= 12, "a new color makes the whole set louder");
+        let painted: BTreeSet<_> = ICONS.icons.values().flat_map(Icon::painted).map(|(_, color)| color).collect();
+        assert!(painted.len() <= 11, "a new color makes the whole set louder: {painted:?}");
+    }
+
+    #[test]
+    fn every_thing_is_an_app() {
+        for (name, icon) in &ICONS.icons {
+            assert!(icon.app.is_some() || !icon.has_colors(), "{name} has no tile");
+            for look in [Look::Default, Look::Dark, Look::Clear, Look::Tinted([0, 136, 255])] {
+                for (pixels, air) in [(1, 0.), (16, 0.), (24, 0.), (43, 0.), (48, 0.045), (256, 0.1)] {
+                    let svg = app_svg(name, pixels, look, air).unwrap();
+                    assert!(!svg.contains("NaN") && !svg.contains("inf"), "{name} at {pixels}: {svg}");
+                }
+            }
+        }
     }
 
     #[test]
     fn takes_an_icon_apart() {
-        let parts = parts("assistant", Lead::default());
+        let parts = parts("assistant");
         assert_eq!(parts.len(), 3);
-        assert_eq!(parts[0].colors, ["#439cf0", "#1162c6"]);
+        assert_eq!(parts[0].colors, ["#3fa9ff", "#0a6ff2"]);
         assert!(parts[0].place[0] > 0. && parts[1].place.iter().all(|place| (-0.5..0.).contains(place)));
         let drawn = |layer| svg("assistant", 32, layer).unwrap().matches("<path").count();
         assert_eq!((drawn(Layer::Part(0)), drawn(Layer::PartLight(2)), drawn(Layer::Part(3))), (1, 1, 0));

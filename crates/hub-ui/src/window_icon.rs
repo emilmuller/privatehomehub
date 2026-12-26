@@ -9,17 +9,59 @@ use std::{
 };
 
 use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, SvgRenderer, Task, Window, WindowId};
-use hub_icons::{Layer, Lead};
+use hub_icons::Look;
 use image::{ImageFormat, RgbaImage};
 use uuid::Uuid;
 
-use crate::{Icon, faces::whole_face, people, turn::Coming};
+use crate::{Icon, app_icon::exact, faces::whole_face, people, style::own, turn::Coming};
+
+/// Paints the icons of apps for the system, also far from the window, in the style that people have chosen.
+#[derive(Clone)]
+pub struct IconPainter {
+    painter: SvgRenderer,
+    look: Look,
+}
+
+impl IconPainter {
+    pub fn of(cx: &App) -> Self {
+        Self { painter: cx.svg_renderer(), look: own(cx).app_icons }
+    }
+
+    /// Icons that were painted in another style are not right any more.
+    pub fn look(&self) -> Look {
+        self.look
+    }
+
+    /// `air` is how much of the picture stays free on each side of the tile.
+    fn drawing(&self, icon: Icon, pixels: u32, air: f32) -> Option<String> {
+        hub_icons::app_svg(icon.name(), pixels, self.look, air)
+    }
+
+    /// For a window, and for the corner by the clock.
+    pub(crate) fn picture(&self, icon: Icon, pixels: u32) -> Option<RgbaImage> {
+        self.paint(&self.drawing(icon, pixels, IconFile::Ico.air(pixels))?)
+    }
+
+    /// The icon as a `.png` file.
+    pub fn png(&self, icon: Icon, pixels: u32) -> Option<Vec<u8>> {
+        png(&self.paint(&self.drawing(icon, pixels, IconFile::Png.air(pixels))?)?)
+    }
+
+    fn paint(&self, svg: &str) -> Option<RgbaImage> {
+        let image = exact(svg, &self.painter)?;
+        // gpui has blue, green, red and opacity in its pictures.
+        let mut bytes = image.as_bytes(0)?.to_vec();
+        bytes.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+        let [width, height] = [image.size(0).width, image.size(0).height].map(|side| i32::from(side) as u32);
+        RgbaImage::from_raw(width, height, bytes)
+    }
+}
 
 /// Gives a window the icon of what it shows, painted for the sizes the system uses. Call it again when that changes. Only
 /// Windows lets a window that is open change its icon.
 pub fn set_window_icon(icon: Icon, window: &mut Window, cx: &mut App) {
-    let painter = cx.svg_renderer();
-    set(window, cx, move |pixels| paint(&drawing(icon.name(), pixels)?, pixels, &painter));
+    let painter = IconPainter::of(cx);
+    set(window, cx, move |pixels| painter.picture(icon, pixels));
 }
 
 /// Gives the window of a chat the face of the person or group. Without a picture it is their initials in their color.
@@ -100,6 +142,16 @@ impl IconFile {
         }
     }
 
+    /// How much stays free on each side of the tile, for its shadow. A Mac wants as much as all its icons have. On the
+    /// taskbar and in lists, every pixel counts.
+    fn air(self, pixels: u32) -> f32 {
+        match self {
+            Self::Icns => 0.098,
+            _ if pixels <= 32 => 0.,
+            Self::Ico | Self::Png => 0.045,
+        }
+    }
+
     /// Puts the pictures into a file. There is one for each size.
     fn pack(self, pictures: Vec<RgbaImage>) -> Option<Vec<u8>> {
         match self {
@@ -112,9 +164,10 @@ impl IconFile {
 
 /// Keeps an icon as a file. Says whether there was one before with another picture. It paints only what has changed, but
 /// that takes a moment, so nobody should wait for it.
-pub fn keep_icon_file(icon: Icon, kind: IconFile, path: &Path, painter: &SvgRenderer) -> io::Result<bool> {
+pub fn keep_icon_file(icon: Icon, kind: IconFile, path: &Path, painter: &IconPainter) -> io::Result<bool> {
     let no_picture = || io::Error::other("the icon cannot be painted");
-    let drawings: Option<Vec<_>> = kind.sizes().iter().map(|&pixels| drawing(icon.name(), pixels)).collect();
+    let drawings: Option<Vec<_>> =
+        kind.sizes().iter().map(|&pixels| painter.drawing(icon, pixels, kind.air(pixels))).collect();
     let drawings = drawings.ok_or_else(no_picture)?;
     // Behind the pictures, where nobody else looks, stands what they were painted from.
     let mark = mark_of(&drawings);
@@ -122,7 +175,7 @@ pub fn keep_icon_file(icon: Icon, kind: IconFile, path: &Path, painter: &SvgRend
     if before.as_ref().is_some_and(|file| file.ends_with(&mark)) {
         return Ok(false);
     }
-    let pictures = drawings.iter().zip(kind.sizes()).map(|(svg, &pixels)| paint(svg, pixels, painter));
+    let pictures = drawings.iter().map(|svg| painter.paint(svg));
     let mut file = pictures.collect::<Option<_>>().and_then(|all| kind.pack(all)).ok_or_else(no_picture)?;
     file.extend(mark);
     fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
@@ -185,16 +238,6 @@ fn png(picture: &RgbaImage) -> Option<Vec<u8>> {
     let mut file = Cursor::new(Vec::new());
     picture.write_to(&mut file, ImageFormat::Png).ok()?;
     Some(file.into_inner())
-}
-
-/// The icon with this name as a `.png` file.
-pub fn icon_png(name: &str, pixels: u32, painter: &SvgRenderer) -> Option<Vec<u8>> {
-    png(&paint(&drawing(name, pixels)?, pixels, painter)?)
-}
-
-/// The icon with this name as an SVG in its own colors.
-pub(crate) fn drawing(name: &str, pixels: u32) -> Option<String> {
-    hub_icons::svg(name, pixels, Layer::Colors(Lead::default()))
 }
 
 /// A color as SVG writes it.
@@ -298,7 +341,7 @@ mod tests {
 
     #[test]
     fn paints_a_file_only_when_the_drawing_changes() {
-        let painter = SvgRenderer::new(Arc::new(()));
+        let painter = IconPainter { painter: SvgRenderer::new(Arc::new(())), look: Look::Default };
         let folder = std::env::temp_dir().join(format!("hub-icons-{}", std::process::id()));
         let path = folder.join("calendar.ico");
         let keep = |icon| keep_icon_file(icon, IconFile::Ico, &path, &painter).unwrap();
@@ -332,15 +375,25 @@ mod tests {
     }
 
     #[test]
+    fn an_app_has_a_tile_in_its_color() {
+        let picture = |look, pixels| {
+            let painter = IconPainter { painter: SvgRenderer::new(Arc::new(())), look };
+            painter.picture(Icon::Calendar, pixels).unwrap()
+        };
+        let red = picture(Look::Default, 24);
+        assert_eq!(red.dimensions(), (24, 24));
+        let [r, g, b, a] = red.get_pixel(2, 12).0;
+        assert!(r > 200 && g < 120 && b < 120 && a == 255, "{r} {g} {b} {a}");
+        assert_eq!(red.get_pixel(0, 0)[3], 0, "its corners are round");
+        assert_ne!(red, picture(Look::Dark, 24));
+        assert_eq!(picture(Look::Default, 96).get_pixel(1, 48)[3] / 128, 0, "a large one has air around it");
+    }
+
+    #[test]
     fn paints_exactly_as_many_pixels() {
-        let svg = drawing("calendar", 24).unwrap();
-        let image = SvgRenderer::new(Arc::new(())).render_single_frame(svg.as_bytes(), 1.).unwrap();
-        let picture = halve(&image, (24, 24)).unwrap();
-        assert_eq!(picture.dimensions(), (24, 24));
-        // Blue at the top, and nothing in the corner.
-        let top = picture.get_pixel(12, 5);
-        assert!(top[2] > top[0] && top[3] == 255, "{top:?}");
-        assert_eq!(picture.get_pixel(0, 0)[3], 0);
+        let painter = SvgRenderer::new(Arc::new(()));
+        let image = painter.render_single_frame(initials("Ada", 24).as_bytes(), 1.).unwrap();
+        assert_eq!(halve(&image, (24, 24)).unwrap().dimensions(), (24, 24));
         assert!(halve(&image, (23, 23)).is_none());
     }
 }

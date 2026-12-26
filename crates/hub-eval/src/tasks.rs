@@ -698,6 +698,7 @@ pub fn press(act: &Act, values: Value, state: &serde_json::Map<String, Value>) -
         state: state.clone(),
         time_zone: Some(TIME_ZONE.into()),
         on: None,
+        always: None,
     })
 }
 

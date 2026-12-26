@@ -10,8 +10,8 @@ use hub_protocol::{
     Destination, File, ProblemCode,
     mail::{
         AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
-        FileLook, FindNews, FindThreads, GuestList, Invitation, LARGEST_MAIL, Label, MailActivity, MailNews, MailPage,
-        Mailbox, MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
+        FileLook, FindNews, FindThreads, GuestList, Invitation, LARGEST_MAIL, Label, MailActivity, MailFile, MailNews,
+        MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
         StopSubscription, Subscription, TellGuests, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
@@ -52,6 +52,7 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/mails/{id}/page", get(page))
         .route("/mail/mails/{id}/pictures", post(show_pictures))
         .route("/mail/mails/{id}/pictures/{number}", get(picture))
+        .route("/mail/mails/{id}/files", get(files))
         .route("/mail/mails/{id}/files/{index}", get(file))
         .route("/mail/mails/{id}/files/{index}/keep", post(keep_file))
         .route("/mail/mails/{id}/files/{index}/look", get(look))
@@ -221,6 +222,10 @@ async fn picture(
     Path((id, number)): Path<(Uuid, u32)>,
 ) -> Result<Response, ApiError> {
     Ok(as_bytes(mail.picture(reader(&me), id, number).await?))
+}
+
+async fn files(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Vec<MailFile>> {
+    Ok(Json(mail.files(reader(&me), id).await?))
 }
 
 async fn file(

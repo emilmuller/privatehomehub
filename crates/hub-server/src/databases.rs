@@ -57,7 +57,6 @@ fn features(family: &Home) -> Vec<Furnish> {
         Arc::new(|home, audience| Box::pin(async move { Ok(hub_screens::move_in(&home, audience).await?) })),
         Arc::new(|home, _| Box::pin(async { Ok(hub_papers::furnish(home).await?) })),
         Arc::new(|home, _| Box::pin(async { Ok(hub_notice::furnish(home).await?) })),
-        Arc::new(|home, _| Box::pin(async { Ok(hub_look::furnish(home).await?) })),
         Arc::new(|home, _| Box::pin(async { Ok(hub_front::furnish(home).await?) })),
         Arc::new(|home, audience| Box::pin(hub_day::furnish(home, audience))),
         Arc::new(|home, _| Box::pin(async { Ok(hub_projects::furnish(home).await?) })),

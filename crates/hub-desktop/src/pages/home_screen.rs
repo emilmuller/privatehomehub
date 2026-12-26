@@ -14,7 +14,7 @@ use crate::{
     look,
 };
 
-pub const HOME_SCREEN: Section = Section::new("home-screen", "Home screen", Icon::Home, |window, cx| {
+pub const HOME_SCREEN: Section = Section::new("home-screen", "Home screen", Icon::Named("screen"), |window, cx| {
     cx.new(|cx| HomeScreenPage::new(window, cx)).into()
 })
 .setting()
@@ -147,7 +147,7 @@ fn looks(kind: HomeKind) -> (Icon, &'static str) {
         HomeKind::Weather => (Icon::Named("weather"), "Current weather and forecast"),
         HomeKind::House => (Icon::Home, "Lights, doors and temperature"),
         HomeKind::Photo => (Icon::Photos, "One of your best photos, in the background or as a picture"),
-        HomeKind::Theme => (Icon::Named("art"), "The background of your theme"),
+        HomeKind::Earth => (Icon::Globe, "The Earth from space, as it looks right now"),
         HomeKind::SetUp => (Icon::Settings, "Suggestions for setting up your hub"),
         HomeKind::Screen => (Icon::Assistant, "Made by the assistant"),
         HomeKind::Notice | HomeKind::Other => (Icon::Assistant, ""),
