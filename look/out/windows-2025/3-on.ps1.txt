@@ -1,0 +1,105 @@
+ControlType.Button 'Menu' 35,21,30,30
+ControlType.Edit 'Search settings' 65,63,166,28
+ControlType.Button 'Your profile' 30,102,186,54
+ControlType.Button 'Switch user or sign out' 218,117,24,24
+ControlType.ListItem 'Appearance' 30,193,212,32
+ControlType.ListItem 'Background' 30,226,212,32
+ControlType.ListItem 'Widgets' 30,259,212,32
+ControlType.ListItem 'Customize' 30,292,212,32
+ControlType.ListItem 'Sign-in and security' 30,325,212,32
+ControlType.ListItem 'Privacy' 30,358,212,32
+ControlType.ListItem 'Accounts' 30,391,212,32
+ControlType.ListItem 'Connected apps' 30,424,212,32
+ControlType.ListItem 'Import' 30,457,212,32
+ControlType.ListItem 'Export' 30,490,212,32
+ControlType.ListItem 'Notifications' 30,559,212,32
+ControlType.ListItem 'Quick access' 30,592,212,32
+ControlType.ListItem 'Calls' 30,625,212,32
+ControlType.ListItem 'File Explorer' 30,658,212,32
+ControlType.ListItem 'Default apps' 30,691,212,32
+ControlType.ListItem 'Assistant' 30,760,212,32
+ControlType.ListItem 'AI models' 30,793,212,32
+ControlType.ListItem 'Computers' 30,826,212,32
+ControlType.ListItem 'Your home' 30,895,212,32
+ControlType.ListItem 'Activity' 30,928,212,32
+ControlType.ListItem 'Plugins' 30,961,212,32
+ControlType.ListItem 'Storage and backup' 30,994,212,32
+ControlType.ListItem 'Updates' 30,1027,212,32
+ControlType.Button 'Off' 885,144,81,22
+ControlType.RadioButton 'Photo of the day' 264,220,231,174
+ControlType.RadioButton 'Your photo' 511,220,230,174
+ControlType.RadioButton 'Earth' 264,522,231,174
+ControlType.RadioButton 'Snowy church' 511,522,230,174
+ControlType.RadioButton 'Northern lights' 757,522,231,174
+ControlType.RadioButton 'Winter forest' 264,712,231,174
+ControlType.RadioButton 'Lofoten' 511,712,230,174
+ControlType.RadioButton 'Udaipur' 757,712,231,174
+ControlType.RadioButton 'Cherry blossoms' 264,902,231,174
+ControlType.RadioButton 'Beech forest' 511,902,230,174
+ControlType.RadioButton 'Moon' 757,902,231,174
+ControlType.RadioButton 'Mars' 264,1092,231,175
+ControlType.Button 'Minimize' 864,10,46,52
+ControlType.Button 'Maximize' 910,10,46,52
+ControlType.Button 'Close' 956,10,46,52
+Snowy church* at 511,522,230,174
+ControlType.Button 'Off' 885,144,81,22
+Off at 885,144,81,22
+30032a [HomeHubWallpaper] 0x0 at 0,0 style 84000000 ex 80 hidden
+100ae [Progman] 1024x768 at 0,0 style 96000000 ex 200080
+  100ba [SHELLDLL_DefView] 1024x768 at 0,0 style 56010000 ex 80000
+    100be [SysListView32] 1024x768 at 0,0 style 56003a40 ex 0
+  90152 [HomeHubWallpaper] 1024x768 at 0,0 style 54000000 ex 80800a4
+  90164 [WorkerW] 1024x768 at 0,0 style 58000000 ex 0
+
+load: 20.9 % of one processor, 538 MB
+D:\a\_temp\appdata\accounts
+D:\a\_temp\appdata\faces
+D:\a\_temp\appdata\icons
+D:\a\_temp\appdata\look.json
+D:\a\_temp\appdata\people.json
+D:\a\_temp\appdata\windows.json
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\chats
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\heard
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\assistant-news
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\calls-of-the-ai.redb
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\changes-by-the-ai.redb
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\wallpaper.json
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\widgets.json
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\chats\01a2b35d-bc2e-72ee-85b7-1cd5d983be95.letters
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\pictures
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\0cdb5e49149bb387c7e93a0552aaa01c
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\19f2cb4025a92df7b53087777ea5cb7a
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\24c88b01ebfb0bd3f05fc71f7be465ce
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\2c89990306070da3f720ffe025126097
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\3c265c7ce106b567a96636e3d9d2dd36
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\3cd0b3fec1f301681c19c49dba7d428b
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\400c370c4db27773d991eb6f4c687ed2
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\4d3df227ced7436a80d83840b4066c77
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\6671ee9db7f6c41101926fa378f7663d
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\6e1328bf87578a25b00b274a3a49e8b9
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\79ed72d8a1475e05a358c80eac473164
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\88aad10a1191d64505c5ae9499ae55de
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\8ac822a826181901cf02cf1ea06b7201
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\8bfd9d566589e571353fbb48172ddc13
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\933ef0a265eade86ecbbcb1404a81eb8
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\9b574b7971bb04d7f4d033a744a6fe9d
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\a58b91066f6fd3560ea2bc6e232590ab
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\b9912316d2fe3b3bbd1f1b310105c9f0
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\c3e2f7cbd78bf26854e9a23977543e65
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\c3ff18bc6a90171fdac4e82f9e01d273
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\c4576e2da930ee6b92a159c89e451c36
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\c6ed99025f311c758ff615583bae1898
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094\copies\cc69cf59b86700c06da05b0d6f3d16e3
+[2m2026-12-26T17:19:52.856876Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
+[2m2026-12-26T17:19:52.898670Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Microsoft Basic Render Driver
+[2m2026-12-26T17:19:53.272889Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-26T17:19:53.326407Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-26T17:19:55.869188Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-26T17:19:55.877723Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-26T17:19:56.863377Z[0m [33m WARN[0m [2mhub_messenger::messenger[0m[2m:[0m A signal does not open: refused something from another time
+[2m2026-12-26T17:20:33.541747Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T17:20:33.545796Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(20v3)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T17:20:39.142859Z[0m [34mDEBUG[0m [2mhub_wallpaper::drawing[0m[2m:[0m the wallpaper rests or goes on [3mrests[0m[2m=[0mSome(Hidden) [3mtakes[0m[2m=[0m0.18993261456489563
+[2m2026-12-26T17:20:49.803351Z[0m [34mDEBUG[0m [2mhub_wallpaper::drawing[0m[2m:[0m the wallpaper rests or goes on [3mrests[0m[2m=[0mSome(NoMotion) [3mtakes[0m[2m=[0m0.18993261456489563

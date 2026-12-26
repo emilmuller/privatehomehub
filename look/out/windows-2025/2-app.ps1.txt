@@ -1,0 +1,35 @@
+[2m2026-12-26T17:19:47.616043Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"what to do about it" [3mmodel[0m[2m=[0m"pretend" [3mtools[0m[2m=[0m1 [3mmessages[0m[2m=[0m1 [3minstru
+[2m2026-12-26T17:19:47.748697Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"task" [3mmodel[0m[2m=[0m"pretend" [3mtools[0m[2m=[0m80 [3mmessages[0m[2m=[0m2 [3minstructions[0m[2m
+[2m2026-12-26T17:19:47.755212Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"task" [3mmodel[0m[2m=[0m"pretend" [3mtools[0m[2m=[0m80 [3mmessages[0m[2m=[0m2 [3minstructions[0m[2m
+[2m2026-12-26T17:19:47.881918Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"task" [3mmodel[0m[2m=[0m"pretend" [3mtools[0m[2m=[0m80 [3mmessages[0m[2m=[0m4 [3minstructions[0m[2m
+--- started
+9268 684x728 at 170,0 [GpuiFast::Window]    <- in front
+5768 1024x48 at 0,720 [Shell_TrayWnd] 
+6412 1044x635 at 148,156 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+5768 1009x4 at 15,0 [EdgeUiInputTopWndClass] 
+6412 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+9268 362x172 at 652,18 [GpuiFast::Window] Upcoming events
+9268 362x172 at 652,200 [GpuiFast::Window] Weather
+9268 362x172 at 652,382 [GpuiFast::Window] Needs attention
+9268 362x172 at 288,18 [GpuiFast::Window] For you
+5768 1024x768 at 0,0 [Progman] Program Manager
+--- page
+5768 1024x48 at 0,720 [Shell_TrayWnd] 
+9268 996x708 at 14,10 [GpuiFast::Window] Settings   <- in front
+6412 1044x635 at 148,156 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+5768 1009x4 at 15,0 [EdgeUiInputTopWndClass] 
+6412 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+9268 362x172 at 652,18 [GpuiFast::Window] Upcoming events
+9268 362x172 at 652,200 [GpuiFast::Window] Weather
+9268 362x172 at 652,382 [GpuiFast::Window] Needs attention
+9268 362x172 at 288,18 [GpuiFast::Window] For you
+5768 1024x768 at 0,0 [Progman] Program Manager
+settings 14 10 996 708
+D:\a\_temp\appdata\accounts\01a2b35c-6e8e-7146-aaaf-136dfcccc094
+[2m2026-12-26T17:19:52.856876Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
+[2m2026-12-26T17:19:52.898670Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Microsoft Basic Render Driver
+[2m2026-12-26T17:19:53.272889Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-26T17:19:53.326407Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-26T17:19:55.869188Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-26T17:19:55.877723Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-26T17:19:56.863377Z[0m [33m WARN[0m [2mhub_messenger::messenger[0m[2m:[0m A signal does not open: refused something from another time
