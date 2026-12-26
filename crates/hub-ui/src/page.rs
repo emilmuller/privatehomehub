@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Pixels, SharedString, div, px};
 
 use crate::{
-    ActiveStyle, Scrolls, Style, StyledText,
+    ActiveStyle, Icon, Scrolls, Style, StyledText,
     choose::dots_for_right_click,
     frame::{Toolbar, screen},
     scroll::place,
@@ -44,6 +44,41 @@ pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, c
         .child(place(title.clone()))
         .child(div().text_strong(&style).child(title))
         .child(div().text_note(&style).max_w(note_width(&style)).child(words.into()))
+}
+
+/// Asks at the top of a page whether to turn something on, with what comes of it and one or two buttons. In a narrow window
+/// the buttons go under the words.
+pub fn offer(
+    icon: Icon,
+    question: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    buttons: Vec<AnyElement>,
+    cx: &App,
+) -> Div {
+    let style = cx.style();
+    let c = &style.colors;
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .child(div().text_strong(&style).child(question.into()))
+        .child(div().text_body(&style).text_color(c.text_secondary).max_w(note_width(&style)).child(text.into()));
+    let icon = icon.size(px(24.)).flex_none().text_color(c.accent_text);
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap_x(px(18.))
+        .gap_y(px(12.))
+        .p(px(16.))
+        .rounded(style.metrics.card_radius)
+        .bg(c.selected)
+        .border_1()
+        .border_color(c.selected_border)
+        .child(
+            div().flex_1().flex_basis(px(400.)).min_w_0().flex().items_center().gap(px(18.)).child(icon).child(words),
+        )
+        .child(div().flex().flex_none().gap(px(8.)).children(buttons))
 }
 
 /// A row in a card: something to recognise it by, a title, a text that may need several lines in a narrow window, and
