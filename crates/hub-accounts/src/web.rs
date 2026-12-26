@@ -413,8 +413,10 @@ impl Accounts {
     pub async fn give_back(&self, account: &Account) {
         let Some(revoke) = services::web(&account.service).and_then(|web| web.revoke) else { return };
         let Login::Tokens(tokens) = &account.login else { return };
-        let mut form = vec![("token", tokens.refresh.as_str()), ("token_type_hint", "refresh_token")];
-        form.extend(tokens.client.as_deref().map(|client| ("client_id", client)));
+        let mut form = vec![("token", tokens.refresh.as_str())];
+        if let Some(client) = &tokens.client {
+            form.extend([("token_type_hint", "refresh_token"), ("client_id", client)]);
+        }
         if let Err(error) = self.post(&account.service, revoke, &form).await {
             tracing::info!("A service was not told that an account is not used any more: {error}");
         }
