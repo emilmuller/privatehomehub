@@ -202,29 +202,35 @@ float settle(float light_1)
     return (min(light_1, 0.5) + ((0.5 * more) / (0.5 + more)));
 }
 
-float3 calm(float3 color_3, float most, float least)
+float strength(float3 color_3)
+{
+    return (0.5 * (dot(color_3, LUMINANCE) + max(color_3.x, max(color_3.y, color_3.z))));
+}
+
+float3 calm(float3 color_4, float most, float least)
 {
     float3 calmed = (float3)0;
 
-    calmed = clamp(color_3, (0.0).xxx, (1.0).xxx);
-    float3 _e9 = calmed;
-    float light_2 = dot(_e9, LUMINANCE);
+    calmed = clamp(color_4, (0.0).xxx, (1.0).xxx);
     if ((most < 1.0)) {
-        float3 _e14 = calmed;
-        const float _e16 = settle((light_2 / most));
-        calmed = (_e14 * ((most * _e16) / max(light_2, 0.0001)));
+        float3 _e11 = calmed;
+        const float _e12 = strength(_e11);
+        float light_2 = max(_e12, 0.0001);
+        float3 _e15 = calmed;
+        const float _e17 = settle((light_2 / most));
+        calmed = (_e15 * ((most * _e17) / light_2));
     }
-    float3 _e22 = calmed;
-    float now = dot(_e22, LUMINANCE);
     if ((least > 0.0)) {
         float room = (1.0 - least);
-        const float _e32 = settle(((1.0 - now) / room));
-        float dark_1 = (room * _e32);
-        float3 _e34 = calmed;
-        calmed = ((1.0).xxx - ((((1.0).xxx - _e34) * dark_1) / (max((1.0 - now), 0.0001)).xxx));
+        float3 _e25 = calmed;
+        const float _e29 = strength(((1.0).xxx - _e25));
+        float dark_1 = max(_e29, 0.0001);
+        float3 _e32 = calmed;
+        const float _e38 = settle((dark_1 / room));
+        calmed = ((1.0).xxx - (((((1.0).xxx - _e32) * room) * _e38) / (dark_1).xxx));
     }
-    float3 _e48 = calmed;
-    return _e48;
+    float3 _e45 = calmed;
+    return _e45;
 }
 
 float shade(float far, float soft_by)
