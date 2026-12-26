@@ -82,7 +82,7 @@ pub(crate) fn on_color(style: &Style, ink: Hsla) -> base::TextViewStyle {
         .with_border(ink.opacity(0.35))
         .with_inline_code(HighlightStyle { background_color: Some(ink.opacity(0.14)), ..Default::default() })
         .with_paragraph_gap(rems(1.))
-        .with_heading(move |level| StyleRefinement::default().text_size(heading(level, reading)))
+        .with_heading(move |level| StyleRefinement::default().text_as_large_as(heading(level, reading)))
 }
 
 /// Large enough to find the way around by them. There is more room above a heading than below it, so that it belongs to

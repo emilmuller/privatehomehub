@@ -736,8 +736,8 @@ pub trait StyledText: Styled + Sized {
         self.text_size(whole * part).line_height(whole)
     }
 
-    /// Another size than usual, for a headline or a large number. With a line as high as the fonts of all systems are. In a lower one the end of a g is
-    /// missing where something is cut to fit.
+    /// Another size than usual, for a headline or a large number. With a line as high as the fonts of all systems are. In a
+    /// lower one the end of a g is missing where something is cut to fit.
     fn text_as_large_as(self, size: Pixels) -> Self {
         self.text_size(size).line_height((size * 1.36).ceil())
     }
