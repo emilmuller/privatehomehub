@@ -2819,7 +2819,11 @@ async fn it_designs_an_element_and_uses_it_again() {
         }
         match results {
             0 => call("preview_design", json!({ "place": "home", "code": draw })),
-            1 => call("save_element", element("const draw = () => html`<b>${sql`select 1`}</b>`; const example = {}")),
+            1 => {
+                let writes =
+                    "const draw = () => { sql`delete from entities`; return html`<b>x</b>` }; const example = {}";
+                call("save_element", element(&format!("{writes}; const actions = {{}}")))
+            }
             2 => call("save_element", element(draw)),
             3 => call("show", json!({ "title": "Rome", "place": "home", "code": own, "last": true })),
             _ => say("There it is"),
@@ -2834,7 +2838,7 @@ async fn it_designs_an_element_and_uses_it_again() {
         !results[0].1 && results[0].0.contains("The picture is below") && results[0].0.contains("CPH"),
         "{results:?}"
     );
-    assert!(results[1].1 && results[1].0.contains("no data of its own"), "{results:?}");
+    assert!(results[1].1 && results[1].0.contains("read-only transaction"), "{results:?}");
     assert!(!results[2].1 && results[2].0.contains("<trip-card from="), "{results:?}");
     assert!(!results[3].1, "{results:?}");
 
@@ -2854,6 +2858,115 @@ async fn it_designs_an_element_and_uses_it_again() {
     let told = seen.iter().filter(|seen| seen.all().contains("Draw something")).map(|seen| seen.all().contains(line));
     let told: Vec<_> = told.collect();
     assert!(!told[0] && told[1], "{told:?}");
+    hub.running.stop().await.unwrap();
+}
+
+/// What the first thing that somebody can press there does.
+fn first_act(look: &Look) -> Value {
+    fn find(value: &Value) -> Option<Value> {
+        match value {
+            Value::Array(all) => all.iter().find_map(find),
+            Value::Object(all) if all.contains_key("run") => Some(all["run"].clone()),
+            Value::Object(all) => all.values().find_map(find),
+            _ => None,
+        }
+    }
+    find(&serde_json::to_value(&look.parts).unwrap()).unwrap_or_else(|| panic!("{look:?}"))
+}
+
+#[tokio::test]
+async fn an_element_brings_its_own_data_and_actions() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let table = "create table glasses (id uuid primary key default uuidv7(), note text not null)";
+    let code = "function draw({ note }, state) {
+            const all = sql`select note from glasses order by id`;
+            return html`<button class=\"rounded-2xl bg-card p-4\" press=${act('drink', { note })}>
+                Glasses: ${all.map(one => one.note).join(', ') || 'none'}</button>`;
+        }
+        const actions = { drink({ note }) { sql`insert into glasses (note) values (${note ?? me.name})`; return 'Cheers' } };
+        const example = { note: 'Water' };";
+    model(&emil, 100_000, move |seen| {
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool").count();
+        let page = |name: &str, given: &str| {
+            json!({ "name": name, "place": "private", "icon": "book", "about": "Mine", "why": "New",
+                "code": format!("const view = () => [html`<water-today {given} />`]") })
+        };
+        match results {
+            0 => call("change_data", json!({ "database": "home", "summary": "Glasses", "statements": [table] })),
+            1 => call(
+                "save_element",
+                json!({ "tag": "water-today", "place": "home", "name": "Water", "icon": "water", "about": "What we drank",
+                    "code": code, "why": "New", "trials": [{ "action": "drink", "on": "Glasses" }] }),
+            ),
+            2 => call("save_screen", page("Secrets", "note='Medicine'")),
+            3 => call("save_screen", page("Mine", "")),
+            4 => call(
+                "show",
+                json!({ "title": "Water", "place": "home", "code": "[html`<water-today note='Tea' />`]", "last": true }),
+            ),
+            _ => say("There it is"),
+        }
+    })
+    .await;
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "Keep track of what we drink, for all of us").await.unwrap();
+    // It has made something private in between, and now an element can save what the answer says.
+    let asks = |details: &ConversationDetails| details.conversation.state == ConversationState::Waiting;
+    let waiting = until(&emil.ai(), chat, "a question", asks).await.calls.remove(0);
+    let Some(WaitsFor::Approval { question, .. }) = &waiting.waits_for else { panic!("{waiting:?}") };
+    assert_eq!(question, "Let “Water” change data that everyone at home can see?");
+    emil.ai().answer(waiting.id, &Answer::AllowOnce).await.unwrap();
+    let details = until_idle(&emil.ai(), chat).await;
+    let results = results(&details);
+    assert!(results.iter().all(|(_, failed)| !failed), "{results:?}");
+    assert!(results[1].0.contains("After trying drink (undone now):\n(Glasses: Water)"), "{}", results[1].0);
+
+    // Nobody has to be asked about the answer again, because it was shown with that in mind.
+    let shown = details.entries.iter().find_map(|entry| match &entry.body {
+        EntryBody::Ai { parts, .. } => parts.iter().find_map(|part| match part {
+            AiPart::Call { id, name, .. } if name == "show" => Some(id.clone()),
+            _ => None,
+        }),
+        _ => None,
+    });
+    let shown = shown.unwrap();
+    let press = |run: &Value| Touch { act: Some(serde_json::from_value(run.clone()).unwrap()), ..Touch::default() };
+    let look = emil.ai().piece(chat, &shown, &Touch::default()).await.unwrap();
+    let act = first_act(&look);
+    assert!(json!(look.may_share) == json!([act["shares"]["element"]]) && act["with"]["note"] == "Tea", "{act}");
+    let look = emil.ai().piece(chat, &shown, &press(&act)).await.unwrap();
+    assert!(hub_screens::outline(&look).contains("Glasses: Tea") && look.say.as_deref() == Some("Cheers"), "{look:?}");
+
+    // On a private page it saves where everyone sees it. So somebody has to say yes to what that would be, unless there
+    // is nothing to say.
+    let screens = emil.screens().await.unwrap();
+    let id = |name: &str| screens.iter().find(|screen| screen.name == name).unwrap().id;
+    let secrets = emil.screen(id("Secrets"), &Touch::default()).await.unwrap();
+    let act = first_act(&secrets);
+    let what = "“Water” saves this where everyone at home can see it.\n\nNote: Medicine";
+    assert!(act["shares"]["what"] == what && secrets.may_share.is_empty(), "{act}");
+    let act = first_act(&emil.screen(id("Mine"), &Touch::default()).await.unwrap());
+    assert!(act["shares"].is_null(), "{act}");
+    let look = emil.screen(id("Mine"), &press(&act)).await.unwrap();
+    assert!(hub_screens::outline(&look).contains("Glasses: Tea, Emil"), "{look:?}");
+
+    // Everybody has the same glasses, wherever the element stands.
+    let look = anna.screen(id("Water"), &Touch::default()).await.unwrap();
+    assert!(hub_screens::outline(&look).contains("Glasses: Tea, Emil"), "{look:?}");
+    // Once somebody does not want to be asked any more, that stands in the settings, and can be taken back there.
+    let act = first_act(&secrets);
+    let always = serde_json::from_value(act["shares"]["element"].clone()).unwrap();
+    let look = emil.screen(id("Secrets"), &Touch { always: Some(always), ..press(&act) }).await.unwrap();
+    assert_eq!(look.may_share, [always]);
+    let allowed = emil.ai().permissions().await.unwrap().pop().unwrap();
+    assert_eq!(allowed.about, "Share what “Water” saves on “Secrets” with everyone at home");
+    emil.ai().take_permission(&allowed.key).await.unwrap();
+    assert!(emil.screen(id("Secrets"), &Touch::default()).await.unwrap().may_share.is_empty());
+
+    // It belongs to the element, and the page has no such action itself.
+    let act = json!({ "action": "drink", "with": {} });
+    assert!(emil.screen(id("Mine"), &press(&act)).await.is_err());
     hub.running.stop().await.unwrap();
 }
 
@@ -6178,6 +6291,96 @@ async fn what_it_does_with_mail_unasked_can_be_undone() {
     assert_eq!(ai.undo_idea(done.id).await.unwrap().stayed, 0);
     let back = inbox(&emil, 1).await.remove(0);
     assert!(back.id == offer.id && back.unread, "{back:?}");
+    hub.running.stop().await.unwrap();
+}
+
+/// Nobody has to remember themselves who still owes them an answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_notices_what_nobody_has_answered() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("nobody has replied") => call("write_mail", json!({ "text": "Did you see my question?" })),
+        last if last.contains("<mail number=\"1\"") && last.contains("Sent on ") => {
+            let mails = last.split("<mail number=").skip(1).enumerate().map(|(index, mail)| {
+                // One that it does not mention is not asked for again.
+                let waits = mail.contains("?");
+                let day = if mail.contains("Friday") { "2020-01-01" } else { "in a while" };
+                json!({ "number": index + 1, "waits": waits, "what": "You asked whether Friday works", "remind_on": day })
+            });
+            call("check_sent", json!({ "mails": mails.collect::<Vec<_>>() }))
+        }
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let sent = |id: &str, days: i64, text: &str| {
+        let from = "From: Emil <emil@post.example>\nTo: Kari Berg <kari@friends.example>\nCc: Bo <bo@friends.example>";
+        let day = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * days);
+        let day = day.strftime("%a, %d %b %Y %H:%M:%S +0000");
+        format!("{from}\nSubject: {id}\nMessage-ID: <{id}@post.example>\nDate: {day}\n\n{text}\n")
+    };
+    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    let put = |id: &str, days: i64, text: &str| {
+        service.put("emil@post.example", "Sent", &sent(id, days, text), &["\\Seen"], jiff::Timestamp::now());
+    };
+    put("dinner", 2, "Does Friday work?");
+    put("thanks", 2, "Thank you for the cake.");
+    put("later", 2, "Could you send me the photos?");
+    // One that is only just out, and one that had its time.
+    put("today", 0, "Does Sunday work?");
+    put("old", 30, "Does Monday work?");
+    let answers = "From: Kari Berg <kari@friends.example>\nTo: emil@post.example\nSubject: Re: answered\n\
+                   Message-ID: <re@friends.example>\nReferences: <answered@post.example>";
+    put("answered", 2, "Does Tuesday work?");
+    let day = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
+    service.deliver("emil@post.example", &format!("{answers}\nDate: {day}\n\nIt does.\n"));
+    inbox(&emil, 1).await;
+    let find = FindThreads { place: Place::Sent, ..FindThreads::default() };
+    while emil.mail_threads(&find).await.unwrap().threads.len() < 6 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let seen = || model.seen.lock().unwrap().iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    assert!(!seen().contains("Does Friday work?"), "nobody has allowed it to look by itself");
+    let details = MailboxDetails { access: MailAccess::Organize, follows_up: false, ..own.details.clone() };
+    emil.change_mailbox(own.id, &details).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!seen().contains("Does Friday work?"), "somebody has turned it off");
+    emil.change_mailbox(own.id, &MailboxDetails { follows_up: true, ..details }).await.unwrap();
+
+    let back = inbox(&emil, 2).await;
+    let dinner = back.iter().find(|line| line.subject == "dinner").unwrap();
+    let reminder = dinner.reminder.as_ref().unwrap();
+    assert!(reminder.is_due && reminder.why.as_deref() == Some("You asked whether Friday works"), "{reminder:?}");
+    let read = seen();
+    assert!(read.contains("Thank you for the cake") && read.contains("Kari Berg <kari@friends.example>"), "{read}");
+    assert!(["Sunday", "Monday", "Tuesday"].iter().all(|day| !read.contains(&format!("Does {day} work"))), "{read}");
+    // Three days after it was sent, if the AI does not say when.
+    let find = FindThreads { place: Place::Awaiting, ..FindThreads::default() };
+    let waiting = emil.mail_threads(&find).await.unwrap().threads;
+    assert_eq!(waiting.iter().map(|line| line.subject.as_str()).collect::<Vec<_>>(), ["dinner", "later"]);
+    let later = waiting[1].reminder.as_ref().unwrap();
+    let hours = later.at.duration_since(later.sent_at).as_hours();
+    assert!(!later.is_due && (48..=96).contains(&hours), "{later:?}");
+    let history = emil.mail_history(dinner.id).await.unwrap();
+    let by_ai = history.iter().find(|deed| matches!(deed.did[..], [MailDid::Reminds(Some(_))])).unwrap();
+    assert!(by_ai.by == Author::Sorter && by_ai.why == reminder.why && by_ai.request.is_some(), "{by_ai:?}");
+    let asked = || seen().matches("You look at emails that one person has sent").count();
+    let before = asked();
+
+    // One click asks again, and everybody who got it gets that too.
+    let overview = emil.mail_overview().await.unwrap();
+    let idea = overview.to_do.iter().find(|one| one.line.id == dinner.id).unwrap().replies[0].clone();
+    assert_eq!(idea.label, "Write a follow-up");
+    let mail = emil.mail_thread(dinner.id).await.unwrap().mails[0].id;
+    let new = NewDraft { mailbox: None, begins: Some(Begins::AnswerAll(mail)) };
+    let draft = emil.begin_mail(&new).await.unwrap();
+    let written = emil.write_mail(draft.id, &Wish { words: idea.says }).await.unwrap();
+    assert!(written.content.to[0].name == "Kari Berg" && written.content.cc[0].name == "Bo", "{written:?}");
+    emil.send_mail(draft.id, &SendDraft::default()).await.unwrap();
+    // Whoever has asked again waits anew, and what brought it back is over.
+    inbox(&emil, 1).await;
+    assert!(emil.mail_thread(dinner.id).await.unwrap().line.reminder.is_none());
+    assert_eq!(asked(), before, "it looks at each of them only once");
     hub.running.stop().await.unwrap();
 }
 

@@ -5,14 +5,17 @@ use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, key_caps
 
 use crate::{
     anywhere::{self, Anywhere, Trouble},
+    at_taskbar::{self, AtTaskbar},
     menus,
     quick_add::open,
 };
 
 pub const QUICK_ADD: Section =
-    Section::new("quick-add", "Quick add", Icon::Add, |_, cx| cx.new(QuickAddPage::new).into())
-        .setting()
-        .parts(&[Part::of("Keyboard shortcut", Icon::Named("keyboard"))]);
+    Section::new("quick-add", "Quick access", Icon::Add, |_, cx| cx.new(QuickAddPage::new).into()).setting().parts(&[
+        Part::of("Quick add", Icon::Add),
+        Part::of("Keyboard shortcut", Icon::Named("keyboard")),
+        Part::of("Assistant on the taskbar", Icon::Assistant),
+    ]);
 
 /// The shortcut that opens quick add from every program.
 struct QuickAddPage {
@@ -25,6 +28,7 @@ struct QuickAddPage {
 impl QuickAddPage {
     fn new(cx: &mut Context<Self>) -> Self {
         cx.observe_global::<Anywhere>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<AtTaskbar>(|_, cx| cx.notify()).detach();
         cx.on_release(|this, cx| {
             if this.listens.is_some() {
                 anywhere::resume(cx);
@@ -151,15 +155,28 @@ impl Render for QuickAddPage {
             true,
             cx,
         ));
+        let taskbar = at_taskbar::is_possible().then(|| {
+            let is_on = cx.global::<AtTaskbar>().is_on;
+            let turn = on_off("taskbar", "Assistant on the taskbar", is_on, cx, |on, _, cx| at_taskbar::turn(on, cx));
+            Card::new().flush().child(row(
+                Icon::Assistant.size(px(24.)),
+                "Assistant on the taskbar",
+                "Ask from any program, and get the answer above the taskbar. The field is hidden when the taskbar is full.",
+                vec![turn.into_any_element()],
+                true,
+                cx,
+            ))
+        });
         let body = div()
             .flex()
             .flex_col()
             .gap(px(16.))
             .text_body(&style)
             .text_color(style.colors.text)
+            .child(what)
             .child(shortcut)
-            .child(what);
-        let words = "Add an event or a task from any program.";
-        page("quick-add", "Quick add", words, body, cx)
+            .children(taskbar);
+        let words = "Add an event or ask the assistant while you use other programs.";
+        page("quick-add", "Quick access", words, body, cx)
     }
 }

@@ -6,7 +6,7 @@ use hub_design::{BODY, Measure, Rgba, Scheme, Surface, Use, has_even_digits, is_
 use hub_emoji::{Emoji, find};
 use hub_icons::Layer;
 use hub_protocol::{
-    design::{Align, Amount, Drawing, Fill, Ink, Length, Node, Order, Paint, Role, Span, Tone},
+    design::{Align, Amount, Drawing, Fill, Ink, Length, Moves, Node, Order, Paint, Role, Span, Tone},
     screens::Part,
 };
 use jiff::Timestamp;
@@ -183,15 +183,20 @@ impl Writer<'_> {
                 words.iter().for_each(|span| self.span(span, &inner, use_));
             }
             Node { icon: Some(name), .. } => {
-                let layer = if is_plain_icon(&on, inner.ink) {
-                    Layer::Shape
-                } else {
-                    Layer::Colors(hub_icons::Lead::default())
-                };
                 let size = self.pixels(node, 16.);
+                let is_turned = node.turned != 0. || node.moves == Some(Moves::Spin);
+                let is_plain = is_plain_icon(&on, inner.ink, size / SCALE, is_turned);
+                let layer = if is_plain { Layer::Shape } else { Layer::Colors };
                 let svg = hub_icons::svg(name, size as u32, layer).unwrap_or_default();
                 // Lines are drawn in black, and nothing in the painted ones is.
-                let svg = svg.replace("\"#000\"", &format!("\"{ink}\""));
+                let mut svg = svg.replace("\"#000\"", &format!("\"{ink}\""));
+                if node.turned != 0. {
+                    let (whole, middle, turned) = (size.trunc(), size.trunc() / 2., node.turned);
+                    svg = format!(
+                        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {whole} {whole}\">\
+                         <g transform=\"rotate({turned} {middle} {middle})\">{svg}</g></svg>"
+                    );
+                }
                 self.image(|| drawn(&svg, size), "width:100%;height:100%");
             }
             Node { photo: Some(_), .. } => {

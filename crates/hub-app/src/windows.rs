@@ -24,7 +24,7 @@ use hub_ui::{
     ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, OnGlass, Picked, Sign, Style, StyledText,
     app_window_options, forget_window, glass, glides, ground, high, keep_on_top, mark_windows, menu_layer, open_menu,
     progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title, set_window_face, set_window_icon,
-    show_window_menu, smooth, turns, window_line,
+    show_window_menu, smooth, turns,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -155,6 +155,15 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
     make(key, cx)
 }
 
+/// Whether a window is one of those that others open beside. The door is not, once it is about to close.
+pub fn count_window(window: AnyWindowHandle, counts: bool, cx: &mut App) {
+    let used = &mut cx.global_mut::<Open>().used;
+    used.retain(|other| *other != window);
+    if counts {
+        used.push(window);
+    }
+}
+
 /// Where a window is on the screen.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Place {
@@ -228,9 +237,9 @@ pub struct Places {
     sides: HashMap<String, f32>,
     #[serde(skip)]
     saving: Option<Task<()>>,
-    /// Whether what somebody had open is still to come back.
+    /// What somebody had open, if that is still to come back.
     #[serde(skip)]
-    wait: bool,
+    waiting: Option<Vec<Saved>>,
 }
 
 impl Global for Places {}
@@ -319,8 +328,11 @@ pub fn follow_window<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Su
     cx.observe_window_activation(window, move |_, window, cx| {
         if window.is_window_active() {
             let used = &mut cx.global_mut::<Open>().used;
-            used.retain(|other| *other != handle);
-            used.push(handle);
+            // One that does not count any more stays out, see `count_window`.
+            if let Some(at) = used.iter().position(|other| *other == handle) {
+                used.remove(at);
+                used.push(handle);
+            }
         }
     })
 }
@@ -782,6 +794,11 @@ pub fn own_window(key: &str, cx: &App) -> Option<AnyWindowHandle> {
     open.windows.iter().map(|(window, _)| *window).find(shows)
 }
 
+/// Whether something is opening right now. It has been asked for, but nobody can see it yet.
+pub fn is_opening(cx: &App) -> bool {
+    !cx.global::<Open>().opening.is_empty()
+}
+
 /// Whether a window shows this, or anything of a section if it is one.
 pub fn own_section(key: &str, cx: &App) -> bool {
     let shows = cx.global::<Open>().shows.values().flat_map(|shows| &shows.keys);
@@ -814,6 +831,23 @@ pub fn when_none_is_left(then: fn(&mut App), cx: &mut App) {
 /// The window that somebody used last, if there is any. Not one that came up by itself.
 pub fn window_used_last(cx: &App) -> Option<AnyWindowHandle> {
     cx.global::<Open>().used.last().copied()
+}
+
+/// Whether this is Home, the only window that stays and has no tabs.
+pub fn is_home(window: WindowId, cx: &App) -> bool {
+    let open = cx.global::<Open>();
+    open.used.iter().any(|used| used.window_id() == window) && !open.shows.contains_key(&window)
+}
+
+/// Whether somebody looks at this section right now, or at Home, which has what is new in all of them.
+pub fn is_looked_at(section: &str, cx: &App) -> bool {
+    let Some(window) = cx.active_window().map(|window| window.window_id()) else { return false };
+    is_home(window, cx) || shown_in(window, cx).is_some_and(|key| section_of(&key) == section)
+}
+
+/// Whether Home is open. On most computers it never is, because there the same things are on the desktop.
+pub(crate) fn has_home_window(cx: &App) -> bool {
+    cx.global::<Open>().used.iter().any(|window| is_home(window.window_id(), cx))
 }
 
 /// The same for something that is not a view.
@@ -854,6 +888,7 @@ pub fn window_count(cx: &App) -> usize {
 /// Closes all of them, because whoever they are for has left. They come back when that person does.
 pub fn close_own_windows(cx: &mut App) {
     save(cx);
+    cx.global_mut::<Places>().waiting = None;
     let open = cx.global_mut::<Open>();
     open.closed.clear();
     let windows: Vec<_> = open.windows.drain(..).map(|(window, _)| window).collect();
@@ -862,16 +897,20 @@ pub fn close_own_windows(cx: &mut App) {
     }
 }
 
-/// Somebody is in, but has not opened the app yet. What they had open comes back when they do.
+/// Somebody is in, but has opened nothing yet, or only one page. What they had open comes back when they open Home.
 pub fn keep_windows_for_later(cx: &mut App) {
-    cx.global_mut::<Places>().wait = true;
+    let me = cx.global::<Account>().me.user_id;
+    let places = cx.global_mut::<Places>();
+    places.waiting = Some(places.open.get(&me).cloned().unwrap_or_default());
 }
 
 /// Opens what this person had open when they left or closed the app. False if that was nothing.
 pub fn reopen_windows(cx: &mut App) -> bool {
-    cx.global_mut::<Places>().wait = false;
     let me = cx.global::<Account>().me.user_id;
-    let windows = cx.global_mut::<Places>().open.remove(&me).unwrap_or_default();
+    let places = cx.global_mut::<Places>();
+    let known = places.waiting.take().or_else(|| places.open.remove(&me));
+    let is_there = |saved: &Saved| saved.tabs.iter().all(|key| own_window(key, cx).is_some());
+    let windows: Vec<_> = known.unwrap_or_default().into_iter().filter(|saved| !is_there(saved)).collect();
     for saved in &windows {
         open_saved(saved, cx);
     }
@@ -966,7 +1005,8 @@ fn save(cx: &mut App) {
     let open = saved_windows(cx);
     let sides = hub_ui::side_widths(cx);
     let places = cx.global_mut::<Places>();
-    if !places.wait {
+    // As long as nothing is open, what they had before counts.
+    if places.waiting.is_none() || !open.is_empty() {
         places.open.insert(me, open);
     }
     places.sides.extend(sides);
@@ -1114,8 +1154,8 @@ impl HubWindow {
     fn show_tabs(&self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let draw = move |window: &mut Window, cx: &mut App| {
-            let row = this.update(cx, |this, cx| this.row(window, cx).into_any_element());
-            row.unwrap_or_else(|_| Empty.into_any_element())
+            let Some(this) = this.upgrade() else { return Empty.into_any_element() };
+            this.draw(cx, |this, cx| this.row(window, cx).into_any_element())
         };
         set_tabs(self.tabs.len() > 1, draw, window, cx);
     }
@@ -1677,7 +1717,6 @@ pub fn frame_on(ground: impl IntoElement, content: impl IntoElement, window: &Wi
         .child(drags_go_on())
         .child(notice_use())
         .child(glides())
-        .child(window_line())
 }
 
 #[cfg(test)]

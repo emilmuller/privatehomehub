@@ -58,6 +58,9 @@ pub struct MailboxDetails {
     /// Whether drafts are at the service as well, for other programs.
     #[serde(default = "yes")]
     pub syncs_drafts: bool,
+    /// Whether the AI looks at what somebody has sent and nobody has answered. See [`Reminder`].
+    #[serde(default = "yes")]
+    pub follows_up: bool,
 }
 
 /// An automatic reply, for a vacation. Everybody gets it once in a few days, and newsletters and programs never.
@@ -224,6 +227,8 @@ pub enum Place {
     Flagged,
     /// Out of the inbox until some moment.
     Snoozed,
+    /// Those with a [`Reminder`], whatever folder they are in.
+    Awaiting,
     Sent,
     Archive,
     Spam,
@@ -249,6 +254,9 @@ pub struct Counts {
     pub updates: u32,
     pub news: u32,
     pub to_answer: u32,
+    /// Those in [`Place::Awaiting`].
+    #[serde(default)]
+    pub awaiting: u32,
 }
 
 /// A conversation in a list.
@@ -294,6 +302,22 @@ pub struct ThreadLine {
     pub is_doubtful: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_do: Option<ToDo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<Reminder>,
+}
+
+/// Somebody waits for an answer to what they have sent, and hears of it if there is none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reminder {
+    /// When the conversation comes back to the inbox if nobody has answered. It ends when somebody does.
+    pub at: Timestamp,
+    /// It has come back.
+    pub is_due: bool,
+    /// When they sent the last one.
+    pub sent_at: Timestamp,
+    /// What they wait for, such as `You asked whether Friday works`, if the AI noticed that by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// What somebody has to do because of a conversation, as the AI understood it.
@@ -602,6 +626,8 @@ pub enum Change {
     Done(bool),
     /// Out of the inbox until then. It comes back before that if somebody writes in it. Right away with no time.
     Snooze(Option<Timestamp>),
+    /// Somebody hears of it if nobody has answered them until then, or not any more. See [`Reminder`].
+    Remind(Option<Timestamp>),
     Label {
         label: Uuid,
         on: bool,

@@ -1,6 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
 mod anywhere;
+mod as_apps;
+mod assistant_panel;
+mod at_taskbar;
 mod code;
 mod commands;
 mod desk;
@@ -77,11 +81,13 @@ fn main() {
         [menus::NEW, section, ..] => Some(Ask::New(section.into())),
         [menus::SEARCH, ..] => Some(Ask::Search),
         [menus::QUICK_ADD, ..] => Some(Ask::QuickAdd),
+        [menus::ASSISTANT, ..] => Some(Ask::Assistant),
         [hub_setup::SEND_TO, ref files @ ..] => Some(Ask::SendTo(files.iter().map(Into::into).collect())),
-        [hub_setup::HANDLE, handed, ..] => Some(hub_app::Handed::from_words(handed).map_or(Ask::Home, Ask::Open)),
+        [hub_setup::HANDLE, handed, ..] => Some(hub_app::Handed::from_words(handed).map_or(Ask::Hub, Ask::Open)),
+        [menus::WALL, ..] => Some(Ask::Wall),
         // Only to be there, without a window.
         [start_by_itself::QUIET, ..] => None,
-        _ => Some(Ask::Home),
+        _ => Some(Ask::Hub),
     };
     let Some(mut only) = single::only(ask.as_ref()) else { return };
     if !on_trial && updates::is_waiting() {
@@ -94,13 +100,13 @@ fn main() {
         only = again;
     }
     hub_extras::keep_in(extras());
-    // Whoever has to say first who they are sees the scene of the theme meanwhile.
+    // Whoever has to say first who they are sees the earth meanwhile.
     if ask.is_some() && !matches!(&remember::people()[..], [person] if person.way_in == remember::WayIn::Open) {
-        hub_ui::expect_scene(look::first_scene());
+        hub_ui::expect_earth();
     }
     let app = gpui_kit::application().with_assets(hub_ui::Assets);
     // A click on the icon in the Dock.
-    app.on_reopen(desk::show_home);
+    app.on_reopen(desk::open_hub);
     app.run(move |cx| {
         hub_ui::init(cx);
         hub_app::init(cx);
@@ -114,6 +120,7 @@ fn main() {
         desk::init(cx);
         commands::init(cx);
         menus::init(cx);
+        as_apps::init(cx);
         search::init(cx);
         quick_add::init(cx);
         pill::init(cx);
@@ -121,6 +128,7 @@ fn main() {
         anywhere::init(cx);
         window_menu::init(cx);
         tray::init(cx);
+        at_taskbar::init(cx);
         drives::init(cx);
         lock::init(cx);
         updates::init(on_trial, cx);
@@ -128,9 +136,10 @@ fn main() {
             .spawn(async { hub_setup::keep_entry(hub_app::app_id(), &handing::all_opens()) })
             .detach();
         only.listen(cx);
+        // What hangs on the wall shows Home right after the computer has started.
+        let ask = ask.or_else(|| look::is_on_wall(cx).then_some(Ask::Hub));
         let Some(ask) = ask else { return desk::wait_quietly(cx) };
         cx.activate(true);
-        desk::show_home(cx);
         desk::does(ask, cx);
     });
 }

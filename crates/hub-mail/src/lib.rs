@@ -17,6 +17,7 @@
 
 mod account;
 mod asked;
+mod awaiting;
 mod care;
 mod codes;
 mod content;
@@ -348,6 +349,7 @@ impl Mail {
                     access,
                     loads_pictures: row.loads_pictures,
                     syncs_drafts: row.syncs_drafts,
+                    follows_up: row.follows_up,
                 },
                 away: row.away.map(|away| away.0),
                 state: state.unwrap_or(MailboxState::Fetching { done: 0, all: 0 }),
@@ -428,6 +430,8 @@ impl Mail {
         let mut thread = store.thread(id).await?;
         thread.replies =
             self.ideas(reader, &store, &[thread.line.id]).await?.remove(&thread.line.id).unwrap_or_default();
+        let access = store.mailbox(thread.line.mailbox).await?.access();
+        thread.replies.extend(awaiting::follow_up(&thread.line, access));
         let mails: Vec<Uuid> = thread.mails.iter().map(|mail| mail.id).collect();
         let mut invitations = self.invitations(reader, &store, &mails).await?;
         let mut answers = self.guest_answers(&store, &mails).await?;
@@ -475,13 +479,16 @@ impl Mail {
         // Asked before, because an empty conversation has no mailbox.
         let mailboxes = store.mailboxes_of(&threads).await?;
         self.allow(reader, &store, &mailboxes, MailAccess::Organize).await?;
-        if let Change::Snooze(Some(until)) = change.change {
-            if until <= Timestamp::now() {
-                return invalid("This time has passed");
-            }
-            self.wake_at(reader.user, until);
+        if let Change::Snooze(Some(until)) = change.change
+            && until <= Timestamp::now()
+        {
+            return invalid("This time has passed");
         }
         store.change(&threads, &[change.change], &reader.into()).await?;
+        // A reminder can be over already, if somebody takes back that they have dealt with it.
+        if let Change::Snooze(Some(until)) | Change::Remind(Some(until)) = change.change {
+            self.wake_at(reader.user, until);
+        }
         if matches!(change.change, Change::Vouch(true)) {
             // Now there may be something to do about it.
             self.sort_soon(reader.user);

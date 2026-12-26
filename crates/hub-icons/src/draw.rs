@@ -3,7 +3,7 @@
 use std::{collections::HashMap, f32::consts::TAU, fmt::Write as _};
 
 use crate::{
-    Layer, Lead,
+    Layer,
     read::{Color, Corner, Form, Icon, Paint, Point, Shape},
 };
 
@@ -17,8 +17,8 @@ pub fn svg(icon: &Icon, colors: &HashMap<&'static str, Color>, pixels: u32, laye
     let mut canvas = Canvas { pixels, defs: String::new(), drawn: String::new() };
     let mut wide = 0.;
     match layer {
-        Layer::Colors(lead) if icon.has_colors() => {
-            in_colors(icon.painted().filter(|(shape, _)| has_room(shape)), colors, lead, &mut canvas);
+        Layer::Colors if icon.has_colors() => {
+            in_colors(icon.painted().filter(|(shape, _)| has_room(shape)), colors, &mut canvas);
         }
         Layer::Part(number) | Layer::PartLight(number) => {
             if let Some((shape, _)) = icon.painted().nth(number).filter(|(shape, _)| has_room(shape)) {
@@ -40,7 +40,6 @@ pub fn svg(icon: &Icon, colors: &HashMap<&'static str, Color>, pixels: u32, laye
 fn in_colors<'a>(
     shapes: impl Iterator<Item = (&'a Shape, &'static str)>,
     colors: &HashMap<&'static str, Color>,
-    lead: Lead,
     canvas: &mut Canvas,
 ) {
     let pixels = canvas.pixels;
@@ -51,7 +50,7 @@ fn in_colors<'a>(
         if shape.front && pixels >= 20 {
             canvas.shadow(number, &behind, &outline);
         }
-        canvas.color(number, &colors[color].led_by(lead), &outline);
+        canvas.color(number, &colors[color].both(), &outline);
         behind.push_str(&outline.in_color("#fff"));
     }
 }
@@ -105,7 +104,7 @@ fn in_lines(shapes: &[&Shape], layer: Layer, canvas: &mut Canvas) -> f32 {
         let is_here = match layer {
             Layer::Ink => shape.paint == Paint::Ink,
             Layer::Accent => shape.paint == Paint::Accent,
-            Layer::Shape | Layer::Colors(_) | Layer::Part(_) | Layer::PartLight(_) => true,
+            Layer::Shape | Layer::Colors | Layer::Part(_) | Layer::PartLight(_) => true,
         };
         if is_here {
             // Something filled is as large as it was drawn, so it has no line around it.

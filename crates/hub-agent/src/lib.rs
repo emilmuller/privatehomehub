@@ -5,6 +5,7 @@
 //! up. [`happenings`] does so when something happens that a conversation waits for. [`books`] is where all of it is written down.
 
 mod account;
+mod allowed;
 mod answer;
 mod begun;
 mod books;

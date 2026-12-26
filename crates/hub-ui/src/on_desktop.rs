@@ -76,6 +76,10 @@ mod native {
 /// How long it takes to get to its place.
 const GLIDE: Duration = Duration::from_millis(220);
 
+/// How long it takes to come up, and to go when somebody removes it.
+const COMES: Duration = Duration::from_millis(260);
+const GOES: Duration = Duration::from_millis(160);
+
 /// How thick the glass is while the app is light.
 const LIGHT: f32 = 0.14;
 
@@ -101,9 +105,39 @@ pub enum Drag {
     Dropped(Spot),
 }
 
-/// Whether windows can lie on the desktop here, or somebody tries out how that looks.
-pub fn has_place() -> bool {
+/// Set while nothing may lie on the desktop, such as on a tablet on the wall that shows only one thing.
+struct KeptFree;
+
+impl Global for KeptFree {}
+
+/// Whether windows can lie on the desktop of this system, or somebody tries out how that looks.
+pub fn is_possible() -> bool {
     cfg!(windows) || std::env::var_os("HUB_WALLPAPER").is_some()
+}
+
+/// Whether they can right now.
+pub fn has_place(cx: &App) -> bool {
+    is_possible() && !cx.has_global::<KeptFree>()
+}
+
+/// Keeps the desktop free from now on, or no longer. Whoever has something there hears of it from [`on_screens`].
+pub fn keep_free(is_free: bool, cx: &mut App) {
+    if is_free == cx.has_global::<KeptFree>() {
+        return;
+    }
+    if is_free {
+        cx.set_global(KeptFree);
+    } else {
+        cx.remove_global::<KeptFree>();
+    }
+    cx.set_global(Changed);
+}
+
+/// How many windows the app has that do not lie on the desktop.
+pub fn other_windows(cx: &App) -> usize {
+    let there = cx.try_global::<There>();
+    let is_there = |window: &AnyWindowHandle| there.is_some_and(|there| there.0.contains(&window.window_id()));
+    cx.windows().iter().filter(|window| !is_there(window)).count()
 }
 
 /// Set when screens come, go or change.
@@ -111,7 +145,8 @@ struct Changed;
 
 impl Global for Changed {}
 
-/// Says when screens come, go or change, as long as there is a window on the desktop.
+/// Says when the place on the desktop changes: with [`keep_free`], and when screens come, go or change. The latter only as
+/// long as there is a window.
 pub fn on_screens(then: impl Fn(&mut App) + 'static, cx: &mut App) -> Subscription {
     cx.observe_global::<Changed>(then)
 }
@@ -195,6 +230,8 @@ struct Pane {
     /// Nothing until it has opened, which takes a moment.
     window: Option<(AnyWindowHandle, isize)>,
     is_closed: bool,
+    /// Since when it goes.
+    goes: Option<Instant>,
     /// Where it should be with the next picture.
     next: Option<Next>,
     on_drag: Option<OnDrag>,
@@ -228,7 +265,7 @@ impl OnDesktop {
             window_background: WindowBackgroundAppearance::Transparent,
             ..window_options()
         };
-        let pane = Pane { spot, radius, window: None, is_closed: false, next: None, on_drag: None };
+        let pane = Pane { spot, radius, window: None, is_closed: false, goes: None, next: None, on_drag: None };
         let pane = cx.new(|_| pane);
         let (tell, mut told) = unbounded();
         let opening = gpui_kit::open_window(options, cx, {
@@ -323,6 +360,20 @@ impl OnDesktop {
         .detach();
     }
 
+    /// Closes it as well, and lets somebody see that it goes.
+    pub fn fade(&self, cx: &mut App) {
+        self.0.update(cx, |pane, cx| {
+            pane.goes = Some(Instant::now());
+            cx.notify();
+        });
+        let this = self.clone();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(GOES).await;
+            cx.update(|cx| this.close(cx));
+        })
+        .detach();
+    }
+
     pub fn close(&self, cx: &mut App) {
         let window = self.0.update(cx, |pane, _| {
             pane.is_closed = true;
@@ -394,6 +445,8 @@ struct Surface {
     inside: AnyView,
     /// The parts of the wallpaper that the renderer keeps for this window.
     kept: Vec<Arc<RenderImage>>,
+    /// Since when somebody can see it, which begins with the wallpaper that is behind it.
+    comes: Option<Instant>,
 }
 
 impl Surface {
@@ -404,7 +457,7 @@ impl Surface {
             watch(window.scale_factor(), cx);
         }
         cx.observe_global::<Wallpapers>(|_, cx| cx.notify()).detach();
-        Self { pane, inside, kept: Vec::new() }
+        Self { pane, inside, kept: Vec::new(), comes: None }
     }
 
     /// Moves the window along with the picture that is about to be drawn, so that the wallpaper in it stays where it is.
@@ -425,6 +478,21 @@ impl Surface {
             window.request_animation_frame();
         }
         Some(place)
+    }
+
+    /// How much of it somebody sees while it comes or goes.
+    fn light(&mut self, window: &Window, cx: &App) -> f32 {
+        if self.comes.is_none() && cx.try_global::<Wallpapers>().is_none_or(|all| all.is_known) {
+            self.comes = Some(Instant::now());
+        }
+        let share = |since: Option<Instant>, long: Duration| {
+            since.map_or(0., |since| (since.elapsed().as_secs_f32() / long.as_secs_f32()).min(1.))
+        };
+        let (came, gone) = (share(self.comes, COMES), share(self.pane.read(cx).goes, GOES));
+        if self.comes.is_some() && came < 1. || gone > 0. {
+            window.request_animation_frame();
+        }
+        (1. - (1. - came).powi(2)) * (1. - gone)
     }
 
     /// The parts of the wallpaper behind the window, and where they are in it.
@@ -464,6 +532,7 @@ impl Render for Surface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let place = self.go_on(window, cx);
         let behind = place.map(|place| self.behind(place, window, cx)).unwrap_or_default();
+        let light = self.light(window, cx);
         let radius = self.pane.read(cx).radius;
         // Dark words need more light behind them than white ones need shade.
         let glass = clear_glass(radius).thick(if cx.style().dark { 0. } else { LIGHT });
@@ -488,6 +557,7 @@ impl Render for Surface {
         div()
             .size_full()
             .relative()
+            .opacity(light)
             .child(canvas(|_, _, _| {}, paint).absolute().inset_0())
             .child(div().size_full().on_glass(glass).child(inside))
     }
@@ -525,6 +595,8 @@ impl Wallpaper {
 /// One picture for each screen, which all windows share.
 struct Wallpapers {
     screens: Vec<Wallpaper>,
+    /// Whether somebody has looked. Until then, a window would be there without its glass for a moment.
+    is_known: bool,
     look: UnboundedSender<()>,
 }
 
@@ -541,7 +613,7 @@ fn look_again(cx: &App) {
 fn watch(unit: f32, cx: &mut App) {
     let (look, mut looks) = unbounded();
     let _ = look.unbounded_send(());
-    cx.set_global(Wallpapers { screens: Vec::new(), look: look.clone() });
+    cx.set_global(Wallpapers { screens: Vec::new(), is_known: false, look: look.clone() });
     if let Err(error) = native::on_other_wallpaper(move || look.unbounded_send(()).is_ok()) {
         tracing::warn!(%error, "nobody hears about another wallpaper");
     }
@@ -551,10 +623,15 @@ fn watch(unit: f32, cx: &mut App) {
             cx.background_executor().timer(Duration::from_millis(150)).await;
             while looks.try_recv().is_ok() {}
             let screens: Vec<_> = cx.update(|cx| cx.displays().iter().map(|it| pixels(it.bounds(), unit)).collect());
-            match cx.background_executor().spawn(async move { native::wallpapers(&screens) }).await {
-                Ok(screens) => cx.update(|cx| cx.global_mut::<Wallpapers>().screens = screens),
-                Err(error) => tracing::warn!(%error, "the wallpaper isn't known"),
-            }
+            let found = cx.background_executor().spawn(async move { native::wallpapers(&screens) }).await;
+            cx.update(|cx| {
+                let all = cx.global_mut::<Wallpapers>();
+                all.is_known = true;
+                match found {
+                    Ok(screens) => all.screens = screens,
+                    Err(error) => tracing::warn!(%error, "the wallpaper isn't known"),
+                }
+            });
         }
     })
     .detach();

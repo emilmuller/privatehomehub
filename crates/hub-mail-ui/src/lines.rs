@@ -46,6 +46,8 @@ pub struct Look<'a> {
     pub is_chosen: bool,
     /// Whether it says that somebody waits for an answer. Where all of them do, nobody has to.
     pub says_to_answer: bool,
+    /// Among those that the person waits for, where it matters most when they hear of it.
+    pub is_awaiting: bool,
 }
 
 /// What a line of the list says, whether it is a conversation or something that somebody writes.
@@ -104,12 +106,17 @@ pub fn draw(
     let face = line.people.iter().rfind(|party| !words::is_mine(party, look.mine)).or(line.people.last());
     // When it comes back says more than when it came.
     let caption = || div().flex_none().text_caption(&style);
-    let time = match line.snoozed_until {
+    let reminder = line.reminder.as_ref();
+    let reminded = reminder.filter(|reminder| look.is_awaiting && !reminder.is_due).map(|reminder| reminder.at);
+    let time = match line.snoozed_until.or(reminded) {
         Some(until) => caption().text_color(c.accent_text).child(when::said_of(until)),
         None => caption().child(short_time(line.at, now)),
     };
+    let is_due = reminder.is_some_and(|reminder| reminder.is_due);
+    // What they had asked says more there than what the others last said.
+    let awaits = reminder.filter(|_| is_due || look.is_awaiting).and_then(|reminder| reminder.why.clone());
     let state = match line {
-        _ if line.is_back && line.is_answered => Some(state("No reply yet", cx)),
+        _ if is_due => Some(state("No reply yet", cx)),
         _ if line.is_back => Some(state("Snoozed", cx)),
         _ if line.to_answer && look.says_to_answer => Some(state("Needs reply", cx)),
         _ => None,
@@ -119,6 +126,7 @@ pub fn draw(
         line.is_doubtful.then(|| sign(Icon::Warning, Some(c.critical))),
         line.has_files.then(|| sign(Icon::Attach, Some(c.text_tertiary))),
         line.to_remember.then(|| sign(Icon::Calendar, None)),
+        (reminder.is_some() && !is_due).then(|| sign(Icon::Bell, Some(c.text_tertiary))),
         line.muted.then(|| sign(Icon::Named("mute"), Some(c.text_tertiary))),
         line.flagged.then(|| sign(Icon::Named("flag"), None)),
     ];
@@ -128,7 +136,7 @@ pub fn draw(
         who: words::people(&line.people, look.mine).into(),
         face: face.cloned().unwrap_or_else(|| Party::new("", "")),
         subject: words::subject(&line.subject),
-        about: line.gist.clone().unwrap_or_else(|| line.beginning.clone()).into(),
+        about: awaits.or(line.gist.clone()).unwrap_or_else(|| line.beginning.clone()).into(),
         trouble: None,
         signs: signs.into_iter().flatten().collect(),
         time,

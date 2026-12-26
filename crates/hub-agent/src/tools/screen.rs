@@ -27,7 +27,18 @@ use crate::{
 /// What a screen gets to that is kept in `own`, the database of this audience.
 pub fn reach<'a>(account: &'a Account, audience: Audience, own: &'a Home) -> Reach<'a> {
     let house = account.chat().is_none_or(|chat| !chat.has_guests()).then_some(&account.hub.plugins);
-    Reach { audience, own, family: (audience != Audience::Home).then_some(&account.home.home), house }
+    Reach::new(audience, own, &account.home.home, house)
+}
+
+/// The same for something that is not saved, and so can contain everything that the conversation knows.
+pub fn reach_here<'a>(account: &'a Account, audience: Audience, own: &'a Home) -> Reach<'a> {
+    let is_everybody_here = match &account.works_for {
+        WorksFor::Home => true,
+        WorksFor::Chat(chat) => chat.is_whole_home() && !chat.has_guests(),
+        WorksFor::Person { .. } | WorksFor::Group(_) => false,
+    };
+    let knows = if is_everybody_here { Audience::Home } else { Audience::Private };
+    Reach { knows, ..reach(account, audience, own) }
 }
 
 /// A screen by its name, or an element by its tag or its name.
@@ -221,8 +232,8 @@ pub struct SaveInput {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct Trial {
-    action: String,
+pub struct Trial {
+    pub action: String,
     /// Words of a thing on the screen, such as the name an earlier trial added. The action gets what the screen passes
     /// on for it, such as its id. So there is no need to put test data into the database.
     #[serde(default)]
@@ -230,6 +241,13 @@ struct Trial {
     /// What people would type or choose, and whatever else the action needs.
     #[serde(default)]
     input: Map<String, Value>,
+}
+
+impl Trial {
+    pub fn attempt(&self) -> Attempt {
+        let doing = Doing { action: self.action.clone(), with: self.input.clone(), values: Map::new(), of: None };
+        Attempt { doing, on: self.on.clone() }
+    }
 }
 
 pub struct SaveScreen;
@@ -300,11 +318,8 @@ impl Job for SaveScreen {
             return Err(Failure(hub_screens::no_icon(&icon)));
         }
 
-        let doings = input.trials.iter().map(|trial| Attempt {
-            doing: Doing { action: trial.action.clone(), with: trial.input.clone(), values: Map::new() },
-            on: trial.on.clone(),
-        });
-        let ran = tried(work, reach, &input.name, &code, doings.collect()).await?;
+        let attempts = input.trials.iter().map(Trial::attempt).collect();
+        let ran = tried(work, reach, &input.name, &code, attempts).await?;
         if place == Audience::Home && ran.brings.replaces.is_some() && !is_administrator(account).await? {
             return Err(Failure(format!(
                 "{ONLY_ADMINISTRATORS_REPLACE} Say so, and offer both: private for only this person, or asking an administrator."
@@ -468,7 +483,7 @@ fn whereabouts(brings: &Brings) -> String {
     let mut words = Vec::new();
     match &brings.replaces {
         Some(page) => words.push(format!("It is what people see on the page {page} now.")),
-        None if brings.page => words.push("It is in the app now: on the bar on Home.".into()),
+        None if brings.page => words.push("It is in the app now, next to the other pages.".into()),
         None => {}
     }
     if !brings.adds.is_empty() {

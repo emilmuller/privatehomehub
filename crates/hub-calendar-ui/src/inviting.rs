@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, component::input::TextareaState, div, px};
-use hub_app::{Account, Loaded, failure, gone, online, went_wrong, window_used_last};
+use hub_app::{Account, Loaded, failure, go_to_and, gone, online, went_wrong, window_used_last};
 use hub_calls_ui::meeting_link;
 use hub_client::{
     Error, Session,
@@ -17,7 +17,7 @@ use hub_ui::{ActiveStyle, Choice, LongField, StyledText, Sure, smooth, switch};
 use jiff::civil::Date;
 use uuid::Uuid;
 
-use crate::{guests::listed, open::open_event_of};
+use crate::{CALENDAR, guests::listed, open::open_event_of};
 
 /// The part of a form that invites guests by email, with all that the app knows about them for it.
 pub struct Inviting {
@@ -351,9 +351,7 @@ async fn stop(session: Session, events: Vec<Uuid>) -> Result<(), Error> {
 
 fn not_told(event: Uuid, day: Date, why: &SharedString, cx: &mut App) {
     let open = move |cx: &mut App| {
-        if let Some(window) = window_used_last(cx) {
-            let _ = window.update(cx, |_, window, cx| open_event_of(event, day, window, cx));
-        }
+        go_to_and(CALENDAR.id, move |window, cx| open_event_of(event, day, window, cx), cx);
     };
     went_wrong(format!("The event was saved, but its guests didn't get an email. {why}"), open, cx);
 }
@@ -405,7 +403,8 @@ pub fn ask(events: Vec<Uuid>, title: String, was: &[Guest], day: Date, cx: &mut 
             }
         };
         cx.update(|cx| {
-            let Some(window) = window_used_last(cx) else { return };
+            // They may have changed it in the small window of the event, which is no page.
+            let Some(window) = cx.active_window().or_else(|| window_used_last(cx)) else { return };
             let _ = window.update(cx, |_, window, cx| {
                 Sure::either(heading, words, (yes, send(false)), ("Don't send", send(true)), window, cx);
             });

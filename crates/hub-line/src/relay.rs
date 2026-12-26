@@ -57,6 +57,8 @@ const SCREEN_LEAST: u32 = 800_000;
 /// What a camera is likely to need as long as nobody measured it, in both sizes.
 const LARGE_NEEDS: u32 = 6_000_000;
 const SMALL_NEEDS: u32 = 180_000;
+/// With less than this, a camera shows nothing that anybody wants to look at.
+pub const PICTURE_LEAST: u32 = 60_000;
 /// Looking for more than this would fill a slow line for a moment.
 const EXPECTED_FAR: u32 = 8_000_000;
 /// What a voice needs as long as nobody measured it, with everything around it.
@@ -88,6 +90,9 @@ pub struct Notice {
     /// How many bits a second somebody can take of this camera, and everybody of this screen.
     pub camera: u32,
     pub screen: u32,
+    /// How many everybody can take of the small picture of this camera.
+    #[serde(default)]
+    pub small: u32,
     /// How much whoever has the worst line can take of each voice, with everything around it, in bits a second.
     #[serde(default)]
     pub voice: u32,
@@ -186,6 +191,8 @@ struct Getting {
     camera: Share,
     /// When it last got less than it wanted, because there was no room.
     narrow: Option<Instant>,
+    /// Whether the small picture needs so much less than the large one that it helps then.
+    has_smaller: bool,
     /// Until when a whole picture may hold up others, and for how long.
     whole: Option<(Instant, Duration)>,
     screen: Share,
@@ -315,7 +322,7 @@ impl Relay {
             wish: Wish::default(),
             streams: BTreeMap::new(),
             getting,
-            told: (now, Notice::default()),
+            told: (now, Notice { small: SMALL_NEEDS, ..Notice::default() }),
             is_news: true,
             words: 0,
         };
@@ -517,7 +524,7 @@ impl Relay {
                 let rate = move |(kind, stream): (&Kind, &Stream)| {
                     // Taking it for little would fill a slow line right away. No device sends more than it was told.
                     let unknown = match kind {
-                        Kind::Small => SMALL_NEEDS,
+                        Kind::Small => sits.told.1.small,
                         Kind::Screen => LARGE_NEEDS.min(sits.told.1.screen),
                         _ => LARGE_NEEDS.min(sits.told.1.camera),
                     };
@@ -594,7 +601,7 @@ impl Relay {
             let screen = self.seats.get(whose).and_then(|sits| sits.streams.get(&Kind::Screen));
             screen.is_some_and(|screen| screen.flow.rate(now, 1) > 0)
         };
-        let mut notice = Notice { voice: u32::MAX, ..Notice::default() };
+        let mut notice = Notice { voice: u32::MAX, small: SMALL_NEEDS, ..Notice::default() };
         for (other, sits) in others {
             notice.seats.push((*other, sits.part));
             if now >= sits.heard + QUIET {
@@ -610,9 +617,20 @@ impl Relay {
             // Whoever looks at several people has less room for each.
             let large = sits.wish.cameras.iter().filter(|(_, height)| *height > SMALL).count();
             let screens = sits.wish.screens.iter().filter(is_shared).count();
-            // A little is left over, or not all of them would fit whenever one is larger for a moment.
+            // A little is left over, or not all of them would fit whenever one is larger for a moment. But a picture that just
+            // fits is better than none.
+            let share = |room: u32, streams: usize| {
+                let of_each = room / streams.max(1) as u32;
+                (of_each / 5 * 4).max(of_each.min(PICTURE_LEAST))
+            };
             let small = (sits.wish.cameras.len() - large) as u32 * SMALL_NEEDS;
-            let room = |streams: usize| for_pictures.saturating_sub(small) / 5 * 4 / streams.max(1) as u32;
+            let room = |streams: usize| share(for_pictures.saturating_sub(small), streams);
+            // There is only one small picture for all of them, so it has to fit for whoever has the worst line. Those who have
+            // no room for any picture at all don't make it worse for the others.
+            let of_each = share(for_pictures, sits.wish.cameras.len());
+            if wished > 0 && of_each >= PICTURE_LEAST {
+                notice.small = notice.small.min(of_each);
+            }
             if wished > SMALL {
                 notice.height = notice.height.max(wished);
                 notice.camera = notice.camera.max(room(large + screens));
@@ -680,17 +698,18 @@ impl Seat {
         waits > QUEUE + whole
     }
 
-    /// Goes on with something smaller at once. What waits already is late enough. Returns whether that is the small
-    /// picture of a camera.
+    /// Goes on with something smaller at once, or with nothing for a moment. What waits already is late enough. Returns
+    /// whether that is the small picture of a camera.
     fn gives_up(&mut self, now: Instant, lane: Lane) -> bool {
         let Some(getting) = self.getting.get_mut(&lane.whose) else { return false };
         match lane.kind {
             Kind::Camera => {
-                (getting.camera, getting.narrow, getting.whole) = (Share::Small, Some(now), None);
+                let less = if getting.has_smaller { Share::Small } else { Share::Nothing };
+                (getting.camera, getting.narrow, getting.whole) = (less, Some(now), None);
             }
             _ => (getting.screen, getting.screen_narrow) = (Share::Nothing, Some(now)),
         }
-        lane.kind == Kind::Camera
+        lane.kind == Kind::Camera && getting.has_smaller
     }
 
     fn gets(&self, lane: Lane) -> bool {
@@ -758,13 +777,20 @@ impl Seat {
             let its = little.min(for_small);
             (left, for_small) = (left + its, for_small - its);
             let wants_large = all > 0 && (height > SMALL || little == 0);
-            getting.camera = if wants_large && take(&mut left, all, was == Share::All, &mut getting.narrow, SETTLED) {
+            // On a slow line both need about the same. Changing between them would only cost another whole picture, so it is
+            // like a screen there.
+            getting.has_smaller = little > 0 && little < all / 4 * 3;
+            let rests = if getting.has_smaller { SETTLED } else { BREATH };
+            let is_resting = |narrow: Option<Instant>| narrow.is_some_and(|at| now < at + BREATH);
+            getting.camera = if wants_large && take(&mut left, all, was == Share::All, &mut getting.narrow, rests) {
                 Share::All
             } else if wants_large
                 && base != u32::MAX
-                && take(&mut left, base, was >= Share::Half, &mut getting.narrow, SETTLED)
+                && take(&mut left, base, was >= Share::Half, &mut getting.narrow, rests)
             {
                 Share::Half
+            } else if wants_large && !getting.has_smaller && is_resting(getting.narrow) {
+                Share::Nothing
             } else if little > 0 && little <= left {
                 left -= little;
                 Share::Small

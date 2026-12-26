@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, SvgRenderer, Task, Window, WindowId};
-use hub_icons::{Layer, Lead};
+use hub_icons::Layer;
 use image::{ImageFormat, RgbaImage};
 use uuid::Uuid;
 
@@ -63,14 +63,58 @@ fn set(window: &mut Window, cx: &mut App, draw: impl Fn(u32) -> Option<RgbaImage
     cx.default_global::<Bringing>().0.insert(window.window_handle().window_id(), bringing);
 }
 
-/// How large the pictures in an `.ico` file are.
-const SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 96, 128];
+/// What the file of an icon is, for the places where the system only takes a file.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IconFile {
+    /// For Windows, with a picture for each size.
+    Ico,
+    /// For a Mac, the same.
+    Icns,
+    /// For Linux, with one large picture.
+    Png,
+}
 
-/// Keeps an icon as an `.ico` file, for the places where Windows only takes a file. Says whether there was one before with
-/// another picture. It paints only what has changed, but that takes a moment, so nobody should wait for it.
-pub fn keep_icon_file(icon: Icon, path: &Path, painter: &SvgRenderer) -> io::Result<bool> {
+impl IconFile {
+    /// The one that this system takes.
+    pub const HERE: Self = match () {
+        () if cfg!(target_os = "windows") => Self::Ico,
+        () if cfg!(target_os = "macos") => Self::Icns,
+        () => Self::Png,
+    };
+
+    /// How the names of such files end.
+    pub fn ending(self) -> &'static str {
+        match self {
+            Self::Ico => "ico",
+            Self::Icns => "icns",
+            Self::Png => "png",
+        }
+    }
+
+    /// How large the pictures in it are.
+    fn sizes(self) -> &'static [u32] {
+        match self {
+            Self::Ico => &[16, 20, 24, 32, 40, 48, 64, 96, 128],
+            Self::Icns => &[16, 32, 64, 128, 256, 512, 1024],
+            Self::Png => &[256],
+        }
+    }
+
+    /// Puts the pictures into a file. There is one for each size.
+    fn pack(self, pictures: Vec<RgbaImage>) -> Option<Vec<u8>> {
+        match self {
+            Self::Ico => Some(ico(&pictures)),
+            Self::Icns => icns(&pictures),
+            Self::Png => png(pictures.first()?),
+        }
+    }
+}
+
+/// Keeps an icon as a file. Says whether there was one before with another picture. It paints only what has changed, but
+/// that takes a moment, so nobody should wait for it.
+pub fn keep_icon_file(icon: Icon, kind: IconFile, path: &Path, painter: &SvgRenderer) -> io::Result<bool> {
     let no_picture = || io::Error::other("the icon cannot be painted");
-    let drawings: Option<Vec<_>> = SIZES.iter().map(|&pixels| drawing(icon.name(), pixels)).collect();
+    let drawings: Option<Vec<_>> = kind.sizes().iter().map(|&pixels| drawing(icon.name(), pixels)).collect();
     let drawings = drawings.ok_or_else(no_picture)?;
     // Behind the pictures, where nobody else looks, stands what they were painted from.
     let mark = mark_of(&drawings);
@@ -78,7 +122,8 @@ pub fn keep_icon_file(icon: Icon, path: &Path, painter: &SvgRenderer) -> io::Res
     if before.as_ref().is_some_and(|file| file.ends_with(&mark)) {
         return Ok(false);
     }
-    let mut file = icon_file(&drawings, painter).ok_or_else(no_picture)?;
+    let pictures = drawings.iter().zip(kind.sizes()).map(|(svg, &pixels)| paint(svg, pixels, painter));
+    let mut file = pictures.collect::<Option<_>>().and_then(|all| kind.pack(all)).ok_or_else(no_picture)?;
     file.extend(mark);
     fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
     fs::write(path, file)?;
@@ -92,36 +137,64 @@ fn mark_of(drawings: &[String]) -> [u8; 8] {
     hasher.finish().to_le_bytes()
 }
 
-/// `drawings` has one for each of the [`SIZES`].
-fn icon_file(drawings: &[String], painter: &SvgRenderer) -> Option<Vec<u8>> {
-    let paint = |(svg, &pixels): (&String, &u32)| {
-        Some(hub_icons::windows_bitmap(pixels, paint(svg, pixels, painter)?.as_raw()))
-    };
-    let bitmaps: Vec<_> = drawings.iter().zip(&SIZES).map(paint).collect::<Option<_>>()?;
-    // A list of them, and then the bitmaps themselves.
-    let mut file: Vec<u8> = [0_u16, 1, SIZES.len() as u16].iter().flat_map(|part| part.to_le_bytes()).collect();
-    let mut start = file.len() + 16 * SIZES.len();
-    for (pixels, bitmap) in SIZES.iter().zip(&bitmaps) {
-        file.extend([*pixels as u8, *pixels as u8, 0, 0, 1, 0, 32, 0]);
+/// A list of the pictures, and then their bitmaps.
+fn ico(pictures: &[RgbaImage]) -> Vec<u8> {
+    let bitmaps: Vec<_> =
+        pictures.iter().map(|picture| hub_icons::windows_bitmap(picture.width(), picture.as_raw())).collect();
+    let mut file: Vec<u8> = [0_u16, 1, pictures.len() as u16].iter().flat_map(|part| part.to_le_bytes()).collect();
+    let mut start = file.len() + 16 * pictures.len();
+    for (picture, bitmap) in pictures.iter().zip(&bitmaps) {
+        file.extend([picture.width() as u8, picture.height() as u8, 0, 0, 1, 0, 32, 0]);
         file.extend((bitmap.len() as u32).to_le_bytes());
         file.extend((start as u32).to_le_bytes());
         start += bitmap.len();
     }
     file.extend(bitmaps.into_iter().flatten());
+    file
+}
+
+/// Every picture as a `.png` file, behind the name for its size and how long it is. A screen with twice as many pixels has
+/// names of its own for the same pictures.
+fn icns(pictures: &[RgbaImage]) -> Option<Vec<u8>> {
+    let mut parts = Vec::new();
+    for picture in pictures {
+        let names: &[&[u8; 4]] = match picture.width() {
+            16 => &[b"icp4"],
+            32 => &[b"icp5", b"ic11"],
+            64 => &[b"ic12"],
+            128 => &[b"ic07"],
+            256 => &[b"ic08", b"ic13"],
+            512 => &[b"ic09", b"ic14"],
+            1024 => &[b"ic10"],
+            _ => return None,
+        };
+        let png = png(picture)?;
+        for name in names {
+            parts.extend_from_slice(*name);
+            parts.extend((png.len() as u32 + 8).to_be_bytes());
+            parts.extend(&png);
+        }
+    }
+    let mut file = b"icns".to_vec();
+    file.extend((parts.len() as u32 + 8).to_be_bytes());
+    file.extend(parts);
     Some(file)
 }
 
-/// The icon with this name as a `.png` file.
-pub fn icon_png(name: &str, pixels: u32, painter: &SvgRenderer) -> Option<Vec<u8>> {
-    let picture = paint(&drawing(name, pixels)?, pixels, painter)?;
+fn png(picture: &RgbaImage) -> Option<Vec<u8>> {
     let mut file = Cursor::new(Vec::new());
     picture.write_to(&mut file, ImageFormat::Png).ok()?;
     Some(file.into_inner())
 }
 
+/// The icon with this name as a `.png` file.
+pub fn icon_png(name: &str, pixels: u32, painter: &SvgRenderer) -> Option<Vec<u8>> {
+    png(&paint(&drawing(name, pixels)?, pixels, painter)?)
+}
+
 /// The icon with this name as an SVG in its own colors.
 pub(crate) fn drawing(name: &str, pixels: u32) -> Option<String> {
-    hub_icons::svg(name, pixels, Layer::Colors(Lead::default()))
+    hub_icons::svg(name, pixels, Layer::Colors)
 }
 
 /// A color as SVG writes it.
@@ -146,19 +219,24 @@ fn initials(name: &str, pixels: u32) -> String {
 }
 
 pub(crate) fn paint(svg: &str, pixels: u32, painter: &SvgRenderer) -> Option<RgbaImage> {
+    paint_wide(svg, (pixels, pixels), painter)
+}
+
+/// The same for something that is not as high as it is wide.
+pub(crate) fn paint_wide(svg: &str, size: (u32, u32), painter: &SvgRenderer) -> Option<RgbaImage> {
     let image = painter.render_single_frame(svg.as_bytes(), 1.);
     let image = image.inspect_err(|error| tracing::warn!(%error, "the icon of a window cannot be painted")).ok()?;
-    halve(&image, pixels)
+    halve(&image, size)
 }
 
 /// gpui paints twice as large as asked, in blue, green, red and opacity.
-fn halve(image: &RenderImage, pixels: u32) -> Option<RgbaImage> {
+fn halve(image: &RenderImage, (width, height): (u32, u32)) -> Option<RgbaImage> {
     let bytes = image.as_bytes(0)?;
     let across = i32::from(image.size(0).width) as usize;
-    if across != pixels as usize * 2 || bytes.len() != across * across * 4 {
+    if across != width as usize * 2 || bytes.len() != across * height as usize * 2 * 4 {
         return None;
     }
-    Some(RgbaImage::from_fn(pixels, pixels, |x, y| {
+    Some(RgbaImage::from_fn(width, height, |x, y| {
         let four = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(right, down)| {
             let at = ((y as usize * 2 + down) * across + x as usize * 2 + right) * 4;
             [bytes[at + 2], bytes[at + 1], bytes[at], bytes[at + 3]].map(u32::from)
@@ -223,11 +301,12 @@ mod tests {
         let painter = SvgRenderer::new(Arc::new(()));
         let folder = std::env::temp_dir().join(format!("hub-icons-{}", std::process::id()));
         let path = folder.join("calendar.ico");
-        let keep = |icon| keep_icon_file(icon, &path, &painter).unwrap();
+        let keep = |icon| keep_icon_file(icon, IconFile::Ico, &path, &painter).unwrap();
         assert!(!keep(Icon::Calendar), "there was none before");
         let first = fs::read(&path).unwrap();
         // The first picture begins right after the list.
-        assert_eq!((&first[..6], first[18] as usize), (&[0, 0, 1, 0, SIZES.len() as u8, 0][..], 6 + 16 * SIZES.len()));
+        let count = IconFile::Ico.sizes().len();
+        assert_eq!((&first[..6], first[18] as usize), (&[0, 0, 1, 0, count as u8, 0][..], 6 + 16 * count));
         assert!(!keep(Icon::Calendar), "it is right already");
         assert!(keep(Icon::Settings), "another drawing");
         assert_ne!(fs::read(&path).unwrap(), first);
@@ -235,15 +314,33 @@ mod tests {
     }
 
     #[test]
+    fn a_mac_finds_every_picture() {
+        let pictures: Vec<_> = IconFile::Icns.sizes().iter().map(|&pixels| RgbaImage::new(pixels, pixels)).collect();
+        let file = icns(&pictures).unwrap();
+        let length = |at: usize| u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+        assert_eq!((&file[..4], length(4)), (&b"icns"[..], file.len()));
+        let (mut at, mut found) = (8, Vec::new());
+        while at < file.len() {
+            let picture = image::load_from_memory(&file[at + 8..at + length(at + 4)]).unwrap();
+            found.push((String::from_utf8_lossy(&file[at..at + 4]).into_owned(), picture.width()));
+            at += length(at + 4);
+        }
+        let expected = [("icp4", 16), ("icp5", 32), ("ic11", 32), ("ic12", 64), ("ic07", 128)];
+        let large = [("ic08", 256), ("ic13", 256), ("ic09", 512), ("ic14", 512), ("ic10", 1024)];
+        let expected: Vec<_> = expected.into_iter().chain(large).map(|(name, size)| (name.to_owned(), size)).collect();
+        assert_eq!(found, expected);
+    }
+
+    #[test]
     fn paints_exactly_as_many_pixels() {
         let svg = drawing("calendar", 24).unwrap();
         let image = SvgRenderer::new(Arc::new(())).render_single_frame(svg.as_bytes(), 1.).unwrap();
-        let picture = halve(&image, 24).unwrap();
+        let picture = halve(&image, (24, 24)).unwrap();
         assert_eq!(picture.dimensions(), (24, 24));
         // Blue at the top, and nothing in the corner.
         let top = picture.get_pixel(12, 5);
         assert!(top[2] > top[0] && top[3] == 255, "{top:?}");
         assert_eq!(picture.get_pixel(0, 0)[3], 0);
-        assert!(halve(&image, 23).is_none());
+        assert!(halve(&image, (23, 23)).is_none());
     }
 }

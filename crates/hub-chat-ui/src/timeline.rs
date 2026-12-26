@@ -1,13 +1,13 @@
 //! A chat from top to bottom: what was said in one conversation, what the AI told somebody about it by itself, and the
 //! days in between.
 
-use std::ops::Range;
+use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, FontWeight, StyleRefinement, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, Context, Entity, FontWeight, Pixels, StyleRefinement, Subscription, Window, div, px};
 use hub_client::protocol::ai::Notification;
 use hub_elements_ui::{ready, with_figures};
 use hub_ui::{ActiveStyle, Notice, StyledText, Tone};
@@ -31,6 +31,8 @@ pub struct Timeline {
     items: Vec<Item>,
     scroller: Entity<MessageScrollerState>,
     held: Held,
+    /// How high the items are that were drawn.
+    heights: Rc<RefCell<HashMap<Item, Pixels>>>,
     _moves: Subscription,
 }
 
@@ -39,7 +41,7 @@ struct Note {
     text: Option<Entity<TextViewState>>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Item {
     Day(Date),
     Row(usize),
@@ -67,10 +69,18 @@ impl Timeline {
             items: Vec::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             held: Held::default(),
+            heights: Rc::default(),
             _moves: moves,
         };
         this.set_notes(notes, cx);
         this
+    }
+
+    /// How high all of it is together, as far as it was drawn. That is enough for a window that is as high as a short chat.
+    pub fn height(&self) -> Option<Pixels> {
+        let heights = self.heights.borrow();
+        let known = self.items.iter().filter_map(|item| heights.get(item)).copied();
+        known.reduce(|sum, height| sum + height)
     }
 
     pub fn set_notes(&mut self, notes: Vec<Notification>, cx: &mut Context<Self>) {
@@ -192,14 +202,25 @@ impl Timeline {
             Item::Day(day) => between(day_name(day, ZonedDateTime::now().date()).into(), cx),
             Item::Note(id) => self.note(id, shape, cx),
         };
-        div()
+        let row = div()
             .w_full()
             .flex()
             .justify_center()
             .px(px(24.))
             .pt(px(gap))
             .when(is_last, |this| this.pb(px(18.)))
-            .child(div().w_full().max_w(px(WIDEST)).child(content))
+            .child(div().w_full().max_w(px(WIDEST)).child(content));
+        let (this, heights) = (cx.weak_entity(), self.heights.clone());
+        div()
+            .w_full()
+            .on_children_prepainted(move |rows, _, cx| {
+                let Some(height) = rows.first().map(|row| row.size.height) else { return };
+                if heights.borrow_mut().insert(item, height) != Some(height) {
+                    let this = this.clone();
+                    cx.defer(move |cx| drop(this.update(cx, |_, cx| cx.notify())));
+                }
+            })
+            .child(row)
             .into_any_element()
     }
 

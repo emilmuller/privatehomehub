@@ -282,8 +282,8 @@ mod tests {
         pack(Part::App, windows, &built, &out).unwrap();
         fs::write(out.join("PrivateHomeHubSetup.exe"), "").unwrap();
         let files = here.join("files");
-        fs::create_dir_all(files.join("moon")).unwrap();
-        fs::write(files.join("moon/moon.jpg"), "a picture").unwrap();
+        fs::create_dir_all(files.join("noise-cancellation")).unwrap();
+        fs::write(files.join("noise-cancellation/noise.onnx"), "a model").unwrap();
         fs::write(built.join("homehub-diagrams.exe"), "a program").unwrap();
         extras(&files, &built, windows, &out).unwrap();
 
@@ -301,7 +301,7 @@ mod tests {
         assert_eq!(release.news, ["Snow on the first page", "Faster"]);
         assert_eq!(release.packages.len(), 2);
         let names: Vec<&str> = release.extras.iter().map(|extra| extra.file.as_str()).collect();
-        assert_eq!(names, ["extra-diagrams-x86_64-pc-windows-msvc.tar.zst", "extra-moon.tar.zst"]);
+        assert_eq!(names, ["extra-diagrams-x86_64-pc-windows-msvc.tar.zst", "extra-noise-cancellation.tar.zst"]);
         let hub = &release.package_for(Part::Hub, windows).unwrap().download;
         hub_release::unpack(&out.join(&hub.file), &here.join("programs")).unwrap();
         assert_eq!(fs::read_dir(here.join("programs")).unwrap().count(), 5);

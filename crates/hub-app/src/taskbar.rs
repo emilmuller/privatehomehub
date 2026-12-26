@@ -10,7 +10,7 @@ use std::{
 
 use gpui_kit::{App, Global, SvgRenderer, Task, Window};
 use hub_ui::{
-    Coming, Going, Icon, Sign, TaskbarGroup, TaskbarMarks, TaskbarTask, icon_file_changed, keep_icon_file,
+    Coming, Going, Icon, IconFile, Sign, TaskbarGroup, TaskbarMarks, TaskbarTask, icon_file_changed, keep_icon_file,
     set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
 };
 
@@ -50,7 +50,11 @@ pub(crate) fn init(cx: &mut App) {
 }
 
 /// Puts a window with the others that show the thing with this key, or something in it.
-pub(crate) fn join(key: &str, window: &Window, cx: &mut App) {
+pub(crate) fn join(key: &str, window: &mut Window, cx: &mut App) {
+    if cfg!(target_os = "linux") {
+        // The rest stands in the file that has this name, see `hub_setup::keep_parts`.
+        return window.set_app_id(&app_id_of(Some(key)));
+    }
     if !cfg!(target_os = "windows") {
         return;
     }
@@ -64,7 +68,7 @@ pub(crate) fn join(key: &str, window: &Window, cx: &mut App) {
     };
     let (is_there, painter) = (path.exists(), cx.svg_renderer());
     let keeping = cx.background_executor().spawn(async move { keep_icons(&[icon], &painter) });
-    let (id, name) = (group(Some(key)), whole.title);
+    let (id, name) = (app_id_of(Some(key)), whole.title);
     let give = move |window: &Window| {
         set_taskbar_group(&TaskbarGroup { id: &id, name: &name, command: &command, icon: &path }, window);
     };
@@ -92,7 +96,7 @@ pub fn fill_taskbar_menus(menus: Vec<(Option<&'static str>, Vec<Quick>)>, cx: &m
         Ok(TaskbarTask { icon: icon_path(quick.icon)?, name: quick.name, arguments: quick.ask })
     };
     let menu = |(key, menu): (Option<&str>, Vec<Quick>)| -> io::Result<_> {
-        Ok((group(key), menu.into_iter().map(task).collect::<io::Result<_>>()?))
+        Ok((app_id_of(key), menu.into_iter().map(task).collect::<io::Result<_>>()?))
     };
     let menus: Vec<_> = match menus.into_iter().map(menu).collect::<io::Result<_>>() {
         Ok(menus) => menus,
@@ -115,22 +119,22 @@ pub fn fill_taskbar_menus(menus: Vec<(Option<&'static str>, Vec<Quick>)>, cx: &m
     cx.global_mut::<Menus>().filling = Some(filling);
 }
 
-/// The id of the windows that show the thing with this key.
-fn group(key: Option<&str>) -> String {
+/// The id of the windows that show the thing with this key. Without one it is the app itself.
+pub fn app_id_of(key: Option<&str>) -> String {
     match key {
         Some(key) => format!("{}.{}", app_id(), key.replace(':', "-")),
         None => app_id().into(),
     }
 }
 
-/// Where an icon is as a file, which is what Windows wants. What is pinned leads there, so that always stays the same.
-fn icon_path(icon: Icon) -> io::Result<PathBuf> {
+/// Where an icon is as a file, which is what the system wants. What is pinned leads there, so that always stays the same.
+pub fn icon_path(icon: Icon) -> io::Result<PathBuf> {
     let folder = crate::folder().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
-    Ok(folder.join("icons").join(format!("{}.ico", icon.name())))
+    Ok(folder.join("icons").join(format!("{}.{}", icon.name(), IconFile::HERE.ending())))
 }
 
 /// Paints the files of icons that are not there yet, and of those that have another drawing since an update.
-fn keep_icons(icons: &[Icon], painter: &SvgRenderer) {
+pub fn keep_icons(icons: &[Icon], painter: &SvgRenderer) {
     /// Those that are right. No drawing changes while the app runs.
     static KEPT: Mutex<BTreeSet<&str>> = Mutex::new(BTreeSet::new());
 
@@ -141,7 +145,7 @@ fn keep_icons(icons: &[Icon], painter: &SvgRenderer) {
             return Ok(());
         }
         let path = icon_path(icon)?;
-        if keep_icon_file(icon, &path, painter)? {
+        if keep_icon_file(icon, IconFile::HERE, &path, painter)? {
             icon_file_changed(&path);
         }
         kept.insert(icon.name());
@@ -149,7 +153,7 @@ fn keep_icons(icons: &[Icon], painter: &SvgRenderer) {
     };
     for icon in icons {
         if let Err(error) = keep(*icon) {
-            tracing::warn!(%error, icon = icon.name(), "the taskbar has no file for an icon");
+            tracing::warn!(%error, icon = icon.name(), "the system has no file for an icon");
         }
     }
 }

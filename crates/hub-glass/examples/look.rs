@@ -1,7 +1,7 @@
 //! Puts a few panes of glass on a picture, to see what a change of the shader does.
 //!
 //! ```sh
-//! cargo run -p hub-glass --example look -- crates/hub-scenes/photos/autumn.jpg out.png
+//! cargo run -p hub-glass --example look -- photo.jpg out.png
 //! ```
 
 #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]

@@ -762,6 +762,9 @@ fn is_helper(talk: &Talk) -> bool {
 
 /// What somebody allowed for good, in their words. The keys are made where the permission is asked for.
 pub fn about_permission(key: &str) -> String {
+    if let Some(words) = hub_screens::about_permission(key) {
+        return words.into();
+    }
     if let Some((_, action)) = key.strip_prefix("plugin:").and_then(|rest| rest.split_once(':')) {
         return format!("Let a plugin do “{action}” after reading private information");
     }

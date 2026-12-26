@@ -18,7 +18,6 @@ use hub_client::{
         front::{ChosenBy, HOME_PAGE, HomeKind, HomePage, HomePlaced, HomeSize, HomeThing, HomeWish, Wish},
     },
 };
-use hub_themes::Choice;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
@@ -34,7 +33,7 @@ fn kinds(page: &HomePage) -> Vec<HomeKind> {
     page.things.iter().map(|placed| placed.thing.kind).collect()
 }
 
-/// What is on it, without the theme behind everything.
+/// What is on it, without the picture behind everything.
 fn cards(page: &HomePage) -> Vec<&HomePlaced> {
     page.things.iter().filter(|placed| placed.size != HomeSize::Background).collect()
 }
@@ -79,18 +78,12 @@ async fn everybody_decides_what_is_on_their_own_home() {
     emil.undo_customization(hidden.id).await.unwrap();
     assert_eq!(page(&emil).await, plain);
 
-    // Whoever chooses a theme sees it on Home, until they say otherwise there.
-    let behind = |page: &HomePage| find(page, HomeKind::Theme).map(|theme| theme.wish.show);
-    let choice = Choice { theme: "northern-lights".into(), ..Choice::default() };
-    emil.choose_theme(&choice).await.unwrap();
-    assert_eq!(behind(&page(&emil).await), Some(Some(true)));
-    emil.want_on_home(&wish(HomeKind::Theme, Wish { show: Some(false) })).await.unwrap();
+    // The earth is behind everything, until they say otherwise.
+    let behind = |page: &HomePage| find(page, HomeKind::Earth).map(|earth| earth.wish.show);
+    assert_eq!(behind(&plain), Some(None));
+    emil.want_on_home(&wish(HomeKind::Earth, Wish { show: Some(false) })).await.unwrap();
     assert_eq!(behind(&page(&emil).await), None);
-    emil.choose_theme(&Choice { without: vec!["christmas".into()], ..choice }).await.unwrap();
-    assert_eq!(behind(&page(&emil).await), None);
-    emil.choose_theme(&Choice::default()).await.unwrap();
-    assert_eq!(behind(&page(&emil).await), Some(Some(true)));
-    emil.want_on_home(&wish(HomeKind::Theme, Wish::default())).await.unwrap();
+    emil.want_on_home(&wish(HomeKind::Earth, Wish::default())).await.unwrap();
     assert_eq!(page(&emil).await, plain);
 
     // It stays as it is, although there is something else to show.

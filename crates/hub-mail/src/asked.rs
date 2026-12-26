@@ -140,6 +140,7 @@ fn place(name: &str) -> Option<Place> {
         "spam" | "junk" => Place::Spam,
         "trash" | "bin" => Place::Trash,
         "snoozed" => Place::Snoozed,
+        "awaiting" => Place::Awaiting,
         "anywhere" => Place::Everywhere,
         _ => return None,
     })
@@ -195,6 +196,7 @@ impl Asked {
                 "flagged" | "starred" => self.flagged = Some(!part.not),
                 "muted" => self.muted = Some(!part.not),
                 "snoozed" if !part.not => self.place = Some(Place::Snoozed),
+                "awaiting" if !part.not => self.place = Some(Place::Awaiting),
                 _ => return false,
             },
             "in" if !part.not => match place(&text) {

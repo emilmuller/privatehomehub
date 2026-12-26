@@ -1,0 +1,117 @@
+//! Widgets as they will be on the desktop, for somebody who chooses one: each with a button that puts it there, or takes it
+//! away again. [`Offer`] is one that somebody may not know of yet, and stands wherever people look for things to open.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, Role, SharedString, Window, div, px};
+use hub_ui::{ActiveStyle, Button, Kind as Look, StyledText, TILE_RADIUS, on_desktop};
+
+use crate::{
+    face::Face,
+    kinds::{Extent, Kind},
+    widgets::Widgets,
+};
+
+/// One of them, with `name` below it.
+pub fn sample(face: &Entity<Face>, name: SharedString, cx: &App) -> AnyElement {
+    let style = cx.style();
+    let (kind, extent) = face.read(cx).shows();
+    let is_there = Widgets::kept(cx).is_some_and(|widgets| widgets.read(cx).has(kind, extent).is_some());
+    let press = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+        Widgets::of(cx).update(cx, |widgets, cx| widgets.turn_over(kind, extent, cx));
+    };
+    let room = extent.room();
+    let id = |part: &str| SharedString::from(format!("{part}-{kind:?}-{extent:?}"));
+    // It only shows how it will look, so all of it does the same as the button.
+    let cover = div()
+        .id(id("cover"))
+        .role(Role::Button)
+        .aria_label(format!("{name}. {}", if is_there { "Remove" } else { "Add" }))
+        .absolute()
+        .inset_0()
+        .block_mouse_except_scroll()
+        .rounded(TILE_RADIUS)
+        .hover(|this| this.bg(style.colors.subtle_hover))
+        .on_click(press);
+    let sample = div()
+        .relative()
+        .w(room.width)
+        .h(room.height)
+        .rounded(TILE_RADIUS)
+        .bg(style.colors.card)
+        .border_1()
+        .border_color(style.colors.card_border)
+        .child(face.clone())
+        .child(cover);
+    let button = match is_there {
+        true => Button::new(id("remove"), "Remove").kind(Look::Subtle),
+        false => Button::new(id("add"), "Add"),
+    };
+    let below = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(6.))
+        .pl(px(4.))
+        .child(div().min_w_0().truncate().text_note(&style).child(name))
+        .child(button.small().on_click(press));
+    div().flex().flex_col().flex_none().w(room.width).gap(px(8.)).child(sample).child(below).into_any_element()
+}
+
+/// One that is not on the desktop yet.
+#[derive(Clone)]
+pub struct Offer {
+    pub name: SharedString,
+    kind: Kind,
+    extent: Extent,
+    face: Entity<Face>,
+}
+
+impl Offer {
+    /// As many as fit next to each other, the smallest first because there are more of them then. There are none for
+    /// whoever has already chosen widgets, or does not want any. They stay the same while somebody adds one.
+    pub fn some<V: 'static>(fits: impl Fn(&[Pixels]) -> bool, cx: &mut Context<V>) -> Vec<Self> {
+        if !has_offers(cx) {
+            return Vec::new();
+        }
+        let widgets = Widgets::of(cx);
+        cx.observe(&widgets, |_, _, cx| cx.notify()).detach();
+        let mut kinds = Kind::all(cx);
+        kinds.retain(|kind| kind.extents().iter().all(|extent| widgets.read(cx).has(*kind, *extent).is_none()));
+        kinds.sort_by_key(|kind| kind.extents()[0] != Extent::Small);
+        let mut widths = Vec::new();
+        let mut offers = Vec::new();
+        for kind in kinds {
+            let (extent, Some(name)) = (kind.extents()[0], kind.name(cx)) else { continue };
+            widths.push(extent.room().width);
+            if fits(&widths) {
+                offers.push(Self { name, kind, extent, face: cx.new(|cx| Face::new(kind, extent, cx)) });
+            } else {
+                widths.pop();
+            }
+        }
+        offers
+    }
+
+    pub fn width(&self) -> Pixels {
+        self.extent.room().width
+    }
+
+    /// Puts it on the desktop, or takes it away again.
+    pub fn press(&self, cx: &mut App) {
+        Widgets::of(cx).update(cx, |widgets, cx| widgets.turn_over(self.kind, self.extent, cx));
+    }
+
+    pub fn draw(&self, cx: &App) -> AnyElement {
+        sample(&self.face, self.name.clone(), cx)
+    }
+}
+
+/// Whether somebody may not know yet what there is.
+pub fn has_offers(cx: &mut App) -> bool {
+    on_desktop::has_place(cx) && !Widgets::of(cx).read(cx).is_known()
+}
+
+/// Shows no more offers to whoever is signed in.
+pub fn offer_no_more(cx: &mut App) {
+    Widgets::of(cx).update(cx, |widgets, cx| widgets.know(cx));
+}

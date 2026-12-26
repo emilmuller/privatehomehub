@@ -131,8 +131,8 @@ struct Places {
 /// The AI reads this with every message, so it is short.
 const PLACES: &[Places] = &[
     Places {
-        addresses: "mail/inbox, mail/needs_reply, mail/to_do, mail/flagged, mail/snoozed, mail/sent, mail/archive, \
-            mail/spam, mail/trash, mail/all, mail/label/<name>, mail/<address of a mailbox>",
+        addresses: "mail/inbox, mail/needs_reply, mail/to_do, mail/flagged, mail/snoozed, mail/awaiting_reply, \
+            mail/sent, mail/archive, mail/spam, mail/trash, mail/all, mail/label/<name>, mail/<address of a mailbox>",
         about: "their email, the newest first",
         is_there: |account, talk| is_at_hand(talk) && super::has_mail(account),
     },
@@ -196,6 +196,7 @@ impl<'a> Place<'a> {
             ("mail", Some("to_do")) => Self::Mail(Where::ToDo),
             ("mail", Some("flagged")) => Self::Mail(Where::Flagged),
             ("mail", Some("snoozed")) => Self::Mail(Where::Snoozed),
+            ("mail", Some("awaiting_reply")) => Self::Mail(Where::AwaitingReply),
             ("mail", Some("sent")) => Self::Mail(Where::Sent),
             ("mail", Some("archive")) => Self::Mail(Where::Archive),
             ("mail", Some("spam")) => Self::Mail(Where::Spam),

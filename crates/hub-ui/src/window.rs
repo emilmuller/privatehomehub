@@ -2,6 +2,7 @@ use std::{
     collections::HashSet,
     rc::Rc,
     sync::{Arc, OnceLock},
+    time::Duration,
 };
 
 use gpui_kit::prelude::*;
@@ -138,6 +139,25 @@ pub fn hide_from_captures(window: &Window) {
     }
     #[cfg(not(target_os = "windows"))]
     let _ = window;
+}
+
+/// How long nobody has touched the mouse or the keyboard, in any program. Nothing where the system does not say.
+pub fn unused_for() -> Option<Duration> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::{
+            System::SystemInformation::GetTickCount,
+            UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
+        };
+        let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        // SAFETY: it gets a place for the answer that says how large it is.
+        #[allow(unsafe_code)]
+        let now = unsafe { GetLastInputInfo(&mut last).as_bool().then(|| GetTickCount()) }?;
+        // Both start over after 49 days.
+        Some(Duration::from_millis(now.wrapping_sub(last.dwTime).into()))
+    }
+    #[cfg(not(target_os = "windows"))]
+    None
 }
 
 /// Whether something fills the screen that nothing should come in front of, such as a film, a game or a presentation, or

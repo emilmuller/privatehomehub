@@ -157,8 +157,9 @@ fn window(
     (window, paints, created)
 }
 
-#[test]
-fn an_upload_redraws_but_a_gpu_write_presents_the_cached_view() {
+/// Changes the texture from outside the view's paint, without notifying the
+/// view's entity: its cached subtree is presented with the new contents.
+fn presents_the_cached_view(write: impl FnOnce(&mut Window, DynamicTexture)) {
     let mut cx = TestAppContext::single();
     let (window, paints, created) = window(&mut cx);
     let platform = cx.test_window(window.into());
@@ -170,40 +171,10 @@ fn an_upload_redraws_but_a_gpu_write_presents_the_cached_view() {
     assert_eq!(paints.get(), 1, "the first draw paints the view");
     let texture = created.get().expect("the first draw created the texture");
 
-    // Update the texture from outside the view's paint, without notifying
-    // the view's entity: its cached subtree would otherwise be reused.
-    cx.update_window(window.into(), |_, window, _| {
-        window
-            .update_dynamic_texture(
-                texture,
-                Bounds {
-                    origin: crate::point(DevicePixels(0), DevicePixels(0)),
-                    size: size(DevicePixels(2), DevicePixels(2)),
-                },
-                &[0u8; 16],
-                8,
-            )
-            .expect("the update succeeds");
-    })
-    .unwrap();
-
-    cx.update_window(window.into(), |_, window, cx| {
-        window.draw(cx).clear(cx);
-    })
-    .unwrap();
-    assert_eq!(
-        paints.get(),
-        2,
-        "the cached view must be rendered again after an update"
-    );
-
     cx.update_window(window.into(), |_, window, _| {
         window.needs_present.set(false);
-        let scene = &window.rendered_frame.scene;
-        let sprite = scene.polychrome_sprites[0];
-        window
-            .refresh_dynamic_texture(texture)
-            .expect("the texture is live");
+        let sprite = window.rendered_frame.scene.polychrome_sprites[0];
+        write(window, texture);
         assert!(window.needs_present.get());
         assert!(!window.invalidator.is_dirty());
         assert_eq!(
@@ -218,5 +189,27 @@ fn an_upload_redraws_but_a_gpu_write_presents_the_cached_view() {
         texture.remove();
     })
     .unwrap();
-    assert_eq!(paints.get(), 2);
+    assert_eq!(paints.get(), 1);
+}
+
+#[test]
+fn an_upload_presents_the_cached_view() {
+    presents_the_cached_view(|window, texture| {
+        let bounds = Bounds {
+            origin: crate::point(DevicePixels(0), DevicePixels(0)),
+            size: size(DevicePixels(2), DevicePixels(2)),
+        };
+        window
+            .update_dynamic_texture(texture, bounds, &[0u8; 16], 8)
+            .expect("the update succeeds");
+    });
+}
+
+#[test]
+fn a_gpu_write_presents_the_cached_view() {
+    presents_the_cached_view(|window, texture| {
+        window
+            .refresh_dynamic_texture(texture)
+            .expect("the texture is live");
+    });
 }

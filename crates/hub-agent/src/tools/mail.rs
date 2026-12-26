@@ -122,6 +122,8 @@ pub enum Where {
     ToDo,
     Flagged,
     Snoozed,
+    /// What the person sent and waits for an answer to, with when they are reminded of it.
+    AwaitingReply,
     Sent,
     Archive,
     Spam,
@@ -138,6 +140,7 @@ impl Where {
             Self::ToDo => "to do",
             Self::Flagged => "flagged",
             Self::Snoozed => "snoozed",
+            Self::AwaitingReply => "awaiting reply",
             Self::Sent => "sent",
             Self::Archive => "archive",
             Self::Spam => "spam",
@@ -168,6 +171,13 @@ fn line(thread: &ThreadLine, mailboxes: &[Mailbox], zone: &TimeZone) -> String {
     }
     if let Some(until) = thread.snoozed_until {
         about.push(format!("snoozed until {}", clock::written(until, zone)));
+    }
+    if let Some(reminder) = &thread.reminder {
+        let why = reminder.why.as_ref().map(|why| format!(": {why}")).unwrap_or_default();
+        about.push(match reminder.is_due {
+            true => format!("nobody has answered the person{why}"),
+            false => format!("reminds them {} if nobody answers{why}", clock::written(reminder.at, zone)),
+        });
     }
     if thread.muted {
         about.push("muted".into());
@@ -234,6 +244,7 @@ pub(super) async fn list(
         (_, Where::ToDo) => Place::ToDo,
         (_, Where::Flagged) => Place::Flagged,
         (_, Where::Snoozed) => Place::Snoozed,
+        (_, Where::AwaitingReply) => Place::Awaiting,
         (_, Where::Sent) => Place::Sent,
         (_, Where::Archive) => Place::Archive,
         (_, Where::Spam) => Place::Spam,
@@ -396,11 +407,14 @@ pub enum Deed {
     Done,
     /// There still is something to do because of it.
     NotDone,
-    /// Out of the inbox until the time in `until`, or until somebody writes in it. Also for what they have sent, to be
-    /// reminded if nobody answers.
+    /// Out of the inbox until the time in `until`, or until somebody writes in it.
     Snooze,
     /// Back from being snoozed.
     Unsnooze,
+    /// For what they have sent: they are reminded at the time in `until` if nobody has answered. It stays where it is.
+    Remind,
+    /// They don't wait for an answer any more.
+    NoReminder,
     /// Adds the label in `label`, which is made if there is none.
     AddLabel,
     RemoveLabel,
@@ -447,6 +461,7 @@ fn opposites(change: Change, threads: &[Thread], mailboxes: &[Mailbox]) -> Vec<C
             Change::Sort(kind) => (line.kind != kind).then_some(Change::Sort(line.kind)),
             Change::Move(_) | Change::MoveTo(_) => is_in(thread).map(Change::MoveTo),
             Change::Snooze(_) => Some(Change::Snooze(line.snoozed_until)),
+            Change::Remind(_) => Some(Change::Remind(line.reminder.as_ref().map(|reminder| reminder.at))),
             Change::Label { label, on } => {
                 (line.labels.contains(&label) != on).then_some(Change::Label { label, on: !on })
             }
@@ -509,6 +524,8 @@ impl Job for ChangeMail {
             Deed::Done | Deed::NotDone => format!("Marking whether {what} still needs something done"),
             Deed::Snooze => format!("Snoozing {what}"),
             Deed::Unsnooze => format!("Unsnoozing {what}"),
+            Deed::Remind => format!("Setting a reminder for {what}"),
+            Deed::NoReminder => format!("Removing the reminder for {what}"),
             Deed::AddLabel => format!("Adding the label “{}” to {what}", input.label.as_deref().unwrap_or("?")),
             Deed::RemoveLabel => format!("Removing the label “{}” from {what}", input.label.as_deref().unwrap_or("?")),
             Deed::Mute => format!("Muting {what}"),
@@ -546,11 +563,13 @@ impl Job for ChangeMail {
             Deed::NeedsNoAnswer => Change::ToAnswer(false),
             Deed::Done => Change::Done(true),
             Deed::NotDone => Change::Done(false),
-            Deed::Snooze => {
+            Deed::Snooze | Deed::Remind => {
                 let until = input.until.as_deref().ok_or_else(|| Failure("Say until when".into()))?;
-                Change::Snooze(Some(clock::read(until, &zone(work).await?).map_err(Failure)?))
+                let until = Some(clock::read(until, &zone(work).await?).map_err(Failure)?);
+                if matches!(input.what, Deed::Snooze) { Change::Snooze(until) } else { Change::Remind(until) }
             }
             Deed::Unsnooze => Change::Snooze(None),
+            Deed::NoReminder => Change::Remind(None),
             Deed::AddLabel | Deed::RemoveLabel => {
                 let on = matches!(input.what, Deed::AddLabel);
                 let mut known: Vec<Label> = get(work, "/mail/labels").await?;

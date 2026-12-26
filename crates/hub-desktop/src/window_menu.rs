@@ -17,7 +17,7 @@ pub fn init(cx: &mut App) {
 
 fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    let is_home = shown_in(id, cx).is_none();
+    let (is_home, has_home) = (shown_in(id, cx).is_none(), desk::has_home(cx));
     let mut options: Vec<Picked> = Vec::new();
     let mut deeds: Vec<Deed> = Vec::new();
     let mut add = |option: Picked, deed: Deed| {
@@ -25,8 +25,11 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
         deeds.push(deed);
     };
     if !is_home {
-        add(Picked::from("Home").icon(Icon::Home).keys(shortcut("Ctrl+1")), Box::new(|_, cx| desk::show_home(cx)));
-        add(Picked::from("New tab").icon(Icon::Add).keys(shortcut("Ctrl+T")).divided(), Box::new(new_tab));
+        let new = Picked::from("New tab").icon(Icon::Add).keys(shortcut("Ctrl+T"));
+        if has_home {
+            add(Picked::from("Home").icon(Icon::Home).keys(shortcut("Ctrl+1")), Box::new(|_, cx| desk::open_hub(cx)));
+        }
+        add(if has_home { new.divided() } else { new }, Box::new(new_tab));
         add(Picked::from("Duplicate window").icon(Icon::Window).keys(shortcut("Ctrl+Shift+N")), Box::new(show_twice));
         if tab_count(id, cx) > 1 {
             add(

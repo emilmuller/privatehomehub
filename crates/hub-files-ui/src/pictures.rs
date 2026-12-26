@@ -10,7 +10,7 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Global, RenderImage, SharedString, Task};
+use gpui_kit::{App, Context, Entity, EntityId, EventEmitter, Global, RenderImage, SharedString, Task};
 use hub_app::{Account, online, open, words};
 use hub_client::{
     Error,
@@ -32,6 +32,14 @@ const GLIMPSES: usize = 2000;
 const PAUSE: Duration = Duration::from_secs(4);
 
 type Key = (Uuid, PreviewSize);
+
+/// What happened to a photo.
+pub enum PictureEvent {
+    /// It looks different, because a picture of it arrived or moves.
+    Changed(Uuid),
+    /// Not even a small picture of it can be had, or now one can.
+    Missing(Uuid),
+}
 
 #[derive(Clone)]
 pub struct Picture {
@@ -58,6 +66,8 @@ pub struct Pictures {
     failed: HashSet<Key>,
     /// Why there is not even a small picture of a photo.
     absent: HashMap<Uuid, SharedString>,
+    /// The views that show a photo.
+    shown_by: HashMap<Uuid, Vec<EntityId>>,
     bytes: usize,
     clock: u64,
     pub(crate) movement: Option<Movement>,
@@ -67,8 +77,29 @@ struct Shared(Entity<Pictures>);
 
 impl Global for Shared {}
 
+impl EventEmitter<PictureEvent> for Pictures {}
+
+/// Takes what there is of a photo, for a view that shows it. When that changes, only the views that show this photo are drawn
+/// again. There may be hundreds of others beside them.
+pub fn take<R>(
+    pictures: &Entity<Pictures>,
+    photo: Uuid,
+    view: EntityId,
+    cx: &mut App,
+    take: impl FnOnce(&mut Pictures, &mut Context<Pictures>) -> R,
+) -> R {
+    pictures.aside(cx, |pictures, cx| {
+        let shown_by = pictures.shown_by.entry(photo).or_default();
+        if !shown_by.contains(&view) {
+            shown_by.push(view);
+        }
+        take(pictures, cx)
+    })
+}
+
 impl Pictures {
-    /// Observe it to draw again when a picture arrives.
+    /// To draw photos, use what is in [`cover`](crate::cover) or [`take`]. Whoever wants to know more about them can observe
+    /// it, but then hears of all photos.
     pub fn of(cx: &mut App) -> Entity<Self> {
         let user = cx.global::<Account>().me.user_id;
         if let Some(Shared(pictures)) = cx.try_global::<Shared>()
@@ -84,6 +115,7 @@ impl Pictures {
             loading: HashSet::new(),
             failed: HashSet::new(),
             absent: HashMap::new(),
+            shown_by: HashMap::new(),
             bytes: 0,
             clock: 0,
             movement: None,
@@ -169,20 +201,22 @@ impl Pictures {
                         Err(error) => {
                             tracing::debug!(%error, "a preview did not arrive");
                             this.failed.insert(key);
-                            this.absent.insert(key.0, words::explain(&error));
+                            if this.absent.insert(key.0, words::explain(&error)).is_none() {
+                                cx.emit(PictureEvent::Missing(key.0));
+                            }
                             cx.spawn(async move |this, cx| {
                                 cx.background_executor().timer(PAUSE).await;
                                 this.update(cx, |this, cx| {
                                     this.failed.remove(&key);
                                     // Whoever still shows it asks for it again.
-                                    cx.notify();
+                                    this.changed(key.0, cx);
                                 })
                             })
                             .detach();
                         }
                     }
                     this.load_more(cx);
-                    cx.notify();
+                    this.changed(key.0, cx);
                 })
             })
             .detach();
@@ -202,7 +236,7 @@ impl Pictures {
     pub fn exchange(&mut self, id: Uuid, size: PreviewSize, image: Arc<RenderImage>, cx: &mut Context<Self>) {
         self.glimpses.remove(&id);
         self.keep((id, size), image, cx);
-        cx.notify();
+        self.changed(id, cx);
     }
 
     /// Something that this computer knows already, because the photo came from it.
@@ -212,11 +246,23 @@ impl Pictures {
         if let Some(kept) = self.kept.get_mut(&(id, size)) {
             kept.picture.since = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or(kept.picture.since);
         }
+        self.changed(id, cx);
+    }
+
+    /// Has a photo drawn again wherever it is shown.
+    pub(crate) fn changed(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        // Those that still show it say so again while they are drawn.
+        for view in self.shown_by.remove(&id).unwrap_or_default() {
+            App::notify(cx, view);
+        }
+        cx.emit(PictureEvent::Changed(id));
         cx.notify();
     }
 
     fn keep(&mut self, key: Key, image: Arc<RenderImage>, cx: &mut Context<Self>) {
-        self.absent.remove(&key.0);
+        if self.absent.remove(&key.0).is_some() {
+            cx.emit(PictureEvent::Missing(key.0));
+        }
         let size = image.size(0);
         let bytes = size.width.0 as usize * size.height.0 as usize * 4;
         self.bytes += bytes;
@@ -232,8 +278,10 @@ impl Pictures {
             let mut used: Vec<u64> = self.glimpses.values().map(|(_, used)| *used).collect();
             used.sort_unstable();
             let since = used[used.len() - GLIMPSES / 2];
-            for (_, (image, _)) in self.glimpses.extract_if(|_, (_, used)| *used < since) {
+            let old: Vec<_> = self.glimpses.extract_if(|_, (_, used)| *used < since).collect();
+            for (id, (image, _)) in old {
                 cx.drop_image(image, None);
+                self.changed(id, cx);
             }
         }
         if self.bytes > ROOM {
@@ -246,6 +294,8 @@ impl Pictures {
                 if let Some(kept) = self.kept.remove(&key) {
                     self.bytes -= kept.bytes;
                     cx.drop_image(kept.picture.image, None);
+                    // A view that hasn't changed for long may still show it, and gets it again.
+                    self.changed(key.0, cx);
                 }
             }
         }

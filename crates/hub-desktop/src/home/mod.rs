@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, BoxShadow, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels,
-    ScrollHandle, Size, SpringAnimation, Task, Window, black, div, px, size,
+    AnimationExt, AnyElement, App, BoxShadow, Context, Entity, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, Size,
+    SpringAnimation, Task, Window, black, div, px, size,
 };
 use hub_app::{Account, Badges, keep_clear, on_arrangement, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
@@ -31,13 +31,12 @@ use hub_files_ui::PhotoOfTheDay;
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, clear_glass, has_scene, high, mark,
+    ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, clear_glass, high, mark,
     motion::{ARRIVE, GLIDE, Rise},
     over_photo, paper, raised, shelf, stand,
 };
 
 use crate::{
-    desktop::Going,
     look,
     remember::{self, Person},
     updates,
@@ -105,8 +104,6 @@ pub struct Home {
     known: Vec<Person>,
 }
 
-impl EventEmitter<Going> for Home {}
-
 impl Home {
     pub fn new(backdrop: Entity<Backdrop>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         on_doing(cx);
@@ -153,7 +150,7 @@ impl Home {
             sharing: cx.new(SharingPill::new),
             whole,
             dock: cx.new(Dock::new),
-            is_on_picture: has_scene(cx),
+            is_on_picture: true,
             is_set: false,
             patient_until: None,
             is_there: false,
@@ -169,7 +166,7 @@ impl Home {
         home
     }
 
-    /// Puts behind the page what belongs there: a photo, the scene of the theme, or nothing. Until that is known, what is
+    /// Puts behind the page what belongs there: a photo, the earth, or nothing. Until that is known, what is
     /// there stays.
     fn set_the_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
@@ -188,10 +185,10 @@ impl Home {
         let behind = things.iter().find(|placed| placed.size == HomeSize::Background).map(|placed| placed.thing.kind);
         let behind = match behind {
             // The last photo is gone, and the hub has not said yet what takes its place.
-            Some(HomeKind::Photo) if self.photo.read(cx).is_empty() => Some(HomeKind::Theme),
+            Some(HomeKind::Photo) if self.photo.read(cx).is_empty() => Some(HomeKind::Earth),
             behind => behind,
         };
-        look::set_scene_on_home(behind == Some(HomeKind::Theme), cx);
+        look::set_earth_on_home(behind == Some(HomeKind::Earth), cx);
         let pixels = window.viewport_size().width.as_f32() * window.scale_factor();
         let photo = match behind {
             Some(HomeKind::Photo) => match self.photo.update(cx, |photo, cx| photo.scene(pixels, cx)) {
@@ -202,7 +199,7 @@ impl Home {
             _ => None,
         };
         self.is_set = true;
-        self.is_on_picture = photo.is_some() || (behind == Some(HomeKind::Theme) && has_scene(cx));
+        self.is_on_picture = photo.is_some() || (behind == Some(HomeKind::Earth));
         let is_on_picture = self.is_on_picture;
         self.backdrop.update(cx, |backdrop, cx| match is_on_picture {
             true => backdrop.show(photo, window, cx),

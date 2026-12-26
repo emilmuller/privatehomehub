@@ -38,11 +38,11 @@ use uuid::Uuid;
 
 use crate::{
     PHOTOS,
-    cover::{between, filling, follow, photo},
+    cover::{between, filling, photo},
     edit::{Editor, EditorEvent},
     files::{as_photo, habits::Habits, open_document, show_document},
     film::{self, Film, FilmEvent},
-    on_home::show_on_home,
+    on_home::{self, show_on_home},
     photos::out_of_the_trash,
     pick,
     pictures::{Pictures, open_elsewhere},
@@ -179,6 +179,9 @@ impl Viewer {
             window.focus(&this.focus, cx);
         };
         cx.subscribe_in(&find_who, window, name_face).detach();
+        // The next ones matter too, and whether one of them moves.
+        let pictures = Pictures::of(cx);
+        cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             alone: false,
             photos,
@@ -220,7 +223,7 @@ impl Viewer {
             trouble: None,
             window: Some(window.window_handle()),
             origin: page_bounds(window, cx).origin,
-            pictures: follow(cx),
+            pictures,
             focus,
         };
         this.load(cx);
@@ -980,7 +983,8 @@ impl Viewer {
         }
         if !self.photos[self.index].video && !fixed {
             let show: Does = |this, _, cx| show_on_home(this.current(), cx);
-            all.push((Picked::from("Use on Home").icon(Icon::Home), show));
+            let (icon, name) = on_home::offer(cx);
+            all.push((Picked::from(name).icon(icon), show));
         }
         if self.outside.is_none() && self.photos[self.index].alike > 0 {
             let look: Does = |this, _, cx| this.show_alike(cx);

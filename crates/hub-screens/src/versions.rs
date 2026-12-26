@@ -34,6 +34,13 @@ pub struct Row {
 }
 
 impl Row {
+    #[cfg(test)]
+    pub(crate) fn new(screen: Uuid, name: &str, code: &str) -> Self {
+        let (name, code) = (name.to_owned(), code.to_owned());
+        let (icon, about) = Default::default();
+        Self { id: Uuid::nil(), screen, name, icon, about, code, broken: None, brings: None }
+    }
+
     pub fn brings(&self) -> Brings {
         self.brings.clone().unwrap_or_else(|| Brings::guess(&self.code)).known()
     }

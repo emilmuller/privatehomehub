@@ -140,6 +140,8 @@ pub use fast::layers::scene::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use fast::stats::LayoutStats;
+#[cfg(feature = "profiler")]
+pub use fast::why::{Built, take_built};
 pub use geometry::*;
 pub use gestures::*;
 pub use global::*;

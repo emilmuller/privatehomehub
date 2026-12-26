@@ -824,6 +824,7 @@ mod tests {
             away: None,
             loads_pictures: false,
             syncs_drafts: false,
+            follows_up: false,
         }
     }
 
