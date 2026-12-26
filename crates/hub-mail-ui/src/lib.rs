@@ -41,7 +41,8 @@ use std::rc::Rc;
 use gpui_kit::{App, prelude::*};
 use hub_accounts_ui::offer_part;
 use hub_app::{
-    Account, Handed, HandedKind, Handles, Section, Taker, Whose, did_not_work, go_to_and, offer_access, offer_standing, online,
+    Account, Handed, HandedKind, Handles, Section, Taker, Whose, did_not_work, go_to_and, offer_access, offer_standing,
+    online,
 };
 use hub_client::protocol::{
     accounts::Part,

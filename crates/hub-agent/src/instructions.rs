@@ -52,8 +52,7 @@ impl Account {
         let mut size = 0;
         let done_by_tasks = standing::done_by_tasks(self).await?;
         for shelf in self.shelves(secrecy).await? {
-            let told =
-                shelf.wiki.instructions_but(&[AppliesTo::Everything], shelf.sight, &done_by_tasks).await?;
+            let told = shelf.wiki.instructions_but(&[AppliesTo::Everything], shelf.sight, &done_by_tasks).await?;
             let (mut pages, mut left_out) = (Vec::new(), Vec::new());
             for page in &told {
                 let words = in_words(page, "###");

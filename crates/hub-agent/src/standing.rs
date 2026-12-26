@@ -178,8 +178,9 @@ impl Pages {
     }
 
     fn lines(&self) -> Vec<Line> {
-        let of_page =
-            |(of, page): &(Audience, Orders)| page.lines.iter().filter(|order| order.is_own).map(|order| Line::new(*of, page, order)).collect::<Vec<_>>();
+        let of_page = |(of, page): &(Audience, Orders)| {
+            page.lines.iter().filter(|order| order.is_own).map(|order| Line::new(*of, page, order)).collect::<Vec<_>>()
+        };
         self.0.iter().flat_map(of_page).collect()
     }
 
@@ -255,29 +256,40 @@ async fn until_the_wiki_changes(news: &mut Listening) -> bool {
     }
 }
 
+/// Has the tasks follow what has happened to their lines since the last time. Returns the lines that a model has to look
+/// at, with all pages as they are now. Only for whoever holds `Account::standing`.
+async fn catch_up(
+    account: &Arc<Account>,
+    me: Me,
+    handled: &BTreeMap<String, String>,
+) -> anyhow::Result<(Pages, Vec<Line>)> {
+    let pages = Pages::read(account, me).await?;
+    let (known, mut lines) = (rows(account).await?, pages.lines());
+    let compared = compare(&known, &lines);
+    for row in compared.gone {
+        line_is_gone(account, &known[row], me).await?;
+    }
+    let mut open: BTreeSet<usize> = compared.new.into_iter().collect();
+    for (row, line) in compared.same {
+        let (row, now) = (&known[row], &lines[line]);
+        let has_task = follow(account, row, now, me).await?;
+        let is_missed = row.needs() == Needs::Nothing && !row.handled.iter().all(|was| handled.contains_key(was));
+        let has_none = row.needs() != Needs::Nothing && !has_task;
+        if row.text != now.text || is_missed || has_none {
+            open.insert(line);
+        }
+    }
+    let mut place = 0..;
+    lines.retain(|_| place.next().is_some_and(|place| open.contains(&place)));
+    Ok((pages, lines))
+}
+
 /// Looks at what is different, and has the tasks follow.
 async fn look(account: &Arc<Account>, me: Me) -> anyhow::Result<()> {
     let handled = handled(account, me).await?;
-    let pages;
-    let open: Vec<Line> = {
+    let (pages, open) = {
         let _held = account.standing.lock().await;
-        pages = Pages::read(account, me).await?;
-        let (known, lines) = (rows(account).await?, pages.lines());
-        let compared = compare(&known, &lines);
-        for row in compared.gone {
-            line_is_gone(account, &known[row], me).await?;
-        }
-        let mut open: Vec<usize> = compared.new;
-        for (row, line) in compared.same {
-            let (row, now) = (&known[row], &lines[line]);
-            let has_task = follow(account, row, now, me).await?;
-            let is_missed = row.needs() == Needs::Nothing && !row.handled.iter().all(|was| handled.contains_key(was));
-            let has_none = row.needs() != Needs::Nothing && !has_task;
-            if row.text != now.text || is_missed || has_none {
-                open.push(line);
-            }
-        }
-        open.into_iter().map(|line| lines[line].clone()).collect()
+        catch_up(account, me, &handled).await?
     };
     forget(account).await?;
     if open.is_empty() || account.models().is_empty() {
@@ -289,9 +301,11 @@ async fn look(account: &Arc<Account>, me: Me) -> anyhow::Result<()> {
         let asked: Vec<&Line> = open.iter().filter(|line| line.of == *of && line.at.page == page.page).collect();
         if !asked.is_empty() {
             let needs = judge(account, page, &asked, &handled).await?;
-            judged.extend(asked.into_iter().map(|line| {
-                (line.clone(), needs.get(&line.at.line).copied().unwrap_or(Needs::Nothing))
-            }));
+            judged.extend(
+                asked
+                    .into_iter()
+                    .map(|line| (line.clone(), needs.get(&line.at.line).copied().unwrap_or(Needs::Nothing))),
+            );
         }
     }
     let _held = account.standing.lock().await;
@@ -310,9 +324,10 @@ async fn look(account: &Arc<Account>, me: Me) -> anyhow::Result<()> {
 
 /// The assistant hears of what comes in there anyway, and goes by the instructions. With what each is called.
 async fn handled(account: &Account, me: Me) -> anyhow::Result<BTreeMap<String, String>> {
-    let topics: Vec<Json<Topic>> = sqlx::query_scalar("select source from schedules where source is not null and enabled")
-        .fetch_all(&account.books.pool)
-        .await?;
+    let topics: Vec<Json<Topic>> =
+        sqlx::query_scalar("select source from schedules where source is not null and enabled")
+            .fetch_all(&account.books.pool)
+            .await?;
     if topics.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -529,6 +544,8 @@ impl Account {
     pub async fn remove_task(self: &Arc<Self>, id: Uuid) -> anyhow::Result<Option<Uuid>> {
         let Some(me) = Me::of(self) else { return Ok(timer::unplan(self, id).await?.then(Doer::change)) };
         let _held = self.standing.lock().await;
+        // The line may have changed a moment ago.
+        catch_up(self, me, &handled(self, me).await?).await?;
         let by = who_deletes(me.person);
         if let Some(row) = row_of(self, id).await? {
             let withdrawn = match me.wiki(self, row.audience.parse()?).await {
@@ -549,6 +566,7 @@ impl Account {
     pub async fn reword_task(self: &Arc<Self>, id: Uuid, words: &str) -> anyhow::Result<()> {
         let Some(me) = Me::of(self) else { return tasks::reword(self, id, words).await };
         let _held = self.standing.lock().await;
+        catch_up(self, me, &handled(self, me).await?).await?;
         tasks::reword(self, id, words).await?;
         let Some(row) = row_of(self, id).await? else { return Ok(()) };
         let wiki = me.wiki(self, row.audience.parse()?).await?;

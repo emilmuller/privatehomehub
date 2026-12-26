@@ -1972,11 +1972,8 @@ async fn an_instruction_and_its_task_are_one_thing() {
     })
     .await;
     let ai = emil.ai();
-    let wants = |text: &str| NewInstruction {
-        of: Audience::Private,
-        applies_to: AppliesTo::Everything,
-        text: text.into(),
-    };
+    let wants =
+        |text: &str| NewInstruction { of: Audience::Private, applies_to: AppliesTo::Everything, text: text.into() };
     emil.instruct(&wants("Call me Captain")).await.unwrap();
     let line = emil.instruct(&wants("Every Sunday, remind me to plan the week")).await.unwrap();
     let is_set_up = |title: &'static str| {

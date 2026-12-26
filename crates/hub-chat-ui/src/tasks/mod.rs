@@ -507,7 +507,7 @@ impl Tasks {
             None => text(said(task)).text_color(c.text).into_any_element(),
         };
         let instruction = task.instruction.map(|_| {
-            let words = "This is one of your instructions. If you edit or delete one of them, the other changes too.";
+            let words = "This task is from your instructions. Editing or deleting it changes the instruction too.";
             let open = Button::new(("instruction", number), "Open instructions")
                 .small()
                 .on_click(|_, _, cx| go_to_part("wiki", "Instructions", cx));

@@ -136,10 +136,11 @@ impl Account {
                 .await?;
         }
         tx.commit().await?;
-        let task: Option<(String, bool)> = sqlx::query_as("select words, is_ready or not own from schedules where id = $1")
-            .bind(id)
-            .fetch_optional(&self.books.pool)
-            .await?;
+        let task: Option<(String, bool)> =
+            sqlx::query_as("select words, is_ready or not own from schedules where id = $1")
+                .bind(id)
+                .fetch_optional(&self.books.pool)
+                .await?;
         let Some((words, is_ready)) = task else { return Ok(false) };
         if is_restored && !is_ready {
             tasks::reword(self, id, &words).await?;

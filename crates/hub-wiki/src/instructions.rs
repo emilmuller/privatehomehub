@@ -154,9 +154,8 @@ impl Wiki {
         );
         let rows: Vec<PageRow> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(user).fetch_all(&self.pool).await?;
         let rows = rows.into_iter().filter_map(|row| Some((row.cover.applies_to()?, row)));
-        let rows: Vec<(AppliesTo, PageRow)> = rows
-            .filter(|(applies_to, _)| !matches!(applies_to, AppliesTo::Topic(topic) if topic.is_used()))
-            .collect();
+        let rows: Vec<(AppliesTo, PageRow)> =
+            rows.filter(|(applies_to, _)| !matches!(applies_to, AppliesTo::Topic(topic) if topic.is_used())).collect();
         let ids: Vec<Uuid> = rows.iter().map(|(_, row)| row.id).collect();
         let seen = self.seen(self.lines_on(&ids).await?, Sight::All, false).await?;
         let earlier: Vec<(Uuid, i32, Option<Uuid>)> =
@@ -194,7 +193,8 @@ impl Wiki {
     /// The change in Activity that ended a line, and whether the assistant made it. Nothing if it is still there, or if the
     /// hub did it by itself.
     pub async fn who_ended(&self, line: Instruction) -> Result<Option<(Uuid, bool)>> {
-        let query = "select e.change, e.is_assistant from edits e join lines l on l.page = e.page and l.gone_in = e.version
+        let query =
+            "select e.change, e.is_assistant from edits e join lines l on l.page = e.page and l.gone_in = e.version
                      where l.page = $1 and l.number = $2 and e.change is not null";
         let ended = sqlx::query_as(query).bind(line.page).bind(line.line as i32);
         Ok(ended.fetch_optional(&self.pool).await?)

@@ -1,5 +1,6 @@
 //! What people want the assistant to do. [`Instructions`] has what is about one thing, such as a mail account, and also
-//! stands in the settings of that thing. [`AllInstructions`] is the page of the wiki with all of them.
+//! stands in the settings of that thing. [`AllInstructions`] is the page of the wiki with everything that somebody has told
+//! their assistant.
 
 use std::collections::HashMap;
 
@@ -7,12 +8,15 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, Loaded, audiences, can_undo, failure, on_change, online, seen_by, seen_by_icon, visible_to};
+use hub_app::{
+    AccessChip, Account, Loaded, Standings, ThereFor, audiences, can_undo, failure, on_change, online, visible_to,
+};
 use hub_client::{
     Error, Session,
     protocol::{
         Audience,
-        wiki::{AppliesTo, NewInstruction, WikiCard, WikiLine, WikiPage, WikiTopic},
+        search::Named,
+        wiki::{AppliesTo, Instruction, InstructionIn, NewInstruction, WikiCard, WikiLine, WikiPage, WikiTopic},
     },
 };
 use hub_elements_ui::links::safe_links;
@@ -26,7 +30,13 @@ use hub_views::wiki::{
 };
 use uuid::Uuid;
 
-use crate::{deeds::can_undo_change, pages::Pages, reading::Leads, sign::sign};
+use crate::{
+    deeds::can_undo_change,
+    pages::Pages,
+    reading::Leads,
+    sign::sign,
+    standing::{below, on_their_own},
+};
 
 /// The instructions for one thing, to read, to add to and to change. Goes into any page.
 pub struct Instructions {
@@ -35,6 +45,7 @@ pub struct Instructions {
     /// Those who can have a page about it, the ones that are asked for a new instruction first.
     whose: Vec<Audience>,
     pages: Loaded<Vec<WikiPage>>,
+    standings: Entity<Standings>,
     new: Entity<InputState>,
     new_of: Audience,
     writing: Option<Writing>,
@@ -96,11 +107,14 @@ impl Instructions {
                 }
             },
         );
+        let standings = Standings::of(cx);
+        cx.observe(&standings, |_, _, cx| cx.notify()).detach();
         Self {
             applies_to,
             new_of: whose[0],
             whose,
             pages: Loaded::Loading,
+            standings,
             new,
             writing: None,
             is_busy: false,
@@ -186,7 +200,6 @@ impl Instructions {
 
     fn line(&self, page: &WikiPage, line: &WikiLine, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let c = &style.colors;
         let (id, number) = (page.card.id, line.number);
         let key = SharedString::from(format!("{id}-{number}"));
         if let Some(writing) = self.writing.as_ref().filter(|writing| (writing.page, writing.line) == (id, number)) {
@@ -215,31 +228,24 @@ impl Instructions {
         let text = safe_links(TextView::markdown(key.clone(), words)).selectable(true);
         let text = if is_heading { text.text_strong(&style) } else { text.text_body(&style) };
         let seen = (self.whose.len() > 1).then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .text_caption(&style)
-                .child(seen_by_icon(page.card.of).size(px(12.)).flex_none().text_color(c.text_tertiary))
-                .child(seen_by(page.card.of, cx))
+            let chip = AccessChip::new(("access", u64::from(number)), Named::wiki_page(id), page.card.of).plain();
+            div().flex().text_caption(&style).child(chip)
         });
+        let this_line = InstructionIn { of: page.card.of, at: Instruction { page: id, line: number } };
+        let set_up = below(ThereFor::Instruction(this_line), self.standings.read(cx), cx);
         let edited = line.clone();
         let edit = Button::icon_only("edit", Icon::Edit, "Edit")
             .on_click(cx.listener(move |this, _, window, cx| this.write(id, &edited, window, cx)));
         let remove = Button::icon_only("remove", Icon::Delete, "Delete")
             .on_click(cx.listener(move |this, _, _, cx| this.change(id, number, None, cx)));
-        div()
-            .id(key)
+        let line = div()
             .flex()
             .items_center()
             .gap(px(4.))
-            .pl(px(16.))
-            .pr(px(8.))
-            .py(px(7.))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(text).children(seen))
             .child(edit)
-            .child(remove)
-            .into_any_element()
+            .child(remove);
+        div().id(key).pl(px(16.)).pr(px(8.)).py(px(7.)).child(line).child(set_up).into_any_element()
     }
 }
 
@@ -302,6 +308,7 @@ impl Render for Instructions {
 /// Everything that the assistant has been told, in one place.
 pub struct AllInstructions {
     pages: Entity<Pages>,
+    standings: Entity<Standings>,
     topics: Loaded<Vec<WikiTopic>>,
     each: HashMap<AppliesTo, Entity<Instructions>>,
 }
@@ -318,7 +325,9 @@ impl AllInstructions {
             |session| async move { session.wiki_topics().await },
         );
         on_change(cx, &["accounts"], |_, cx| cx.notify());
-        Self { pages: pages.clone(), topics: Loaded::Loading, each: HashMap::new() }
+        let standings = Standings::of(cx);
+        cx.observe(&standings, |_, _, cx| cx.notify()).detach();
+        Self { pages: pages.clone(), standings, topics: Loaded::Loading, each: HashMap::new() }
     }
 
     fn about(&mut self, applies_to: AppliesTo, window: &mut Window, cx: &mut Context<Self>) -> Entity<Instructions> {
@@ -354,8 +363,9 @@ impl AllInstructions {
                 let (of, page) = (card.of, card.id);
                 let open = Button::new((id, at), "Open")
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::To(of, page))));
-                let about = if card.about.is_empty() { seen_by(of, cx) } else { card.about.clone().into() };
-                row(sign(card, px(20.), cx), card.name.clone(), about, vec![open.into_any_element()], at == 0, cx)
+                let seen = AccessChip::new((id, page.as_u64_pair().1), Named::wiki_page(page), of).plain();
+                let actions = vec![seen.into_any_element(), open.into_any_element()];
+                row(sign(card, px(20.), cx), card.name.clone(), card.about.clone(), actions, at == 0, cx)
                     .into_any_element()
             })
             .collect();
@@ -367,11 +377,14 @@ impl Render for AllInstructions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let topics = self.topics.ready().cloned().unwrap_or_default();
         let general = self.about(AppliesTo::Everything, window, cx);
-        let mut parts = vec![section("Every conversation", "Your assistant always follows these.", cx).child(general)];
+        let about = "Your assistant always follows these. If one needs a scheduled task, it is set up automatically and shown \
+                     below the instruction.";
+        let mut parts = vec![section("Every conversation", about, cx).child(general).into_any_element()];
         for topic in topics {
             let about = self.about(topic.applies_to, window, cx);
-            parts.push(section(topic.name, "", cx).child(about));
+            parts.push(section(topic.name, "", cx).child(about).into_any_element());
         }
+        parts.extend(on_their_own(self.standings.read(cx), cx));
         let cards = self.pages.read(cx).cards().to_vec();
         let is_skill = |about: &AppliesTo| *about == AppliesTo::WhenItFits;
         let skills = self.read_when_needed("open-skill", &cards, is_skill, cx).unwrap_or_else(|| {
@@ -379,11 +392,11 @@ impl Render for AllInstructions {
             Card::new().flush().child(nothing).into_any_element()
         });
         let about = "How your assistant does something. It reads a skill when it needs it.";
-        parts.push(section("Skills", about, cx).child(skills));
+        parts.push(section("Skills", about, cx).child(skills).into_any_element());
         let is_used = |about: &AppliesTo| matches!(about, AppliesTo::Topic(topic) if topic.is_used());
         if let Some(used) = self.read_when_needed("open-used", &cards, is_used, cx) {
             let about = "How to use them. Your assistant adds what it learns.";
-            parts.push(section("Websites and tables", about, cx).child(used));
+            parts.push(section("Websites and tables", about, cx).child(used).into_any_element());
         }
         let about = "What you want your assistant to do, and how. You can also tell it in a chat.";
         let content = div()

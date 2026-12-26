@@ -164,9 +164,8 @@ mod tests {
             // The task of the last one is over, so it is not among them anymore.
             (RULES, Loaded::Ready(vec![one(3, task(1)), one(4, task(2)), one(5, None), one(6, task(7))])),
         ]);
-        let ids = |why: ThereFor| -> Vec<u128> {
-            all.there_for(why).into_iter().map(|(_, one)| one.id.as_u128()).collect()
-        };
+        let ids =
+            |why: ThereFor| -> Vec<u128> { all.there_for(why).into_iter().map(|(_, one)| one.id.as_u128()).collect() };
         assert_eq!(ids(line), [1]);
         assert_eq!(ids(ThereFor::Standing(Uuid::from_u128(1))), [3]);
         assert_eq!(ids(ThereFor::Standing(Uuid::from_u128(2))), [4]);
