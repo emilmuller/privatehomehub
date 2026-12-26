@@ -205,7 +205,7 @@ fn in_words(source: &WikiSource, zone: &TimeZone) -> String {
 }
 
 async fn history(shelf: &Shelf, page: &WikiPage, zone: &TimeZone) -> hub_wiki::Result<String> {
-    let edits = shelf.wiki.history(Some(page.card.id), MOST_EDITS, shelf.sight).await?;
+    let edits = shelf.wiki.history(page.card.id, MOST_EDITS, shelf.sight).await?;
     let lines = edits.iter().map(|edit| {
         let by = edit.by.as_deref().unwrap_or("you");
         format!("- Version {}, {}, by {by}: {}", edit.version, clock::written(edit.at, zone), edit.why)

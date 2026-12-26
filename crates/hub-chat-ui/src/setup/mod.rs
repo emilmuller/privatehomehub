@@ -4,6 +4,7 @@
 //! - `models` is which ones there are, what each is for, and who steps in when one does not answer.
 //! - `services` is where they run, with their keys, and `limits` what they may cost and do.
 //! - `own` is what somebody brought for themselves. It uses the same parts, and `plan` for a subscription.
+//! - `page` shows both, those of the home and those of each person.
 //! - `web` is who searches the web when the models can't.
 //! - `search` is about the models that the search uses, and has nothing to do with the others.
 
@@ -11,6 +12,7 @@ mod adding;
 mod limits;
 mod models;
 mod own;
+mod page;
 mod plan;
 mod search;
 mod services;
@@ -19,8 +21,8 @@ mod web;
 use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Context, Entity, EventEmitter, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Part, Section, could_not_load, failure, keep_in, online, words};
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Window, div, px};
+use hub_app::{Account, Loaded, MODELS_BY_TASK, could_not_load, failure, online, words};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -30,7 +32,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, fold_arrow, motion::Appears, page,
+    ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, fold_arrow, motion::Appears,
     place, progress_ring, row, smooth, wide,
 };
 use hub_views::models::{sources::Source, uses::Pays};
@@ -38,22 +40,11 @@ use hub_views::models::{sources::Source, uses::Pays};
 use adding::Adding;
 use models::Details;
 pub use own::OWN_MODELS;
+pub use page::{LIMITS, MODELS};
 use search::Search;
 use web::Choosing;
 
 use crate::uses::{Shown, list};
-
-/// Everything about the models, in the window with the settings.
-pub const MODELS: Section =
-    Section::new("ai-models", "AI models", Icon::Chip, Setup::open).for_administrators().setting().parts(&[
-        Part::of("Providers", Icon::Chip),
-        Part::of("Models by task", Icon::Chip),
-        Part::of("Fallback models", Icon::Chip),
-        Part::of("Web search", Icon::Search),
-        Part::of("Usage and limits", Icon::Chip),
-        Part::of("Embedding model", Icon::Search).entered(Setup::enter_advanced),
-        Part::of("Reranker", Icon::Search).entered(Setup::enter_advanced),
-    ]);
 
 /// What stands for a place that an AI can come from.
 fn icon_of(source: Source) -> Icon {
@@ -68,7 +59,7 @@ fn icon_of(source: Source) -> Icon {
 /// Where it stands, and for whom.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Place {
-    /// A page of the settings, for the home.
+    /// In the settings, for everyone at home.
     Page,
     /// Where the first AI of the home is still missing.
     Welcome,
@@ -128,13 +119,7 @@ fn heading(title: &'static str, text: &'static str, cx: &App) -> impl IntoElemen
 }
 
 impl Setup {
-    /// As the hub has it now, whenever somebody comes to the page.
-    fn open(window: &mut Window, cx: &mut App) -> AnyView {
-        let page = Self::of(window, cx);
-        page.update(cx, |this, cx| this.load(cx));
-        page.into()
-    }
-
+    /// As the hub has it now.
     fn load(&self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         if self.place == Place::Own {
@@ -150,15 +135,6 @@ impl Setup {
         Loaded::fetch(cx, |this: &mut Self| &mut this.uses, async move { uses.uses().await });
         Loaded::fetch(cx, |this: &mut Self| &mut this.spending, async move { costs.spending().await });
         Loaded::fetch(cx, |this: &mut Self| &mut this.settings, async move { ai.settings().await });
-    }
-
-    /// The page of the settings.
-    fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
-        keep_in(window, cx, |_, cx| Self::new(Place::Page, cx))
-    }
-
-    fn enter_advanced(window: &mut Window, cx: &mut App) {
-        Self::of(window, cx).update(cx, |this, cx| this.show_advanced(true, cx));
     }
 
     fn show_advanced(&mut self, is_advanced: bool, cx: &mut Context<Self>) {
@@ -348,7 +324,7 @@ impl Setup {
             on_pick: Rc::new(on_pick),
         };
         let words = "Anyone at home can choose a different model for themselves.";
-        Some(div().flex().flex_col().gap(px(10.)).child(heading("Models by task", words, cx)).child(list(shown, cx)))
+        Some(div().flex().flex_col().gap(px(10.)).child(heading(MODELS_BY_TASK, words, cx)).child(list(shown, cx)))
     }
 
     /// The places an AI can come from.
@@ -427,7 +403,7 @@ impl Setup {
 
     fn as_a_page(&self, cx: &Context<Self>) -> AnyElement {
         let body = div().flex().flex_col().gap(px(16.)).child(self.trouble());
-        let body = match self.settings.ready() {
+        match self.settings.ready() {
             None => body.child(self.waiting(cx)),
             Some(settings) if settings.models.is_empty() => body.child(self.sources(cx)).child(self.advanced(cx)),
             Some(settings) => body
@@ -438,14 +414,13 @@ impl Setup {
                 .child(self.web(settings, cx))
                 .child(heading("Add a model", "From a provider or your own computer.", cx))
                 .child(self.sources(cx))
-                .child(heading("Usage and limits", "Costs this month, and limits for everyone at home.", cx))
+                .child(heading(LIMITS, "Costs this month, and limits for everyone at home.", cx))
                 .children(self.limit(settings, cx))
                 .children(self.people_limits(settings, cx))
                 .child(self.allowance(settings, cx))
                 .child(self.advanced(cx)),
-        };
-        page("ai-models", "AI models", "Choose the models everyone at home uses, and the fallbacks.", body, cx)
-            .into_any_element()
+        }
+        .into_any_element()
     }
 
     /// Where the first one is still missing.

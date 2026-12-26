@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Window, div};
-use hub_app::{ASSISTANT_MAY, Account, failure, go_to, go_to_part, online};
+use hub_app::{Account, failure, go_to, go_to_part, online};
 use hub_client::{
     Error,
     protocol::ai::{AiChoice, AiEffort},
@@ -111,7 +111,7 @@ impl Render for ModelInUse {
                 let _ = this.update(cx, |this, cx| this.choose(what.clone(), cx));
             }
             None if is_in_charge => go_to(MODELS.id, cx),
-            None => go_to_part(ASSISTANT_MAY, OWN_MODELS, cx),
+            None => go_to_part(MODELS.id, OWN_MODELS, cx),
         };
         Tools::new().tool(menu("models", trigger, Anchor::TopRight, options, pick)).into_any_element()
     }

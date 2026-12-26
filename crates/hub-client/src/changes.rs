@@ -1,5 +1,5 @@
 use hub_protocol::{
-    activity::{Activity, Filter, ModelRequest},
+    activity::{Activity, Area, Filter, ModelRequest},
     changes::{Change, Changes, Reverted},
 };
 use jiff::Timestamp;
@@ -28,6 +28,17 @@ impl Session {
 
     /// Everything that happened lately, the newest first, or what was before `before`.
     pub async fn activity(&self, before: Option<Timestamp>, show: Filter) -> Result<Activity, Error> {
+        self.activity_in(None, before, show).await
+    }
+
+    /// The same for a single app.
+    pub async fn activity_in(
+        &self,
+        area: Option<Area>,
+        before: Option<Timestamp>,
+        show: Filter,
+    ) -> Result<Activity, Error> {
+        let area = area.map(|area| format!("&area={}", area.id())).unwrap_or_default();
         let before = before.map(|before| format!("&before={before}")).unwrap_or_default();
         let show = match show {
             Filter::Everything => "everything",
@@ -36,7 +47,7 @@ impl Session {
             Filter::Hub => "hub",
             Filter::Outside => "outside",
         };
-        self.get(&format!("{}{before}&show={show}", here("/activity"))).await
+        self.get(&format!("{}{before}{area}&show={show}", here("/activity"))).await
     }
 
     /// What models got to read for something in the list, and what they answered.

@@ -18,10 +18,11 @@
 //! - [`weather`] says what comes in the next hours, and what is known about a moment.
 //! - [`notes`] says when a note goes and where it hangs, and [`who`] who sees a post and who likes it.
 //! - [`notices`] says what is worth a sound, and [`emoji`] which words are shown large.
-//! - [`search`] makes lines of what the hub has found.
+//! - [`activity`] says what people and the hub did. [`search`] makes lines of what the hub has found.
 //! - [`kinds`] calls the kind of a thing by its name.
 //! - [`pending`] holds what somebody did until the hub says it too, so that nothing flickers.
 
+pub mod activity;
 pub mod autonomy;
 pub mod calendar;
 pub mod chat;

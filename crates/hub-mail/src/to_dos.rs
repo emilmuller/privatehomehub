@@ -270,7 +270,7 @@ impl Store {
 }
 
 impl Mail {
-    /// Keeps the lists of To-do and Mail the same, for as long as the hub runs.
+    /// Keeps the lists of To-do and Mail the same, for as long as the hub runs. Activity hears of what was done as well.
     pub(crate) async fn keep_agreeing(&self) {
         let mut news = self.0.setup.to_dos.news(ThingKind::Mail);
         let mut waiting = self.0.to_agree.lock().await;
@@ -280,6 +280,9 @@ impl Mail {
             for user in users {
                 if let Err(error) = self.agree(user, is_about_lists).await {
                     tracing::warn!("Mail and To-do could not agree on what there is to do: {error}");
+                }
+                if let Err(error) = self.tell_activity(user).await {
+                    tracing::warn!("What was done to email is not in the activity yet: {error}");
                 }
             }
             next = tokio::select! {

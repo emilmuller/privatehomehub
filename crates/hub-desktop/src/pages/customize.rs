@@ -1,19 +1,15 @@
-use std::collections::HashSet;
-
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, DragMoveEvent, Entity, Pixels, SharedString, Task, Window, WindowId, div, px,
 };
-use hub_app::{
-    Account, HomePeople, Loaded, Part, Section, arrange, arrangement, can_undo, failure, on_arrangement, online,
-    seen_by, words::ago,
-};
+use hub_activity_ui::Activity;
+use hub_app::{Account, Loaded, Part, Section, arrange, arrangement, can_undo, failure, on_arrangement, online};
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience,
-        customize::{Arrangement, Customization, CustomizationState, Customize, PageChange},
+        activity::Area,
+        customize::{Arrangement, Customize, PageChange},
     },
 };
 use hub_elements_ui::{Gallery, Half, Screens, ask_for_change, ask_to_remove};
@@ -40,9 +36,6 @@ pub const CUSTOMIZE: Section = Section::new("customize", "Customize", Icon::Name
 ]);
 
 const LINE: Pixels = px(46.);
-/// How many changes there are to see before somebody asks for more.
-const FEW: usize = 8;
-
 const ONLY_YOU: &str = "Only you see these changes.";
 const FOR_EVERYONE: &str = "Everyone sees these changes.";
 
@@ -59,10 +52,8 @@ struct Customizing {
     elements: Entity<Gallery>,
     /// What neither the app nor the assistant can do yet.
     requests: Entity<Requests>,
-    changes: Loaded<Vec<Customization>>,
-    shows_all: bool,
-    /// Those that the hub is undoing or restoring.
-    busy: HashSet<Uuid>,
+    /// What people and the assistant changed about the app.
+    activity: Entity<Activity>,
     /// The page that somebody drags, and the order there is while they do.
     dragged: Option<(SharedString, Arrangement)>,
     trouble: Option<SharedString>,
@@ -87,16 +78,9 @@ impl Customizing {
             _ => {}
         })
         .detach();
-        let topics = &["customizations", "screens"];
         Loaded::follow(
             cx,
-            topics,
-            |this: &mut Self| &mut this.changes,
-            |session| async move { session.customizations().await },
-        );
-        Loaded::follow(
-            cx,
-            topics,
+            &["customizations", "screens"],
             |this: &mut Self| {
                 this.just_now = Arrangement::default();
                 &mut this.of_everyone
@@ -116,9 +100,7 @@ impl Customizing {
             just_now: Arrangement::default(),
             elements: cx.new(Gallery::new),
             requests: cx.new(Requests::new),
-            changes: Loaded::Loading,
-            shows_all: false,
-            busy: HashSet::new(),
+            activity: cx.new(|cx| Activity::of(Area::App, cx)),
             dragged: None,
             trouble: None,
         }
@@ -161,7 +143,7 @@ impl Customizing {
         }
         self.just_now.then(changes.clone());
         let wanted = Customize { for_everyone: true, changes, why: None };
-        self.run(cx, None, async move |session| {
+        self.run(cx, async move |session| {
             let done = session.customize(&wanted).await?;
             Ok(Some(done.id))
         });
@@ -172,19 +154,15 @@ impl Customizing {
     }
 
     /// Asks the hub for something. If the answer is a change, Ctrl+Z undoes it.
-    fn run<F>(&mut self, cx: &mut Context<Self>, about: Option<Uuid>, call: impl FnOnce(Session) -> F)
+    fn run<F>(&mut self, cx: &mut Context<Self>, call: impl FnOnce(Session) -> F)
     where
         F: Future<Output = Result<Option<Uuid>, Error>> + Send + 'static,
     {
         self.trouble = None;
-        self.busy.extend(about);
         let answer = online(cx, call(Account::session(cx)));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {
-                if let Some(id) = about {
-                    this.busy.remove(&id);
-                }
                 match answer {
                     Ok(None) => {}
                     Ok(Some(id)) => can_undo(move |session| async move { session.undo_customization(id).await }, cx),
@@ -427,80 +405,6 @@ impl Customizing {
             div().id("pages").flex().flex_col().border_t_1().border_color(cx.style().colors.divider).children(lines),
         )
     }
-
-    fn change_line(&self, change: &Customization, first: bool, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let who = change.by.and_then(|person| HomePeople::name(person, cx));
-        let who = match (change.by_assistant, who) {
-            (true, Some(who)) => format!("Assistant, for {who}"),
-            (true, None) => "Assistant".into(),
-            (false, Some(who)) => who.to_owned(),
-            (false, None) => "Automatic".into(),
-        };
-        let mut words = vec![change.title.clone(), who, ago(change.at), seen_by(change.audience, cx).to_string()];
-        let is_undone = change.state == CustomizationState::Undone;
-        if change.broken {
-            let state = if is_undone { "Undone automatically because of an error" } else { "Has an error" };
-            words.push(state.into());
-        } else if is_undone {
-            words.push("Undone".into());
-        }
-        let front = if change.by_assistant { Icon::Assistant } else { Icon::History };
-        let id = change.id;
-        let is_busy = self.busy.contains(&id);
-        let name = |what: &str| SharedString::from(format!("{what}-{id}"));
-        let button = match change.state {
-            CustomizationState::Active => Button::new(name("undo"), "Undo").icon(Icon::Undo).busy(is_busy).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    this.run(cx, Some(id), async move |session| session.undo_customization(id).await.map(|()| None));
-                }),
-            ),
-            _ => Button::new(name("restore"), "Restore").icon(Icon::Refresh).busy(is_busy).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.run(cx, Some(id), async move |session| session.restore_customization(id).await.map(|()| None));
-                },
-            )),
-        };
-        let front = front.size(px(20.)).text_color(style.colors.text_secondary);
-        // The pages of everyone are up to administrators.
-        let is_allowed = change.audience != Audience::Home
-            || change.screen.is_some()
-            || cx.global::<Account>().me.role.is_in_charge();
-        // What has an error would only be undone again.
-        let is_allowed = is_allowed && !(change.broken && is_undone);
-        let actions = is_allowed.then(|| button.into_any_element()).into_iter().collect();
-        row(front, change.why.clone(), words.join(" · "), actions, first, cx)
-            .when(is_undone, |this| this.opacity(0.75))
-            .into_any_element()
-    }
-
-    fn history(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let changes = match &self.changes {
-            Loaded::Ready(changes) => changes.clone(),
-            waiting => return waiting.show(cx, |_| div().into_any_element()),
-        };
-        if changes.is_empty() {
-            let words = div().text_body(&style).text_color(style.colors.text_secondary).child("No changes yet");
-            return Card::new().child(words).into_any_element();
-        }
-        let few = if self.shows_all { changes.len() } else { FEW };
-        let lines: Vec<_> = changes
-            .iter()
-            .take(few)
-            .enumerate()
-            .map(|(index, change)| self.change_line(change, index == 0, cx))
-            .collect();
-        let more = (changes.len() > few).then(|| {
-            let all = cx.listener(|this, _, _, cx| {
-                this.shows_all = true;
-                cx.notify();
-            });
-            let more = Button::new("all-changes", format!("Show all {}", changes.len())).small().on_click(all);
-            div().flex().justify_center().py(px(8.)).border_t_1().border_color(style.colors.divider).child(more)
-        });
-        Card::new().flush().children(lines).children(more).into_any_element()
-    }
 }
 
 impl Render for Dragged {
@@ -563,8 +467,8 @@ impl Render for Customizing {
             .child(self.pages(cx))
             .child(heading("Elements"))
             .child(self.elements.clone())
-            .child(heading("Changes"))
-            .child(self.history(cx));
+            .child(heading("Activity"))
+            .child(self.activity.clone());
         page("customize", "Customize", "Reorder, hide, and rename pages. Undo changes to the app.", body, cx)
     }
 }

@@ -5,6 +5,7 @@
 //! or in a group only for those it belongs to. What is kept elsewhere, such as files, joins in with [`Elsewhere`].
 
 mod activity;
+mod areas;
 mod routes;
 mod trash;
 mod words;
@@ -169,7 +170,7 @@ impl History {
             let mut parts = Vec::new();
             let mut next: Option<Timestamp> = None;
             for (audience, home) in &homes {
-                let deeds = home.deeds(before, None, PAGE, ROWS).await?;
+                let deeds = home.deeds(before, None, None, PAGE, ROWS).await?;
                 // One database may go further back than the other. What is older than that comes the next time.
                 if deeds.len() == PAGE {
                     next = next.max(deeds.last().map(|deed| deed.at));
