@@ -1,0 +1,145 @@
+remote: False
+60058 [WorkerW] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+8005a [WorkerW] 1920x1080 at 0,0 style 9e000000 ex 80000a0
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+
+there after 2
+40162 [HomeHubWallpaper] 0x0 at 0,0 style 84000000 ex 80 hidden
+60058 [WorkerW] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+8005a [WorkerW] 1920x1080 at 0,0 style 9e000000 ex 80000a0
+  900d8 [HomeHubWallpaper] 1920x1080 at 0,0 style 54000000 ex 80800a4
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+
+load: 295.9 % of one processor, 284 MB
+> moon
+Error: ﻿moon is no scene and no photo
+
+Caused by:
+    The system cannot find the file specified. (os error 2)
+60058 [WorkerW] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+8005a [WorkerW] 1920x1080 at 0,0 style 9e000000 ex 80000a0
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+
+> behind look\out/windows-2022
+exit 1
+894.6ms changed
+2026-12-26T14:53:23.989538Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.15498870611190796
+2026-12-26T14:53:24.589733Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.12873528897762299
+2026-12-26T14:53:25.091451Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.12117645889520645
+2026-12-26T14:53:25.592288Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.1141805425286293
+2026-12-26T14:53:26.187994Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.1450868546962738
+2026-12-26T14:53:26.834211Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.14500068128108978
+2026-12-26T14:53:27.464716Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.14636410772800446
+2026-12-26T14:53:28.094457Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.14694291353225708
+2026-12-26T14:53:28.724894Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.15262365341186523
+2026-12-26T14:53:29.310077Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11655527353286743
+2026-12-26T14:53:29.810245Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.1130370944738388
+2026-12-26T14:53:30.306330Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11251778900623322
+2026-12-26T14:53:30.814316Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11332710087299347
+2026-12-26T14:53:31.317778Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11258958280086517
+2026-12-26T14:53:31.848110Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.13723187148571014
+2026-12-26T14:53:32.396778Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11460337787866592
+2026-12-26T14:53:32.959971Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11444705724716187
+
+60058 [WorkerW] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+8005a [WorkerW] 1920x1080 at 0,0 style 9e000000 ex 80000a0
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+
+--- with a window over it, and the screen in another size
+Start-Process : This command cannot be run completely because the system cannot find all the information required.
+At D:\a\privatehomehub\privatehomehub\look\do\6-again.ps1:31 char:6
++ $n = Start-Process notepad -PassThru -WindowStyle Maximized; Wait 3
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [Start-Process], InvalidOperationException
+    + FullyQualifiedErrorId : InvalidOperationException,Microsoft.PowerShell.Commands.StartProcessCommand
+ 
+load: 328.1 % of one processor, 283 MB
+Stop-Process : Cannot bind argument to parameter 'Id' because it is null.
+At D:\a\privatehomehub\privatehomehub\look\do\6-again.ps1:34 char:18
++ Stop-Process -Id $n.Id; Wait 2
++                  ~~~~~
+    + CategoryInfo          : InvalidData: (:) [Stop-Process], ParameterBindingValidationException
+    + FullyQualifiedErrorId : ParameterArgumentValidationErrorNullNotAllowed,Microsoft.PowerShell.Commands.StopProcess 
+   Command
+ 
+load: 320.3 % of one processor, 284 MB
+a00d8 [HomeHubWallpaper] 0x0 at 0,0 style 84000000 ex 80 hidden
+60058 [WorkerW] 1280x800 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1280x800 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1280x800 at 0,0 style 56003a40 ex 0
+8005a [WorkerW] 1280x800 at 0,0 style 9e000000 ex 80000a0
+  40198 [HomeHubWallpaper] 1280x800 at 0,0 style 54000000 ex 80800a4
+100f4 [Progman] 1280x800 at 0,0 style 96000000 ex 80
+
+a00d8 [HomeHubWallpaper] 0x0 at 0,0 style 84000000 ex 80 hidden
+60058 [WorkerW] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+8005a [WorkerW] 1920x1080 at 0,0 style 9e000000 ex 80000a0
+  70048 [HomeHubWallpaper] 1920x1080 at 0,0 style 54000000 ex 80800a4
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+
+Error: ﻿ is no scene and no photo
+
+Caused by:
+    The system cannot find the file specified. (os error 2)
+exit 1
+980.7ms changed
+2026-12-26T14:53:41.578939Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.1417117565870285
+2026-12-26T14:53:42.143612Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.12742818892002106
+2026-12-26T14:53:42.691009Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11266819387674332
+2026-12-26T14:53:43.237591Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11478574573993683
+2026-12-26T14:53:43.768271Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.1140672042965889
+2026-12-26T14:53:44.323125Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.13589870929718018
+2026-12-26T14:53:44.896926Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11359068006277084
+2026-12-26T14:53:45.441972Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11291307210922241
+2026-12-26T14:53:46.005037Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11407215893268585
+2026-12-26T14:53:46.552246Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11304007470607758
+2026-12-26T14:53:47.099943Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11363862454891205
+2026-12-26T14:53:47.590257Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11334917694330215
+2026-12-26T14:53:48.094486Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11207432299852371
+2026-12-26T14:53:48.596533Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11071886867284775
+2026-12-26T14:53:49.104463Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.1119539886713028
+2026-12-26T14:53:49.608552Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11520670354366302
+2026-12-26T14:53:50.123861Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11279836297035217
+2026-12-26T14:53:50.624443Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.1131291389465332
+2026-12-26T14:53:51.129556Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.1143619567155838
+2026-12-26T14:53:51.627270Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11412287503480911
+2026-12-26T14:53:52.129717Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11212800443172455
+2026-12-26T14:53:52.661971Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.1299297958612442
+2026-12-26T14:53:53.208127Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11328788846731186
+2026-12-26T14:53:53.699849Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11126333475112915
+2026-12-26T14:53:54.203812Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11297115683555603
+2026-12-26T14:53:54.706441Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11155850440263748
+2026-12-26T14:53:55.210035Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11228543519973755
+2026-12-26T14:53:55.712560Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11172398924827576
+2026-12-26T14:53:56.250834Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.114174485206604
+2026-12-26T14:53:56.764902Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11340753734111786
+2026-12-26T14:53:57.257604Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11080789566040039
+2026-12-26T14:53:57.761377Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11130551248788834
+2026-12-26T14:53:58.266289Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11183059215545654
+2026-12-26T14:53:58.774283Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.1132466048002243
+2026-12-26T14:53:59.274522Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.1121978685259819
+2026-12-26T14:53:59.869280Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.19201064109802246
+20.0s changed
+2026-12-26T14:54:00.349536Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.07134752720594406
+2026-12-26T14:54:00.853743Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.07055410742759705
+2026-12-26T14:54:01.352312Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.06294189393520355
+2026-12-26T14:54:01.855291Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.0627874806523323
+2026-12-26T14:54:02.359390Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.06372030824422836
+2026-12-26T14:54:02.883237Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.08705738186836243
+23.1s changed
+2026-12-26T14:54:03.492047Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.13023321330547333
+2026-12-26T14:54:04.125313Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.1489914208650589
+2026-12-26T14:54:04.621317Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11300434917211533
+2026-12-26T14:54:05.122286Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11391442269086838
+2026-12-26T14:54:05.623425Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.11302536725997925
+
