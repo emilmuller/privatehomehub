@@ -16,6 +16,7 @@ use hub_app::{
     show as show_thing,
 };
 use hub_client::protocol::{
+    Audience,
     ai::{
         AiEvent, AiUse, Answer, Begun, Computer, Content, Conversation, ConversationChange, ConversationKind,
         ConversationState, NewConversation, NewMessage, Notification, computer::RunningCommand,
@@ -979,10 +980,14 @@ impl Page {
                 .child(Icon::ChevronRight.size(px(11.)).text_color(cx.style().colors.text_tertiary));
             toolbar = toolbar.lead(way);
         }
-        toolbar = toolbar.right(match self.shown {
-            Shown::Tasks => access::of_tasks(cx),
-            _ => access::of_chat(self.open_id(), cx),
-        });
+        // Of a shared project, only the chats are private, so the sign is above those.
+        let is_shared = is_start && self.project(cx).is_some_and(|project| project.audience != Audience::Private);
+        if !is_shared {
+            toolbar = toolbar.right(match self.shown {
+                Shown::Tasks => access::of_tasks(cx),
+                _ => access::of_chat(self.open_id(), cx),
+            });
+        }
         // The page with the tasks has one for each kind.
         if !matches!(self.shown, Shown::Tasks) {
             toolbar = toolbar.right(self.model(is_narrow && !is_start, cx));

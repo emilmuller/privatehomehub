@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, MouseButton, MouseDownEvent, Pixels, Point,
     SharedString, WeakEntity, Window, div, px,
 };
-use hub_app::{Account, AskHub, DraggedFiles, Loaded, ask_files, failure, online, show, thing};
+use hub_app::{Account, AskHub, DraggedFiles, Loaded, ask_files, failure, online, seen_sign, show, thing, who_can_see};
 use hub_client::{
     Error,
     protocol::{
@@ -27,6 +27,7 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
+    access,
     assistant::Assistant,
     hands::{self, Where, places_to_work},
     page::Page,
@@ -229,13 +230,15 @@ impl Details {
     }
 
     /// They are on the page about the project in the wiki of whoever has it.
-    fn instructions(&self, cx: &App) -> Div {
+    fn instructions(&self, project: &Project, cx: &App) -> Div {
         let style = cx.style();
-        let name = div().h(high(32.)).pl(px(14.)).flex().items_center().text_strong(&style).child("Instructions");
+        let name = div().flex_1().text_strong(&style).child("Instructions");
+        let seen = access::of_instructions(project, cx).map(|chip| div().text_caption(&style).child(chip));
+        let name = div().h(high(32.)).px(px(14.)).flex().items_center().gap(px(10.)).child(name).children(seen);
         div().flex().flex_col().child(name).child(self.instructions.1.clone())
     }
 
-    fn files(&self, cx: &mut Context<Self>) -> Div {
+    fn files(&self, project: &Project, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
         let c = &style.colors;
         let add = Button::icon_only("add-files", Icon::Add, "Add files")
@@ -270,7 +273,11 @@ impl Details {
                 .child(words)
         });
         let is_empty = files.is_empty() && self.uploading == 0 && self.things.ready().is_some();
-        let nothing = is_empty.then(|| Self::quiet("Files and photos that the assistant can use. Drop them here.", cx));
+        // They are uploaded for those who have the project.
+        let nothing = is_empty.then(|| {
+            let who = who_can_see(project.audience, "them", cx);
+            Self::quiet(format!("Files and photos that the assistant can use. Drop them here. {who}"), cx)
+        });
         let trouble = self
             .trouble
             .clone()
@@ -340,6 +347,7 @@ impl Details {
             )
             .child(div().flex_none().child(front))
             .child(div().flex_1().min_w_0().truncate().text_body(&style).child(about.name.clone()))
+            .child(seen_sign(("thing-seen", number), about.audience, cx))
             .child(div().mr(px(-5.)).child(Nearby::new(("tools", number), group).child(away)))
             .into_any_element()
     }
@@ -534,8 +542,8 @@ impl Render for Details {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(self.instructions(cx))
-            .child(self.files(cx))
+            .child(self.instructions(&project, cx))
+            .child(self.files(&project, cx))
             .children(self.related(cx))
             .child(self.folders(&project, cx));
         div()
