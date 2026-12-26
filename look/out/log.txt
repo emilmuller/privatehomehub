@@ -1,3 +1,4 @@
 13:26:42 began on 10.0.26100.0
 13:26:48 the desktop
 14:02:14 built hub-desktop: 0
+14:30:25 built hub-test-home: 0
