@@ -24,7 +24,7 @@ use crate::{
     POSTS, SIGN, alone,
     composer::{Composer, GoesOn, Wrote},
     feed::show_newest,
-    note::{FOOT, Foot, OnPress, Place, paper, paper_with},
+    note::{Foot, OnPress, Place, foot_high, paper, paper_with},
     notes::Notes,
     outbox::{Outbox, State},
     outcomes::Outcomes,
@@ -282,7 +282,12 @@ impl WallWidget {
             // The page says why, and offers to try again.
             Some(words) => {
                 let foot = |ink: Hsla, _: &mut App| {
-                    let words = div().h(high(FOOT)).truncate().text_caption(&style).text_color(ink).child(words);
+                    let words = div()
+                        .h(foot_high(place.room.width))
+                        .truncate()
+                        .text_caption(&style)
+                        .text_color(ink)
+                        .child(words);
                     words.into_any_element()
                 };
                 paper_with(post, shots, place, foot, &self.shelf, window, cx)
