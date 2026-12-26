@@ -17,6 +17,8 @@ pub const NEW: &str = "--new";
 pub const SEARCH: &str = "--search";
 /// What it takes to open quick add, for a shortcut in the settings of a desktop that has no other way.
 pub const QUICK_ADD: &str = "--quick-add";
+/// The same for the small window of the assistant.
+pub const ASSISTANT: &str = "--ask";
 
 /// Makes something new in the section with this id.
 #[derive(Clone, PartialEq, Deserialize, Action)]

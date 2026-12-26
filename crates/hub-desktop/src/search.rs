@@ -20,7 +20,7 @@ use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Follows, Icon, Scrolls, Style, StyledText, high, shortcut, smooth};
 
 use crate::{
-    anywhere, desk, dock, floating, quick_add,
+    anywhere, assistant_panel, desk, dock, floating, quick_add,
     sections::{all_places, creates, sections},
     window_menu,
 };
@@ -106,11 +106,13 @@ struct Group {
     columns: usize,
     /// More of the same comes with the next page of the hub.
     is_from_hub: bool,
+    /// What somebody can ask the assistant. The answer comes right here.
+    question: Option<String>,
 }
 
 impl Group {
     fn new(name: impl Into<SharedString>, hits: Vec<Hit>) -> Self {
-        Self { name: name.into(), hits, columns: 1, is_from_hub: false }
+        Self { name: name.into(), hits, columns: 1, is_from_hub: false, question: None }
     }
 
     fn shape(&self) -> Shape {
@@ -339,11 +341,9 @@ impl Finder {
 
         let is_place = self.known.iter().any(|hit| hit.title.to_lowercase() == words.to_lowercase());
         let at = if is_said_to_somebody(&words) && !is_place { 0 } else { groups.len() };
-        let mut ask = Hit::new(Icon::Assistant, format!("Ask your assistant: {words}"), "", move |_, cx| {
-            hub_chat_ui::ask(words.clone(), cx);
-        });
+        let mut ask = Hit::new(Icon::Assistant, format!("Ask your assistant: {words}"), "", |_, _| {});
         ask.color = Some(cx.style().colors.accent_text);
-        groups.insert(at, Group::new("", vec![ask]));
+        groups.insert(at, Group { question: Some(words), ..Group::new("", vec![ask]) });
         groups
     }
 
@@ -387,7 +387,14 @@ impl Finder {
     }
 
     fn take(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(hit) = self.hits(cx).into_iter().nth(index) else { return };
+        let hits = self
+            .groups(cx)
+            .into_iter()
+            .flat_map(|Group { hits, question, .. }| hits.into_iter().map(move |hit| (hit, question.clone())));
+        let Some((hit, question)) = hits.into_iter().nth(index) else { return };
+        if let Some(question) = question {
+            return assistant_panel::answer(question, SEARCH, cx);
+        }
         let from = self.from;
         floating::close(SEARCH, window, cx);
         cx.defer(move |cx| {
@@ -602,7 +609,7 @@ impl Render for Finder {
             div().flex().flex_none().items_end().gap(px(4.)).h(FILTERS_HIGH).px(px(12.)).children(names)
         });
         let room = HEIGHT - high(HEAD) - if has_words { FILTERS_HIGH } else { px(0.) };
-        let card = floating::card(size(WIDTH, HEIGHT), cx)
+        floating::card(size(WIDTH, HEIGHT), cx)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(true, cx)))
@@ -653,8 +660,7 @@ impl Render for Finder {
                         .track_scroll(&self.scroll)
                         .children(lines),
                 ),
-            );
-        floating::around(SEARCH, card, cx)
+            )
     }
 }
 

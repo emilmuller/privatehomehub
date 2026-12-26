@@ -9255,6 +9255,7 @@ dependencies = [
  "hub-release",
  "russh",
  "self-replace",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -9513,6 +9514,7 @@ dependencies = [
  "unicode-normalization",
  "uuid",
  "windows 0.62.2",
+ "windows-registry 0.101.0",
  "x11rb",
 ]
 

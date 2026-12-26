@@ -49,6 +49,11 @@ impl Screens {
         })
     }
 
+    /// Whether the hub has said by now which ones there are.
+    pub fn is_known(&self) -> bool {
+        self.list.ready().is_some()
+    }
+
     /// The oldest first, so that they keep their places.
     pub fn list(&self) -> &[Screen] {
         self.list.ready().map_or(&[], Vec::as_slice)

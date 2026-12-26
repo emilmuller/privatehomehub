@@ -46,7 +46,7 @@ mod windows {
         menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, accelerator::Accelerator},
     };
 
-    use crate::{NAME, anywhere::Anywhere, commands, desk, look, quick_add, search, single::Ask};
+    use crate::{NAME, anywhere::Anywhere, assistant_panel, commands, desk, look, quick_add, search, single::Ask};
 
     /// The icon goes away with this.
     struct Tray {
@@ -62,6 +62,7 @@ mod windows {
     enum Asked {
         Open,
         QuickAdd,
+        Assistant,
         Search,
         Widgets,
         Settings,
@@ -74,6 +75,7 @@ mod windows {
         let menu = Menu::with_items(&[
             &item("open", "Open"),
             &quick,
+            &item("assistant", "Ask the assistant"),
             &item("search", "Search"),
             &item("widgets", hub_widgets_ui::WIDGETS.name),
             &item("settings", "Settings"),
@@ -108,6 +110,7 @@ mod windows {
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let _ = say.send(match event.id.as_ref() {
                 "quick-add" => Asked::QuickAdd,
+                "assistant" => Asked::Assistant,
                 "search" => Asked::Search,
                 "widgets" => Asked::Widgets,
                 "settings" => Asked::Settings,
@@ -119,6 +122,7 @@ mod windows {
             while let Some(asked) = said.recv().await {
                 cx.update(|cx| match asked {
                     Asked::QuickAdd => quick_add::open(cx),
+                    Asked::Assistant => assistant_panel::open(cx),
                     Asked::Search => search::open(cx),
                     Asked::Widgets => desk::does(Ask::Thing(hub_widgets_ui::WIDGETS.id.into()), cx),
                     Asked::Settings if Account::is_in(cx) => desk::open_settings(None, cx),
