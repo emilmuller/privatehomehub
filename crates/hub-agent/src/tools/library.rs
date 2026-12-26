@@ -16,7 +16,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Place, Request, Spot, Work, capital, first_words,
+    Failure, Job, Output, Place, Request, Spot, Work, capital, cut, first_words,
     open::{Asked, Opened},
     reaching_homes,
     reading::{about, viewer},
@@ -296,6 +296,11 @@ fn listed<'a>(files: impl IntoIterator<Item = &'a File>) -> String {
     names[..names.len().min(20)].join("\n") + &more
 }
 
+/// The same in one paragraph, for a plan with several steps.
+fn in_a_row(files: &[File]) -> String {
+    listed(files).replace("\nand ", " and ").replace('\n', ", ")
+}
+
 /// Such as "House/Insurance".
 fn path(folders: &[FolderPlace], folder: &FolderPlace) -> String {
     let by_id: HashMap<Uuid, &FolderPlace> = folders.iter().map(|folder| (folder.id, folder)).collect();
@@ -531,6 +536,8 @@ impl Tree {
 struct Tally {
     renamed: usize,
     moved: usize,
+    /// They were in the right place before.
+    there: usize,
     copied: usize,
     trashed: usize,
     restored: usize,
@@ -542,6 +549,7 @@ impl Tally {
     fn in_words(&self, folders: usize) -> String {
         let counts = [
             (self.moved, "moved"),
+            (self.there, "already there"),
             (self.renamed, "renamed"),
             (self.copied, "copied"),
             (self.trashed, "in the trash now"),
@@ -612,15 +620,18 @@ impl Files<'_> {
                     who(was),
                     who(to),
                 );
-                if was != to {
+                let mut moved = if was == to {
+                    self.tally.there += 1;
+                    file
+                } else {
                     work.can_go_back(Back::MoveFile { id, to: was, now: Some(to) }, vec![told]).await?;
-                }
-                let change = ChangeFile { move_to: Some(to), whole: true, ..ChangeFile::default() };
-                let mut moved = files.change(viewer, id, change).await?;
+                    self.tally.moved += 1;
+                    let change = ChangeFile { move_to: Some(to), whole: true, ..ChangeFile::default() };
+                    files.change(viewer, id, change).await?
+                };
                 if let Some(name) = step.name.as_deref().filter(|name| *name != moved.name) {
                     moved = self.rename(moved, name).await?;
                 }
-                self.tally.moved += 1;
                 moved
             }
             FileChange::Copy => {
@@ -729,9 +740,9 @@ impl Job for ChangeFiles {
             is_private |= !secrecy(&touched).is_open();
             details += &step.title();
             for more in [&step.path, &step.name].into_iter().flatten().filter(|_| !touched.is_empty()) {
-                details += &format!(": {more}");
+                details += &format!(" to {more}");
             }
-            details += &format!("\n{}\n", listed(&touched));
+            details += &format!("\n{}\n\n", in_a_row(&touched));
             if let Some(to) = &to
                 && let Some(request) = before_sharing(work, &touched, to).await?
             {
@@ -745,7 +756,7 @@ impl Job for ChangeFiles {
             places.extend(step.folder);
             spots.extend(to);
         }
-        let details = first_words(details.trim_end(), LONGEST_PLAN);
+        let details = cut(details.trim_end(), LONGEST_PLAN);
         let reach = work.account.hub.files.reach(&places).await?;
         if let Some(request) = reaching_homes(is_private, &reach.owners, &reach.seen_by, details.clone()) {
             return Ok(Some(request));

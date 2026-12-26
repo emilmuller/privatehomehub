@@ -12,7 +12,8 @@ use std::{
 use hub_ai::{Error, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
-    Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Instead, LIMIT_REACHED, Made, WaitsFor,
+    Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Instead, LIMIT_REACHED, Made, STOPPED,
+    WaitsFor,
     computers::{ComputerCall, ComputerEvent, ComputerResult},
     record::Record,
     signed_out_of,
@@ -446,7 +447,8 @@ impl Thread {
         };
         let written = std::mem::take(&mut *lock(&draft));
         match answer {
-            Some(Ok(reply)) => {
+            Some(Ok(mut reply)) => {
+                tell_apart(self.path(), &mut reply);
                 let made = made(reply.usage);
                 self.take_answer(talk, run, reply, made).await?;
             }
@@ -757,7 +759,7 @@ impl Thread {
         let (books, id) = (&account.books, talk.shown.id);
         for call in books.calls(id).await?.iter().filter(|call| call.state != CallState::Done) {
             self.cancel(call);
-            books.call_done(call.id, "Stopped by the person.", true, &Extras::default()).await?;
+            books.call_done(call.id, STOPPED, true, &Extras::default()).await?;
         }
         self.file_results(talk).await?;
         account.hub.browsers.take_back(id).await;
@@ -1491,5 +1493,27 @@ pub async fn call_it(account: &Account, id: Uuid, title: &str) {
         account.note_title(&talk.shown).await;
         account.changed(CONVERSATIONS, id);
         account.show(talk.shown);
+    }
+}
+/// Gives calls another id if there was one with the same before. Some programs that run models begin to count anew with
+/// each answer, and then nobody could say which result belongs to which call.
+fn tell_apart<'a>(path: impl IntoIterator<Item = &'a Entry>, reply: &mut Reply) {
+    let earlier = path.into_iter().filter_map(|entry| match &entry.body {
+        Body::Ai { reply, .. } => Some(reply.calls().map(|call| call.id.clone())),
+        _ => None,
+    });
+    let mut taken: HashSet<String> = earlier.flatten().collect();
+    for part in &mut reply.parts {
+        let Part::Call(call) = part else { continue };
+        if taken.insert(call.id.clone()) {
+            continue;
+        }
+        let id = format!("call_{}", Uuid::now_v7().simple());
+        let originals = reply.original.iter_mut().flat_map(|original| &mut original.content);
+        for original in originals.filter(|original| original["id"] == *call.id) {
+            original["id"] = id.clone().into();
+        }
+        taken.insert(id.clone());
+        call.id = id;
     }
 }

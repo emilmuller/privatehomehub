@@ -1182,6 +1182,10 @@ impl Transcript {
             let all = all.child(how).opacity(openness);
             MotionReveal::new(("turn-steps", number), openness, all.into_any_element())
         });
+        // Whoever does not like what the answer did should not have to look for the way back.
+        let how = (!turn.deeds.is_empty()).then(|| self.how(number, turn, cx));
+        let back = how.as_ref().and_then(|how| how.update(cx, |how, cx| how.way_back(cx)));
+        let said = how.as_ref().and_then(|how| how.read(cx).said());
         let sources = acts::draw_sources(&format!("turn-{}-{number}", cx.entity_id()), &turn.sources, cx);
         div()
             .w_full()
@@ -1189,7 +1193,8 @@ impl Transcript {
             .flex_col()
             .items_start()
             .children(sources.map(|sources| div().w_full().max_w(px(WIDTH)).pl(px(8.)).pt(px(6.)).child(sources)))
-            .child(div().ml(px(8.)).children(words))
+            .child(div().ml(px(8.)).flex().flex_wrap().items_center().gap(px(4.)).children(words).children(back))
+            .child(smooth(("said", number)).children(said.map(|said| div().pl(px(8.)).py(px(4.)).child(said))))
             .children(more)
             .into_any_element()
     }
@@ -1569,7 +1574,7 @@ impl Transcript {
         let icon = match step.state {
             StepState::Running => AssistantIcon::new(("step-light", place), px(14.)).working(true).into_any_element(),
             StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text).into_any_element(),
-            StepState::Done => step.kind.icon().size(px(14.)).text_color(c.text_tertiary).into_any_element(),
+            _ => step.kind.icon().size(px(14.)).text_color(c.text_tertiary).into_any_element(),
         };
         let title = div()
             .id(("step", place))
@@ -1581,7 +1586,7 @@ impl Transcript {
             .child(div().min_w_0().child(step.words()))
             .children(facts)
             .children(changes::counts(added, removed, cx))
-            .children(step.has_failed().then(|| failure_note("Failed".into(), true, cx)))
+            .children(step.state.problem().map(|words| failure_note(words.into(), step.has_failed(), cx)))
             .when(has_more, |this| {
                 let chevron = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
                 this.child(chevron.size(px(12.)).flex_none().text_color(c.text_tertiary))
@@ -1683,10 +1688,15 @@ impl Transcript {
                                 let both = div().flex().flex_wrap().items_start().gap(px(12.));
                                 return this.child(both.child(words.scrolls()).children(page));
                             }
-                            _ => look::exact(&style)
-                                .id("details")
-                                .max_h(px(180.))
-                                .child(Code::asked(&call.name, &details).draw(("details", id.as_u128() as u64), cx)),
+                            _ => {
+                                let code = Code::asked(&call.name, &details);
+                                if code.language.is_none() {
+                                    plain(&details, &style).id("details").max_h(px(240.))
+                                } else {
+                                    let code = code.draw(("details", id.as_u128() as u64), cx);
+                                    look::exact(&style).id("details").max_h(px(180.)).child(code)
+                                }
+                            }
                         };
                         this.child(exactly.scrolls())
                     })
@@ -1929,6 +1939,20 @@ fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
         .bg(c.control)
         .hover(|this| this.bg(c.control_hover).border_color(c.accent_text.opacity(0.5)))
         .active(|this| this.bg(c.control_pressed))
+}
+
+/// What somebody is asked about, in sentences and lists.
+fn plain(text: &str, style: &Style) -> Div {
+    let c = &style.colors;
+    div()
+        .w_full()
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(10.))
+        .bg(c.subtle_hover)
+        .text_body(style)
+        .text_color(c.text)
+        .child(text.trim().to_owned())
 }
 
 /// Words that belong to somebody else or go out to them, the way a mail program shows an email: who and what about on top,

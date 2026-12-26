@@ -5269,8 +5269,7 @@ async fn it_organizes_all_files_at_once_and_all_of_it_can_be_undone() {
     let taxes = emil.create_folder(&taxes).await.unwrap();
 
     let of = |rest: usize| (0..MANY).filter(move |number| number % 3 == rest).map(|number| ids[number]);
-    let (policies, invoices, scans) =
-        (of(0).collect::<Vec<_>>(), of(1).collect::<Vec<_>>(), of(2).collect::<Vec<_>>());
+    let (policies, invoices, scans) = (of(0).collect::<Vec<_>>(), of(1).collect::<Vec<_>>(), of(2).collect::<Vec<_>>());
     let model = model(&emil, 100_000, {
         let (policies, invoices, scan) = (policies.clone(), invoices.clone(), scans[0]);
         move |seen| match seen.last() {
@@ -5315,7 +5314,10 @@ async fn it_organizes_all_files_at_once_and_all_of_it_can_be_undone() {
     assert_eq!(is_in(policies[7]).await, "House/Insurance");
     // The folder that was there already is the same one, however it is written.
     assert_eq!(is_in(invoices[7]).await, "Taxes/Invoices");
-    assert_eq!((is_in(scans[0]).await.as_str(), &*emil.file(scans[0]).await.unwrap().name), ("House", "Floor plan.txt"));
+    assert_eq!(
+        (is_in(scans[0]).await.as_str(), &*emil.file(scans[0]).await.unwrap().name),
+        ("House", "Floor plan.txt")
+    );
     assert_eq!(is_in(scans[1]).await, "");
 
     // All of it is one change, in the answer and in the activity, and nobody else sees it.
@@ -5332,10 +5334,14 @@ async fn it_organizes_all_files_at_once_and_all_of_it_can_be_undone() {
     assert_eq!(emil.change(done.id).await.unwrap().things.len(), 105);
     assert!(anna.change(done.id).await.is_err());
     assert!(done.things.iter().any(|thing| thing.name.starts_with("policy") && thing.fields[0].name == "Folder"));
-    let deeds: Vec<Uuid> = details.entries.iter().filter_map(|entry| match &entry.body {
-        EntryBody::Result { deed, .. } => *deed,
-        _ => None,
-    }).collect();
+    let deeds: Vec<Uuid> = details
+        .entries
+        .iter()
+        .filter_map(|entry| match &entry.body {
+            EntryBody::Result { deed, .. } => *deed,
+            _ => None,
+        })
+        .collect();
     assert!(deeds.contains(&done.id), "{deeds:?}");
     let hers = anna.recent_changes(None).await.unwrap().changes;
     assert!(hers.iter().all(|change| change.id != done.id), "{hers:#?}");

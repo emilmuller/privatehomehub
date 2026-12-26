@@ -26,10 +26,8 @@ impl Inside {
     async fn answer(&self, user: Uuid, request: HubRequest, largest: usize) -> anyhow::Result<(u16, Bytes)> {
         let who = self.vault.without_device(user).await?;
         let who = who.ok_or_else(|| anyhow::anyhow!("this account does not exist any more"))?;
-        let builder = Request::builder()
-            .method(request.method)
-            .uri(format!("/v1{}", request.path))
-            .extension(FromWithin(who));
+        let builder =
+            Request::builder().method(request.method).uri(format!("/v1{}", request.path)).extension(FromWithin(who));
         let request = match &request.body {
             Some(body) => builder.header(CONTENT_TYPE, "application/json").body(serde_json::to_vec(body)?.into())?,
             None => builder.body(Body::empty())?,
