@@ -232,7 +232,7 @@ impl Account {
     }
 
     /// The conversation that people can open to see more.
-    fn opens(&self, talk: &Conversation) -> Option<Uuid> {
+    pub fn opens(&self, talk: &Conversation) -> Option<Uuid> {
         match talk.kind {
             _ if !matches!(self.works_for, WorksFor::Person { .. } | WorksFor::Home) => None,
             ConversationKind::Helper => None,

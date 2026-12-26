@@ -28,6 +28,13 @@ pub enum Part {
 pub struct Package {
     pub part: Part,
     pub target: String,
+    #[serde(flatten)]
+    pub download: Download,
+}
+
+/// A file of a release.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Download {
     /// The name of the file next to `release.json`, or a whole address.
     pub file: String,
     pub size: u64,

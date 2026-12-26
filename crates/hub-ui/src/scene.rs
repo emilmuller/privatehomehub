@@ -10,6 +10,7 @@ use std::{
 
 use futures::{FutureExt, channel::oneshot, future::BoxFuture};
 use gpui_kit::{App, AppContext, Entity, Window};
+use hub_extras::Extra;
 use hub_scenes::{Shot, Spot, Stage};
 use hub_themes::Scene;
 use jiff::Timestamp;
@@ -66,7 +67,8 @@ pub(crate) fn show(
         _ => Good::Moving(TURNING),
     };
     let instead = scene.clone();
-    let set_up = move |card| set_up(scene.clone(), card);
+    let whole = scene.clone();
+    let set_up = move |card| set_up(whole.clone(), card);
     let direct = move |beat: crate::live::Beat, _: &mut Window, cx: &mut App| {
         let part = |since: f32, takes: f32| if beat.moves { (since / takes).min(1.) } else { 1. };
         let arrived = crate::motion::settle(part(beat.shown_for, ARRIVE));
@@ -84,7 +86,16 @@ pub(crate) fn show(
         let flies = arrived < 1. || (down > 0. && down < 1.);
         (shot, if flies { Good::Never } else { pace })
     };
-    cx.new(|cx| with(Live::new(set_up, direct, window, cx).or_show(move || hub_scenes::still(&instead))))
+    let is_missing = !is_here(&scene);
+    cx.new(|cx| {
+        let live = Live::new(set_up, direct, window, cx).or_show(move || hub_scenes::still(&instead));
+        with(live.which_takes_long(is_missing))
+    })
+}
+
+/// Whether the pictures that a scene is made of are on this computer. Otherwise they are downloaded when it is shown.
+pub(crate) fn is_here(scene: &Scene) -> bool {
+    hub_scenes::extra(scene).is_none_or(Extra::is_here)
 }
 
 /// A scene that was begun before there was a window for it.
@@ -92,7 +103,7 @@ static EXPECTED: Mutex<Option<(Scene, oneshot::Receiver<Stage>)>> = Mutex::new(N
 
 /// Begins to get a scene ready while there is no window yet, for when it is the first thing that somebody sees.
 pub fn expect_scene(scene: Scene) {
-    if scene == Scene::None {
+    if scene == Scene::None || !is_here(&scene) {
         return;
     }
     let (give, take) = oneshot::channel();
@@ -119,6 +130,9 @@ fn set_up(scene: Scene, card: Option<String>) -> BoxFuture<'static, anyhow::Resu
             && card.as_ref().is_none_or(|card| stage.gpu().name == *card)
         {
             return Ok(stage);
+        }
+        if let Some(extra) = hub_scenes::extra(&scene) {
+            extra.get_sometime().await;
         }
         Stage::new(&scene, Timestamp::now(), card.as_deref())
     }

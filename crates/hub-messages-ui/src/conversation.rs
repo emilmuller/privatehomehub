@@ -32,7 +32,9 @@ use hub_client::{
 };
 use hub_map_ui::MapView;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, glass, high, motion::Rise, pt,
+    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, PickedEmoji, StyledText, cheer, glass, high,
+    motion::{Rise, pop},
+    pt, smooth as smooth_room,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -51,8 +53,12 @@ use crate::{
 };
 
 pub const FACE: Pixels = px(32.);
+/// Between a face and the bubbles next to it.
+const GAP: Pixels = px(10.);
 /// How long a message shines after somebody was led to it.
 const SHINING: Duration = Duration::from_millis(1600);
+/// How long an emoji takes to come out of a message.
+const POP: Duration = Duration::from_millis(420);
 
 pub struct Conversation {
     pub id: Uuid,
@@ -67,6 +73,8 @@ pub struct Conversation {
     rows: Vec<Row>,
     /// When rows appeared that were not there from the beginning.
     born: HashMap<Key, Instant>,
+    /// The same for what people answered with an emoji.
+    reacted: HashMap<(Uuid, String), Instant>,
     scroller: Entity<MessageScrollerState>,
     held: Held,
     /// What the AI said, or is saying.
@@ -107,6 +115,14 @@ fn key(row: &Row) -> Option<Key> {
     }
 }
 
+fn reactions_of(row: &Row) -> impl Iterator<Item = (Uuid, &str)> {
+    let reactions = row.message().and_then(|message| match &message.body {
+        Body::Text { reactions, .. } => Some((message.id, reactions)),
+        _ => None,
+    });
+    reactions.into_iter().flat_map(|(id, reactions)| reactions.iter().map(move |(emoji, _)| (id, emoji.as_str())))
+}
+
 impl Conversation {
     pub fn new(id: Uuid, chats: Entity<Chats>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| Composer::new(id, chats.clone(), window, cx));
@@ -139,6 +155,7 @@ impl Conversation {
             chat: None,
             rows: Vec::new(),
             born: HashMap::new(),
+            reacted: HashMap::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom)),
             held: Held::default(),
             answers: HashMap::new(),
@@ -207,6 +224,13 @@ impl Conversation {
             for key in new[start..new_end].iter().filter_map(key).filter(|key| !known.contains(key)) {
                 self.born.insert(key, Instant::now());
             }
+            let before: HashSet<(Uuid, &str)> = self.rows[start..old_end].iter().flat_map(reactions_of).collect();
+            let now: HashSet<(Uuid, &str)> = new[start..new_end].iter().flat_map(reactions_of).collect();
+            // Those of a message that is new come along with it.
+            let came = now.difference(&before).filter(|(message, _)| known.contains(&Key::Message(*message)));
+            let came: Vec<_> = came.map(|(message, emoji)| ((*message, (*emoji).to_owned()), Instant::now())).collect();
+            self.reacted.retain(|_, since| since.elapsed() < POP * 2);
+            self.reacted.extend(came);
         }
         let is_same_length = old_end == new_end && {
             let (old, new) = (&self.rows[start..old_end], &new[start..new_end]);
@@ -479,7 +503,7 @@ impl Conversation {
             Body::Text { reactions, answers, .. } => (reactions.as_slice(), answers.as_ref()),
             _ => (&[][..], None),
         };
-        let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, cx));
+        let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, window, cx));
         let quote = answers.map(|quote| self.quote(quote, id, Side::Ai, cx));
         let whole = transcript.update(cx, |this, cx| {
             this.goes_on_with(next);
@@ -526,7 +550,7 @@ impl Conversation {
             .child(whole);
         let line = div().group(group).w_full().flex().items_center().gap(px(6.)).child(words).child(tools);
         let column = div().flex_1().min_w_0().flex().flex_col().children(name).child(line);
-        div().w_full().flex().items_start().gap(px(10.)).child(face).child(column).into_any_element()
+        div().w_full().flex().items_start().gap(GAP).child(face).child(column).into_any_element()
     }
 
     /// Of the name of whoever said this. That of another home has the colour of its home.
@@ -563,8 +587,12 @@ impl Conversation {
             Body::Text { reactions, kept, .. } => (reactions.as_slice(), kept.as_slice()),
             _ => (&[][..], &[][..]),
         };
-        let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, cx));
+        let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, window, cx));
         let has_reactions = reactions.is_some();
+        // On the side of the bubble, and what comes next makes room for them.
+        let is_mine = message.is_mine;
+        let below = |it: AnyElement| div().w_full().flex().when(is_mine, |this| this.justify_end()).child(it);
+        let reactions = smooth_room(("reactions", id)).children(reactions.map(below));
         let kept: Vec<_> = same_memos(kept).into_iter().map(|kept| self.kept(&kept, cx)).collect();
         let bubble = self.bubble(said, side, window, cx);
         let tools = self.tools(message, group.clone(), cx);
@@ -577,7 +605,7 @@ impl Conversation {
             div()
                 .flex()
                 .gap(px(8.))
-                .px(px(8.))
+                .px(px(16.))
                 .pt(px(if has_reactions { 2. } else { 5. }))
                 .text_caption(&style)
                 .text_color(if has_failed { c.critical } else { c.text_tertiary })
@@ -609,37 +637,56 @@ impl Conversation {
                 .text_color(color)
                 .child(writer_of(message))
         });
+        // Every message says when it was once somebody points at it.
+        let time = said.note.is_none().then(|| {
+            div()
+                .flex_none()
+                .text_caption(&style)
+                .text_color(c.text_tertiary)
+                .opacity(0.)
+                .group_hover(group.clone(), |this| this.opacity(1.))
+                .child(said.time.clone())
+        });
         let line = div()
             .group(group)
-            .w_full()
+            .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(px(6.))
             .when(message.is_mine, |this| this.flex_row_reverse())
             .child(bubble)
-            .child(tools);
-        let column = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .map(|this| if message.is_mine { this.items_end() } else { this.items_start() })
-            .children(name)
-            .child(line)
-            .children(reactions)
-            .children(kept)
-            .children(note);
-        let front = (!message.is_mine && !is_direct).then(|| {
-            // Next to the last bubble, not next to the time under it.
-            let below = if said.note.is_some() { px(22.) } else { px(0.) };
-            div().flex_none().w(FACE).flex().flex_col().justify_end().pb(below).when(said.closes, |this| {
+            .child(tools)
+            .children(time);
+        // Next to the last bubble, not next to what is under it.
+        let has_front = !is_mine && !is_direct;
+        let front = has_front.then(|| {
+            div().flex_none().w(FACE).flex().flex_col().justify_end().when(said.closes, |this| {
                 this.child(match side {
                     Side::Ai => ai_face(id, message.home.as_deref(), FACE, false, cx),
                     _ => Avatar::new(message.name.clone()).of(message.person).size(FACE).into_any_element(),
                 })
             })
         });
-        div().w_full().flex().gap(px(10.)).children(front).child(column).into_any_element()
+        let beside = if has_front { FACE + GAP } else { px(0.) };
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .children(name.map(|name| div().pl(beside).child(name)))
+            .child(div().w_full().flex().gap(GAP).children(front).child(line))
+            .child(
+                div()
+                    .w_full()
+                    .pl(beside)
+                    .flex()
+                    .flex_col()
+                    .map(|this| if is_mine { this.items_end() } else { this.items_start() })
+                    .child(reactions)
+                    .children(kept)
+                    .child(smooth_room(("note", id)).children(note.map(|note| below(note.into_any_element())))),
+            )
+            .into_any_element()
     }
 
     fn bubble(&mut self, said: &Said, side: Side, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -829,6 +876,7 @@ impl Conversation {
         &self,
         message: &Message,
         reactions: &[(String, Vec<hub_client::messenger::Address>)],
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let style = cx.style();
@@ -836,11 +884,27 @@ impl Conversation {
         let me = self.chats.read(cx).me();
         let pills = reactions.iter().enumerate().map(|(index, (emoji, people))| {
             let is_mine = me.is_some_and(|me| people.contains(&me));
+            let id = number(message.id).wrapping_add(index as u64);
+            // It goes by the time, because the list forgets what is out of view.
+            let since = self.reacted.get(&(message.id, emoji.clone())).map(Instant::elapsed);
+            let t = since.filter(|_| !cx.reduce_motion()).map_or(1., |since| since.as_secs_f32() / POP.as_secs_f32());
+            if t < 1. {
+                window.request_animation_frame();
+            }
+            let cheers = cheer(Cheer::Hearts, usize::from(t < 1.5 && emoji == QUICK[0]), pt(18.));
+            let sign = div()
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(pt(18.))
+                .child(div().text_emoji(pt(15.) * pop(t.min(1.))).child(emoji.clone()))
+                .children(cheers);
             let (message, chosen) = (message.clone(), emoji.clone());
             let names = people.iter().filter_map(|person| Some(first_name(&self.chat.as_ref()?.member(*person)?.name)));
             let names: Vec<&str> = names.collect();
             div()
-                .id(("reaction", number(message.id).wrapping_add(index as u64)))
+                .id(("reaction", id))
                 .role(Role::Button)
                 .aria_label(format!("{emoji} from {}", names.join(", ")))
                 .flex()
@@ -858,7 +922,7 @@ impl Conversation {
                     cx.stop_propagation();
                     this.react(&message, &chosen, cx);
                 }))
-                .child(div().text_emoji(pt(15.)).child(emoji.clone()))
+                .child(sign)
                 .when(people.len() > 1, |this| {
                     this.child(div().text_caption(&style).text_color(c.text).child(people.len().to_string()))
                 })
@@ -900,7 +964,7 @@ impl Conversation {
             .flex()
             .items_center()
             .gap(px(6.))
-            .pl(px(9.))
+            .pl(px(16.))
             .pt(px(4.))
             .text_caption(&style)
             .text_color(c.text_tertiary)

@@ -3,12 +3,13 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, FontWeight, Role, SharedString, Window, div, px, relative};
-use hub_app::{HomePeople, show, words::capital};
+use hub_app::{HomePeople, words::capital};
 use hub_calendar_ui::Birthday;
 use hub_ui::{ActiveStyle, Avatar, Card, StyledText};
 use jiff::civil::{Date, date};
+use uuid::Uuid;
 
-use super::{first_name, person};
+use super::first_name;
 
 /// When it is, seen from today, such as `Emma turns 15 in 16 days`.
 pub fn soon(birthday: &Birthday, today: Date, cx: &App) -> Option<String> {
@@ -22,7 +23,13 @@ pub fn soon(birthday: &Birthday, today: Date, cx: &App) -> Option<String> {
     })
 }
 
-pub fn draw(birthdays: &[Birthday], today: Date, cx: &App) -> impl IntoElement + use<> {
+/// `open` goes to the page of somebody.
+pub fn draw<Open: Fn(Uuid, &mut App) + Clone + 'static>(
+    birthdays: &[Birthday],
+    today: Date,
+    open: Open,
+    cx: &App,
+) -> impl IntoElement + use<Open> {
     let style = cx.style();
     let c = &style.colors;
     let next = birthdays.iter().min_by_key(|birthday| birthday.day);
@@ -36,7 +43,8 @@ pub fn draw(birthdays: &[Birthday], today: Date, cx: &App) -> impl IntoElement +
             let words = format!("{} {} on {}", first_name(&name), birthday.words, birthday.day.strftime("%A %-d %B"));
             let words = SharedString::from(words);
             let is_next = next.is_some_and(|next| next.person == id);
-            let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| show(person::thing(id, cx), cx);
+            let open = open.clone();
+            let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| open(id, cx);
             Some(
                 div()
                     .id(gpui_kit::ElementId::Uuid(id))
@@ -54,7 +62,7 @@ pub fn draw(birthdays: &[Birthday], today: Date, cx: &App) -> impl IntoElement +
                             .rounded_full()
                             .border_2()
                             .border_color(if is_next { c.accent } else { gpui_kit::transparent_black() })
-                            .child(Avatar::new(name).of(id).size(px(34.))),
+                            .child(Avatar::new(name).of(id).size(px(34.)).travels()),
                     )
                     .child(
                         div()

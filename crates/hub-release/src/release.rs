@@ -3,7 +3,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, Fingerprint, Package, Part, ReleaseKey, Result, TARGET, TRUSTED,
+    Download, Error, Fingerprint, Package, Part, ReleaseKey, Result, TARGET, TRUSTED,
     key::{PublicKeys, Signatures},
 };
 
@@ -16,6 +16,10 @@ pub struct Release {
     #[serde(default)]
     pub news: Vec<String>,
     pub packages: Vec<Package>,
+    /// What an app gets only when somebody needs it, such as the picture of a background. See `hub-extras`. A part of its
+    /// own for each would not do: programs from before could not read the release then.
+    #[serde(default)]
+    pub extras: Vec<Download>,
 }
 
 /// A release as it travels, in a file called `release.json`.
@@ -71,6 +75,7 @@ mod tests {
             made: "2026-12-24T18:00:00Z".parse().unwrap(),
             news: vec!["Snow on the first page".into()],
             packages: vec![],
+            extras: vec![],
         }
     }
 

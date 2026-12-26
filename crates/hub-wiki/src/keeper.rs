@@ -12,6 +12,7 @@ use crate::{
     MEMOS, Result, Wiki, WikiError,
     check::{Doubt, Ground, doubt, proven},
     edit::{Draft, NewLine, Why},
+    overtaken::Since,
     page::{Cited, Line, Sight, Source, is_the_end_of, known_as, sources_by_id, text_of},
     refused, sources,
     text::heading,
@@ -132,6 +133,9 @@ pub struct Due {
 /// How much of a source is repeated to whoever should look at it once more, in characters.
 const LONGEST_REMINDER: usize = 200;
 
+/// So many lines of other pages are named that may be wrong after a change.
+const MOST_OTHERS: usize = 5;
+
 /// Nobody reads the end of a longer page on the web either.
 const LONGEST_WEB_PAGE: usize = 200_000;
 
@@ -215,7 +219,7 @@ impl Wiki {
         if draft.about().is_none() && !draft.lines.is_empty() {
             pen.notes.push("The page does not say yet what someone finds there. Add that with about.".into());
         }
-        let (page, notes, sources) = (draft.page.id, pen.notes, pen.sources.into_values().collect::<Vec<_>>());
+        let (page, mut notes, sources) = (draft.page.id, pen.notes, pen.sources.into_values().collect::<Vec<_>>());
         if draft.lines.is_empty() {
             if write.page.is_none() {
                 return Err(refused("A new page needs a line"));
@@ -224,8 +228,20 @@ impl Wiki {
         }
         let why = Why { says: &write.why, private: write.private, sources: &sources };
         let has_changed = draft.is_changed();
-        let version = draft.finish(self, None, why).await? as u32;
-        Ok(Written { page, version, has_changed, lines, notes })
+        let version = draft.finish(self, None, why).await?;
+        if has_changed {
+            let others = self.overtaken_by(self, Since::Version(page, version), sight).await?;
+            notes.extend(others.iter().take(MOST_OTHERS).map(|other| {
+                format!(
+                    "Line {} of “{}” still says “{}”. If that is wrong now, change it there as well, or remove it if one \
+                     page is enough.",
+                    other.number,
+                    other.name,
+                    begin(&other.text)
+                )
+            }));
+        }
+        Ok(Written { page, version: version as u32, has_changed, lines, notes })
     }
 
     async fn folders(&self, sight: Sight) -> Result<BTreeSet<String>> {

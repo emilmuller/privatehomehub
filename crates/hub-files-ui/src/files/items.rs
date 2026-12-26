@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::{
     Explorer, as_photo, date_of,
-    deeds::is_cut,
+    deeds::{Deed, is_cut},
     grid::Grid,
     habits::{Look, View},
     icon_of,
@@ -268,8 +268,12 @@ impl Explorer {
                 .child(Field::new(&renaming.input, "Name").bare())
                 .into_any_element(),
             _ => {
-                let name = div().text_body(&cx.style()).truncate().child(file.title().to_owned());
-                if centered { name.text_center().into_any_element() } else { name.into_any_element() }
+                let name = div().text_body(&cx.style()).child(file.title().to_owned());
+                match centered {
+                    // There is room for a second line under a large picture.
+                    true => name.text_center().line_clamp(2).text_ellipsis().into_any_element(),
+                    false => name.truncate().into_any_element(),
+                }
             }
         }
     }
@@ -356,6 +360,12 @@ impl Explorer {
             .h(px(picture))
             .pt(px(4.))
             .child(self.drawing(file, size, window, cx));
+        // Under a small picture there is no room for when it was changed as well.
+        let about = match file.kind {
+            FileKind::Folder => self.about(file),
+            _ if file.within.is_some() || picture > 150. => self.about(file),
+            _ => words::size(file.size as i64),
+        };
         let is_opening = self.opening == Some(id);
         self.item(index, file, cx)
             .flex()
@@ -371,11 +381,11 @@ impl Explorer {
                 div()
                     .flex()
                     .flex_col()
-                    .justify_center()
                     .flex_1()
+                    .pt(px(6.))
                     .px(px(5.))
                     .child(self.name(file, true, cx))
-                    .child(div().text_center().text_caption(&style).truncate().child(self.about(file))),
+                    .child(div().text_center().text_caption(&style).truncate().child(about)),
             )
             .when(is_opening, |this| {
                 this.child(div().absolute().top(px(8.)).right(px(8.)).child(progress_ring("opening", px(16.), cx)))
@@ -644,7 +654,13 @@ impl Explorer {
             self.look_aside(cx);
         }
         let files = self.all_chosen();
-        let deeds = self.deeds(&files, cx);
+        let mut deeds = self.deeds(&files, cx);
+        if files.len() == 1 {
+            // With the other ways to see what is in it.
+            let opens = [Deed::Open, Deed::Tab, Deed::Apart, Deed::Elsewhere, Deed::Document];
+            let after = deeds.iter().take_while(|deed| opens.contains(deed)).count();
+            deeds.insert(after, Deed::Preview);
+        }
         let options: Vec<Picked> = deeds.iter().map(|deed| deed.picked()).collect();
         let page = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {

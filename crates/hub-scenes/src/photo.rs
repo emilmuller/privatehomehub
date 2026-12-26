@@ -1,11 +1,13 @@
 //! Photographs in which something moves.
 
+use std::borrow::Cow;
+
 use anyhow::{Context, Result};
 use hub_gpu::{COLOUR, Gpu, Painter, Paper, wgpu};
 use hub_themes::{Air, Moves, Photo};
 use image::{DynamicImage, ImageFormat};
 
-use crate::Shot;
+use crate::{Shot, files};
 
 /// A photograph on the graphics card.
 pub(crate) struct Hung {
@@ -22,48 +24,30 @@ pub(crate) struct Hung {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Shown([[f32; 4]; 4]);
 
-/// The photograph as it is.
-pub(crate) fn file(name: &str) -> Option<&'static [u8]> {
-    files(name).map(|[photo, ..]| photo)
+/// The photograph as it is, if it is on this computer.
+pub(crate) fn file(name: &str) -> Option<Cow<'static, [u8]>> {
+    files(name).ok()?.read(&format!("{name}.jpg")).ok()
 }
 
-/// The photograph, its sky, and what moves in it. `photos/prepare.py` makes them.
-fn files(name: &str) -> Option<[&'static [u8]; 3]> {
-    macro_rules! file {
-        ($($name:literal),+) => { include_bytes!(concat!("../photos/", $($name),+, ".jpg")).as_slice() };
-    }
-    macro_rules! files {
-        ($name:literal) => {
-            [file!($name), &[], file!($name, "-parts")]
-        };
-        ($name:literal with air) => {
-            [file!($name), file!($name, "-air"), file!($name, "-parts")]
-        };
-    }
-    Some(match name {
-        "northern-lights" => files!("northern-lights" with air),
-        "winter" => files!("winter" with air),
-        "spring" => files!("spring"),
-        "summer" => files!("summer" with air),
-        "autumn" => files!("autumn" with air),
-        "christmas" => files!("christmas" with air),
-        "diwali" => files!("diwali"),
-        _ => return None,
-    })
+/// The sky of the photograph. Where the air stands still, there is none.
+fn air(name: &str) -> String {
+    format!("{name}-air.jpg")
 }
 
 impl Hung {
     pub fn new(photo: Photo, gpu: &Gpu) -> Result<Self> {
-        let files = files(photo.name).with_context(|| format!("there is no photo {}", photo.name))?;
-        let read = |file: &[u8]| -> Result<DynamicImage> {
-            // A photo in which the air stands still has no sky of its own.
-            Ok(match file {
-                [] => DynamicImage::new_rgb8(1, 1),
-                file => image::load_from_memory_with_format(file, ImageFormat::Jpeg)?,
-            })
+        let (name, files) = (photo.name, &files(photo.name)?);
+        let read = |file: String| -> Result<DynamicImage> {
+            Ok(image::load_from_memory_with_format(&files.read(&file)?, ImageFormat::Jpeg)?)
         };
+        let sky = move |file: String| if files.has(&file) { read(file) } else { Ok(DynamicImage::new_rgb8(1, 1)) };
         std::thread::scope(|scope| {
-            let pictures = files.map(|file| scope.spawn(move || read(file)));
+            // `photos/prepare.py` makes them.
+            let pictures = [
+                scope.spawn(move || read(format!("{name}.jpg"))),
+                scope.spawn(move || sky(air(name))),
+                scope.spawn(move || read(format!("{name}-parts.jpg"))),
+            ];
             let shader = gpu.shader(include_str!("photo.wgsl"));
             let painter = gpu.painter(&shader, ["corner", "picture"], COLOUR, None);
             let pictures = pictures
@@ -129,9 +113,9 @@ mod tests {
     fn every_photo_is_there() {
         for theme in themes() {
             if let Scene::Photo(photo) = theme.scene {
-                let [picture, air, _] = files(photo.name).unwrap_or_else(|| panic!("{} has no photo", theme.id));
-                assert!(!picture.is_empty());
-                assert_eq!(photo.air.is_some(), !air.is_empty(), "{}", theme.id);
+                let files = files(photo.name).unwrap_or_else(|error| panic!("{}: {error}", theme.id));
+                assert!(files.has(&format!("{}.jpg", photo.name)), "{}", theme.id);
+                assert_eq!(photo.air.is_some(), files.has(&air(photo.name)), "{}", theme.id);
             }
         }
     }

@@ -67,7 +67,7 @@ impl Render for Jobs {
                     .gap(px(16.))
                     .child(section("Scheduled tasks", asked))
                     .child(self.tasks.clone())
-                    .child(section("Activity", words).pt(px(16.)))
+                    .child(section("Suggestions", words).pt(px(16.)))
                     .child(self.noticed.clone()),
             ),
         )

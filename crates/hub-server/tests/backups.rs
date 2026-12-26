@@ -68,6 +68,7 @@ async fn a_hub_survives_the_loss_of_its_computer() {
         address: None,
         key: Some("key for the AI".into()),
         has_key: true,
+        account: None,
     };
     let ai = AiSettings { providers: vec![provider], ..AiSettings::default() };
     emil.ai().change_settings(&ai).await.unwrap();

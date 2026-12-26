@@ -200,7 +200,7 @@ impl Activity {
         };
         let service = || {
             let known = self.post.read(cx).mailbox(entry.mailbox).map(|mailbox| words::service(mailbox).to_owned());
-            known.unwrap_or_else(|| "your mail service".into())
+            known.unwrap_or_else(|| "your email provider".into())
         };
         let assistant = || {
             let face = HomeAssistant::face(("face", index), px(FACE), cx).into_any_element();

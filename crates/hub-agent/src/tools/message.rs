@@ -233,22 +233,23 @@ impl Job for SendMessage {
             Way::Chat(chat) => (chat.id, &chat.title),
             Way::Assistant(neighbour) => (neighbour.account, &neighbour.name),
         };
-        // To other homes always. At home, once there is something private that could slip in, if they want to see it, or if
-        // they have not asked for it.
-        let is_sure = has_guests || work.is_private() || work.talk.asks_first;
-        let is_own = !consent::of_the_talk(&work.account).is_open();
-        if !is_sure && is_own {
+        // To other homes always, and if they want to see it. At home if they have not asked for it, or if something private
+        // could slip in.
+        let is_sure = has_guests || work.talk.asks_first;
+        let knows_more = work.is_private();
+        let needs_consent = knows_more || !consent::of_the_talk(&work.account).is_open();
+        if !is_sure && needs_consent {
             let to = match &way {
                 Way::Chat(_) => vec![],
                 Way::Assistant(neighbour) => vec![Spot::New(vec![neighbour.person])],
             };
             let what = format!("A message to {name}: {}", input.text);
-            let plan = consent::Plan { who: name, what: &what, is_question: input.answer.is_some() };
+            let plan = consent::Plan { who: name, what: &what, is_question: input.answer.is_some(), knows_more };
             if consent::is_wanted(work, &to, &plan).await? {
                 return Ok(None);
             }
         }
-        Ok((is_sure || is_own).then(|| Request {
+        Ok((is_sure || needs_consent).then(|| Request {
             keys: vec![format!("message:{id}:{name}")],
             question: format!("Send this to {name}?"),
             details: input.text.clone(),

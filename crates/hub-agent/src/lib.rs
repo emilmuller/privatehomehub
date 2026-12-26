@@ -10,6 +10,7 @@ mod begun;
 mod books;
 mod chat;
 mod children;
+mod claims;
 mod clock;
 mod computers;
 mod context;
@@ -30,6 +31,7 @@ mod minutes;
 mod own;
 mod parcels;
 mod people;
+mod plans;
 mod post;
 mod previews;
 mod projects;
@@ -74,6 +76,7 @@ use std::{
 };
 
 use futures::future::BoxFuture;
+use hub_accounts::Accounts;
 use hub_ai::{Effort, Message, Model, Piece, Reply, Request, Stop, ToolDefinition};
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach};
@@ -114,6 +117,8 @@ pub struct Setup {
     pub era: Era,
     /// Where the keys of the providers are kept.
     pub safe: Safe,
+    /// Where people sign in to use a subscription that they have with a provider.
+    pub accounts: Accounts,
     pub home: Home,
     pub restore_points: RestorePoints,
     pub databases: AccountDatabases,
@@ -221,8 +226,7 @@ impl Shared {
             }
             on_piece(piece);
         };
-        let (spending, limits, person) = self.purse(&who.payer);
-        let reply = spending.reply((limits, person), &who.model, request, on_piece).await;
+        let reply = self.ask(who, request, on_piece).await;
         if let Some(recorded) = recorded {
             let took = began.elapsed().as_millis() as u64;
             let answer = reply.as_ref().map(|reply| (reply, journal::made(who, request, reply.usage, took)));
@@ -233,6 +237,26 @@ impl Shared {
             Err(error) => self.standins.failed(who, error),
         }
         reply
+    }
+
+    async fn ask(
+        &self,
+        who: &Candidate,
+        request: &Request<'_>,
+        mut on_piece: impl FnMut(Piece) + Send,
+    ) -> hub_ai::Result<Reply> {
+        let (spending, limits, person) = self.purse(&who.payer);
+        let Payer::Person(own) = &who.payer else {
+            return spending.reply((limits, person), &who.model, request, on_piece).await;
+        };
+        for again in [false, true] {
+            let model = Model { endpoint: own.endpoint_of(who, again).await?, ..who.model.clone() };
+            match spending.reply((limits, person), &model, request, &mut on_piece).await {
+                Err(hub_ai::Error::NotAllowed(_)) if model.endpoint.plan && !again => {}
+                reply => return reply,
+            }
+        }
+        unreachable!("the second time is the last")
     }
 
     /// Why there is no use in asking this one now.
@@ -376,7 +400,7 @@ impl Agents {
             era: setup.era,
             spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
             seal: Seal::new(setup.safe.clone()),
-            own: own::Shelf::new(folder, setup.safe.clone(), !setup.only_public_web)?,
+            own: own::Shelf::new(folder, setup.safe.clone(), setup.accounts, !setup.only_public_web)?,
             settings: Settings::open(setup.settings_file.clone(), setup.safe, settings::OF_THE_HOME)?,
             standins: Standins::default(),
             internet: Internet::new(setup.only_public_web)?,

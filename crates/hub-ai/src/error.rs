@@ -24,6 +24,18 @@ pub enum Error {
 }
 
 impl Error {
+    /// What the provider said. Empty if there is nothing to add.
+    pub fn said(&self) -> &str {
+        match self {
+            Self::Unavailable { message, .. }
+            | Self::Unreachable(message)
+            | Self::NoCredit(message)
+            | Self::NotAllowed(message)
+            | Self::Rejected(message) => message,
+            Self::TooLong | Self::LimitReached => "",
+        }
+    }
+
     pub(crate) fn unavailable(message: impl ToString) -> Self {
         Self::Unavailable { message: message.to_string(), retry_after: None }
     }

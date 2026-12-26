@@ -76,22 +76,20 @@ impl<const PART: usize> Job for Use<PART> {
         // Whether it asks in any case, or only if nobody wanted it.
         let is_sure = match (deed.effect, &told) {
             (Effect::Looks | Effect::Mine, _) => return Ok(None),
-            // Whoever gets to see it may know all that this conversation knows, and the thing itself.
-            (Effect::Shared, Some(told)) => {
-                let secrecy = work.secrecy().and(so_far(work, deed, &input.input).await?);
-                !told.may_know(account, &secrecy)
-            }
+            // They see something that is there already and was not for them.
+            (Effect::Shared, Some(told)) => !told.may_know(account, &so_far(work, deed, &input.input).await?),
             (Effect::Shared, None) => work.is_private(),
             (Effect::Final, _) => true,
         };
         let question = format!("{}?", input.what.trim_end_matches(['.', '?', '!']));
         let details = details(account, deed, &input.input).await?;
         if !is_sure {
-            let Some(told) = told.filter(|told| !told.may_know(account, &consent::of_the_talk(account))) else {
-                return Ok(None);
-            };
+            let knows_more = told.as_ref().is_some_and(|told| !told.may_know(account, &work.secrecy()));
+            let is_news = |told: &Spot| knows_more || !told.may_know(account, &consent::of_the_talk(account));
+            let Some(told) = told.filter(is_news) else { return Ok(None) };
             let (who, what) = (told.who(account).await?, format!("{question}\n{details}"));
-            if consent::is_wanted(work, &[told], &Plan { who: &who, what: &what, is_question: false }).await? {
+            let plan = Plan { who: &who, what: &what, is_question: false, knows_more };
+            if consent::is_wanted(work, &[told], &plan).await? {
                 return Ok(None);
             }
         }
@@ -145,8 +143,8 @@ impl<const PART: usize> Job for Use<PART> {
 /// Who gets to see what a deed is about, if it says so. The AI can name people and groups here as everywhere else.
 async fn audience(work: &Work, input: &Map<String, Value>) -> Result<Option<(&'static str, Spot)>, Failure> {
     for name in ["audience", "space"] {
-        if let Some(text) = input.get(name).and_then(Value::as_str) {
-            return Ok(Some((name, Place::from(text.to_owned()).find(&work.account).await?)));
+        if let Some(place) = input.get(name).and_then(|who| Place::deserialize(who).ok()) {
+            return Ok(Some((name, place.find(&work.account).await?)));
         }
     }
     Ok(None)

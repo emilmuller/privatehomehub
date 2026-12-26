@@ -2,20 +2,16 @@
 
 use std::fmt::Write;
 
-use hub_design::{BODY, Rgba, Scheme, Surface, Use};
+use hub_design::{BODY, Measure, Rgba, Scheme, Surface, Use, has_even_digits, is_plain_icon};
 use hub_emoji::{Emoji, find};
 use hub_icons::Layer;
 use hub_protocol::{
-    design::{Align, Drawing, Fill, Ink, Length, Node, Order, Paint, Role, Span, Tone},
+    design::{Align, Amount, Drawing, Fill, Ink, Length, Node, Order, Paint, Role, Span, Tone},
     screens::Part,
 };
 use jiff::Timestamp;
 
-use crate::drawn;
-
-/// The longer side of the pictures in it, in pixels.
-const DRAWING: f32 = 1000.;
-const ICON: f32 = 96.;
+use crate::{FACES, SCALE, drawn, ready_made};
 
 /// The longest emoji are families, with this many signs.
 const LONGEST_EMOJI: usize = 12;
@@ -31,21 +27,73 @@ pub struct Page {
 struct Around {
     on: Surface,
     ink: Ink,
+    words: Words,
+    in_row: bool,
+}
+
+/// How words look that say nothing about it themselves.
+#[derive(Clone, Copy)]
+struct Words {
     size: f32,
     weight: u16,
-    in_row: bool,
+    /// All digits are as wide as each other.
+    even: bool,
+}
+
+impl Words {
+    fn inside(self, node: &Node) -> Self {
+        let text = &node.text;
+        Self {
+            size: text.size.unwrap_or(self.size),
+            weight: text.weight.unwrap_or(self.weight),
+            even: text.even.unwrap_or(self.even),
+        }
+    }
+}
+
+/// Measures words in the fonts of the picture.
+struct Ruler;
+
+impl Measure for Ruler {
+    type Words = Words;
+
+    fn inside(&self, around: &Words, node: &Node) -> Words {
+        around.inside(node)
+    }
+
+    fn width(&self, text: &str, span: &Span, words: &Words) -> f32 {
+        let face = match span.weight.unwrap_or(words.weight) {
+            0..500 => &FACES[0],
+            500..600 => &FACES[1],
+            _ => &FACES[2],
+        };
+        let wide = |letter: char| match face.glyph_index(letter).and_then(|glyph| face.glyph_hor_advance(glyph)) {
+            Some(wide) => f32::from(wide) / f32::from(face.units_per_em()),
+            // An emoji, or a letter of another font.
+            None => 1.15,
+        };
+        (text.chars().map(wide).sum::<f32>() * words.size).ceil()
+    }
 }
 
 struct Writer<'s> {
     scheme: &'s Scheme,
+    /// How wide all of it is, in points.
+    width: f32,
     now: Timestamp,
     outline: &'s dyn Fn(&Part) -> String,
     html: String,
     pictures: Vec<Vec<u8>>,
 }
 
-pub fn write(parts: &[Part], scheme: &Scheme, edge: f32, now: Timestamp, outline: &dyn Fn(&Part) -> String) -> Page {
-    let mut writer = Writer { scheme, now, outline, html: String::with_capacity(4096), pictures: vec![] };
+pub fn write(
+    parts: &[Part],
+    scheme: &Scheme,
+    (width, edge): (f32, f32),
+    now: Timestamp,
+    outline: &dyn Fn(&Part) -> String,
+) -> Page {
+    let mut writer = Writer { scheme, width, now, outline, html: String::with_capacity(4096), pictures: vec![] };
     let _ = write!(
         writer.html,
         "<!doctype html><html><head><style>* {{ box-sizing: border-box; }} html, body {{ margin: 0; }}
@@ -55,8 +103,12 @@ pub fn write(parts: &[Part], scheme: &Scheme, edge: f32, now: Timestamp, outline
         scheme.page,
         scheme.text.over(scheme.page),
     );
-    let around =
-        Around { on: Surface::theme(scheme.page), ink: Ink::role(Role::Text), size: BODY, weight: 400, in_row: false };
+    let around = Around {
+        on: Surface::theme(scheme.page),
+        ink: Ink::role(Role::Text),
+        words: Words { size: BODY, weight: 400, even: false },
+        in_row: false,
+    };
     parts.iter().for_each(|part| writer.part(part, &around));
     writer.html.push_str("</div></body></html>");
     Page { html: writer.html, pictures: writer.pictures }
@@ -72,7 +124,20 @@ impl Writer<'_> {
                 parts.iter().for_each(|part| self.part(part, around));
                 self.html.push_str("</div>");
             }
-            // Those that are ready-made look good by themselves, so it is enough to know where they are.
+            Part::Grid { parts, width } if parts.iter().any(has_design) => {
+                let least = width.unwrap_or(210.).clamp(120., 600.);
+                self.html.push_str("<div style=\"display:flex;flex-wrap:wrap;gap:16px\">");
+                for part in parts {
+                    let _ = write!(self.html, "<div style=\"flex:1 1 0;min-width:{least}px\">");
+                    self.part(part, around);
+                    self.html.push_str("</div>");
+                }
+                self.html.push_str("</div>");
+            }
+            _ if let Some(node) = ready_made::drawn(part, self.scheme.dark) => {
+                self.node(&node, &Around { in_row: false, ..*around })
+            }
+            // The others look good by themselves, so it is enough to know where they are.
             _ => {
                 let line = self.scheme.paint(Ink::role(Role::Line), Use::Line, &around.on);
                 let quiet = self.scheme.paint(Ink::role(Role::Quiet), Use::Words, &around.on);
@@ -92,15 +157,14 @@ impl Writer<'_> {
         let inner = Around {
             on,
             ink: inked(around.ink, paint.color),
-            size: node.text.size.unwrap_or(around.size),
-            weight: node.text.weight.unwrap_or(around.weight),
+            words: around.words.inside(node),
             in_row: matches!(node.place.order, Order::Right | Order::Left),
         };
         let mut look = String::new();
         self.placed(&mut look, node, around);
         self.painted(&mut look, paint, &around.on);
         typed(&mut look, node);
-        let is_large = hub_design::is_large(inner.size, inner.weight);
+        let is_large = hub_design::is_large(inner.words.size, inner.words.weight);
         let use_ = if is_large || node.icon.is_some() { Use::LargeWords } else { Use::Words };
         let ink = self.scheme.paint(inner.ink, use_, &on);
         let _ = write!(look, "color:{ink};");
@@ -110,11 +174,16 @@ impl Writer<'_> {
                 words.iter().for_each(|span| self.span(span, &inner, use_));
             }
             Node { icon: Some(name), .. } => {
-                let layer = if on.own { Layer::Shape } else { Layer::Colors(hub_icons::Lead::default()) };
-                let svg = hub_icons::svg(name, ICON as u32, layer).unwrap_or_default();
+                let layer = if is_plain_icon(&on, inner.ink) {
+                    Layer::Shape
+                } else {
+                    Layer::Colors(hub_icons::Lead::default())
+                };
+                let size = self.pixels(node, 16.);
+                let svg = hub_icons::svg(name, size as u32, layer).unwrap_or_default();
                 // Lines are drawn in black, and nothing in the painted ones is.
                 let svg = svg.replace("\"#000\"", &format!("\"{ink}\""));
-                self.image(drawn(&svg, ICON), "width:100%;height:100%");
+                self.image(drawn(&svg, size), "width:100%;height:100%");
             }
             Node { photo: Some(_), .. } => {
                 let _ = write!(
@@ -123,7 +192,7 @@ impl Writer<'_> {
                      background:linear-gradient(135deg,#8a9a86,#4d5a63)\"></div>"
                 );
             }
-            Node { drawing: Some(drawing), .. } => self.drawing(drawing, node.turned, &inner),
+            Node { drawing: Some(drawing), .. } => self.drawing(drawing, node, &inner),
             Node { part: Some(part), .. } => self.part(part, &inner),
             Node { inside, .. } => {
                 let mut inner = inner;
@@ -194,8 +263,9 @@ impl Writer<'_> {
         if place.floats {
             say("position", "absolute");
         }
-        let gives_way = around.in_row && !place.floats && place.shrink != Some(0.) && hub_design::gives_way(node);
-        let least = place.least[0].or(gives_way.then_some(Length::Share(hub_protocol::design::Amount::Always(0.))));
+        let gives_way = around.in_row && !place.floats && place.shrink != Some(0.) && place.least[0].is_none();
+        let narrowest = gives_way.then(|| hub_design::least(node, &around.words, &Ruler)).flatten();
+        let least = place.least[0].or(narrowest.map(|points| Length::Points(Amount::Always(points))));
         let sizes = [
             ("width", place.width),
             ("height", place.height),
@@ -324,6 +394,9 @@ impl Writer<'_> {
         if let Some(weight) = span.weight {
             let _ = write!(look, "font-weight:{weight};");
         }
+        if has_even_digits(span, around.words.even, around.words.size, self.now) {
+            look.push_str("font-variant-numeric:tabular-nums;");
+        }
         if let Some(back) = span.back {
             let _ = write!(look, "background:{};", self.scheme.paint(back, Use::Back, &around.on));
         }
@@ -332,9 +405,12 @@ impl Writer<'_> {
         for (range, is_emoji) in hub_design::pieces(&text) {
             let mut rest = &text[range];
             while is_emoji && let Some((emoji, long)) = emoji_at(rest) {
-                let svg = hub_emoji::svg(emoji, ICON as u32).unwrap_or_default();
-                let size = around.size * 1.15;
-                self.image(drawn(&svg, ICON), &format!("width:{size}px;height:{size}px;vertical-align:-0.18em"));
+                let size = around.words.size * 1.15;
+                let svg = hub_emoji::svg(emoji, (size * SCALE).ceil() as u32).unwrap_or_default();
+                self.image(
+                    drawn(&svg, (size * SCALE).ceil()),
+                    &format!("width:{size}px;height:{size}px;vertical-align:-0.18em"),
+                );
                 rest = &rest[long..];
             }
             self.html.push_str(&escaped(rest));
@@ -342,14 +418,24 @@ impl Writer<'_> {
         self.html.push_str("</span>");
     }
 
-    fn drawing(&mut self, drawing: &Drawing, turned: f32, around: &Around) {
+    /// How many pixels the longer side of a drawing has. One that is made for another size gets rough when it is made
+    /// smaller.
+    fn pixels(&self, node: &Node, usual: f32) -> f32 {
+        let fixed = [node.place.width, node.place.height].into_iter().filter_map(|length| match length {
+            Some(Length::Points(points)) => Some(points.at(self.now)),
+            _ => None,
+        });
+        (fixed.reduce(f32::max).unwrap_or(usual).max(1.) * SCALE).ceil()
+    }
+
+    fn drawing(&mut self, drawing: &Drawing, node: &Node, around: &Around) {
         let same = self.scheme.paint(around.ink, Use::Shape, &around.on);
         let place = hub_design::Around { scheme: self.scheme, on: &around.on, ink: same, font: "Onest", pointed: None };
         let [_, _, width, height] = drawing.view;
-        let svg = hub_design::svg(drawing, Some([width, height]), self.now, turned, &place).svg;
+        let svg = hub_design::svg(drawing, Some([width, height]), self.now, node.turned, &place).svg;
         let fit = if drawing.stretch { "fill" } else { "contain" };
         self.image(
-            drawn(&svg, DRAWING),
+            drawn(&svg, self.pixels(node, self.width)),
             &format!("position:absolute;top:0;left:0;width:100%;height:100%;object-fit:{fit}"),
         );
     }
@@ -365,7 +451,7 @@ impl Writer<'_> {
 fn has_design(part: &Part) -> bool {
     match part {
         Part::Design(_) => true,
-        Part::Row { parts } | Part::Card { parts, .. } => parts.iter().any(has_design),
+        Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => parts.iter().any(has_design),
         _ => false,
     }
 }
@@ -405,7 +491,6 @@ fn typed(look: &mut String, node: &Node) {
     say("font-weight", text.weight.map(|weight| weight.to_string()));
     say("font-style", text.italic.map(|is| if is { "italic" } else { "normal" }.into()));
     say("font-family", text.mono.filter(|mono| *mono).map(|_| "monospace".into()));
-    say("font-variant-numeric", text.even.filter(|even| *even).map(|_| "tabular-nums".into()));
     say(
         "text-align",
         text.align.map(|align| match align {

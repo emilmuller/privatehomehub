@@ -1,5 +1,10 @@
 //! Works out where events go. Nothing here draws, so all of it can be tested.
 
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+};
+
 use hub_protocol::calendar::{Occurrence, When};
 use jiff::{
     ToSpan,
@@ -20,6 +25,23 @@ pub fn days(occurrence: &Occurrence, zone: &TimeZone) -> (Date, Date) {
             (start.date(), last.max(start.date()))
         }
     }
+}
+
+/// What tells each of them from the others, wherever it is and whatever changes about it.
+pub fn keys<'a>(occurrences: impl IntoIterator<Item = &'a Occurrence>) -> Vec<u64> {
+    let mut seen: HashMap<u64, u64> = HashMap::new();
+    let keys = occurrences.into_iter().map(|occurrence| {
+        let mut key = DefaultHasher::new();
+        (occurrence.calendar, occurrence.event, occurrence.original).hash(&mut key);
+        if occurrence.event.is_none() {
+            (&occurrence.title, occurrence.starts_at).hash(&mut key);
+        }
+        let key = key.finish();
+        let count = seen.entry(key).or_default();
+        *count += 1;
+        key.wrapping_add(*count)
+    });
+    keys.collect()
 }
 
 /// Whether it belongs above the hours: whole days, and anything of a day or longer.

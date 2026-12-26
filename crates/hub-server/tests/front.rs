@@ -152,6 +152,7 @@ async fn the_assistant_chooses_once_for_each_situation() {
         address: Some(address),
         key: None,
         has_key: false,
+        account: None,
     };
     let model = AiModel {
         name: "Fake".into(),

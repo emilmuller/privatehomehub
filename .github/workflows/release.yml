@@ -61,19 +61,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { on: windows-2025, target: x86_64-pc-windows-msvc }
+          - { part: hub, on: windows-2025, target: x86_64-pc-windows-msvc }
           # The oldest ones, so that the programs also start on systems that are a few years old.
-          - { on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
-          - { on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
-          # Only the helper, because there is no app for the Mac yet.
-          - { on: macos-15, target: aarch64-apple-darwin }
-          - { on: macos-15-intel, target: x86_64-apple-darwin }
+          - { part: hub, on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { part: hub, on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { part: app, on: windows-2025, target: x86_64-pc-windows-msvc }
+          # For computers without the app, and there is none for the Mac yet.
+          - { part: helper, on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { part: helper, on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { part: helper, on: macos-15, target: aarch64-apple-darwin }
+          - { part: helper, on: macos-15-intel, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 150
     env:
       HOMEHUB_VERSION: ${{ inputs.version || '0.0.0-test' }}
-      # So that it also starts on a Mac that is a few years old.
-      MACOSX_DEPLOYMENT_TARGET: "13.0"
       # A Windows that nobody installed anything on does not have the libraries of the compiler.
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     defaults:
@@ -83,22 +84,36 @@ jobs:
       - uses: actions/checkout@v7
 
       # Without a cache, so that nothing but this version gets into it.
-      - name: Build
+      - name: Build what packs
+        run: cargo build --release --locked --bin homehub-release
+
+      - name: Build the hub
+        if: matrix.part == 'hub'
+        run: cargo build --release --locked --bin homehub-server --bin homehub-background
+
+      # First of all, because the app knows their fingerprints.
+      - name: Pack what the app downloads only when somebody needs it
+        if: matrix.part == 'app'
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          hub="--bin homehub-server --bin homehub-background"
-          case "$TARGET" in
-            *windows*) programs="$hub --bin homehub" ;;
-            *apple*) programs="--bin homehub-helper" ;;
-            *) programs="$hub --bin homehub-helper" ;;
-          esac
-          cargo build --release --locked $programs
-          # It packs with the highest level, which takes long without this.
-          cargo build --release --locked --bin homehub-release
+          cargo build --profile app --locked --bin homehub-diagrams
+          target/release/homehub-release extras --programs target/app --target "$TARGET" --to out
+          export HOMEHUB_EXTRAS="$(cygpath -m "$PWD/out")"
+          echo "HOMEHUB_EXTRAS=$HOMEHUB_EXTRAS" >> "$GITHUB_ENV"
+          ls -l out
+          cargo test --release --locked -p hub-extras
+
+      - name: Build the app
+        if: matrix.part == 'app'
+        run: cargo build --profile app --locked --bin homehub
+
+      - name: Build the helper
+        if: matrix.part == 'helper'
+        run: cargo build --release --locked --bin homehub-helper
 
       - name: Get the libraries of Microsoft that PostgreSQL needs
-        if: runner.os == 'Windows'
+        if: matrix.part == 'hub' && runner.os == 'Windows'
         run: |
           studio="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)"
           libraries="$(ls -d "$(cygpath "$studio")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)"
@@ -106,7 +121,7 @@ jobs:
 
       # On a computer that never had one, the way people do it.
       - name: Install, start and stop a hub
-        if: runner.os != 'macOS'
+        if: matrix.part == 'hub'
         env:
           HOMEHUB_PROGRAMS: ${{ runner.temp }}/hub/programs
           HOMEHUB_DATA: ${{ runner.temp }}/hub/data
@@ -122,32 +137,38 @@ jobs:
           cat "$HOMEHUB_DATA"/logs/*
           "$HOMEHUB_PROGRAMS/homehub-server" stop
 
-      - name: Pack
+      - name: Pack the hub
+        if: matrix.part == 'hub'
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          pack="target/release/homehub-release pack --target $TARGET --from target/release --to out"
-          case "$TARGET" in *apple*) ;; *) $pack --part hub ;; esac
-          case "$TARGET" in
-            *windows*)
-              $pack --part app
-              # The installer has the package in it.
-              HOMEHUB_APP_PACKAGE="$(cygpath -m "$PWD/out/private-home-hub-app-$TARGET.tar.zst")" \
-                cargo build --release --locked --bin homehub-setup
-              cp target/release/homehub-setup.exe out/PrivateHomeHubSetup.exe
-              ;;
-            *)
-              $pack --part helper
-              gzip -9 < target/release/homehub-helper > "out/homehub-helper-$TARGET.gz"
-              ;;
-          esac
-          case "$TARGET" in
-            *linux*) gzip -9 < target/release/homehub-server > "out/homehub-server-$TARGET.gz" ;;
-          esac
+          target/release/homehub-release pack --part hub --target "$TARGET" --from target/release --to out
+          case "$TARGET" in *linux*) gzip -9 < target/release/homehub-server > "out/homehub-server-$TARGET.gz" ;; esac
           ls -l out
 
+      - name: Pack the helper
+        if: matrix.part == 'helper'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          target/release/homehub-release pack --part helper --target "$TARGET" --from target/release --to out
+          gzip -9 < target/release/homehub-helper > "out/homehub-helper-$TARGET.gz"
+          ls -l out
+
+      # The installer has the package in it.
+      - name: Pack the app
+        if: matrix.part == 'app'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          target/release/homehub-release pack --part app --target "$TARGET" --from target/app --to out
+          export HOMEHUB_APP_PACKAGE="$(cygpath -m "$PWD/out/private-home-hub-app-$TARGET.tar.zst")"
+          cargo build --profile app --locked --bin homehub-setup
+          cp target/app/homehub-setup.exe out/PrivateHomeHubSetup.exe
+          ls -l target/app/*.exe out
+
       - name: Install, open and uninstall the app
-        if: runner.os == 'Windows'
+        if: matrix.part == 'app'
         shell: pwsh
         env:
           HOMEHUB_PROGRAMS: ${{ runner.temp }}\app\programs

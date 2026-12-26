@@ -11,6 +11,9 @@ use hub_ui::{ActiveStyle, StyledText, high};
 use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
 use uuid::Uuid;
 
+/// Between photos.
+pub const PICTURE_GAP: f32 = 7.;
+
 const LINE: f32 = 38.;
 /// With the words around what was found.
 const HIGH_LINE: f32 = 54.;
@@ -27,6 +30,7 @@ pub fn line(id: impl Into<ElementId>, hit: &Hit, is_chosen: bool, shelf: &Shelf,
     });
     let picture = match hit.picture {
         Some(picture) => shelf.square(picture, px(28.), hit.icon, cx),
+        None if hit.is_place => hit.icon.size(px(24.)).painted().into_any_element(),
         None => hit.icon.size(px(16.)).text_color(hit.color.unwrap_or(c.text_secondary)).into_any_element(),
     };
     div()
@@ -56,8 +60,50 @@ pub fn line(id: impl Into<ElementId>, hit: &Hit, is_chosen: bool, shelf: &Shelf,
         )
 }
 
+/// Photos next to each other, for whoever remembers what one looks like and not what it's called. Under them stands what
+/// is known about the one that is chosen.
+pub fn picture_line(pictures: Vec<Stateful<Div>>) -> Div {
+    div().flex().flex_none().gap(px(PICTURE_GAP)).px(px(6.)).pb(px(PICTURE_GAP)).children(pictures)
+}
+
+/// One of them, `side` wide and high.
+pub fn picture(
+    id: impl Into<ElementId>,
+    hit: &Hit,
+    side: f32,
+    is_chosen: bool,
+    shelf: &Shelf,
+    cx: &mut App,
+) -> Option<Stateful<Div>> {
+    let c = cx.style().colors.clone();
+    let square = shelf.tile(hit.picture?, px(side), px(10.), hit.icon, cx);
+    // The ring is around the photo and covers nothing of it.
+    let ring = div().absolute().inset(px(-3.)).rounded(px(13.)).border_2().border_color(c.accent);
+    Some(
+        div()
+            .id(id)
+            .role(Role::ListItem)
+            .aria_label(format!("{}, {}", hit.title, hit.note))
+            .relative()
+            .flex_none()
+            .rounded(px(10.))
+            .bg(c.subtle_hover)
+            .cursor_pointer()
+            .child(square)
+            .when(is_chosen, |this| this.child(ring)),
+    )
+}
+
+/// What stands under photos about one of them.
+pub fn about_picture(hit: &Hit, cx: &App) -> Div {
+    let style = cx.style();
+    let words = [&hit.text, &hit.note].into_iter().filter(|words| !words.is_empty());
+    let words = words.map(|words| words.to_string()).collect::<Vec<_>>().join(" · ");
+    div().flex_none().px(px(12.)).pb(px(4.)).truncate().text_caption(&style).child(words)
+}
+
 /// The photo to show for it.
-fn picture(found: &Found) -> Option<Uuid> {
+fn photo_of(found: &Found) -> Option<Uuid> {
     matches!(found.kind.as_str(), "photo" | "video" | "picture").then_some(found.id)
 }
 
@@ -67,7 +113,11 @@ pub fn hit(found: &Found, cx: &App) -> Hit {
     let title = if found.title.is_empty() { &found.text } else { &found.title };
     let mut note: Vec<String> = found.page.map(|page| format!("Page {page}")).into_iter().collect();
     // Where it is tells what it is. Without that, an album could pass for the event with the same name.
-    note.push(if found.within.is_empty() { kind_in_words(&found.kind) } else { found.within.clone() });
+    note.push(match found.kind.as_str() {
+        kind if found.within.is_empty() => kind_in_words(kind),
+        "mail" => sender(&found.within).to_owned(),
+        _ => found.within.clone(),
+    });
     note.extend(found.at.map(|at| if found.kind == "event" { on(at) } else { ago(at) }));
     let way = thing.way(cx);
     let mut hit = Hit::new(thing.icon(), title.clone(), note.join(" · "), move |window, cx| {
@@ -75,7 +125,7 @@ pub fn hit(found: &Found, cx: &App) -> Hit {
             way(window, cx);
         }
     });
-    hit.picture = picture(found);
+    hit.picture = photo_of(found);
     // The words are often only the title once more.
     let is_worth_it = !found.text.is_empty() && (found.source != "home" || says_more(found));
     if *title != found.text && is_worth_it {
@@ -83,6 +133,11 @@ pub fn hit(found: &Found, cx: &App) -> Hit {
         (hit.text, hit.marks) = (text.into(), marks);
     }
     hit
+}
+
+/// Who wrote a mail, without their address if there is a name too. That one stands in the mail.
+fn sender(within: &str) -> &str {
+    within.split_once(" <").map_or(within, |(name, _)| name)
 }
 
 /// Whether somebody looks for a word that stands neither in the title nor in the place. Nobody reads what a database says

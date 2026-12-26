@@ -12,6 +12,7 @@ futures.workspace = true
 gpui-kit.workspace = true
 hub-earth.workspace = true
 hub-emoji = { workspace = true, features = ["pictures"] }
+hub-extras.workspace = true
 hub-gpu.workspace = true
 hub-icons.workspace = true
 hub-scenes.workspace = true
@@ -41,7 +42,8 @@ backtrace.workspace = true
 gpui-fast-d3d11.workspace = true
 raw-window-handle.workspace = true
 windows = { workspace = true, features = [
-    "Foundation_Metadata", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem",
+    "Foundation_Metadata", "Win32_Graphics_DirectComposition", "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel",
     "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Controls",
     "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem",

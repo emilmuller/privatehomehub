@@ -139,7 +139,7 @@ function overview(all, planned, state) {
             plain.length > 1 && field("list", "", { kind: "choice", options: options(plain), value: plain[0].id }),
             ...DAYS,
         ], act("add", { list: plain[0].id }), { button: "Add" }),
-        by_person(busy),
+        busy.length > 1 && by_person(busy, today_of()),
         now.length > 0 && list(now.map(i => row_for(i, all, { with_list: several })), { title: "Today" }),
         next.length > 0 && list(next.map(i => row_for(i, all, { with_list: several })), { title: "Next 7 days" }),
         plain.length > 0 && list(plain.map(line), { title: "Lists" }),
@@ -186,7 +186,25 @@ function in_the_calendar(known) {
         order by e.starts limit 30`).filter(e => !known.includes(e.id));
 }
 
-const by_person = some => some.length > 1 && tabs("whose", [{ value: "", label: "Everyone" }, ...some.map(p => ({ value: p.id, label: p.name.split(" ")[0] }))]);
+// Faces to pick from. The ring around each one shows how much is done.
+const faces = (name, some, all, of) => tabs(name, [
+    { value: "", label: all, progress: of?.(null) },
+    ...some.map(p => ({ value: p.id, label: p.name.split(" ")[0], person: p.name, progress: of?.(p.id) })),
+]);
+const by_person = (some, of) => some.length > 1 && faces("whose", some, "Everyone", of);
+// How much of what was due until today is done, for one person or for everyone.
+function today_of() {
+    const all = sql`
+        select coalesce(i.done_by, i.who) as who, count(i.done_at)::int as done, count(*)::int as things
+        from to_dos i join to_do_lists l on l.id = i.list
+        where l.kind <> 'packing' and ((i.done_at at time zone ${zone})::date = ${today}::date
+            or i.done_at is null and i.due <= ${today}::date)
+        group by 1`;
+    return id => {
+        const some = all.filter(one => !id || one.who === id), sum = what => some.reduce((sum, one) => sum + one[what], 0);
+        return [sum("done"), sum("things")];
+    };
+}
 
 // When something is due, in the line where it is added.
 const DAYS = [
@@ -284,7 +302,10 @@ function content(l, all, state, is_only = false) {
             ...(l.kind === "tasks" ? DAYS : []),
             whose && field("who", "", { kind: "choice", options: whose, value: who }),
         ], act("add", { list: l.id }), { button: "Add" }),
-        packers.length > 0 && tabs("who", [{ value: "", label: "All" }, ...packers.map(p => ({ value: p.id, label: p.name.split(" ")[0] }))]),
+        packers.length > 0 && faces("who", packers, "All", id => {
+            const some = every.filter(i => !id || i.who === id);
+            return [some.filter(i => i.done).length, some.length];
+        }),
         open.length ? list(open.map(i => row_for(i, all, { with_last: true })), { title: upcoming.length ? to_do : null })
             : seen.length ? empty(finished, { icon })
             : empty(none, {

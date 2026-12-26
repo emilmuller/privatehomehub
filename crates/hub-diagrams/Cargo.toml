@@ -1,0 +1,23 @@
+[package]
+name = "hub-diagrams"
+description = "Draws diagrams from their source, in the app or as a program of its own"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "homehub-diagrams"
+path = "src/main.rs"
+
+[dependencies]
+hub-figures.workspace = true
+merman.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+hub-stamp.workspace = true
+
+[lints]
+workspace = true

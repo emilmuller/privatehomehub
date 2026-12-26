@@ -171,6 +171,7 @@ pub fn title(question: &str) -> &'static str {
     match question {
         words if words.contains("pocket money") => "Fix the pocket money",
         words if words.contains("birthday") => "A page for Emma's birthday",
+        words if words.contains("build the app") => "Build the app",
         _ => "Notes from the folder",
     }
 }
@@ -180,6 +181,7 @@ pub fn turn(question: &str, turn: usize) -> Option<Say> {
     match question {
         words if words.contains("birthday") => Some(birthday(turn)),
         words if words.contains("pocket money") => Some(pocket_money(turn)),
+        words if words.contains("build the app") => Some(build(turn)),
         _ => None,
     }
 }
@@ -258,6 +260,20 @@ fn space(turn: usize) -> Say {
         0 => Say { calls: vec![("open_tools", json!({ "groups": ["computer"] }))], ..Say::default() },
         1 => Say { calls: vec![run("df -h .", "Checking the disk")], ..Say::default() },
         _ => Say { text: "There is plenty of space left on this computer.", ..Say::default() },
+    }
+}
+
+/// Takes a minute, so that somebody can close the app meanwhile and see how it goes on.
+fn build(turn: usize) -> Say {
+    let parts = "for part in $(seq 1 20); do echo \"Compiling part $part of 20\"; sleep 3; done; echo Finished";
+    match turn {
+        0 => Say {
+            text: "I'll build it now. That takes about a minute.",
+            calls: vec![run(parts, "Building the app")],
+            ..Say::default()
+        },
+        1 => Say { calls: vec![write("built.txt", "The app was built.\n")], ..Say::default() },
+        _ => Say { text: "The app is built, without errors or warnings.", ..Say::default() },
     }
 }
 

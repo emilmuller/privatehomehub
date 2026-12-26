@@ -1,14 +1,19 @@
 //! Everybody outside the home that people want to reach. Whoever adds one is the only one who can see them, until they
 //! share them. They are in a list, with the selected one beside it.
 
-use std::{cell::Cell, ops::Range, path::PathBuf};
+use std::{
+    cell::Cell,
+    hash::{DefaultHasher, Hash, Hasher},
+    ops::Range,
+    path::PathBuf,
+};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, Role, ScrollStrategy, SharedString, Toggled, UniformListScrollHandle, Window, div, px,
-    uniform_list,
+    size, uniform_list,
 };
 use hub_app::{
     Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure, gone, keep_in,
@@ -27,9 +32,9 @@ use hub_client::{
 use hub_day_ui::{Today, noticed_by};
 use hub_files_ui::{Shown, photos_of};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Picked, Scrolls,
+    ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Order, Picked, Scrolls,
     StyledText, Tone, Toolbar, chosen_bar, high, list_room, list_title, menu, motion::Rise, open_menu, page_width,
-    screen, shortcut, side, smooth, with_bar,
+    screen, screen_about, shortcut, side, smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -53,6 +58,7 @@ pub struct ContactsPage {
     /// Around what is known about the selected one.
     page: FocusHandle,
     scroll: UniformListScrollHandle,
+    order: Order<Uuid>,
     /// The one in the list that somebody went to last.
     here: Option<Uuid>,
     /// Which row that was. Once it is deleted, the next one takes its place.
@@ -102,6 +108,7 @@ impl ContactsPage {
             keys: ListKeys::long(&scroll, cx),
             page: cx.focus_handle().tab_index(0),
             scroll,
+            order: Order::default(),
             here: None,
             row: Cell::default(),
             is_open: false,
@@ -294,6 +301,12 @@ impl ContactsPage {
         }
     }
 
+    /// Where the page of a contact takes the place of the list, their picture goes along.
+    fn picture(&self, contact: &Contact, size: f32) -> AnyElement {
+        let avatar = Avatar::new(contact.name.clone()).of(contact.id).size(px(size));
+        if self.has_both { avatar.into_any_element() } else { avatar.travels().into_any_element() }
+    }
+
     /// The picture, which a click puts a check on.
     fn face(&self, contact: &Contact, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
@@ -324,7 +337,7 @@ impl ContactsPage {
                 cx.stop_propagation();
                 this.choose(id, event.modifiers().shift, cx);
             }))
-            .child(Avatar::new(contact.name.clone()).of(id).size(px(34.)))
+            .child(self.picture(contact, 34.))
             .child(check)
     }
 
@@ -358,7 +371,8 @@ impl ContactsPage {
                     .when(!words.is_empty(), |this| this.child(div().text_caption(&style).truncate().child(words))),
             )
             .children(shared.map(|icon| icon.size(px(14.)).text_color(c.text_tertiary)));
-        self.keys.row(row, is_selected, cx).into_any_element()
+        let row = div().w_full().child(self.keys.row(row, is_selected, cx));
+        self.order.cell(&id, size(px(0.), high(ROW)), row).into_any_element()
     }
 
     /// The rows, or why there are none.
@@ -510,7 +524,7 @@ impl ContactsPage {
             .scrolls()
             .child(div().max_w(px(600.)).mx_auto().px(px(24.)).pt(px(8.)).pb(px(36.)).child(self.details(contact, cx)))
             .rise(ElementId::Uuid(contact.id), 0);
-        screen(toolbar, page, cx).into_any_element()
+        screen_about(Some(contact.id), &contact.name, toolbar, page, cx).into_any_element()
     }
 
     /// What somebody is to whoever looks.
@@ -523,14 +537,8 @@ impl ContactsPage {
         let style = cx.style();
         let c = &style.colors;
         let about = (!contact.about.is_empty()).then(|| div().text_note(&style).child(contact.about.clone()));
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(18.))
-            .px(px(8.))
-            .pb(px(16.))
-            .child(Avatar::new(contact.name.clone()).of(contact.id).size(px(76.)))
-            .child(
+        let head =
+            div().flex().items_center().gap(px(18.)).px(px(8.)).pb(px(16.)).child(self.picture(contact, 76.)).child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -755,6 +763,10 @@ impl Render for ContactsPage {
             }
             Some(_) => {
                 let shown = self.shown(cx);
+                // A new or renamed one goes to its place. While somebody searches, nothing moves.
+                let mut searched = DefaultHasher::new();
+                self.search.read(cx).value().hash(&mut searched);
+                self.order.set(searched.finish() as usize, 1, shown.iter().map(|contact| contact.id), window, cx);
                 let is_open = self.is_open && self.chosen.is_empty() && self.selected(&shown).is_some();
                 match self.has_both {
                     true => {

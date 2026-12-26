@@ -1,8 +1,15 @@
 //! Accounts that people have at other services, such as iCloud, and how the hub gets into them.
 //!
+//! Somebody signs in once, and says what the hub should do with the account: mail, calendars or both. Each part of the hub
+//! that does something with accounts is a [`PartOfHub`], and [`Connections`] asks all of them. So nobody signs in twice,
+//! and every account has one place where it says what it is used for.
+//!
 //! Everything about an account is in the safe of the hub and in no database: the password, and also what it is used
 //! for. So neither the AI nor a restore point can point somebody's account at something it was not meant for.
 
+mod connections;
+mod noticing;
+mod routes;
 mod services;
 mod typed;
 mod web;
@@ -14,22 +21,17 @@ use std::{
 
 use data_encoding::BASE64;
 use hub_internet::{Internet, reqwest::header::HeaderValue};
-use hub_protocol::accounts::{self, Service};
+use hub_protocol::accounts::{Part, Service};
 use hub_safe::Safe;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+pub use connections::{Answer, Connections, Kept, Knows, PartOfHub, Refused, Who, tell};
+pub use routes::router;
 pub use services::{OTHER, places_for_calendars, servers_for_mail, service_for_mail};
 pub use typed::{typed_name, typed_passwords};
-
-/// What an account is wanted for. Many services have a way of their own for each.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Part {
-    Calendars,
-    Mail,
-}
 
 /// What proves to a service who asks, for protocols other than the one of the web.
 pub enum Proof {
@@ -47,11 +49,16 @@ pub enum Error {
     /// It may work later.
     #[error("{0}")]
     Later(String),
+    #[error("{0}")]
+    Invalid(String),
+    /// Something in the hub itself, which nobody can do anything about.
+    #[error("a part of the hub failed: {0}")]
+    Here(String),
     #[error(transparent)]
     Safe(#[from] hub_safe::Error),
 }
 
-pub type Result<T> = std::result::Result<T, Error>;
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Account {
@@ -106,6 +113,28 @@ impl Account {
     pub fn use_for<T: Serialize>(&mut self, part: &str, uses: &T) {
         self.uses.insert(part.into(), serde_json::to_value(uses).unwrap_or_default());
     }
+
+    pub fn use_no_more_for(&mut self, part: &str) {
+        self.uses.remove(part);
+    }
+
+    /// Whether the hub has a password, and not a key that the service gave it.
+    pub fn has_password(&self) -> bool {
+        matches!(self.login, Login::Password { .. })
+    }
+
+    /// Whether the service lets the hub into this part, as far as anybody can know without asking it. Whoever signs in on
+    /// a page says so there, and a password is good for whatever it is good for.
+    pub fn allows(&self, part: Part) -> bool {
+        match &self.login {
+            Login::Password { .. } => true,
+            Login::Tokens(tokens) => tokens.allow(&self.service, part),
+        }
+    }
+
+    fn is_same_as(&self, other: &Self) -> bool {
+        self.service == other.service && self.username.to_lowercase() == other.username.to_lowercase()
+    }
 }
 
 /// Cheap to clone. Whoever holds this can get into the accounts of everyone.
@@ -139,26 +168,22 @@ impl Accounts {
     }
 
     /// The services that people can choose from.
-    pub fn services(&self, part: Part) -> Vec<Service> {
-        services::all(part, &self.registered())
+    pub fn services(&self) -> Vec<Service> {
+        services::all(&self.registered())
     }
 
-    pub fn service(&self, id: &str, part: Part) -> Option<Service> {
-        self.services(part).into_iter().find(|service| service.id == id)
+    pub fn service(&self, id: &str) -> Option<Service> {
+        self.services().into_iter().find(|service| service.id == id)
     }
 
     /// Where an email address belongs. `None` if it is not one.
-    pub fn service_of(&self, email: &str, part: Part) -> Option<Service> {
-        services::of(email, part, &self.registered())
+    pub fn service_of(&self, email: &str) -> Option<Service> {
+        services::of(email, &self.registered())
     }
 
-    /// For the person it belongs to.
-    pub fn about(&self, account: &Account, part: Part) -> accounts::Account {
-        let service = self
-            .service(&account.service, part)
-            .or_else(|| self.service(OTHER, part))
-            .expect("there are always others");
-        accounts::Account { id: account.id, service, username: account.username.clone() }
+    /// Where an account is.
+    pub fn service_with(&self, account: &Account) -> Service {
+        self.service(&account.service).or_else(|| self.service(OTHER)).expect("there are always others")
     }
 
     /// What proves to the service who asks.
@@ -170,8 +195,7 @@ impl Accounts {
             }
             Login::Tokens(tokens) => format!("Bearer {}", *self.access(account, tokens).await?),
         };
-        let mut key = HeaderValue::from_str(&Zeroizing::new(text))
-            .map_err(|_| Error::SignIn("The hub needs to sign in to this account again".into()))?;
+        let mut key = HeaderValue::from_str(&Zeroizing::new(text)).map_err(|_| web::again())?;
         key.set_sensitive(true);
         Ok(key)
     }

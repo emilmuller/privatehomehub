@@ -1,5 +1,7 @@
 //! What the family and each person know, in pages whose every line says where it is known from.
 
+use std::{fmt::Display, ops::Range};
+
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -42,11 +44,71 @@ pub struct WikiPage {
     pub linked_from: Vec<WikiCard>,
 }
 
+impl WikiPage {
+    /// A line of this page as somebody reads it: words, and links to other pages.
+    pub fn parts<'a>(&'a self, line: &'a WikiLine) -> Vec<LinePart<'a>> {
+        let mut parts = Vec::new();
+        let mut done = 0;
+        for mention in &line.mentions {
+            let Some(words) = line.text.get(mention.at.clone()).filter(|_| mention.at.start >= done) else { continue };
+            self.add_parts(&line.text[done..mention.at.start], &mut parts);
+            parts.push(LinePart::Link { name: words, words, to: Some((mention.of, mention.page)) });
+            done = mention.at.end;
+        }
+        self.add_parts(&line.text[done..], &mut parts);
+        parts
+    }
+
+    /// `[[name]]` and `[[name|other words]]` are links.
+    fn add_parts<'a>(&'a self, text: &'a str, parts: &mut Vec<LinePart<'a>>) {
+        let (mut from, mut rest) = (0, 0);
+        while let Some(start) = text[rest..].find("[[").map(|at| rest + at) {
+            let inside = start + 2;
+            let Some(end) = text[inside..].find("]]").map(|at| inside + at) else { break };
+            rest = end + 2;
+            let (name, words) = text[inside..end].split_once('|').unwrap_or((&text[inside..end], &text[inside..end]));
+            let name = name.trim();
+            if start > from {
+                parts.push(LinePart::Text(&text[from..start]));
+            }
+            from = rest;
+            if !name.is_empty() {
+                let to = self.links.iter().find(|link| link.name == name).map(|link| (link.of, link.page));
+                parts.push(LinePart::Link { name, words: words.trim(), to });
+            }
+        }
+        if from < text.len() {
+            parts.push(LinePart::Text(&text[from..]));
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinePart<'a> {
+    Text(&'a str),
+    Link {
+        /// What it leads to.
+        name: &'a str,
+        words: &'a str,
+        /// Nothing if there is no such page yet.
+        to: Option<(Audience, Uuid)>,
+    },
+}
+
 /// A link in the text of a page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WikiLink {
     /// As it is written in the text.
     pub name: String,
+    pub of: Audience,
+    pub page: Uuid,
+}
+
+/// The name of another page in a line, where nobody has made it a link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiMention {
+    /// Where it is in the text, in bytes.
+    pub at: Range<usize>,
     pub of: Audience,
     pub page: Uuid,
 }
@@ -57,6 +119,8 @@ pub struct WikiLine {
     pub number: u32,
     /// Markdown.
     pub text: String,
+    /// In the order of the text.
+    pub mentions: Vec<WikiMention>,
     /// There is an empty line before it.
     pub gap: bool,
     /// Who wrote it, or nobody if the keeper did.
@@ -79,7 +143,7 @@ impl WikiLine {
 }
 
 /// A line with footnotes behind it. The last bar of a table stays the last.
-pub fn with_notes(text: &str, notes: impl IntoIterator<Item = u32>) -> String {
+pub fn with_notes(text: &str, notes: impl IntoIterator<Item = impl Display>) -> String {
     let marks: String = notes.into_iter().map(|note| format!("[^{note}]")).collect();
     match text.strip_suffix('|').filter(|_| text.trim_start().starts_with('|')) {
         _ if marks.is_empty() => text.to_owned(),

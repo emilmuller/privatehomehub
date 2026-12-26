@@ -104,9 +104,10 @@ pub struct MailboxRow {
     pub access: String,
     pub away: Option<Json<Away>>,
     pub loads_pictures: bool,
+    pub syncs_drafts: bool,
 }
 
-const MAILBOX: &str = "id, address, name, signature, access, away, loads_pictures";
+const MAILBOX: &str = "id, address, name, signature, access, away, loads_pictures, syncs_drafts";
 
 impl MailboxRow {
     pub fn access(&self) -> MailAccess {
@@ -311,8 +312,50 @@ pub struct DraftRow {
     /// Since when it cannot be sent.
     pub failing_since: Option<SqlTimestamp>,
     pub changed_at: SqlTimestamp,
+    /// Whether another program gave it a look that is lost once somebody changes the text.
+    pub styled: bool,
+    /// Whether the signature and what it answers go below the text.
+    pub signs: bool,
+    pub quotes: bool,
     /// The conversation of the mail it answers.
     pub thread: Option<Uuid>,
+    /// Whether the service has it like this.
+    pub is_synced: bool,
+}
+
+/// Without the page of another program, which only counts when it goes out.
+const DRAFT: &str =
+    "select d.id, d.mailbox, d.receivers, d.copied, d.hidden, d.subject, d.body, d.answers, d.passes_on, d.state,
+         d.until, d.problem, d.by_ai, d.remind_at, d.event, d.event_for, d.answer, d.sent_by_assistant, d.scheduled,
+         d.failing_since, d.changed_at, d.styled, d.signs, d.quotes, m.thread,
+         exists (select from draft_copies c where c.draft = d.id and c.mailbox = d.mailbox and c.version = d.changed_at)
+             as is_synced
+     from drafts d left join mails m on m.id = coalesce(d.answers, d.passes_on)
+     where d.gone_at is null";
+
+/// A file of a draft: its number, name, type, and how large it is.
+type DraftFile = (i64, String, String, i32);
+
+fn draft(row: DraftRow, files: Vec<DraftFile>) -> Draft {
+    let files = files.into_iter().map(|(index, name, mime, size)| MailFile {
+        index: index as u32,
+        name,
+        mime,
+        size: size as u64,
+    });
+    Draft {
+        id: row.id,
+        content: row.content(),
+        files: files.collect(),
+        thread: row.thread.filter(|_| row.answers.is_some()),
+        state: row.state(),
+        quotes: row.answers.or(row.passes_on).filter(|_| row.quotes),
+        by_ai: row.by_ai,
+        is_styled: row.styled,
+        is_synced: row.is_synced,
+        remind_at: row.remind_at.map(|at| at.to_jiff()),
+        changed_at: row.changed_at.to_jiff(),
+    }
 }
 
 impl DraftRow {
@@ -458,14 +501,18 @@ impl Store {
     }
 
     pub async fn change_mailbox(&self, id: Uuid, details: &MailboxDetails) -> Result<()> {
-        sqlx::query("update mailboxes set name = $2, signature = $3, access = $4, loads_pictures = $5 where id = $1")
-            .bind(id)
-            .bind(details.name.trim())
-            .bind(details.signature.trim_end())
-            .bind(word(details.access))
-            .bind(details.loads_pictures)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "update mailboxes set name = $2, signature = $3, access = $4, loads_pictures = $5, syncs_drafts = $6
+             where id = $1",
+        )
+        .bind(id)
+        .bind(details.name.trim())
+        .bind(details.signature.trim_end())
+        .bind(word(details.access))
+        .bind(details.loads_pictures)
+        .bind(details.syncs_drafts)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -1511,56 +1558,46 @@ impl Store {
     // Drafts
 
     pub async fn drafts(&self) -> Result<Vec<Draft>> {
-        let ids: Vec<Uuid> = sqlx::query_scalar("select id from drafts where gone_at is null order by changed_at desc")
-            .fetch_all(&self.pool)
-            .await?;
-        let mut drafts = vec![];
-        for id in ids {
-            match self.draft(id).await {
-                // Sent in this moment, or not for whoever asks.
-                Err(MailError::NotFound) => {}
-                draft => drafts.push(draft?),
-            }
+        let query = format!("{DRAFT} order by d.changed_at desc");
+        let rows: Vec<DraftRow> = sqlx::query_as(sqlx::AssertSqlSafe(query)).fetch_all(&self.pool).await?;
+        let all: Vec<(Uuid, i64, String, String, i32)> =
+            sqlx::query_as("select draft, id, name, mime, octet_length(content) from draft_files order by id")
+                .fetch_all(&self.pool)
+                .await?;
+        let mut files: HashMap<Uuid, Vec<DraftFile>> = HashMap::new();
+        for (of, index, name, mime, size) in all {
+            files.entry(of).or_default().push((index, name, mime, size));
         }
-        Ok(drafts)
+        let rows = rows.into_iter().filter(|row| self.has(row.mailbox));
+        Ok(rows
+            .map(|row| (files.remove(&row.id).unwrap_or_default(), row))
+            .map(|(files, row)| draft(row, files))
+            .collect())
     }
 
     pub async fn draft_row(&self, id: Uuid) -> Result<DraftRow> {
-        let row: Option<DraftRow> = sqlx::query_as(
-            "select d.*, m.thread from drafts d left join mails m on m.id = coalesce(d.answers, d.passes_on)
-             where d.id = $1 and d.gone_at is null",
-        )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await?;
+        let query = format!("{DRAFT} and d.id = $1");
+        let row: Option<DraftRow> =
+            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).fetch_optional(&self.pool).await?;
         row.filter(|row| self.has(row.mailbox)).ok_or(MailError::NotFound)
     }
 
     pub async fn draft(&self, id: Uuid) -> Result<Draft> {
         let row = self.draft_row(id).await?;
-        let files: Vec<(i64, String, String, i32)> = sqlx::query_as(
+        let files = sqlx::query_as(
             "select id, name, mime, octet_length(content) from draft_files where draft = $1 order by id",
         )
         .bind(id)
         .fetch_all(&self.pool)
         .await?;
-        let files = files.into_iter().map(|(index, name, mime, size)| MailFile {
-            index: index as u32,
-            name,
-            mime,
-            size: size as u64,
-        });
-        Ok(Draft {
-            id,
-            content: row.content(),
-            files: files.collect(),
-            thread: row.thread.filter(|_| row.answers.is_some()),
-            state: row.state(),
-            quotes: row.answers.or(row.passes_on),
-            by_ai: row.by_ai,
-            remind_at: row.remind_at.map(|at| at.to_jiff()),
-            changed_at: row.changed_at.to_jiff(),
-        })
+        Ok(draft(row, files))
+    }
+
+    /// What another program made of a draft, if nobody changed the text here since then.
+    pub async fn draft_page(&self, id: Uuid) -> Result<Option<String>> {
+        let page =
+            sqlx::query_scalar("select page from drafts where id = $1").bind(id).fetch_optional(&self.pool).await?;
+        Ok(page.flatten())
     }
 
     pub async fn add_draft(
@@ -1590,7 +1627,8 @@ impl Store {
     pub async fn change_draft(&self, id: Uuid, content: &DraftContent, by_ai: bool) -> Result<()> {
         let changed = sqlx::query(
             "update drafts set mailbox = $2, receivers = $3, copied = $4, hidden = $5, subject = $6, body = $7,
-                 by_ai = $8, event = $9, answer = $10, state = 'writing', problem = null, changed_at = now()
+                 by_ai = $8, event = $9, answer = $10, state = 'writing', problem = null, changed_at = now(),
+                 page = case when body = $7 then page end, styled = styled and body = $7
              where id = $1 and state in ('writing', 'failed')",
         )
         .bind(id)
@@ -1726,8 +1764,11 @@ impl Store {
 
     pub async fn remove_draft_file(&self, draft: Uuid, index: i64) -> Result<()> {
         sqlx::query(
-            "with touched as (update drafts set changed_at = now() where id = $1)
-             delete from draft_files where draft = $1 and id = $2",
+            // Without a picture that it shows, the page of another program is no good any more.
+            "with gone as (delete from draft_files where draft = $1 and id = $2 returning cid)
+             update drafts set changed_at = now(), page = case when gone.cid is null then page end,
+                 styled = styled and gone.cid is null
+             from gone where drafts.id = $1",
         )
         .bind(draft)
         .bind(index)
@@ -1736,8 +1777,9 @@ impl Store {
         Ok(())
     }
 
-    pub async fn draft_files(&self, draft: Uuid) -> Result<Vec<(String, String, Vec<u8>)>> {
-        Ok(sqlx::query_as("select name, mime, content from draft_files where draft = $1 order by id")
+    /// Their names, their types, what a page calls them that shows them, and what is in them.
+    pub async fn draft_files(&self, draft: Uuid) -> Result<Vec<(String, String, Option<String>, Vec<u8>)>> {
+        Ok(sqlx::query_as("select name, mime, cid, content from draft_files where draft = $1 order by id")
             .bind(draft)
             .fetch_all(&self.pool)
             .await?)

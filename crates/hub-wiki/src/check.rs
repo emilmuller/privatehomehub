@@ -135,7 +135,9 @@ pub fn proven(line: &str, grounds: &[Ground]) -> Result<(), String> {
         }
         numbers.extend(numbers_in(&says));
         if let Some(on) = ground.on {
-            numbers.extend([i32::from(on.year()), i32::from(on.month()), i32::from(on.day())].map(|n| n.to_string()));
+            // Whoever says “1 March” in December means the next one.
+            let year = i32::from(on.year());
+            numbers.extend([year, year + 1, i32::from(on.month()), i32::from(on.day())].map(|n| n.to_string()));
         }
     }
     if !has_quote {

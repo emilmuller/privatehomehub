@@ -1,6 +1,7 @@
 //! What the search found, and anything that the hub keeps, wherever that is.
 //!
-//! - [`hit`] makes a line for a list of something that was found, and [`line`] draws it.
+//! - [`hit`] makes a line for a list of something that was found, and [`line`] draws it. Photos can stand next to each
+//!   other instead, see [`picture_line`].
 //! - [`choose_source`] asks for one of them, or for a page on the web.
 //! - [`show_entry`] shows what has no page of its own in the app, such as a row of a table that the assistant made.
 
@@ -10,4 +11,4 @@ mod line;
 
 pub use choose::{Chosen, choose_source, init};
 pub use entry::show_entry;
-pub use line::{hit, line};
+pub use line::{PICTURE_GAP, about_picture, hit, line, picture, picture_line};

@@ -39,10 +39,10 @@ const CLAUDE: &[(&str, [f64; 3])] = &[
 ];
 
 impl Price {
-    /// A model at an address of one's own that wants no key is free.
+    /// A model at an address of one's own that wants no key is free, and so is one that belongs to a subscription.
     pub fn of(model: &Model) -> Option<Self> {
         let endpoint = &model.endpoint;
-        if endpoint.base_url.is_some() && endpoint.api_key.is_none() {
+        if endpoint.plan || endpoint.base_url.is_some() && endpoint.api_key.is_none() {
             return None;
         }
         Some(model.price.or_else(|| Self::known(&model.name)).unwrap_or(UNKNOWN))

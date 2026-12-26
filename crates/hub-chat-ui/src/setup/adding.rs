@@ -3,15 +3,15 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, online};
+use hub_app::{Account, Loaded, online};
 use hub_client::protocol::ai::{AiOffer, AiPrice, AiProtocol, AiProvider};
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, Choice, Field, Icon, Link, Picked, Scrolls, StyledText, close_dialog,
-    dialog_buttons, dialog_content, motion::Rise, open_dialog,
+    ActiveStyle, Asked, Button, Card, Choice, Field, Icon, Link, Notice, Picked, Scrolls, StyledText, Tone,
+    close_dialog, dialog_buttons, dialog_content, motion::Rise, open_dialog, progress_ring,
 };
 
 use super::{
-    Place, Setup, explain,
+    OWN_COMPUTER, Place, Setup, explain,
     source::{LANGUAGES, SERVICES, Source},
 };
 use crate::offers::{self, Purpose};
@@ -125,7 +125,7 @@ impl Adding {
                     (Source::Home, _) => {
                         let address = complete(&typed(&self.address)?);
                         let known = at_home.iter().find(|known| known.address.as_ref() == Some(&address));
-                        let name = known.map_or_else(|| "Your own computer".to_owned(), |known| known.name.clone());
+                        let name = known.map_or_else(|| OWN_COMPUTER.to_owned(), |known| known.name.clone());
                         (name, self.source.protocol(), Some(address))
                     }
                     (Source::Other, Some(service)) => {
@@ -140,7 +140,8 @@ impl Adding {
                     _ => (self.source.name().to_owned(), self.source.protocol(), None),
                 };
                 let may_lack_key = self.source == Source::Home || self.is_something_else();
-                Some(AiProvider { name, protocol, address, key, has_key }).filter(|_| has_key || may_lack_key)
+                Some(AiProvider { name, protocol, address, key, has_key, account: None })
+                    .filter(|_| has_key || may_lack_key)
             }
         }
     }
@@ -157,6 +158,26 @@ impl Setup {
 
     pub(super) fn renew(&mut self, provider: AiProvider, window: &mut Window, cx: &mut Context<Self>) {
         self.take_on(source_of(&provider), Task::Renew(provider), window, cx);
+    }
+
+    /// The hub got into an account with a subscription. `is_new` says that somebody still has to choose a model of it.
+    pub(super) fn signed_in(
+        &mut self,
+        provider: AiProvider,
+        is_new: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.troubles.clear();
+        if let Loaded::Ready(settings) = &mut self.settings
+            && !settings.providers.iter().any(|known| known.name == provider.name)
+        {
+            settings.providers.push(provider.clone());
+        }
+        if is_new {
+            self.begin(source_of(&provider), Task::AnotherModel(provider), window, cx);
+        }
+        cx.notify();
     }
 
     /// In a dialog over the settings, or as the next step where the first AI is still missing.
@@ -293,7 +314,7 @@ impl Setup {
                         return this.change(change, cx);
                     }
                     (Ok(offers), _) => {
-                        let models = offers::to_talk(provider.protocol, &offers);
+                        let models = offers::to_talk(&provider, &offers);
                         if models.is_empty() {
                             adding.problem = Some("Connected, but no chat models are available.".into());
                         } else {
@@ -378,6 +399,19 @@ impl Setup {
                 let add = add.on_click(cx.listener(|this, _, _, cx| this.finish(cx)));
                 (self.connected(adding, connected, cx).into_any_element(), add)
             }
+            // There is nothing to type, only an answer to wait for.
+            None if matches!(adding.task, Task::AnotherModel(_)) => {
+                let retry = cx.listener(|this, _, _, cx| this.connect(cx));
+                let next = match &adding.problem {
+                    Some(_) => Button::new("connect", "Try again").primary().on_click(retry),
+                    None => Button::new("use", "Add model").primary().busy(true),
+                };
+                let problem = adding.problem.clone().map(|problem| Notice::new(Tone::Critical, problem));
+                let ring = problem.is_none().then(|| progress_ring("models", px(22.), cx));
+                // About as high as what comes instead.
+                let waiting = div().min_h(px(150.)).flex().flex_col().justify_center().children(problem).children(ring);
+                (waiting.into_any_element(), next)
+            }
             None => {
                 let is_new = matches!(adding.task, Task::Connect);
                 let connect = Button::new("connect", if is_new { "Connect" } else { "Save" })
@@ -452,6 +486,11 @@ impl Setup {
                 .child(div().text_body(&style).text_color(c.text_secondary).child("Don't have a key?"))
                 .child(Link::new("keys", "Get one", move |_, _, cx| cx.open_url(page)))
         });
+        // Anthropic does not allow it, and many people who have one would look for it here.
+        let plans = (adding.source == Source::Claude).then(|| {
+            let words = "Claude subscriptions, such as Pro and Max, can't be used in other apps.";
+            div().text_caption(&style).child(words)
+        });
         div()
             .flex()
             .flex_col()
@@ -460,7 +499,7 @@ impl Setup {
             .children(name)
             .children(address)
             .children(language)
-            .child(div().flex().flex_col().items_start().gap(px(8.)).child(key).children(link))
+            .child(div().flex().flex_col().items_start().gap(px(8.)).child(key).children(link).children(plans))
             .children(model)
     }
 
@@ -605,10 +644,10 @@ impl Setup {
 }
 
 /// The same over the settings, which stay as they are behind it.
-struct AddingDialog(Entity<Setup>);
+pub(super) struct AddingDialog(Entity<Setup>);
 
 impl AddingDialog {
-    fn new(setup: Entity<Setup>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(setup: Entity<Setup>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_in(&setup, window, |_, setup, window, cx| {
             // It is done.
             if setup.read(cx).adding.is_none() {

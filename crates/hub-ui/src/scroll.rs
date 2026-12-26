@@ -12,11 +12,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     A11ySubtreeBuilder, AbsoluteLength, AnyElement, App, Bounds, Div, ElementId, Global, GlobalElementId,
     InspectorElementId, Interactivity, LayoutId, Pixels, ScrollHandle, SharedString, StyleRefinement, Window, canvas,
-    div, point, px, size,
+    div, fill, point, px, size,
 };
 
-use crate::Colors;
-use crate::motion::OPEN;
+use crate::{ActiveStyle, Colors, motion::OPEN};
 
 /// The strip at the edge that the bar has for itself.
 const STRIP: Pixels = px(12.);
@@ -78,6 +77,18 @@ struct Wanted {
 
 impl Global for Wanted {}
 
+/// The part that somebody just went to lights up for a moment, so that nobody has to look for it again on the page.
+struct Lit {
+    name: SharedString,
+    since: Instant,
+}
+
+impl Global for Lit {}
+
+const LIT: Duration = Duration::from_millis(1600);
+/// How far the light goes beyond the words.
+const AROUND: Pixels = px(8.);
+
 /// What is above it can still arrive for this long, and would push it out of view again.
 const SETTLING: Duration = Duration::from_millis(600);
 /// Between the top of the box and what it scrolls to.
@@ -89,16 +100,32 @@ pub fn scroll_to_place(name: impl Into<SharedString>, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Marks where something begins that people look for by its name. Goes into a box that is `relative`, and takes no room.
+/// Marks something that people look for by its name, and lights up when they go there. Goes into a box that is `relative`,
+/// and takes no room.
 pub fn place(name: SharedString) -> impl IntoElement {
+    let lights = name.clone();
     let look = move |bounds: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
         if cx.try_global::<Wanted>().is_some_and(|wanted| wanted.name == name) {
             let wanted = cx.global_mut::<Wanted>();
-            wanted.since.get_or_insert_with(Instant::now);
             wanted.top = Some(bounds.top());
+            if wanted.since.is_none() {
+                wanted.since = Some(Instant::now());
+                cx.set_global(Lit { name: name.clone(), since: Instant::now() });
+            }
         }
     };
-    canvas(look, |_, _, _, _| {}).absolute().top_0().left_0().size_0()
+    let light = move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
+        let Some(lit) = cx.try_global::<Lit>().filter(|lit| lit.name == lights) else { return };
+        let gone = lit.since.elapsed().as_secs_f32() / LIT.as_secs_f32();
+        if gone < 1. {
+            // It stays for a moment before it goes out.
+            let left = ((1. - gone) * 1.6).min(1.);
+            let color = cx.style().colors.accent.opacity(0.16 * left);
+            window.paint_quad(fill(bounds.dilate(AROUND), color).corner_radii(AROUND));
+            window.request_animation_frame();
+        }
+    };
+    canvas(look, light).absolute().inset_0()
 }
 
 /// Moves a box to what is wanted, if that is in it.

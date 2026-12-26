@@ -313,7 +313,7 @@ impl Talk {
             "IDLE" => return self.idle(tag).await,
             "EXPUNGE" => {
                 let open = self.open.clone().unwrap_or_default();
-                self.change(&open, |folder, _| folder.letters.retain(|letter| !letter.is("\\Deleted")));
+                self.office.change(|post| post.take_out(&self.me, &open, true, |letter| letter.is("\\Deleted")));
                 done
             }
             "SUBSCRIBE" | "NOOP" | "CLOSE" => done,
@@ -364,10 +364,19 @@ impl Talk {
             "SEARCH" => {
                 let ask = words[1..].join(" ");
                 let id = ask.strip_prefix("HEADER Message-ID ").map(str::to_owned);
+                let marks: Vec<(&str, bool)> = ask
+                    .split(' ')
+                    .filter_map(|word| match word {
+                        "DELETED" => Some(("\\Deleted", true)),
+                        "UNDELETED" => Some(("\\Deleted", false)),
+                        "UNDRAFT" => Some(("\\Draft", false)),
+                        _ => None,
+                    })
+                    .collect();
                 let found = self.folder(&open, |folder| {
                     let fits = |letter: &&Letter| {
-                        if ask == "DELETED" || ask == "UNDELETED" {
-                            return letter.is("\\Deleted") == (ask == "DELETED");
+                        if marks.iter().any(|(flag, on)| letter.is(flag) != *on) {
+                            return false;
                         }
                         let head = String::from_utf8_lossy(header(&letter.raw)).to_lowercase();
                         let line = head.lines().find(|line| line.starts_with("message-id:")).unwrap_or_default();
@@ -431,9 +440,8 @@ impl Talk {
                 done
             }
             "EXPUNGE" => {
-                self.change(&open, |folder, _| {
-                    folder.letters.retain(|letter| !(letter.is("\\Deleted") && is_in(&set, letter.uid, last)));
-                });
+                let goes = |letter: &Letter| letter.is("\\Deleted") && is_in(&set, letter.uid, last);
+                self.office.change(|post| post.take_out(&self.me, &open, true, goes));
                 done
             }
             _ => "BAD what?".into(),

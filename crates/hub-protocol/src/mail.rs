@@ -10,11 +10,7 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    accounts::{NewAccount, Service},
-    calendar::EventDetails,
-    contacts::Known,
-};
+use crate::{accounts::Service, calendar::EventDetails, contacts::Known};
 
 pub use history::{Author, Deed, Did, MailActivity, MailDeed};
 pub use invitations::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, Told};
@@ -57,6 +53,9 @@ pub struct MailboxDetails {
     /// Whether the hub gets the pictures of emails as they arrive. Otherwise somebody asks for them in each one.
     #[serde(default = "yes")]
     pub loads_pictures: bool,
+    /// Whether drafts are at the service as well, for other programs.
+    #[serde(default = "yes")]
+    pub syncs_drafts: bool,
 }
 
 /// An automatic reply, for a vacation. Everybody gets it once in a few days, and newsletters and programs never.
@@ -168,24 +167,6 @@ pub enum FolderRole {
     Archive,
     Spam,
     Trash,
-}
-
-/// Lets the hub into a mailbox with a password.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct NewMailbox {
-    /// The address in it is the server that has the mail, if somebody had to say.
-    pub account: NewAccount,
-    /// The server that sends mail, the same.
-    #[serde(default)]
-    pub sends: Option<String>,
-}
-
-/// What an email address says about where its mail is.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FoundService {
-    pub service: Service,
-    /// The hub could not find out which servers to use.
-    pub needs_servers: bool,
 }
 
 /// The parts of the inbox.
@@ -812,6 +793,13 @@ pub struct Draft {
     pub quotes: Option<Uuid>,
     /// Whether the AI wrote it and nobody changed it since.
     pub by_ai: bool,
+    /// Another program gave it colours, pictures between the words or something else that is lost once somebody changes the
+    /// text here.
+    #[serde(default)]
+    pub is_styled: bool,
+    /// Whether the service has it like this, so that other programs show it.
+    #[serde(default)]
+    pub is_synced: bool,
     /// When the conversation comes back to the inbox if nobody answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remind_at: Option<Timestamp>,
