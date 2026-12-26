@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::{
     all_that_needs_attention,
+    for_you::ForYou,
     kinds::{Extent, Kind},
 };
 
@@ -27,6 +28,8 @@ pub struct Face {
     today: Entity<Today>,
     photo: Entity<PhotoOfTheDay>,
     screens: Entity<Screens>,
+    /// What the hub chooses, for the widget that shows that.
+    for_you: Option<Entity<ForYou>>,
     /// What needs attention, so that a row closes when it is settled.
     rows: Columns,
     moves: Option<Task<()>>,
@@ -41,7 +44,8 @@ impl Face {
         let screens = Screens::all(cx);
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
         hub_house_ui::follow_house(cx);
-        Self { kind, extent, today, photo, screens, rows: Columns::default(), moves: None }
+        let for_you = (kind == Kind::ForYou).then(|| cx.new(ForYou::new));
+        Self { kind, extent, today, photo, screens, for_you, rows: Columns::default(), moves: None }
     }
 
     /// What, and how large.
@@ -51,6 +55,9 @@ impl Face {
 
     /// What there is to do with what it shows, for the menu of its widget.
     pub fn offers(&self, cx: &App) -> (Vec<Picked>, Rc<dyn Fn(usize, &mut App)>) {
+        if let Some(for_you) = &self.for_you {
+            return ForYou::offers(for_you, cx);
+        }
         if self.kind != Kind::Photo {
             return (Vec::new(), Rc::new(|_, _| {}));
         }
@@ -70,6 +77,7 @@ impl Face {
             Kind::Events => Some(hub_calendar_ui::events_widget(today.everybody(), room, cx)),
             Kind::Weather => hub_weather_ui::widget(today.forecast()?, room, cx),
             Kind::Attention => Some(self.attention(room, cx)),
+            Kind::ForYou => self.for_you.clone().map(IntoElement::into_any_element),
             Kind::Today => self.day(cx),
             Kind::Schedule => hub_day_ui::schedule(today, room, cx),
             Kind::House => hub_house_ui::widget(room, cx),

@@ -15,7 +15,7 @@ use hub_ui::{
     StyledText, TitleBar, Tone, by_night, logo, motion::Appears, on_photo, progress_ring, pt, sheet, smooth, switch,
 };
 
-use hub_app::words::{explain, listed};
+use hub_app::words::{and, explain};
 
 use super::{Ask, Step, Strength, Welcome, start::Start};
 use crate::{
@@ -376,8 +376,8 @@ impl Welcome {
     fn account(&self, details: &LinkDetails, title: String, text: String, cx: &mut Context<Self>) -> Div {
         let asks = self.asks();
         let action = if details.purpose == LinkPurpose::Recover { "Save and sign in" } else { "Create account" };
-        let first_names: Vec<_> = details.managed_by.iter().filter_map(|name| name.split_whitespace().next()).collect();
-        let managers = (!first_names.is_empty()).then(|| listed(&first_names));
+        let first_names = details.managed_by.iter().filter_map(|name| name.split_whitespace().next());
+        let managers = and(first_names);
         let (managed, lost) = match &managers {
             None => (None, "Nobody can recover your password for you, so keep it safe.".to_owned()),
             Some(managers) => (

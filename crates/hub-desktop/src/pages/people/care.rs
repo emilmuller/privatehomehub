@@ -4,7 +4,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Subscription, Task, Window, div, px};
-use hub_app::{Account, failure, online, words::listed};
+use hub_app::{Account, failure, online, words::and};
 use hub_calendar_ui::set_birthday;
 use hub_client::{
     Error,
@@ -67,8 +67,7 @@ pub fn looked_after_by(person: &PersonSummary, people: &[PersonSummary], cx: &Ap
     let carers = people.iter().filter(|other| person.carers.contains(&other.person.id));
     let (mine, others): (Vec<_>, Vec<_>) = carers.partition(|other| other.person.id == me);
     let others = others.iter().map(|other| first_name(&other.person.name));
-    let names: Vec<_> = mine.iter().map(|_| "you").chain(others).collect();
-    (!names.is_empty()).then(|| format!("Managed by {}", listed(&names)))
+    Some(format!("Managed by {}", and(mine.iter().map(|_| "you").chain(others))?))
 }
 
 /// Asks for the day somebody was born.

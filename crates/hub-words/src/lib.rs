@@ -10,6 +10,6 @@ mod region;
 mod times;
 
 pub use amounts::{count, length, many, size};
-pub use lists::{capital, listed};
+pub use lists::{and, capital, listed};
 pub use region::{Region, clock};
 pub use times::day_name;

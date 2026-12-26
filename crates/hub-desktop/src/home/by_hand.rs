@@ -6,14 +6,11 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Entity, Stateful, Window, div};
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize};
+use hub_day_ui::{Front, why_and_who};
 use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{Icon, Picked, RightClickMenu};
 
-use super::{
-    Home,
-    front::{Front, why_and_who},
-    things::name,
-};
+use super::{Home, things::name};
 use crate::{desk, pages::HOME_SCREEN, sections};
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;

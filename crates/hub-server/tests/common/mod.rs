@@ -4,6 +4,7 @@
 pub mod friends;
 pub mod model;
 pub mod people;
+pub mod ways;
 
 use std::{
     path::{Path, PathBuf},

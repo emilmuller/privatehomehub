@@ -1,13 +1,13 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Role, SharedString, WeakEntity, Window, div, px};
 use hub_app::{
-    Account, Loaded, OtherHomes, failure, go_to_screen, on_change, online, seen_by_whom, show, thing, words::listed,
+    AccessChip, Account, Loaded, OtherHomes, failure, go_to_screen, on_change, online, show, thing, words::listed,
 };
 use hub_astronomy_ui::SkyPicture;
 use hub_calls_ui::MeetingLink;
 use hub_client::{
     Session,
-    protocol::{Audience, calendar::*, homes::CALENDARS, mail::TellGuests},
+    protocol::{calendar::*, mail::TellGuests, search::Named},
 };
 use hub_elements_ui::{Additions, additions};
 use hub_ui::{
@@ -332,21 +332,22 @@ impl Details {
         if let Some(calendar) = self.known.calendars.iter().find(|calendar| calendar.id == o.calendar) {
             let dot = div().size(px(10.)).rounded_full().bg(Tint::of(&calendar.details.color, &style).plain);
             let name = calendar.details.name.clone();
-            let who = match (&calendar.details.content, o.audience.unwrap_or(calendar.audience)) {
-                (CalendarContent::Shared { home, .. }, _) => format!("Shared by {}", OtherHomes::name(*home, cx)),
-                (_, Audience::Private) => "Private".into(),
-                (_, Audience::Home) => "Visible to everyone at home".into(),
-                (_, circle) => format!("Visible to: {}", seen_by_whom(circle, cx)),
-            };
-            let seen = OtherHomes::who_see(CALENDARS, calendar.id, cx);
-            let who = if seen.is_empty() || o.audience.is_some() {
-                who
-            } else {
-                format!("{who}. Shared with {}", seen.join(", "))
+            // What nobody can open is there because of its calendar.
+            let which = Named::thing(o.event.unwrap_or(calendar.id));
+            let who = match &calendar.details.content {
+                CalendarContent::Shared { home, .. } => {
+                    let from = format!("Shared by {}", OtherHomes::name(*home, cx));
+                    div().text_caption(&style).child(from).into_any_element()
+                }
+                _ => AccessChip::new("event-access", which, o.audience.unwrap_or(calendar.audience)).into_any_element(),
             };
             let content = div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(5.))
                 .child(div().flex().items_center().gap(px(8.)).child(dot).child(name))
-                .child(div().text_caption(&style).child(who));
+                .child(who);
             lines.push(line(Icon::Calendar, content.into_any_element()));
         }
         lines

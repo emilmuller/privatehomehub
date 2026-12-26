@@ -233,7 +233,7 @@ impl Render for Planned {
             .flex_col()
             .gap(px(14.))
             .pl(px(INDENT))
-            .child(changed_things(&self.preview.things, self.preview.more, cx))
+            .child(changed_things(&self.preview.things, self.preview.more, self.preview.audience, cx))
             .child(self.consequences(cx));
         div()
             .id("preview")

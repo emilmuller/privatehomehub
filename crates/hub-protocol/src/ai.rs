@@ -19,7 +19,7 @@ use self::{
     computer::{FileChange, Picture, RunningCommand},
     record::Record,
 };
-use crate::{activity::Sent, changes::ChangedThing, notices::Notice, screens::Look};
+use crate::{Audience, access::Saved, activity::Sent, changes::ChangedThing, notices::Notice, screens::Look};
 
 /// Whether the AI can be used, and what this person may choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +33,9 @@ pub struct AiStatus {
     /// Names of the models that step in when another one does not answer, in this order.
     #[serde(default)]
     pub standins: Vec<String>,
+    /// Who runs the models that may read something for this person, such as `Anthropic`. Empty if all of them run at home.
+    #[serde(default)]
+    pub sends_to: Vec<String>,
 }
 
 /// A model that somebody can use, without what only administrators should know.
@@ -524,6 +527,9 @@ pub struct Idea {
     /// What it did without being asked.
     #[serde(default)]
     pub report: Option<Report>,
+    /// What came of it in the hub, and who could see it then. Also what came of a suggestion that somebody wanted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved: Vec<Saved>,
     /// None as long as it is open.
     pub outcome: Option<IdeaOutcome>,
     pub at: Timestamp,
@@ -874,6 +880,9 @@ pub enum EntryBody {
         /// The [`Change`](crate::changes::Change) that it may have made, together with other steps.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         deed: Option<Uuid>,
+        /// What it saved, changed or deleted in the hub, and who could see that right afterwards.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        saved: Vec<Saved>,
     },
     /// The AI summarised everything before this to have room for more. Earlier entries are still there for people.
     Summary {
@@ -973,6 +982,9 @@ pub struct ChatStep {
     /// The [`Change`](crate::changes::Change) that it may have made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deed: Option<Uuid>,
+    /// What it saved, changed or deleted in the hub. There, private means for those who are in the chat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved: Vec<Saved>,
 }
 
 /// A tool call that is not finished.
@@ -1025,6 +1037,16 @@ pub enum WaitsFor {
         details: String,
         choices: Vec<String>,
     },
+    /// The AI wants to keep something and can't tell who should see it. [`Answer::SeenBy`] says who.
+    WhoSees {
+        /// Such as `Who can see Leo's personal number?`.
+        question: String,
+        /// Why the AI is not sure, in a sentence.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        details: String,
+        /// Who it could be. The AI would choose the first.
+        choices: Vec<Viewers>,
+    },
     /// The AI shows a change before it makes it. [`Answer::AllowOnce`] applies it, and [`Answer::Deny`] discards it.
     Preview {
         /// What it does, such as `Move the dentist to Thursday`.
@@ -1061,6 +1083,15 @@ pub enum WaitsFor {
     Computer { device_id: Uuid },
 }
 
+/// People at home who may see something.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Viewers {
+    Audience(Audience),
+    /// Whoever is asked and these people. Nothing is shared with only them yet, so there is no group for them.
+    People(Vec<Uuid>),
+}
+
 /// A website that the person has signed in to for the AI. It belongs to them alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Website {
@@ -1090,6 +1121,9 @@ pub struct Preview {
     pub things: Vec<ChangedThing>,
     /// How many there are besides those.
     pub more: usize,
+    /// Who can see them, and those that would be there then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<Audience>,
     /// What the person would have to know of then, such as that nobody is free to fetch a child.
     pub new: Vec<Notice>,
     /// What would no longer be the matter.
@@ -1124,6 +1158,10 @@ pub enum Answer {
     /// From now on the conversation works there.
     Folder {
         computer: Computer,
+    },
+    /// These people can see it, and nobody else.
+    SeenBy {
+        viewers: Viewers,
     },
 }
 
@@ -1177,6 +1215,9 @@ pub struct TaskRun {
     pub summary: String,
     /// Every change it made, in words.
     pub did: Vec<String>,
+    /// What came of them in the hub, and who could see it then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved: Vec<Saved>,
     pub can_undo: bool,
     pub undone: bool,
     /// What it asks, while it waits for an answer.

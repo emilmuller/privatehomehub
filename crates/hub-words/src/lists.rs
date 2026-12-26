@@ -1,11 +1,16 @@
 /// Such as `Alice, Bob and Leo`. Empty if there is nobody.
 pub fn listed(names: impl IntoIterator<Item: AsRef<str>>) -> String {
+    and(names).unwrap_or_default()
+}
+
+/// The same for where nobody is said in another way.
+pub fn and(names: impl IntoIterator<Item: AsRef<str>>) -> Option<String> {
     let names: Vec<_> = names.into_iter().collect();
     let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
     match names[..] {
-        [] => String::new(),
-        [one] => one.to_owned(),
-        [ref others @ .., last] => format!("{} and {last}", others.join(", ")),
+        [] => None,
+        [one] => Some(one.to_owned()),
+        [ref others @ .., last] => Some(format!("{} and {last}", others.join(", "))),
     }
 }
 

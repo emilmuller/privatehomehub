@@ -107,6 +107,14 @@ pub struct Deed {
     pub undone: Option<Undone>,
 }
 
+/// Who has added something, or for whom the assistant did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Added {
+    pub person: Option<Uuid>,
+    pub by_assistant: bool,
+    pub at: Timestamp,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Undone {
     pub by: Option<Uuid>,
@@ -210,6 +218,20 @@ impl Home {
             ) gone order by id, number desc";
         let ids: Vec<String> = ids.iter().map(Uuid::to_string).collect();
         Ok(sqlx::query_as(names).bind(ids).fetch_all(&mut *self.connection().await?).await?)
+    }
+
+    /// Who has added something, and when. What a table of the assistant holds is only known for [`KEPT`] days.
+    pub async fn added(&self, id: Uuid) -> Result<Option<Added>> {
+        let added = "select coalesce(thing.added_by, change.person), coalesce(change.by_assistant, false),
+                    coalesce(thing.created_at, change.at)
+             from (select 1) one
+             left join (select added_by, created_at from entities where id = $1::uuid) thing on true
+             left join (select person, by_assistant, at from hub.changes where was is null and became ->> 'id' = $1
+                        order by id limit 1) change on true
+             where coalesce(thing.created_at, change.at) is not null";
+        let added: Option<(Option<Uuid>, bool, SqlTimestamp)> =
+            sqlx::query_as(added).bind(id.to_string()).fetch_optional(&mut *self.connection().await?).await?;
+        Ok(added.map(|(person, by_assistant, at)| Added { person, by_assistant, at: at.to_jiff() }))
     }
 
     /// Those of these things that the assistant changed last, and for nobody in particular.

@@ -21,7 +21,7 @@ use gpui_kit::{
     StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
 use hub_app::{
-    Account, HomeAssistant, Loaded, failure, go_to_screen_called, on_change, online, online_aside, open,
+    AccessChip, Account, HomeAssistant, Loaded, failure, go_to_screen_called, on_change, online, online_aside, open,
     words::{ago, capital, short_time},
 };
 use hub_chat_ui::{
@@ -31,6 +31,7 @@ use hub_chat_ui::{
 use hub_client::{
     Error, Session,
     protocol::{
+        Audience,
         contacts::{CONTACTS, KNOWN},
         mail::{
             AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail, MailAccess,
@@ -38,6 +39,7 @@ use hub_client::{
         },
         notices::{Thing, ThingKind},
         papers::Paper,
+        search::Named,
     },
 };
 use hub_papers_ui::Suggestions;
@@ -1326,6 +1328,11 @@ impl Render for Reading {
             }
         };
         let subject = words::subject(&thread.line.subject);
+        // It is the same for all of them.
+        let access = thread.mails.last().map(|mail| {
+            let chip = AccessChip::new("mail-access", Named::mail(mail.id), Audience::Private);
+            div().flex_none().pt(px(6.)).child(chip)
+        });
         let mails = self.mails(&thread, cx);
         let leaving = self.leaving(cx);
         let below = self.below(&thread, cx);
@@ -1378,7 +1385,14 @@ impl Render for Reading {
                         .px(px(SIDE))
                         .pt(px(4.))
                         .pb(px(40.))
-                        .child(div().text_title(&style).child(subject))
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(px(14.))
+                                .child(div().flex_1().min_w_0().text_title(&style).child(subject))
+                                .children(access),
+                        )
                         .child(smooth("states").children(self.states(&thread, cx)))
                         .child(smooth("advice").children(self.advice(&thread, cx)))
                         .child(smooth("letter").in_gap(px(12.)).children(letter))
