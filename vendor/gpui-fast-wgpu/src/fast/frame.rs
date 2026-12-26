@@ -56,6 +56,7 @@ pub(crate) struct FrameState {
     scene_globals: Vec<GlobalParams>,
     masks: Masks,
     glass: hub_glass::Painter,
+    spark: hub_glass::spark::Painter,
 }
 
 impl FrameState {
@@ -631,6 +632,7 @@ fn record(
 ) -> Option<wgpu::SubmissionIndex> {
     let mut masks = std::mem::take(&mut state.masks);
     let mut glass = std::mem::take(&mut state.glass);
+    let mut spark = std::mem::take(&mut state.spark);
     masks.begin_frame();
     let mut encoder = target
         .device
@@ -649,6 +651,7 @@ fn record(
             tile,
             raster_indices[index],
             graph,
+            &mut spark,
         );
     }
     let main = graph.scenes.len() - 1;
@@ -667,11 +670,14 @@ fn record(
             clip_pass: ClipPass::Main,
         },
         Some(&mut glass),
+        &mut spark,
     );
     masks.finish_frame();
     state.masks = masks;
     glass.finish(target.queue);
     state.glass = glass;
+    spark.finish(target.queue);
+    state.spark = spark;
     target.queue.submit(std::iter::once(encoder.finish()))
 }
 
@@ -691,6 +697,8 @@ enum StepKind {
     Opaque(Range<u32>),
     /// Panes of glass, and whether they are the first ones after something that they may show.
     Glass(Vec<hub_glass::Pane>, bool),
+    /// The assistant's icon.
+    Spark(Vec<hub_glass::spark::Drawn>),
     Batch(PrimitiveBatch),
 }
 
@@ -822,6 +830,12 @@ fn collect_steps(
                     let looks = std::mem::replace(&mut glass_order, order) != order;
                     StepKind::Glass(crate::fast::glass::panes(sprites).collect(), looks)
                 }
+                PrimitiveBatch::PolychromeSprites { texture_id, range }
+                    if crate::fast::spark::is_spark(texture_id) =>
+                {
+                    glass_order = None;
+                    StepKind::Spark(crate::fast::spark::sparks(&scene.polychrome_sprites[range]).collect())
+                }
                 batch => {
                     glass_order = None;
                     StepKind::Batch(batch)
@@ -843,6 +857,7 @@ pub(crate) fn draw_scene(
     encoder: &mut wgpu::CommandEncoder,
     draw: &SceneDraw,
     mut glass: Option<&mut hub_glass::Painter>,
+    spark: &mut hub_glass::spark::Painter,
 ) {
     let graph = draw.graph;
     let pipelines = target.pipelines;
@@ -965,6 +980,13 @@ pub(crate) fn draw_scene(
                     glass.paint(pass, panes);
                     bound = PassState::default();
                 }
+                continue;
+            }
+            StepKind::Spark(sparks) => {
+                let size = (width as u32, height as u32);
+                let sparks = spark.add(target.device, glass_target, size, sparks);
+                spark.paint(pass, sparks);
+                bound = PassState::default();
                 continue;
             }
             StepKind::Batch(batch) => batch,

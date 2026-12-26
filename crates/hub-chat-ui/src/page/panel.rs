@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, FontWeight, Pixels, Role, SharedString, Window, div, px};
 use hub_app::{Loaded, keep};
 use hub_client::protocol::ai::{Conversation, ConversationState};
-use hub_ui::{ActiveStyle, Button, Icon, Notice, StyledText, Tone, high, smooth};
+use hub_ui::{ActiveStyle, Button, Icon, Mood, Notice, StyledText, Tone, high, smooth};
 use uuid::Uuid;
 
 use super::{Page, Place, Shown, begin, show};
@@ -46,7 +46,8 @@ pub fn panel(question: Option<String>, window: &mut Window, cx: &mut Context<Pag
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AtField {
     pub words: &'static str,
-    pub is_working: bool,
+    /// What the last chat with it does.
+    pub mood: Mood,
     /// The assistant has a question or an answer for somebody.
     pub waits: bool,
 }
@@ -57,13 +58,13 @@ pub fn at_field(cx: &mut App) -> AtField {
     let assistant = assistant.read(cx);
     let state = last.and_then(|last| Some(assistant.conversation(last)?.state));
     let has_answer = assistant.waiting().any(|chat| Some(chat.id) == last);
-    let (words, is_working) = match state {
-        Some(ConversationState::Working) => ("Working…", true),
-        Some(ConversationState::Waiting) => ("Question", false),
-        _ if has_answer => ("New answer", false),
-        _ => ("Ask anything", false),
+    let (words, mood) = match state {
+        Some(ConversationState::Working) => ("Working…", Mood::Thinking),
+        Some(ConversationState::Waiting) => ("Question", Mood::Listening),
+        _ if has_answer => ("New answer", Mood::Resting),
+        _ => ("Ask anything", Mood::Resting),
     };
-    AtField { words, is_working, waits: assistant.waiting().next().is_some() }
+    AtField { words, mood, waits: assistant.waiting().next().is_some() }
 }
 
 /// Does this whenever [`at_field`] may say something else, for as long as somebody is signed in.
@@ -203,7 +204,6 @@ impl Page {
             .pr(px(10.))
             .border_b_1()
             .border_color(style.colors.divider)
-            .child(Icon::Assistant.size(px(18.)).flex_none().text_color(style.colors.accent_text))
             .child(div().flex_1().min_w_0().truncate().text_body(&style).font_weight(FontWeight::SEMIBOLD).child(title))
             .child(again)
             .children(elsewhere)

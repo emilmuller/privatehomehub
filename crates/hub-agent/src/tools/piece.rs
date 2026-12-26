@@ -95,9 +95,13 @@ impl Job for Show {
         let elements = acting(account, place, &input.code).await?.into_iter().map(|one| one.version).collect();
         work.show(|extras| extras.elements = elements);
         let (reach, task) = (screen::reach_here(account, place, &home), Task::Try(vec![]));
-        let ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), task).await?;
+        let mut ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), task).await?;
         if !ran.brings.page {
             return Err(Failure("It needs a view. Additions and rules belong into save_screen".into()));
+        }
+        if let Some(look) = ran.looks.first() {
+            // Nobody should see something that does nothing.
+            ran.doubts.extend(account.hub.programs.mistakes(look).await);
         }
         if ran.doubts.is_empty() && input.last {
             return Ok(Output::new(COMPLETE, place));
@@ -137,6 +141,13 @@ pub async fn touch(
     let broken = |failure: Failure| hub_screens::ScreenError::Broken(failure.0);
     let place = input.place.there(account).await.map_err(broken)?;
     let home = account.space(place).await?.home;
+    // Everyone in a chat plays their own game.
+    let keeps = by.map_or_else(|| call.to_owned(), |by| format!("{call} {by}"));
+    if let Some(keep) = touch.keep {
+        hub_screens::is_short_enough(&keep)?;
+        account.books.keep_for_program(&keeps, &keep).await?;
+        return Ok(Some(Look::default()));
+    }
     let reach = screen::reach_here(account, place, &home);
     if let Some(element) = touch.always
         && let Some(words) = hub_screens::sharing(reach, element, &input.title).await?
@@ -160,7 +171,13 @@ pub async fn touch(
         let keys = account.books.allowed_beginning_with(&hub_screens::permissions_on(call)).await?;
         look.may_share = allowed.iter().copied().chain(hub_screens::allowed_elements(&keys)).collect();
     }
-    Ok(ran.looks.pop())
+    let mut look = ran.looks.pop();
+    if let Some(look) = &mut look
+        && hub_screens::has_programs(look)
+    {
+        hub_screens::hand_back(look, account.books.kept_by_programs(&keeps).await?);
+    }
+    Ok(look)
 }
 
 /// What the AI says with a call, which stands above what it shows.

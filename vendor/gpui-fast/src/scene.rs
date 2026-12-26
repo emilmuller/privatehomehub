@@ -69,6 +69,8 @@ pub struct Scene {
     pub surfaces: Vec<PaintSurface>,
     pub native_views: Vec<PaintNativeView>,
     animations: Vec<SpriteAnimation>,
+    /// The textures that move by themselves, see `DynamicTexture::new_live`.
+    moving_textures: Vec<crate::DynamicTextureId>,
     pub(crate) sort_scratch: crate::fast::scene::SortScratch,
     pub(crate) fast_purpose: crate::fast::scene::ScenePurpose,
     pub(crate) fast_rounded_clip: crate::fast::rounded_clip::SceneClips,
@@ -97,6 +99,7 @@ impl Scene {
         crate::fast::beyond_window::bands::ScenePopups::clear(&mut self.fast_popups);
         self.native_views.clear();
         self.animations.clear();
+        self.moving_textures.clear();
     }
 
     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
@@ -117,15 +120,17 @@ impl Scene {
     /// its animations need a frame: `None` when nothing in it animates, and
     /// zero when an animation wants every frame.
     pub(crate) fn animation_frame_interval(&self) -> Option<Duration> {
-        self.animations
+        let sprites = self.animations.iter().map(|animation| {
+            animation
+                .transformation
+                .min_frame_interval()
+                .unwrap_or_default()
+        });
+        let textures = self
+            .moving_textures
             .iter()
-            .map(|animation| {
-                animation
-                    .transformation
-                    .min_frame_interval()
-                    .unwrap_or_default()
-            })
-            .min()
+            .filter_map(|id| crate::fast::dynamic_textures::frame_interval(*id));
+        sprites.chain(textures).min()
     }
 
     /// Moves every animated sprite to its pose at `elapsed` time on the app's
@@ -370,6 +375,8 @@ impl Scene {
         self.native_views
             .sort_by_key(|native_view| native_view.order);
         self.keep_first_painted_native_views();
+
+        crate::fast::dynamic_textures::moving(&self.paint_operations, &mut self.moving_textures);
 
         // Sorting moved the sprites, so animations learn where theirs ended up.
         if !self.animations.is_empty() {
