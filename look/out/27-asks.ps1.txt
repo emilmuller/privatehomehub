@@ -106,3 +106,6 @@ Button "Minimize" at 1774,8 46x52
 Button "Maximize" at 1820,8 46x52
 Button "Close" at 1866,8 46x52
 
+press New chat at 810 75
+press Message at 1430 409
+--- letter
