@@ -962,6 +962,15 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **Searching** (`asked`) understands what people know from Gmail, such as `from:kari has:attachment older_than:1m -label:school`. `with:` finds what somebody wrote and what they got. A name finds all addresses of that person. What it does not know is looked for as a word.
 
+**Drafts** are in the drafts folder of the service as well, so that people can go on with them on their phone and come back (`drafts`). Each side is compared with what both had last (`draft_copies`: which mail there is which draft, and in which version), so nothing depends on a list of errands that could get lost.
+
+- A mail cannot be changed, so other programs put a new one there and remove the old one. The hub knows by its id, what it answers, its subject, its receivers and its first words that it is still the same draft. If one goes and nothing takes its place, somebody has sent or deleted it.
+- The hub also puts the new one there first and only removes the old one once it has seen the new one. It only removes what it has put there or taken in itself. If somebody has written in both places, both drafts stay.
+- The id of a draft names the draft and its version, so the hub recognizes its own after a crash or from a backup. What is sent gets a new id.
+- The text of another program becomes what people type in the app (`typed`), without the signature and the mail below, which the hub adds itself. As long as nobody changes the text here, the page of the other program goes out as it is.
+- At services where all mail is also in one folder, such as Gmail, drafts are left out of conversations, because half an answer is no answer.
+- What waits for its time is not there, or two programs could send it. Answers to invitations aren't there either. "Sync drafts" turns all of this off for a mailbox.
+
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above. A mail can also leave at a later time, and come back if nobody has answered it by then. People write with a few signs of Markdown that the app shows as what they mean (`hub-format`), and the mail has a page and a plain text.
 
 - If the service cannot be reached, or says that it is only like this now, the hub tries again: after 20 seconds at first, then less and less often, for a day (`Trouble::Later`, `next_try`). Until then the mail waits among those that are scheduled and says why. What the service refuses for good is up to the person at once. If the line broke while the mail was handed over, only the service knows whether it has it, so the hub never sends it a second time by itself (`Trouble::Unclear`).
@@ -973,7 +982,7 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 - The service is asked for exactly these mails, by their ids (`UID EXPUNGE`). Where it can't do that, whatever else somebody marked as deleted there loses that mark for a moment, so that it stays.
 - How long mail stays in the trash is up to the mail service. The app says so where the hub knows it.
-- A draft only exists at the hub, so it has no trash. "Undo" brings it back, and the hub lets go of it after a day (`gone_at`).
+- A draft has no trash. "Undo" brings it back, and the hub lets go of it after a day (`gone_at`), also if it went in another app.
 - In the list, drafts and what is scheduled behave like conversations, with the same keys. What a key does counts for what the list shows, and never for a conversation behind it.
 - The assistant has a tool of its own for this (`delete_mail_permanently`). It asks its person every time, whatever the mailbox allows, and shows what would go.
 

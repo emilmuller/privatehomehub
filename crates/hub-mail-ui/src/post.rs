@@ -346,12 +346,15 @@ fn show_code(code: &str, mail: &NewMail, cx: &mut App) {
     show_live(live, cx);
 }
 
+/// Whether somebody looks at their mail.
+pub fn is_looked_at(cx: &App) -> bool {
+    let window = cx.active_window();
+    window.is_some_and(|window| hub_app::shown_in(window.window_id(), cx).is_some_and(|shown| shown == MAIL.id))
+}
+
 fn tell(mail: NewMail, cx: &mut App) {
-    let looks = cx
-        .active_window()
-        .is_some_and(|window| hub_app::shown_in(window.window_id(), cx).is_some_and(|shown| shown == MAIL.id));
     // They see it come.
-    if looks {
+    if is_looked_at(cx) {
         return;
     }
     let thread = mail.thread;
