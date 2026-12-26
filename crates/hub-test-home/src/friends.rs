@@ -17,6 +17,7 @@ use hub_client::{
         screens::{Doing, Touch},
     },
 };
+use hub_colors::Hue;
 use hub_server::{Config, Hub};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -91,7 +92,7 @@ async fn share_photos(kari: &Session, bob: &Session, bobs_home: Uuid, samples: &
 /// there is football.
 async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path) -> anyhow::Result<()> {
     let cabin =
-        calendar::add(kari, Audience::Home, "Cabin bookings", "#12A383", Some("🏡"), CalendarContent::Events).await?;
+        calendar::add(kari, Audience::Home, "Cabin bookings", Hue::Green, Some("🏡"), CalendarContent::Events).await?;
     calendar::plan(kari, cabin, BOOKINGS).await?;
     kari.share_with_home(CALENDARS, &cabin.to_string(), bobs_home, Access::Edit).await?;
 

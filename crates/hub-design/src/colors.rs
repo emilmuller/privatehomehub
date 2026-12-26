@@ -21,6 +21,11 @@ impl Rgba {
         Self::solid(part(16), part(8), part(0))
     }
 
+    fn to_hex(self) -> u32 {
+        let [r, g, b, _] = self.0.map(|part| (part.clamp(0., 1.) * 255.).round() as u32);
+        r << 16 | g << 8 | b
+    }
+
     pub fn faded(self, opacity: f32) -> Self {
         let [r, g, b, a] = self.0;
         Self([r, g, b, a * opacity])
@@ -101,22 +106,24 @@ impl Scheme {
     /// How the app looks before anybody has chosen anything, for pictures that the AI looks at.
     pub fn usual(dark: bool) -> Self {
         let ink = |opacity: f32| if dark { Rgba([1., 1., 1., opacity]) } else { Rgba([0., 0., 0., opacity]) };
-        let either = |light: u32, night: u32| Rgba::hex(if dark { night } else { light });
+        let greys = hub_colors::Greys::of(dark);
+        let accent = Rgba::hex(hub_colors::Accent::Blue.color());
+        let on_accent = Rgba::hex(0xffffff);
         Self {
             dark,
-            text: ink(if dark { 1. } else { 0.9 }),
-            quiet: ink(if dark { 0.78 } else { 0.62 }),
-            faint: ink(if dark { 0.56 } else { 0.55 }),
-            accent: either(0x005fb8, 0x60cdff),
-            on_accent: either(0xffffff, 0x000000),
-            accent_text: either(0x003e92, 0x99ebff),
-            selected: either(0x005fb8, 0x60cdff).faded(if dark { 0.18 } else { 0.1 }),
-            page: either(0xfafbfc, 0x2b2b2b),
-            card: either(0xffffff, 0x353535),
+            text: ink(0.85),
+            quiet: ink(0.6),
+            faint: ink(0.55),
+            accent: accent.legible(on_accent, 4.5),
+            on_accent,
+            accent_text: Rgba::hex(hub_colors::Hue::Blue.ink(dark)),
+            selected: accent.faded(if dark { 0.18 } else { 0.1 }),
+            page: Rgba::hex(greys.page),
+            card: ink(if dark { 0.05 } else { 0.032 }).over(Rgba::hex(greys.page)),
             subtle: ink(if dark { 0.06 } else { 0.04 }),
             track: ink(if dark { 0.12 } else { 0.08 }),
             line: ink(if dark { 0.12 } else { 0.1 }),
-            critical: either(0xb3261e, 0xff99a4),
+            critical: Rgba::hex(hub_colors::Hue::Red.ink(dark)),
         }
     }
 
@@ -367,82 +374,42 @@ fn shade_of(hue: Hue, shade: u16) -> u32 {
     palette(hue)[step]
 }
 
-/// The palette of Tailwind, which models know by heart.
+/// The names of Tailwind, which models know by heart, with the colors of macOS. Those that macOS has no name for are halfway
+/// between two that it has.
 fn palette(hue: Hue) -> [u32; 11] {
-    match hue {
-        Hue::Gray => [
-            0xf9fafb, 0xf3f4f6, 0xe5e7eb, 0xd1d5db, 0x9ca3af, 0x6b7280, 0x4b5563, 0x374151, 0x1f2937, 0x111827,
-            0x030712,
-        ],
-        Hue::Red => [
-            0xfef2f2, 0xfee2e2, 0xfecaca, 0xfca5a5, 0xf87171, 0xef4444, 0xdc2626, 0xb91c1c, 0x991b1b, 0x7f1d1d,
-            0x450a0a,
-        ],
-        Hue::Orange => [
-            0xfff7ed, 0xffedd5, 0xfed7aa, 0xfdba74, 0xfb923c, 0xf97316, 0xea580c, 0xc2410c, 0x9a3412, 0x7c2d12,
-            0x431407,
-        ],
-        Hue::Amber => [
-            0xfffbeb, 0xfef3c7, 0xfde68a, 0xfcd34d, 0xfbbf24, 0xf59e0b, 0xd97706, 0xb45309, 0x92400e, 0x78350f,
-            0x451a03,
-        ],
-        Hue::Yellow => [
-            0xfefce8, 0xfef9c3, 0xfef08a, 0xfde047, 0xfacc15, 0xeab308, 0xca8a04, 0xa16207, 0x854d0e, 0x713f12,
-            0x422006,
-        ],
-        Hue::Lime => [
-            0xf7fee7, 0xecfccb, 0xd9f99d, 0xbef264, 0xa3e635, 0x84cc16, 0x65a30d, 0x4d7c0f, 0x3f6212, 0x365314,
-            0x1a2e05,
-        ],
-        Hue::Green => [
-            0xf0fdf4, 0xdcfce7, 0xbbf7d0, 0x86efac, 0x4ade80, 0x22c55e, 0x16a34a, 0x15803d, 0x166534, 0x14532d,
-            0x052e16,
-        ],
-        Hue::Emerald => [
-            0xecfdf5, 0xd1fae5, 0xa7f3d0, 0x6ee7b7, 0x34d399, 0x10b981, 0x059669, 0x047857, 0x065f46, 0x064e3b,
-            0x022c22,
-        ],
-        Hue::Teal => [
-            0xf0fdfa, 0xccfbf1, 0x99f6e4, 0x5eead4, 0x2dd4bf, 0x14b8a6, 0x0d9488, 0x0f766e, 0x115e59, 0x134e4a,
-            0x042f2e,
-        ],
-        Hue::Cyan => [
-            0xecfeff, 0xcffafe, 0xa5f3fc, 0x67e8f9, 0x22d3ee, 0x06b6d4, 0x0891b2, 0x0e7490, 0x155e75, 0x164e63,
-            0x083344,
-        ],
-        Hue::Sky => [
-            0xf0f9ff, 0xe0f2fe, 0xbae6fd, 0x7dd3fc, 0x38bdf8, 0x0ea5e9, 0x0284c7, 0x0369a1, 0x075985, 0x0c4a6e,
-            0x082f49,
-        ],
-        Hue::Blue => [
-            0xeff6ff, 0xdbeafe, 0xbfdbfe, 0x93c5fd, 0x60a5fa, 0x3b82f6, 0x2563eb, 0x1d4ed8, 0x1e40af, 0x1e3a8a,
-            0x172554,
-        ],
-        Hue::Indigo => [
-            0xeef2ff, 0xe0e7ff, 0xc7d2fe, 0xa5b4fc, 0x818cf8, 0x6366f1, 0x4f46e5, 0x4338ca, 0x3730a3, 0x312e81,
-            0x1e1b4b,
-        ],
-        Hue::Violet => [
-            0xf5f3ff, 0xede9fe, 0xddd6fe, 0xc4b5fd, 0xa78bfa, 0x8b5cf6, 0x7c3aed, 0x6d28d9, 0x5b21b6, 0x4c1d95,
-            0x2e1065,
-        ],
-        Hue::Purple => [
-            0xfaf5ff, 0xf3e8ff, 0xe9d5ff, 0xd8b4fe, 0xc084fc, 0xa855f7, 0x9333ea, 0x7e22ce, 0x6b21a8, 0x581c87,
-            0x3b0764,
-        ],
-        Hue::Fuchsia => [
-            0xfdf4ff, 0xfae8ff, 0xf5d0fe, 0xf0abfc, 0xe879f9, 0xd946ef, 0xc026d3, 0xa21caf, 0x86198f, 0x701a75,
-            0x4a044e,
-        ],
-        Hue::Pink => [
-            0xfdf2f8, 0xfce7f3, 0xfbcfe8, 0xf9a8d4, 0xf472b6, 0xec4899, 0xdb2777, 0xbe185d, 0x9d174d, 0x831843,
-            0x500724,
-        ],
-        Hue::Rose => [
-            0xfff1f2, 0xffe4e6, 0xfecdd3, 0xfda4af, 0xfb7185, 0xf43f5e, 0xe11d48, 0xbe123c, 0x9f1239, 0x881337,
-            0x4c0519,
-        ],
-    }
+    use hub_colors::Hue as Ours;
+    let [a, b] = match hue {
+        Hue::Gray => {
+            return [
+                0xf9f9fb, 0xf2f2f7, 0xe5e5ea, 0xd1d1d6, 0xaeaeb2, 0x8e8e93, 0x636366, 0x48484a, 0x3a3a3c, 0x2c2c2e,
+                0x1c1c1e,
+            ];
+        }
+        Hue::Red => [Ours::Red; 2],
+        Hue::Orange => [Ours::Orange; 2],
+        Hue::Amber => [Ours::Orange, Ours::Yellow],
+        Hue::Yellow => [Ours::Yellow; 2],
+        Hue::Lime => [Ours::Yellow, Ours::Green],
+        Hue::Green => [Ours::Green; 2],
+        Hue::Emerald => [Ours::Green, Ours::Mint],
+        Hue::Teal => [Ours::Teal; 2],
+        Hue::Cyan => [Ours::Cyan; 2],
+        Hue::Sky => [Ours::Cyan, Ours::Blue],
+        Hue::Blue => [Ours::Blue; 2],
+        Hue::Indigo => [Ours::Indigo; 2],
+        Hue::Violet => [Ours::Indigo, Ours::Purple],
+        Hue::Purple => [Ours::Purple; 2],
+        Hue::Fuchsia => [Ours::Purple, Ours::Pink],
+        Hue::Pink => [Ours::Pink; 2],
+        Hue::Rose => [Ours::Pink, Ours::Red],
+    };
+    let color = Rgba::hex(a.fill(false)).toward(Rgba::hex(b.fill(false)), 0.5);
+    let (white, black) = (Rgba::hex(0xffffff), Rgba::hex(0));
+    // The one in the middle is the color itself. Those before it are tints, and those after it are shades.
+    let lighter = [0.94, 0.87, 0.74, 0.54, 0.27, 0.].map(|white_in_it| color.toward(white, white_in_it));
+    let darker = [0.16, 0.32, 0.46, 0.57, 0.75].map(|black_in_it| color.toward(black, black_in_it));
+    let mut all = lighter.into_iter().chain(darker).map(Rgba::to_hex);
+    std::array::from_fn(|_| all.next().unwrap_or_default())
 }
 
 #[cfg(test)]

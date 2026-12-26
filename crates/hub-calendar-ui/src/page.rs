@@ -923,7 +923,7 @@ impl CalendarPage {
         }
         let label = if next.starts_at <= now { "Now" } else { "Next" };
         let words = format!("{label}: {}, {}", next.title, next::when(next, now, &self.zone));
-        Some((self.tints(cx).of(next, cx).solid, words))
+        Some((self.tints(cx).of(next, cx).plain, words))
     }
 
     fn days(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

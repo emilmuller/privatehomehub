@@ -148,7 +148,7 @@ pub struct Folder {
 pub struct Label {
     pub id: Uuid,
     pub name: String,
-    /// As `#3f7ae0`.
+    /// As `#0088FF`, best one of [`COLORS`](crate::colors::COLORS).
     pub color: String,
     /// Conversations with something new.
     pub unread: u32,

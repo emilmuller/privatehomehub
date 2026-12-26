@@ -6,6 +6,7 @@ use std::fs;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Hsla, SharedString, Window, div, px, rgb};
 use hub_app::{Account, Section, go_to, own_folder};
+use hub_colors::Hue;
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Scrolls, StyledText, Toolbar, icon_tile, screen};
 
 use crate::{anywhere, at_taskbar, start_by_itself};
@@ -37,7 +38,7 @@ struct Intro;
 /// One thing and where it is.
 struct Place {
     icon: Icon,
-    color: u32,
+    color: Hue,
     name: &'static str,
     words: SharedString,
 }
@@ -46,7 +47,7 @@ fn places(cx: &App) -> Vec<Place> {
     let mut places = vec![
         Place {
             icon: Icon::Named("computer"),
-            color: 0x1c7ef0,
+            color: Hue::Blue,
             name: "Widgets on your desktop",
             words:
                 "Your calendar, the weather and what needs attention. Drag a widget to move it, or right-click it for \
@@ -55,7 +56,7 @@ fn places(cx: &App) -> Vec<Place> {
         },
         Place {
             icon: Icon::Named("apps"),
-            color: 0xf08a12,
+            color: Hue::Orange,
             name: "Apps in the Start menu",
             words:
                 "Calendar, Messages, Photos and the others each open in their own window. Pin the ones you use most \
@@ -68,14 +69,14 @@ fn places(cx: &App) -> Vec<Place> {
         let asks = keys.map(|keys| format!(" {keys} opens quick add in any program."));
         places.push(Place {
             icon: Icon::Assistant,
-            color: 0xa04fd8,
+            color: Hue::Purple,
             name: "Assistant on the taskbar",
             words: format!("Click it to ask a question or get something done.{}", asks.unwrap_or_default()).into(),
         });
     } else if let Some(keys) = keys {
         places.push(Place {
             icon: Icon::Assistant,
-            color: 0xa04fd8,
+            color: Hue::Purple,
             name: "Quick add",
             words: format!("{keys} adds an event or asks your assistant, in any program.").into(),
         });
@@ -83,7 +84,7 @@ fn places(cx: &App) -> Vec<Place> {
     let starts = if start_by_itself::is_possible() { " You can turn on Start with Windows in Settings." } else { "" };
     places.push(Place {
         icon: Icon::Named("bell"),
-        color: 0xf03e35,
+        color: Hue::Red,
         name: "Notifications without a window",
         words: format!(
             "The app keeps running in the system tray. To stop it, right-click its icon and choose Quit.{starts}"
@@ -95,7 +96,7 @@ fn places(cx: &App) -> Vec<Place> {
 
 fn line(Place { icon, color, name, words }: Place, cx: &App) -> Div {
     let style = cx.style();
-    let color: Hsla = rgb(color).into();
+    let color: Hsla = rgb(color.fill(false)).into();
     div().flex().items_start().gap(px(16.)).child(icon_tile(icon, color, px(40.))).child(
         div()
             .flex_1()

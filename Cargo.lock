@@ -6994,6 +6994,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "hub-client",
+ "hub-colors",
  "hub-extras",
  "hub-release",
  "hub-ui",
@@ -7269,6 +7270,7 @@ dependencies = [
  "calcard",
  "futures",
  "hub-accounts",
+ "hub-colors",
  "hub-contacts",
  "hub-dates",
  "hub-dav",
@@ -7391,6 +7393,7 @@ dependencies = [
  "hub-call-in",
  "hub-calls",
  "hub-client",
+ "hub-colors",
  "hub-media",
  "hub-ui",
  "image",
@@ -7505,6 +7508,13 @@ dependencies = [
  "uuid",
  "windows 0.62.2",
  "windows-collections 0.3.2",
+]
+
+[[package]]
+name = "hub-colors"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -7625,6 +7635,7 @@ dependencies = [
 name = "hub-design"
 version = "0.1.0"
 dependencies = [
+ "hub-colors",
  "hub-icons",
  "hub-protocol",
  "jiff 1.1.1",
@@ -7650,6 +7661,7 @@ dependencies = [
  "hub-calls-ui",
  "hub-chat-ui",
  "hub-client",
+ "hub-colors",
  "hub-day-ui",
  "hub-elements-ui",
  "hub-export-ui",
@@ -7722,6 +7734,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-colors",
  "hub-dates",
  "hub-design",
  "hub-diagrams",
@@ -8120,6 +8133,7 @@ dependencies = [
  "hub-app",
  "hub-chat-ui",
  "hub-client",
+ "hub-colors",
  "hub-elements-ui",
  "hub-ui",
  "jiff 1.1.1",
@@ -8855,6 +8869,7 @@ name = "hub-protocol"
 version = "0.1.0"
 dependencies = [
  "data-encoding",
+ "hub-colors",
  "jiff 1.1.1",
  "schemars 1.2.3",
  "serde",
@@ -9405,6 +9420,7 @@ dependencies = [
  "dirs 7.0.0",
  "futures",
  "hub-client",
+ "hub-colors",
  "hub-dates",
  "hub-pretend-mail",
  "hub-server",
@@ -9445,6 +9461,7 @@ dependencies = [
  "futures",
  "gpui-fast-d3d11",
  "gpui-kit",
+ "hub-colors",
  "hub-earth",
  "hub-emoji",
  "hub-glass",
@@ -9569,6 +9586,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-colors",
  "hub-dates",
  "hub-sky",
  "hub-ui",

@@ -358,9 +358,9 @@ impl<'a> Board<'a> {
             .rounded(px(7.))
             .overflow_hidden()
             .border_1()
-            .border_color(tint.solid.opacity(0.35))
-            .bg(if is_within { tint.soft } else { tint.solid })
-            .group_hover("plan", move |this| this.bg(if is_within { tint.soft_hover } else { tint.solid }))
+            .border_color(tint.plain.opacity(0.35))
+            .bg(if is_within { tint.soft } else { tint.plain })
+            .group_hover("plan", move |this| this.bg(if is_within { tint.soft_hover } else { tint.plain }))
             .when(is_within, |this| this.px(px(7.)).child(words(tint.text)));
         let beside = |after: bool| {
             let color = if is_over { c.text_tertiary } else { c.text };
@@ -409,7 +409,7 @@ impl<'a> Board<'a> {
         let (tick, ticked) = (self.hands.tick.clone(), plan.occurrence.clone());
         Tick::new(("tick", index), if is_done { "Mark as not done" } else { "Mark as done" }, is_done)
             .size(px(14.))
-            .color(tint.solid, tint.on_solid)
+            .color(tint.plain, tint.on_plain)
             .on_change(move |_, _, cx| tick(&ticked, cx))
     }
 
@@ -436,7 +436,7 @@ impl<'a> Board<'a> {
             let is_over = plan.occurrence.ends_at <= self.now.timestamp();
             let tint = Tint::of(&plan.color, &style);
             let is_done = done(&plan.occurrence);
-            let bar = div().w(px(4.)).h(px(20.)).rounded_full().bg(tint.solid);
+            let bar = div().w(px(4.)).h(px(20.)).rounded_full().bg(tint.plain);
             let sign = match is_done {
                 Some(is_done) => self.circle(index, plan, is_done, cx).into_any_element(),
                 None => bar.into_any_element(),

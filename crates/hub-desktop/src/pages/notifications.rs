@@ -1,12 +1,13 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb,
+    AnyElement, App, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px,
 };
 use hub_app::{
     About, Account, Line, LiveAbout, Loaded, Part, Reveals, Says, Section, choose_live, choose_to_reveal,
     chosen_to_reveal, go_to, shows_live, tell_about, tells_about,
 };
 use hub_client::protocol::StartByItself;
+use hub_colors::Hue;
 use hub_ui::{
     ActiveStyle, Button, Card, Icon, Notice, Pictured, StyledText, Tone, high, logo, on_off, page, row, smooth,
 };
@@ -158,8 +159,8 @@ impl Notifications {
 fn corner(line: &Line, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
     let c = &style.colors;
-    let (from, to) = if style.dark { (0x24407a, 0x5b3f8c) } else { (0x9cc4ff, 0xd9c2ff) };
-    let sky = linear_gradient(135., linear_color_stop(rgb(from), 0.), linear_color_stop(rgb(to), 1.));
+    let of = |hue| c.on_pane(hub_ui::hue(hue, &style).opacity(0.42));
+    let sky = linear_gradient(135., linear_color_stop(of(Hue::Blue), 0.), linear_color_stop(of(Hue::Purple), 1.));
     let note = div()
         .w_full()
         .flex()

@@ -570,7 +570,7 @@ impl Render for RuleForm {
         let mut options = vec![Picked::from("None")];
         options.extend(
             known.iter().map(|label| {
-                Picked::from(label.name.clone()).color(hub_app::tint::Tint::of(&label.color, &style).solid)
+                Picked::from(label.name.clone()).color(hub_app::tint::Tint::of(&label.color, &style).plain)
             }),
         );
         options.push(Picked::from("New label").icon(Icon::Add).divided());

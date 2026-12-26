@@ -604,7 +604,7 @@ impl Messages {
                 false if going.is_here => "Call in progress".to_owned(),
                 false => "Join".to_owned(),
             };
-            let green = hub_calls_ui::GREEN;
+            let green = hub_calls_ui::green();
             toolbar = toolbar.right(
                 div()
                     .id("join")

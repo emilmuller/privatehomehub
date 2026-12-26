@@ -3,10 +3,11 @@ use gpui_kit::{
     App, Context, Div, Hsla, SharedString, Window, div, linear_color_stop, linear_gradient, px, relative, rgb,
 };
 use hub_app::{Part, Section};
+use hub_colors::{Accent, Greys};
 use hub_ui::{
-    AboutEffects, ActiveStyle, Appearance, Card, Choice as Dropdown, Effects, EffectsChoice, Icon, Notice, Picked,
-    Pictured, ReadingFont, Segmented, StyledText, TextSize, Tone, Transparency, about_effects, can_see_through_windows,
-    effects_choice, live::Trouble, page, row, smooth, switch,
+    AboutEffects, AccentColor, ActiveStyle, Appearance, Card, Choice as Dropdown, Effects, EffectsChoice, Icon, Notice,
+    Picked, Pictured, ReadingFont, Segmented, StyledText, Swatch, Swatches, TextSize, Tone, Transparency,
+    about_effects, can_see_through_windows, effects_choice, live::Trouble, page, row, smooth, switch,
 };
 
 use crate::look;
@@ -33,6 +34,7 @@ impl AppearancePage {
     fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         Trouble::observe(cx, |_, cx| cx.notify()).detach();
         cx.observe_global::<ReadingFont>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<AccentColor>(|_, cx| cx.notify()).detach();
         let system = cx.text_system().clone();
         let fonts = cx.background_spawn(async move { ReadingFont::installed(&system) });
         cx.spawn(async move |this, cx| {
@@ -75,15 +77,33 @@ impl AppearancePage {
         Card::new().flush().child(self.accent(cx)).children(self.transparency(cx)).child(self.effects(window, cx))
     }
 
-    /// Nobody chooses it here, so it says where it comes from.
+    /// The colors of macOS, and the one that the rest of this computer has.
     fn accent(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let c = cx.style().colors.clone();
-        let color = div().flex_none().size(px(20.)).rounded_full().bg(c.accent).border_1().border_color(c.card_border);
+        const SYSTEM: &str = if cfg!(target_os = "windows") {
+            "Same as Windows"
+        } else if cfg!(target_os = "macos") {
+            "Same as macOS"
+        } else {
+            "Same as the system"
+        };
+        let ours = Accent::ALL.map(|accent| (AccentColor::Of(accent), accent.name(), None));
+        let system = (AccentColor::System, SYSTEM, Some(Icon::Named("computer")));
+        let all: Vec<_> = ours.into_iter().chain([system]).collect();
+        let current = *cx.global::<AccentColor>();
+        let selected = all.iter().position(|(choice, ..)| *choice == current);
+        let name = selected.map_or(SYSTEM, |place| all[place].1);
+        let choices: Vec<_> = all.iter().map(|(choice, ..)| *choice).collect();
+        let samples =
+            all.into_iter().map(|(choice, name, icon)| Swatch { color: choice.sample(cx), name: name.into(), icon });
+        let samples = samples.collect();
+        let pick = Swatches::new("accent", "Accent color", samples, selected, move |index, _, cx| {
+            look::set_accent(choices[index], cx);
+        });
         row(
-            Icon::Named("art").size(px(24.)).text_color(c.text_secondary),
+            Icon::Named("art").size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Accent color",
-            "Follows your system setting.",
-            vec![color.into_any_element()],
+            format!("{name}. For buttons, links and what's selected."),
+            vec![pick.into_any_element()],
             true,
             cx,
         )
@@ -303,7 +323,7 @@ fn sample([left, right]: Sky, dark: [bool; 2], cx: &App) -> Div {
     let line = |ink: Hsla, wide: f32| div().h(px(4.)).w(px(wide)).rounded_full().bg(ink);
     let half = |is_dark: bool| {
         // The greys of the app, as they are when nothing shows through.
-        let [list, page, ink] = if is_dark { [0x2c2c2e, 0x1e1e20, 0xffffff] } else { [0xe9e9eb, 0xffffff, 0x000000] };
+        let (Greys { window: list, page, .. }, ink) = (Greys::of(is_dark), if is_dark { 0xffffff } else { 0x000000 });
         let (ink, faint) = (Hsla::from(rgb(ink)).opacity(0.5), Hsla::from(rgb(ink)).opacity(0.2));
         let places = div().flex().flex_col().flex_none().w(px(34.)).h_full().gap(px(6.)).p(px(7.)).bg(rgb(list));
         let words = div().flex().flex_col().flex_1().h_full().gap(px(7.)).p(px(9.)).bg(rgb(page));

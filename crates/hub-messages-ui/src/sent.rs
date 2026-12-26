@@ -115,7 +115,7 @@ impl Files {
         let voicing = self.voices.read(cx).voicing(file);
         let (ink, button, on_button) = match side {
             Side::Mine => (c.on_said, c.on_said.opacity(0.18), c.on_said),
-            _ => (c.text, c.accent, c.on_accent),
+            _ => (c.text, c.accent_ground, c.on_accent),
         };
         let (chat, id) = (self.chat, number(file.id));
         let icon = if voicing.is_loading {
@@ -291,7 +291,7 @@ impl Files {
     /// Says that a tile is a video, how long it is, and that it is on its way to the player.
     fn play_mark(&self, file: &Attachment, height: f32, style: &Style) -> AnyElement {
         let size = if height > 200. { 64. } else { 48. };
-        let ink = gpui_kit::hsla(0.07, 0.2, 0.12, 1.);
+        let ink = gpui_kit::hsla(0., 0., 0.12, 1.);
         let face = if self.saving.contains(&file.id) {
             div().child(progress_ring_on(("coming", number(file.id)), px(size * 0.42), ink))
         } else {

@@ -5,8 +5,8 @@ use std::{fs, io, path::PathBuf};
 use gpui_kit::{App, BorrowAppContext, Global};
 use hub_app::{Account, own_folder};
 use hub_ui::{
-    Appearance, EffectsChoice, Place, ReadingFont, TextSize, Transparency, choose_effects, effects_choice, home_place,
-    init_effects, remember_glass_in, set_place,
+    AccentColor, Appearance, EffectsChoice, Place, ReadingFont, TextSize, Transparency, choose_effects, effects_choice,
+    home_place, init_effects, remember_glass_in, set_place,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -20,6 +20,7 @@ const FONT: &str = "reading-font.json";
 #[serde(default)]
 struct Look {
     appearance: Appearance,
+    accent: AccentColor,
     transparency: Transparency,
     effects: EffectsChoice,
     /// For whoever used the app last. Everybody has their own once they are in.
@@ -48,6 +49,7 @@ impl Global for Noted {}
 pub fn init(cx: &mut App) {
     let look = load();
     cx.set_global(look.appearance);
+    cx.set_global(look.accent);
     cx.set_global(look.transparency);
     if let Some(folder) = folder() {
         remember_glass_in(folder.join("trying-glass"));
@@ -69,6 +71,11 @@ pub fn init(cx: &mut App) {
 
 pub fn set_appearance(appearance: Appearance, cx: &mut App) {
     cx.update_global::<Appearance, _>(|current, _| *current = appearance);
+    save(cx);
+}
+
+pub fn set_accent(accent: AccentColor, cx: &mut App) {
+    cx.set_global(accent);
     save(cx);
 }
 
@@ -153,10 +160,22 @@ pub fn save(cx: &App) {
     let round = |degrees: f64| (degrees * 2.).round() / 2.;
     let sky = home_place(cx).map(|place| Place { latitude: round(place.latitude), longitude: round(place.longitude) });
     let Noted { is_on_wall, said_it_stays, no_earth_on_home } = *cx.global::<Noted>();
-    let (appearance, text) = (*cx.global::<Appearance>(), *cx.global::<TextSize>());
+    let (appearance, accent, text) =
+        (*cx.global::<Appearance>(), *cx.global::<AccentColor>(), *cx.global::<TextSize>());
     let (font, transparency) = (cx.global::<ReadingFont>().clone(), *cx.global::<Transparency>());
     let effects = effects_choice(cx);
-    let look = Look { appearance, transparency, effects, text, font, sky, is_on_wall, said_it_stays, no_earth_on_home };
+    let look = Look {
+        appearance,
+        accent,
+        transparency,
+        effects,
+        text,
+        font,
+        sky,
+        is_on_wall,
+        said_it_stays,
+        no_earth_on_home,
+    };
     let write = || {
         let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
         fs::create_dir_all(file.parent().unwrap_or(&file))?;

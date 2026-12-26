@@ -925,7 +925,7 @@ fn menu_row(
         .text_color(c.text)
         .when(option.note.is_some(), |this| this.py(px(6.)))
         .when(parted, |this| this.mt(px(PARTED)))
-        .when(is_here, |this| this.bg(style.colors.accent))
+        .when(is_here, |this| this.bg(style.colors.accent_ground))
         .when(parted, |this| this.child(parting(style)))
         .children(check)
         .children(option.color.map(dot))

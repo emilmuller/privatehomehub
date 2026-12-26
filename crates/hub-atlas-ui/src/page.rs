@@ -16,6 +16,7 @@ use hub_client::{
     protocol::{
         Audience, FindPlaces, MapArea, MapPlace, NewPlace, PhotosThere, PreviewSize, SavePlace, SavedPlace,
         calendar::{AgendaRequest, Occurrence},
+        colors::BLUE,
     },
 };
 use hub_files_ui::{Pictures, show_photos};
@@ -451,7 +452,7 @@ impl MapPage {
     }
 
     fn color(&self, event: &Occurrence, cx: &App) -> Hsla {
-        Tint::of(event.color.as_deref().unwrap_or("#3f7ae0"), &cx.style()).solid
+        Tint::of(event.color.as_deref().unwrap_or(BLUE), &cx.style()).plain
     }
 
     pub(crate) fn set_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
