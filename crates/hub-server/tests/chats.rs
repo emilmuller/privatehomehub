@@ -507,7 +507,7 @@ async fn everybody_in_a_chat_can_choose_its_model() {
     .await;
     let requests = |model: &str| {
         let model = format!("\"model\":\"{model}\"");
-        seen.lock().unwrap().iter().filter(|seen| seen.contains(&model)).count()
+        seen.lock().iter().filter(|seen| seen.contains(&model)).count()
     };
     // The same service has a second model, and there is one that nobody can reach.
     let mut settings = emil.ai().settings().await.unwrap();

@@ -2472,7 +2472,7 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(told("I made a note about swimming. (they have undone it"));
-    let football = model.seen.lock().unwrap()[before..].iter().cloned().map(Seen).collect::<Vec<_>>();
+    let football = model.seen.lock()[before..].iter().cloned().map(Seen).collect::<Vec<_>>();
     let football = football.iter().find(|seen| seen.last().contains("is due")).unwrap();
     assert_eq!(football.0["model"], "little");
     assert_eq!(choose("").await.unwrap().model, None);
