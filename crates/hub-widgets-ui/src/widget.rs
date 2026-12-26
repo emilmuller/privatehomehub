@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Context, Entity, SharedString, WeakEntity, Window, div, px};
+use hub_app::is_watched;
 use hub_ui::{
     ActiveStyle, HomeTile, Icon, Picked, RightClickMenu, StyledText, TILE_RADIUS, menu_layer,
     on_desktop::{Drag, OnDesktop, Spot},
@@ -80,6 +81,8 @@ struct Inside {
     /// The title of the window, which screen readers say.
     title: SharedString,
     shows: Shows,
+    /// Whether somebody wants to see it although others see the screen. Lasts for as long as those do.
+    shows_others: bool,
 }
 
 enum Shows {
@@ -91,7 +94,7 @@ impl Inside {
     fn new(Placed { id, kind, extent, .. }: Placed, widgets: WeakEntity<Widgets>, cx: &mut Context<Self>) -> Self {
         let face = cx.new(|cx| Face::new(kind, extent, cx));
         cx.observe(&face, |_, _, cx| cx.notify()).detach();
-        Self { kind, title: "".into(), shows: Shows::Face { id, face, widgets } }
+        Self { kind, title: "".into(), shows: Shows::Face { id, face, widgets }, shows_others: false }
     }
 
     fn set_title(&mut self, title: SharedString, window: &mut Window) {
@@ -101,15 +104,39 @@ impl Inside {
         }
     }
 
-    fn locked(&self, name: SharedString, unlock: fn(&mut App), cx: &App) -> HomeTile {
-        let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| unlock(cx);
-        let style = cx.style();
-        let color = style.colors.text_secondary;
-        let words = div().text_caption(&style).text_color(color).child("Locked");
-        let lock = div().flex().flex_col().flex_1().items_center().justify_center().gap(px(6.));
-        let lock = lock.child(Icon::Lock.size(px(22.)).text_color(color)).child(words);
-        HomeTile::new("locked", format!("{name}. Locked"), open).child(tile_name(name, None, cx)).child(lock)
+    /// What others see of it while somebody shares the screen. A click shows it anyway.
+    fn hidden(&self, cx: &mut Context<Self>) -> Option<HomeTile> {
+        if !is_watched(cx) || self.shows_others || self.kind == Kind::Weather {
+            return None;
+        }
+        let show = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.shows_others = true;
+            cx.notify();
+        });
+        Some(covered(self.name(cx), Icon::Named("eye-off"), "Hidden while you share your screen", show, cx))
     }
+
+    /// What others may read. What the assistant made has a name that they need not.
+    fn name(&self, cx: &mut App) -> SharedString {
+        let name = if matches!(self.kind, Kind::Screen(_)) { None } else { self.kind.name(cx) };
+        name.unwrap_or_else(|| "Widget".into())
+    }
+}
+
+/// A widget without anything that it shows otherwise, and why.
+fn covered(
+    name: SharedString,
+    icon: Icon,
+    why: &'static str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> HomeTile {
+    let style = cx.style();
+    let color = style.colors.text_secondary;
+    let words = div().text_caption(&style).text_center().text_color(color).child(why);
+    let middle = div().flex().flex_col().flex_1().items_center().justify_center().gap(px(6.));
+    let middle = middle.child(icon.size(px(22.)).text_color(color)).child(words);
+    HomeTile::new("covered", format!("{name}. {why}"), on_click).child(tile_name(name, None, cx)).child(middle)
 }
 
 /// What a click with the right button offers.
@@ -150,20 +177,22 @@ enum Choice {
 
 impl Render for Inside {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.shows_others &= is_watched(cx);
+        let hidden = self.hidden(cx);
         let (there, inside) = match &self.shows {
             Shows::Face { id, face, widgets } => {
-                let (there, face) = (Ok((*id, widgets.clone())), face.clone().into_any_element());
+                let face = hidden.map_or_else(|| face.clone().into_any_element(), IntoElement::into_any_element);
+                let there = Ok((*id, widgets.clone()));
                 if let Some(name) = self.kind.name(cx) {
                     self.set_title(name, window);
                 }
                 (there, face)
             }
             Shows::Lock(unlock) => {
-                // What the assistant made has a name that others need not read.
-                let name = if matches!(self.kind, Kind::Screen(_)) { None } else { self.kind.name(cx) };
-                let (name, unlock) = (name.unwrap_or_else(|| "Widget".into()), *unlock);
+                let (name, unlock) = (self.name(cx), *unlock);
                 self.set_title(name.clone(), window);
-                (Err(unlock), self.locked(name, unlock, cx).into_any_element())
+                let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| unlock(cx);
+                (Err(unlock), covered(name, Icon::Lock, "Locked", open, cx).into_any_element())
             }
         };
         div()

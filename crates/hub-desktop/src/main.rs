@@ -70,7 +70,8 @@ fn main() {
         }
         is
     };
-    if is(updates::AGAIN) {
+    let is_again = is(updates::AGAIN);
+    if is_again {
         single::quit_other();
     }
     let on_trial = is(updates::ON_TRIAL);
@@ -140,6 +141,9 @@ fn main() {
         let ask = ask.or_else(|| look::is_on_wall(cx).then_some(Ask::Hub));
         let Some(ask) = ask else { return desk::wait_quietly(cx) };
         cx.activate(true);
+        if is_again && matches!(ask, Ask::Hub) {
+            return desk::go_on(cx);
+        }
         desk::does(ask, cx);
     });
 }

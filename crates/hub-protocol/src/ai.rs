@@ -20,7 +20,10 @@ use self::{
     computer::{FileChange, Picture, RunningCommand},
     record::Record,
 };
-use crate::{Audience, access::Saved, activity::Sent, changes::ChangedThing, notices::Notice, screens::Look};
+use crate::{
+    Audience, access::Saved, activity::Sent, changes::ChangedThing, known_look::from_elsewhere, notices::Notice,
+    screens::Look,
+};
 
 /// Whether the AI can be used, and what this person may choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,6 +283,58 @@ impl AiUse {
     pub fn is_small(self) -> bool {
         !matches!(self, Self::Assistant | Self::Coding | Self::Messages | Self::Tasks)
     }
+}
+
+/// What the AI looks at in the background, once somebody has allowed it. People are asked once for each of these, when there
+/// is something to look at. A model that runs at home needs no permission: nothing leaves the home, and it is free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiSees {
+    /// To name albums, and for whatever the hub cannot tell by itself.
+    Photos,
+    /// Something that a later hub asks for.
+    #[serde(other)]
+    Other,
+}
+
+impl AiSees {
+    pub const ALL: [Self; 1] = [Self::Photos];
+
+    /// Which kind of work it is for. The model for that is the one that looks.
+    pub fn is_for(self) -> AiUse {
+        match self {
+            Self::Photos => AiUse::Photos,
+            Self::Other => AiUse::Other,
+        }
+    }
+}
+
+/// Whether the AI may look at something of a person, of a group or of everybody at home.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AiMaySee {
+    pub what: AiSees,
+    pub space: Audience,
+    /// Who looks at it, or would. None without an AI.
+    pub model: Option<AiChoice>,
+    pub allowed: bool,
+    /// Nobody has decided yet, or they agreed to another provider, so an app asks. Only for whoever decides.
+    #[serde(default)]
+    pub asks: bool,
+    /// Whether the person who asks the hub for this decides about it. Administrators do for everybody at home.
+    #[serde(default)]
+    pub yours: bool,
+    /// How much it costs in a month at most, in dollars. None if there is no such limit. There is one for everything that
+    /// the home pays for, so what everybody sees and what groups see have it together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most: Option<f64>,
+}
+
+/// Allows the AI to look at something, or takes that back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LetAiSee {
+    pub what: AiSees,
+    pub space: Audience,
+    pub allowed: bool,
 }
 
 /// Which model does what, and what the models cost.
@@ -934,8 +989,14 @@ pub enum AnswerPart {
     Step { call: String, name: String, title: String, state: StepState },
     /// Something to look at and use. `look` is what it showed when the AI made it, for whoever cannot reach the hub that
     /// it belongs to. `is_live` when it takes something from a database, so that it can change by itself.
-    Piece { call: String, title: String, look: Look, is_live: bool },
-    /// From a newer hub.
+    Piece {
+        call: String,
+        title: String,
+        #[serde(deserialize_with = "from_elsewhere")]
+        look: Look,
+        is_live: bool,
+    },
+    /// From a newer hub. If there is something to see, it says in a field `text` what that is.
     #[serde(untagged)]
     Unknown(Value),
 }
@@ -954,7 +1015,8 @@ impl ChatAnswer {
         let parts = self.parts.iter().filter_map(|part| match part {
             AnswerPart::Text { text } => Some(text.trim()),
             AnswerPart::Piece { title, .. } => Some(title.as_str()),
-            AnswerPart::Thought { .. } | AnswerPart::Step { .. } | AnswerPart::Unknown(_) => None,
+            AnswerPart::Unknown(all) => all["text"].as_str().map(str::trim),
+            AnswerPart::Thought { .. } | AnswerPart::Step { .. } => None,
         });
         parts.filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
