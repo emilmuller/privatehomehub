@@ -16,8 +16,8 @@ use hub_client::{
 };
 use hub_local::Folders;
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, CodeField, Copyable, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog, heading,
-    on_off, open_dialog, page, row, smooth,
+    ActiveStyle, Asked, Button, Card, CodeField, Copyable, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog,
+    heading, on_off, open_dialog, page, row, smooth,
 };
 use uuid::Uuid;
 

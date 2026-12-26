@@ -2,11 +2,12 @@
 //! nobody can change it from outside unless the person has allowed that here.
 //!
 //! A conversation without such a folder gets one of its own when it makes something. Nothing of the person is in it, so
-//! nobody has to choose it.
+//! nobody has to choose it. It is only there while something is in it, because nobody needs an empty one.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs, io,
+    ops::Deref,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -24,6 +25,8 @@ pub struct Folders {
     account: Uuid,
     kept: Mutex<Kept>,
     changed: Notify,
+    /// How much happens right now in the folders of conversations.
+    inside: Mutex<HashMap<PathBuf, usize>>,
     /// Where new folders go when nobody says anything else.
     documents: PathBuf,
 }
@@ -60,6 +63,42 @@ struct Own {
     has_others: bool,
 }
 
+/// A folder where the AI may work, for as long as something happens there.
+pub(crate) struct Inside<'a> {
+    folders: &'a Folders,
+    folder: PathBuf,
+    is_own: bool,
+    /// Something goes on there that nobody waits for.
+    pub stays: bool,
+}
+
+impl Deref for Inside<'_> {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.folder
+    }
+}
+
+impl Drop for Inside<'_> {
+    fn drop(&mut self) {
+        if !self.is_own {
+            return;
+        }
+        let mut inside = lock(&self.folders.inside);
+        let Some(count) = inside.get_mut(&self.folder) else { return };
+        *count -= 1;
+        if *count > 0 {
+            return;
+        }
+        inside.remove(&self.folder);
+        // Neither goes if there is anything in it.
+        if !self.stays && fs::remove_dir(&self.folder).is_ok() {
+            let _ = self.folder.parent().map(fs::remove_dir);
+        }
+    }
+}
+
 /// Every change to a file can be undone here, so nobody has to say yes to each of them unless they want to.
 const AT_FIRST: Freedom = Freedom::Files;
 
@@ -75,7 +114,7 @@ impl Folders {
     pub fn open(file: PathBuf, account: Uuid) -> Self {
         let text = fs::read_to_string(&file).unwrap_or_default();
         let kept = Mutex::new(serde_json::from_str(&text).unwrap_or_default());
-        Self { file, account, kept, changed: Notify::new(), documents: documents() }
+        Self { file, account, kept, changed: Notify::new(), inside: Mutex::default(), documents: documents() }
     }
 
     /// Makes new folders in another place than where people keep their documents.
@@ -135,16 +174,35 @@ impl Folders {
         self.write(&kept)
     }
 
-    /// The folder of a conversation, which `make` creates if there is none yet.
-    pub(crate) fn own(&self, conversation: Uuid, make: impl FnOnce() -> io::Result<PathBuf>) -> io::Result<PathBuf> {
+    /// Goes into a folder for as long as something happens there. The one of a conversation is made for that if it is not
+    /// there.
+    pub(crate) fn enter(&self, folder: PathBuf) -> io::Result<Inside<'_>> {
+        let is_own = self.is_own(&folder);
+        if is_own {
+            let mut inside = lock(&self.inside);
+            fs::create_dir_all(&folder)?;
+            *inside.entry(folder.clone()).or_default() += 1;
+        }
+        Ok(Inside { folders: self, folder, is_own, stays: false })
+    }
+
+    /// The folder of a conversation, which `make` creates if it has none yet. That gets to know which folders belong to
+    /// other ones, because those are not always there.
+    pub(crate) fn own(
+        &self,
+        conversation: Uuid,
+        make: impl FnOnce(&HashSet<PathBuf>) -> io::Result<PathBuf>,
+    ) -> io::Result<PathBuf> {
         let mut kept = lock(&self.kept);
-        let own = kept.own.entry(self.account).or_default();
-        if let Some(own) = own.get(&conversation) {
-            // Somebody may have deleted it.
-            fs::create_dir_all(&own.place.folder)?;
+        if let Some(own) = kept.own.get(&self.account).and_then(|own| own.get(&conversation)) {
             return Ok(own.place.folder.clone());
         }
-        let folder = make()?;
+        let taken = kept.own.values().flat_map(BTreeMap::values).map(|own| own.place.folder.clone()).collect();
+        let folder = {
+            let _nobody_leaves = lock(&self.inside);
+            make(&taken)?
+        };
+        let own = kept.own.entry(self.account).or_default();
         let place = Chosen { folder: folder.clone(), freedom: AT_FIRST };
         own.insert(conversation, Own { place, has_others: false });
         self.write(&kept)?;
@@ -264,14 +322,26 @@ mod tests {
         let place = tempfile::tempdir().unwrap();
         let (bob, chat, folder) = (Uuid::now_v7(), Uuid::now_v7(), place.path().join("Drawing"));
         let of = |account| Folders::open(place.path().join("folders.json"), account);
-        let make = || fs::create_dir(&folder).map(|()| folder.clone());
+        let make = |_: &_| fs::create_dir(&folder).map(|()| folder.clone());
         assert_eq!(of(bob).own(chat, make).unwrap(), folder);
-        assert_eq!(of(bob).own(chat, || unreachable!()).unwrap(), folder);
+        assert_eq!(of(bob).own(chat, |_| unreachable!()).unwrap(), folder);
         assert!(of(bob).is_all_own(&folder) && of(bob).mine().is_empty() && !of(Uuid::now_v7()).is_own(&folder));
         of(bob).set_freedom(&folder, Freedom::Everything).unwrap();
         of(bob).has_others(&folder);
         assert!(of(bob).freedom(&folder) == Some(Freedom::Everything) && !of(bob).is_all_own(&folder));
         // Nobody misses an empty folder, but what is in one stays.
+        let folders = of(bob);
+        let (first, second) = (folders.enter(folder.clone()).unwrap(), folders.enter(folder.clone()).unwrap());
+        drop(first);
+        assert!(folder.exists());
+        drop(second);
+        assert!(!folder.exists());
+        let new = |taken: &HashSet<PathBuf>| {
+            Ok(place.path().join(if taken.contains(&folder) { "Drawing (2)" } else { "Drawing" }))
+        };
+        assert_eq!(folders.own(Uuid::now_v7(), new).unwrap(), place.path().join("Drawing (2)"));
+        drop(folders.enter(folder.clone()).unwrap());
+        fs::create_dir(&folder).unwrap();
         fs::write(folder.join("a.txt"), "a").unwrap();
         of(bob).forget_own(chat);
         assert!(folder.exists() && !of(bob).is_own(&folder));

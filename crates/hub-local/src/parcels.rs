@@ -22,7 +22,7 @@ pub async fn fetch(
 ) -> Result<String, String> {
     let folder = chosen(folders, folder)?;
     // Whatever is only half there must not look like a file that somebody can use.
-    let coming = tempfile::Builder::new().prefix(".coming-").tempfile_in(&folder).map_err(|error| in_words(&error))?;
+    let coming = tempfile::Builder::new().prefix(".coming-").tempfile_in(&*folder).map_err(|error| in_words(&error))?;
     let mut file = tokio::fs::File::from_std(coming.reopen().map_err(|error| in_words(&error))?);
     worker.fetch(parcel, &mut file).await.map_err(|error| error.to_string())?;
     drop(file);

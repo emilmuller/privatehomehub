@@ -2,7 +2,7 @@
 //! runs on, where it works for as long as somebody is signed in, wherever they are in the app. The others are reached
 //! through the hub, and everything works the same there.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
 use hub_app::{
@@ -73,6 +73,15 @@ pub type Told<T> = Result<T, SharedString>;
 /// The one that this app runs on.
 pub fn here(cx: &App) -> Uuid {
     cx.global::<Account>().me.device_id
+}
+
+/// Shows the folder on the screen of this computer. The one of a chat isn't there while it's empty.
+pub fn show_folder(computer: &Computer, cx: &App) {
+    let folder = Path::new(&computer.folder);
+    if computer.is_own {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    cx.open_with_system(folder);
 }
 
 /// Whether this is the computer that a conversation works on.

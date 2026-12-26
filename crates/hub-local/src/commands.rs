@@ -246,6 +246,12 @@ impl Commands {
     }
 
     /// For what else the hub should hear.
+    /// Whether a command of a conversation still runs.
+    pub fn is_running(&self, conversation: Uuid) -> bool {
+        let runs = |job: &Arc<Job>| *job.state.borrow() == CommandState::Running;
+        lock(&self.all).iter().any(|job| job.step.conversation == conversation && runs(job))
+    }
+
     pub fn happened(&self, what: Happened) {
         let _ = self.tell.send(what);
     }

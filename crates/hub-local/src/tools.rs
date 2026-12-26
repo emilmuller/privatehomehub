@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     Outcome,
+    asks::in_words,
     commands::{Commands, Tell, cannot_start},
     desk::Desk,
     files::{self, Place},
@@ -42,18 +43,26 @@ impl Tools {
     }
 
     pub async fn perform(&self, call: ComputerCall) -> Outcome {
-        let folder = PathBuf::from(&call.folder);
-        if !self.folders.is_all_own(&folder) {
-            return self.perform_in(&folder, call).await;
+        let mut folder = self.folders.enter(PathBuf::from(&call.folder)).map_err(|error| in_words(&error))?;
+        let conversation = call.conversation;
+        let result = self.perform_and_look(&folder, call).await;
+        folder.stays = self.commands.is_running(conversation);
+        result
+    }
+
+    /// Performs it, and finds out whether everything in the folder still comes from the conversation itself.
+    async fn perform_and_look(&self, folder: &Path, call: ComputerCall) -> Outcome {
+        if !self.folders.is_all_own(folder) {
+            return self.perform_in(folder, call).await;
         }
         // These can reach everything on this computer, and so can what comes of them.
         if matches!(call.name.as_str(), "run_command" | "look_at_command" | "use_page")
-            || !self.is_untouched(&folder).await
+            || !self.is_untouched(folder).await
         {
-            self.folders.has_others(&folder);
+            self.folders.has_others(folder);
         }
-        let result = self.perform_in(&folder, call).await?;
-        Ok(ComputerResult { is_all_own: self.folders.is_all_own(&folder), ..result })
+        let result = self.perform_in(folder, call).await?;
+        Ok(ComputerResult { is_all_own: self.folders.is_all_own(folder), ..result })
     }
 
     /// Whether nobody but the AI has changed anything in a folder since it was there the last time.
