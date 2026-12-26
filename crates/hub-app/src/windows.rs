@@ -594,6 +594,17 @@ impl InTab {
         });
     }
 
+    /// Whether it is the one that people see in the window in front of all others.
+    pub fn is_in_front(self, cx: &App) -> bool {
+        let is_active = cx.active_window().is_some_and(|active| active.window_id() == self.window);
+        // The small windows have no tabs.
+        is_active
+            && view_of(self.window, cx).is_none_or(|view| {
+                let view = view.read(cx);
+                view.tabs.get(view.active).is_some_and(|tab| tab.id == self.tab)
+            })
+    }
+
     /// Closes the tab, and the window with its last one.
     pub fn close(self, window: &mut Window, cx: &mut App) {
         let Some(view) = view_of(self.window, cx) else { return };

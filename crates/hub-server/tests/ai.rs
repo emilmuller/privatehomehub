@@ -2740,6 +2740,50 @@ impl OtherApp {
     }
 }
 
+/// The app goes on by the clock when every window is closed. So that it is connected says nothing about who looks.
+#[tokio::test]
+async fn it_says_what_is_new_in_a_chat_unless_somebody_has_it_in_front_of_them() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let _model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("ask me") => call("ask_person", json!({ "question": "Red or blue?" })),
+        _ => say("Blue it is."),
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    let mut events = Box::pin(ai.events());
+    next_event(&mut events, |event| *event == AiEvent::Reload).await;
+    let told = async || ai.notifications().await.unwrap().into_iter().map(|news| (news.text, news.conversation));
+    let asks = |details: &ConversationDetails| details.conversation.state == ConversationState::Waiting;
+
+    ai.looks_at(Some(id)).await.unwrap();
+    ai.say(id, "Please ask me").await.unwrap();
+    until(&ai, id, "a question", asks).await;
+    assert_eq!(told().await.count(), 0, "it is in front of them");
+
+    ai.looks_at(None).await.unwrap();
+    ai.say(id, "Blue").await.unwrap();
+    until_idle(&ai, id).await;
+    next_event(&mut events, |event| matches!(event, AiEvent::Notification { .. })).await;
+    assert_eq!(told().await.collect::<Vec<_>>(), [("Blue it is.".to_owned(), Some(id))]);
+    ai.say(id, "And ask me again").await.unwrap();
+    next_event(&mut events, |event| matches!(event, AiEvent::Notification { .. })).await;
+    assert_eq!(told().await.next(), Some(("Red or blue?".to_owned(), Some(id))));
+
+    // An app that has lost the connection cannot take it back.
+    ai.looks_at(Some(id)).await.unwrap();
+    drop(events);
+    ai.say(id, "Red").await.unwrap();
+    for _ in 0..100 {
+        if told().await.count() == 3 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("nobody heard of the answer");
+}
+
 #[tokio::test]
 async fn other_ai_apps_use_the_hub_as_far_as_their_person_allows() {
     let hub = TestHub::start().await;
