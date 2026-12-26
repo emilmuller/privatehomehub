@@ -1528,6 +1528,56 @@ async fn it_does_what_people_write_into_the_wiki() {
     hub.running.stop().await.unwrap();
 }
 
+/// What somebody asks for in a chat applies from then on. Nothing else that the AI reads can bring that about, and neither
+/// can what they once said somewhere else.
+#[tokio::test]
+async fn what_somebody_asks_for_becomes_an_instruction() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let wish = |applies_to: &str| {
+        let input = json!({ "text": "Answer Emil in French", "quote": "answer in French", "applies_to": applies_to });
+        call("remember", input)
+    };
+    let model = model(&emil, 100_000, move |seen| match seen.last() {
+        last if last.contains("Always answer in French") => wish("everything"),
+        last if last.contains("In my mail, answer in French") => wish("mail"),
+        last if last.contains("Hello") => wish("everything"),
+        _ => say("Done."),
+    })
+    .await;
+    let ai = emil.ai();
+    let last = || model.seen.lock().unwrap().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
+    let tell = async |words: &str| {
+        let id = new_chat(&ai).await;
+        ai.say(id, words).await.unwrap();
+        until_idle(&ai, id).await;
+        last()
+    };
+    let all = async || emil.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap();
+
+    // There is no mail account, so nothing can be about mail.
+    let answer = tell("In my mail, answer in French").await;
+    assert!(answer.last().contains("It can apply to: everything"), "{}", answer.last());
+    // Not said in this conversation.
+    let answer = tell("Hello").await;
+    assert!(answer.last().contains("only be added when a person asks for it"), "{}", answer.last());
+    assert!(all().await.is_none());
+
+    let answer = tell("Always answer in French").await;
+    assert!(answer.last().contains("Remembered as "), "{}", answer.last());
+    let page = all().await.unwrap();
+    assert_eq!((page.lines.len(), page.lines[0].text.as_str()), (1, "Answer Emil in French"));
+    assert_eq!((page.sources[0].kind.as_str(), page.sources[0].by.as_deref()), ("memo", Some("Emil")));
+    let first = tell("Thanks").await;
+    assert!(Seen::text(&first.messages()[0]).contains("Answer Emil in French"));
+    assert!(anna.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap().is_none());
+
+    // If they take it back, the instruction goes as well.
+    emil.forget_wiki_memo(Audience::Private, page.sources[0].id).await.unwrap();
+    assert!(all().await.is_none());
+    hub.running.stop().await.unwrap();
+}
+
 /// Everything that comes with more tools is new to the provider, which charges the most for that. Prints what each group
 /// adds, which `cargo test -- --nocapture` shows.
 #[tokio::test]

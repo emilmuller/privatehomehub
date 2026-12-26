@@ -1,6 +1,6 @@
 //! What every part of the app may want to know about the home and its user, kept up to date.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, Entity, Global, Pixels, SharedString};
@@ -110,17 +110,30 @@ impl HomePeople {
     ///
     /// Everything else knows people by their id, because somebody in another home may have the same name.
     pub fn called(name: &str, cx: &App) -> Option<Uuid> {
-        only(Self::all(cx), name)
+        Self::by_name(cx)(name)
+    }
+
+    /// The same for many names, one after the other.
+    pub fn by_name(cx: &App) -> impl Fn(&str) -> Option<Uuid> + use<> {
+        by_name(Self::all(cx))
     }
 }
 
-fn only(people: &[Person], name: &str) -> Option<Uuid> {
-    let name = name.trim().to_lowercase();
-    let one = |is_it: &dyn Fn(&str) -> bool| {
-        let mut found = people.iter().filter(|person| is_it(&person.name.to_lowercase()));
-        found.next().filter(|_| found.next().is_none()).map(|person| person.id)
-    };
-    one(&|known| known == name).or_else(|| one(&|known| known.split_whitespace().next() == Some(&name)))
+fn by_name(people: &[Person]) -> impl Fn(&str) -> Option<Uuid> + use<> {
+    // Nobody in particular has a name that is here without an id.
+    let mut whole: HashMap<String, Option<Uuid>> = HashMap::new();
+    let mut first: HashMap<String, Option<Uuid>> = HashMap::new();
+    for person in people {
+        let name = person.name.to_lowercase();
+        if let Some(name) = name.split_whitespace().next() {
+            first.entry(name.to_owned()).and_modify(|known| *known = None).or_insert(Some(person.id));
+        }
+        whole.entry(name).and_modify(|known| *known = None).or_insert(Some(person.id));
+    }
+    move |name| {
+        let name = name.trim().to_lowercase();
+        whole.get(&name).copied().flatten().or_else(|| first.get(&name).copied().flatten())
+    }
 }
 
 /// The homes that are connected with this one.
@@ -346,7 +359,8 @@ mod tests {
     fn names_only_count_when_they_can_be_one_person() {
         let person = |id, name: &str| Person { id: Uuid::from_u128(id), name: name.into() };
         let home = [person(1, "Bob Berg"), person(2, "Alice Berg"), person(3, "Alice Dahl"), person(4, "Leo")];
-        let called = |name| only(&home, name).map(|id| id.as_u128());
+        let known = by_name(&home);
+        let called = |name| known(name).map(|id| id.as_u128());
         assert_eq!([called("bob"), called("Alice Dahl"), called("Leo")], [Some(1), Some(3), Some(4)]);
         assert_eq!([called("Alice"), called("Berg"), called("")], [None, None, None]);
     }

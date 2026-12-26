@@ -9637,6 +9637,7 @@ dependencies = [
  "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "markdown",
  "serde",
  "serde_json",
  "sqlx",
