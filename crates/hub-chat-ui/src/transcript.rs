@@ -23,7 +23,7 @@ use hub_client::{
     protocol::{
         ai::{
             AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, WaitsFor,
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, SignIn, TheirPart, WaitsFor,
             computer::{CommandState, RunningCommand},
             is_signed_out_of,
         },
@@ -1740,30 +1740,41 @@ impl Transcript {
                     .child(div().flex().justify_end().child(none))
                     .into_any_element()
             }
-            Some(WaitsFor::TakeOver { what, site, sign_in }) => {
-                let (about, button) = match &sign_in {
-                    Some(_) => (
-                        format!(
-                            "You sign in to {site} yourself. Your assistant can't see your password, and can use the \
-                             website as you afterwards."
-                        ),
-                        "Sign in",
-                    ),
-                    None => (format!("Your assistant can't see the page on {site} until you're done."), "Open page"),
-                };
+            Some(WaitsFor::TakeOver { what, site }) => {
+                let about = format!("Your assistant can't see the page on {site} until you're done.");
                 let conversation = call.conversation;
-                let open =
-                    Button::new(("take-over", id.as_u128() as u64), button).primary().on_click(move |_, window, cx| {
-                        match &sign_in {
-                            Some(address) => take_over::sign_in(address, Some(id), window, cx),
-                            None => take_over::take_over(conversation, id, window, cx),
-                        }
-                    });
+                let open = Button::new(("take-over", id.as_u128() as u64), "Open page")
+                    .primary()
+                    .on_click(move |_, window, cx| take_over::take_over(conversation, id, window, cx));
                 let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
                     cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
                 );
                 card.child(head(Icon::Globe, what))
                     .child(div().text_note(&style).text_color(c.text_secondary).child(about))
+                    .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
+                    .into_any_element()
+            }
+            Some(WaitsFor::SignIn(sign_in)) => {
+                let status = Assistant::listening(cx).read(cx).status();
+                let has_home = status.is_some_and(|status| status.models.iter().any(|one| one.at_home));
+                let facts = sign_in_facts(&sign_in, has_home).into_iter().map(|(icon, words)| {
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .child(icon.size(px(14.)).mt(px(2.)).flex_none().text_color(c.text_secondary))
+                        .child(div().flex_1().min_w_0().text_note(&style).text_color(c.text_secondary).child(words))
+                });
+                let facts = div().flex().flex_col().gap(px(8.)).children(facts.collect::<Vec<_>>());
+                let SignIn { site, address, why, .. } = *sign_in;
+                let open = Button::new(("sign-in", id.as_u128() as u64), "Sign in")
+                    .primary()
+                    .on_click(move |_, window, cx| take_over::sign_in(&address, Some(id), window, cx));
+                let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
+                    cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
+                );
+                card.child(head(Icon::Globe, format!("Sign in to {site}?")))
+                    .child(div().text_body(&style).child(why))
+                    .child(facts)
                     .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
                     .into_any_element()
             }
@@ -2222,4 +2233,38 @@ impl Render for Beside {
         let rows = div().flex().flex_col().gap(px(14.)).pb(px(8.)).children(rows);
         dialog_content(rows, window, cx)
     }
+}
+
+/// What somebody should know before they sign in: what they have to do, where that is and who reads the pages.
+fn sign_in_facts(sign_in: &SignIn, has_home: bool) -> Vec<(Icon, SharedString)> {
+    let mut facts: Vec<(Icon, SharedString)> = Vec::new();
+    if sign_in.is_new {
+        let words = format!(
+            "You haven't used {} with your assistant before. Check that this is the right address.",
+            sign_in.site
+        );
+        facts.push((Icon::Info, words.into()));
+    }
+    facts.push(match sign_in.their_part {
+        TheirPart::All => {
+            let words =
+                "You sign in yourself. Your hub remembers the steps for next time, but not your password or codes.";
+            (Icon::Lock, words.into())
+        }
+        TheirPart::Secrets => (Icon::Lock, "Your hub fills in the rest, and you enter your password yourself.".into()),
+        TheirPart::Approval => (Icon::Phone, "Your hub fills in everything, and you approve it on your phone.".into()),
+    });
+    if !sign_in.through.is_empty() {
+        let words = format!("The website uses {} to check who you are.", sign_in.through.join(" and "));
+        facts.push((Icon::Shield, words.into()));
+    }
+    facts.push(match &sign_in.reader {
+        Some(who) => {
+            let words = format!("{who} reads the pages that your assistant opens there.");
+            let how = "To use an AI at home instead, go to Settings > Assistant > Websites.";
+            (Icon::Eye, if has_home { format!("{words} {how}").into() } else { words.into() })
+        }
+        None => (Icon::Home, "The pages are read by the AI at home and don't leave it.".into()),
+    });
+    facts
 }

@@ -23,7 +23,7 @@ use crate::{
     gate::{Gate, Internet, Reach, is_this_computer},
     keys::Key,
     view::{Press, Shown, Sight, Size, View},
-    way_in::{Progress, Usher, WayIn},
+    way_in::{self, Progress, Usher, WayIn},
 };
 
 pub(crate) const SCRIPT: &str = include_str!("page.js");
@@ -225,9 +225,9 @@ impl Tab {
     }
 
     /// Somebody signs in here now. `me` is this tab, and `known` how they did it before.
-    pub(crate) fn lead_in(&mut self, me: Weak<Mutex<Self>>, known: Option<WayIn>) {
+    pub(crate) fn lead_in(&mut self, me: Weak<Mutex<Self>>, known: Option<WayIn>, goes: bool) {
         self.shown.sign_in.send_replace(Progress::ByHand);
-        self.usher = Some(Usher::begin(self.connection.clone(), self.shown.clone(), me, known));
+        self.usher = Some(Usher::begin(self.connection.clone(), self.shown.clone(), me, known, goes));
     }
 
     /// Somebody is signed in now. Returns how they did it, to do the same the next time.
@@ -693,6 +693,21 @@ impl Tab {
         let Some(site) = hub_sites::site(now.as_str()).filter(|_| !self.may_use(now.as_str())) else { return Ok(None) };
         let asks = self.ask(self.front()?, "!!document.querySelector('input[type=password]')").await?;
         Ok(Some(site).filter(|_| asks == false && !is_to_sign_in(&now)))
+    }
+
+    /// Whether somebody has to sign in before there is anything for them here. `way` is how they did it before.
+    pub async fn asks_to_sign_in(&mut self, way: Option<&WayIn>) -> Result<bool> {
+        self.rest().await?;
+        let is_elsewhere = async |tab: &Self| Ok::<_, BrowserError>(tab.strange_host().await?.is_some());
+        // Some send people on only after they have looked at who they are.
+        if !is_elsewhere(self).await? {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            self.rest().await?;
+        }
+        if is_elsewhere(self).await? {
+            return Ok(true);
+        }
+        way_in::is_on(&self.connection, &self.front()?.session, way).await
     }
 
     async fn follow_new_pages(&mut self) -> Result<()> {

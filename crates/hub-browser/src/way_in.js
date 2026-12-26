@@ -152,7 +152,8 @@
             const fields = there.filter(element => what(element) === 'field' && !is_off(element));
             return {
                 address: location.href, found,
-                asks: fields.some(is_theirs), rests: document.readyState === 'loading' ? 0 : hub.rests(),
+                asks: fields.some(is_theirs), wants_password: fields.some(element => element.type === 'password'),
+                rests: document.readyState === 'loading' ? 0 : hub.rests(),
             };
         },
     };

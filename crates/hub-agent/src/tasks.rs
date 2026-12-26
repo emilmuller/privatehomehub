@@ -358,6 +358,7 @@ pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
         | WaitsFor::Folder { question, .. } => Some(question),
         WaitsFor::Preview { summary, .. } => Some(summary),
         WaitsFor::TakeOver { what, .. } => Some(what),
+        WaitsFor::SignIn(sign_in) => Some(format!("Sign in to {}? {}", sign_in.site, sign_in.why)),
         WaitsFor::Computer { .. } => None,
     };
     let run = |row: RunRow| TaskRun {

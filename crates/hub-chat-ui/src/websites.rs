@@ -2,16 +2,19 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
 use hub_app::{
     Account, Loaded, failure, online,
     words::{ago, capital},
 };
-use hub_client::protocol::ai::{AiEvent, Website};
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Tone, heading, row};
+use hub_client::protocol::ai::{AiEvent, ChangeWebsite, Website, WebsiteRight};
+use hub_ui::{
+    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog,
+    dialog_buttons, heading, open_dialog, row, switch,
+};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, take_over};
+use crate::{assistant::Assistant, model::place, take_over};
 
 pub struct Websites {
     all: Loaded<Vec<Website>>,
@@ -102,11 +105,14 @@ impl Websites {
                 let open = Button::new(("open", index), "Open").on_click(move |_, window, cx| {
                     take_over::open(&shown, window, cx);
                 });
+                let set = website.clone();
+                let options = Button::icon_only(("options", index), Icon::Settings, "Options")
+                    .on_click(move |_, window, cx| Options::open(&set, window, cx));
                 let remove = Button::new(("remove", index), "Sign out")
                     .kind(Kind::Subtle)
                     .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx)));
                 let front = Icon::Globe.size(px(20.)).text_color(c.accent_text);
-                let actions = vec![open.into_any_element(), remove.into_any_element()];
+                let actions = vec![options.into_any_element(), open.into_any_element(), remove.into_any_element()];
                 row(front, website.site.clone(), about, actions, index == 0, cx)
             });
             let rows: Vec<_> = rows.collect();
@@ -122,9 +128,10 @@ impl Websites {
 
 impl Render for Websites {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let about = "Your assistant can use these websites as you, for example to order groceries or book an \
-                     appointment. You sign in yourself, and your assistant never sees your password. Nobody else at \
-                     home can use your sign-ins. It asks before it orders, pays, sends or deletes anything.";
+        let about = "Your assistant can use these websites as you, for example to order groceries, read a letter from your \
+                     doctor or book an appointment. You sign in yourself, and your assistant never sees your password. \
+                     Nobody else at home can use your sign-ins. If a website signs you out, your assistant asks before it \
+                     goes there again.";
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Couldn't sign out").text(words));
         div()
             .flex()
@@ -133,5 +140,140 @@ impl Render for Websites {
             .child(heading("Signed-in websites", about, cx))
             .children(trouble)
             .child(self.list(cx))
+    }
+}
+
+/// What the assistant may do on one website, and which AI reads it.
+struct Options {
+    website: Website,
+    trouble: Option<SharedString>,
+}
+
+impl Options {
+    fn open(website: &Website, window: &mut Window, cx: &mut App) {
+        let (title, website) = (website.site.clone(), website.clone());
+        let make = move |_: &mut Window, cx: &mut App| cx.new(|_| Self { website, trouble: None });
+        open_dialog(title, px(480.), make, window, cx);
+    }
+
+    fn change(&mut self, change: ChangeWebsite, cx: &mut Context<Self>) {
+        let (ai, id) = (Account::session(cx).ai(), self.website.id);
+        let answer = online(cx, async move { ai.change_website(id, &change).await });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                match answer {
+                    Ok(website) => (this.website, this.trouble) = (website, None),
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn turn(&mut self, right: WebsiteRight, is_on: bool, cx: &mut Context<Self>) {
+        let may = &mut self.website.may;
+        may.retain(|other| *other != right);
+        if is_on {
+            may.push(right);
+        }
+        let may = Some(may.clone());
+        self.change(ChangeWebsite { may, ..ChangeWebsite::default() }, cx);
+    }
+
+    fn rights(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let right = |id: &'static str, name: &'static str, right: WebsiteRight| {
+            let this = cx.weak_entity();
+            switch(id, name, self.website.may.contains(&right), cx, move |is_on, _, cx| {
+                let _ = this.update(cx, |this, cx| this.turn(right, is_on, cx));
+            })
+        };
+        part("Allowed without asking", cx)
+            .child(right("may-book", "Book, change and cancel appointments", WebsiteRight::Book))
+            .child(right("may-send", "Send messages and forms", WebsiteRight::Send))
+            .child(
+                div().text_caption(&style).text_color(style.colors.text_secondary).child(
+                    "It always asks before it pays, orders, deletes, agrees to something or changes your account.",
+                ),
+            )
+    }
+
+    /// Which AI reads the pages. None while there is no list yet.
+    fn reader(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let listening = Assistant::listening(cx);
+        let style = cx.style();
+        let status = listening.read(cx).status()?;
+        let usual = status.models.iter().find(|one| Some(&one.name) == status.model.as_ref());
+        let default = Picked::from("Default").note(usual.map_or(String::new(), |one| one.name.clone()));
+        let models =
+            status.models.iter().map(|one| Picked::from(one.name.clone()).icon(place(one).0).note(place(one).1));
+        let options: Vec<Picked> = std::iter::once(default).chain(models).collect();
+        let names: Vec<String> = status.models.iter().map(|one| one.name.clone()).collect();
+        let reader = self.website.reader.as_ref();
+        let now = reader.and_then(|name| names.iter().position(|one| one == name)).map_or(0, |at| at + 1);
+        let this = cx.weak_entity();
+        let choice = Choice::new("reads", options, Some(now)).on_pick(move |picked, _, cx| {
+            let reader = Some(picked.checked_sub(1).map(|at| names[at].clone()).unwrap_or_default());
+            let _ = this.update(cx, |this, cx| this.change(ChangeWebsite { reader, ..ChangeWebsite::default() }, cx));
+        });
+        let about = "Reads the pages on this website, and answers in every chat where it has. Events and notes that it saves \
+                     are read by your other AI models too.";
+        Some(
+            part("AI model", cx)
+                .child(choice)
+                .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(about)),
+        )
+    }
+
+    fn way_in(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let style = cx.style();
+        let forget = Button::new("forget-way", "Clear").small().on_click(cx.listener(|this, _, _, cx| {
+            this.website.knows_way = false;
+            this.change(ChangeWebsite { forget_way: true, ..ChangeWebsite::default() }, cx);
+        }));
+        let about = "Your hub repeats what you entered and selected when you signed in, such as your username. It never saves \
+                     your password or codes. The steps are encrypted, and no AI can see them.";
+        self.website.knows_way.then(|| {
+            part("Saved sign-in steps", cx).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_caption(&style)
+                            .text_color(style.colors.text_secondary)
+                            .child(about),
+                    )
+                    .child(forget),
+            )
+        })
+    }
+}
+
+fn part(name: &'static str, cx: &App) -> gpui_kit::Div {
+    let style = cx.style();
+    div().flex().flex_col().gap(px(10.)).child(div().text_strong(&style).child(name))
+}
+
+impl Render for Options {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let done = Button::new("done", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx));
+        let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Couldn't save").text(words));
+        let reader = self.reader(cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(22.))
+            .child(self.rights(cx))
+            .children(reader)
+            .children(self.way_in(cx))
+            .children(trouble)
+            .child(dialog_buttons(done, div(), None, cx))
     }
 }

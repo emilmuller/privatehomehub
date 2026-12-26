@@ -200,7 +200,7 @@ async fn the_hub_does_the_steps_of_a_sign_in_the_next_time() {
         let tab = browsers.kept(me, &profile).await.unwrap();
         tab.lock().await.go_to(&address).await.unwrap();
         tab.lock().await.set_private(true);
-        browsers.lead_in(me, known).await.unwrap();
+        browsers.lead_in(me, known, true).await.unwrap();
         tokio::time::sleep(Duration::from_millis(900)).await;
         let person = Person(tab.lock().await.view());
         (me, tab, person)

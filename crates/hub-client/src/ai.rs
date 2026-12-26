@@ -4,10 +4,10 @@ use hub_protocol::{
     activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
-        BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, Content, Conversation, ConversationChange,
-        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, InView, LookedAround, MyAiSpending, NewConversation,
-        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
-        SkillName, SkillVersion, Undone, Website,
+        BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseForUse, ChooseModel, Content, Conversation,
+        ConversationChange, ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, InView, LookedAround,
+        MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
+        ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
@@ -381,9 +381,15 @@ impl Ai {
         self.get("/websites").await
     }
 
-    /// Opens a page to sign in on. It is used like the one of a conversation, under the id of the website.
-    pub async fn begin_sign_in(&self, address: &str) -> Result<Website, Error> {
-        self.post("/websites", &BeginSignIn { address: address.into() }).await
+    /// Opens a page to sign in on, for a call that waits for it if there is one. It is used like the page of a
+    /// conversation, under the id of the website.
+    pub async fn begin_sign_in(&self, address: &str, call: Option<Uuid>) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into(), call, by_hand: false }).await
+    }
+
+    /// The same for somebody who wants to look at the website, or to do it all themselves.
+    pub async fn open_website(&self, address: &str) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into(), call: None, by_hand: true }).await
     }
 
     /// The person is done, so the AI can use the website as them from now on.
@@ -394,6 +400,11 @@ impl Ai {
     /// Closes the page. Everything stays as it was before.
     pub async fn cancel_sign_in(&self, website: Uuid) -> Result<(), Error> {
         self.post(&format!("/websites/{website}/cancel"), &()).await
+    }
+
+    /// What the AI may do there, and which one reads it.
+    pub async fn change_website(&self, website: Uuid, change: &ChangeWebsite) -> Result<Website, Error> {
+        self.with(Method::PATCH, &format!("/websites/{website}"), change).await
     }
 
     /// Signs out of a website and removes everything that is left of it on the hub.

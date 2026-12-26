@@ -39,7 +39,7 @@ impl ModelInUse {
     }
 }
 
-fn place(choice: &AiChoice) -> (Icon, String) {
+pub(crate) fn place(choice: &AiChoice) -> (Icon, String) {
     match (choice.at_home, choice.own) {
         (true, false) => (Icon::Home, "Runs on your hub".into()),
         (_, true) if choice.plan => (Icon::Cloud, format!("Uses your {} plan", choice.provider)),

@@ -123,8 +123,12 @@ impl WayIn {
     }
 
     /// What to know from now on, after somebody has signed in this way. `before` is what was known until now.
-    fn learned(self, before: Option<&Self>) -> Self {
+    fn learned(self, before: Option<&Self>, sites: &[String]) -> Self {
         let Some(before) = before else { return self };
+        // They have only looked around, and were signed in already.
+        if self.asks() < before.asks() && self.through(sites).is_empty() {
+            return before.clone();
+        }
         // Where they are still known, a website asks for less than it will the next time.
         let mut all = before.steps.iter();
         if self.steps.iter().all(|turn| all.any(|old| old.is_same_place(turn))) {
@@ -217,8 +221,9 @@ impl Log {
 struct Look {
     address: String,
     found: Vec<Option<Found>>,
-    /// Whether there is a field for a password or a code.
+    /// Whether there is a field for a password or a code, or for a password for sure.
     asks: bool,
+    wants_password: bool,
     /// For how long nothing has moved, in milliseconds.
     rests: f64,
 }
@@ -341,10 +346,17 @@ impl Drop for Usher {
 }
 
 impl Usher {
-    pub fn begin(connection: Connection, shown: Arc<Shown>, tab: Weak<Mutex<Tab>>, known: Option<WayIn>) -> Self {
+    /// `goes` is whether the hub does the steps that are known. It only listens otherwise.
+    pub fn begin(
+        connection: Connection,
+        shown: Arc<Shown>,
+        tab: Weak<Mutex<Tab>>,
+        known: Option<WayIn>,
+        goes: bool,
+    ) -> Self {
         let log = Arc::<Mutex<Log>>::default();
         let known = known.filter(|way| !way.steps.is_empty());
-        let (its, way) = (log.clone(), known.clone());
+        let (its, way) = (log.clone(), known.clone().filter(|_| goes));
         let task = tokio::spawn(async move {
             let mut walk = Walk { events: connection.events(), connection, shown, tab, log: its, places: vec![] };
             if let Err(error) = walk.all(way).await {
@@ -361,8 +373,16 @@ impl Usher {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let steps = std::mem::take(&mut *self.log.lock().await).0;
         let way = WayIn { steps: steps.into_iter().map(|(_, turn)| turn).collect() }.only_in(sites);
-        if way.steps.is_empty() { self.known.clone() } else { Some(way.learned(self.known.as_ref())) }
+        if way.steps.is_empty() { self.known.clone() } else { Some(way.learned(self.known.as_ref(), sites)) }
     }
+}
+
+/// Whether a page is one on which somebody begins to sign in: it has a step of theirs, or asks for a password.
+pub(crate) async fn is_on(connection: &Connection, session: &str, way: Option<&WayIn>) -> Result<bool> {
+    let steps = serde_json::to_string(way.map_or(&[][..], |way| &way.steps)).unwrap_or_default();
+    let look = crate::tab::ask(connection, session, &format!("{NOTES}\n__hub.way.look({steps})")).await?;
+    let look: Look = serde_json::from_value(look).map_err(|error| BrowserError::Protocol(error.to_string()))?;
+    Ok(look.wants_password || look.found.iter().any(Option::is_some))
 }
 
 struct Walk {
@@ -438,7 +458,13 @@ impl Walk {
                 Ok(look) => looks.push(look),
                 // Without the page itself there is nothing to go by.
                 Err(error) if looks.is_empty() => return Err(error),
-                Err(_) => looks.push(Look { address: String::new(), found: vec![], asks: false, rests: 0. }),
+                Err(_) => looks.push(Look {
+                    address: String::new(),
+                    found: vec![],
+                    asks: false,
+                    wants_password: false,
+                    rests: 0.,
+                }),
             }
         }
         match course.next(&looks, self.shown.is_used(HANDS_OFF)) {
@@ -569,13 +595,13 @@ mod tests {
         let before = way().only_in(&sites());
         let mut now = before.clone();
         now.steps[1].does = Does::Fill("456".into());
-        assert_eq!(now.clone().learned(Some(&before)).steps[1].does, Does::Theirs);
+        assert_eq!(now.clone().learned(Some(&before), &sites()).steps[1].does, Does::Theirs);
         // Once it is, it stays one.
-        let theirs = now.clone().learned(Some(&before));
-        assert_eq!(now.learned(Some(&theirs)).steps[1].does, Does::Theirs);
+        let theirs = now.clone().learned(Some(&before), &sites());
+        assert_eq!(now.learned(Some(&theirs), &sites()).steps[1].does, Does::Theirs);
         // A shorter way does not make a longer one forgotten.
         let short = WayIn { steps: vec![before.steps[0].clone()] };
-        assert_eq!(short.learned(Some(&before)), before);
+        assert_eq!(short.learned(Some(&before), &sites()), before);
     }
 
     #[test]
@@ -597,7 +623,7 @@ mod tests {
     /// A page that has been at rest for long, with these steps on it.
     fn look(address: &str, there: &[usize], asks: bool) -> Look {
         let found = |step| there.contains(&step).then_some(Found { number: 1, is_off: false, is_done: false });
-        Look { address: address.into(), found: (0..5).map(found).collect(), asks, rests: 5000. }
+        Look { address: address.into(), found: (0..5).map(found).collect(), asks, wants_password: asks, rests: 5000. }
     }
 
     #[test]

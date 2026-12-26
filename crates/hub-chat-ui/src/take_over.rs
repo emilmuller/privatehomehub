@@ -4,7 +4,10 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, failure, online};
-use hub_client::protocol::ai::{Answer, Website, browser::Hand};
+use hub_client::protocol::ai::{
+    Answer, Website,
+    browser::{Hand, SignInState},
+};
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, high,
     open_one_beside,
@@ -32,6 +35,8 @@ struct TakeOver {
     whose: Whose,
     /// The call of the assistant that waits for it.
     call: Option<Uuid>,
+    /// They only want to see a website that they are signed in to.
+    looks: bool,
     page: Option<Entity<OwnHands>>,
     is_busy: bool,
     trouble: Option<SharedString>,
@@ -43,17 +48,25 @@ pub fn sign_in(address: &str, call: Option<Uuid>, window: &mut Window, cx: &mut 
         Some(site) => format!("Sign in to {}", hub_sites::readable(&site)),
         None => "Sign in to a website".into(),
     };
-    open_website(title, address.to_owned(), call, window, cx);
+    open_website(title, address.to_owned(), Why::SignIn(call), window, cx);
 }
 
 /// Opens a website that they are signed in to already.
 pub fn open(website: &Website, window: &mut Window, cx: &mut App) {
-    open_website(website.site.clone(), website.address.clone(), None, window, cx);
+    open_website(website.site.clone(), website.address.clone(), Why::Look, window, cx);
 }
 
-fn open_website(title: String, address: String, call: Option<Uuid>, window: &mut Window, cx: &mut App) {
+/// What a website is opened for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// For the call that waits for it, if there is one.
+    SignIn(Option<Uuid>),
+    Look,
+}
+
+fn open_website(title: String, address: String, why: Why, window: &mut Window, cx: &mut App) {
     let key = format!("website {address}");
-    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| TakeOver::begin(address, call, window, cx));
+    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| TakeOver::begin(address, why, window, cx));
     open_one_beside(key, title, px(WIDTH), make, window, cx);
 }
 
@@ -71,12 +84,17 @@ pub fn take_over(conversation: Uuid, call: Uuid, window: &mut Window, cx: &mut A
 
 impl TakeOver {
     fn new(whose: Whose, call: Option<Uuid>) -> Self {
-        Self { whose, call, page: None, is_busy: false, trouble: None }
+        Self { whose, call, looks: false, page: None, is_busy: false, trouble: None }
     }
 
-    fn begin(address: String, call: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn begin(address: String, why: Why, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ai = Account::session(cx).ai();
-        let opened = online(cx, async move { ai.begin_sign_in(&address).await });
+        let opened = online(cx, async move {
+            match why {
+                Why::SignIn(call) => ai.begin_sign_in(&address, call).await,
+                Why::Look => ai.open_website(&address).await,
+            }
+        });
         let ai = Account::session(cx).ai();
         cx.spawn_in(window, async move |this, cx| {
             let opened = opened.await;
@@ -100,14 +118,20 @@ impl TakeOver {
         })
         .detach();
         cx.on_release(|this, cx| this.leave(cx)).detach();
-        Self::new(Whose::Website(None), call)
+        Self { looks: why == Why::Look, ..Self::new(Whose::Website(None), None) }
     }
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let page = cx.new(|cx| OwnHands::new(id, window, cx));
         cx.observe(&page, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(&page, |this, _, trouble: &Trouble, cx| {
+        cx.subscribe_in(&page, window, |this, page, trouble: &Trouble, window, cx| {
             if this.is_busy {
+                return;
+            }
+            if matches!(trouble, Trouble::Gone) && page.read(cx).page(cx).sign_in() == SignInState::Done {
+                // The hub has put it away, and whatever waited for it goes on.
+                this.whose = Whose::Website(None);
+                close_dialog(window, cx);
                 return;
             }
             this.trouble = Some(match trouble {
@@ -122,10 +146,16 @@ impl TakeOver {
 
     /// The window was closed. Without “Done”, everything stays as it was.
     fn leave(&mut self, cx: &mut App) {
-        if let Whose::Website(Some(website)) = &self.whose {
+        if let Whose::Website(Some(website)) = &self.whose
+            && self.sign_in(cx) != SignInState::Done
+        {
             let (ai, id) = (Account::session(cx).ai(), website.id);
             online(cx, async move { ai.cancel_sign_in(id).await }).detach();
         }
+    }
+
+    fn sign_in(&self, cx: &App) -> SignInState {
+        self.page.as_ref().map(|page| page.read(cx).page(cx).sign_in()).unwrap_or_default()
     }
 
     fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -137,12 +167,11 @@ impl TakeOver {
         (self.is_busy, self.trouble) = (true, None);
         let (ai, call) = (Account::session(cx).ai(), self.call);
         let answer = online(cx, async move {
-            if let Some(website) = website {
-                ai.end_sign_in(website).await?;
-            }
-            match call {
-                Some(call) => ai.answer(call, &Answer::AllowOnce).await,
-                None => Ok(()),
+            match (website, call) {
+                // The hub answers whatever waits for it.
+                (Some(website), _) => ai.end_sign_in(website).await.map(drop),
+                (None, Some(call)) => ai.answer(call, &Answer::AllowOnce).await,
+                (None, None) => Ok(()),
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -212,20 +241,37 @@ impl Render for TakeOver {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let (title, about) = match &self.whose {
-            Whose::Website(Some(Website { signed_in_at: Some(_), .. })) => (
-                "Couldn't open the website",
-                "You're signed in here, and your assistant can use this website as you. It can't see what you do in this \
-                 window. You can sign out in Settings > Assistant > Websites.",
-            ),
-            Whose::Website(_) => (
-                "Couldn't open the website",
-                "Sign in as you always do. Your assistant can't see this page or what you type. When you're done, it can use \
-                 this website as you. You can sign out in Settings > Assistant > Websites.",
-            ),
-            Whose::Chat => {
-                ("Couldn't continue", "Your assistant can't see this page or what you type until you're done.")
+        let sign_in = self.sign_in(cx);
+        let title = if matches!(self.whose, Whose::Chat) { "Couldn't continue" } else { "Couldn't open the website" };
+        let about = match (&self.whose, sign_in) {
+            (Whose::Chat, _) => "Your assistant can't see this page or what you type until you're done.",
+            (_, SignInState::Goes) => {
+                "Your hub is repeating the steps from last time. You can take over at any point. No AI sees this page."
             }
+            (_, SignInState::Theirs) => {
+                "Your turn. Continue on the page, for example with your password. It isn't saved, and your assistant \
+                 can't see it."
+            }
+            (_, SignInState::Waits) => {
+                "Waiting for the website. If you get a request on your phone, approve it there. This window closes \
+                 automatically when you're signed in."
+            }
+            (_, SignInState::Done) => "You're signed in. Your assistant can use this website as you now.",
+            (Whose::Website(_), _) if self.looks => {
+                "Your assistant can use this website as you. It can't see what you do in this window. You can sign out in \
+                 Settings > Assistant > Websites."
+            }
+            (Whose::Website(_), _) => {
+                "Sign in as you always do, and select Done. Your hub remembers the steps for next time, but not your \
+                 password or codes. Your assistant can't see this page. When you're done, it can use this website as you."
+            }
+        };
+        let icon = match sign_in {
+            SignInState::ByHand => Icon::Lock,
+            SignInState::Goes => Icon::Repeat,
+            SignInState::Theirs => Icon::Edit,
+            SignInState::Waits => Icon::Phone,
+            SignInState::Done => Icon::Success,
         };
         let room = window.display(cx).map(|display| f32::from(display.visible_bounds().size.height) - AROUND);
         let height = px(room.unwrap_or(HEIGHT).clamp(SMALLEST, HEIGHT));
@@ -255,7 +301,7 @@ impl Render for TakeOver {
             );
         let done = Button::new("done", "Done")
             .kind(Kind::Primary)
-            .disabled(!is_there || self.is_busy)
+            .disabled(!is_there || self.is_busy || sign_in == SignInState::Done)
             .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
@@ -266,7 +312,7 @@ impl Render for TakeOver {
                 div()
                     .flex()
                     .gap(px(10.))
-                    .child(Icon::Lock.size(px(16.)).mt(px(2.)).text_color(c.accent_text))
+                    .child(icon.size(px(16.)).mt(px(2.)).text_color(c.accent_text))
                     .child(div().flex_1().min_w_0().text_note(&style).text_color(c.text_secondary).child(about)),
             )
             .child(page)

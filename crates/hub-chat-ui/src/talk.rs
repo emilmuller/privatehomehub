@@ -1022,7 +1022,8 @@ impl Talk {
             | WaitsFor::Question { .. }
             | WaitsFor::Folder { .. }
             | WaitsFor::Preview { .. }
-            | WaitsFor::TakeOver { .. } => true,
+            | WaitsFor::TakeOver { .. }
+            | WaitsFor::SignIn(_) => true,
             WaitsFor::Computer { .. } => false,
         };
         self.calls.iter().filter(move |call| call.waits_for.as_ref().is_some_and(is_for_people))

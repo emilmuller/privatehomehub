@@ -94,7 +94,7 @@ pub struct Account {
     /// What the calls that run right now have done so far.
     pub running: Running,
     /// Which steps on websites need a yes, by what was asked about them.
-    pub judged_steps: Mutex<HashMap<String, bool>>,
+    pub judged_steps: Mutex<HashMap<String, crate::tools::Counts>>,
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<(Uuid, RunningCommand)>>,
     background: Mutex<Vec<JoinHandle<()>>>,
@@ -369,12 +369,33 @@ impl Account {
 
     /// Who works on this conversation, the chosen model first.
     pub async fn line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
-        Ok(self.hub.settings.line(self.work_of(talk), &self.wishes_in(talk).await?))
+        self.line_in(talk, self.work_of(talk)).await
     }
 
     /// Who does small jobs around this conversation, such as finding a title for it.
     pub async fn small_line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
-        Ok(self.hub.settings.line(AiUse::Small, &self.wishes_in(talk).await?))
+        self.line_in(talk, AiUse::Small).await
+    }
+
+    async fn line_in(&self, talk: &Conversation, what: AiUse) -> sqlx::Result<Vec<Candidate>> {
+        let reader = self.chosen_for_websites(talk.id).await?;
+        // Nobody else gets to read what was meant for one that is gone.
+        if reader.is_some_and(|name| !self.models().iter().any(|one| one.choice.name == name)) {
+            return Ok(Vec::new());
+        }
+        Ok(self.hub.settings.line(what, &self.wishes_in(talk).await?))
+    }
+
+    /// Who outside of the home reads what comes up in this conversation, such as `Claude`. None if it stays at home.
+    /// `chosen` is the AI that goes on with it, if that is another one than now.
+    pub async fn reads_outside(&self, talk: &Conversation, chosen: Option<String>) -> sqlx::Result<Option<String>> {
+        let line = match chosen {
+            Some(name) => {
+                self.hub.settings.line(self.work_of(talk), &Wishes { model: Some(name), ..self.without_wishes() })
+            }
+            None => self.line(talk).await?,
+        };
+        Ok(line.into_iter().find(|one| !one.choice.at_home).map(|one| one.choice.provider))
     }
 
     /// Who does this kind of work outside of a conversation.
@@ -395,10 +416,11 @@ impl Account {
         }
     }
 
-    /// What somebody chose. A conversation can have a model of its own, which goes before everything else.
+    /// What somebody chose. A conversation can have a model of its own, which goes before everything else, except for the
+    /// one that was chosen for a website that was used there.
     pub async fn wishes_in(&self, talk: &Conversation) -> sqlx::Result<Wishes> {
-        Ok(match &talk.model {
-            Some(name) => Wishes { model: Some(name.clone()), ..self.without_wishes() },
+        Ok(match self.chosen_for_websites(talk.id).await?.or_else(|| talk.model.clone()) {
+            Some(name) => Wishes { model: Some(name), ..self.without_wishes() },
             None => self.wishes().await?,
         })
     }

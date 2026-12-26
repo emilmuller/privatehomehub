@@ -228,11 +228,11 @@ impl Browsers {
         self.open(conversation, Some(profile)).await
     }
 
-    /// Somebody signs in on the page of this conversation now, and the hub does the steps that it knows. See
+    /// Somebody signs in on the page of this conversation now. If it `goes`, the hub does the steps that it knows. See
     /// [`View::sign_in`] for how far that is, and [`Tab::way_in`] for the end of it.
-    pub async fn lead_in(&self, conversation: Uuid, known: Option<WayIn>) -> Result<()> {
+    pub async fn lead_in(&self, conversation: Uuid, known: Option<WayIn>, goes: bool) -> Result<()> {
         let tab = self.current(conversation).await.ok_or(BrowserError::Gone)?;
-        tab.lock().await.lead_in(Arc::downgrade(&tab), known);
+        tab.lock().await.lead_in(Arc::downgrade(&tab), known, goes);
         Ok(())
     }
 

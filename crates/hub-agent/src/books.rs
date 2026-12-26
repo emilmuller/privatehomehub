@@ -913,6 +913,18 @@ impl Books {
         .await
     }
 
+    /// The calls that wait until the person has signed in to one of these websites.
+    pub async fn waiting_sign_ins(&self, sites: &[String]) -> Result<Vec<Uuid>> {
+        let sites: Vec<String> = sites.iter().map(|site| hub_sites::readable(site)).collect();
+        sqlx::query_scalar(
+            "select id from calls where state = 'waiting' and answer is null and waits_for->>'type' = 'sign_in'
+                 and waits_for->>'site' = any($1) order by began_at, id",
+        )
+        .bind(sites)
+        .fetch_all(&self.pool)
+        .await
+    }
+
     /// Conversations that go on when this computer has done something.
     pub async fn waiting_for(&self, device: Uuid) -> Result<Vec<Uuid>> {
         sqlx::query_scalar(
@@ -971,6 +983,15 @@ impl Books {
         sqlx::query("insert into permissions (key, conversation_id) values ($1, $2) on conflict do nothing")
             .bind(key)
             .bind(talk)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Takes back what was allowed for good.
+    pub async fn disallow(&self, key: &str) -> Result<()> {
+        sqlx::query("delete from permissions where conversation_id is null and key = $1")
+            .bind(key)
             .execute(&self.pool)
             .await?;
         Ok(())

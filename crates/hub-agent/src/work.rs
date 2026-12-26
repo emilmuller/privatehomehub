@@ -42,7 +42,7 @@ use crate::{
     show, spending,
     standins::{self, Candidate, Turn},
     tasks, tidy,
-    tools::{self, AnswerFor, BrowserTakeOver, Failure, Work, consent::SAID_NO},
+    tools::{self, AnswerFor, BrowserTakeOver, Failure, VisitSite, Work, consent::SAID_NO},
 };
 
 /// Longer than any sensible task. A person can let it go on.
@@ -330,9 +330,14 @@ impl Thread {
         let (hub, books, id) = (&account.hub, &account.books, talk.shown.id);
         let line = account.line(&talk.shown).await?;
         let Some(chosen) = line.first() else {
-            return self
-                .fail(talk, run, "No AI model is set up yet. An administrator can add one in the AI settings")
-                .await;
+            let problem = match account.chosen_for_websites(id).await? {
+                Some(name) => format!(
+                    "{name}, the AI that you chose for a website, isn't available any more. Choose another one in Settings \
+                     > Assistant > Websites"
+                ),
+                None => "No AI model is set up yet. An administrator can add one in the AI settings".into(),
+            };
+            return self.fail(talk, run, &problem).await;
         };
         if run.steps >= MOST_STEPS {
             return self.fail(talk, run, "This took too many steps, so I stopped").await;
@@ -953,6 +958,7 @@ impl Thread {
         let waiting = calls.iter().filter_map(|call| call.waits_for.as_ref());
         let mut problem = None;
         let mut question = None;
+        let mut sign_in = None;
         for waits_for in waiting {
             match waits_for {
                 WaitsFor::Computer { device_id } if !account.is_connected(*device_id) => {
@@ -969,6 +975,10 @@ impl Thread {
                 | WaitsFor::Preview { summary: text, .. }
                 | WaitsFor::TakeOver { what: text, .. } => {
                     question.get_or_insert(text);
+                }
+                WaitsFor::SignIn(asked) => {
+                    question.get_or_insert(&asked.why);
+                    sign_in.get_or_insert(asked);
                 }
             }
         }
@@ -997,10 +1007,20 @@ impl Thread {
         }
         let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
         let is_seen = account.is_in_view(talk.shown.id) && !for_another;
-        if let Some(question) = question.filter(|_| !is_seen) {
+        // One sign-in is enough for everything that waits for it, so they hear of it once.
+        let is_asked = match sign_in {
+            Some(sign_in) => books.waiting_sign_ins(std::slice::from_ref(&sign_in.site)).await?.len() > 1,
+            None => false,
+        };
+        if let Some(question) = question.filter(|_| !is_seen && !is_asked) {
             let has_a_name = for_another || talk.shown.task.is_some();
-            let title = if has_a_name { talk.shown.title.as_str() } else { "I need an answer from you" };
-            account.point_to(talk.shown.id, title, question, true).await?;
+            let title = match sign_in {
+                Some(sign_in) if sign_in.site.is_empty() => "Sign in to a website?".into(),
+                Some(sign_in) => format!("Sign in to {}?", sign_in.site),
+                None if has_a_name => talk.shown.title.clone(),
+                None => "I need an answer from you".into(),
+            };
+            account.point_to(talk.shown.id, &title, question, true).await?;
         }
         Ok(())
     }
@@ -1074,10 +1094,14 @@ impl Thread {
                         // They may talk about what they have seen there.
                         said.map(|said| format!("{said}\n{}", consequences(preview, true)).trim_end().to_owned())
                     }
-                    (WaitsFor::TakeOver { sign_in, .. }, answer) => {
-                        self.account.emit(AiEvent::Call { call: show::call(call, None, Record::default()) });
-                        let recorder = Recorder::new(self.account.clone(), show::call(call, None, Record::default()));
-                        let result = recorder.during(BrowserTakeOver::end(work, sign_in.as_deref(), answer)).await;
+                    (WaitsFor::TakeOver { .. } | WaitsFor::SignIn(_), answer) => {
+                        let shown = show::call(call, None, Record::default());
+                        self.account.emit(AiEvent::Call { call: shown.clone() });
+                        let recorder = Recorder::new(self.account.clone(), shown);
+                        let result = match waits_for {
+                            WaitsFor::SignIn(sign_in) => recorder.during(VisitSite::end(work, sign_in, answer)).await,
+                            _ => recorder.during(BrowserTakeOver::end(work, answer)).await,
+                        };
                         record = recorder.finish();
                         result
                     }

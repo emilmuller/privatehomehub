@@ -18,10 +18,11 @@ use hub_protocol::{
     activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUse,
-        AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChooseForUse, ChooseModel, Computer, Content,
-        Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords, HouseholdAutonomy, Ideas,
-        InView, LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview,
-        Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor, Website,
+        AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChooseForUse, ChooseModel,
+        Computer, Content, Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords,
+        HouseholdAutonomy, Ideas, InView, LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask,
+        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
+        SkillVersion, Undone, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
         computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
@@ -126,7 +127,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/permissions", get(permissions))
         .route("/permissions/remove", post(take_permission))
         .route("/websites", get(websites).post(begin_sign_in))
-        .route("/websites/{id}", delete(forget_website))
+        .route("/websites/{id}", patch(change_website).delete(forget_website))
         .route("/websites/{id}/done", post(end_sign_in))
         .route("/websites/{id}/cancel", post(cancel_sign_in))
         .route("/restore-points", get(restore_points))
@@ -658,6 +659,14 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::Preview { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
         (Some(WaitsFor::Preview { .. }), _) => return Err(ApiError::bad_request("Apply or discard this change")),
         (Some(WaitsFor::TakeOver { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
+        // It is one question for everything that needs the same sign-in, so one answer is enough.
+        (Some(WaitsFor::SignIn(sign_in)), Answer::Deny { .. }) if !sign_in.site.is_empty() => {
+            mine.account.answer_sign_ins(std::slice::from_ref(&sign_in.site), &answer).await?;
+            return Ok(Json(()));
+        }
+        (Some(WaitsFor::SignIn(_)), Answer::Text { .. } | Answer::Deny { .. }) => {}
+        // Whether they are in is up to the hub, see `end_sign_in`.
+        (Some(WaitsFor::SignIn(_)), _) => return Err(ApiError::bad_request("Sign in first")),
         _ => return Err(ApiError::not_found()),
     }
     save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await
@@ -681,7 +690,16 @@ async fn websites(mine: Mine) -> Reply<Vec<Website>> {
 }
 
 async fn begin_sign_in(mine: Mine, new: Sent<BeginSignIn>) -> Reply<Website> {
-    Ok(Json(mine.account.begin_sign_in(&new?.0.address).await?))
+    let BeginSignIn { address, call, by_hand } = new?.0;
+    let website = mine.account.begin_sign_in(&address, by_hand).await?;
+    if let Some(call) = call {
+        mine.account.sign_in_for(call, &website).await?;
+    }
+    Ok(Json(website))
+}
+
+async fn change_website(mine: Mine, Path(id): Path<Uuid>, change: Sent<ChangeWebsite>) -> Reply<Website> {
+    Ok(Json(mine.account.change_website(id, change?.0).await?))
 }
 
 async fn end_sign_in(mine: Mine, Path(id): Path<Uuid>) -> Reply<Website> {
@@ -1063,10 +1081,13 @@ async fn tidy_now(State(agents): State<Agents>, mine: Mine) -> Reply<()> {
 }
 
 async fn permissions(mine: Mine) -> Reply<Vec<Permission>> {
-    let rows: Vec<(String, SqlTimestamp)> =
-        sqlx::query_as("select key, created_at from permissions where conversation_id is null order by key")
-            .fetch_all(&mine.account.books.pool)
-            .await?;
+    let rows: Vec<(String, SqlTimestamp)> = sqlx::query_as(
+        "select key, created_at from permissions
+             where conversation_id is null and not starts_with(key, $1) order by key",
+    )
+    .bind(pages::RIGHTS)
+    .fetch_all(&mine.account.books.pool)
+    .await?;
     let shown = |(key, at): (String, SqlTimestamp)| Permission {
         about: crate::tools::about_permission(&key),
         key,

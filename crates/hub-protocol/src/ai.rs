@@ -1050,15 +1050,48 @@ pub enum WaitsFor {
     TakeOver {
         /// What there is to do, such as `Enter the code from your phone`.
         what: String,
-        /// The website, such as `example.com`.
+        /// The website, such as `example.com`. The page that is open there belongs to this conversation.
         site: String,
-        /// Where they sign in, see [`BeginSignIn`]. None if they go on with the page that the AI has open, which belongs to
-        /// this conversation.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        sign_in: Option<String>,
     },
+    /// The AI has something to do on a website where the person has to sign in first. They do it on the page that
+    /// [`BeginSignIn`] opens, and as soon as they are in, the hub answers this for everybody who waits for that website.
+    SignIn(Box<SignIn>),
     /// That computer has to do it.
     Computer { device_id: Uuid },
+}
+
+/// Why somebody is asked to sign in, and what they have to do for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignIn {
+    /// The website, such as `example.com`. Empty if the person has to say which one it is.
+    pub site: String,
+    /// What to open, see [`BeginSignIn`].
+    pub address: String,
+    /// What the AI is going to do there, in a sentence.
+    pub why: String,
+    /// They have never signed in there for the AI, so they have to look closely at whose website it is.
+    pub is_new: bool,
+    /// Other websites where they prove who they are, such as `bankid.no`.
+    #[serde(default)]
+    pub through: Vec<String>,
+    #[serde(default)]
+    pub their_part: TheirPart,
+    /// Who outside of the home gets to read the pages there, such as `Claude`. None if they stay at home.
+    #[serde(default)]
+    pub reader: Option<String>,
+}
+
+/// What somebody has to do themselves when they sign in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TheirPart {
+    /// Nobody knows yet how they sign in there.
+    #[default]
+    All,
+    /// The hub does the steps from the last time. They enter what only they know, such as a password.
+    Secrets,
+    /// The hub does all of it, except for what they approve somewhere else, such as on their phone.
+    Approval,
 }
 
 /// A website that the person has signed in to for the AI. It belongs to them alone.
@@ -1073,6 +1106,39 @@ pub struct Website {
     pub signed_in_at: Option<Timestamp>,
     /// When the AI used it last.
     pub used_at: Option<Timestamp>,
+    /// Whether the hub remembers the steps of the sign-in, to do them the next time. Never a password or a code.
+    #[serde(default)]
+    pub knows_way: bool,
+    /// What the AI does there without asking each time.
+    #[serde(default)]
+    pub may: Vec<WebsiteRight>,
+    /// The name of the AI that reads the pages there, from [`AiChoice::name`]. None for the one that they always use.
+    #[serde(default)]
+    pub reader: Option<String>,
+}
+
+/// Something that the AI may do on a website as the person without asking each time. It always asks before it pays, agrees to
+/// something or changes an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebsiteRight {
+    /// Books, moves and cancels appointments and the like.
+    Book,
+    /// Sends messages and forms.
+    Send,
+}
+
+/// Changes what the AI does on a website. What is left out stays as it is.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChangeWebsite {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may: Option<Vec<WebsiteRight>>,
+    /// Empty for the AI that they always use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reader: Option<String>,
+    /// Forgets the steps of the sign-in. They stay signed in.
+    #[serde(default)]
+    pub forget_way: bool,
 }
 
 /// Opens a page on which the person signs in. It can be seen and used under the id of the [`Website`], in the place of a
@@ -1081,6 +1147,12 @@ pub struct Website {
 pub struct BeginSignIn {
     /// People can leave out `https://`.
     pub address: String,
+    /// The call that waits for it, if there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<Uuid>,
+    /// They want to look at the website or do it all themselves, so the hub does no steps for them.
+    #[serde(default)]
+    pub by_hand: bool,
 }
 
 /// What a change would do that nobody has made yet.
