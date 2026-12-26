@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Window, div, px};
-use hub_app::{ASSISTANT_MAY, Account, AskHub, Loaded, Part, Section, failure, go_to_part, keep_in, words::ago};
+use hub_app::{ASSISTANT_MAY, Account, AskHub, Loaded, Part, Section, Seen, failure, go_to_part, keep_in, words::ago};
 use hub_client::{
     Error,
     protocol::ai::{AiEvent, Permission},
@@ -13,6 +13,7 @@ use crate::{assistant::Assistant, autonomy::HowMuch, naming::Naming};
 
 pub const MIND: Section =
     Section::new(ASSISTANT_MAY, "Assistant", Icon::Assistant, |window, cx| Mind::of(window, cx).into())
+        .seen(Seen::Each)
         .setting()
         .parts(&[Part::of("Autonomy", Icon::Shield), Part::of("Permissions", Icon::Shield).titled("Always allowed")]);
 

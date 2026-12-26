@@ -5761,15 +5761,16 @@ async fn it_uses_several_computers_in_one_conversation() {
 
 /// Whether this person finds a computer among those that the AI can work on for them, once that is as expected.
 async fn finds(session: &Session, computer: Uuid, does: bool) -> Option<KnownComputer> {
+    let mut all = Vec::new();
     for _ in 0..400 {
-        let all = session.ai().computers().await.unwrap();
-        let found = all.into_iter().find(|one| one.id == computer);
+        all = session.ai().computers().await.unwrap();
+        let found = all.iter().find(|one| one.id == computer).cloned();
         if found.as_ref().is_some_and(|one| one.is_on) == does && (does || found.is_none()) {
             return found;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("the computer never was as expected");
+    panic!("the computer never was as expected: {all:#?}");
 }
 
 #[tokio::test]

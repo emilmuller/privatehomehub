@@ -206,7 +206,8 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
 
 /// What nobody can share with a group from the start, such as their mail.
 async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
-    let address = format!("{}@post.example", who.name.to_lowercase());
+    // Nobody else gets to know that they have this mailbox.
+    let address = format!("{word}@post.example");
     mail.add_mailbox(&address, "abcd efgh");
     let sent = Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
     mail.deliver(
@@ -681,6 +682,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["contacts"],
         r#"{"id":"$id","audience":"home","name":"mine","phones":[],"emails":[],"addresses":[],"links":[]}"#,
     ),
+    ("PUT", "/contacts/{id}/picture/found", &[], r#"{"page":"https://quokka.example/team"}"#),
     ("PUT", "/facts/{id}", &[], r#"{"id":"$id","audience":"home","about":"$child","name":"mine","value":"mine"}"#),
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
     ("POST", "/connectors/{id}", &[], r#"{"name":"mine","audience":"home","rights":{"read":"allow"}}"#),
@@ -1421,6 +1423,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/apps",
     "/apps/request",
     "/apps/request/answer",
+    "/browser/passkey",
     "/connectors/finish",
     "/oauth/revoke",
     "/oauth/token",

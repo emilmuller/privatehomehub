@@ -3,8 +3,8 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Context, Div, Entity, SharedString, Window, div, px};
-use hub_app::{Part, Section, go_to_and, go_to_part, keep_in};
-use hub_client::protocol::mail::MailboxState;
+use hub_app::{Part, Section, Seen, go_to_and, go_to_part, keep_in};
+use hub_client::protocol::{Audience, mail::MailboxState};
 use hub_ui::{Button, Card, Icon, Segmented, empty_page, intro, motion::Appears, page, row};
 
 use crate::{
@@ -19,16 +19,20 @@ use crate::{
 };
 
 pub const MAIL_SETTINGS: Section =
-    Section::new("mail-settings", "Mail", ENVELOPE, |window, cx| Settings::of(window, cx).into()).setting().parts(&[
-        Part::of(Topic::Mailboxes.name(), ENVELOPE).entered(|window, cx| Settings::enter(Topic::Mailboxes, window, cx)),
-        Part::of(Topic::Rules.name(), Icon::Named("filter"))
-            .entered(|window, cx| Settings::enter(Topic::Rules, window, cx)),
-        Part::of(Topic::Subscriptions.name(), ENVELOPE)
-            .entered(|window, cx| Settings::enter(Topic::Subscriptions, window, cx)),
-        Part::of(Topic::Templates.name(), Icon::Notes)
-            .entered(|window, cx| Settings::enter(Topic::Templates, window, cx)),
-        Part::of(Topic::Replies.name(), ENVELOPE).entered(|window, cx| Settings::enter(Topic::Replies, window, cx)),
-    ]);
+    Section::new("mail-settings", "Mail", ENVELOPE, |window, cx| Settings::of(window, cx).into())
+        .seen(Seen::By(Audience::Private, &[(Icon::Edit, "Only you can change these settings.")]))
+        .setting()
+        .parts(&[
+            Part::of(Topic::Mailboxes.name(), ENVELOPE)
+                .entered(|window, cx| Settings::enter(Topic::Mailboxes, window, cx)),
+            Part::of(Topic::Rules.name(), Icon::Named("filter"))
+                .entered(|window, cx| Settings::enter(Topic::Rules, window, cx)),
+            Part::of(Topic::Subscriptions.name(), ENVELOPE)
+                .entered(|window, cx| Settings::enter(Topic::Subscriptions, window, cx)),
+            Part::of(Topic::Templates.name(), Icon::Notes)
+                .entered(|window, cx| Settings::enter(Topic::Templates, window, cx)),
+            Part::of(Topic::Replies.name(), ENVELOPE).entered(|window, cx| Settings::enter(Topic::Replies, window, cx)),
+        ]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Topic {

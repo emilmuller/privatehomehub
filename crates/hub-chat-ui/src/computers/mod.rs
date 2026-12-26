@@ -11,8 +11,8 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Task, Window, div, px};
 use hub_app::{
-    AccessChip, Account, Fact, HomePeople, Loaded, Section, ask_device_name, ask_to_sign_out, did_not_work, keep_in,
-    on_change, online, words::ago,
+    AccessChip, Account, Fact, HomePeople, Loaded, Section, Seen, ask_device_name, ask_to_sign_out, did_not_work,
+    keep_in, on_change, online, words::ago,
 };
 use hub_client::protocol::{
     Audience,
@@ -28,7 +28,9 @@ use uuid::Uuid;
 use crate::{assistant::Assistant, hands};
 
 pub const COMPUTERS: Section =
-    Section::new("ai-computers", "Computers", Icon::Laptop, |window, cx| Computers::of(window, cx).into()).setting();
+    Section::new("ai-computers", "Computers", Icon::Laptop, |window, cx| Computers::of(window, cx).into())
+        .seen(Seen::Each)
+        .setting();
 
 const EVERY_CHAT: &str = "Use in every chat";
 const SHARE: &str = "Use from my other devices";

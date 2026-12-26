@@ -3,7 +3,13 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hub_files::FilesError;
-use hub_protocol::{Audience, Destination, File, FileKind, ai::Content};
+use hub_protocol::{
+    Audience, Destination, File, FileKind,
+    ai::{
+        Content,
+        computers::{COPIES_STAY, THE_HUB},
+    },
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -128,7 +134,11 @@ impl Job for BringFiles {
         if there.is_empty() {
             return Err(Failure("There are no pictures in the conversation, and no ids were given".into()));
         }
-        Ok(Output::new(format!("Now in the folder:\n{}", there.join("\n")), secrecy))
+        let mut text = format!("Now in the folder:\n{}", there.join("\n"));
+        if computer.device_id == THE_HUB {
+            text += &format!("\n[Copies that aren't used for {COPIES_STAY} days are deleted. Bring them again then.]");
+        }
+        Ok(Output::new(text, secrecy))
     }
 }
 

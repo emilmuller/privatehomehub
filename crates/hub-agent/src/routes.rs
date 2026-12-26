@@ -1055,9 +1055,8 @@ async fn computers(mine: Mine) -> Reply<Vec<KnownComputer>> {
     Ok(Json(all))
 }
 
-/// Says who else may use a computer.
+/// Says who else may use a computer. The assistant can do that as well, because it always has to ask for this first.
 async fn open_computer(mine: Mine, Path(id): Path<Uuid>, open: Sent<OpenComputer>) -> Reply<()> {
-    in_person(&mine)?;
     let OpenComputer { audience: to } = open?.0;
     if let Audience::Circle(id) = to {
         let circles = mine.agents.0.private_homes.circles();

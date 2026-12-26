@@ -22,6 +22,9 @@ use crate::{Audience, Bytes};
 /// data of everybody is on it.
 pub const THE_HUB: Uuid = Uuid::from_u128(0x636c80c9_f966_4b7e_a664_30b92734513d);
 
+/// After so many days without use, the hub deletes the copies of its own files that it has made for a conversation.
+pub const COPIES_STAY: i64 = 3;
+
 /// What one computer has to do.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
