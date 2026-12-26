@@ -1,17 +1,20 @@
-use std::rc::Rc;
+use std::{mem::take, rc::Rc, time::Duration};
 
 use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, px, transparent_black,
+    Anchor, App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Task, Window, anchored,
+    deferred, div, point, px, relative, transparent_black,
 };
 
 use crate::{
     ActiveStyle, Colors, Icon, StyledText,
     cancel::hears_escape,
+    choose::floats,
     focus::KeyboardFocus,
-    frame::page_width,
-    motion::{Late, Warm, blend, hovered},
+    frame::{page_width, tool_in_another},
+    in_front::MARGIN,
+    motion::{Appears, Late, Lights, Opener, Surface},
     parts::{fold_arrow, progress_ring_on},
     style::wide,
 };
@@ -43,14 +46,20 @@ pub struct Button {
     large: bool,
     small: bool,
     wide: bool,
+    in_toolbar: bool,
+    /// See [`Button::in_toolbar`].
+    is_tool: bool,
     folds: bool,
     busy: bool,
     disabled: bool,
+    /// See [`Button::needs`].
+    needs: Option<SharedString>,
     held: bool,
     leads_to_menu: bool,
     is_open: Option<bool>,
     cancels: bool,
     hint: Option<SharedString>,
+    count: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
@@ -84,14 +93,18 @@ impl Button {
             large: false,
             small: false,
             wide: false,
+            in_toolbar: false,
+            is_tool: false,
             folds: false,
             busy: false,
             disabled: false,
+            needs: None,
             held: false,
             leads_to_menu: false,
             is_open: None,
             cancels: false,
             hint: None,
+            count: None,
             on_click: None,
         }
     }
@@ -128,6 +141,35 @@ impl Button {
         self
     }
 
+    /// Whether it has no words, so that it can share its ground with others.
+    pub(crate) fn is_quiet(&self) -> bool {
+        self.label.is_none() && self.kind == Kind::Subtle
+    }
+
+    /// With a color of its own, so that it stands on nothing else.
+    pub(crate) fn is_colored(&self) -> bool {
+        self.kind == Kind::Primary
+    }
+
+    /// A little larger, as everything on a [`Toolbar`](crate::Toolbar) is. An icon keeps its size, because it has the
+    /// ground of its group around it, and so do words in a group.
+    pub(crate) fn id(&self) -> &ElementId {
+        &self.id
+    }
+
+    pub(crate) fn put_in_toolbar(&mut self, in_group: bool) {
+        self.in_toolbar = !in_group || self.label.is_none();
+        if in_group && self.kind == Kind::Standard {
+            self.kind = Kind::Subtle;
+        }
+    }
+
+    /// For one that a [`Toolbar`](crate::Toolbar) can't see, because it opens a flyout or a view draws it.
+    pub fn in_toolbar(mut self) -> Self {
+        self.is_tool = true;
+        self
+    }
+
     /// Only its icon in a narrow window, so that the title beside it keeps its room.
     pub fn folds(mut self) -> Self {
         self.folds = true;
@@ -145,9 +187,23 @@ impl Button {
         self
     }
 
+    /// Can't be clicked before somebody has done something, such as "Enter a name". It says so to whoever clicks it anyway,
+    /// because nothing is worse than a button on which nothing happens.
+    pub fn needs(mut self, what: Option<impl Into<SharedString>>) -> Self {
+        self.needs = what.map(Into::into);
+        self.disabled |= self.needs.is_some();
+        self
+    }
+
     /// With quiet words after the label, such as the keys that do the same.
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    /// How much there is, next to an icon, such as how many people like something. Nothing if there is none.
+    pub fn count(mut self, count: usize) -> Self {
+        self.count = (count > 0).then(|| count.to_string().into());
         self
     }
 
@@ -183,21 +239,25 @@ impl Selectable for Button {
 
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if take(&mut self.is_tool) {
+            return tool_in_another(self, cx).into_any_element();
+        }
         if self.folds && self.icon.is_some() && page_width(window, cx) < wide(ROOM_FOR_WORDS) {
             (self.name, self.hint, self.leads_to_menu) = (self.label.take(), None, false);
         }
         let style = cx.style();
         let c = &style.colors;
-        let height = style.metrics.control_height
-            + px(if self.large {
-                4.
-            } else if self.small {
-                -6.
-            } else {
-                0.
-            });
-        let radius = style.metrics.button_radius;
+        let is_on_bar = self.in_toolbar && !self.is_quiet();
+        let height = match () {
+            () if self.in_toolbar => style.metrics.tool_height,
+            () if self.large => style.metrics.control_height + px(4.),
+            () if self.small => style.metrics.control_height - px(6.),
+            () => style.metrics.control_height,
+        };
+        // Round at both ends, and an icon alone is in a circle.
+        let radius = height / 2.;
         let only_icon = self.label.is_none();
+        let is_round = only_icon && self.count.is_none();
         let quiet = self.disabled || self.busy;
         if self.cancels {
             hears_escape(&self.id, self.on_click.clone().filter(|_| !quiet), window, cx);
@@ -210,7 +270,15 @@ impl RenderOnce for Button {
             Kind::Standard | Kind::Subtle => c.text,
         };
 
-        let front = self.icon.map(|icon| icon.size(px(if self.small { 14. } else { 16. })));
+        let front = self.icon.map(|icon| {
+            let sized = icon.size(px(match () {
+                () if self.small => 14.,
+                () if self.in_toolbar => 18.,
+                () => 16.,
+            }));
+            // A heart that somebody gave is red everywhere.
+            if icon == Icon::Loved { sized.painted() } else { sized }
+        });
         let hint_color =
             if self.kind == Kind::Primary && !self.disabled { c.on_accent.opacity(0.75) } else { c.text_tertiary };
         let hint = self
@@ -219,7 +287,13 @@ impl RenderOnce for Button {
         let arrow = self.leads_to_menu.then(|| Icon::ChevronDown.size(px(12.)).plain().text_color(c.text_tertiary));
         let folds = self.is_open.map(|is_open| fold_arrow(is_open, px(if only_icon { 16. } else { 12. }), cx));
         let words = div().flex().items_center().gap(px(7.));
-        let words = words.children(front).children(self.label).children(hint).children(arrow).children(folds);
+        let words = words
+            .children(front)
+            .children(self.label)
+            .children(self.count)
+            .children(hint)
+            .children(arrow)
+            .children(folds);
         // The ring takes the place of the words, so that the button keeps its size.
         let words = match self.busy {
             true => words.late("makes-room", |this, t| this.opacity(1. - t)).into_any_element(),
@@ -230,12 +304,11 @@ impl RenderOnce for Button {
             div().absolute().inset_0().flex().items_center().justify_center().child(ring)
         });
 
+        let needs = self.needs.filter(|_| !self.busy).map(|what| (self.id.clone(), what));
         let focus = (!self.disabled).then(|| KeyboardFocus::of(&self.id, window, cx));
-        let hovered = hovered(&self.id, window, cx);
-        let lit = !quiet && (self.held || *hovered.read(cx));
-        let id = self.id.clone();
-        let (kind, disabled) = (self.kind, self.disabled);
-        let pressed = match kind {
+        let [rest, lit] = surfaces(self.kind, self.disabled, &style.colors);
+        let lit = if quiet { rest } else { lit };
+        let pressed = match self.kind {
             Kind::Primary => c.accent_pressed,
             Kind::Danger => c.critical_background,
             _ => c.control_pressed,
@@ -252,35 +325,32 @@ impl RenderOnce for Button {
             .items_center()
             .justify_center()
             .h(height)
-            .when(only_icon, |this| this.w(height))
-            .when(!only_icon, |this| {
+            .when(is_round, |this| this.w(height))
+            .when(!is_round, |this| {
                 this.px(px(if self.large {
-                    20.
+                    22.
                 } else if self.small {
-                    10.
+                    11.
+                } else if is_on_bar {
+                    16.
                 } else {
-                    12.
+                    14.
                 }))
             })
             .when(self.wide, |this| this.w_full())
             .rounded(radius)
-            .border_1()
             .text_body(&style)
             .when(self.small, |this| this.letters(style.metrics.caption))
             .text_color(text)
-            .font_weight(FontWeight::NORMAL)
+            .font_weight(FontWeight::MEDIUM)
             .when_some(focus.as_ref(), |this, focus| this.track_focus(&focus.handle))
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                });
-            })
+            .lights(self.held, [rest, lit])
             .when(!quiet, |this| {
                 this.active(|this| this.bg(pressed)).when_some(self.on_click, |this, on_click| {
                     this.on_click(move |event, window, cx| on_click(event, window, cx))
                 })
             })
+            .when_some(needs, |this, (id, what)| asks(this, id, what, window, cx))
             .child(words)
             .children(ring)
             .children(focus.as_ref().and_then(|focus| focus.ring(radius, &style)))
@@ -288,26 +358,53 @@ impl RenderOnce for Button {
             .when_some(self.name.filter(|_| only_icon && !self.held), |this, name| {
                 this.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
             })
-            .warm(&id, lit, move |this, light| surface(this, kind, disabled, light, &style.colors))
+            .into_any_element()
     }
 }
 
-/// What a button is made of, from untouched (0) to under the pointer (1).
-fn surface(button: Stateful<Div>, kind: Kind, disabled: bool, light: f32, c: &Colors) -> Stateful<Div> {
+/// How long a button says what it needs.
+const SAYS_FOR: Duration = Duration::from_secs(4);
+
+/// A button that can't be clicked yet, see [`Button::needs`]. It says what is missing above itself to whoever clicks it.
+fn asks(button: Stateful<Div>, id: ElementId, what: SharedString, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let says = window.use_keyed_state(ElementId::from((id, "needs")), cx, |_, _| None::<Task<()>>);
+    let words = says.read(cx).is_some().then(|| {
+        let words = floats().px(px(12.)).py(px(7.)).max_w(px(280.)).text_body(&cx.style()).child(what.clone());
+        // It grows out of the button.
+        let words = words.pops_out_of(Opener::beside(point(0.5, 1.)), "says");
+        let words = anchored().anchor(Anchor::BottomCenter).snap_to_window_with_margin(MARGIN).child(words);
+        // The button can be in something that floats itself.
+        let words = deferred(words).with_priority(gpui_kit::base::TOP_PRIORITY + 1);
+        div().absolute().top(px(-8.)).left(relative(0.5)).child(words)
+    });
+    button
+        // Nothing gives way under the pointer.
+        .active(|this| this)
+        .on_click(move |_, _, cx| {
+            says.update(cx, |says, cx| {
+                *says = Some(cx.spawn(async move |says, cx| {
+                    cx.background_executor().timer(SAYS_FOR).await;
+                    let _ = says.update(cx, |says, cx| {
+                        *says = None;
+                        cx.notify();
+                    });
+                }));
+                cx.notify();
+            });
+        })
+        .children(words)
+}
+
+fn surfaces(kind: Kind, is_disabled: bool, c: &Colors) -> [Surface; 2] {
     let none = transparent_black();
-    if disabled {
-        let rest = if kind == Kind::Subtle { none } else { c.control_disabled };
-        return button.bg(rest).border_color(none);
+    if is_disabled {
+        return [(if kind == Kind::Subtle { none } else { c.control_disabled }, none); 2];
     }
     match kind {
-        Kind::Primary => button.bg(blend(c.accent, c.accent_hover, light)).border_color(none),
-        Kind::Standard => button.bg(blend(c.control, c.control_hover, light)).border_color(c.control_border),
-        Kind::Subtle => button.bg(blend(none, c.subtle_hover, light)).border_color(none),
-        Kind::Danger => button.bg(blend(c.control, c.critical_background, light)).border_color(blend(
-            c.control_border,
-            c.critical.opacity(0.35),
-            light,
-        )),
+        Kind::Primary => [(c.accent_ground, none), (c.accent_hover, none)],
+        Kind::Standard => [(c.control, none), (c.control_hover, none)],
+        Kind::Subtle => [(none, none), (c.subtle_hover, none)],
+        Kind::Danger => [(c.control, none), (c.critical_background, none)],
     }
 }
 

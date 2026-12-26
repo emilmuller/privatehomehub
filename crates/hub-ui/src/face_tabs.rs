@@ -9,7 +9,11 @@ use gpui_kit::{
     StrokeOptions, Window, canvas, div, point, px,
 };
 
-use crate::{ActiveStyle, Avatar, Cheer, Icon, StyledText, cheer, focus::KeyboardFocus, motion::spring};
+use crate::{
+    ActiveStyle, Avatar, Cheer, Icon, StyledText, cheer,
+    focus::KeyboardFocus,
+    motion::{USUAL, follow},
+};
 
 const FACE: f32 = 44.;
 const RING: f32 = 3.;
@@ -73,7 +77,7 @@ fn face_tab(
     let share = tab.progress.filter(|(_, all)| *all > 0).map(|(done, all)| (done as f32 / all as f32).min(1.));
     let is_through = share.is_some_and(|share| share >= 1.);
     // It fills in front of whoever ticks something off, and there is a small reward for the last thing.
-    let filled = spring((id.clone(), "filled"), share.unwrap_or(0.), window, cx);
+    let filled = follow((id.clone(), "filled"), share.unwrap_or(0.), USUAL, window, cx);
     let through = window.use_keyed_state((id.clone(), "through"), cx, |_, _| (is_through, 0_usize));
     let times = through.update(cx, |(was, times), _| {
         if is_through && !*was {
@@ -120,26 +124,28 @@ fn face_tab(
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(5.))
+        .gap(px(4.))
         .w(px(WIDE))
         .pt(px(8.))
         .pb(px(7.))
         .rounded(px(14.))
         .cursor_pointer()
-        .map(|this| match is_picked {
-            true => this.bg(c.selected),
-            false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
-        })
+        .when(!is_picked, |this| this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)))
         .track_focus(&focus.handle)
         .on_click(move |_, window, cx| on_pick(index, window, cx))
         .child(face)
         .child(
             div()
                 .max_w_full()
-                .px(px(4.))
+                .px(px(8.))
+                .py(px(1.))
+                .rounded_full()
                 .truncate()
                 .text_caption(&style)
-                .when(is_picked, |this| this.text_color(c.text).font_weight(gpui_kit::FontWeight::SEMIBOLD))
+                // Its name is on the accent color, like the name of a selected file. The ring keeps its colors.
+                .when(is_picked, |this| {
+                    this.bg(c.accent_ground).text_color(c.on_accent).font_weight(gpui_kit::FontWeight::MEDIUM)
+                })
                 .child(tab.name),
         )
         .children(focus.ring(px(14.), &style))

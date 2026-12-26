@@ -1,4 +1,4 @@
-use hub_protocol::{Location, NewPlace};
+use hub_protocol::{ChangePlace, Location, NewPlace};
 use sqlx::Connection;
 use tokio::sync::Mutex;
 use tzf_rs::DefaultFinder;
@@ -13,6 +13,7 @@ pub(crate) const NEEDED: &[Part] = &[
     ("places", "longitude", "double precision"),
     ("places", "country", "text"),
     ("places", "is_home", "boolean"),
+    ("places", "icon", "text"),
 ];
 
 /// The time zone of a place in degrees north and east. Reads a map, which takes a moment and much memory.
@@ -75,14 +76,16 @@ impl Home {
 
     /// Every place besides the home itself, whoever added it: a person or the AI.
     pub async fn places(&self) -> Result<Vec<(Uuid, NewPlace)>> {
-        let rows: Vec<(Uuid, String, String, f64, f64)> = sqlx::query_as(
-            "select p.id, e.name, p.address, p.latitude, p.longitude from places p join entities e on e.id = p.id
+        let rows: Vec<(Uuid, String, String, f64, f64, Option<String>)> = sqlx::query_as(
+            "select p.id, e.name, p.address, p.latitude, p.longitude, p.icon from places p join entities e on e.id = p.id
              where not p.is_home and p.latitude between -90 and 90 and p.longitude between -180 and 180
              order by lower(e.name), p.id",
         )
         .fetch_all(&mut *self.connection().await?)
         .await?;
-        let place = |(id, name, address, latitude, longitude)| (id, NewPlace { name, address, latitude, longitude });
+        let place = |(id, name, address, latitude, longitude, icon)| {
+            (id, NewPlace { name, address, latitude, longitude, icon })
+        };
         Ok(rows.into_iter().map(place).collect())
     }
 
@@ -93,11 +96,12 @@ impl Home {
             .bind(&place.name)
             .fetch_one(&mut *tx)
             .await?;
-        sqlx::query("insert into places (id, address, latitude, longitude) values ($1, $2, $3, $4)")
+        sqlx::query("insert into places (id, address, latitude, longitude, icon) values ($1, $2, $3, $4, $5)")
             .bind(id)
             .bind(&place.address)
             .bind(place.latitude)
             .bind(place.longitude)
+            .bind(&place.icon)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
@@ -105,13 +109,13 @@ impl Home {
     }
 
     /// Whether there was such a place.
-    pub async fn rename_place(&self, id: Uuid, name: &str) -> Result<bool> {
-        let renamed = sqlx::query(
-            "update entities set name = $2, updated_at = now()
-             where id = $1 and exists (select from places where id = $1 and not is_home)",
+    pub async fn change_place(&self, id: Uuid, change: &ChangePlace) -> Result<bool> {
+        let changed = sqlx::query(
+            "with place as (update places set icon = $3 where id = $1 and not is_home returning id)
+             update entities e set name = $2, updated_at = now() from place where e.id = place.id",
         );
-        let renamed = renamed.bind(id).bind(name).execute(&mut *self.connection().await?).await?;
-        Ok(renamed.rows_affected() > 0)
+        let changed = changed.bind(id).bind(&change.name).bind(&change.icon);
+        Ok(changed.execute(&mut *self.connection().await?).await?.rows_affected() > 0)
     }
 
     /// Whether there was such a place.

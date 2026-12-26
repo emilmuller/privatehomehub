@@ -3,13 +3,11 @@
 use std::{fs, io, path::PathBuf};
 
 use gpui_kit::{App, BorrowAppContext, Global};
-use hub_app::{Account, HomeThemes, own_folder};
-use hub_themes::{Scene, Year};
+use hub_app::{Account, own_folder};
 use hub_ui::{
-    Appearance, EffectsChoice, Place, ReadingFont, TextSize, choose_effects, effects_choice, home_place, init_effects,
-    set_place,
+    AccentColor, Appearance, EffectsChoice, IconStyle, Place, ReadingFont, TextSize, Transparency, choose_effects,
+    effects_choice, home_place, init_effects, remember_glass_in, set_place,
 };
-use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use hub_app::folder;
@@ -22,6 +20,9 @@ const FONT: &str = "reading-font.json";
 #[serde(default)]
 struct Look {
     appearance: Appearance,
+    accent: AccentColor,
+    transparency: Transparency,
+    icons: IconStyle,
     effects: EffectsChoice,
     /// For whoever used the app last. Everybody has their own once they are in.
     text: TextSize,
@@ -31,16 +32,17 @@ struct Look {
     sky: Option<Place>,
     /// Whether somebody was told that the app goes on by the clock when all its windows are closed.
     said_it_stays: bool,
-    /// Whether something else than the scene of the theme was behind Home last, such as a photo.
-    no_scene_on_home: bool,
-    /// The theme of whoever used the app last.
-    themes: Year,
+    /// Whether this computer hangs on the wall and shows Home in full screen.
+    is_on_wall: bool,
+    /// Whether something else than the earth was behind Home last, such as a photo.
+    no_earth_on_home: bool,
 }
 
 /// The same, while the app runs.
 struct Noted {
+    is_on_wall: bool,
     said_it_stays: bool,
-    no_scene_on_home: bool,
+    no_earth_on_home: bool,
 }
 
 impl Global for Noted {}
@@ -48,13 +50,18 @@ impl Global for Noted {}
 pub fn init(cx: &mut App) {
     let look = load();
     cx.set_global(look.appearance);
+    cx.set_global(look.accent);
+    cx.set_global(look.transparency);
+    cx.set_global(look.icons);
+    if let Some(folder) = folder() {
+        remember_glass_in(folder.join("trying-glass"));
+    }
     init_effects(look.effects, folder().map(|folder| folder.join("effects.json")), cx);
     cx.set_global(look.text);
     cx.set_global(look.font);
     set_place(look.sky, cx);
-    cx.set_global(Noted { said_it_stays: look.said_it_stays, no_scene_on_home: look.no_scene_on_home });
-    HomeThemes::init(look.themes, cx);
-    cx.observe_global::<HomeThemes>(|cx| save(cx)).detach();
+    let Look { is_on_wall, said_it_stays, no_earth_on_home, .. } = look;
+    cx.set_global(Noted { is_on_wall, said_it_stays, no_earth_on_home });
     cx.observe_global::<Account>(|cx| {
         if Account::is_in(cx) {
             show::<TextSize>(own(TEXT, cx), cx);
@@ -64,20 +71,28 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// The scene that the first window will show, before the app runs.
-pub fn first_scene() -> Scene {
-    let Look { sky, themes, .. } = load();
-    let latitude = sky.unwrap_or_else(Place::of_this_computer).latitude;
-    themes.on(ZonedDateTime::now().date(), latitude).scene.clone()
-}
-
 pub fn set_appearance(appearance: Appearance, cx: &mut App) {
     cx.update_global::<Appearance, _>(|current, _| *current = appearance);
     save(cx);
 }
 
+pub fn set_accent(accent: AccentColor, cx: &mut App) {
+    cx.set_global(accent);
+    save(cx);
+}
+
+pub fn set_transparency(transparency: Transparency, cx: &mut App) {
+    cx.set_global(transparency);
+    save(cx);
+}
+
 pub fn set_effects(choice: EffectsChoice, cx: &mut App) {
     choose_effects(choice, cx);
+    save(cx);
+}
+
+pub fn set_icon_style(style: IconStyle, cx: &mut App) {
+    cx.set_global(style);
     save(cx);
 }
 
@@ -125,14 +140,30 @@ pub fn says_it_stays(cx: &mut App) -> bool {
     is_new
 }
 
-/// Whether the scene of the theme will be behind Home, as far as anybody knows before the hub has answered.
-pub fn is_scene_on_home(cx: &App) -> bool {
-    !cx.global::<Noted>().no_scene_on_home
+/// There is more to say about it than there was the last time.
+pub fn says_it_stays_again(cx: &mut App) {
+    cx.global_mut::<Noted>().said_it_stays = false;
+    save(cx);
 }
 
-pub fn set_scene_on_home(is_there: bool, cx: &mut App) {
-    if is_scene_on_home(cx) != is_there {
-        cx.global_mut::<Noted>().no_scene_on_home = !is_there;
+/// Whether this computer always shows Home in full screen, such as a tablet on the wall.
+pub fn is_on_wall(cx: &App) -> bool {
+    cx.global::<Noted>().is_on_wall
+}
+
+pub fn set_on_wall(is_there: bool, cx: &mut App) {
+    cx.global_mut::<Noted>().is_on_wall = is_there;
+    save(cx);
+}
+
+/// Whether the earth will be behind Home, as far as anybody knows before the hub has answered.
+pub fn is_earth_on_home(cx: &App) -> bool {
+    !cx.global::<Noted>().no_earth_on_home
+}
+
+pub fn set_earth_on_home(is_there: bool, cx: &mut App) {
+    if is_earth_on_home(cx) != is_there {
+        cx.global_mut::<Noted>().no_earth_on_home = !is_there;
         save(cx);
     }
 }
@@ -141,12 +172,24 @@ pub fn set_scene_on_home(is_there: bool, cx: &mut App) {
 pub fn save(cx: &App) {
     let round = |degrees: f64| (degrees * 2.).round() / 2.;
     let sky = home_place(cx).map(|place| Place { latitude: round(place.latitude), longitude: round(place.longitude) });
-    let Noted { said_it_stays, no_scene_on_home } = *cx.global::<Noted>();
-    let themes = HomeThemes::get(cx).clone();
-    let (appearance, text) = (*cx.global::<Appearance>(), *cx.global::<TextSize>());
-    let font = cx.global::<ReadingFont>().clone();
-    let effects = effects_choice(cx);
-    let look = Look { appearance, effects, text, font, sky, said_it_stays, no_scene_on_home, themes };
+    let Noted { is_on_wall, said_it_stays, no_earth_on_home } = *cx.global::<Noted>();
+    let (appearance, accent, text) =
+        (*cx.global::<Appearance>(), *cx.global::<AccentColor>(), *cx.global::<TextSize>());
+    let (font, transparency) = (cx.global::<ReadingFont>().clone(), *cx.global::<Transparency>());
+    let (effects, icons) = (effects_choice(cx), *cx.global::<IconStyle>());
+    let look = Look {
+        appearance,
+        accent,
+        transparency,
+        icons,
+        effects,
+        text,
+        font,
+        sky,
+        is_on_wall,
+        said_it_stays,
+        no_earth_on_home,
+    };
     let write = || {
         let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
         fs::create_dir_all(file.parent().unwrap_or(&file))?;

@@ -90,6 +90,7 @@ pub fn mosaic(
                 .id(("photo", at))
                 .role(Role::Button)
                 .aria_label(shot.in_words())
+                .hover(|this| this.opacity(0.92))
                 .on_click(move |_, window, cx| on_click(at, window, cx));
             cells.push(cell);
             index += 1;
@@ -171,7 +172,7 @@ pub(crate) fn shot_in(
     cx: &mut App,
 ) -> AnyElement {
     let here = match shot {
-        Shot::Hub(it) => return photo(it, is_large, radius, 1., pictures, window, cx),
+        Shot::Hub(it) => return photo(it, is_large, radius, pictures, window, cx),
         Shot::Here(here) => here,
     };
     if let Some(picture) = &here.picture {

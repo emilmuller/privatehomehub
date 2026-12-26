@@ -159,7 +159,7 @@ impl PluginsPage {
                 .child(div().text_caption(&style).child(
                 "Describe what you want to connect. The AI writes the plugin, and you can see what it has access to.",
             ));
-        let button = Button::new("build", "Create").disabled(is_empty);
+        let button = Button::new("build", "Create").needs(is_empty.then_some("Describe what you want to connect"));
         Card::new()
             .child(
                 div().flex().items_center().gap(px(16.)).child(AssistantIcon::new("wish-light", px(24.))).child(words),
@@ -262,7 +262,7 @@ impl Render for Inside {
         let made_here = self.program.ready().map(|program| &program.plugin).filter(|plugin| plugin.made_here);
         let (id, name) = (self.id, made_here.map(|plugin| plugin.about.name.clone()));
         let change = name.map(|name| {
-            Button::new("change", "Edit with AI").icon(Icon::Assistant).on_click(move |_, window, cx| {
+            Button::new("change", "Edit with AI").on_click(move |_, window, cx| {
                 close_dialog(window, cx);
                 hub_chat_ui::ask(format!("I want to change the plugin “{name}” ({id}). Ask me what to change."), cx);
             })

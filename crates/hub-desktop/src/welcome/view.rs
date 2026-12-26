@@ -12,9 +12,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, Scrolls,
-    StyledText, TitleBar, Tone, by_night, has_scene, logo,
-    motion::{ARRIVE, Rise},
-    on_photo, progress_ring, pt, sheet, smooth, switch,
+    StyledText, TitleBar, Tone, by_night, logo, motion::Appears, on_photo, progress_ring, pt, sheet, smooth, switch,
 };
 
 use hub_app::words::{and, explain};
@@ -30,19 +28,14 @@ use crate::{
 
 impl Render for Welcome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match has_scene(cx) {
-            // It is dark behind all of it, whether the app is light or dark.
-            true => by_night(cx, |cx| self.view(window, cx)).into_any_element(),
-            false => self.view(window, cx).into_any_element(),
-        }
+        // It is dark behind all of it, whether the app is light or dark.
+        by_night(cx, |cx| self.view(window, cx))
     }
 }
 
 impl Welcome {
     fn view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let title_bar = TitleBar::new().child(logo(px(16.))).child(NAME);
-        let title_bar =
-            if has_scene(cx) { on_photo(title_bar).into_any_element() } else { title_bar.into_any_element() };
+        let title_bar = on_photo(TitleBar::new().child(logo(px(16.))).child(NAME));
         let view = div().flex().flex_col().size_full().child(title_bar);
         if self.is_looking() {
             return view.child(looking(cx));
@@ -60,12 +53,12 @@ impl Welcome {
             .px(px(36.))
             .pt(if can_go_back { px(12.) } else { px(36.) })
             .pb(px(28.))
-            .rise((self.page_name(), self.before.len()), 1);
+            .appears((self.page_name(), self.before.len()));
         // The next page may need more room or less.
         let page = div().id("form").min_h_0().scrolls().child(smooth("page").child(page));
-        // Beside what there is to see in the scene, or below it where there is no room beside it.
+        // Beside the earth, or below it where there is no room beside it.
         let size = window.viewport_size();
-        let has_room = has_scene(cx) && size.width > size.height * 1.05;
+        let has_room = size.width > size.height * 1.05;
         view.child(
             div()
                 .flex()
@@ -92,13 +85,14 @@ impl Welcome {
                         .child(page)
                         .children(back)
                         .children(self.hub().map(|hub| self.hub_chip(hub, cx)))
-                        .rise_for(ARRIVE, 16., "panel", 0),
+                        .appears("panel"),
                 ),
         )
     }
 }
 
-const RADIUS: Pixels = px(12.);
+/// As round as a pane on Home, because it floats in front of a picture just the same.
+const RADIUS: Pixels = hub_ui::TILE_RADIUS;
 
 /// Only the house at first, because most of the time that is all it takes.
 fn looking(cx: &mut Context<Welcome>) -> impl IntoElement {
@@ -231,7 +225,7 @@ impl Welcome {
             .child(heading(title, text, cx))
             .child(self.notice(cx))
             .child(div().flex().flex_wrap().gap_x(px(14.)).gap_y(px(8.)).children(
-                portraits.into_iter().map(|(turn, portrait)| div().child(portrait).rise(("portrait", turn), turn + 2)),
+                portraits.into_iter().map(|(turn, portrait)| div().child(portrait).appears(("portrait", turn))),
             ))
             .child(Link::new(
                 "tidy",
@@ -305,7 +299,7 @@ impl Welcome {
             } else {
                 Door::new(("door", index), "New hub", "Paste the link it shows to set it up")
             };
-            div().child(door).rise(("door", index), index)
+            div().child(door).appears(("door", index))
         });
         let searching = div()
             .flex()

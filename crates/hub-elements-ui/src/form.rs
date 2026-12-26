@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, WeakEntity, Window, div, px};
 use hub_app::names;
 use hub_client::protocol::{
+    Audience,
     calendar::{Meaning, ReadText, TaskRepeat, When},
     screens::{Act, Doing, Field, FieldKind, Form},
 };
@@ -308,6 +309,36 @@ impl FormView {
         named.collect()
     }
 
+    /// What the button does. The form has said already who sees what they enter, so nobody asks them that again.
+    fn done(&self) -> Act {
+        let mut done = self.form.done.clone();
+        if let Act::Run { shares, at, .. } = &mut done {
+            *shares = None;
+            *at = self.place().unwrap_or(*at);
+        }
+        done
+    }
+
+    /// Where it is saved, if that is something to choose in the form, such as the list that a task goes on.
+    fn place(&self) -> Option<Option<Audience>> {
+        self.form.fields.iter().zip(&self.fields).find_map(|(field, entry)| {
+            let Entry::Choice(picked) = entry else { return None };
+            field.options.iter().any(|option| option.at.is_some()).then_some(())?;
+            Some(field.options.get((*picked)?)?.at)
+        })
+    }
+
+    /// Who sees what they enter, for an element that saves it where not only they can see it.
+    fn shares(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let Act::Run { shares: Some(shares), .. } = &self.form.done else { return None };
+        self.page.upgrade().filter(|page| page.read(cx).asks(shares))?;
+        let style = cx.style();
+        let c = style.colors.text_secondary;
+        let icon = Icon::People.size(px(16.)).flex_none().text_color(c);
+        let words = div().flex_1().min_w_0().text_note(&style).text_color(c).child(shares.what.clone());
+        Some(div().flex().items_start().gap(px(8.)).child(icon).child(words))
+    }
+
     /// Saves what somebody has changed in a form without a button.
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.form.live && self.values(cx).ok() != self.saved {
@@ -325,15 +356,15 @@ impl FormView {
             Ok(values) => values,
         };
         self.trouble = None;
+        let done = self.done();
         if self.form.live {
             self.saved = Some(values.clone());
-            let done = self.form.done.clone();
             let _ = self.page.update(cx, |page, cx| page.press(&done, values, window, cx));
             return;
         }
-        match self.form.done.clone() {
-            Act::Run { action, with, confirm: None } => {
-                let doing = Doing { action, with, values };
+        match done {
+            Act::Run { action, with, confirm: None, of, shares: None, at } => {
+                let doing = Doing { action, with, values, of, at };
                 if self.in_dialog { self.save(doing, window, cx) } else { self.add(doing, window, cx) }
             }
             done => {
@@ -461,7 +492,7 @@ impl FormView {
                 let choice = Choice::new(("choice", index), options.collect(), picked)
                     .placeholder(hint)
                     .on_pick(move |index, window, cx| pick(&index, window, cx));
-                if label.is_empty() { choice } else { choice.label(label.clone()) }.into_any_element()
+                if label.is_empty() { choice.in_form() } else { choice.label(label.clone()) }.into_any_element()
             }
             Entry::Switch(on) => {
                 let change = cx.listener(move |this, on: &bool, window, cx| {
@@ -647,6 +678,7 @@ impl Render for FormView {
         let style = cx.style();
         let fields: Vec<AnyElement> = (0..self.fields.len()).map(|index| self.field(index, cx)).collect();
         let trouble = self.trouble.clone().map(|trouble| Notice::new(Tone::Caution, trouble));
+        let shares = self.shares(cx);
         if self.in_dialog {
             let content = div().flex().flex_col().gap(px(16.)).py(px(4.)).children(fields);
             return div()
@@ -654,6 +686,7 @@ impl Render for FormView {
                 .flex_col()
                 .gap(px(14.))
                 .child(dialog_content(content, window, cx))
+                .children(shares)
                 .children(trouble)
                 .child(dialog_buttons(
                     self.button(cx).primary(),
@@ -678,11 +711,11 @@ impl Render for FormView {
             let count = fields.len() as f32;
             let others = div()
                 .flex()
-                .when(count > 0., |this| this.flex_1().min_w(px(160. * count + 80.)))
+                .when(count > 0., |this| this.flex_1().flex_basis(px(160. * count + 80.)).min_w_0())
                 .items_center()
                 .gap(px(10.))
                 .children(fields.map(|field| div().flex_1().min_w_0().child(field)))
-                .child(self.button(cx).large().disabled(is_empty));
+                .child(self.button(cx).large().needs(is_empty.then_some("Enter what you want to add")));
             return div()
                 .flex()
                 .flex_col()
@@ -698,6 +731,7 @@ impl Render for FormView {
                         .child(others),
                 )
                 .children(repeats)
+                .children(shares)
                 .children(trouble)
                 .into_any_element();
         }
@@ -710,6 +744,7 @@ impl Render for FormView {
                 .gap(px(10.))
                 .children(self.form.title.clone().map(|title| div().text_strong(&style).child(title)))
                 .child(div().flex().flex_wrap().items_end().gap(px(14.)).children(fields))
+                .children(shares)
                 .children(trouble)
                 .into_any_element();
         }
@@ -724,6 +759,7 @@ impl Render for FormView {
                     .children(fields.into_iter().map(|field| div().flex_1().min_w(px(140.)).child(field)))
                     .child(self.button(cx).large()),
             )
+            .children(shares)
             .children(trouble)
             .into_any_element()
     }

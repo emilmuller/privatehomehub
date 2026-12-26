@@ -24,7 +24,7 @@ use hub_client::{
     },
 };
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -167,7 +167,7 @@ async fn invitations_and_tasks_take_one_press() {
     let to_do = screens.iter().find(|screen| screen.name == "To-do").unwrap().id;
     let yesterday = ZonedDateTime::now().date().saturating_sub(1.day()).to_string();
     let values = serde_json::from_value(json!({ "name": "Take out the bins", "due": yesterday })).unwrap();
-    let add = Doing { action: "add".into(), with: Map::new(), values };
+    let add = Doing { action: "add".into(), values, ..Doing::default() };
     emil.screen(to_do, &Touch { act: Some(add), ..Touch::default() }).await.unwrap();
     let late = day(&anna).await;
     let bins = find(&late, "late").expect("it is late");

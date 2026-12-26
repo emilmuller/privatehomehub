@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 use gpui_kit::component::input::{InlineToken, InlineTokenContext, InputContent};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, MouseButton, Pixels, SharedString, Window, deferred, div, px, relative};
-use hub_ui::{ActiveStyle, FileIcon, StyledText, high, motion::Rise};
+use hub_ui::{ActiveStyle, FileIcon, OnGlass, StyledText, glass, high, motion::Appears};
 use nucleo_matcher::{
     Config, Matcher,
     pattern::{AtomKind, CaseMatching, Normalization, Pattern},
@@ -149,13 +149,10 @@ impl Mention {
             .occlude()
             .w(px(440.))
             .p(px(4.))
-            .rounded(px(10.))
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow_lg()
+            .rounded(px(12.))
+            .on_glass(glass(px(12.)).thick(0.6))
             .children(rows.collect::<Vec<_>>())
-            .rise("offers", 0);
+            .appears("offers");
         let place = div().absolute().left(px(12.)).max_w_full().child(list);
         let place = match top > px(80.) + high(ROW) * MOST {
             true => place.bottom(relative(1.)).pb(px(6.)),

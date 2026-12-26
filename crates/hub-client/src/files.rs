@@ -384,6 +384,16 @@ impl Session {
         Ok(self.get_picture(&format!("/files/{id}/preview/{size}")).await?.bytes().await?)
     }
 
+    /// How large each page of a PDF is, for the pages that [`Self::file_page`] has.
+    pub async fn file_pages(&self, id: Uuid) -> Result<Vec<(u32, u32)>, Error> {
+        self.get(&format!("/files/{id}/pages")).await
+    }
+
+    /// One page as a JPEG, sharp enough for a whole window. The first one is 0.
+    pub async fn file_page(&self, id: Uuid, page: usize) -> Result<Bytes, Error> {
+        Ok(self.get_picture(&format!("/files/{id}/pages/{page}")).await?.bytes().await?)
+    }
+
     pub async fn albums(&self) -> Result<Vec<Album>, Error> {
         self.get("/albums").await
     }
@@ -454,6 +464,15 @@ impl Session {
 
     pub async fn set_keeps_order(&self, keeps: KeepsOrder) -> Result<(), Error> {
         self.send(Method::PUT, "/photos/order/spaces", |request| request.json(&keeps)).await.map(drop)
+    }
+
+    /// Lets the AI see all photos that wait because of what that costs.
+    pub async fn show_waiting_photos(&self, space: Audience) -> Result<(), Error> {
+        self.simple(Method::POST, format!("/photos/order/waiting/{space}")).await
+    }
+
+    pub async fn choose_cover(&self, album: Uuid, file: Uuid) -> Result<(), Error> {
+        self.simple(Method::PUT, format!("/albums/{album}/cover/{file}")).await
     }
 
     pub async fn delete_album(&self, id: Uuid) -> Result<(), Error> {

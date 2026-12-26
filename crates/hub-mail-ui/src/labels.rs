@@ -60,7 +60,7 @@ pub fn sign(label: &Label, cx: &App) -> AnyElement {
     Icon::Named("tag")
         .size(px(16.))
         .flex_none()
-        .text_color(Tint::of(&label.color, &cx.style()).solid)
+        .text_color(Tint::of(&label.color, &cx.style()).plain)
         .into_any_element()
 }
 
@@ -191,7 +191,7 @@ impl Render for LabelForm {
                 Button::new("save-label", if self.id.is_some() { "Save" } else { "Create" })
                     .primary()
                     .busy(self.busy)
-                    .disabled(is_empty)
+                    .needs(is_empty.then_some("Enter a name"))
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                 Button::new("no-label", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,

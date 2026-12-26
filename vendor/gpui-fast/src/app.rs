@@ -1041,6 +1041,8 @@ pub struct App {
     pub(crate) pending_notifications: crate::fast::observers::EntityNotices,
     pub(crate) pending_global_notifications: crate::fast::observers::GlobalNotices,
     pub(crate) dependencies: crate::fast::dependencies::AppDependencies,
+    pub(crate) look_glides: crate::LookGlides,
+    pub(crate) tooltip_times: crate::TooltipTimes,
     pub(crate) restart_path: Option<PathBuf>,
     pub(crate) restart_arguments: Vec<OsString>,
     pub(crate) layout_id_buffer: Vec<LayoutId>, // We recycle this memory across layout requests.
@@ -1148,6 +1150,8 @@ impl App {
                 pending_notifications: crate::fast::observers::EntityNotices::default(),
                 pending_global_notifications: crate::fast::observers::GlobalNotices::default(),
                 dependencies: crate::fast::dependencies::AppDependencies::default(),
+                look_glides: crate::LookGlides::default(),
+                tooltip_times: crate::TooltipTimes::default(),
                 observers: SubscriberSet::new(),
                 tracked_entities: FxHashMap::default(),
                 window_invalidators_by_entity: FxHashMap::default(),
@@ -3457,7 +3461,19 @@ impl App {
     }
 
     /// Tell GPUI that an entity has changed and observers of it should be notified.
+    #[track_caller]
     pub fn notify(&mut self, entity_id: EntityId) {
+        self.notify_from(entity_id, std::panic::Location::caller());
+    }
+
+    /// [`Self::notify`], asked for by the code at `_from`.
+    pub(crate) fn notify_from(
+        &mut self,
+        entity_id: EntityId,
+        _from: &'static std::panic::Location<'static>,
+    ) {
+        #[cfg(feature = "profiler")]
+        crate::fast::why::note_notified(entity_id, _from);
         crate::fast::dependencies::note_notify(&mut self.entities, entity_id);
         let window_invalidators = mem::take(
             self.window_invalidators_by_entity
@@ -3622,9 +3638,11 @@ impl App {
     fn update_entity_erased(
         &mut self,
         handle: &AnyEntity,
-        entity_type: &str,
+        entity_type: &'static str,
         update: &mut dyn FnMut(&mut dyn Any, &mut App),
     ) {
+        #[cfg(feature = "profiler")]
+        crate::fast::why::note_updated(handle.entity_id, entity_type);
         self.update(|cx| {
             let mut lease = cx.entities.lease_erased(handle, entity_type);
             update(lease.entity.as_deref_mut().unwrap(), cx);

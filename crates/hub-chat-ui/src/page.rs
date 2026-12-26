@@ -1,6 +1,8 @@
 //! What a window shows of the assistant: a chat, or the page where something new begins. The assistant has a window with a
 //! list of everything beside it, see [`list`](crate::list), and a chat can have a window of its own.
 
+mod panel;
+
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
@@ -25,14 +27,16 @@ use hub_client::protocol::{
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Icon, Kind, Notice, Tone, Toolbar, Turn, list_room, page_bounds, page_width,
-    smooth as smooth_box, wide, with_list,
+    ActiveStyle, AfterClick, AssistantLight, Button, Icon, Kind, Mood, Notice, Tone, Toolbar, Turn, floats_below,
+    list_room,
+    motion::{MOVES, Moves as _, USUAL},
+    on_page, page_bounds, page_width, screen, smooth as smooth_box, stays_above, tools_height, wide, with_list,
 };
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use crate::{
-    ASSISTANT,
+    ASSISTANT, access,
     assistant::{Assistant, InView, Trouble, conversation_of},
     composer::{self, Composer, Said, WIDEST},
     details::Details,
@@ -40,19 +44,23 @@ use crate::{
     jobs::{self, Jobs},
     list::{self, List},
     model::ModelInUse,
-    motion::{quick, smooth},
     preview::Preview,
     project::{self, Folder},
     setup::{self, Setup},
+    start::GREETING,
     tasks::ShowChat,
     timeline::Timeline,
     transcript::{Transcript, message},
 };
 
+pub use panel::{AtField, PANEL, PANEL_RADIUS, at_field, panel, when_at_field};
+
 /// What a chat needs before anything stands beside it.
 pub(crate) const LEAST: f32 = 528.;
 /// Whoever opens the window later than this begins something new. The chat is still in the list.
 const REST: SignedDuration = SignedDuration::from_mins(60);
+/// The same for the small window, where people mostly ask something new.
+const REST_IN_PANEL: SignedDuration = SignedDuration::from_mins(10);
 
 pub struct Page {
     pub(crate) place: Place,
@@ -84,6 +92,10 @@ pub struct Page {
     in_view: Rc<Cell<InView>>,
     /// What somebody left here, while the chats are still on their way.
     left: Option<Left>,
+    /// How many letters are in the field, for the icon of the assistant.
+    pub(crate) written: usize,
+    /// That icon goes from the greeting to the end of the chat with the first words.
+    pub(crate) light: AssistantLight,
     subscriptions: Vec<Subscription>,
 }
 
@@ -94,6 +106,8 @@ pub enum Place {
     Window,
     /// Only this chat, in a window of its own.
     Alone(Uuid),
+    /// In a small window, with nothing else around it.
+    Panel,
 }
 
 pub(crate) enum Shown {
@@ -148,10 +162,11 @@ impl Page {
 
     fn new(place: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let assistant = Assistant::listening(cx);
-        let in_view = assistant.update(cx, |assistant, _| assistant.add_page(window.window_handle().window_id()));
+        let tab = InTab::here(window, cx);
+        let in_view = assistant.update(cx, |assistant, _| assistant.add_page(tab));
         let mut this = Self {
             place,
-            tab: InTab::here(window, cx),
+            tab,
             shown: Shown::Start(None),
             known: HashMap::new(),
             composer: None,
@@ -167,6 +182,8 @@ impl Page {
             trouble: None,
             in_view,
             left: None,
+            written: 0,
+            light: AssistantLight::new(cx),
             subscriptions: vec![
                 cx.subscribe(&assistant, |this, _, event: &AiEvent, cx| this.apply(event.clone(), cx)),
                 cx.subscribe(&assistant, |this, _, Trouble(words), cx| {
@@ -187,9 +204,12 @@ impl Page {
     }
 
     /// Tells the window what is in view, for its title and to come back to it.
-    fn tell(&self, window: &mut Window, cx: &mut App) {
+    fn tell(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.left.is_some() {
             return;
+        }
+        if self.place == Place::Panel {
+            return self.remember_last(cx);
         }
         let assistant = self.assistant.read(cx);
         let (key, title) = match (self.place, &self.shown) {
@@ -229,7 +249,8 @@ impl Page {
 
     /// Whether somebody who comes back wants to go on with this chat, and not begin a new one.
     fn goes_on(&self, id: Uuid, cx: &App) -> bool {
-        let is_fresh = |at: Timestamp| at > Timestamp::now() - REST;
+        let rest = if self.place == Place::Panel { REST_IN_PANEL } else { REST };
+        let is_fresh = |at: Timestamp| at > Timestamp::now() - rest;
         let chat = self.assistant.read(cx).conversation(id);
         chat.is_some_and(|chat| chat.state != ConversationState::Idle || is_fresh(chat.updated_at))
     }
@@ -294,7 +315,13 @@ impl Page {
 
     fn turn_to(&mut self, transcript: Entity<Transcript>, cx: &mut Context<Self>) {
         let notes = self.notes_of(transcript.read(cx).id, cx);
-        let timeline = cx.new(|cx| Timeline::of(transcript.clone(), notes.clone(), cx));
+        // The small window has the icon of the assistant in its field.
+        let light = (self.place != Place::Panel).then(|| self.light.clone());
+        let timeline = cx.new(|cx| Timeline::of(transcript.clone(), notes.clone(), light, cx));
+        if self.place == Place::Panel {
+            // It is as high as what is in the chat.
+            cx.observe(&timeline, |_, _, cx| cx.notify()).detach();
+        }
         self.shown = Shown::Chat(Open { transcript, timeline, notes });
         self.watched = None;
         self.trouble = None;
@@ -315,6 +342,11 @@ impl Page {
         if let Some(open) = self.open().cloned() {
             open.update(cx, |open, cx| open.reveal(entry, cx));
         }
+    }
+
+    pub(crate) fn show_task(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.show_tasks(cx);
+        self.jobs(cx).update(cx, |jobs, cx| jobs.show(id, cx));
     }
 
     pub(crate) fn show_tasks(&mut self, cx: &mut Context<Self>) {
@@ -629,7 +661,8 @@ impl Page {
         let composer = match &self.composer {
             Some(composer) => composer.clone(),
             None => {
-                let composer = cx.new(|cx| Composer::new(place.clone(), window, cx));
+                let lines = if self.place == Place::Panel { 5 } else { 10 };
+                let composer = cx.new(|cx| Composer::new(place.clone(), lines, window, cx));
                 self.subscriptions.push(cx.subscribe_in(&composer, window, |this, _, said, window, cx| match said {
                     Said::Send(content) => this.say(content.clone(), window, cx),
                     Said::WorkIn(place) => this.work_in(place.clone(), window, cx),
@@ -650,6 +683,7 @@ impl Page {
                         }
                     }
                 }));
+                self.subscriptions.push(cx.observe(&composer, Self::listen_to));
                 self.composer = Some(composer.clone());
                 composer.update(cx, |composer, cx| composer.focus(window, cx));
                 composer
@@ -665,8 +699,13 @@ impl Page {
             (Shown::Chat(_), _) => "Write a message".into(),
             _ => "Ask anything".into(),
         };
+        let icon = (self.place == Place::Panel).then(|| self.doing(cx));
         composer.update(cx, |composer, cx| {
             composer.stand_at(place, window, cx);
+            if composer.icon != icon {
+                composer.icon = icon;
+                cx.notify();
+            }
             let now = (&composer.computer, composer.is_working, composer.is_answering, &composer.invites);
             if now != (&computer, is_working, is_answering, &invites) {
                 (composer.computer, composer.is_working) = (computer, is_working);
@@ -675,6 +714,23 @@ impl Page {
             }
         });
         composer
+    }
+
+    /// What the assistant does in the chat that is open, for its icon.
+    pub(crate) fn doing(&self, cx: &App) -> (Mood, usize) {
+        self.open().map(|open| open.read(cx).doing()).unwrap_or_default()
+    }
+
+    /// The assistant listens to what somebody writes, so its icon hears every letter.
+    fn listen_to(&mut self, composer: Entity<Composer>, cx: &mut Context<Self>) {
+        let written = composer.read(cx).written(cx);
+        if let Shown::Chat(open) = &self.shown {
+            open.timeline.update(cx, |timeline, cx| timeline.hear(written, cx));
+        }
+        if self.written != written {
+            self.written = written;
+            cx.notify();
+        }
     }
 
     fn set_up(&mut self, cx: &mut Context<Self>) {
@@ -714,7 +770,7 @@ impl Page {
         let has_model = !matches!(self.shown, Shown::Tasks) && (is_start || !is_narrow);
         // Where something new begins there is nothing to say yet, and the project has its name in the middle.
         let mut toolbar = match is_start {
-            true => Toolbar::new("").places("Chats").bare(),
+            true => Toolbar::new("").places("Chats"),
             false => Toolbar::new(title),
         };
         if self.place == Place::Window {
@@ -745,42 +801,43 @@ impl Page {
                 .child(Icon::ChevronRight.size(px(11.)).text_color(cx.style().colors.text_tertiary));
             toolbar = toolbar.lead(way);
         }
-        let mut tools = Vec::new();
+        toolbar = toolbar.right(match self.shown {
+            Shown::Tasks => access::of_tasks(cx),
+            _ => access::of_chat(self.open_id(cx), cx),
+        });
         if has_model {
-            tools.push(model.into_any_element());
+            toolbar = toolbar.right(model);
         }
-        tools.extend(
-            [self.preview_button(cx), self.folder_button(cx).filter(|_| !is_start)]
-                .into_iter()
-                .flatten()
-                .map(|b| b.into_any_element()),
-        );
+        let buttons = [self.preview_button(cx), self.folder_button(cx).filter(|_| !is_start)];
+        toolbar = buttons.into_iter().flatten().fold(toolbar, Toolbar::right);
         if let Some(id) = self.open_id(cx) {
             let more = Button::icon_only("chat-menu", Icon::More, "More").on_click(cx.listener(
                 move |this, event: &gpui_kit::ClickEvent, window, cx| this.chat_menu(id, event.position(), window, cx),
             ));
-            tools.push(more.into_any_element());
+            toolbar = toolbar.right(more);
         }
-        tools.into_iter().fold(toolbar, Toolbar::right)
+        toolbar
     }
 }
 
 impl Render for Page {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let pane = div().relative().size_full().flex().flex_col().bg(style.colors.pane);
+        if self.place == Place::Panel {
+            return self.in_panel(window, cx);
+        }
+        let pane = div().relative().size_full().flex().flex_col();
         let status = self.assistant.read(cx).status_now().clone();
         match &status {
             Loaded::Ready(status) if !status.ready && self.setup.is_none() => self.set_up(cx),
             Loaded::Ready(_) => {}
             other => {
                 let waiting = other.show(cx, |_| div().into_any_element());
-                return pane.child(self.toolbar(window, cx)).child(div().p(px(40.)).child(waiting));
+                return on_page(pane.child(self.toolbar(window, cx)).child(div().p(px(40.)).child(waiting)));
             }
         }
         if let Some(setup) = &self.setup {
             let setup = div().flex_1().min_h_0().child(setup.clone());
-            return pane.child(Toolbar::new(ASSISTANT.name)).child(setup);
+            return on_page(pane.child(Toolbar::new(ASSISTANT.name)).child(setup));
         }
         let main = match &self.shown {
             Shown::Tasks => self.jobs(cx).into_any_element(),
@@ -788,7 +845,7 @@ impl Render for Page {
         };
         let room = self.room(window, cx);
         let main = self.with_preview(main, room, window, cx);
-        let pane = pane.child(self.toolbar(window, cx)).child(div().flex_1().min_h_0().w_full().child(main));
+        let pane = screen(self.toolbar(window, cx), main, cx);
         match self.place {
             Place::Window => {
                 let list = self.list(window, cx);
@@ -813,9 +870,9 @@ impl Page {
         let composer = self.composer(window, cx);
         let project = self.project(cx).filter(|_| matches!(self.shown, Shown::Start(_)));
         let is_start = matches!(self.shown, Shown::Start(_));
-        let rise = transition("rise", if is_start { 1.0_f32 } else { 0. }, smooth(), window, cx);
-        let calm = transition("calm", if is_start { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let height = page_bounds(window, cx).size.height.as_f32() - style_height(cx);
+        let rise = transition("rise", if is_start { 1.0_f32 } else { 0. }, MOVES.transition(), window, cx);
+        let calm = transition("calm", if is_start { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
+        let height = page_bounds(window, cx).size.height.as_f32() - tools_height(window, cx).as_f32();
         // What stands over the field needs so much. A project has its chats under it, and they need more. A field that
         // says in which folder the AI works is higher.
         let below = match &project {
@@ -827,13 +884,20 @@ impl Page {
             (_, Some(project)) => Top::Project(project.id),
             (_, None) => Top::Greeting,
         };
-        let top = Turn::to("top", top, window, cx).draw(|top| match top {
+        let top = Turn::to("top", top, window, cx);
+        let place = match top.shown() {
+            Top::Chat(timeline) => Some(Timeline::icon_of(timeline.entity_id())),
+            Top::Greeting => Some(GREETING.into()),
+            Top::Project(_) => None,
+        };
+        self.light.stand_at(place, cx);
+        let top = top.draw(|top| match top {
             Top::Chat(timeline) => timeline.clone().into_any_element(),
             Top::Project(id) => match self.assistant.read(cx).project(*id).cloned() {
-                Some(project) => self.project_head(&project, window, cx),
+                Some(project) => stays_above(self.project_head(&project, window, cx)).into_any_element(),
                 None => div().into_any_element(),
             },
-            Top::Greeting => self.greeting(cx),
+            Top::Greeting => stays_above(self.greeting(calm, (below - 16.) * (1. - rise), cx)).into_any_element(),
         });
         let bottom = (calm > 0.).then(|| match &project {
             Some(project) => self.project_chats(project, window, cx),
@@ -846,22 +910,10 @@ impl Page {
         // A letter can be dropped anywhere, and nobody has to aim for the field.
         let (paths_to, files_to) = (composer.clone(), composer.clone());
         let dropped = cx.style().colors.subtle_hover;
-        let talk = div()
-            .id("talk")
-            .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))
-            .on_drop(move |paths: &ExternalPaths, window, cx| {
-                paths_to.update(cx, |composer, cx| composer.drop_in(paths.paths(), window, cx));
-            })
-            .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(dropped))
-            .on_drop(move |files: &DraggedFiles, window, cx| {
-                files_to.update(cx, |composer, cx| composer.add_known(files, window, cx));
-            })
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(div().flex_1().min_h_0().child(top))
+        let front = div()
+            .w_full()
             .child(
-                div().flex().flex_none().justify_center().px(px(24.)).child(
+                div().flex().justify_center().px(px(24.)).child(
                     div()
                         .w_full()
                         .max_w(px(WIDEST))
@@ -875,11 +927,22 @@ impl Page {
             )
             .child(
                 div()
-                    .flex_none()
                     .h(px(16. + (below - 16.) * rise))
                     .overflow_hidden()
                     .children(bottom.map(|bottom| div().h(px(below)).opacity(calm).child(bottom))),
             );
+        let talk = div()
+            .id("talk")
+            .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))
+            .on_drop(move |paths: &ExternalPaths, window, cx| {
+                paths_to.update(cx, |composer, cx| composer.drop_in(paths.paths(), window, cx));
+            })
+            .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(dropped))
+            .on_drop(move |files: &DraggedFiles, window, cx| {
+                files_to.update(cx, |composer, cx| composer.add_known(files, window, cx));
+            })
+            .size_full()
+            .child(floats_below(top, front));
         match &project {
             Some(project) if self.has_room_beside(window, cx) => {
                 let details = self.details_of(project, window, cx);
@@ -906,10 +969,6 @@ const NARROW: f32 = 600.;
 
 /// How wide the instructions and the files of a project are.
 const DETAILS: f32 = 320.;
-
-fn style_height(cx: &App) -> f32 {
-    cx.style().metrics.title_bar_height.as_f32()
-}
 
 /// What was next to the list when somebody closed the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

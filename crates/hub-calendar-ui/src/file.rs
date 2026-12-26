@@ -29,6 +29,7 @@ pub const HANDLES: &[Handles] = &[
         name: "Calendar files",
         about: "Shows the events, and adds them to a calendar you choose",
         open,
+        is_ready: |_| true,
     },
     Handles {
         kinds: &[HandedKind::Link("webcal"), HandedKind::Link("webcals")],
@@ -36,6 +37,7 @@ pub const HANDLES: &[Handles] = &[
         name: "Calendar links",
         about: "Subscribes to a calendar on the web",
         open,
+        is_ready: |_| true,
     },
 ];
 
@@ -158,7 +160,7 @@ impl Render for Import {
         let c = &style.colors;
         let is_one = self.file.count == 1;
         let chosen = self.calendars.iter().find(|calendar| Some(calendar.id) == self.calendar);
-        let color = chosen.map_or(c.accent, |calendar| Tint::of(&calendar.details.color, &style).solid);
+        let color = chosen.map_or(c.accent, |calendar| Tint::of(&calendar.details.color, &style).plain);
         let options = self.calendars.iter().map(|calendar| as_option(calendar, cx)).collect();
         let selected = self.calendars.iter().position(|calendar| Some(calendar.id) == self.calendar);
         let pick = cx.listener(|this, index: &usize, _, cx| {
@@ -206,7 +208,8 @@ impl Render for Import {
         let add = Button::new("add", if is_one { "Add" } else { "Import" })
             .primary()
             .busy(self.busy)
-            .disabled(self.calendar.is_none() || self.file.count == 0)
+            .disabled(self.file.count == 0)
+            .needs(self.calendar.is_none().then_some("Select a calendar"))
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div().flex().flex_col().child(dialog_content(content, window, cx)).child(dialog_buttons(add, cancel, None, cx))

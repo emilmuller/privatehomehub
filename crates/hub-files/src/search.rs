@@ -22,6 +22,7 @@ use crate::{
     Files, FilesError, Models, Result, Viewer,
     items::{Item, blob_id, items},
     meanings::Meanings,
+    previews::PDF,
 };
 
 const MOST: usize = 200;
@@ -125,10 +126,12 @@ impl Files {
                 "select p.source, p.blob, b.audience from previews p join blobs b on b.id = p.source
                  where p.size = 'small' and p.source <> all($2)
                    and not exists (select from meanings m where m.source = p.source and m.model = $1)
+                   and exists (select from items i where i.blob = p.source and i.mime <> $3)
                  order by b.added_at desc limit 1",
             )
             .bind(self.0.eyes.kind.name)
             .bind(&failed)
+            .bind(PDF)
             .fetch_optional(&self.0.pool)
             .await?;
             let open = || self.0.eyes.vision.get_or_try_init(|| Vision::open(self.0.eyes.kind, folder));
@@ -317,20 +320,20 @@ impl Files {
 
         let ids: Vec<Uuid> = found.into_iter().map(|(id, ..)| id).collect();
         let files = self.found(viewer, &audiences, ids).await?;
-        let unseen: i64 = match self.0.eyes.folder {
-            Some(_) if self.0.eyes.looking.load(Ordering::Relaxed) => {
-                sqlx::query_scalar(
-                    "select count(*) from items i where i.audience = any($1) and i.trashed_at is null
+        let unseen: i64 =
+            match self.0.eyes.folder {
+                Some(_) if self.0.eyes.looking.load(Ordering::Relaxed) => sqlx::query_scalar(
+                    "select count(*) from items i where i.audience = any($1) and i.trashed_at is null and i.mime <> $3
                        and exists (select from previews p where p.source = i.blob)
                        and not exists (select from meanings m where m.source = i.blob and m.model = $2)",
                 )
                 .bind(&audiences)
                 .bind(self.0.eyes.kind.name)
+                .bind(PDF)
                 .fetch_one(&self.0.pool)
-                .await?
-            }
-            _ => 0,
-        };
+                .await?,
+                _ => 0,
+            };
         Ok(Found { files, unseen: unseen as u64 })
     }
 

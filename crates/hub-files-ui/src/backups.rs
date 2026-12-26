@@ -14,7 +14,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, DetailRows, Details, Field, Icon, Kind, Notice, Segmented, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, in_order, motion::Rise, open_dialog, page, page_width, paper,
+    close_dialog, dialog_buttons, dialog_content, in_order, motion::Appears, open_dialog, page, page_width, paper,
     progress_ring, pt, row, smooth,
 };
 use uuid::Uuid;
@@ -355,7 +355,7 @@ impl BackupsPage {
             .map(|(turn, station)| {
                 let station = self.station(station, is_line, cx);
                 let place = div().flex().min_w_0().when(!is_line, |this| this.flex_1()).child(station);
-                place.rise(("station", turn), turn + 1)
+                place.appears(("station", turn))
             })
             .collect();
         let places = div().flex().gap(if is_line { px(12.) } else { px(16.) });
@@ -666,7 +666,7 @@ impl Render for BackupsPage {
                     .child(div().text_title(&style).child(title))
                     .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text)),
             )
-            .rise("verdict", 0);
+            .appears("verdict");
         let lost = overview.lost > 0;
         let frozen = overview.backups.iter().find(|it| it.frozen).filter(|_| lost).map(|backup| {
             let id = backup.id;

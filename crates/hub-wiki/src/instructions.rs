@@ -1,0 +1,259 @@
+//! Pages that say what the AI should do, instead of what is known.
+//!
+//! They are pages like any others: people read and change them, every version is kept, and whoever sees a page is up to the
+//! wiki that it is in. What is different is what a line can rest on. The AI does what is on them, so nobody may get a line
+//! there who could not tell it to do that themselves.
+//!
+//! - **Only people give instructions.** A line is written by a person, or rests on a memo of what one of them said. In
+//!   somebody's own wiki, that is only this person. A letter, a file, a web page and a guest cannot be a source, whoever
+//!   asks for it. That is looked at when a line is written, and once more when the AI gets it.
+//! - **The AI notes what it finds out about its work.** Such a line has no source, and the AI hears apart from the rest that
+//!   nobody has asked for it. Pages about a [topic](Topic) have no such lines.
+
+use std::sync::PoisonError;
+
+use futures::future::{BoxFuture, join_all};
+use hub_index::Audience;
+use hub_protocol::wiki::{AppliesTo, Instruction, Topic, WikiCard, WikiPage, WikiTopic};
+use uuid::Uuid;
+
+use crate::{
+    Person, Result, Wiki, WikiError, Wikis,
+    edit::{Draft, NewLine, Why},
+    mind::in_one_text,
+    page::{Cited, Cover, Line, PAGE, PageRow, Seen, Sight, Source, without_empty_headings},
+    refused, sources,
+    text::heading,
+};
+
+/// Where a new page with instructions goes, if nobody says anything else.
+pub const FOLDER: &str = "Instructions";
+/// What applies to everything is there, unless somebody makes another page for it.
+const GENERAL: &str = "General";
+
+/// If two begin the same page at once, the second one finds it when it looks again.
+const TRIES: usize = 5;
+
+/// A part of the hub that people can give instructions for.
+pub trait Topics: Send + Sync {
+    /// Those of one person, in the order in which they choose between them. `user` is their account.
+    fn topics(&self, user: Uuid, person: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<WikiTopic>>>;
+}
+
+/// What a page tells the AI to do.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Told {
+    pub card: WikiCard,
+    /// What people want.
+    pub asked: String,
+    /// What the AI found out itself.
+    pub noted: String,
+}
+
+impl Wikis {
+    /// From now on, people can give instructions for these as well.
+    pub fn add_topics(&self, topics: std::sync::Arc<dyn Topics>) {
+        self.0.topics.write().unwrap_or_else(PoisonError::into_inner).push(topics);
+    }
+
+    /// Everything that this person can give instructions for.
+    pub async fn topics(&self, user: Uuid, person: Uuid) -> Vec<WikiTopic> {
+        let parts = self.0.topics.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let topics = join_all(parts.iter().map(|part| part.topics(user, person))).await;
+        let there = topics.into_iter().filter_map(|topics| {
+            topics.inspect_err(|error| tracing::error!("Some topics for instructions are missing: {error:#}")).ok()
+        });
+        there.flatten().collect()
+    }
+}
+
+impl Wiki {
+    /// Whether the AI does what this source says. Only what people say whose AI it is, and never what comes from elsewhere.
+    pub(crate) fn may_instruct(&self, source: &Source) -> bool {
+        matches!(source.kind.as_str(), "memo" | "hand" | "shared")
+            && !source.outside
+            && source.said_by.is_some_and(|by| self.is_one_of_its_people(by))
+    }
+
+    fn is_one_of_its_people(&self, account: Uuid) -> bool {
+        self.is_shared || self.audience == Audience::Own(account)
+    }
+
+    /// What the AI should do about any of these. The pages come in the order of `about`.
+    pub async fn instructions(&self, about: &[AppliesTo], sight: Sight) -> Result<Vec<Told>> {
+        let words: Vec<String> = about.iter().map(AppliesTo::to_string).collect();
+        let query = format!(
+            "select {PAGE} from pages where gone_at is null and applies_to = any($1)
+             order by array_position($1, applies_to), lower(folder), known_as"
+        );
+        let rows: Vec<PageRow> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(words).fetch_all(&self.pool).await?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+        let seen = self.seen(self.lines_on(&ids).await?, sight, false).await?;
+        let told = rows.iter().map(|row| self.told(row, &seen));
+        Ok(told.filter(|told| !told.asked.is_empty() || !told.noted.is_empty()).collect())
+    }
+
+    /// The page about a topic, as somebody reads it.
+    pub async fn page_about(&self, applies_to: &AppliesTo, sight: Sight) -> Result<WikiPage> {
+        let row = self.row_about(applies_to).await?.ok_or(WikiError::NotFound)?;
+        self.page(row.id, None, sight).await
+    }
+
+    fn told(&self, row: &PageRow, seen: &Seen) -> Told {
+        let lines = seen.lines.iter().filter(|line| line.page == row.id);
+        let about = lines.clone().find(|line| line.about).map(|line| line.text.clone()).unwrap_or_default();
+        let (mut asked, mut noted) = (Vec::new(), Vec::new());
+        let mut was_asked = true;
+        for line in lines.filter(|line| !line.about) {
+            if heading(&line.text).is_some() {
+                asked.push(line.clone());
+                noted.push(line.clone());
+                continue;
+            }
+            let is_noted = line.by_person.is_none() && line.cites.is_empty();
+            // What only holds other lines together, such as the rule of a table, belongs to the line before it.
+            if !is_noted || line.text.contains(char::is_alphanumeric) {
+                was_asked = !is_noted;
+            }
+            if !was_asked {
+                noted.push(line.clone());
+            } else if is_noted || self.is_asked(line, seen) {
+                asked.push(line.clone());
+            }
+        }
+        let in_one_text = |lines: Vec<Line>| in_one_text(&without_empty_headings(lines));
+        Told { card: WikiCard { about, ..self.empty_card(row) }, asked: in_one_text(asked), noted: in_one_text(noted) }
+    }
+
+    /// Whether somebody wants this who can tell the AI what to do. A page can have said what is known before.
+    fn is_asked(&self, line: &Line, seen: &Seen) -> bool {
+        match line.by_person {
+            Some(by) => self.is_one_of_its_people(by),
+            None => {
+                line.cites.iter().all(|cite| seen.sources.get(&cite.source).is_some_and(|it| self.may_instruct(it)))
+            }
+        }
+    }
+
+    async fn row_about(&self, applies_to: &AppliesTo) -> Result<Option<PageRow>> {
+        let query = format!(
+            "select {PAGE} from pages where gone_at is null and applies_to = $1
+             order by known_as = $2 desc, made_at limit 1"
+        );
+        let row = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(applies_to.to_string()).bind(GENERAL.to_lowercase());
+        Ok(row.fetch_optional(&self.pool).await?)
+    }
+
+    /// Adds something that this person wants from now on, in their own words. The page is made if there is none yet.
+    pub async fn instruct(&self, who: &Person, applies_to: &AppliesTo, words: &str) -> Result<Instruction> {
+        self.add_instruction(who, applies_to, words, None).await
+    }
+
+    /// The same for something that they said to the AI, in the words of the AI. `memo` is where this wiki has kept what they
+    /// said. If they take that back, the instruction goes as well.
+    pub async fn instruct_as_said(&self, applies_to: &AppliesTo, words: &str, memo: Uuid) -> Result<Instruction> {
+        let said = self.memo_rows(Some(&[memo])).await?.pop().ok_or(WikiError::NotFound)?;
+        let Some(who) = said.said_by.filter(|_| self.may_instruct(&said)) else {
+            return Err(refused("Only someone whose assistant you are can tell you what to do"));
+        };
+        let who = Person { id: who, name: said.said_by_name.clone() };
+        let instruction = self.add_instruction(&who, applies_to, words, Some(&said)).await?;
+        // The page has it, so nobody has to look for another place for it.
+        self.worked_in(&[memo]).await?;
+        Ok(instruction)
+    }
+
+    async fn add_instruction(
+        &self,
+        who: &Person,
+        applies_to: &AppliesTo,
+        words: &str,
+        said: Option<&Source>,
+    ) -> Result<Instruction> {
+        let text = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            return Err(refused("Enter an instruction"));
+        }
+        let mut tries = 1..=TRIES;
+        loop {
+            let is_last = tries.next().is_none_or(|now| now == TRIES);
+            let mut draft = match self.draft_about(who, applies_to).await {
+                Err(WikiError::NotFound | WikiError::Refused(_)) if !is_last => continue,
+                draft => draft?,
+            };
+            if let Some(same) = draft.lines.iter().find(|line| line.text == text && !line.about) {
+                return Ok(Instruction { page: draft.page.id, line: same.number as u32 });
+            }
+            let line = match said {
+                Some(said) => NewLine {
+                    private: said.private,
+                    cites: vec![Cited { source: said.id, quote: said.quote.clone(), version: None }],
+                    ..NewLine::default()
+                },
+                None => {
+                    let hand = sources::add(&mut draft.tx, &sources::by_hand(who, false)).await?;
+                    let cites = vec![Cited { source: hand, quote: String::new(), version: None }];
+                    NewLine { by: Some(who.clone()), cites, ..NewLine::default() }
+                }
+            };
+            let private = line.private;
+            let place = draft.place_after(draft.last_place());
+            let (page, line) = (draft.page.id, draft.add(place, NewLine { text, ..line }).await? as u32);
+            let sources = said.map(|said| said.id);
+            let why = Why { says: "Added an instruction", private, sources: sources.as_slice() };
+            draft.finish(self, said.is_none().then_some(who), why).await?;
+            return Ok(Instruction { page, line });
+        }
+    }
+
+    async fn draft_about(&self, who: &Person, applies_to: &AppliesTo) -> Result<Draft> {
+        if let Some(row) = self.row_about(applies_to).await? {
+            return Draft::of(&self.pool, row.id).await;
+        }
+        let name = match applies_to {
+            AppliesTo::Everything => GENERAL.to_owned(),
+            AppliesTo::WhenItFits => return Err(refused("Give the page a name first")),
+            AppliesTo::Topic(topic) => self.name_of(who.id, topic).await?,
+        };
+        let cover = |name: &str| Cover::new(FOLDER, name).with(false, Some(applies_to));
+        match Draft::new(&self.pool, &cover(&name), Some(who.id)).await {
+            // Another page is called that, and says what is known.
+            Err(WikiError::Refused(_)) => {
+                Draft::new(&self.pool, &cover(&format!("{name} ({})", FOLDER.to_lowercase())), Some(who.id)).await
+            }
+            draft => draft,
+        }
+    }
+
+    async fn name_of(&self, user: Uuid, topic: &Topic) -> Result<String> {
+        let topics = self.all.topics(user, self.person.unwrap_or_default()).await;
+        let known = topics.into_iter().find(|known| known.applies_to == AppliesTo::Topic(topic.clone()));
+        known.map(|known| known.name).ok_or(WikiError::NotFound)
+    }
+
+    /// Takes back what this person has asked for. If nothing else is on the page, it goes as well.
+    pub async fn withdraw(&self, who: &Person, instruction: Instruction) -> Result<()> {
+        let mut draft = Draft::of(&self.pool, instruction.page).await?;
+        let is_it = |line: &&Line| line.number as u32 == instruction.line && !line.about;
+        let line = draft.lines.iter().find(is_it).filter(|line| line.by_person == Some(who.id));
+        let Some(line) = line.map(|line| line.id) else { return Ok(()) };
+        draft.end(line).await?;
+        if !draft.lines.iter().any(|line| !line.about && heading(&line.text).is_none()) {
+            draft.end_all().await?;
+        }
+        draft.finish(self, Some(who), Why { says: "Removed an instruction", ..Why::default() }).await?;
+        Ok(())
+    }
+
+    /// There is no such thing any more, such as a mail account. Whoever wants the page back finds it among the changes.
+    pub async fn drop_topic(&self, topic: &Topic) -> Result<()> {
+        let Some(row) = self.row_about(&topic.clone().into()).await? else { return Ok(()) };
+        let mut draft = Draft::of(&self.pool, row.id).await?;
+        draft.end_all().await?;
+        draft.finish(self, None, Why { says: "There is nothing left that it applies to", ..Why::default() }).await?;
+        Ok(())
+    }
+}

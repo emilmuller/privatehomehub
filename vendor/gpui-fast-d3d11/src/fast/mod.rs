@@ -14,6 +14,7 @@ pub mod device_recovery;
 pub(crate) mod draw_state;
 pub(crate) mod dynamic_textures;
 pub(crate) mod frame;
+pub(crate) mod glass;
 pub(crate) mod globals;
 pub mod gpu_time;
 pub(crate) mod layers;
@@ -25,6 +26,7 @@ pub mod popup_surface;
 pub mod ready_textures;
 pub(crate) mod rounded_clip;
 pub mod shared_textures;
+pub(crate) mod spark;
 pub mod written_textures;
 
 /// The D3D11 device of a session, for the window side's device-removal wake

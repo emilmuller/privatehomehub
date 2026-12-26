@@ -5,7 +5,8 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, div, px};
 use hub_app::words;
 use hub_import::{Chat, Choices, Found, Unreadable};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, motion::Rise, row, smooth, switch,
+    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, motion::Appears, row, smooth,
+    switch,
 };
 
 use crate::importer::{Importer, ask};
@@ -71,7 +72,7 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
         .flex_col()
         .gap(px(16.))
         .children(missing(&found.missing_parts))
-        .child(div().child(Card::new().flush().children(rows)).rise("found", 0))
+        .child(div().child(Card::new().flush().children(rows)).appears("found"))
         .children(unreadable(&things.unreadable))
         .children(left_out(&things.left_out))
         .child(
@@ -83,7 +84,7 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
                     Button::new("bring", "Import")
                         .primary()
                         .large()
-                        .disabled(nothing)
+                        .needs(nothing.then_some("Select what to import"))
                         .on_click(move |_, _, cx| start.update(cx, |importer, cx| importer.start(cx))),
                 )
                 .child(Button::new("more", "Add more files").large().on_click(|_, window, cx| ask(false, window, cx)))

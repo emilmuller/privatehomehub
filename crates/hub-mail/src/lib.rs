@@ -17,6 +17,7 @@
 
 mod account;
 mod asked;
+mod awaiting;
 mod care;
 mod codes;
 mod content;
@@ -25,11 +26,14 @@ mod doubts;
 mod drafts;
 mod earlier;
 mod finding;
+mod handing;
 mod history;
 mod invitations;
+mod inviting;
 mod journal;
 mod looks;
 mod noticing;
+mod original;
 mod page;
 mod pictures;
 mod routes;
@@ -39,11 +43,14 @@ mod sort;
 mod store;
 mod sync;
 mod text;
+mod to_dos;
+mod topics;
 mod typed;
 mod who;
 mod work;
 mod write;
 
+pub use handing::{Handed, Handler};
 pub use routes::router;
 
 use std::{
@@ -69,12 +76,13 @@ use hub_protocol::{
     Destination, Era,
     ai::{AiChoice, Schedule},
     mail::{
-        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindNews, FindThreads, MAIL, MailAccess,
-        MailFile, MailNews, Mailbox, MailboxDetails, MailboxState, Party, Rule, Thread, Threads,
+        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindThreads, MAIL, MailAccess,
+        MailFile, Mailbox, MailboxDetails, MailboxState, Party, Rule, Thread, Threads, is_address,
     },
     notices::{Thing, ThingKind},
     papers::Paper,
 };
+use hub_to_dos::{ToDoError, ToDos};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OnceCell, Semaphore, mpsc};
@@ -152,6 +160,8 @@ pub enum MailError {
     #[error(transparent)]
     Home(#[from] HomeError),
     #[error(transparent)]
+    ToDo(#[from] ToDoError),
+    #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
 
@@ -208,6 +218,8 @@ pub struct Setup {
     pub journal: Journal,
     /// Whoever writes to somebody may have their address there.
     pub contacts: Contacts,
+    /// Whatever there is to do because of a mail goes there.
+    pub to_dos: ToDos,
     /// A small model is enough to sort mail.
     pub sorter: Box<Ask>,
     pub writer: Box<Ask>,
@@ -215,6 +227,8 @@ pub struct Setup {
     pub tasks: Box<AskTask>,
     /// Who has an account, for their calendar.
     pub person: Box<AskPerson>,
+    /// Whoever takes care of new mail, where people want that.
+    pub handler: Box<dyn Handler>,
     /// Only to try things out: `host:port/host:port` of servers on this computer that have the mail of made-up addresses,
     /// such as `me@post.example`.
     pub pretend: Option<String>,
@@ -233,6 +247,9 @@ struct Inner {
     waiting: tokio::sync::Mutex<mpsc::UnboundedReceiver<Job>>,
     unsorted: mpsc::UnboundedSender<Uuid>,
     to_sort: tokio::sync::Mutex<mpsc::UnboundedReceiver<Uuid>>,
+    /// Whose mail has changed, for [`to_dos`].
+    agreeing: mpsc::UnboundedSender<Uuid>,
+    to_agree: tokio::sync::Mutex<mpsc::UnboundedReceiver<Uuid>>,
     raws: Mutex<VecDeque<(Uuid, Arc<OnceCell<Arc<Vec<u8>>>>)>>,
     /// Whoever draws what a file looks like. Only a few at once, because that takes a lot of memory.
     drawing: Semaphore,
@@ -253,14 +270,6 @@ fn servers_of(account: &Account) -> Option<Servers> {
     account.used_for::<Use>(PART).servers
 }
 
-/// Whether something could be an email address.
-fn is_address(text: &str) -> bool {
-    let is_fine = |part: &str| {
-        !part.is_empty() && !part.contains(|c: char| c.is_whitespace() || c.is_control() || "<>,;\"()".contains(c))
-    };
-    text.split_once('@').is_some_and(|(name, domain)| is_fine(name) && is_fine(domain) && !domain.contains('@'))
-}
-
 impl Mail {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
         let pretend = setup.pretend.as_deref().and_then(|both| both.split_once('/')).and_then(|(has, sends)| {
@@ -270,6 +279,7 @@ impl Mail {
         let lines = Lines::new(pretend)?;
         let (jobs, waiting) = mpsc::unbounded_channel();
         let (unsorted, to_sort) = mpsc::unbounded_channel();
+        let (agreeing, to_agree) = mpsc::unbounded_channel();
         Ok(Self(Arc::new(Inner {
             stores: setup.databases.each(PURPOSE),
             setup,
@@ -279,6 +289,8 @@ impl Mail {
             waiting: waiting.into(),
             unsorted,
             to_sort: to_sort.into(),
+            agreeing,
+            to_agree: to_agree.into(),
             raws: Default::default(),
             drawing: Semaphore::new(2),
         })))
@@ -312,6 +324,7 @@ impl Mail {
     fn tell(&self, user: Uuid, topic: &str) {
         if topic == MAIL {
             self.tell_index(user);
+            self.agree_soon(user);
         }
         self.0.setup.live.tell(To::User(user), topic);
     }
@@ -354,6 +367,7 @@ impl Mail {
                     access,
                     loads_pictures: row.loads_pictures,
                     syncs_drafts: row.syncs_drafts,
+                    follows_up: row.follows_up,
                 },
                 away: row.away.map(|away| away.0),
                 state: state.unwrap_or(MailboxState::Fetching { done: 0, all: 0 }),
@@ -367,13 +381,11 @@ impl Mail {
         self.mailboxes(reader).await?.into_iter().find(|mailbox| mailbox.id == id).ok_or(MailError::NotFound)
     }
 
-    /// How much the assistant may do is up to the person alone.
+    /// How much the assistant may do is up to the person. When it changes this for them, they say yes first (`mail.settings`
+    /// in the deeds of `hub-agent`).
     pub async fn change_mailbox(&self, reader: Reader, id: Uuid, details: &MailboxDetails) -> Result<Mailbox> {
         let store = self.store(reader.user).await?;
         let before = store.mailbox(id).await?;
-        if reader.is_assistant {
-            return Err(MailError::NotAllowed { access: before.access(), address: before.address });
-        }
         store.change_mailbox(id, details).await?;
         if (before.access() == MailAccess::Off) != (details.access == MailAccess::Off) {
             self.0.setup.index.look_again(finding::SOURCE, Audience::Own(reader.user));
@@ -418,26 +430,19 @@ impl Mail {
         Ok(found)
     }
 
-    pub async fn news(&self, reader: Reader, find: &FindNews) -> Result<MailNews> {
-        let mut news = self.open(reader).await?.news(find).await?;
-        if !news.mails.is_empty() {
-            let who = self.who(reader).await;
-            for mail in news.mails.iter_mut().filter(|mail| !mail.is_doubtful) {
-                mail.from.known = who.of(&mail.from.address);
-            }
-        }
-        Ok(news)
-    }
-
     pub async fn thread(&self, reader: Reader, id: Uuid) -> Result<Thread> {
         let store = self.open(reader).await?;
         let mut thread = store.thread(id).await?;
         thread.replies =
             self.ideas(reader, &store, &[thread.line.id]).await?.remove(&thread.line.id).unwrap_or_default();
+        let access = store.mailbox(thread.line.mailbox).await?.access();
+        thread.replies.extend(awaiting::follow_up(&thread.line, access));
         let mails: Vec<Uuid> = thread.mails.iter().map(|mail| mail.id).collect();
         let mut invitations = self.invitations(reader, &store, &mails).await?;
+        let mut answers = self.guest_answers(&store, &mails).await?;
         for mail in &mut thread.mails {
             mail.invitation = invitations.remove(&mail.id).map(Box::new);
+            mail.guest_answer = answers.remove(&mail.id).map(Box::new);
         }
         self.who(reader).await.in_thread(&mut thread);
         if reader.is_assistant {
@@ -479,13 +484,16 @@ impl Mail {
         // Asked before, because an empty conversation has no mailbox.
         let mailboxes = store.mailboxes_of(&threads).await?;
         self.allow(reader, &store, &mailboxes, MailAccess::Organize).await?;
-        if let Change::Snooze(Some(until)) = change.change {
-            if until <= Timestamp::now() {
-                return invalid("This time has passed");
-            }
-            self.wake_at(reader.user, until);
+        if let Change::Snooze(Some(until)) = change.change
+            && until <= Timestamp::now()
+        {
+            return invalid("This time has passed");
         }
         store.change(&threads, &[change.change], &reader.into()).await?;
+        // A reminder can be over already, if somebody takes back that they have dealt with it.
+        if let Change::Snooze(Some(until)) | Change::Remind(Some(until)) = change.change {
+            self.wake_at(reader.user, until);
+        }
         if matches!(change.change, Change::Vouch(true)) {
             // Now there may be something to do about it.
             self.sort_soon(reader.user);
@@ -566,11 +574,11 @@ impl Mail {
         // The database of the reader is asked first, so nobody gets something that others looked at before.
         let store = self.open(reader).await?;
         let mail = store.mail(id).await?;
-        self.whole(reader.user, &store, &mail).await
+        Ok(self.whole(reader.user, &store, &mail).await?)
     }
 
     /// The same for a mail that somebody may see. Whoever asks for it while it is on its way waits for the same one.
-    async fn whole(&self, user: Uuid, store: &Store, mail: &MailRow) -> Result<Arc<Vec<u8>>> {
+    pub(crate) async fn whole(&self, user: Uuid, store: &Store, mail: &MailRow) -> Result<Arc<Vec<u8>>, Stopped> {
         let place = {
             let mut raws = lock(&self.0.raws);
             match raws.iter().find(|(known, _)| *known == mail.id) {
@@ -590,7 +598,7 @@ impl Mail {
             let raw = visit.raw(&places, &mail.message_id).await?;
             let _ = tokio::time::timeout(Duration::from_secs(2), visit.room.logout()).await;
             let raw = raw.ok_or_else(|| MailError::Service("This message is no longer on the server".into()))?;
-            Ok::<_, MailError>(Arc::new(raw))
+            Ok::<_, Stopped>(Arc::new(raw))
         };
         place.get_or_try_init(get).await.cloned()
     }
@@ -613,6 +621,11 @@ impl Mail {
                 Err(trouble) => return Err(trouble.into()),
             }
         }
+    }
+
+    /// What came with a mail.
+    pub async fn files(&self, reader: Reader, mail: Uuid) -> Result<Vec<MailFile>> {
+        Ok(self.open(reader).await?.mail(mail).await?.files.0)
     }
 
     pub async fn file(&self, reader: Reader, mail: Uuid, index: u32) -> Result<(MailFile, Vec<u8>)> {

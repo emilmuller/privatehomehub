@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::{Failure, Job, Output, Place, Request, Work, sharing};
 use crate::{
     account::WorksFor,
+    instructions,
     knowledge::{FOR_THE_HOME, name_of, who_said},
 };
 
@@ -24,6 +25,10 @@ pub struct RememberInput {
     /// The id of the open question that this answers, if there is one.
     #[serde(default)]
     answers: Option<Uuid>,
+    /// Only for what you should do from now on, as an order to you: “everything”, or what it is about, such as “mail” or
+    /// the address of one mail account.
+    #[serde(default)]
+    applies_to: Option<String>,
 }
 
 pub struct Remember;
@@ -37,7 +42,8 @@ impl Job for Remember {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Saving to memory{}: {}", Place::for_whom(input.visible_to.as_ref()), input.text)
+        let what = if input.applies_to.is_some() { "Adding an instruction" } else { "Saving to memory" };
+        format!("{what}{}: {}", Place::for_whom(input.visible_to.as_ref()), input.text)
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
@@ -74,16 +80,34 @@ impl Job for Remember {
                 )
             })?
         };
+        let applies_to = match input.applies_to {
+            Some(words) => Some(instructions::may_add(work, &words, &said).await?),
+            None => None,
+        };
         let memo = NewMemo { text: input.text, ..said };
-        let whose = match &input.visible_to {
-            Some(place) if !work.is_tidying() => match place.find(account).await?.made(account).await? {
-                Audience::Home if account.shelf_of_the_home().is_some() => vec![FOR_THE_HOME],
-                Audience::Circle(group) => vec![For { whose: hub_index::Audience::Own(group), private: false }],
-                Audience::Home | Audience::Private => account.who_keeps_it(is_private),
-            },
+        let place = match &input.visible_to {
+            Some(place) if !work.is_tidying() => Some(place.find(account).await?.made(account).await?),
+            _ => None,
+        };
+        let whose = match place {
+            Some(Audience::Home) if account.shelf_of_the_home().is_some() => vec![FOR_THE_HOME],
+            Some(Audience::Circle(group)) => vec![For { whose: hub_index::Audience::Own(group), private: false }],
             _ => account.who_keeps_it(is_private),
         };
+        let words = memo.text.clone();
         let kept = account.hub.wikis.remember(memo, &whose, &account.zone().await?).await?;
+        if let Some(applies_to) = applies_to {
+            let shelf = match place {
+                Some(Audience::Home) => account.shelf_of_the_home(),
+                Some(Audience::Circle(group)) => Some(account.shelf_of_a_group(group).await?),
+                _ => None,
+            };
+            let wiki = match shelf {
+                Some(shelf) => shelf.wiki,
+                None => account.own_shelf(is_private).await?.wiki,
+            };
+            wiki.instruct_as_said(&applies_to, &words, kept.id).await?;
+        }
         if let Some(question) = input.answers {
             for shelf in account.shelves(&work.secrecy()).await? {
                 // It may be one of the other wiki, or settled already.
@@ -103,7 +127,7 @@ pub fn remembered(output: &str) -> Option<Uuid> {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ForgetInput {
-    /// The id of a memo, as search, read_page and remember show it.
+    /// The id of a memo, as search, open and remember show it.
     id: Uuid,
 }
 

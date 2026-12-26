@@ -21,12 +21,12 @@
     const query = place => (strings, ...values) =>
         call_hub(place, { strings: Array.isArray(strings) ? strings : [String(strings)], values });
 
-    // QuickJS knows no countries. Thin spaces between thousands are understood in all of them.
+    // QuickJS knows no countries. Spaces between thousands are understood in all of them.
     Number.prototype.toLocaleString = function (_, { minimumFractionDigits: least = 0, maximumFractionDigits: most } = {}) {
         const digits = Math.max(least, Math.min(most ?? Math.max(least, 2), 20));
         const [whole, rest = ''] = Math.abs(this).toFixed(digits).split('.');
         const kept = rest.replace(/0+$/, '').padEnd(least, '0');
-        const grouped = whole.replace(/\B(?=(\d{3})+$)/g, '\u202f');
+        const grouped = whole.replace(/\B(?=(\d{3})+$)/g, '\u00a0');
         return `${this < 0 ? '\u2212' : ''}${grouped}${kept && `.${kept}`}`;
     };
 
@@ -61,7 +61,7 @@
     const item = thing => {
         if (!isPlain(thing)) return { title: thing };
         const made = with_press(thing, 'press', 'check');
-        if (made.tags) made.tags = made.tags.filter(Boolean).map(tag => isPlain(tag) ? tag : { text: tag });
+        if (made.tags) made.tags = made.tags.filter(Boolean).map(tag => isPlain(tag) ? with_press(tag, 'press') : { text: tag });
         if (made.buttons) made.buttons = made.buttons.filter(Boolean);
         return made;
     };
@@ -69,6 +69,24 @@
     const form = (fields, done, more = {}) =>
         ({ ...more, fields: fields.filter(Boolean).map(f => isPlain(f) ? f : field(f)), done: press(done) });
     const field = (name, label = '', more = {}) => ({ name, label, ...more });
+
+    /// The page of a program that runs on a device. A function goes there as it is written, so nothing around it exists
+    /// there.
+    const page_of = (what, { html = '', css = '' }) => {
+        if (typeof what !== 'function') return String(what ?? '');
+        const code = Function.prototype.toString.call(what).replace(/<\/(script)/gi, '<\\/$1').replaceAll('<!--', '<\\!--');
+        return `${css && `<style>${css}</style>`}${html}<script type="module">await (${code})(hub);</script>`;
+    };
+    const on_device = (what, { data = null, acts = {}, html, css, ratio, height, about = '', key = '' } = {}) => ({
+        part: 'on_device',
+        id: String(key),
+        page: page_of(what, { html, css }),
+        about,
+        data: json(data ?? null),
+        acts: Object.entries(acts).filter(([, act]) => act).map(([name, act]) => ({ name, act: press(act) })),
+        ratio: ratio ?? (height ? null : 16 / 10),
+        height: height === 'auto' ? null : height,
+    });
 
     const found = which => Array.isArray(which) ? { ids: which } : { search: which };
 
@@ -129,6 +147,7 @@
         files: (which, more) => ({ part: 'files', ...found(which), ...more }),
         devices: (which = {}, more) => ({ part: 'devices', ...(Array.isArray(which) ? { ids: which } : which), ...more }),
         drawing: (svg, about = '') => ({ part: 'drawing', svg, about }),
+        on_device,
 
         field,
         act: act_,
@@ -137,6 +156,7 @@
         ask: text => ({ ask: text }),
         screen: name => ({ screen: name }),
         link: address => ({ link: address }),
+        open_thing: (kind, id) => ({ open: { kind, id: String(id) } }),
         share: (id, name) => ({ share: { id, name } }),
 
         days_until: text => Math.round((date(text) - date(today)) / DAY),
@@ -164,7 +184,16 @@
             remembered = about.state ?? {};
             zone = about.zone ?? 'UTC';
             Object.assign(globalThis, { me: about.me, today: about.today, now: about.now, zone, shared: about.shared, audience: about.audience });
+            // Its own data comes first, and only a private screen that shows everything has more.
+            globalThis.everywhere = [
+                { at: null, audience, name: { home: 'Everyone at home', group: 'Everyone in the group', private: 'Private' }[audience], sql },
+                ...(about.everywhere ?? []).map(({ place, ...one }) => ({ ...one, sql: query(place) })),
+            ];
         },
+        remember(state) {
+            remembered = state ?? {};
+        },
+        state: () => json(remembered),
         act({ action, with: given, values }, actions) {
             if (typeof actions?.[action] !== 'function') throw new Error(`No action named ${action}`);
             try {
@@ -201,12 +230,13 @@
         notices(notices) {
             const all = (notices() ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => ({
-                ...thing,
+                ...with_press(thing, 'press'),
                 buttons: (thing.buttons ?? []).filter(Boolean).map(button => with_press(button, 'press', 'undo')),
             })));
         },
-        brings: (has, adds, replaces, rules, example) => json({
+        brings: (has, adds, replaces, rules, example, everything) => json({
             ...has,
+            everything,
             element: example ? { example } : null,
             adds: Object.keys(adds ?? {}),
             replaces,

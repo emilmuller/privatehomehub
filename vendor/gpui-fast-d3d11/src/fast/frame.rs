@@ -47,6 +47,8 @@ pub(crate) struct FrameState {
     pub(crate) rounded_masks: crate::fast::rounded_clip::Masks,
     /// Set where overdraw culling is not wanted (`fast::occlusion::wanted`).
     pub(crate) skip_occlusion: bool,
+    glass: hub_glass::Painter,
+    spark: hub_glass::spark::Painter,
 }
 
 impl FrameState {
@@ -229,8 +231,8 @@ pub(crate) fn draw_scene_masked(
     frame.state.forget();
     let mut restore_upload = false;
     // Primitives a later opaque rectangle hides are not drawn (none under
-    // a mask, whose antialiased edge would show them).
-    let occlusion = if mask.is_none() && !frame.skip_occlusion {
+    // a mask, whose antialiased edge would show them). Glass hides nothing.
+    let occlusion = if mask.is_none() && !frame.skip_occlusion && !crate::fast::glass::is_in(scene) {
         crate::fast::occlusion::Occlusion::of(scene, |sprite| target.atlas.is_opaque(&sprite.tile))
     } else {
         crate::fast::occlusion::Occlusion::default()
@@ -242,24 +244,39 @@ pub(crate) fn draw_scene_masked(
     // As `DirectXRenderer::render`: opaque rectangles first, writing depth,
     // then each batch at the depth of the quads before it.
     let viewport = depth_viewport(target)?;
-    if let (Some(depth_scale), Some(viewport)) = (target.depth_scale, viewport)
-        && !scene.quads.is_empty()
-    {
-        set_depth_range(device_context, &viewport, 0.0, 1.0);
-        pipelines.opaque_quad_pipeline.draw(
-            device_context,
-            &pipelines.quad_pipeline,
-            batch_params,
-            scene.quads.len() as u32,
-        )?;
-        let _ = depth_scale;
+    // Glass shows what is below it, so it splits them, see `glass::cut`.
+    let mut opaque = match (target.depth_scale, viewport) {
+        (Some(_), Some(_)) if !scene.quads.is_empty() => crate::fast::glass::cut(scene),
+        _ => Vec::new(),
     }
-    // The opaque pass wrote the batch start behind the draw state's back.
-    frame.state.forget();
+    .into_iter()
+    .peekable();
     let mut quad_cursor: u32 = 0;
     let mut path_tile_cursor = 0;
 
-    for batch in scene.batches() {
+    let mut batches = scene.batches().enumerate().peekable();
+    while let Some((at, batch)) = batches.next() {
+        let is_glass = matches!(&batch, PrimitiveBatch::PolychromeSprites { texture_id, .. }
+            if crate::fast::glass::is_glass(*texture_id));
+        if !is_glass
+            && let Some(viewport) = viewport.as_ref()
+            && let Some(cut) = opaque.next_if(|cut| cut.from <= at)
+        {
+            // A rounded clip group before this one uploaded its own.
+            if std::mem::take(&mut restore_upload) {
+                upload(target, pipelines, scene)?;
+                upload_paths(target, pipelines, frame, scene)?;
+            }
+            set_depth_range(device_context, viewport, 0.0, 1.0);
+            pipelines.opaque_quad_pipeline.draw(
+                device_context,
+                &pipelines.quad_pipeline,
+                batch_params,
+                cut.quads,
+            )?;
+            // The opaque pass wrote the batch start behind the draw state's back.
+            frame.state.forget();
+        }
         if let (Some(depth_scale), Some(viewport)) = (target.depth_scale, viewport.as_ref()) {
             if matches!(&batch, PrimitiveBatch::Quads(_)) {
                 set_depth_range(device_context, viewport, 0.0, 1.0);
@@ -273,6 +290,30 @@ pub(crate) fn draw_scene_masked(
         }
         if let PrimitiveBatch::Quads(range) = &batch {
             quad_cursor += range.len() as u32;
+        }
+        if let PrimitiveBatch::PolychromeSprites { range, .. } = &batch
+            && is_glass
+        {
+            // All that see the same are painted together.
+            let sprites = &scene.polychrome_sprites;
+            let order = sprites[range.start].order;
+            let mut panes: Vec<_> = crate::fast::glass::panes(&sprites[range.clone()]).collect();
+            while let Some((_, PrimitiveBatch::PolychromeSprites { range, .. })) =
+                batches.next_if(|(_, batch)| crate::fast::glass::goes_with(batch, order, scene))
+            {
+                panes.extend(crate::fast::glass::panes(&sprites[range]));
+            }
+            frame.glass.paint(device_context, &panes)?;
+            frame.state.forget();
+            continue;
+        }
+        if let PrimitiveBatch::PolychromeSprites { texture_id, range } = &batch
+            && crate::fast::spark::is_spark(*texture_id)
+        {
+            let sparks = crate::fast::spark::sparks(&scene.polychrome_sprites[range.clone()]);
+            frame.spark.paint(device_context, viewport_size(device_context), sparks)?;
+            frame.state.forget();
+            continue;
         }
         if let PrimitiveBatch::PolychromeSprites {
             texture_id,
@@ -503,6 +544,14 @@ fn depth_viewport(target: &Target<'_>) -> Result<Option<D3D11_VIEWPORT>> {
     };
     anyhow::ensure!(count == 1, "no viewport bound");
     Ok(Some(viewport[0]))
+}
+
+/// How large what is drawn onto is, a window or a tile of a layer.
+fn viewport_size(context: &ID3D11DeviceContext) -> (f32, f32) {
+    let mut count = 1;
+    let mut viewport = [D3D11_VIEWPORT::default()];
+    unsafe { context.RSGetViewports(&mut count, Some(viewport.as_mut_ptr())) };
+    (viewport[0].Width, viewport[0].Height)
 }
 
 /// Upstream's `DirectXRenderer::set_viewport_depth_range`.

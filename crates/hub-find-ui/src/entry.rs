@@ -5,8 +5,10 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Go, Loaded, Reference, go_to_screen, kind_in_words, online, seen_by, seen_by_icon, words::ago};
-use hub_client::protocol::search::{Entry, EntryPart, Find, Found};
+use hub_app::{
+    AccessChip, Account, Go, Loaded, Reference, go_to_screen, kind_in_words, online, places_in_words, words::ago,
+};
+use hub_client::protocol::search::{Entry, EntryPart, Find, Found, Named};
 use hub_elements_ui::Screens;
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, close_dialog, dialog_buttons, dialog_content, open_one_beside};
 use jiff::civil::{Date, DateTime};
@@ -72,17 +74,12 @@ impl Shown {
         let style = cx.style();
         let c = &style.colors;
         let icon = Reference::from(about).icon();
-        // A row says which table it is from, and that is its kind already. What it has to do with others is below.
-        let kind = kind_in_words(&about.kind).to_lowercase();
-        let is_new =
-            |one: &&str| !one.is_empty() && one.to_lowercase() != kind && !parts.iter().any(|part| part.text == *one);
-        let within = about.within.split(", ").filter(is_new);
+        // What it has to do with others is below.
+        let is_new = |one: &&str| !parts.iter().any(|part| part.text == *one);
+        let within = places_in_words(&about.kind, &about.within).filter(is_new);
         let place = within.map(str::to_owned).chain(about.at.map(ago)).collect::<Vec<_>>().join(" · ");
-        let seen = SharedString::from(format!("Visible to: {}", seen_by(about.audience, cx)));
-        let quiet = |icon: Icon, words: SharedString| {
-            let icon = icon.size(px(13.)).flex_none().text_color(c.text_tertiary);
-            div().flex().items_center().gap(px(6.)).text_caption(&style).child(icon).child(words)
-        };
+        let seen =
+            AccessChip::new("entry-access", Named { source: about.source.clone(), id: about.id }, about.audience);
         div()
             .flex()
             .gap(px(14.))
@@ -106,7 +103,7 @@ impl Shown {
                     .gap(px(3.))
                     .child(div().text_subtitle(&style).child(about.title.clone()))
                     .when(!place.is_empty(), |this| this.child(div().text_caption(&style).child(place)))
-                    .child(quiet(seen_by_icon(about.audience), seen)),
+                    .child(div().flex().pt(px(3.)).child(seen)),
             )
             .into_any_element()
     }
@@ -182,12 +179,10 @@ impl Render for Shown {
         let screen = self.screen.and_then(|id| self.screens.read(cx).get(id));
         let open = screen.map(|screen| {
             let id = screen.id;
-            Button::new("open-page", format!("Open {}", screen.name))
-                .icon(hub_elements_ui::icon(&screen.icon))
-                .on_click(move |_, window, cx| {
-                    close_dialog(window, cx);
-                    go_to_screen(id, cx);
-                })
+            Button::new("open-page", format!("Open {}", screen.name)).on_click(move |_, window, cx| {
+                close_dialog(window, cx);
+                go_to_screen(id, cx);
+            })
         });
         let entry = self.entry.show(cx, |entry| {
             let parts = entry.parts.iter().enumerate();

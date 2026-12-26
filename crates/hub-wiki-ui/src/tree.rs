@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, HashSet};
 use hub_client::protocol::wiki::WikiCard;
 use hub_ui::search_key;
 
+use crate::subject::Subject;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row<'a> {
     /// `conflicts` are those on all the pages in it.
@@ -16,7 +18,7 @@ pub enum Row<'a> {
         conflicts: u32,
     },
     Page {
-        card: &'a WikiCard,
+        subject: &'a Subject,
         depth: usize,
     },
 }
@@ -25,23 +27,23 @@ pub enum Row<'a> {
 struct Folder<'a> {
     /// By how they are sorted, with the name as people wrote it.
     folders: BTreeMap<String, (String, Folder<'a>)>,
-    pages: Vec<&'a WikiCard>,
+    pages: Vec<&'a Subject>,
 }
 
 /// Folders first, and everything by its name. What is in a folder that is `folded` is left out, unless it was closed a
 /// moment ago.
 pub fn rows<'a>(
-    cards: impl IntoIterator<Item = &'a WikiCard>,
+    subjects: impl IntoIterator<Item = &'a Subject>,
     folded: &HashSet<String>,
     just_closed: &dyn Fn(&str) -> bool,
 ) -> Vec<Row<'a>> {
     let mut root = Folder::default();
-    for card in cards {
-        let steps = card.folder.split('/').filter(|step| !step.is_empty());
+    for subject in subjects {
+        let steps = subject.main().folder.split('/').filter(|step| !step.is_empty());
         let folder = steps.fold(&mut root, |folder, step| {
             &mut folder.folders.entry(search_key(step)).or_insert_with(|| (step.into(), Folder::default())).1
         });
-        folder.pages.push(card);
+        folder.pages.push(subject);
     }
     let mut rows = Vec::new();
     root.put(&mut rows, "", 0, folded, just_closed);
@@ -66,19 +68,19 @@ impl<'a> Folder<'a> {
                 folder.put(rows, &path, depth + 1, folded, just_closed);
             }
         }
-        self.pages.sort_by_cached_key(|card| search_key(&card.name));
-        rows.extend(self.pages.into_iter().map(|card| Row::Page { card, depth }));
+        self.pages.sort_by_cached_key(|subject| search_key(&subject.main().name));
+        rows.extend(self.pages.into_iter().map(|subject| Row::Page { subject, depth }));
     }
 
     fn conflicts(&self) -> u32 {
         let below = self.folders.values().map(|(_, folder)| folder.conflicts());
-        below.chain(self.pages.iter().map(|card| card.open)).sum()
+        below.chain(self.pages.iter().map(|subject| subject.open())).sum()
     }
 }
 
 /// Every folder there is, also those that only have other folders in them.
-pub fn folders<'a>(cards: impl IntoIterator<Item = &'a WikiCard>) -> Vec<String> {
-    let all = rows(cards, &HashSet::new(), &|_| false).into_iter();
+pub fn folders<'a>(subjects: impl IntoIterator<Item = &'a Subject>) -> Vec<String> {
+    let all = rows(subjects, &HashSet::new(), &|_| false).into_iter();
     all.filter_map(|row| if let Row::Folder { path, .. } = row { Some(path) } else { None }).collect()
 }
 
@@ -91,32 +93,16 @@ pub fn fits(card: &WikiCard, words: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use hub_client::protocol::Audience;
-    use jiff::Timestamp;
-    use uuid::Uuid;
 
     use super::*;
-
-    fn card(folder: &str, name: &str) -> WikiCard {
-        WikiCard {
-            of: Audience::Home,
-            id: Uuid::now_v7(),
-            folder: folder.into(),
-            name: name.into(),
-            about: "What we know about it".into(),
-            changed_at: Timestamp::UNIX_EPOCH,
-            changed_by: None,
-            always: false,
-            lines: 1,
-            open: 0,
-        }
-    }
+    use crate::subject::tests::card;
 
     fn drawn(rows: &[Row<'_>]) -> Vec<String> {
         let line = |row: &Row<'_>| match row {
             Row::Folder { name, depth, is_open, .. } => {
                 format!("{}{name}{}", " ".repeat(*depth), if *is_open { "/" } else { "" })
             }
-            Row::Page { card, depth } => format!("{}{}", " ".repeat(*depth), card.name),
+            Row::Page { subject, depth } => format!("{}{}", " ".repeat(*depth), subject.main().name),
         };
         rows.iter().map(line).collect()
     }
@@ -124,28 +110,31 @@ mod tests {
     #[test]
     fn pages_stand_in_their_folders() {
         let cards = [
-            card("", "Wi-Fi"),
-            card("House/Kitchen", "Dishwasher"),
-            card("house", "Boiler"),
-            card("Family", "Émilie"),
-            card("Family", "Emma"),
-            card("House", "Address"),
+            ("", "Wi-Fi"),
+            ("House/Kitchen", "Dishwasher"),
+            ("house", "Boiler"),
+            ("Family", "Émilie"),
+            ("Family", "Emma"),
+            ("House", "Address"),
         ];
-        let all = rows(&cards, &HashSet::new(), &|_| false);
+        let cards = cards.map(|(folder, name)| card(Audience::Home, folder, name));
+        let subjects = |cards: &[WikiCard]| -> Vec<Subject> { cards.iter().cloned().map(Subject::alone).collect() };
+        let pages = subjects(&cards);
+        let all = rows(&pages, &HashSet::new(), &|_| false);
         assert_eq!(
             drawn(&all),
             ["Family/", " Émilie", " Emma", "House/", " Kitchen/", "  Dishwasher", " Address", " Boiler", "Wi-Fi"]
         );
         let folded = HashSet::from(["House".to_owned()]);
-        let shown = |just_closed: bool| drawn(&rows(&cards, &folded, &|_| just_closed));
+        let shown = |just_closed: bool| drawn(&rows(&pages, &folded, &|_| just_closed));
         assert_eq!(shown(false), ["Family/", " Émilie", " Emma", "House", "Wi-Fi"]);
         assert_eq!(shown(true).len(), all.len());
-        assert_eq!(folders(&cards), ["Family", "House", "House/Kitchen"]);
+        assert_eq!(folders(&pages), ["Family", "House", "House/Kitchen"]);
 
         // A folder says what waits for somebody in it, also deep down.
         let cards = cards.map(|card| WikiCard { open: u32::from(card.name.starts_with(['D', 'B'])), ..card });
         let in_folder = |row: &Row<'_>| if let Row::Folder { conflicts, .. } = row { Some(*conflicts) } else { None };
-        let conflicts: Vec<u32> = rows(&cards, &folded, &|_| true).iter().filter_map(in_folder).collect();
+        let conflicts: Vec<u32> = rows(&subjects(&cards), &folded, &|_| true).iter().filter_map(in_folder).collect();
         assert_eq!(conflicts, [0, 2, 1]);
         assert!(fits(&cards[3], "emilie know") && !fits(&cards[3], "emma"));
     }

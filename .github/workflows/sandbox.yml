@@ -23,7 +23,7 @@ jobs:
           (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion') | Select-Object ProductName, DisplayVersion, CurrentBuild, UBR, EditionID | Format-List
           Test-Path C:\Windows\System32\processmodel.dll
           cargo --version
-      - run: cargo build --workspace
+      - run: cargo build
         env:
           RUSTUP_TOOLCHAIN: stable
       - run: |
@@ -37,6 +37,6 @@ jobs:
           & $tools\git\bin\bash.exe -c 'echo $BASH_VERSION; uname -a; git --version'
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: .\target\debug\trial.exe C:\homehub-trial
+      - run: .\target\debug\trial.exe
         env:
           TRIAL_NEW_BASH: C:\homehub-trial\tools\git\bin\bash.exe

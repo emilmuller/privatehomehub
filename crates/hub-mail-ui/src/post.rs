@@ -4,16 +4,16 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::{App, ClipboardItem, Context, Entity};
+use gpui_kit::{App, ClipboardItem, Context, Entity, Task};
 use hub_app::{
     About, Account, Deed, Front, Live, LiveAbout, Loaded, Nudge, Says, did_not_work, end_live, gone, keep, line, nudge,
-    on_change, online, set_badge, show_live, shows_live, went_wrong, words::many,
+    on_change, online, online_aside, set_badge, show_live, shows_live, went_wrong, words::many,
 };
-use hub_client::Session;
 use hub_client::protocol::{
     contacts::{CONTACTS, KNOWN},
-    mail::{Change, Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, Mailbox, NewMail, Template},
+    mail::{Change, Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, MailAccess, Mailbox, NewMail, Template},
 };
+use hub_client::{Error, Session};
 use hub_ui::Icon;
 use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
@@ -92,9 +92,31 @@ impl Post {
         Loaded::fetch(cx, |this: &mut Self| &mut this.mailboxes, async move { session.mailboxes().await });
     }
 
+    /// Chooses how much the assistant may do with a mailbox. It shows at once, and not any more if that could not be saved.
+    pub fn let_assistant(&mut self, id: Uuid, access: MailAccess, cx: &mut Context<Self>) -> Task<Result<(), Error>> {
+        let mailbox = self.mailboxes.ready_mut().and_then(|all| all.iter_mut().find(|mailbox| mailbox.id == id));
+        let Some(mailbox) = mailbox else { return Task::ready(Ok(())) };
+        mailbox.details.access = access;
+        let (session, details) = (Account::session(cx), mailbox.details.clone());
+        cx.notify();
+        let answer = online(cx, async move { session.change_mailbox(id, &details).await.map(drop) });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            if answer.is_err() {
+                let _ = this.update(cx, |_, cx| Self::load_mailboxes(cx));
+            }
+            answer
+        })
+    }
+
+    /// Asks the hub for something. A page that opens only waits for it the first time: later there is what was there before.
+    fn ask<T: Send + 'static>(&self, cx: &App, call: impl Future<Output = T> + Send + 'static) -> Task<T> {
+        if self.mailboxes.ready().is_some() { online_aside(cx, call) } else { online(cx, call) }
+    }
+
     fn count(&self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.mail_counts().await });
+        let answer = self.ask(cx, async move { session.mail_counts().await });
         cx.spawn(async move |this, cx| {
             let Ok(counts) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
@@ -109,7 +131,7 @@ impl Post {
 
     fn load_labels(&self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.mail_labels().await });
+        let answer = self.ask(cx, async move { session.mail_labels().await });
         cx.spawn(async move |this, cx| {
             let Ok(labels) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
@@ -122,7 +144,7 @@ impl Post {
 
     fn load_templates(&self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.mail_templates().await });
+        let answer = self.ask(cx, async move { session.mail_templates().await });
         cx.spawn(async move |this, cx| {
             let Ok(templates) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
@@ -149,7 +171,7 @@ impl Post {
         self.asked += 1;
         let asked = self.asked;
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.mail_drafts().await });
+        let answer = self.ask(cx, async move { session.mail_drafts().await });
         // One that is there although the hub had deleted it by now is there because somebody took that back.
         let known: Vec<Uuid> = self.deleted.iter().filter(|(_, is_done)| **is_done).map(|(id, _)| *id).collect();
         cx.spawn(async move |this, cx| {
@@ -249,7 +271,7 @@ impl Post {
         }
         self.asks = true;
         let (session, find) = (Account::session(cx), FindNews { after: self.newest });
-        let answer = online(cx, async move { session.mail_news(&find).await });
+        let answer = self.ask(cx, async move { session.mail_news(&find).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -259,7 +281,8 @@ impl Post {
                     for mail in news.mails.into_iter().filter(|mail| mail.unread) {
                         match &mail.code {
                             Some(code) if shows_live(LiveAbout::Codes, cx) => show_code(code, &mail, cx),
-                            _ if mail.kind == Kind::ForYou => tell(mail, cx),
+                            // The assistant decides whether they hear of it.
+                            _ if mail.kind == Kind::ForYou && !mail.is_handled => tell(mail, cx),
                             _ => {}
                         }
                     }
@@ -365,7 +388,7 @@ fn tell(mail: NewMail, cx: &mut App) {
     let new = Nudge {
         id: format!("mail-{thread}").into(),
         about: About::Mail,
-        says: Says::from(mail.from.called().to_owned(), subject, "New mail"),
+        says: Says::from(mail.from.called().to_owned(), subject, "New email"),
         open: Rc::new(move |cx| show_thread(thread, cx)),
         or: None,
     };
@@ -376,5 +399,5 @@ fn tell(mail: NewMail, cx: &mut App) {
 fn says_something(draft: &Draft) -> bool {
     let content = &draft.content;
     let is_begun = draft.thread.is_none() && !(content.to.is_empty() && content.subject.trim().is_empty());
-    is_begun || !content.text.trim().is_empty() || !draft.files.is_empty() || content.answer.is_some()
+    is_begun || !content.text.trim().is_empty() || !draft.files.is_empty() || content.is_for_calendars()
 }

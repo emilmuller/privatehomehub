@@ -15,7 +15,7 @@ use std::{
 use anyhow::{Context, ensure};
 use clap::{Parser, Subcommand};
 use hub_blobs::Key;
-use hub_release::{Download, Fingerprint, Package, Part, Release, ReleaseKey, Sealed, TARGET, Version};
+use hub_release::{Download, FROM, Fingerprint, Package, Part, Release, ReleaseKey, Sealed, TARGET, Version};
 use jiff::Timestamp;
 
 const RELEASE: &str = "release.json";
@@ -214,7 +214,12 @@ fn describe(folder: &Path, version: Version, news: &Path) -> anyhow::Result<()> 
         }
     }
     ensure!(!packages.is_empty(), "there are no packages in {}", folder.display());
-    let release = Release { version, made: Timestamp::now(), news, packages, extras };
+    let from = FROM.map(str::parse::<Version>).transpose()?;
+    ensure!(
+        from.as_ref().is_none_or(|from| *from < version),
+        "version {version} can't need itself or a later one first"
+    );
+    let release = Release { version, made: Timestamp::now(), from, news, packages, extras };
     fs::write(folder.join(UNSIGNED), serde_json::to_vec_pretty(&release)?)?;
     print(&release);
     Ok(())
@@ -251,6 +256,9 @@ fn downloads(release: &Release) -> impl Iterator<Item = &Download> {
 fn print(release: &Release) {
     println!("Version {} of {}", release.version, release.made);
     release.news.iter().for_each(|line| println!("  {line}"));
+    if let Some(from) = &release.from {
+        println!("  Hubs older than {from} install that version first");
+    }
     for Download { file, size, fingerprint } in downloads(release) {
         println!("{:>8.1} MB  {fingerprint}  {file}", *size as f64 / 1e6);
     }
@@ -282,8 +290,8 @@ mod tests {
         pack(Part::App, windows, &built, &out).unwrap();
         fs::write(out.join("PrivateHomeHubSetup.exe"), "").unwrap();
         let files = here.join("files");
-        fs::create_dir_all(files.join("moon")).unwrap();
-        fs::write(files.join("moon/moon.jpg"), "a picture").unwrap();
+        fs::create_dir_all(files.join("noise-cancellation")).unwrap();
+        fs::write(files.join("noise-cancellation/noise.onnx"), "a model").unwrap();
         fs::write(built.join("homehub-diagrams.exe"), "a program").unwrap();
         extras(&files, &built, windows, &out).unwrap();
 
@@ -301,7 +309,7 @@ mod tests {
         assert_eq!(release.news, ["Snow on the first page", "Faster"]);
         assert_eq!(release.packages.len(), 2);
         let names: Vec<&str> = release.extras.iter().map(|extra| extra.file.as_str()).collect();
-        assert_eq!(names, ["extra-diagrams-x86_64-pc-windows-msvc.tar.zst", "extra-moon.tar.zst"]);
+        assert_eq!(names, ["extra-diagrams-x86_64-pc-windows-msvc.tar.zst", "extra-noise-cancellation.tar.zst"]);
         let hub = &release.package_for(Part::Hub, windows).unwrap().download;
         hub_release::unpack(&out.join(&hub.file), &here.join("programs")).unwrap();
         assert_eq!(fs::read_dir(here.join("programs")).unwrap().count(), 5);

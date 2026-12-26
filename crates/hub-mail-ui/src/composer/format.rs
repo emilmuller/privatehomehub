@@ -114,7 +114,9 @@ impl Composer {
 
     /// The keys that work while somebody writes the text.
     pub(super) fn with_format_keys(&self, text: impl IntoElement, cx: &mut Context<Self>) -> AnyElement {
+        // The words begin exactly below those of the subject.
         div()
+            .ml(px(-10.))
             .key_context(WRITING)
             .on_action(cx.listener(|this, _: &MakeBold, window, cx| this.format(Format::Bold, window, cx)))
             .on_action(cx.listener(|this, _: &MakeItalic, window, cx| this.format(Format::Italic, window, cx)))
@@ -191,7 +193,7 @@ impl Render for LinkForm {
             .child(dialog_buttons(
                 Button::new("put-link", "Save")
                     .primary()
-                    .disabled(!is_ready)
+                    .needs((!is_ready).then_some("Enter a link"))
                     .on_click(cx.listener(|this, _, window, cx| this.put(window, cx))),
                 Button::new("no-link", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,

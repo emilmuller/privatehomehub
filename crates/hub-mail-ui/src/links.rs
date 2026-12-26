@@ -1,8 +1,9 @@
 //! Links in mail. Whoever wants to trick somebody lets them read one address and opens another.
 
 use gpui_kit::{App, Window};
+use hub_app::open_address;
 use hub_chat_ui::links::is_safe;
-use hub_client::protocol::mail::{Doubt, Mail};
+use hub_client::protocol::mail::{Doubt, Mail, Party};
 use hub_ui::Sure;
 
 /// What counts for the links in a mail.
@@ -21,6 +22,12 @@ impl Sender {
             has_doubts: !mail.doubts.is_empty(),
             is_suspicious: mail.doubts.iter().any(Doubt::is_grave),
         }
+    }
+
+    /// Whoever sent something that nobody has looked at yet. Its word does not count.
+    pub fn unknown(from: Option<&Party>) -> Self {
+        let site = from.and_then(|from| hub_sites::site_of_mail(&from.address));
+        Self { site, has_doubts: true, is_suspicious: false }
     }
 
     /// Why somebody should think before they open a link with these words: a title, and what is wrong.
@@ -55,10 +62,10 @@ pub fn follow(words: &str, address: &str, sender: &Sender, window: &mut Window, 
         return;
     }
     match sender.question(words, address) {
-        None => cx.open_url(address),
+        None => open_address(address, cx),
         Some((title, why)) => {
             let to = address.to_owned();
-            Sure::warn(title, why, "Open link", "Cancel", move |cx| cx.open_url(&to), window, cx);
+            Sure::warn(title, why, "Open link", "Cancel", move |cx| open_address(&to, cx), window, cx);
         }
     }
 }

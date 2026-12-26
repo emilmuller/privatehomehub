@@ -125,7 +125,7 @@ impl Page {
         if !beside.is_there() && shown.is_none() {
             self.preview = None;
         }
-        beside.lay(talk, self.preview.clone(), cx)
+        beside.lay(talk, self.preview.clone())
     }
 
     /// Shows the folder itself.

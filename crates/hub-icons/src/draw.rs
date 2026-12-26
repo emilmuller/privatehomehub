@@ -3,7 +3,7 @@
 use std::{collections::HashMap, f32::consts::TAU, fmt::Write as _};
 
 use crate::{
-    Layer, Lead,
+    Layer,
     read::{Color, Corner, Form, Icon, Paint, Point, Shape},
 };
 
@@ -17,8 +17,8 @@ pub fn svg(icon: &Icon, colors: &HashMap<&'static str, Color>, pixels: u32, laye
     let mut canvas = Canvas { pixels, defs: String::new(), drawn: String::new() };
     let mut wide = 0.;
     match layer {
-        Layer::Colors(lead) if icon.has_colors() => {
-            in_colors(icon.painted().filter(|(shape, _)| has_room(shape)), colors, lead, &mut canvas);
+        Layer::Colors if icon.has_colors() => {
+            in_colors(icon.painted().filter(|(shape, _)| has_room(shape)), colors, &mut canvas);
         }
         Layer::Part(number) | Layer::PartLight(number) => {
             if let Some((shape, _)) = icon.painted().nth(number).filter(|(shape, _)| has_room(shape)) {
@@ -40,7 +40,6 @@ pub fn svg(icon: &Icon, colors: &HashMap<&'static str, Color>, pixels: u32, laye
 fn in_colors<'a>(
     shapes: impl Iterator<Item = (&'a Shape, &'static str)>,
     colors: &HashMap<&'static str, Color>,
-    lead: Lead,
     canvas: &mut Canvas,
 ) {
     let pixels = canvas.pixels;
@@ -51,20 +50,24 @@ fn in_colors<'a>(
         if shape.front && pixels >= 20 {
             canvas.shadow(number, &behind, &outline);
         }
-        canvas.color(number, &colors[color].led_by(lead), &outline);
+        canvas.color(number, &colors[color].both(), &outline);
         behind.push_str(&outline.in_color("#fff"));
     }
 }
 
 /// A painted shape without its color.
-struct Outline {
+pub struct Outline {
     /// Whether the color goes on its line or on what is in it.
     is_line: bool,
+    wide: f32,
+    /// Where it goes.
+    form: String,
+    /// The beginning of its drawing, without a color.
     path: String,
 }
 
 impl Outline {
-    fn of(shape: &Shape, pixels: u32) -> Self {
+    pub fn of(shape: &Shape, pixels: u32) -> Self {
         let wide = match shape.width {
             Some(wide) => stroke(wide * pixels as f32 / 24.),
             None if shape.form.is_closed() => 0.,
@@ -75,17 +78,33 @@ impl Outline {
         let is_line = wide > 0.;
         let look =
             if is_line { format!(r#"fill="none" stroke-width="{wide}""#) } else { r#"stroke="none""#.to_owned() };
-        Self { is_line, path: format!(r#"<path d="{path}" {look}"#) }
+        Self { is_line, wide, path: format!(r#"<path d="{path}" {look}"#), form: path }
     }
 
-    fn in_color(&self, color: &str) -> String {
+    pub fn in_color(&self, color: &str) -> String {
         format!(r#"{} {}="{color}"/>"#, self.path, if self.is_line { "stroke" } else { "fill" })
+    }
+
+    pub fn is_line(&self) -> bool {
+        self.is_line
+    }
+
+    /// Only the line around it.
+    pub fn edge(&self, color: &str, wide: f32) -> String {
+        format!(r#"<path d="{}" stroke="{color}" stroke-width="{wide}"/>"#, self.form)
+    }
+
+    /// The same shape in black, larger by half of this on all sides.
+    pub fn wider(&self, more: f32) -> String {
+        let fill = if self.is_line { "none" } else { "#000" };
+        format!(r##"<path d="{}" fill="{fill}" stroke="#000" stroke-width="{}"/>"##, self.form, self.wide + more)
     }
 }
 
 /// The version of lines, for places next to words. Returns how wide the lines are.
 fn in_lines(shapes: &[&Shape], layer: Layer, canvas: &mut Canvas) -> f32 {
-    let shapes: Vec<_> = shapes.iter().copied().filter(|shape| !matches!(shape.paint, Paint::Color(_))).collect();
+    let shapes: Vec<_> =
+        shapes.iter().copied().filter(|shape| matches!(shape.paint, Paint::Ink | Paint::Accent)).collect();
     // The parts hang together, so they share a grid.
     let grid = Grid::new(&shapes, canvas.pixels, line(canvas.pixels));
     for (number, shape) in shapes.iter().enumerate() {
@@ -105,7 +124,7 @@ fn in_lines(shapes: &[&Shape], layer: Layer, canvas: &mut Canvas) -> f32 {
         let is_here = match layer {
             Layer::Ink => shape.paint == Paint::Ink,
             Layer::Accent => shape.paint == Paint::Accent,
-            Layer::Shape | Layer::Colors(_) | Layer::Part(_) | Layer::PartLight(_) => true,
+            Layer::Shape | Layer::Colors | Layer::Part(_) | Layer::PartLight(_) => true,
         };
         if is_here {
             // Something filled is as large as it was drawn, so it has no line around it.
@@ -196,7 +215,7 @@ struct Grid {
 
 impl Grid {
     fn new(shapes: &[&Shape], pixels: u32, line: f32) -> Self {
-        let is_action = shapes.iter().all(|shape| !matches!(shape.paint, Paint::Color(_)));
+        let is_action = shapes.iter().all(|shape| matches!(shape.paint, Paint::Ink | Paint::Accent));
         // The area that is used is as wide as needed for a line in its middle to begin where a pixel begins. Shapes in
         // a color have an edge there instead.
         let used = pixels as f32 - if is_action { (pixels as f32 - line).rem_euclid(2.) } else { (pixels % 2) as f32 };
@@ -353,7 +372,7 @@ fn round_shape(center: Point, r: f32) -> String {
 }
 
 impl Form {
-    fn is_closed(&self) -> bool {
+    pub fn is_closed(&self) -> bool {
         match self {
             Self::Line { closed, .. } | Self::Curve { closed, .. } => *closed,
             Self::Circle { .. } | Self::Gear { .. } => true,

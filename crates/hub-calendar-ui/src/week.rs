@@ -132,7 +132,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
                             .when(!bar.continues_before, |this| this.rounded_l(radius))
                             .when(!bar.continues_after, |this| this.rounded_r(radius))
                             .bg(tint.solid)
-                            .hover(|this| this.opacity(0.88))
+                            .hover(|this| this.bg(tint.solid_hover))
                             .text_caption(&style)
                             .text_color(tint.on_solid)
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
@@ -293,7 +293,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
         .rounded_full()
         .text_subtitle(&style)
         .text_as_large_as(pt(18.))
-        .when(is_today, |this| this.bg(c.accent).text_color(c.on_accent))
+        .when(is_today, |this| this.bg(c.accent_ground).text_color(c.on_accent))
         .child(day.day().to_string());
     let moon = light.moon.draw(px(13.), lit, unlit);
     let heading = div()
@@ -330,6 +330,8 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
     heading
         .flex_col()
         .gap(px(2.))
+        .rounded(style.metrics.control_radius)
+        .hover(|this| this.bg(c.subtle_hover))
         .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx)))
         .child(div().flex().items_center().gap(px(5.)).child(name).child(moon))
         .child(div().flex().items_center().gap(px(9.)).child(number).children(marks(
@@ -491,7 +493,7 @@ fn column(
         .h_full()
         .border_l_1()
         .border_color(c.divider)
-        .when(weekend, |this| this.bg(c.subtle_pressed.opacity(0.6)))
+        .when(weekend, |this| this.bg(c.subtle_hover.opacity(0.4)))
         .child(page.sky.on(day, &page.zone, cx).shade(night))
         .children(slots)
         // Behind the events, so that it does not cross out their names.
@@ -588,9 +590,9 @@ fn draw_block(
         .rounded(radius)
         .bg(tint.soft)
         .hover(|this| this.bg(tint.soft_hover))
-        .when(tentative, |this| this.border_1().border_dashed().border_color(tint.solid))
+        .when(tentative, |this| this.border_1().border_dashed().border_color(tint.plain))
         .text_color(tint.text)
-        .child(div().absolute().left_0().top_0().bottom_0().w(px(4.)).bg(tint.solid))
+        .child(div().absolute().left_0().top_0().bottom_0().w(px(4.)).bg(tint.plain))
         .child(
             div()
                 .flex()

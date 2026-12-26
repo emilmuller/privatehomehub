@@ -38,7 +38,7 @@ pub struct Offer {
     pub is_told: bool,
     /// The sizes it can have. Plain rules take the first one.
     pub sizes: &'static [HomeSize],
-    /// When this person chose it elsewhere, such as a theme in the settings or a photo in the album. They expect to see
+    /// When this person chose it elsewhere, such as a photo in the album. They expect to see
     /// it, so it is always there, until they decide something else.
     pub chosen_at: Option<Timestamp>,
 }
@@ -108,14 +108,13 @@ pub(crate) fn kind_name(kind: HomeKind) -> &'static str {
     match kind {
         HomeKind::Day => "day",
         HomeKind::Notice => "notice",
-        HomeKind::Private => "private",
         HomeKind::Upcoming => "upcoming",
         HomeKind::Schedule => "schedule",
         HomeKind::Weather => "weather",
         HomeKind::House => "house",
         HomeKind::Screen => "screen",
         HomeKind::Photo => "photo",
-        HomeKind::Theme => "theme",
+        HomeKind::Earth => "earth",
         HomeKind::SetUp => "set_up",
         HomeKind::Other => "other",
     }

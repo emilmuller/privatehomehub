@@ -9,18 +9,19 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, ToShare, audiences, every_minute, failure, on_change, online, seen_by, seen_by_icon,
-    seen_by_means, seen_by_option, share, visible_to,
+    AccessChip, Account, Loaded, ToShare, audiences, every_minute, failure, on_change, online, seen_by_means,
+    seen_by_option, share, visible_to,
     words::{ago, capital},
 };
 use hub_client::protocol::{
     Audience,
     homes::WIKI,
+    search::Named,
     wiki::{NewWikiMemo, WikiMemo},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar, in_order,
-    page_column, screen, smooth,
+    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, StyledText, Tone,
+    Toolbar, in_order, page_column, screen, smooth,
 };
 use uuid::Uuid;
 
@@ -189,8 +190,7 @@ impl Memories {
         let style = cx.style();
         let c = &style.colors;
         let (id, of) = (memo.id, memo.of);
-        let mut about = vec![seen_by(of, cx).to_string()];
-        about.extend(memo.by.clone());
+        let mut about: Vec<String> = memo.by.iter().cloned().collect();
         about.push(ago(memo.at));
         if memo.outside {
             about.push("From outside your home".into());
@@ -242,8 +242,8 @@ impl Memories {
                             .gap(px(5.))
                             .text_caption(&style)
                             .text_color(c.text_tertiary)
-                            .child(seen_by_icon(of).size(px(12.)).flex_none())
-                            .child(capital(&about.join(" · "))),
+                            .child(AccessChip::new(("access", id.as_u64_pair().1), Named::memory(id), of).plain())
+                            .child(format!("· {}", capital(&about.join(" · ")))),
                     ),
             )
             .children(origin)
@@ -351,7 +351,7 @@ impl Render for Memories {
             .size_full()
             .scrolls()
             .track_scroll(&self.scroll)
-            .px(px(28.))
+            .px(PAGE_EDGE)
             .pt(px(18.))
             .pb(px(48.))
             .child(

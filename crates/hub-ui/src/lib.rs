@@ -1,15 +1,14 @@
 //! The look and feel of the desktop apps.
 //!
-//! The app is at home on the system it runs on: its font, its corners and its window buttons come from there. Its colours
-//! come from the theme that somebody chose, see [`wear`]. A plain one takes them from the system as well, together with the
-//! material behind its windows.
+//! The app is at home on the system it runs on: its font, its corners and its window buttons come from there. Whether
+//! it is light or dark, its accent color and the material behind its windows come from there as well.
 //!
 //! - What each colour means is written down in [`Colors`]. Pages never make up their own.
 //! - Colours, sizes and fonts come from `cx.style()`. Text gets them with [`StyledText`].
 //! - Things that belong together go in a [`Card`], or on [`glass`] in front of a picture. A [`Tile`] leads somewhere.
 //! - The light of a day, from night to night, is in [`daylight`].
 //! - What the graphics card draws and what moves by itself is a [`live::Live`].
-//! - What appears uses [`motion::Rise`]. Controls bring their own movement.
+//! - What appears uses [`motion::Appears`]. Controls bring their own movement.
 //! - One page takes the place of another with [`turns`], which waits until the next one is there.
 //! - A page about somebody has the colors of their picture behind its top, see [`screen_about`].
 //! - What is longer than its place uses [`Scrolls`], which brings a bar that shows where you are.
@@ -18,11 +17,14 @@
 //! `macos` or `gnome` shows how it looks on another system.
 
 mod ambience;
+mod apart;
+mod app_icon;
 mod arranged;
 mod assistant_icon;
 mod busy;
 mod button;
 mod cancel;
+mod chat;
 mod cheer;
 mod choose;
 mod chosen;
@@ -47,21 +49,24 @@ mod focus;
 mod frame;
 mod glass;
 mod glide;
+mod ground;
 mod halo;
 mod home_tile;
 mod icon;
 mod icon_choice;
+mod in_front;
 mod in_view;
+mod knob;
 #[cfg(target_os = "windows")]
 mod known_folder;
 mod lasso;
 mod list_keys;
 pub mod live;
-mod mosaic;
 pub mod motion;
 mod moving;
 mod name;
 mod nearby;
+pub mod on_desktop;
 mod on_photo;
 mod order;
 mod outside;
@@ -74,32 +79,39 @@ mod people;
 mod picture;
 mod pull;
 mod region;
-mod scene;
 mod scroll;
 mod search;
 mod settle;
+mod shelf;
 mod shortcuts;
 mod sign;
 mod slider;
 mod smooth;
 mod spring;
 mod style;
+mod swatches;
 mod system;
 mod taskbar;
-mod theme_preview;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only Windows has such a taskbar"))]
+mod taskbar_field;
 mod tick;
 mod travel;
 mod turn;
 mod watch;
 mod window;
+mod window_glass;
 mod window_icon;
+mod writing;
 
 pub use ambience::screen_about;
+pub use apart::{Alone, Apart, Does, alone, apart};
+pub use app_icon::{AppIcon, IconStyle};
 pub use arranged::{Arranged, set_arranged};
-pub use assistant_icon::AssistantIcon;
+pub use assistant_icon::{AssistantIcon, AssistantLight};
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use cancel::cancel;
+pub use chat::{floats_below, messages, stays_above};
 pub use cheer::{Cheer, cheer};
 pub use choose::{
     Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
@@ -108,17 +120,21 @@ pub use choose::{
 pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
-pub use colors::{Colors, contrast, legible};
+pub use colors::{Colors, contrast, hue, legible};
 pub use copyable::Copyable;
 pub use details::{DetailRows, Details};
 pub use dialog::{
-    Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, dialog_room, open_beside, open_dialog,
-    open_one_beside,
+    Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content, dialog_room,
+    open_beside, open_dialog, open_one_beside,
 };
 pub use drag_picture::drag_picture;
-pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, open_list, with_list};
+pub use drawer::{
+    AfterClick, Beside, beside_list, close_list, hides_list, list_folds, list_room, observe_lists, open_list,
+    start_without_list, toggle_list, with_list,
+};
 pub use effects::{
-    AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_choice, init_effects,
+    AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_anywhere, effects_choice,
+    init_effects, when_effects_change,
 };
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use face_tabs::{FaceTab, FaceTabs};
@@ -128,77 +144,89 @@ pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
-    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, page_bounds, page_width, screen,
-    screen_behind, set_corner, set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item,
-    side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow,
+    Edge, KnownSides, Side, Toolbar, Tools, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,
+    page_width, screen, screen_behind, set_corner, set_rail, set_tabs, show_window_menu, side, side_heading, side_icon,
+    side_item, side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, tools_height, up_and_down,
     window_menu_button,
 };
-pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, raised, sheet, well};
+pub use glass::{
+    FLOATING_SHADOW, Glass, OnGlass, Touch, capsule, clear_glass, floating_sheet, glass, is_glass, pane, paper, raised,
+    sheet, well,
+};
 pub use glide::{glides, takes_steps};
+pub use ground::{ground, ground_for};
 pub use halo::halo;
-pub use home_tile::{HomeTile, TILE_NAME, TILE_RADIUS, large_number, tile_figure, tile_message, tile_name};
-pub use icon::{Assets, Icon, logo};
+pub use home_tile::{
+    HomeTile, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name, tile_number,
+    tile_picture, tile_row, tile_words,
+};
+pub use hub_glass::spark::Mood;
+pub use hub_icons::Look as IconLook;
+pub use icon::{Assets, Icon, SizedIcon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
+pub use in_front::{in_front, over_window};
 pub use in_view::InView;
 #[cfg(target_os = "windows")]
 pub use known_folder::screenshots_folder;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use list_keys::{ListKey, ListKeys, Rows};
-pub use mosaic::{Cell, Filled, Grid, MOST_COLUMNS, Mosaic, Shape, fill_page, mosaic, shape};
 pub use moving::MovingPicture;
 pub use name::AskName;
 pub use nearby::Nearby;
-pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
+pub use on_photo::{OnPhoto, by_night, main_row, on_photo, over_photo};
 pub use order::{Branch, Order, branches, in_order};
-pub use outside::{Backdrop, Place, Scene, Sky, Weather};
-pub use page::{PAGE_WIDTH, heading, note_width, page, page_column, row};
+pub use outside::{Backdrop, Place, Scene, Sky, Weather, expect_earth};
+pub use page::{PAGE_EDGE, PAGE_WIDTH, heading, note_width, page, page_column, row};
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, details_row, fold_arrow, front, head, name_and_time,
-    plate, progress_ring, progress_ring_on, quiet_badge, sign, two_lines, words_below,
+    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, behind_lines, details_row, fold_arrow, front, head,
+    icon_badge, name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, two_lines, words_below,
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
-pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, home_sign_of, together};
+pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, emoji_face, home_sign, together};
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
-pub use scene::expect_scene;
 pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
 pub use search::search_key;
 pub use settle::{Settles, Settling, settling};
+pub use shelf::{Shelf, Wide, shelf, stand};
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{JustClosed, Smooth, smooth};
 pub use spring::{Spring, Springs};
 pub use style::{
-    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
-    StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,
-    set_weather, wear, wide, worn,
+    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TEXT_FONTS,
+    TextSize, font_for_pictures, high, home_place, outlook, pt, set_night, set_place, set_weather, small_letters, wide,
 };
-pub use system::has_material;
+pub use swatches::{Swatch, Swatches};
+pub use system::{AccentColor, lets_through};
 pub use taskbar::{
     Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
     set_taskbar_marks, set_taskbar_tasks,
 };
-pub use theme_preview::ThemePreview;
+pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
 pub use tick::Tick;
 pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
-    CAN_STAY_ON_TOP, TitleBar, app_window_options, hide_from_captures, is_screen_taken, keep_on_top,
+    CAN_STAY_ON_TOP, TitleBar, app_window_options, hide_from_captures, is_screen_taken, keep_on_top, left_of_window,
     let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
-    see_through, set_title, take_clicks_in, window_buttons, window_options,
+    see_through, set_title, take_clicks_in, unused_for, window_buttons, window_options,
 };
-pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
+pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
+pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_emoji, set_window_face, set_window_icon};
+pub use writing::{SendButton, Sends, writing_bar, writing_field, writing_height, writing_line, writing_tool};
 
 use gpui_kit::App;
 
 /// Call once, right after the app has started with [`Assets`].
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    cx.set_tooltip_times(motion::TOOLTIPS);
     style::init(cx);
     on_photo::init(cx);
     dialog::init(cx);

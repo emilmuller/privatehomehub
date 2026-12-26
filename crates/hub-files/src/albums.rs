@@ -1,3 +1,4 @@
+use hub_index::Touch;
 use hub_protocol::{Album, Face, File, HubKey, NewAlbum, NewTag, Tag, Tagged, clean_name};
 use uuid::Uuid;
 
@@ -56,8 +57,9 @@ impl Files {
     pub async fn albums(&self, viewer: &Viewer) -> Result<Vec<Album>> {
         let rows: Vec<AlbumRow> = sqlx::query_as(
             "select a.id, a.audience, a.name, count(i.id) as count,
-                    (array_agg(i.id order by i.taken_at desc) filter (where i.id is not null))[1] as cover
-             from albums a
+                    (array_agg(i.id order by i.id = coalesce(c.stack, c.id) desc nulls last, i.taken_at desc)
+                        filter (where i.id is not null))[1] as cover
+             from albums a left join items c on c.id = a.cover
              left join album_items ai on ai.album = a.id
              left join items i on i.id = ai.item and i.trashed_at is null and (i.stack is null or i.stack = i.id
                  or not exists (select from album_items best where best.album = a.id and best.item = i.stack))
@@ -81,14 +83,15 @@ impl Files {
     }
 
     pub async fn create_album(&self, viewer: &Viewer, album: NewAlbum) -> Result<Album> {
-        let name = clean_name(&album.name)?;
+        let (name, audience) = (clean_name(&album.name)?, viewer.audience(album.space)?);
         let id: Uuid =
             sqlx::query_scalar("insert into albums (audience, name, created_by) values ($1, $2, $3) returning id")
-                .bind(viewer.audience(album.space)?)
+                .bind(audience)
                 .bind(&name)
                 .bind(viewer.user)
                 .fetch_one(&self.0.pool)
                 .await?;
+        viewer.touched(id, audience, Touch::Added);
         self.home_changed();
         Ok(Album { id, home: None, space: album.space, name, count: 0, cover: None, front: None })
     }
@@ -103,23 +106,42 @@ impl Files {
     }
 
     pub async fn rename_album(&self, viewer: &Viewer, album: Uuid, name: &str) -> Result<()> {
-        self.album_audience(viewer, album).await?;
+        let audience = self.album_audience(viewer, album).await?;
         sqlx::query("update albums set name = $2, named_by_hub = false where id = $1")
             .bind(album)
             .bind(clean_name(name)?)
             .execute(&self.0.pool)
             .await?;
+        viewer.touched(album, audience, Touch::Changed);
         self.home_changed();
         Ok(())
     }
 
+    /// Has a photo of the album stand for it.
+    pub async fn choose_cover(&self, viewer: &Viewer, album: Uuid, item: Uuid) -> Result<()> {
+        self.album_audience(viewer, album).await?;
+        let changed = sqlx::query(
+            "update albums set cover = $2, cover_by_hand = true
+             where id = $1 and exists (select from album_items where album = $1 and item = $2)",
+        )
+        .bind(album)
+        .bind(item)
+        .execute(&self.0.pool)
+        .await?;
+        if changed.rows_affected() == 0 { Err(FilesError::NotFound) } else { Ok(()) }
+    }
+
     /// Deletes the album. The photos stay. One of another home only disappears here.
     pub async fn delete_album(&self, viewer: &Viewer, album: Uuid) -> Result<()> {
-        match self.album_audience(viewer, album).await {
+        let audience = match self.album_audience(viewer, album).await {
             Err(FilesError::NotFound) => return self.hide_album(album).await,
             audience => audience?,
         };
-        sqlx::query("delete from albums where id = $1").bind(album).execute(&self.0.pool).await?;
+        let name: Option<String> = sqlx::query_scalar("delete from albums where id = $1 returning name")
+            .bind(album)
+            .fetch_optional(&self.0.pool)
+            .await?;
+        viewer.deleted(album, audience, ("album", &name.unwrap_or_default()));
         self.home_changed();
         Ok(())
     }
@@ -184,11 +206,12 @@ impl Files {
             .bind(item.id)
             .execute(&self.0.pool)
             .await?;
+        viewer.touched(album, audience, Touch::Changed);
         Ok(())
     }
 
     pub async fn remove_from_album(&self, viewer: &Viewer, album: Uuid, item: Uuid) -> Result<()> {
-        match self.album_audience(viewer, album).await {
+        let audience = match self.album_audience(viewer, album).await {
             Err(FilesError::NotFound) => return self.remove_from_album_elsewhere(album, item).await,
             audience => audience?,
         };
@@ -201,6 +224,7 @@ impl Files {
         .bind(item)
         .execute(&self.0.pool)
         .await?;
+        viewer.touched(album, audience, Touch::Changed);
         Ok(())
     }
 

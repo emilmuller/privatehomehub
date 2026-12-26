@@ -5,6 +5,7 @@
 
 mod history;
 mod invitations;
+mod inviting;
 
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,7 @@ use crate::{accounts::Service, calendar::EventDetails, contacts::Known};
 
 pub use history::{Author, Deed, Did, MailActivity, MailDeed};
 pub use invitations::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, Told};
+pub use inviting::{Changed, EventGuest, GuestAnswer, GuestList, Heard, News, TellGuests, Tells};
 
 /// What changes when mail comes, goes or is sorted. The hub says it only to the person whose mail it is.
 pub const MAIL: &str = "mail";
@@ -56,6 +58,9 @@ pub struct MailboxDetails {
     /// Whether drafts are at the service as well, for other programs.
     #[serde(default = "yes")]
     pub syncs_drafts: bool,
+    /// Whether the AI looks at what somebody has sent and nobody has answered. See [`Reminder`].
+    #[serde(default = "yes")]
+    pub follows_up: bool,
 }
 
 /// An automatic reply, for a vacation. Everybody gets it once in a few days, and newsletters and programs never.
@@ -143,7 +148,7 @@ pub struct Folder {
 pub struct Label {
     pub id: Uuid,
     pub name: String,
-    /// As `#3f7ae0`.
+    /// As `#0088FF`, best one of [`COLORS`](crate::colors::COLORS).
     pub color: String,
     /// Conversations with something new.
     pub unread: u32,
@@ -222,6 +227,8 @@ pub enum Place {
     Flagged,
     /// Out of the inbox until some moment.
     Snoozed,
+    /// Those with a [`Reminder`], whatever folder they are in.
+    Awaiting,
     Sent,
     Archive,
     Spam,
@@ -247,6 +254,9 @@ pub struct Counts {
     pub updates: u32,
     pub news: u32,
     pub to_answer: u32,
+    /// Those in [`Place::Awaiting`].
+    #[serde(default)]
+    pub awaiting: u32,
 }
 
 /// A conversation in a list.
@@ -292,6 +302,22 @@ pub struct ThreadLine {
     pub is_doubtful: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_do: Option<ToDo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<Reminder>,
+}
+
+/// Somebody waits for an answer to what they have sent, and hears of it if there is none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reminder {
+    /// When the conversation comes back to the inbox if nobody has answered. It ends when somebody does.
+    pub at: Timestamp,
+    /// It has come back.
+    pub is_due: bool,
+    /// When they sent the last one.
+    pub sent_at: Timestamp,
+    /// What they wait for, such as `You asked whether Friday works`, if the AI noticed that by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// What somebody has to do because of a conversation, as the AI understood it.
@@ -304,6 +330,9 @@ pub struct ToDo {
     pub due: Option<Date>,
     #[serde(default)]
     pub is_done: bool,
+    /// The task on the lists of To-do. `None` if there are no lists, because the assistant took them away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Uuid>,
 }
 
 /// A reply that would fit, so that somebody only has to choose.
@@ -369,9 +398,20 @@ pub struct NewMail {
     pub beginning: String,
     pub kind: Kind,
     pub unread: bool,
+    /// The assistant handles it, and decides whether the person hears of it.
+    #[serde(default)]
+    pub is_handled: bool,
     /// The code in it to sign in somewhere, if it came just now. Somebody waits for it then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+}
+
+/// Whether something could be an email address.
+pub fn is_address(text: &str) -> bool {
+    let is_fine = |part: &str| {
+        !part.is_empty() && !part.contains(|c: char| c.is_whitespace() || c.is_control() || "<>,;\"()".contains(c))
+    };
+    text.split_once('@').is_some_and(|(name, domain)| is_fine(name) && is_fine(domain) && !domain.contains('@'))
 }
 
 /// Somebody with an email address.
@@ -474,6 +514,9 @@ pub struct Mail {
     /// What it asks them to come to, or has for their calendar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invitation: Option<Box<Invitation>>,
+    /// What somebody says in it to an invitation of the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest_answer: Option<Box<GuestAnswer>>,
 }
 
 /// What speaks against a mail. None of it is certain, so the mail stays where it is.
@@ -587,8 +630,12 @@ pub enum Change {
     ToAnswer(bool),
     /// Whether they did what there was to do. See [`ToDo`].
     Done(bool),
+    /// There was nothing to do in the first place, although the AI thought so.
+    NoToDo(bool),
     /// Out of the inbox until then. It comes back before that if somebody writes in it. Right away with no time.
     Snooze(Option<Timestamp>),
+    /// Somebody hears of it if nobody has answered them until then, or not any more. See [`Reminder`].
+    Remind(Option<Timestamp>),
     Label {
         label: Uuid,
         on: bool,
@@ -788,9 +835,9 @@ pub struct Draft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<Uuid>,
     pub state: DraftState,
-    /// The mail that goes out below the text, because this answers it or passes it on.
+    /// The mail that this answers or passes on. It goes out below the text, unless [`DraftContent::quotes`] says no.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quotes: Option<Uuid>,
+    pub original: Option<Original>,
     /// Whether the AI wrote it and nobody changed it since.
     pub by_ai: bool,
     /// Another program gave it colours, pictures between the words or something else that is lost once somebody changes the
@@ -804,6 +851,22 @@ pub struct Draft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remind_at: Option<Timestamp>,
     pub changed_at: Timestamp,
+}
+
+/// What a draft answers or passes on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Original {
+    pub is_passed_on: bool,
+    /// As in [`Mail::is_designed`].
+    #[serde(default)]
+    pub is_designed: bool,
+    /// The rest is only known as long as the mailbox still has it. What somebody passes on goes out in any case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Party>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Timestamp>,
 }
 
 /// Lets a draft go out.
@@ -830,12 +893,45 @@ pub struct DraftContent {
     pub bcc: Vec<Party>,
     pub subject: String,
     pub text: String,
+    /// Whether the signature of the mailbox goes out below the text.
+    #[serde(default = "yes")]
+    pub signs: bool,
+    /// Whether the mail that this answers or passes on goes out below that.
+    #[serde(default = "yes")]
+    pub quotes: bool,
     /// What they agree to with it. The hub adds it to their calendar once the mail is out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<EventDetails>,
     /// What they say to the invitation in the mail that this answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<Answer>,
+    /// The event that it tells its guests about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tells: Option<Tells>,
+}
+
+impl DraftContent {
+    /// Nothing yet.
+    pub fn new(mailbox: Uuid) -> Self {
+        Self {
+            mailbox,
+            to: vec![],
+            cc: vec![],
+            bcc: vec![],
+            subject: String::new(),
+            text: String::new(),
+            signs: true,
+            quotes: true,
+            event: None,
+            answer: None,
+            tells: None,
+        }
+    }
+
+    /// Whether the hub writes most of it: an answer to an invitation, or an invitation.
+    pub fn is_for_calendars(&self) -> bool {
+        self.answer.is_some() || self.tells.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

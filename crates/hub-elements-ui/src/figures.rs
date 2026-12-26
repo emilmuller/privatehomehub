@@ -367,8 +367,8 @@ fn framed(id: gpui_kit::ElementId, larger: Larger, picture: Option<Arc<RenderIma
         .absolute()
         .top(px(4.))
         .right_0()
-        .invisible()
-        .group_hover(group.clone(), |this| this.visible())
+        .opacity(0.)
+        .group_hover(group.clone(), |this| this.opacity(1.))
         .flex()
         .p(px(2.))
         .rounded(px(8.))
@@ -384,6 +384,7 @@ fn framed(id: gpui_kit::ElementId, larger: Larger, picture: Option<Arc<RenderIma
         }));
     let frame = div()
         .id("figure")
+        .hover(|this| this.opacity(0.92))
         .w_full()
         .max_w(px(widest))
         .aspect_ratio(ratio)
@@ -484,7 +485,7 @@ fn fonts(style: &Style) -> Vec<String> {
     let families: &[&str] = match name.as_str() {
         name if name.starts_with("Segoe") => &["Segoe UI Variable", "Segoe UI"],
         name if name.starts_with("SF") || name.starts_with('.') => &["SF Pro", "Helvetica Neue"],
-        _ => &["Onest"],
+        _ => &["Inter"],
     };
     let others = families.iter().map(|&family| family.to_owned()).filter(|family| *family != name);
     std::iter::once(name.clone()).chain(others).collect()

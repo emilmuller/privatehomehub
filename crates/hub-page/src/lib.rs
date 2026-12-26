@@ -44,9 +44,11 @@ pub struct Look {
 /// that too. A page that somebody designed stays as it is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
-    /// How large the letters are, in points. Most letters of the page get this size, and all others stay as many times
-    /// larger or smaller than those.
+    /// How large the letters are, in points.
     pub size: f32,
+    /// How high the small ones among them are, such as an x. Most letters of the page get as high as these, because fonts
+    /// look differently large at the same size. All others stay as many times larger or smaller than those.
+    pub small: f32,
     /// How long a line may be, in points.
     pub line: f32,
     /// If they chose a font. It is used in place of those that the page asks for.
@@ -185,15 +187,32 @@ pub fn whole(
     letters: Vec<&'static [u8]>,
     highest: f32,
 ) -> Option<(u32, u32, Vec<u8>)> {
-    let draw = move || {
+    with_page(html, look, pictures, letters, move |drawing| drawing.whole(highest))
+}
+
+/// The words on it that nobody can read, because there is no room for them or something cuts them off. Those in an element
+/// with the attribute `data-apart` do not count, and one with `data-scrolls` hides nothing. Nothing is drawn for this.
+pub fn unread(html: String, look: Look, letters: Vec<&'static [u8]>) -> Option<Vec<String>> {
+    with_page(html, look, vec![], letters, Drawing::unread)
+}
+
+/// Pages can be as deep as they like, so each has a thread with room for that.
+fn with_page<T: Send + 'static>(
+    html: String,
+    look: Look,
+    pictures: Vec<Vec<u8>>,
+    letters: Vec<&'static [u8]>,
+    ask: impl FnOnce(&mut Drawing) -> Option<T> + Send + 'static,
+) -> Option<T> {
+    let work = move || {
         let mut drawing = Drawing::new(&html, &letters)?;
         for (number, content) in pictures.into_iter().enumerate() {
             drawing.picture(number as u32, Some(content.into()));
         }
         drawing.look(look);
-        drawing.whole(highest)
+        ask(&mut drawing)
     };
-    let thread = std::thread::Builder::new().name("page".into()).stack_size(STACK).spawn(draw).ok()?;
+    let thread = std::thread::Builder::new().name("page".into()).stack_size(STACK).spawn(work).ok()?;
     thread.join().ok().flatten()
 }
 

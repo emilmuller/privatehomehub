@@ -1,6 +1,6 @@
 //! What the calendar knows about one person: what is on with them, and their birthday.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Window, div, px};
@@ -47,19 +47,35 @@ fn follow<V: 'static>(cx: &mut Context<V>, place: impl Fn(&mut V) -> &mut Loaded
     Loaded::follow_closely(cx, TOPICS, place, ahead, |known| shows_what_ai_made(&known.calendars));
 }
 
+/// Whom events are for.
+#[derive(Clone, Copy)]
+enum Whom {
+    Person(Uuid),
+    /// Whoever can see the calendars that they are in, such as a group.
+    Everyone(Audience),
+}
+
 /// What is still to come for somebody, the first thing first. Something that repeats counts once, the next time it is
 /// on.
 fn with<'a>(
-    person: Uuid,
+    whom: Whom,
     known: &'a next::Known,
     now: Timestamp,
     cx: &App,
 ) -> impl Iterator<Item = &'a Occurrence> + use<'a> {
     let mut seen = HashSet::new();
     let me = cx.global::<Account>().me.person.id;
-    let is_ahead = move |it: &&Occurrence| {
+    let is_for_them = move |it: &Occurrence| {
         let calendar = known.calendars.iter().find(|calendar| calendar.id == it.calendar);
-        (it.whose(calendar, me).contains(&person) || it.guests.iter().any(|guest| guest.contact == person))
+        match whom {
+            Whom::Person(id) => {
+                it.whose(calendar, me).contains(&id) || it.guests.iter().any(|guest| guest.contact == id)
+            }
+            Whom::Everyone(audience) => calendar.is_some_and(|calendar| calendar.audience == audience),
+        }
+    };
+    let is_ahead = move |it: &&Occurrence| {
+        is_for_them(it)
             && it.status != EventStatus::Cancelled
             && it.look != Look::Task { done: true }
             && it.ends_at > now
@@ -69,14 +85,23 @@ fn with<'a>(
 
 /// What is on with somebody in the next weeks.
 pub fn next_with(person: Uuid, cx: &mut App) -> Entity<With> {
+    ahead_for(Whom::Person(person), cx)
+}
+
+/// The same for the calendars of a group.
+pub fn next_in(audience: Audience, cx: &mut App) -> Entity<With> {
+    ahead_for(Whom::Everyone(audience), cx)
+}
+
+fn ahead_for(whom: Whom, cx: &mut App) -> Entity<With> {
     cx.new(|cx| {
         follow(cx, |this: &mut With| &mut this.known);
-        With { person, known: Loaded::Loading }
+        With { whom, known: Loaded::Loading }
     })
 }
 
 pub struct With {
-    person: Uuid,
+    whom: Whom,
     known: Loaded<next::Known>,
 }
 
@@ -84,7 +109,7 @@ impl With {
     /// Whether there is nothing to show, now that the hub has said so.
     pub fn is_empty(&self, cx: &App) -> bool {
         let now = ZonedDateTime::now().timestamp();
-        self.known.ready().is_none_or(|known| with(self.person, known, now, cx).next().is_none())
+        self.known.ready().is_none_or(|known| with(self.whom, known, now, cx).next().is_none())
     }
 }
 
@@ -95,11 +120,12 @@ impl Render for With {
             let line = |(index, it): (usize, &Occurrence)| {
                 let mut found = next::details(known, it.clone());
                 // Whose window it is, everybody knows. Only who else is there says something.
-                found.people.retain(|other| other.id != self.person);
+                if let Whom::Person(person) = self.whom {
+                    found.people.retain(|other| other.id != person);
+                }
                 next::line(index, false, found, &now, cx)
             };
-            let lines: Vec<_> =
-                with(self.person, known, now.timestamp(), cx).take(SHOWN).enumerate().map(line).collect();
+            let lines: Vec<_> = with(self.whom, known, now.timestamp(), cx).take(SHOWN).enumerate().map(line).collect();
             let style = cx.style();
             let nothing = lines.is_empty().then(|| {
                 // As far in as the lines.
@@ -117,13 +143,18 @@ impl Render for With {
 /// What comes next for everybody, for a page that shows them side by side.
 pub struct Everybody {
     known: Loaded<next::Known>,
+    /// What somebody has just ticked off. It stays in view for a moment.
+    ticked: Vec<Occurrence>,
 }
+
+/// How long that is.
+const LINGERS: Duration = Duration::from_millis(1600);
 
 pub fn next_for_everybody(cx: &mut App) -> Entity<Everybody> {
     cx.new(|cx| {
         follow(cx, |this: &mut Everybody| &mut this.known);
         every_minute(cx);
-        Everybody { known: Loaded::Loading }
+        Everybody { known: Loaded::Loading, ticked: Vec::new() }
     })
 }
 
@@ -135,7 +166,9 @@ impl Everybody {
         let known = self.known.ready();
         let lines: Vec<_> = known
             .into_iter()
-            .flat_map(|known| with(person, known, now.timestamp(), cx).take(IN_SHORT).map(move |it| (known, it)))
+            .flat_map(|known| {
+                with(Whom::Person(person), known, now.timestamp(), cx).take(IN_SHORT).map(move |it| (known, it))
+            })
             .enumerate()
             .map(|(index, (known, it))| next::short_line(index, next::details(known, it.clone()), &now, cx))
             .collect();
@@ -233,17 +266,26 @@ impl Everybody {
     /// Ticks something off, or takes the tick away again. It looks like that right away.
     pub fn tick(&mut self, task: &Occurrence, cx: &mut Context<Self>) {
         let Look::Task { done } = task.look else { return };
-        let is_it = |other: &Occurrence, task: &Occurrence| {
-            (other.calendar, other.event, other.starts_at) == (task.calendar, task.event, task.starts_at)
-                && other.title == task.title
-        };
         let mark = move |this: &mut Self, task: &Occurrence, done: bool| {
             let Loaded::Ready(known) = &mut this.known else { return };
-            for other in known.occurrences.iter_mut().filter(|other| is_it(other, task)) {
+            for other in known.occurrences.iter_mut().filter(|other| is_same(other, task)) {
                 other.look = Look::Task { done };
             }
         };
         mark(self, task, !done);
+        self.ticked.retain(|other| !is_same(other, task));
+        if !done {
+            self.ticked.push(task.clone());
+            let task = task.clone();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(LINGERS).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.ticked.retain(|other| !is_same(other, &task));
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         cx.notify();
         let call = online(cx, tasks::tick(&Account::session(cx), task));
         let task = task.clone();
@@ -258,6 +300,11 @@ impl Everybody {
         .detach();
     }
 
+    /// Whether somebody ticked it off a moment ago.
+    pub(crate) fn is_just_ticked(&self, task: &Occurrence) -> bool {
+        self.ticked.iter().any(|other| is_same(other, task))
+    }
+
     /// Everybody at home, whoever is signed in first.
     pub fn people(&self, cx: &App) -> Vec<Person> {
         let me = cx.global::<Account>().me.person.id;
@@ -265,6 +312,12 @@ impl Everybody {
         people.sort_by_key(|person| person.id != me);
         people
     }
+}
+
+/// Whether both are the same task, on the same day.
+fn is_same(one: &Occurrence, other: &Occurrence) -> bool {
+    (one.calendar, one.event, one.starts_at) == (other.calendar, other.event, other.starts_at)
+        && one.title == other.title
 }
 
 /// When somebody turns how old.

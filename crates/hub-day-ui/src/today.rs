@@ -173,6 +173,11 @@ impl Today {
         self.light.on(day, ZonedDateTime::now().time_zone(), cx)
     }
 
+    /// Whether the hub has said how the day is.
+    pub fn is_here(&self) -> bool {
+        self.day.is_some()
+    }
+
     /// Everything that is the matter, the most important first.
     pub fn notices(&self) -> Vec<Notice> {
         let all = self.day.iter().flat_map(|day| &day.notices);

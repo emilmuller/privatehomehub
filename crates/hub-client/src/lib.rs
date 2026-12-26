@@ -8,6 +8,7 @@
 //!
 //! All futures need a tokio runtime.
 
+mod access;
 mod accounts;
 mod ai;
 mod apps;
@@ -25,6 +26,7 @@ mod emergency;
 mod error;
 mod events;
 mod facts;
+mod features;
 mod files;
 mod find;
 mod front;
@@ -45,7 +47,6 @@ mod session;
 mod sign_in;
 mod sources;
 mod talk;
-mod themes;
 mod updates;
 mod wiki;
 
@@ -68,7 +69,6 @@ pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use session::{SavedSession, Session};
 pub use sign_in::PageSignIn;
 pub use talk::{Topic, Topics};
-pub use themes::LOOK;
 pub use updates::NewApp;
 
 use hub_protocol::{HubKey, HubLink};

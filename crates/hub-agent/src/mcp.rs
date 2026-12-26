@@ -57,9 +57,9 @@ const OFFERED: [(&str, bool); 11] = [
     ("query", false),
     ("change_data", false),
     ("agenda", false),
-    ("read_document", true),
-    ("browse_files", true),
-    ("read_page", true),
+    ("save_event", false),
+    ("delete_event", false),
+    (tools::OPEN, true),
     ("remember", true),
     ("notify", true),
     (USE_DEVICES, false),
@@ -82,7 +82,7 @@ describe it with COMMENT ON.";
 const WITH_PRIVATE: &str = "\
 The database “private” belongs only to the person you work for. What they share with only some of the people at home, such \
 as “Anna” or “Anna, Ben”, is in a database with that name. Do not put anything from these into home unless they \
-want that. search and read_page show what the hub's own AI has learned about them.";
+want that. search and open show what the hub's own AI has learned about them.";
 
 const WITHOUT_PRIVATE: &str = "You have no access to private things, so always use the database “home”.";
 
@@ -141,10 +141,14 @@ impl Server {
 
     fn tools(&self) -> Vec<McpTool> {
         let offered = OFFERED.iter().filter(|(name, _)| self.is_offered(name));
+        let places = tools::places(&self.account, &self.work().talk);
         let mut all: Vec<_> = offered
             .filter_map(|(name, _)| tools::find(name))
             .map(|tool| {
-                let definition = tool.definition();
+                let mut definition = tool.definition();
+                if tool.name() == tools::OPEN {
+                    definition.description.push_str(&places);
+                }
                 described(tool.name(), definition.description, definition.input, tool.changes())
             })
             .collect();
@@ -158,14 +162,14 @@ impl Server {
         all
     }
 
-    async fn call(&self, name: &str, input: Value) -> Result<String, Failure> {
+    async fn call(&self, name: &str, input: Value) -> Result<Vec<ContentBlock>, Failure> {
         if !self.is_offered(name) {
             return Err(Failure(format!("There is no tool called {name}, or this app may not use it")));
         }
         if name == ASK {
             let output = self.ask(serde_json::from_value(input)?).await?;
             self.note(vec![], None, "Answers of the assistant").await;
-            return Ok(output);
+            return Ok(vec![ContentBlock::text(output)]);
         }
         let is_open =
             |database: &Value| database.as_str().is_none_or(|name| Place::from(name.to_owned()) == Place::Home);
@@ -177,14 +181,20 @@ impl Server {
         if name == USE_DEVICES && tool.permission(&work, &input).await?.is_some() {
             return Err(Failure("This needs the person's approval, which only works in the hub's own app".into()));
         }
-        let output = work.doer.does(tool.run(&work, &input)).await?;
+        let output = tools::CALL.scope(String::new(), work.doer.does(tool.run(&work, &input))).await;
+        if tool.changes() {
+            self.account.show_changes();
+        }
+        let output = output?;
         if !output.secrecy.is_open() && !self.user.private {
             return Err(Failure("This app has no access to private things.".into()));
         }
         let title = hidden::text(&tool.title(&input));
         let deeds = if tool.changes() { vec![work.doer.deed] } else { vec![] };
         self.note(deeds, Some(title.clone()).filter(|_| !tool.changes()), &title).await;
-        Ok(output.text)
+        let pictures = work.extras_of("").pictures.into_iter();
+        let pictures = pictures.map(|picture| ContentBlock::image(picture.data, picture.media_type));
+        Ok(std::iter::once(ContentBlock::text(output.text)).chain(pictures).collect())
     }
 
     /// Lets the person read in Activity what the app looked at and changed. All of that has left the home with it.
@@ -219,6 +229,8 @@ impl Server {
         let mut work = Work::new(
             self.account.clone(),
             Talk {
+                source: None,
+                from_outside: false,
                 shown,
                 head: None,
                 secrecy: Secrecy::Own,
@@ -303,7 +315,7 @@ impl ServerHandler for Server {
     ) -> Result<CallToolResponse, ErrorData> {
         let input = request.arguments.map_or_else(|| json!({}), Value::Object);
         Ok(match self.call(&request.name, input).await {
-            Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+            Ok(content) => CallToolResult::success(content),
             Err(failure) => CallToolResult::error(vec![ContentBlock::text(failure.0)]),
         }
         .into())

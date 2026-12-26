@@ -6,7 +6,7 @@ use std::{
 };
 
 use hub_protocol::{
-    HubKey,
+    Circle, HubKey,
     ai::ChatAnswer,
     chats::{ChatOptions, Contact, PublicIdentity},
 };
@@ -50,8 +50,13 @@ impl View {
 
     /// How many messages this person has not seen, in all chats that are not muted.
     pub fn unread(&self) -> usize {
+        self.unread_in_each().map(|(_, unread)| unread).sum()
+    }
+
+    /// The same for each of those chats.
+    pub fn unread_in_each(&self) -> impl Iterator<Item = (Uuid, usize)> {
         let now = Timestamp::now();
-        self.chats.iter().filter(|chat| !chat.options.is_muted(now)).map(|chat| chat.unread).sum()
+        self.chats.iter().filter(move |chat| !chat.options.is_muted(now)).map(|chat| (chat.id, chat.unread))
     }
 }
 
@@ -62,6 +67,10 @@ pub struct ChatView {
     /// The name of the group, of the other person, or of those in a group without a name.
     pub title: String,
     pub emblem: Emblem,
+    /// The group at home that shares more than this chat.
+    pub group: Option<GroupView>,
+    /// The other home whose group it is. Only the people there can give it another name.
+    pub guest_of: Option<HubKey>,
     /// The person who looks at this comes last.
     pub members: Vec<MemberView>,
     /// The homes with people in the chat. That of the person who looks at this comes first.
@@ -126,6 +135,17 @@ impl ChatView {
     pub fn me(&self) -> Option<&MemberView> {
         self.members.iter().find(|member| member.is_me)
     }
+}
+
+/// The group at the home of the person who looks at a chat, for which the chat is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupView {
+    pub id: Uuid,
+    /// People of the group whom nobody in the chat has let in. That happens if somebody added them without an app that knows
+    /// the chat, such as through the AI.
+    pub missing: Vec<Uuid>,
+    /// People who come in as soon as they have opened the app for the first time.
+    pub waiting: Vec<Uuid>,
 }
 
 /// A home with people in the chat.
@@ -259,6 +279,10 @@ pub(crate) struct Names<'a> {
     pub contacts: &'a [Contact],
     pub row: &'a ChatRow,
     pub me: Address,
+    /// The group at this home whose chat it is, as the hub knows it.
+    pub group: Option<&'a Circle>,
+    /// People of the group whom this device is about to let in.
+    pub coming: Vec<Uuid>,
 }
 
 impl Names<'_> {
@@ -270,6 +294,17 @@ impl Names<'_> {
     fn other_home_of(&self, member: &Member) -> Option<String> {
         let home = || self.contact(member.address).map_or(&member.home, |contact| &contact.home).clone();
         (member.address.home != self.me.home).then(home)
+    }
+
+    fn group(&self) -> Option<GroupView> {
+        let known = self.row.state.group.as_ref().filter(|group| group.home == self.me.home)?;
+        let persons = |address| self.contact(address).and_then(|contact| contact.person);
+        let here: Vec<Uuid> = self.row.state.members.iter().filter_map(|member| persons(member.address)).collect();
+        // Without a name, it is always about the same people.
+        let named = self.group.filter(|group| group.name.is_some());
+        let mut missing = named.map(|group| group.people.clone()).unwrap_or_default();
+        missing.retain(|person| ![&here, &known.waiting, &self.coming].iter().any(|others| others.contains(person)));
+        Some(GroupView { id: known.id, missing, waiting: known.waiting.clone() })
     }
 
     /// The homes with people in the chat, this one first.
@@ -374,12 +409,16 @@ pub(crate) fn chat<'a>(
                 Body::Text { .. } | Body::Location { .. } | Body::Call { end: CallEnd::Missed, .. } | Body::Unreadable
             )
     };
+    // The same on all devices, also on one that has only now come in. Before it is in, it doesn't know better.
+    let quiet_since = Some(row.state.changed).filter(|changed| *changed != Timestamp::default()).unwrap_or(row.since);
     ChatView {
         id: row.id,
         kind: row.state.kind,
         title,
         emblem: row.state.emblem(),
         link: row.state.link.clone().filter(|_| !row.gone),
+        group: names.group(),
+        guest_of: row.state.group.as_ref().map(|group| group.home).filter(|home| *home != me.home),
         members,
         homes: names.homes(),
         unread: if row.gone { 0 } else { messages.iter().filter(is_new).count() },
@@ -394,7 +433,7 @@ pub(crate) fn chat<'a>(
         waits_for: (row.hub.as_ref().filter(|hub| hub.is_out_of_reach()))
             .and_then(|hub| names.home_with(hub.keeper))
             .filter(|_| !row.gone),
-        at: messages.last().map_or(row.since, |message| message.at),
+        at: messages.last().map_or(quiet_since, |message| message.at),
         messages: messages.into(),
         forgotten,
         growing: Vec::new(),

@@ -1,5 +1,5 @@
 //! Has the AI look at new mail: which part of the inbox it belongs into, what it is about in a line, whether somebody
-//! waits for an answer, and whether there is a date in it to remember.
+//! waits for an answer, and whether there is a date in it to remember. What the person sent is up to [`crate::awaiting`].
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -142,7 +142,11 @@ impl Mail {
                 waiting.insert(user);
             }
             for user in std::mem::take(&mut waiting) {
-                if let Err(error) = self.sort(user).await {
+                let sorted = self.sort(user).await;
+                // Also when nobody could sort it, because the assistant tells people about it then.
+                let handed = self.hand_over(user).await;
+                let read = if sorted.is_ok() { self.read_on(user).await } else { Ok(()) };
+                if let Err(error) = sorted.and(handed).and(read) {
                     tracing::info!("New mail is not sorted yet: {error:#}");
                     waiting.insert(user);
                 }
@@ -215,8 +219,17 @@ impl Mail {
             self.tell(user, hub_protocol::mail::MAIL);
             self.notices_changed(user);
         }
-        self.read_whole(user, &store).await?;
-        self.notices_changed(user);
+        Ok(())
+    }
+
+    /// What takes longer than sorting, so that nothing else waits for it.
+    async fn read_on(&self, user: Uuid) -> anyhow::Result<()> {
+        if self.is_used_by(user) {
+            let store = self.store(user).await?;
+            self.read_whole(user, &store).await?;
+            self.look_back(user, &store).await?;
+            self.notices_changed(user);
+        }
         Ok(())
     }
 

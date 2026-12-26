@@ -10,9 +10,10 @@ use uuid::Uuid;
 
 use crate::{
     Fronts, Offer, Worth, ask,
-    choose::{Last, MOST, Pick, Table, decided, say_once},
+    choose::{Last, MOST, Pick, Table, decided, panes, say_once},
 };
 
+use HomeKind::Photo;
 use HomeSize::{Background, Large, Medium, Small};
 
 fn offer(kind: HomeKind, worth: Worth, sizes: &'static [HomeSize]) -> Offer {
@@ -32,13 +33,13 @@ fn usual() -> Table {
         offer(HomeKind::Weather, Worth::Useful, &[Small, Medium, Large]),
         offer(HomeKind::House, Worth::Little, &[Small]),
         offer(HomeKind::Photo, Worth::Usual, &[Background, Medium]),
-        offer(HomeKind::Theme, Worth::Little, &[Background]),
+        offer(HomeKind::Earth, Worth::Little, &[Background]),
     ])
 }
 
 fn notice(id: &str, worth: Worth) -> Offer {
     let thing = HomeThing::new(HomeKind::Notice, id);
-    Offer::new(thing, id, &[Medium, Small]).worth(worth, "Something is late").sort(format!("notice:late:{worth:?}"))
+    Offer::new(thing, id, &[Medium]).worth(worth, "Something is late").sort(format!("notice:late:{worth:?}"))
 }
 
 fn pick(key: &str, size: HomeSize) -> Pick {
@@ -65,7 +66,7 @@ fn rules_show_what_is_worth_a_look() {
     // The house has nothing to say, and there is enough without it.
     let right = [("Day", Large), ("Weather", Small), ("Upcoming", Medium), ("Photo", Background)];
     assert_eq!(seen(&things), right.map(|(name, size)| (name.to_owned(), size)));
-    assert_eq!(others.iter().map(|other| other.name.as_str()).collect::<Vec<_>>(), ["House", "Theme"]);
+    assert_eq!(others.iter().map(|other| other.name.as_str()).collect::<Vec<_>>(), ["House", "Earth"]);
 }
 
 #[test]
@@ -77,14 +78,14 @@ fn there_is_always_something_in_the_background() {
     assert_eq!(behind(&table), ("Photo".into(), Background));
     // What was there before stays, if it is worth the same.
     table.offers[5].worth = Worth::Usual;
-    table.last.picks = vec![pick("theme", Background)];
-    assert_eq!(behind(&table), ("Theme".into(), Background));
-    // Somebody wants the photo in front, or none of them.
-    let wish = |show, size| Wish { show, size, place: None };
+    table.last.picks = vec![pick("earth", Background)];
+    assert_eq!(behind(&table), ("Earth".into(), Background));
+    // Somebody never wants to see the photo, or none of them.
+    let never = Wish { show: Some(false) };
     table.last.picks.clear();
-    table.wishes = HashMap::from([("photo".into(), wish(None, Some(Medium)))]);
-    assert_eq!(behind(&table), ("Theme".into(), Background));
-    table.wishes = ["photo", "theme"].map(|name| (name.into(), wish(Some(false), None))).into();
+    table.wishes = HashMap::from([("photo".into(), never)]);
+    assert_eq!(behind(&table), ("Earth".into(), Background));
+    table.wishes = ["photo", "earth"].map(|name| (name.into(), never)).into();
     assert_eq!(behind(&table), ("House".into(), Small));
 }
 
@@ -93,21 +94,13 @@ fn danger_is_above_everything() {
     let mut table = usual();
     table.offers.push(notice("Late", Worth::Urgent));
     table.offers.push(notice("Smoke", Worth::Danger));
-    let hidden = Wish { show: Some(false), ..Default::default() };
+    let hidden = Wish { show: Some(false) };
     table.wishes = HashMap::from([("notice:Smoke".into(), hidden)]);
     for picks in [table.by_rules(), table.until_chosen(), vec![pick("weather", Small)], vec![]] {
         let (things, _) = table.settle(&picks);
         assert_eq!((things[0].name.as_str(), things[0].urgent), ("Smoke", true));
         assert_eq!(things.iter().filter(|placed| placed.name == "Smoke").count(), 1);
     }
-}
-
-#[test]
-fn only_a_few_have_more_to_read() {
-    let mut table = usual();
-    table.offers.extend((0..6).map(|index| notice(&index.to_string(), Worth::Matters)));
-    let sizes: Vec<HomeSize> = table.by_rules().iter().map(|pick| pick.size).collect();
-    assert_eq!(sizes, [Large, Medium, Medium, Medium, Medium, Small, Small, Background]);
 }
 
 #[test]
@@ -133,7 +126,7 @@ fn only_news_changes_a_page_until_there_is_a_new_choice() {
     // The assistant left out the day, and that is no news.
     assert_eq!(names(&table.settle(&table.until_chosen()).0), ["Upcoming", "Weather", "House", "Photo"]);
     table.offers.push(notice("Bins", Worth::Matters));
-    table.offers.push(offer(HomeKind::SetUp, Worth::Useful, &[Small]));
+    table.offers.push(offer(HomeKind::SetUp, Worth::Useful, &[Medium]));
     table.offers[2].worth = Worth::Usual;
     table.offers.remove(3);
     let (things, _) = table.settle(&table.until_chosen());
@@ -156,53 +149,45 @@ fn what_is_urgent_is_there_whatever_was_chosen() {
 }
 
 #[test]
-fn what_somebody_decided_by_hand_counts_more() {
+fn what_somebody_always_or_never_wants_counts_more() {
     let mut table = usual();
-    let wish = |show, size, place| Wish { show, size, place };
-    table.wishes = HashMap::from([
-        ("house".into(), wish(Some(true), None, Some(0))),
-        ("weather".into(), wish(Some(false), None, None)),
-        ("upcoming".into(), wish(None, Some(Small), None)),
-        // It has no such size.
-        ("day".into(), wish(None, Some(Small), None)),
-        ("theme".into(), wish(Some(true), None, None)),
-    ]);
+    let wishes = [("house", true), ("weather", false), ("earth", true)];
+    table.wishes = wishes.map(|(name, show)| (name.into(), Wish { show: Some(show) })).into();
     let chosen = [pick("day", Large), pick("weather", Small), pick("upcoming", Large), pick("photo", Background)];
     let (things, others) = table.settle(&chosen);
-    let right = [("House", Small), ("Day", Large), ("Upcoming", Small), ("Theme", Background)];
+    let right = [("Day", Large), ("Upcoming", Large), ("House", Small), ("Earth", Background)];
     assert_eq!(seen(&things), right.map(|(name, size)| (name.to_owned(), size)));
-    assert_eq!(things[0].by, ChosenBy::Person);
-    assert_eq!(things[1].by, ChosenBy::Assistant);
-    // The photo was chosen, but the theme is there already.
+    assert_eq!(things[0].by, ChosenBy::Assistant);
+    assert_eq!(things[2].by, ChosenBy::Person);
+    // The photo was chosen, but the earth is there already.
     assert_eq!(others.iter().map(|other| other.name.as_str()).collect::<Vec<_>>(), ["Weather", "Photo"]);
 }
 
 #[test]
-fn what_somebody_takes_out_of_the_background_stays() {
-    let mut table = usual();
-    table.offers.extend((0..4).map(|index| notice(&index.to_string(), Worth::Matters)));
-    table.wishes = HashMap::from([("photo".into(), Wish { show: None, size: Some(Medium), place: None })]);
-    let is_there = |picks: &[Pick]| {
-        let placed = table.settle(picks).0;
-        assert_eq!(placed.iter().filter(|placed| placed.size != Background).count(), MOST);
-        placed.last().is_some_and(|last| last.name == "Theme")
-            && placed.iter().any(|placed| placed.name == "Photo" && placed.size == Medium)
-    };
-    assert!(is_there(&table.by_rules()));
-    // It was chosen while it was still in the background.
-    let notices = (0..4).map(|_| pick("notice:late:Matters", Medium));
-    let before = [pick("day", Large), pick("weather", Small), pick("photo", Background), pick("upcoming", Medium)];
-    assert!(is_there(&before.into_iter().chain(notices).collect::<Vec<_>>()));
-}
-
-#[test]
 fn a_page_stays_small() {
-    let mut table = table((0..12).map(|index| notice(&index.to_string(), Worth::Matters)).collect());
-    let many = vec![pick("notice:late:Matters", Medium); 12];
-    assert_eq!(table.settle(&many).0.len(), MOST);
-    // Everything urgent is more important than that.
-    table.offers = (0..12).map(|index| notice(&index.to_string(), Worth::Urgent)).collect();
-    assert_eq!(table.settle(&[]).0.len(), 12);
+    let screen = |index: usize| {
+        let thing = HomeThing::new(HomeKind::Screen, index);
+        Offer::new(thing, format!("Screen {index}"), &[Small]).worth(Worth::Useful, "It is new")
+    };
+    let mut table = usual();
+    table.offers.extend((0..6).map(screen));
+    let of = |things: &[HomePlaced]| panes(things.iter().map(|placed| &placed.thing).filter(|it| it.kind != Photo));
+    assert_eq!(of(&table.settle(&table.by_rules()).0), MOST);
+    let many: Vec<Pick> = (0..6).map(|index| pick(&format!("screen:{index}"), Small)).collect();
+    assert_eq!(names(&table.settle(&many).0), ["Screen 0", "Screen 1", "Screen 2", "Screen 3", "Photo"]);
+    // What somebody can do something about shares one place.
+    table.offers.extend((0..3).map(|index| notice(&index.to_string(), Worth::Matters)));
+    let notices = (0..3).map(|_| pick("notice:late:Matters", Medium));
+    let (things, _) = table.settle(&notices.chain(many).collect::<Vec<_>>());
+    assert_eq!(names(&things), ["0", "1", "2", "Screen 0", "Screen 1", "Screen 2", "Photo"]);
+    // One of them is enough for the others to come along, as far as there is room.
+    table.offers.push(notice("3", Worth::Matters));
+    let (things, _) = table.settle(&[pick("weather", Small), pick("notice:late:Matters", Medium), pick("day", Large)]);
+    assert_eq!(names(&things), ["Weather", "0", "1", "2", "Day", "Photo"]);
+    // What somebody asked for is there in any case.
+    let always = |index: usize| (format!("screen:{index}"), Wish { show: Some(true) });
+    table.wishes = (0..6).map(always).collect();
+    assert_eq!(of(&table.settle(&[]).0), 6);
 }
 
 #[test]
@@ -226,16 +211,16 @@ fn nobody_reads_the_same_twice() {
     assert_eq!(worth(&[], Some(snow("heavy-snow")), Useful, &none), (Usual, Little));
     assert_eq!(worth(&[snow("")], None, Matters, &none), (Usual, Matters));
     // Nobody reads what is hidden.
-    let hidden = HashMap::from([("day".into(), Wish { show: Some(false), ..Default::default() })]);
+    let hidden = HashMap::from([("day".into(), Wish { show: Some(false) })]);
     assert_eq!(worth(&[football()], None, Useful, &hidden), (Usual, Useful));
 }
 
 #[test]
 fn only_one_thing_is_in_the_background() {
     let table = usual();
-    let chosen = [pick("theme", Background), pick("photo", Background), pick("day", Large)];
+    let chosen = [pick("earth", Background), pick("photo", Background), pick("day", Large)];
     let (things, others) = table.settle(&chosen);
-    assert_eq!(names(&things), ["Day", "Theme"]);
+    assert_eq!(names(&things), ["Day", "Earth"]);
     assert!(others.iter().any(|other| other.name == "Photo"));
 }
 
@@ -243,28 +228,28 @@ fn only_one_thing_is_in_the_background() {
 fn what_somebody_chose_last_counts() {
     let at = |second: i64| Timestamp::from_second(second).unwrap();
     let mut table = usual();
-    let mut page = |photo: Option<i64>, theme: Option<i64>, wishes: &[(&str, Option<bool>, i64)]| {
+    let mut page = |photo: Option<i64>, earth: Option<i64>, wishes: &[(&str, Option<bool>, i64)]| {
         table.offers[4].chosen_at = photo.map(at);
-        table.offers[5].chosen_at = theme.map(at);
-        let wish = |show| Wish { show, ..Default::default() };
-        let wishes = wishes.iter().map(|(name, show, second)| ((*name).to_owned(), (wish(*show), at(*second))));
+        table.offers[5].chosen_at = earth.map(at);
+        let wishes =
+            wishes.iter().map(|(name, show, second)| ((*name).to_owned(), (Wish { show: *show }, at(*second))));
         table.wishes = decided(&table.offers, wishes.collect());
         let (things, _) = table.settle(&table.by_rules());
         let behind = things.last().unwrap();
         (behind.name.clone(), behind.wish.show)
     };
     let photo = |show| ("Photo".to_owned(), show);
-    let theme = |show| ("Theme".to_owned(), show);
+    let earth = |show| ("Earth".to_owned(), show);
     assert_eq!(page(None, None, &[]), photo(None));
-    assert_eq!(page(None, Some(1), &[]), theme(Some(true)));
+    assert_eq!(page(None, Some(1), &[]), earth(Some(true)));
     assert_eq!(page(Some(2), Some(1), &[]), photo(Some(true)));
-    assert_eq!(page(None, Some(2), &[("photo", Some(true), 1)]), theme(Some(true)));
+    assert_eq!(page(None, Some(2), &[("photo", Some(true), 1)]), earth(Some(true)));
     assert_eq!(page(None, Some(2), &[("photo", Some(true), 3)]), photo(Some(true)));
     // They hid it before they chose another one.
-    assert_eq!(page(None, Some(2), &[("theme", Some(false), 1)]), theme(Some(true)));
-    assert_eq!(page(None, Some(2), &[("theme", Some(false), 3)]), photo(None));
+    assert_eq!(page(None, Some(2), &[("earth", Some(false), 1)]), earth(Some(true)));
+    assert_eq!(page(None, Some(2), &[("earth", Some(false), 3)]), photo(None));
     // They want it to be chosen for them again.
-    assert_eq!(page(None, Some(2), &[("theme", None, 3)]), photo(None));
+    assert_eq!(page(None, Some(2), &[("earth", None, 3)]), photo(None));
 }
 
 #[test]
@@ -273,7 +258,7 @@ fn reads_what_the_assistant_chose() {
     table.offers.push(notice("a", Worth::Matters));
     table.offers.push(notice("b", Worth::Matters));
     let answer = "Here is the page:\n2, medium: Football is at 16:30.\n[3], Small: Snow from 14:00 — take care!\n\
-                  9, small: There is no such thing\n1, huge: No such size\n7, small\n7, small\n7, small\n5, background: x";
+                  9, small: There is no such thing\n1, huge: No such size\n7, medium\n7, small\n7, medium\n5, background: x";
     let picks = ask::read(&table, answer).unwrap();
     let read: Vec<_> = picks.iter().map(|pick| (pick.key.as_str(), pick.size, pick.why.as_str())).collect();
     assert_eq!(
@@ -283,8 +268,8 @@ fn reads_what_the_assistant_chose() {
             // Nobody talks like that.
             ("weather", Small, ""),
             // There are two of this sort.
-            ("notice:late:Matters", Small, ""),
-            ("notice:late:Matters", Small, ""),
+            ("notice:late:Matters", Medium, ""),
+            ("notice:late:Matters", Medium, ""),
             // What it says about a picture that it has not seen is a guess.
             ("photo", Background, ""),
         ]
@@ -338,10 +323,8 @@ fn a_size_that_is_not_there_becomes_one_that_is() {
 fn the_assistant_is_told_what_there_is() {
     let mut table = usual();
     table.offers[2] = table.offers[2].clone().facts("4 degrees.\nSnow from 14:00");
-    table.wishes = HashMap::from([
-        ("photo".into(), Wish { show: Some(false), ..Default::default() }),
-        ("day".into(), Wish { show: Some(true), size: Some(Medium), place: None }),
-    ]);
+    table.wishes =
+        HashMap::from([("photo".into(), Wish { show: Some(false) }), ("day".into(), Wish { show: Some(true) })]);
     table.last.picks = vec![pick("weather", Small), pick("photo", Background)];
     let habits = ask::habits(&table, &["house".into(), "screen:gone".into()]);
     let facts = ask::facts(&table, &asked("2026-12-24T07:05:00Z"), &habits);
@@ -352,9 +335,9 @@ fn the_assistant_is_told_what_there_is() {
          2. Upcoming (medium or small or large; as usual).\n\
          3. Weather (small or medium or large; useful today). Says: 4 degrees. Snow from 14:00\n\
          4. House (only small; little to see).\n\
-         5. Theme (only background; little to see).\n\n\
+         5. Earth (only background; little to see).\n\n\
          For the background: 5.\n\n\
-         Decided by hand: 1 is always there and always medium.\n\n\
+         Always there, because they want it: 1.\n\n\
          What they often open at this time of the day: House.\n\n\
          There now, in this order:\n3, small (Weather)\n"
     );
@@ -375,6 +358,6 @@ fn nothing_moves_while_nothing_is_different() {
     other.offers[2].worth = Worth::Matters;
     assert_ne!(situation("2026-12-24T07:05:00Z", &other), morning);
     other = usual();
-    other.wishes.insert("photo".into(), Wish { show: Some(false), ..Default::default() });
+    other.wishes.insert("photo".into(), Wish { show: Some(false) });
     assert_ne!(situation("2026-12-24T07:05:00Z", &other), morning);
 }

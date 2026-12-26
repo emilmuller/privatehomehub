@@ -3,12 +3,12 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{OtherHomes, ToShare, hide_shared, seen_by, seen_by_icon, share};
+use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
+use hub_app::{AccessChip, ToShare, hide_shared, seen_by, seen_by_icon, share};
 use hub_client::protocol::{
-    Audience,
     homes::SCREENS,
     screens::{Screen, Twin},
+    search::Named,
 };
 use hub_elements_ui::{Half, Live, Program, Room, Screens, ask_for_change, ask_to_remove, icon};
 use hub_ui::{ActiveStyle, Button, Icon, Picked, Segmented, Tone, Toolbar, menu, screen};
@@ -36,8 +36,13 @@ fn live(half: &Half, cx: &mut Context<ScreenPage>) -> Entity<Live> {
 }
 
 impl ScreenPage {
-    /// Opens the one with this id.
+    /// Opens the one with this id. Those that everyone has stand for the whole place, so people begin with
+    /// [everything](Screen::everything) then, if somebody has that.
     pub fn new(screen: Screen, id: Uuid, cx: &mut Context<Self>) -> Self {
+        let id = match &screen.everything {
+            Some(everything) if id == screen.id => everything.id,
+            _ => id,
+        };
         let screens = Screens::all(cx);
         cx.observe(&screens, |this, screens, cx| {
             if let Some(screen) = screens.read(cx).get(this.screen.id)
@@ -85,27 +90,37 @@ impl ScreenPage {
     }
 
     /// Whose one is to be seen, where several share this place.
-    fn whose(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn whose(&self, toolbar: Toolbar, cx: &mut Context<Self>) -> Toolbar {
         /// More than these need too much room next to each other.
         const SIDE_BY_SIDE: usize = 3;
         if self.screen.others.is_empty() {
-            return None;
+            return toolbar;
         }
-        let all: Vec<Twin> = self.screen.all().collect();
+        let mut all: Vec<Twin> = self.screen.all().collect();
+        let everything = self.screen.everything.as_ref();
+        all.sort_by_key(|one| everything.is_none_or(|everything| everything.id != one.id));
         let now = all.iter().position(|one| one.id == self.seen).unwrap_or(0);
         let ids: Vec<Uuid> = all.iter().map(|one| one.id).collect();
         let page = cx.weak_entity();
         let pick = move |index: usize, _: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.look_at(ids[index], cx));
         };
-        let names = all.iter().map(|one| seen_by(one.audience, cx));
+        let name = |one: &Twin| match everything {
+            Some(everything) if everything.id == one.id => everything.name.clone().into(),
+            _ => seen_by(one.audience, cx),
+        };
+        let sign = |one: &Twin| match everything {
+            Some(everything) if everything.id == one.id => icon(&self.screen.icon),
+            _ => seen_by_icon(one.audience),
+        };
+        let names = all.iter().map(name);
         if all.len() <= SIDE_BY_SIDE {
-            return Some(Segmented::of("whose", names.collect(), now, pick).into_any_element());
+            return toolbar.right(Segmented::of("whose", names.collect(), now, pick).folds_below(640.));
         }
-        let icons = all.iter().map(|one| seen_by_icon(one.audience));
-        let options: Vec<_> = names.zip(icons).map(|(name, icon)| Picked::from(name).icon(icon)).collect();
-        let button = Button::new("whose", seen_by(all[now].audience, cx)).icon(seen_by_icon(all[now].audience));
-        Some(menu("whose-menu", button, Anchor::TopRight, options, pick).into_any_element())
+        let options: Vec<_> =
+            names.zip(all.iter().map(sign)).map(|(name, icon)| Picked::from(name).icon(icon)).collect();
+        let button = Button::new("whose", name(&all[now])).icon(sign(&all[now]));
+        toolbar.right(menu("whose-menu", button, Anchor::TopRight, options, pick))
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
@@ -155,24 +170,27 @@ impl ScreenPage {
         };
         let more = Button::icon_only("more", Icon::More, "Screen options");
         let sign = icon(&self.screen.icon).size(px(16.)).text_color(style.colors.accent_text);
-        let mut toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
-        let seen = OtherHomes::who_see(SCREENS, self.seen, cx);
-        let mut about = Vec::new();
-        if let Some(home) = &self.screen.home {
-            about.push(format!("Shared by {}", home.name));
-        } else if self.screen.others.is_empty() && self.screen.audience != Audience::Home {
-            about.push(seen_by(self.screen.audience, cx).to_string());
-        }
-        if !seen.is_empty() {
-            about.push(format!("Shared with {}", seen.join(", ")));
-        }
-        if !about.is_empty() {
-            toolbar = toolbar.detail(about.join(". "));
-        }
-        if let Some(whose) = self.whose(cx) {
-            toolbar = toolbar.right(div().pr(px(4.)).child(whose));
-        }
+        let toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
+        let toolbar = match &self.screen.home {
+            Some(home) => toolbar.detail(format!("Shared by {}", home.name)),
+            None => toolbar,
+        };
+        let toolbar = self.whose(toolbar, cx);
+        let toolbar = self.access().into_iter().fold(toolbar, Toolbar::right);
         toolbar.right(menu("screen-menu", more, Anchor::TopRight, options, pick))
+    }
+
+    /// Who can see what is on it. One that shows what several have says it of each thing instead.
+    fn access(&self) -> Option<AccessChip> {
+        let shows_all = self.screen.everything.as_ref().is_some_and(|everything| everything.id == self.seen);
+        if self.screen.home.is_some() || shows_all {
+            return None;
+        }
+        let audience =
+            self.screen.all().find(|one| one.id == self.seen).map_or(self.screen.audience, |one| one.audience);
+        let access = AccessChip::new("screen-access", Named::thing(self.seen), audience);
+        // Where several share this place, the names of the choices say it already.
+        Some(if self.screen.others.is_empty() { access } else { access.icon_only() })
     }
 }
 

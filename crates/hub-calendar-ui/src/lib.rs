@@ -16,6 +16,7 @@ mod file;
 mod guests;
 mod holidays;
 mod hours;
+mod inviting;
 pub mod layout;
 mod manage;
 mod marks;
@@ -35,6 +36,7 @@ mod tasks;
 mod ticks;
 mod week;
 mod which;
+mod widget;
 mod words;
 mod world;
 
@@ -46,15 +48,16 @@ use hub_app::{Create, Part, Section, tint};
 use hub_client::protocol::accounts;
 use hub_ui::Icon;
 use jiff::{ZonedDateTime, tz::TimeZone};
-pub use on_home::{Beside, LINE, has_tasks, to_do, upcoming};
+pub use on_home::{has_tasks, to_do, upcoming};
 pub use open::{open_event, open_event_of, open_event_on};
-pub use page::{fill_in, show_day, show_family};
+pub use page::{fill_in, new_event_for, show_day, show_family};
 pub use person::{
-    Birthday, Everybody, Plan, With, birthdays, next_for_everybody, next_with, read_birthday, set_birthday,
+    Birthday, Everybody, Plan, With, birthdays, next_for_everybody, next_in, next_with, read_birthday, set_birthday,
 };
 pub use quick::{Quick, QuickEvent};
 pub use tasks::{done, tick};
 pub use tint::Tint;
+pub use widget::events_widget;
 pub use words::{day, here, when};
 
 /// The tables on the hub that decide what a calendar shows. A change in one of them is on the screen right away.

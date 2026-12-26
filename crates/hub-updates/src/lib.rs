@@ -24,7 +24,7 @@ use hub_home::{Entry, Home, Journal};
 use hub_keeper::{Aside, SERVER, Step, Update, file_name};
 use hub_live::{Live, To};
 use hub_protocol::updates::{Doing, LastUpdate, NewVersion, UPDATES, Updates as Overview};
-use hub_release::{Part, Release, Source, version};
+use hub_release::{Part, Release, Sealed, Source, version};
 use jiff::{SignedDuration, Timestamp, ToSpan, ZonedDateTime, civil::time, tz::TimeZone};
 use tokio::sync::{Mutex, Notify};
 
@@ -132,6 +132,11 @@ impl Updates {
         }
     }
 
+    /// The release that this hub runs. None if it was built from source, or if the hub has not seen it yet.
+    pub fn this(&self) -> Option<Release> {
+        self.0.books.this()
+    }
+
     pub fn overview(&self) -> Overview {
         let books = self.0.books.read();
         let state = self.0.setup.programs.as_ref().and_then(Update::state);
@@ -186,12 +191,7 @@ impl Updates {
         ensure!(hub_release::trusts_somebody(), "this hub does not know whose versions to trust");
         let before = self.now().doing;
         self.change(|now| (now.doing, now.trouble) = (Doing::Looking, None));
-        let found = async {
-            let sealed = self.0.setup.source.newest().await?;
-            let release = sealed.open()?;
-            Ok((sealed, release))
-        };
-        let found = found.await;
+        let found = self.0.setup.source.next(&version(), Sealed::open).await;
         self.say_looked(match &found {
             Ok(_) | Err(hub_release::Error::Nothing) => None,
             Err(error) => Some(error.to_string()),
@@ -339,6 +339,8 @@ impl Updates {
         let Setup { data, left_out, programs, .. } = &self.0.setup;
         let programs = programs.as_ref().context("this hub can't update itself")?;
         let to = self.0.books.read().ready.context("the update hasn't been downloaded")?;
+        // The new version asks again soon, because this one may only be a step on the way to the newest.
+        self.0.books.change(|books| books.looked_at = None)?;
         Ok(programs.is_ready(hub_release::VERSION, &to.to_string(), data, Some(left_out))?)
     }
 

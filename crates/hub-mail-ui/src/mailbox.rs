@@ -4,12 +4,13 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Task, Window, div, px};
 use hub_accounts_ui::{Enter, Look, PartSettings, add_account, add_account_at, look_at};
-use hub_app::{Account, Loaded, online};
+use hub_app::{Account, HomeAssistant, Loaded, online};
 use hub_client::{
     Error,
     protocol::{
         accounts::{ConnectedAccount, Part, Service},
         mail::{MailAccess, Mailbox, MailboxDetails},
+        wiki::Topic,
     },
 };
 use hub_ui::{ActiveStyle, Field, LongField, StyledText, switch};
@@ -17,6 +18,7 @@ use uuid::Uuid;
 
 use crate::{
     access::{Allowed, choice},
+    automatic::ENOUGH,
     words,
 };
 
@@ -44,6 +46,10 @@ pub struct MailboxSettings {
     access: MailAccess,
     loads_pictures: bool,
     syncs_drafts: bool,
+    follows_up: bool,
+    /// Whether the assistant handles new mail by itself, now and on the hub.
+    handles: bool,
+    handled: bool,
     allowed: Entity<Allowed>,
 }
 
@@ -59,12 +65,18 @@ impl MailboxSettings {
         })
         .detach();
         let (session, id) = (Account::session(cx), account.id);
-        let call = online(cx, async move { session.mailbox(id).await });
+        let call = online(cx, async move {
+            let handling = session.ai().handling(&Topic::mail_account(id)).await?;
+            Ok((session.mailbox(id).await?, handling.is_on))
+        });
         cx.spawn_in(window, async move |this, cx| {
             let answer = call.await;
             this.update_in(cx, |this, window, cx| {
                 match answer {
-                    Ok(mailbox) => this.fill_in(mailbox, window, cx),
+                    Ok((mailbox, is_handled)) => {
+                        (this.handles, this.handled) = (is_handled, is_handled);
+                        this.fill_in(mailbox, window, cx);
+                    }
                     Err(error) => this.mailbox = Loaded::Failed(hub_app::failure(&error, cx)),
                 }
                 cx.notify();
@@ -79,6 +91,9 @@ impl MailboxSettings {
             access: MailAccess::default(),
             loads_pictures: true,
             syncs_drafts: true,
+            follows_up: true,
+            handles: false,
+            handled: false,
             allowed: cx.new(Allowed::new),
         }
     }
@@ -90,6 +105,7 @@ impl MailboxSettings {
         self.access = details.access;
         self.loads_pictures = details.loads_pictures;
         self.syncs_drafts = details.syncs_drafts;
+        self.follows_up = details.follows_up;
         self.mailbox = Loaded::Ready(mailbox);
     }
 }
@@ -103,12 +119,20 @@ impl PartSettings for MailboxSettings {
             access: self.access,
             loads_pictures: self.loads_pictures,
             syncs_drafts: self.syncs_drafts,
+            follows_up: self.follows_up,
         };
-        if details == mailbox.details {
-            return Task::ready(Ok(()));
-        }
+        let is_new = details != mailbox.details;
+        let turned = (self.handles != self.handled).then_some(self.handles);
         let (session, id) = (Account::session(cx), mailbox.id);
-        online(cx, async move { session.change_mailbox(id, &details).await.map(drop) })
+        online(cx, async move {
+            if is_new {
+                session.change_mailbox(id, &details).await?;
+            }
+            if let Some(is_on) = turned {
+                session.ai().turn_handling(&Topic::mail_account(id), is_on).await?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -122,6 +146,7 @@ impl Render for MailboxSettings {
         let pick = move |access, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
                 this.access = access;
+                this.handles &= access >= ENOUGH;
                 cx.notify();
             });
         };
@@ -140,6 +165,13 @@ impl Render for MailboxSettings {
                 cx.notify();
             });
         });
+        let this = cx.weak_entity();
+        let follow = switch("follow-up", "Remind me about missing replies", self.follows_up, cx, move |on, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.follows_up = on;
+                cx.notify();
+            });
+        });
         let why = "Your hub gets them when an email arrives, so senders can't see when you read it.";
         let with_why = |switch: AnyElement, why: String| {
             div().flex().flex_col().gap(px(4.)).child(switch).child(div().text_caption(&cx.style()).child(why))
@@ -150,6 +182,27 @@ impl Render for MailboxSettings {
              your hub."
         );
         let drafts = with_why(sync.into_any_element(), why);
+        let why = "If no one has replied to an email you sent by the next day, the assistant checks whether you asked \
+                   for something. If you did, the email comes back to your inbox after a few days.";
+        let follow = with_why(follow.into_any_element(), why.to_owned());
+        let this = cx.weak_entity();
+        let handle = switch("handle", "Handle new emails automatically", self.handles, cx, move |on, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.handles = on;
+                // It shows right above what this changes.
+                this.access = if on { this.access.max(ENOUGH) } else { this.access };
+                cx.notify();
+            });
+        });
+        let why = format!(
+            "{} reads each new email, does what needs to be done and notifies you only when it matters. Instructions and \
+             activity are in Mail under {}.",
+            HomeAssistant::begins(cx),
+            HomeAssistant::name(cx),
+        );
+        let handle = with_why(handle.into_any_element(), why);
+        // It has to be allowed to look at new mail by itself.
+        let follow = (self.access >= MailAccess::Organize).then_some(follow);
         let allowed = (self.access == MailAccess::Send).then(|| self.allowed.clone());
         div()
             .flex()
@@ -160,6 +213,8 @@ impl Render for MailboxSettings {
                 this.child(LongField::new(&self.signature, "Signature")).child(pictures).child(drafts)
             })
             .child(access)
+            .child(handle)
+            .children(follow)
             .children(allowed)
             .into_any_element()
     }

@@ -27,12 +27,14 @@ use hub_ui::{
 use jiff::Timestamp;
 use uuid::Uuid;
 
+mod below;
 mod event;
 mod format;
 mod leaving;
 mod template;
 
 use crate::{
+    designed::Designed,
     ideas::ideas,
     post::Post,
     receivers::{Changed, Receivers},
@@ -94,6 +96,10 @@ pub struct Composer {
     /// The bar with the buttons for formatting is there, and which of them are on where somebody writes.
     shows_formats: bool,
     formats_on: [bool; 6],
+    /// The mail that goes out below the text, from the first time that somebody wants to see it.
+    original: Option<Entity<Designed>>,
+    shows_original: bool,
+    is_original_missing: bool,
     trouble: Option<SharedString>,
     _changes: Vec<Subscription>,
 }
@@ -200,6 +206,9 @@ impl Composer {
             calendars: Vec::new(),
             shows_formats: false,
             formats_on: [false; 6],
+            original: None,
+            shows_original: false,
+            is_original_missing: false,
             draft,
             trouble,
             _changes: changes,
@@ -240,8 +249,11 @@ impl Composer {
             bcc: self.bcc.read(cx).chosen().to_vec(),
             subject: self.subject.read(cx).value().to_string(),
             text: self.text.read(cx).value().to_string(),
+            signs: self.draft.content.signs,
+            quotes: self.draft.content.quotes,
             event: self.draft.content.event.clone(),
             answer: self.draft.content.answer,
+            tells: self.draft.content.tells,
         }
     }
 
@@ -573,8 +585,8 @@ impl Composer {
     /// Who has it by now: in a few words, and in a sentence for whoever points at them.
     fn where_it_is(&self, cx: &App) -> (String, String) {
         let post = self.post.read(cx);
-        // An answer to an invitation is nothing that another program could go on with.
-        let mailbox = post.mailbox(self.draft.content.mailbox).filter(|_| self.draft.content.answer.is_none());
+        // An invitation or the answer to one is nothing that another program could go on with.
+        let mailbox = post.mailbox(self.draft.content.mailbox).filter(|_| !self.draft.content.is_for_calendars());
         let Some(mailbox) = mailbox else {
             return ("Saved on your hub".into(), "This draft is only on your hub.".into());
         };
@@ -896,6 +908,9 @@ impl Render for Composer {
             .child(self.head(cx))
             .children(self.helper(cx))
             .child(self.with_format_keys(text, cx))
+            .child(smooth("signature").in_gap(px(12.)).children(self.signature(cx)))
+            .child(smooth("original").in_gap(px(12.)).children(self.original(cx)))
+            .child(smooth("left-out").in_gap(px(12.)).children(self.left_out(cx)))
             .child(smooth("styled").in_gap(px(12.)).children(styled))
             .child(smooth("by-ai").in_gap(px(12.)).children(by_ai))
             .children(self.answers(cx))

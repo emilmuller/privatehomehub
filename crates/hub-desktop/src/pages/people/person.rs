@@ -193,7 +193,7 @@ impl Person {
         let decides = decides_for(person, cx);
         let name = person.person.name.clone();
         let size = px(112.);
-        let avatar = Avatar::new(name.clone()).of(self.id).size(size).travels();
+        let avatar = Avatar::new(name.clone()).of(self.id).size(size);
         let avatar = if decides {
             let label = if is_me { "Choose your picture".to_owned() } else { format!("Choose a picture of {name}") };
             let person = person.person.clone();
@@ -245,7 +245,7 @@ impl Person {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().heading(&style, pt(34.)).truncate().child(name))
+                .child(div().heading(&style, pt(28.)).truncate().child(name))
                 .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
                 .child(
                     div()
@@ -464,7 +464,7 @@ impl Render for Person {
                 .child(part("Photos", smooth("photos").child(self.photos.clone()).into_any_element()))
                 .into_any_element(),
         };
-        let toolbar = Toolbar::new("").bare();
+        let toolbar = Toolbar::new("");
         let toolbar = match self.is_inner {
             true => toolbar.inner().places(HomePeople::name(self.id, cx).unwrap_or(PEOPLE.name).to_owned()),
             false => toolbar,

@@ -15,6 +15,7 @@ use blitz_traits::{
     shell::{ColorScheme, Viewport},
 };
 use bytes::Bytes;
+use kurbo::Rect;
 use peniko::Blob;
 
 use crate::{Link, Look, Over, PIECE, Paper, Piece, Said, dark::Dark};
@@ -31,14 +32,15 @@ const SMALLEST: f32 = 0.4;
 /// How much more than what somebody sees is drawn, in points, so that it is there before they scroll to it.
 const AHEAD: f32 = 700.;
 
+/// How much of words that are cut short has to be there, in sizes of their letters.
+const SHORTEST: f64 = 2.;
+
 /// How far away a piece has to be to go, in pieces.
 const FAR: u32 = 6;
 
-/// How large letters are if a page does not say so, as in [`PLAIN`].
-const PLAIN_SIZE: f32 = 16.;
 /// What a page looks like if it does not say so.
 const PLAIN: &str = "
-    body { margin: 20px; font-family: 'Segoe UI', 'SF Pro Text', Inter, sans-serif; font-size: 16px; line-height: 1.5; }
+    body { margin: 20px; font-family: 'SF Pro Text', '.AppleSystemUIFont', Inter, sans-serif; font-size: 16px; line-height: 1.5; }
     img { max-width: 100%; }
     td, th { font-size: inherit; line-height: inherit; }
     /* The engine leaves out the room around words within a line, and most buttons in mails are such words. */
@@ -149,7 +151,7 @@ pub struct Drawing {
     /// How much larger it is for whoever reads it, or how much smaller so that all of it fits.
     zoom: f32,
     /// How large most of its letters are, once somebody had to know.
-    usual: Option<f32>,
+    usual: Option<(f32, f32)>,
     /// See [`as_read`].
     as_read: Option<(String, UserAgentStylesheet)>,
     height: f32,
@@ -236,11 +238,15 @@ impl Drawing {
             if self.usual.is_none() {
                 // How large its letters are is only known once it was laid out.
                 self.set_width(look);
-                self.usual = Some(self.usual_size());
+                self.usual = self.usual_letters();
             }
-            let usual = self.usual.unwrap_or(look.reading.size);
+            let larger = self.usual.map_or(look.text, |(size, small)| match look.reading.font {
+                // Then all of them are in the same font.
+                Some(_) => look.reading.size / size,
+                None => look.reading.small / small,
+            });
             // Whoever wrote in large letters wanted them large.
-            self.zoom = (look.reading.size / usual).clamp(look.text, look.text * LARGEST);
+            self.zoom = larger.clamp(look.text, look.text * LARGEST);
             wanted = Some(as_read(look.reading.line / self.zoom, look.reading.font.as_deref()));
         }
         if wanted == self.as_read.as_ref().map(|(rules, _)| rules.clone()) {
@@ -256,30 +262,29 @@ impl Drawing {
         });
     }
 
-    /// How large most of its letters are, in points of the page.
-    fn usual_size(&self) -> f32 {
-        let mut letters: HashMap<u32, usize> = HashMap::new();
+    /// How large most of its letters are, and how high the small ones among them, in points of the page.
+    fn usual_letters(&self) -> Option<(f32, f32)> {
+        let mut letters: HashMap<[u32; 2], usize> = HashMap::new();
         let mut left = vec![self.document.root_element().id];
         while let Some(id) = left.pop() {
             let Some(node) = self.document.get_node(id) else { continue };
-            // What is not shown has no style.
-            let Some(size) =
-                node.primary_styles().map(|style| style.get_font().slow_clone_font_size().used_size().px())
-            else {
+            // Words that are not in a box of their own are in one that the page doesn't know of.
+            match &*node.layout_children.borrow() {
+                Some(children) => left.extend(children.iter().copied()),
+                None => left.extend(node.children.iter().copied()),
+            }
+            let Some(words) = node.element_data().and_then(|element| element.inline_layout_data.as_ref()) else {
                 continue;
             };
-            for child in node.children.iter().filter_map(|child| self.document.get_node(*child)) {
-                match &child.data {
-                    NodeData::Text(text) => {
-                        let count = text.content.chars().filter(|letter| !letter.is_whitespace()).count();
-                        *letters.entry((size * 10.).round() as u32).or_default() += count;
-                    }
-                    _ => left.push(child.id),
-                }
+            for run in words.layout.lines().flat_map(|line| line.runs()) {
+                let count = words.text[run.text_range()].chars().filter(|letter| !letter.is_whitespace()).count();
+                // Half of the size is what most fonts have, and some do not say it.
+                let small = run.font_metrics().x_height.filter(|small| *small > 0.).unwrap_or(run.font_size() / 2.);
+                *letters.entry([run.font_size(), small].map(|size| (size * 100.).round() as u32)).or_default() += count;
             }
         }
         let most = letters.into_iter().filter(|(_, count)| *count > 0).max_by_key(|(size, count)| (*count, *size));
-        most.map_or(PLAIN_SIZE, |(size, _)| (size as f32 / 10.).max(1.))
+        most.map(|(size, _)| size.map(|size| (size as f32 / 100.).max(0.5)).into())
     }
 
     /// How large everything is together, in points of the page.
@@ -401,6 +406,58 @@ impl Drawing {
         Some((width, height, self.pixels(&look, 0, width, height)))
     }
 
+    /// See [`crate::unread`].
+    pub fn unread(&mut self) -> Option<Vec<String>> {
+        self.lay_out()?;
+        let everything = Rect::new(f64::MIN, f64::MIN, f64::MAX, f64::MAX);
+        let mut unread = vec![];
+        let mut left = vec![(self.document.root_element().id, everything)];
+        while let Some((id, mut seen)) = left.pop() {
+            let Some(node) = self.document.get_node(id) else { continue };
+            let Some(element) = node.element_data() else { continue };
+            let Some(style) = node.primary_styles() else { continue };
+            let says = |name: &str| element.attrs().iter().any(|attribute| &*attribute.name.local == name);
+            if says("data-apart") {
+                continue;
+            }
+            let (from, size) = (node.absolute_position(0., 0.), node.final_layout().size);
+            let (x, y) = (f64::from(from.x), f64::from(from.y));
+            let cuts = node.is_scroll_container();
+            if says("data-scrolls") {
+                seen = everything;
+            } else if cuts {
+                seen = seen.intersect(Rect::new(x, y, x + f64::from(size.width), y + f64::from(size.height)));
+            }
+            if let Some(words) = &element.inline_layout_data
+                && !words.text.trim().is_empty()
+            {
+                let layout = node.final_layout();
+                let (x, y) = (
+                    x + f64::from(layout.border.left + layout.padding.left),
+                    y + f64::from(layout.border.top + layout.padding.top),
+                );
+                let (mut wanted, mut shown) = (0., 0.);
+                for line in words.layout.lines() {
+                    let line = line.metrics();
+                    let [left, right] = [line.offset, line.offset + line.advance - line.hanging_advance].map(f64::from);
+                    let [top, bottom] = [line.block_min_coord, line.block_max_coord].map(f64::from);
+                    let there = seen.intersect(Rect::new(x + left, y + top, x + right, y + bottom));
+                    wanted += right - left;
+                    // Half a line can't be read.
+                    shown += if there.height() > (bottom - top) * 0.6 { there.width() } else { 0. };
+                }
+                // A box that shortens its own words does that on purpose, as long as one can guess what they are.
+                let size = f64::from(style.get_font().slow_clone_font_size().used_size().px());
+                let enough = if cuts { wanted.min(size * SHORTEST) } else { wanted * 0.9 };
+                if shown < enough - 1. {
+                    unread.push(words.text.split_whitespace().collect::<Vec<_>>().join(" "));
+                }
+            }
+            left.extend(node.children.iter().rev().map(|child| (*child, seen)));
+        }
+        Some(unread)
+    }
+
     // Pointing at it
 
     pub fn at(&self, x: f32, y: f32) -> Over {
@@ -505,7 +562,7 @@ mod tests {
     use super::*;
     use crate::Reading;
 
-    const READING: Reading = Reading { size: 17., line: 500., font: None };
+    const READING: Reading = Reading { size: 16., small: 8.7, line: 500., font: None };
     const LOOK: Look =
         Look { width: 600., scale: 1., text: 1., reading: READING, paper: Paper::White, hides_earlier: false };
 
@@ -579,7 +636,7 @@ mod tests {
 
     #[test]
     fn a_page_that_is_only_text_reads_like_all_other_text() {
-        let html = "<body><div style='font-family:Arial; font-size:10px'>Most of what it says is in small letters.
+        let html = "<body><div style='font-family:Arial; font-size:12px'>Most of what it says is in small letters.
             <p style='font-size:20px; margin:0'>Not this</p><div style='height:100px'></div></div>";
         let clear = Look { paper: Paper::Clear([250, 250, 252]), ..LOOK };
         let mut page = open(html);
@@ -587,7 +644,10 @@ mod tests {
         assert!((page.zoom - 1.).abs() < 0.01 && page.as_read.is_none());
         page.look(clear.clone());
         page.lay_out().unwrap().unwrap();
-        assert!((page.zoom - 1.7).abs() < 0.01, "{}", page.zoom);
+        // Its small letters are as high as those of other text, whatever stands in for Arial here.
+        let (size, small) = page.usual.unwrap();
+        assert!((size - 12.).abs() < 0.01 && (3. ..9.).contains(&small), "{size} {small}");
+        assert!((page.zoom - READING.small / small).abs() < 0.01, "{} {small}", page.zoom);
         let body = |page: &Drawing| {
             let html = page.document.root_element();
             let body = html.children.iter().filter_map(|id| page.document.get_node(*id));
@@ -600,6 +660,7 @@ mod tests {
         page.look(Look { reading: Reading { font, line: 400., ..READING }, ..clear });
         page.lay_out().unwrap().unwrap();
         assert!((body(&page) - 400.).abs() < 3., "{}", body(&page));
+        assert!((page.zoom - READING.size / 12.).abs() < 0.01, "{}", page.zoom);
         // Large letters stay large.
         let mut page = open("<body><p style='font-size:30px'>Happy birthday!</p>");
         page.look(Look { paper: Paper::Clear([250, 250, 252]), ..LOOK });

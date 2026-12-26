@@ -28,9 +28,38 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 pub fn init(cx: &mut App) {
-    cx.set_quit_mode(if cfg!(target_os = "macos") { QuitMode::Explicit } else { QuitMode::LastWindowClosed });
+    cx.set_quit_mode(QuitMode::Explicit);
+}
+
+/// A window that is on its way counts too. Somebody who picks an app in the search closes the search with that, and there
+/// may be no other window at that moment.
+#[cfg(target_os = "linux")]
+pub fn init(cx: &mut App) {
+    /// How long whatever closed a window has to ask for the next one.
+    const MOMENT: std::time::Duration = std::time::Duration::from_millis(500);
+    cx.set_quit_mode(QuitMode::Explicit);
+    cx.on_window_closed(|cx, _| {
+        if !cx.windows().is_empty() {
+            return;
+        }
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(MOMENT).await;
+                if !cx.update(|cx| hub_app::is_opening(cx) || crate::desk::is_opening_home(cx)) {
+                    break;
+                }
+            }
+            cx.update(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
+    })
+    .detach();
 }
 
 #[cfg(target_os = "windows")]
@@ -46,7 +75,10 @@ mod windows {
         menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, accelerator::Accelerator},
     };
 
-    use crate::{NAME, anywhere::Anywhere, commands, desk, look, quick_add, search};
+    use crate::{
+        NAME, anywhere::Anywhere, assistant_panel, commands, desk, look, quick_add, search, sections::SETTINGS,
+        single::Ask, start_by_itself,
+    };
 
     /// The icon goes away with this.
     struct Tray {
@@ -62,7 +94,9 @@ mod windows {
     enum Asked {
         Open,
         QuickAdd,
+        Assistant,
         Search,
+        Widgets,
         Settings,
         Quit,
     }
@@ -73,7 +107,9 @@ mod windows {
         let menu = Menu::with_items(&[
             &item("open", "Open"),
             &quick,
+            &item("assistant", "Ask the assistant"),
             &item("search", "Search"),
+            &item("widgets", hub_widgets_ui::WIDGETS.name),
             &item("settings", "Settings"),
             &PredefinedMenuItem::separator(),
             &item("quit", "Quit"),
@@ -106,7 +142,9 @@ mod windows {
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let _ = say.send(match event.id.as_ref() {
                 "quick-add" => Asked::QuickAdd,
+                "assistant" => Asked::Assistant,
                 "search" => Asked::Search,
+                "widgets" => Asked::Widgets,
                 "settings" => Asked::Settings,
                 "quit" => Asked::Quit,
                 _ => Asked::Open,
@@ -116,9 +154,11 @@ mod windows {
             while let Some(asked) = said.recv().await {
                 cx.update(|cx| match asked {
                     Asked::QuickAdd => quick_add::open(cx),
+                    Asked::Assistant => assistant_panel::open(cx),
                     Asked::Search => search::open(cx),
-                    Asked::Settings if Account::is_in(cx) => desk::open_settings(None, cx),
-                    Asked::Open | Asked::Settings => desk::show_home(cx),
+                    Asked::Widgets => desk::does(Ask::Thing(hub_widgets_ui::WIDGETS.id.into()), cx),
+                    Asked::Settings => desk::does(Ask::Thing(SETTINGS.into()), cx),
+                    Asked::Open => desk::open_hub(cx),
                     Asked::Quit => commands::quit(cx),
                 });
             }
@@ -128,15 +168,19 @@ mod windows {
         when_none_is_left(
             |cx| {
                 if Account::is_in(cx) && look::says_it_stays(cx) {
+                    let starts = start_by_itself::is_possible() && start_by_itself::is_on();
+                    let words = if starts {
+                        "You'll keep getting messages and reminders. It also starts with Windows, which you can turn off \
+                         in Settings > Notifications."
+                    } else {
+                        "You'll keep getting messages and reminders."
+                    };
                     nudge(
                         Nudge {
                             id: "still-here".into(),
                             about: About::App,
-                            says: Says::openly(
-                                "Still running in the system tray",
-                                "You'll keep getting messages and reminders.",
-                            ),
-                            open: Rc::new(desk::show_home),
+                            says: Says::openly("Still running in the system tray", words),
+                            open: Rc::new(desk::open_hub),
                             or: Some(("Quit".into(), Rc::new(commands::quit))),
                         },
                         cx,

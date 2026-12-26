@@ -4,7 +4,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
-use crate::Audience;
+use crate::{Audience, mail::is_address};
 
 /// What the hub says when contacts have to be fetched again.
 pub const CONTACTS: &str = "contacts";
@@ -37,6 +37,11 @@ impl Ways {
 
     pub fn is_empty(&self) -> bool {
         self.all().into_iter().all(Vec::is_empty)
+    }
+
+    /// Where they get their mail: the first address that can be one.
+    pub fn email(&self) -> Option<&str> {
+        self.emails.iter().map(|way| way.value.trim()).find(|address| is_address(address))
     }
 
     fn all(&self) -> [&Vec<Way>; 4] {

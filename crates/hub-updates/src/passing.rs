@@ -168,9 +168,10 @@ mod tests {
         let content: Vec<u8> = (0..1_000_000u32).map(|number| (number % 251) as u8).collect();
         fs::write(folder.path().join("original"), &content).unwrap();
         let (fingerprint, size) = fingerprint(&folder.path().join("original")).unwrap();
-        let download = Download { file: "moon".into(), size, fingerprint };
+        let download = Download { file: "an extra".into(), size, fingerprint };
         let (version, made) = (Version::new(2, 0, 0), jiff::Timestamp::now());
-        let release = Release { version, made, news: vec![], packages: vec![], extras: vec![download.clone()] };
+        let release =
+            Release { version, made, from: None, news: vec![], packages: vec![], extras: vec![download.clone()] };
         let packages = folder.path().join("packages");
         let passing = Passing::default();
         let pass = |source: Source| {

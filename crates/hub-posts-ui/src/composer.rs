@@ -28,7 +28,7 @@ const TILE: Pixels = px(84.);
 /// Where a new post waits that somebody has begun to write.
 const NEW: &str = "post";
 /// Below this, who sees a post gets a line of its own.
-pub const NARROW: f32 = 560.;
+const NARROW: f32 = 560.;
 
 pub struct Composer {
     text: Entity<TextareaState>,
@@ -461,7 +461,7 @@ impl Render for Composer {
             .text_reading(&style);
         let is_focused = self.text.focus_handle(cx).is_focused(window);
         let done = match (&self.saving, is_change) {
-            (_, false) => Button::new("post", "Post").icon(Icon::Send).primary(),
+            (_, false) => Button::new("post", "Post").primary(),
             (saving, true) => Button::new("save", "Save").primary().busy(saving.is_some()),
         };
         let done = done.disabled(!is_ready).on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));

@@ -9,8 +9,10 @@ use hub_protocol::{
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
+use crate::chart;
+
 /// None for those that are shown as a box with words in it.
-pub fn drawn(part: &Part, dark: bool) -> Option<Node> {
+pub fn drawn(part: &Part, dark: bool, on_card: bool) -> Option<Node> {
     let html = match part {
         Part::Text { text, .. } => element("div", "", vec![text.clone().into()]),
         Part::Divider => element("hr", "", vec![]),
@@ -47,12 +49,15 @@ pub fn drawn(part: &Part, dark: bool) -> Option<Node> {
             let words = element("div", "flex justify-between gap-3 text-[13px]", words.into());
             element("div", "flex w-full flex-col gap-1.5", vec![words, line])
         }
+        Part::Chart { kind, labels, series, unit } => chart::html(*kind, labels, series, unit.as_deref()),
         _ => return None,
     };
+    let is_large = matches!(part, Part::Chart { .. } | Part::Slider { .. });
+    let html = if is_large && !on_card { element("div", "rounded-2xl bg-card p-5", vec![html]) } else { html };
     Reader::new(&TimeZone::UTC).read(&[html]).ok()
 }
 
-fn element(tag: &str, class: &str, inside: Vec<Value>) -> Value {
+pub fn element(tag: &str, class: &str, inside: Vec<Value>) -> Value {
     json!({ "tag": tag, "attrs": { "class": class }, "inside": inside })
 }
 
@@ -87,12 +92,14 @@ mod tests {
             { "part": "button", "label": "Start", "icon": "play", "primary": true, "press": { "ask": "Start" } },
             { "part": "tabs", "name": "look", "value": "a", "options": [{ "label": "A", "value": "a" }] },
             { "part": "progress", "value": 0.4, "label": "Read", "end": "4 of 10" },
+            { "part": "chart", "kind": "bar", "labels": ["A", "B"], "series": [{ "values": [1, null] }] },
+            { "part": "chart", "kind": "donut", "labels": ["A", "B"], "series": [{ "values": [1, 3] }] },
             { "part": "slider", "name": "years", "value": 25, "least": 5, "most": 30, "unit": "years" },
         ]);
         for part in parts.as_array().unwrap() {
             let part: Part = serde_json::from_value(part.clone()).unwrap();
-            assert!(drawn(&part, true).is_some(), "{part:?}");
+            assert!(drawn(&part, true, false).is_some(), "{part:?}");
         }
-        assert!(drawn(&Part::Markdown { text: "Hi".into() }, true).is_none());
+        assert!(drawn(&Part::Markdown { text: "Hi".into() }, true, false).is_none());
     }
 }

@@ -7,8 +7,8 @@ use hub_client::protocol::sources::{SOURCES, Source};
 use hub_files_ui::show_only;
 use hub_import::{GUIDES, Guide, Outcome, Progress, State};
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, motion::Rise, page, paper, progress_ring, row,
-    smooth,
+    ActiveStyle, AppIcon, Button, Card, Icon, Kind, Notice, StyledText, Tone, motion::Appears, page, paper,
+    progress_ring, row, smooth,
 };
 use uuid::Uuid;
 
@@ -87,7 +87,7 @@ impl Bring {
                         let paths = paths.paths().to_vec();
                         importer.update(cx, |importer, cx| importer.add(paths, cx));
                     })
-                    .child(BRING.icon.size(px(48.)))
+                    .child(AppIcon::new(BRING.icon, px(56.)))
                     .child(div().pt(px(6.)).text_title(&style).child("Drop files here"))
                     .child(
                         div()
@@ -228,7 +228,7 @@ impl Bring {
                             )
                             .child(div().flex().gap(px(8.)).children(places).child(again)),
                     )
-                    .rise("done", 0),
+                    .appears("done"),
             )
             .children(found::trouble("couldn't be imported", &outcome.failed))
             .into_any_element()

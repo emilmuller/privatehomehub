@@ -11,6 +11,8 @@ use gpui_kit::{
 };
 use keepawake::KeepAwake;
 
+use crate::is_screen_locked;
+
 /// Times are those of the clock on the wall, because the others stand still on some systems while the computer sleeps.
 struct Use {
     last: Cell<SystemTime>,
@@ -79,6 +81,14 @@ pub fn longest_pause(cx: &App) -> Duration {
     used.pause.take().max(used.last.get().elapsed().unwrap_or_default())
 }
 
+/// Whether somebody is likely to look at the window in front, and not only left it open.
+pub fn is_somebody_here(cx: &App) -> bool {
+    const AWAY: Duration = Duration::from_secs(3 * 60);
+    let used = &cx.global::<InUse>().0;
+    let is_used = || used.last.get().elapsed().is_ok_and(|pause| pause < AWAY);
+    !is_screen_locked() && (used.going.borrow().iter().any(|one| one.is_use) || is_used())
+}
+
 /// Somebody has only just come.
 pub fn begin_to_use(cx: &App) {
     let used = &cx.global::<InUse>().0;
@@ -135,6 +145,12 @@ pub fn stay_on(why: &'static str, screen: bool, cx: &App) -> StaysOn {
 /// somebody has told it to.
 pub fn keep_screen_on(why: &'static str, cx: &App) -> StaysOn {
     begin(Going { why, screen: true, is_use: false }, cx)
+}
+
+/// For work that goes on without anybody. The computer does not go to sleep, but its screen may turn off and the app may
+/// lock.
+pub fn stay_awake(why: &'static str, cx: &App) -> StaysOn {
+    begin(Going { why, screen: false, is_use: false }, cx)
 }
 
 fn begin(what: Going, cx: &App) -> StaysOn {

@@ -40,6 +40,7 @@ pub fn router(gate: Gate, calendars: Calendars) -> Router {
         .route("/calendar/events/{id}", get(event).put(change_event))
         .route("/calendar/events/{id}/delete", post(delete_event))
         .route("/calendar/events/{id}/guests/{contact}", get(guest).put(add_guest).delete(remove_guest))
+        .route("/calendar/events/{id}/guests/{contact}/reply", put(say_reply))
         .route("/calendar/undo/{id}", post(undo))
         .route("/calendar/read", post(read))
         .route("/calendar/preview", post(show_preview))
@@ -306,6 +307,16 @@ async fn remove_guest(
     Path((id, contact)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Guest>> {
     Ok(Json(calendars.invite(viewer(&me), id, contact, false).await?))
+}
+
+/// Somebody at home knows whether a guest comes.
+async fn say_reply(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path((id, contact)): Path<(Uuid, Uuid)>,
+    Body(reply): Body<Reply>,
+) -> Result<Json<Guest>> {
+    Ok(Json(calendars.say_reply(viewer(&me), id, contact, reply).await?))
 }
 
 async fn undo(State(calendars): State<Calendars>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode> {

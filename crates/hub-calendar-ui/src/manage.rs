@@ -475,7 +475,7 @@ impl CalendarEditor {
                             this.toggle(id);
                             cx.notify();
                         }))
-                        .child(div().size(px(10.)).rounded_full().bg(tint.solid))
+                        .child(div().size(px(10.)).rounded_full().bg(tint.plain))
                         .child(div().flex_1().text_body(&style).child(name_in_list(calendar, cx)))
                         .when(picked, |this| this.child(Icon::Check.size(px(16.)).text_color(c.accent_text)))
                         .into_any_element()
@@ -697,7 +697,6 @@ impl CalendarEditor {
         }
         let delete = self.existing.is_some().then(|| {
             Button::new("delete", if is_theirs { "Hide" } else { "Delete" })
-                .icon(if is_theirs { Icon::Named("eye-off") } else { Icon::Delete })
                 .kind(Kind::Danger)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.deleting = true;

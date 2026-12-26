@@ -109,6 +109,7 @@ impl LayerInput {
                 .intersect(&viewport),
             },
             behavior: hitbox.behavior,
+            takes_press: hitbox.takes_press,
         })
     }
 }

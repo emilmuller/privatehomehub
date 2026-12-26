@@ -16,7 +16,11 @@ use gpui_kit::{
 use hub_app::{Account, StaysOn, runtime, stay_on};
 use hub_client::{Session, protocol::File};
 use hub_player::{Image, Player, Source, Status};
-use hub_ui::{ActiveStyle, Icon, MovingPicture, StyledText, motion::Glide, on_photo, progress_ring_on};
+use hub_ui::{
+    ActiveStyle, Icon, MovingPicture, StyledText,
+    motion::{Moving, USUAL},
+    on_photo, progress_ring_on,
+};
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
@@ -77,7 +81,7 @@ pub struct Film {
     /// Where the lines are in the window.
     line: Rc<Cell<Bounds<Pixels>>>,
     loudness: Rc<Cell<Bounds<Pixels>>>,
-    tools: Glide,
+    tools: Moving,
     pointer: Option<Point<Pixels>>,
     resting: Option<Task<()>>,
     /// The screen stays on while it plays.
@@ -119,7 +123,7 @@ impl Film {
             held: None,
             line: Rc::default(),
             loudness: Rc::default(),
-            tools: Glide::still(1.),
+            tools: Moving::at_rest(1.),
             pointer: None,
             resting: None,
             awake: None,
@@ -225,7 +229,7 @@ impl Film {
     /// The buttons are there again for a while.
     pub fn wake(&mut self, cx: &mut Context<Self>) {
         if self.tools.target() < 1. {
-            self.tools.send(1., 160, cx);
+            self.tools.send(1., USUAL, cx);
             cx.notify();
         }
         self.rest(cx);
@@ -243,7 +247,7 @@ impl Film {
             cx.background_executor().timer(PATIENCE).await;
             let _ = this.update(cx, |this, cx| {
                 if this.runs() && !this.status.waiting && this.held.is_none() {
-                    this.tools.send(0., 420, cx);
+                    this.tools.send(0., USUAL, cx);
                     cx.notify();
                 }
             });

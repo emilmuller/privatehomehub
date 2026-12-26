@@ -14,8 +14,8 @@ use windows::{
 use windows_registry::CURRENT_USER;
 
 use crate::{
-    HANDLE, Opener, Opens, SEND_TO,
-    windows::{ABOUT, key, name, shortcut},
+    HANDLE, Opener, Opens, SEND_TO, key, name,
+    windows::{ABOUT, Shortcut},
 };
 
 const CLASSES: &str = r"Software\Classes";
@@ -160,7 +160,7 @@ pub fn has_send_to() -> bool {
 pub fn set_send_to(app: Option<(&Path, &str)>) -> io::Result<()> {
     let link = send_to_link()?;
     match app {
-        Some((app, id)) => shortcut(&link, app, Some(SEND_TO), id),
+        Some((program, id)) => Shortcut { program, arguments: SEND_TO, about: ABOUT, id, icon: None }.save(&link),
         None if link.exists() => fs::remove_file(link),
         None => Ok(()),
     }

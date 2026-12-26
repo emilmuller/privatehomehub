@@ -2,12 +2,14 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Entity, EventEmitter, SharedString, Stateful, Window, anchored, deferred, div, px};
-use hub_app::{Account, HubIs, failure, online, seen_by, seen_by_icon};
-use hub_client::protocol::{Person, calendar::*};
+use gpui_kit::{
+    App, Context, Div, Entity, EventEmitter, SharedString, Stateful, Window, anchored, div, px, size, transparent_black,
+};
+use hub_app::{AccessChip, Account, HubIs, failure, online};
+use hub_client::protocol::{Person, calendar::*, search::Named};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Picture, Style, StyledText, fitting_icon, high, motion::Opens, progress_ring,
-    region,
+    ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, StyledText, capsule, fitting_icon, glass, high, in_front,
+    motion::Appears, progress_ring, region,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -333,8 +335,8 @@ impl Quick {
                 .px(px(10.))
                 .rounded_full()
                 .border_1()
-                .border_color(if picked { tint.solid } else { c.control_border })
-                .when(picked, |this| this.bg(tint.solid.opacity(0.16)))
+                .border_color(if picked { tint.plain } else { c.control_border })
+                .when(picked, |this| this.bg(tint.plain.opacity(0.16)))
                 .hover(|this| this.bg(c.subtle_hover))
                 .text_caption(&style)
                 .when(picked, |this| this.text_color(c.text))
@@ -342,7 +344,7 @@ impl Quick {
                     this.calendar = Some(id);
                     cx.notify();
                 }))
-                .child(div().size(px(8.)).rounded_full().bg(tint.solid))
+                .child(div().size(px(8.)).rounded_full().bg(tint.plain))
                 .child(name_in_list(calendar, cx))
                 .into_any_element()
         });
@@ -364,8 +366,7 @@ impl Quick {
                 .text_caption(&style)
                 .text_color(c.text_secondary)
                 .child(div().min_w_0().truncate().child(format!("Saves to {}", calendar.details.name)))
-                .child(seen_by_icon(calendar.audience).size(px(12.)).flex_none())
-                .child(div().min_w_0().truncate().child(seen_by(calendar.audience, cx)))
+                .child(AccessChip::new("quick-access", Named::thing(calendar.id), calendar.audience).plain())
         });
 
         div()
@@ -420,16 +421,8 @@ impl Quick {
 }
 
 /// What comes up below the field.
-fn panel(style: &Style) -> Stateful<Div> {
-    div()
-        .id("understood")
-        .occlude()
-        .p(px(16.))
-        .rounded(style.metrics.card_radius)
-        .border_1()
-        .border_color(style.colors.control_border)
-        .bg(style.colors.flyout)
-        .shadow_lg()
+fn panel() -> Stateful<Div> {
+    div().id("understood").occlude().p(px(16.)).rounded(px(16.)).on_glass(glass(px(16.)).thick(0.8))
 }
 
 /// Whether something new can go there: an event, or something for the part of the hub that fills it.
@@ -438,10 +431,10 @@ fn takes_new(calendar: &Calendar) -> bool {
 }
 
 impl Render for Quick {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let height = cx.style().metrics.control_height;
+        let height = style.metrics.tool_height;
         let preview = self.preview(cx);
         let is_understood = self.draft.is_some();
         let text = self.text.clone();
@@ -455,11 +448,11 @@ impl Render for Quick {
                     .items_center()
                     .gap(px(8.))
                     .h(height)
-                    .px(px(9.))
-                    .rounded(style.metrics.control_radius)
+                    .px(px(12.))
+                    .rounded(height / 2.)
+                    .on_glass(capsule(height / 2.))
                     .border_1()
-                    .border_color(if is_understood { c.accent } else { c.control_border })
-                    .bg(c.field)
+                    .border_color(if is_understood { c.accent } else { transparent_black() })
                     .on_click(move |_, window, cx: &mut App| text.update(cx, |text, cx| text.focus(window, cx)))
                     .child(if self.saving {
                         progress_ring("saving", px(14.), cx).into_any_element()
@@ -493,9 +486,9 @@ impl Render for Quick {
             )
             .children(preview.map(|preview| {
                 // Wherever the field is, all of it stays inside the window.
-                let panel = div().w(px(440.)).child(div().child(panel(&style).child(preview)).opens(false));
+                let panel = div().w(px(440.)).child(div().child(panel().child(preview)).fades_out("suggestions"));
                 let panel = anchored().snap_to_window_with_margin(px(10.)).child(panel);
-                deferred(div().absolute().top(height + px(6.)).left_0().child(panel)).with_priority(1).beyond_window()
+                in_front(div().absolute().top(height + px(6.)).left_0().child(panel), size(px(440.), px(420.)), window)
             }))
     }
 }

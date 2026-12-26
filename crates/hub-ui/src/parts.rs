@@ -2,17 +2,17 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role,
-    SharedString, Size, SpringAnimation, TimedTransformation, Transformation, Window, div, percentage, px, svg,
+    AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role,
+    SharedString, Size, SpringAnimation, TextLayout, TimedTransformation, Transformation, Window, black, canvas, div,
+    fill, percentage, point, px, svg,
 };
 
 use crate::{
-    ActiveStyle, Icon, Style, StyledText,
+    ActiveStyle, AppIcon, Icon, Style, StyledText,
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
-    icon::moving_icon,
-    motion::{GLIDE, Late, Warm, blend, hovered, moves_in_lists},
+    motion::{Late, Lights, USUAL_SPRING, moves_in_lists},
     pt,
 };
 
@@ -189,14 +189,6 @@ pub fn plate(picture: impl IntoElement, color: Hsla) -> gpui_kit::Div {
     front(picture).rounded(FRONT * 0.26).bg(color)
 }
 
-/// The picture of a line on Home. All of them are on the same plate, so that they line up whatever they show.
-pub fn sign(picture: impl IntoElement, cx: &App) -> gpui_kit::Div {
-    let style = cx.style();
-    // Black on white is stronger than white on black.
-    let much = if style.dark || style.on_photo { 0.13 } else { 0.07 };
-    plate(picture, style.colors.text.opacity(much))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
     Info,
@@ -248,11 +240,9 @@ impl RenderOnce for Notice {
             .flex()
             .w_full()
             .gap(px(12.))
-            .px(px(14.))
+            .px(px(16.))
             .py(px(12.))
-            .rounded(style.metrics.control_radius + px(2.))
-            .border_1()
-            .border_color(color.opacity(0.22))
+            .rounded(style.metrics.card_radius)
             .bg(background)
             .child(icon.size(px(16.)).mt(px(1.5)).text_color(color))
             .child(
@@ -318,9 +308,9 @@ impl RenderOnce for Door {
         let c = style.colors.clone();
         let radius = style.metrics.control_radius + px(5.);
         let focus = KeyboardFocus::of(&self.id, window, cx);
-        let hovered = hovered(&self.id, window, cx);
         let opens = self.on_click.is_some();
-        let lit = opens && *hovered.read(cx);
+        let rest = (c.control, c.card_border);
+        let lit = if opens { (c.selected, c.selected_border) } else { rest };
         let lamp = div()
             .flex()
             .flex_none()
@@ -328,7 +318,7 @@ impl RenderOnce for Door {
             .justify_center()
             .size(px(44.))
             .rounded_full()
-            .when(opens, |this| this.bg(c.accent).text_color(c.on_accent))
+            .when(opens, |this| this.bg(c.accent_ground).text_color(c.on_accent))
             .when(!opens, |this| this.bg(c.subtle_hover).text_color(c.text_secondary))
             .child(self.icon.size(px(20.)));
         let words = div()
@@ -354,44 +344,28 @@ impl RenderOnce for Door {
             .when_some(self.on_click, |this, on_click| {
                 this.role(Role::Button)
                     .track_focus(&focus.handle)
-                    .on_hover(move |over, _, cx| {
-                        hovered.update(cx, |hovered, cx| {
-                            *hovered = *over;
-                            cx.notify();
-                        });
-                    })
                     .on_click(move |event, window, cx| on_click(event, window, cx))
                     .child(Icon::ChevronRight.size(px(16.)).text_color(c.text_secondary))
                     .children(focus.ring(radius, &style))
             })
-            .warm(&self.id, lit, move |this, light| {
-                this.bg(blend(c.control, c.selected, light)).border_color(blend(
-                    c.card_border,
-                    c.selected_border,
-                    light,
-                ))
-            })
+            .lights(false, [rest, lit])
     }
 }
 
 type OnMenu = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
-type OnPress = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// How large a [`Launcher`] is, and where its icon is right now. Whoever draws it lets the icon move.
+/// How a [`Launcher`] is drawn right now. Whoever draws it can let it hop.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
+    /// All of what somebody can click.
     pub size: Size<Pixels>,
-    /// How large the icon is while it rests.
-    pub icon: Pixels,
-    /// 1 while it rests. It grows upward.
-    pub scale: f32,
+    /// How large the plate with the icon is, which stands in the middle of that.
+    pub plate: Pixels,
     /// How far above its place it is.
     pub lift: Pixels,
-    /// Whether there is room for the name below it.
-    pub is_named: bool,
 }
 
-/// Something to open: an icon with its name under it, and how many new things wait there.
+/// Something to open: its icon, and how many new things wait there.
 #[derive(IntoElement)]
 pub struct Launcher {
     id: ElementId,
@@ -402,7 +376,6 @@ pub struct Launcher {
     is_open: bool,
     on_click: OnClick,
     on_menu: Option<OnMenu>,
-    on_press: Option<OnPress>,
 }
 
 impl Launcher {
@@ -422,7 +395,6 @@ impl Launcher {
             is_open: false,
             on_click: Rc::new(on_click),
             on_menu: None,
-            on_press: None,
         }
     }
 
@@ -431,7 +403,7 @@ impl Launcher {
         self
     }
 
-    /// With a line under it, like on the taskbar.
+    /// With a dot under it.
     pub fn open(mut self, is_open: bool) -> Self {
         self.is_open = is_open;
         self
@@ -442,18 +414,11 @@ impl Launcher {
         self.on_menu = Some(Rc::new(on_menu));
         self
     }
-
-    /// Called when the button of the mouse goes down on it, and when it is let go wherever that is.
-    pub fn on_press(mut self, on_press: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_press = Some(Rc::new(on_press));
-        self
-    }
 }
 
 impl RenderOnce for Launcher {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        /// Below the icon, and below the name.
-        const FOOT: Pixels = px(8.);
+        const DOT: Pixels = px(4.);
         let style = cx.style();
         let c = &style.colors;
         let focus = KeyboardFocus::of(&self.id, window, cx);
@@ -462,17 +427,29 @@ impl RenderOnce for Launcher {
             0 => self.name.clone(),
             count => format!("{}, {count} new", self.name).into(),
         };
-        let Pose { size, icon, scale, lift, is_named } = self.pose;
-        let radius = style.metrics.card_radius;
-        let below = if is_named { FOOT + style.metrics.fine.line + px(5.) } else { (size.height - icon) / 2. };
-        let now = icon * scale;
-        let (left, bottom) = ((size.width - now) / 2., below + lift);
-        let badge = (self.waiting > 0).then(|| {
-            let right = (size.width + now) / 2.;
-            div().absolute().left(right - px(10.)).bottom(bottom + now - px(11.)).child(badge(self.waiting, &style))
-        });
+        let Pose { size, plate, lift } = self.pose;
+        let (aside, under) = ((size.width - plate) / 2., (size.height - plate) / 2.);
+        let round = plate * AppIcon::ROUND;
+        let badge = (self.waiting > 0)
+            .then(|| div().absolute().top(px(-6.)).left(plate - px(13.)).child(icon_badge(self.waiting, &style)));
+        // It gives way at once.
+        let pressed = div()
+            .id("pressed")
+            .absolute()
+            .inset_0()
+            .rounded(round)
+            .group_active(self.name.clone(), |this| this.bg(black().opacity(0.4)));
+        let plate = div()
+            .absolute()
+            .left(aside)
+            .bottom(under + lift)
+            .child(AppIcon::new(self.icon, plate))
+            .child(pressed)
+            .children(focus.ring(round, &style))
+            .children(badge);
         div()
             .id(self.id)
+            .group(self.name)
             .role(Role::Button)
             .aria_label(label)
             .track_focus(&focus.handle)
@@ -487,29 +464,23 @@ impl RenderOnce for Launcher {
                     on_menu(event.position, window, cx);
                 })
             })
-            .when_some(self.on_press, |this, on_press| {
-                let (up, out) = (on_press.clone(), on_press.clone());
-                this.on_mouse_down(MouseButton::Left, move |_, window, cx| on_press(true, window, cx))
-                    .on_mouse_up(MouseButton::Left, move |_, window, cx| up(false, window, cx))
-                    .on_mouse_up_out(MouseButton::Left, move |_, window, cx| out(false, window, cx))
-            })
-            .child(div().absolute().left(left).bottom(bottom).child(moving_icon(self.icon, icon, scale, window, cx)))
-            .when(is_named, |this| {
-                let name = div().max_w_full().truncate().text_fine(&style).text_color(c.text).child(self.name);
-                this.child(div().absolute().left_0().right_0().bottom(FOOT).flex().justify_center().child(name))
-            })
             .when(self.is_open, |this| {
-                let line = div().w(px(14.)).h(px(3.)).rounded_full().bg(c.accent);
-                this.child(div().absolute().left_0().right_0().bottom(px(2.)).flex().justify_center().child(line))
+                let dot = div().size(DOT).rounded_full().bg(c.text.opacity(0.75));
+                let below = ((under - DOT) / 2.).floor();
+                this.child(div().absolute().left_0().right_0().bottom(below).flex().justify_center().child(dot))
             })
-            .children(badge)
-            .children(focus.ring(radius, &style))
+            .child(plate)
     }
 }
 
-/// A small lamp with the number of new things in it.
+/// How many new things there are, in a list.
 pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
-    number(count, style.colors.waiting, style.colors.on_waiting, style)
+    number(count, style.colors.accent_ground, style.colors.on_accent, style)
+}
+
+/// The same on the icon of an app, where it is red as everywhere else.
+pub fn icon_badge(count: usize, style: &Style) -> impl IntoElement + use<> {
+    number(count, style.colors.alert, gpui_kit::white(), style)
 }
 
 /// The same for what nobody wants to be reminded of, such as a muted chat.
@@ -544,17 +515,44 @@ pub fn fold_arrow(is_open: bool, size: Pixels, cx: &App) -> AnyElement {
         .flex_none()
         .size(size)
         .text_color(cx.style().colors.text_tertiary)
-        .with_spring("fold-arrow", SpringAnimation::new(GLIDE).to(if is_open { DOWN } else { 0. }), |this, turn| {
-            this.with_transformation(Transformation::rotate(percentage(turn.clamp(0., 1.))))
-        })
+        .with_spring(
+            "fold-arrow",
+            SpringAnimation::new(USUAL_SPRING).to(if is_open { DOWN } else { 0. }),
+            |this, turn| this.with_transformation(Transformation::rotate(percentage(turn.clamp(0., 1.)))),
+        )
         .into_any_element()
 }
 
 /// A name and a value, for people who like to know exactly.
-pub fn details_row(label: impl Into<SharedString>, value: impl Into<SharedString>, style: &Style) -> impl IntoElement {
+pub fn details_row(label: impl Into<SharedString>, value: impl IntoElement, style: &Style) -> impl IntoElement {
     div()
         .flex()
         .gap(px(16.))
         .child(div().flex_none().w(px(112.)).text_caption(style).child(label.into()))
-        .child(div().flex_1().min_w_0().text_caption(style).text_color(style.colors.text).child(value.into()))
+        .child(div().flex_1().min_w_0().text_caption(style).text_color(style.colors.text).child(value))
+}
+
+/// A ground of its own for words, as wide as the longest of their lines. The box around words that wrap would be as wide
+/// as the room there is. It goes into a `relative` box, before the words.
+pub fn behind_lines(words: &TextLayout, centered: bool, color: Hsla) -> impl IntoElement + use<> {
+    const BESIDE: Pixels = px(5.);
+    let words = words.clone();
+    let paint = move |_: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let Some(lines) = words.line_layout_for_index(0) else { return };
+        let whole = &lines.unwrapped_layout;
+        let wraps = lines.wrap_boundaries.iter().map(|wrap| whole.runs[wrap.run_ix].glyphs[wrap.glyph_ix].position.x);
+        let (mut from, mut widest) = (px(0.), px(0.));
+        for to in wraps.chain([whole.width]) {
+            widest = widest.max(to - from);
+            from = to;
+        }
+        let mut at = words.bounds();
+        if centered {
+            at.origin.x += (at.size.width - widest) / 2.;
+        }
+        at.size.width = widest;
+        let at = Bounds::from_corners(at.origin - point(BESIDE, px(0.)), at.bottom_right() + point(BESIDE, px(0.)));
+        window.paint_quad(fill(at, color).corner_radii(BESIDE));
+    };
+    canvas(|_, _, _| {}, paint).absolute().inset_0()
 }

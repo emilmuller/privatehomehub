@@ -1,12 +1,12 @@
 use std::{borrow::Cow, collections::HashMap, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, AssetSource, Global, Hsla, IntoElement, Pixels, Refineable, RenderImage, RenderOnce, SharedString,
+    App, AssetSource, Global, Hsla, IntoElement, Pixels, Refineable, RenderImage, RenderOnce, SharedString,
     StyleRefinement, Styled, TimedTransformation, Transformation, Window, div, img, prelude::*, px, radians, svg,
 };
-use hub_icons::{Layer, Lead};
+use hub_icons::Layer;
 
-use crate::{ActiveStyle, Style, motion::moves_in_lists};
+use crate::{ActiveStyle, AppIcon, Style, motion::moves_in_lists};
 
 /// Icons by meaning. `hub-icons` draws them, all in lines and those of things also painted in color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,9 +277,10 @@ const SPIN: Duration = Duration::from_millis(1000);
 /// From this size on, an icon stands for itself. Smaller ones are next to words.
 const LARGE: Pixels = px(28.);
 
-/// Next to words, and wherever it is given a color, an icon is lines in the color of the text with a detail in the accent
-/// color. A large one of a thing, which stands for a part of the app, is painted in its own colors. That is how Windows
-/// does it, and it keeps a page calm: color is only where somebody goes, or where it says something.
+/// Next to words, and wherever it is given a color, an icon is lines in the color of the text. In the accent color, as in
+/// the list at the side, it has a lighter shade of it inside. A large one of a thing, which stands for a part of the app,
+/// is painted in its own colors. That is how macOS does it, and it keeps a page calm: color is only where somebody goes,
+/// or where it says something.
 #[derive(IntoElement)]
 pub struct SizedIcon {
     icon: Icon,
@@ -324,23 +325,6 @@ impl SizedIcon {
     }
 }
 
-/// How large an icon gets at most while it moves.
-const GROWN: f32 = 1.6;
-
-/// An icon in its own colors that changes its size, such as one that grows under the pointer. It is painted once for all
-/// sizes, and exactly as large as it is while it rests.
-pub(crate) fn moving_icon(icon: Icon, size: Pixels, scale: f32, window: &Window, cx: &mut App) -> AnyElement {
-    let now = size * scale;
-    let name = icon.name();
-    if scale == 1. || !hub_icons::is_thing(name) {
-        return icon.size(now).painted().into_any_element();
-    }
-    let lead = cx.style().lead;
-    let pixels = (f32::from(size) * GROWN * window.scale_factor()).round() as u32;
-    let image = painted(name, pixels, lead, || hub_icons::svg(name, pixels, Layer::Colors(lead)), cx);
-    div().flex_none().size(now).children(image.map(|image| img(image).size(now))).into_any_element()
-}
-
 impl Styled for SizedIcon {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
@@ -350,7 +334,7 @@ impl Styled for SizedIcon {
 /// How the lines of an icon are colored.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Lines {
-    /// In the color of the text, with details in this one.
+    /// In the color of the text, with a shade of this one inside.
     Two(Hsla),
     One,
 }
@@ -358,12 +342,8 @@ enum Lines {
 impl Lines {
     /// `ink` is the color of the text there, which tells what kind of place it is.
     fn of(ink: Hsla, style: &Style) -> Self {
-        let c = &style.colors;
-        // Text on the ground of the window is dark by day and light by night. Any other is on something with a color.
-        let is_on_ground = if style.dark { ink.l > 0.4 } else { ink.l < 0.8 };
-        let is_enabled = ink != c.text_disabled && ink.a > 0.3;
-        let is_quiet = ink.s < 0.3 || ink == c.accent_text;
-        if is_on_ground && is_enabled && is_quiet { Self::Two(c.accent_text) } else { Self::One }
+        let accent = style.colors.accent_text;
+        if ink == accent { Self::Two(accent) } else { Self::One }
     }
 }
 
@@ -389,8 +369,7 @@ impl RenderOnce for SizedIcon {
             return place;
         }
         if is_painted {
-            let lead = cx.style().lead;
-            let image = painted(name, pixels, lead, || hub_icons::svg(name, pixels, Layer::Colors(lead)), cx);
+            let image = painted(name, pixels, false, || hub_icons::svg(name, pixels, Layer::Colors), cx);
             return place.children(image.map(|image| img(image).size(exact)));
         }
         let ink = given.unwrap_or_else(|| window.text_style().color);
@@ -413,7 +392,7 @@ impl RenderOnce for SizedIcon {
 
 /// What was painted already. It stays, because an app only shows so many icons in so many sizes.
 #[derive(Default)]
-struct Painted(HashMap<(&'static str, u32, Lead), Arc<RenderImage>>);
+struct Painted(HashMap<(&'static str, u32, bool), Arc<RenderImage>>);
 
 impl Global for Painted {}
 
@@ -421,11 +400,11 @@ impl Global for Painted {}
 pub(crate) fn painted(
     name: &'static str,
     pixels: u32,
-    lead: Lead,
+    on_dark: bool,
     draw: impl FnOnce() -> Option<String>,
     cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
-    if let Some(image) = cx.default_global::<Painted>().0.get(&(name, pixels, lead)) {
+    if let Some(image) = cx.default_global::<Painted>().0.get(&(name, pixels, on_dark)) {
         return Some(image.clone());
     }
     let svg = draw()?;
@@ -436,7 +415,7 @@ pub(crate) fn painted(
             return None;
         }
     };
-    cx.default_global::<Painted>().0.insert((name, pixels, lead), image.clone());
+    cx.default_global::<Painted>().0.insert((name, pixels, on_dark), image.clone());
     Some(image)
 }
 
@@ -445,7 +424,7 @@ pub(crate) fn path(name: &str, pixels: u32, layer: Layer) -> SharedString {
     let layer = match layer {
         Layer::Ink => "ink",
         Layer::Accent => "accent",
-        Layer::Shape | Layer::Colors(_) => "shape",
+        Layer::Shape | Layer::Colors => "shape",
         Layer::Part(number) => &format!("part-{number}"),
         Layer::PartLight(number) => &format!("part-light-{number}"),
     };
@@ -489,48 +468,27 @@ impl AssetSource for Assets {
 }
 
 /// The app's own icon.
-#[derive(IntoElement)]
-struct Logo(Pixels);
-
-impl RenderOnce for Logo {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let scale = window.scale_factor();
-        let pixels = (f32::from(self.0) * scale).round().max(1.) as u32;
-        // The same in every theme, because it is also the one on the taskbar and the desktop.
-        let lead = Lead::default();
-        let image = painted("homehub", pixels, lead, || hub_icons::svg("homehub", pixels, Layer::Colors(lead)), cx)
-            .map(|image| img(image).size(px(pixels as f32 / scale)));
-        div().flex_none().size(self.0).children(image)
-    }
-}
-
-/// The app's own icon.
 pub fn logo(size: Pixels) -> impl IntoElement {
-    Logo(size)
+    AppIcon::new(Icon::Named("homehub"), size)
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{rgb, white};
-    use hub_themes::themes;
+    use gpui_kit::rgb;
 
     use super::*;
     use crate::{Platform, system::Accent};
 
     #[test]
-    fn colors_go_by_the_ground() {
+    fn only_the_accent_color_has_a_shade() {
         for dark in [false, true] {
-            let style = Style::new(Platform::Windows, dark, Accent::from_one(rgb(0x0067c0).into()), &themes()[0], &[]);
+            let style = Style::new(Platform::Windows, dark, Accent::from_one(rgb(0x0067c0).into()), None, &[]);
             let c = &style.colors;
-            for ink in [c.text, c.text_secondary, c.text_tertiary, c.accent_text] {
-                assert_eq!(Lines::of(ink, &style), Lines::Two(c.accent_text), "{ink:?}, dark: {dark}");
-            }
-            for ink in [c.on_accent, c.text_disabled, c.critical, c.waiting_text] {
+            assert_eq!(Lines::of(c.accent_text, &style), Lines::Two(c.accent_text), "dark: {dark}");
+            for ink in [c.text, c.text_secondary, c.text_tertiary, c.on_accent, c.text_disabled, c.critical] {
                 assert_eq!(Lines::of(ink, &style), Lines::One, "{ink:?}, dark: {dark}");
             }
         }
-        let day = Style::new(Platform::Windows, false, Accent::from_one(rgb(0x0067c0).into()), &themes()[0], &[]);
-        assert_eq!(Lines::of(white(), &day), Lines::One);
     }
 
     #[test]

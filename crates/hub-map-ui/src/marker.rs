@@ -5,11 +5,11 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, FontWeight, Hsla, ObjectFit, PathBuilder, Pixels, RenderImage, SharedString, black,
-    canvas, div, img, point, px,
+    AnyElement, App, BoxShadow, Div, FontWeight, Hsla, ObjectFit, PathBuilder, Pixels, RenderImage, SharedString,
+    black, canvas, div, img, point, px,
 };
 use hub_map::{Spot, World};
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText};
+use hub_ui::{ActiveStyle, Avatar, Icon, OnGlass, Picture, StyledText, glass};
 use uuid::Uuid;
 
 /// Somebody or something on the map.
@@ -37,7 +37,7 @@ pub enum Looks {
     Home,
     /// Somewhere to go, as an icon on a disc of this color.
     Place {
-        icon: Icon,
+        icon: Symbol,
         color: Hsla,
         name: SharedString,
         has_name: bool,
@@ -51,14 +51,52 @@ pub enum Looks {
     },
 }
 
+/// What people know a place by.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Symbol {
+    Icon(Icon),
+    /// One that people chose from all emoji.
+    Emoji(SharedString),
+}
+
+impl From<Icon> for Symbol {
+    fn from(icon: Icon) -> Self {
+        Self::Icon(icon)
+    }
+}
+
+impl Symbol {
+    /// In a circle, as wide as this. An emoji has its own colors, so it lies on paper with an edge of this color.
+    pub fn badge(&self, color: Hsla, size: Pixels, cx: &App) -> Div {
+        let circle = div().flex_none().flex().items_center().justify_center().size(size).rounded_full();
+        match self {
+            Self::Icon(icon) => {
+                circle.bg(color).child(icon.size((size * 0.54).round()).plain().text_color(gpui_kit::white()))
+            }
+            Self::Emoji(emoji) => circle
+                .bg(paper(cx))
+                .border(px(1.5))
+                .border_color(color)
+                .child(Picture::new(emoji).size((size * 0.58).round())),
+        }
+    }
+}
+
+/// Behind an emoji.
+fn paper(cx: &App) -> Hsla {
+    if cx.style().dark { gpui_kit::rgb(0x2b2e36).into() } else { gpui_kit::white() }
+}
+
 impl Marker {
-    pub fn place(id: Uuid, spot: Spot, icon: Icon, color: Hsla, name: impl Into<SharedString>) -> Self {
+    pub fn place(id: Uuid, spot: Spot, icon: impl Into<Symbol>, color: Hsla, name: impl Into<SharedString>) -> Self {
+        let icon = icon.into();
         let looks = Looks::Place { icon, color, name: name.into(), has_name: true, is_chosen: false };
         Self { id, spot, accuracy: None, heading: None, looks, is_old: false }
     }
 
-    pub fn chosen(id: Uuid, spot: Spot, color: Hsla, name: impl Into<SharedString>) -> Self {
-        let looks = Looks::Place { icon: Icon::Place, color, name: name.into(), has_name: false, is_chosen: true };
+    pub fn chosen(id: Uuid, spot: Spot, icon: impl Into<Symbol>, color: Hsla, name: impl Into<SharedString>) -> Self {
+        let icon = icon.into();
+        let looks = Looks::Place { icon, color, name: name.into(), has_name: false, is_chosen: true };
         Self { id, spot, accuracy: None, heading: None, looks, is_old: false }
     }
 
@@ -136,6 +174,11 @@ impl Moving {
         self.since.elapsed() < WALK
     }
 
+    /// Where it is going, or is already.
+    pub fn goal(&self) -> World {
+        self.marker.spot.on_map()
+    }
+
     pub fn place(&self) -> World {
         let to = self.marker.spot.on_map();
         let t = (self.since.elapsed().as_secs_f64() / WALK.as_secs_f64()).min(1.);
@@ -185,7 +228,22 @@ pub fn draw(marker: &Marker, radius: Pixels, cx: &App) -> AnyElement {
                     .absolute()
                     .bg(*color)
                     .when(!is_chosen, |this| this.border_2().border_color(gpui_kit::white()))
-                    .child(icon.clone().size(radius * 1.05).plain().text_color(gpui_kit::white())),
+                    .map(|this| match icon {
+                        Symbol::Icon(icon) => {
+                            this.child(icon.size(radius * 1.05).plain().text_color(gpui_kit::white()))
+                        }
+                        // On a pin there is an edge of its color around the paper.
+                        Symbol::Emoji(emoji) => this.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(if *is_chosen { radius * 2. - px(6.) } else { radius * 2. - px(4.) })
+                                .rounded_full()
+                                .bg(paper(cx))
+                                .child(Picture::new(emoji).size((radius * 1.16).round())),
+                        ),
+                    }),
             )
             .into_any_element(),
         Looks::Photos { picture, count } => div()
@@ -214,7 +272,7 @@ pub fn draw(marker: &Marker, radius: Pixels, cx: &App) -> AnyElement {
                         .right(px(-9.))
                         .px(px(6.))
                         .rounded_full()
-                        .bg(style.colors.accent)
+                        .bg(style.colors.accent_ground)
                         .text_caption(&style)
                         .text_color(style.colors.on_accent)
                         .font_weight(FontWeight::SEMIBOLD)
@@ -237,8 +295,7 @@ pub fn label(words: SharedString, cx: &App) -> AnyElement {
         .px(px(9.))
         .py(px(2.))
         .rounded_full()
-        .bg(style.colors.flyout)
-        .shadow(vec![BoxShadow::new(px(0.), px(1.), black().opacity(0.25)).blur_radius(px(4.))])
+        .on_glass(glass(px(99.)).thick(0.8).high(0.3))
         .text_caption(&style)
         .text_color(style.colors.text)
         .font_weight(FontWeight::SEMIBOLD)
@@ -250,26 +307,81 @@ pub fn label(words: SharedString, cx: &App) -> AnyElement {
 /// How far below its marker a name is.
 pub const BELOW: f32 = 3.;
 
-/// Whether there is room for the name of each marker. The later ones lie on top of the others, so theirs count more. Each
-/// is its circle, how many letters its name has, and whether the name has to be there.
-pub fn has_room(all: &[((f32, f32, f32), usize, bool)]) -> Vec<bool> {
-    // Left, top, right and bottom.
-    let mut taken: Vec<[f32; 4]> = Vec::new();
-    let mut room = vec![false; all.len()];
-    for (place, &((x, y, radius), letters, must)) in all.iter().enumerate().rev() {
-        let (half, top) = (letters as f32 * 3.2 + 9., y + radius + BELOW);
-        let name = [x - half, top, x + half, top + 20.];
-        let covers =
-            |other: &[f32; 4]| other[0] < name[2] && name[0] < other[2] && other[1] < name[3] && name[1] < other[3];
-        room[place] = letters > 0 && (must || !taken.iter().any(covers));
-        if room[place] {
-            taken.push(name);
-        }
-        // The corners of a circle are empty.
-        let wide = radius * 0.85;
-        taken.push([x - wide, y - wide, x + wide, y + wide]);
+/// A marker with the name that it would like to have under it.
+pub struct Wanted {
+    /// Its middle and its radius.
+    pub circle: (f32, f32, f32),
+    pub name: Option<SharedString>,
+    /// It gets its name in any case.
+    pub must: bool,
+}
+
+/// Something to write under a marker, or under several that stand next to each other.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tag {
+    pub words: SharedString,
+    /// Its middle.
+    pub x: f32,
+    pub top: f32,
+}
+
+impl Tag {
+    /// About as wide as it will be.
+    pub fn room(&self) -> [f32; 4] {
+        let half = self.words.chars().count() as f32 * 3.2 + 9.;
+        [self.x - half, self.top, self.x + half, self.top + 20.]
     }
-    room
+}
+
+fn covers(a: &[f32; 4], b: &[f32; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// The corners of a circle are empty.
+pub fn room_of((x, y, radius): (f32, f32, f32)) -> [f32; 4] {
+    let wide = radius * 0.85;
+    [x - wide, y - wide, x + wide, y + wide]
+}
+
+/// What to write under all of these, so that no name covers another. Those that have to be there share one tag where they
+/// are too close, and the others are left out. The later ones lie on top of the others, so theirs count more.
+pub fn tags(all: &[Wanted]) -> Vec<Tag> {
+    let tag = |one: &Wanted| {
+        let (x, y, radius) = one.circle;
+        one.name.clone().map(|words| Tag { words, x, top: y + radius + BELOW })
+    };
+    // Each with everybody whose name is on it.
+    let mut shared: Vec<(Tag, Vec<Tag>)> =
+        all.iter().filter(|one| one.must).filter_map(tag).map(|tag| (tag.clone(), vec![tag])).collect();
+    while let Some((first, second)) = (0..shared.len())
+        .flat_map(|a| (a + 1..shared.len()).map(move |b| (a, b)))
+        .find(|(a, b)| covers(&shared[*a].0.room(), &shared[*b].0.room()))
+    {
+        let (_, more) = shared.remove(second);
+        let (tag, names) = &mut shared[first];
+        names.extend(more);
+        names.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let count = names.len();
+        let shown: Vec<&str> = names.iter().take(if count > 3 { 2 } else { 3 }).map(|tag| &*tag.words).collect();
+        let more = if count > 3 { format!(" (+{})", count - 2) } else { String::new() };
+        *tag = Tag {
+            words: format!("{}{more}", shown.join(", ")).into(),
+            x: names.iter().map(|tag| tag.x).sum::<f32>() / count as f32,
+            top: names.iter().map(|tag| tag.top).fold(f32::MIN, f32::max),
+        };
+    }
+    let mut tags: Vec<Tag> = shared.into_iter().map(|(tag, _)| tag).collect();
+    let mut taken: Vec<_> = tags.iter().map(Tag::room).collect();
+    for one in all.iter().rev() {
+        if let Some(tag) = tag(one).filter(|_| !one.must)
+            && !taken.iter().any(|other| covers(other, &tag.room()))
+        {
+            taken.push(tag.room());
+            tags.push(tag);
+        }
+        taken.push(room_of(one.circle));
+    }
+    tags
 }
 
 /// Whoever is at the same place as others stands next to them, on their right. Circles are their middle and radius.
@@ -289,12 +401,24 @@ mod tests {
 
     #[test]
     fn names_do_not_cover_each_other() {
-        let school = ((100., 100., 13.), 15, false);
-        let rose = |x, y| ((x, y, 23.), 4, true);
-        assert_eq!(has_room(&[school, rose(100., 300.)]), [true, true]);
-        assert_eq!(has_room(&[school, rose(120., 95.)]), [false, true]);
-        assert_eq!(has_room(&[school, ((110., 105., 13.), 10, false)]), [false, true]);
-        assert_eq!(has_room(&[school, ((100., 100., 25.), 0, false)]), [false, false]);
+        let one = |x: f32, y: f32, radius: f32, name: &'static str, must: bool| Wanted {
+            circle: (x, y, radius),
+            name: (!name.is_empty()).then(|| name.into()),
+            must,
+        };
+        let school = || one(100., 100., 13., "Hillside School", false);
+        let words = |all: &[Wanted]| tags(all).into_iter().map(|tag| tag.words.to_string()).collect::<Vec<_>>();
+        assert_eq!(words(&[school(), one(100., 300., 23., "Rose", true)]), ["Rose", "Hillside School"]);
+        assert_eq!(words(&[school(), one(120., 95., 23., "Rose", true)]), ["Rose"]);
+        assert_eq!(words(&[school(), one(110., 105., 13., "Sports Hall", false)]), ["Sports Hall"]);
+        assert!(words(&[school(), one(100., 100., 25., "", false)]).is_empty());
+        // People who stand next to each other share a tag, in the order in which they stand there.
+        let row = |names: &[&'static str]| {
+            let place = |(at, name): (usize, &&'static str)| one(100. + 34. * at as f32, 50., 23., name, true);
+            words(&names.iter().enumerate().map(place).collect::<Vec<_>>())
+        };
+        assert_eq!(row(&["Emma", "Rose"]), ["Emma, Rose"]);
+        assert_eq!(row(&["Emma", "Rose", "Leo", "Anna"]), ["Emma, Rose (+2)"]);
     }
 
     #[test]

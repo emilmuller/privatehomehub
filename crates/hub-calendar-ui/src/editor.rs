@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::{
     details::{Details, which},
     guests,
+    inviting::{self, Inviting, Shape},
     open::find_first,
     page::{Known, undoable},
     tint::Tint,
@@ -65,6 +66,7 @@ pub struct Editor {
     repeat: Entity<RepeatChoice>,
     add_who: Entity<AddWho>,
     has_meeting: bool,
+    inviting: Entity<Inviting>,
     /// Saving a change to an event that repeats, which can be for some of its occurrences.
     asks_which: bool,
     saving: bool,
@@ -95,13 +97,17 @@ pub fn name_in_list(calendar: &Calendar, cx: &App) -> String {
     match calendar.audience {
         Audience::Home => calendar.details.name.clone(),
         Audience::Private => format!("{} (private)", calendar.details.name),
-        space => format!("{} ({})", calendar.details.name, seen_by(space, cx)),
+        space => {
+            let (name, group) = (&calendar.details.name, seen_by(space, cx));
+            // The first calendar of a group is called what the group is called.
+            if *name == *group { name.clone() } else { format!("{name} ({group})") }
+        }
     }
 }
 
 /// A calendar in a list to choose from, with whoever else can see it.
 pub fn as_option(calendar: &Calendar, cx: &App) -> hub_ui::Picked {
-    hub_ui::Picked::from(name_in_list(calendar, cx)).color(Tint::of(&calendar.details.color, &cx.style()).solid)
+    hub_ui::Picked::from(name_in_list(calendar, cx)).color(Tint::of(&calendar.details.color, &cx.style()).plain)
 }
 
 /// Such as `30 minutes before`. Other calendar programs know more kinds than the form has.
@@ -180,7 +186,7 @@ impl Editor {
         }
         let repeat = cx.new(|cx| RepeatChoice::new(details.repeat.clone(), details.when.clone(), window, cx));
         cx.subscribe_in(&repeat, window, |this, _, event: &RepeatEvent, window, cx| match event {
-            RepeatEvent::Changed => {}
+            RepeatEvent::Changed => this.follow_guests(cx),
             RepeatEvent::StartsOn(day) => this.start_on(*day, window, cx),
             // Some feasts last longer than a day.
             RepeatEvent::Special(day) => {
@@ -205,14 +211,24 @@ impl Editor {
         cx.subscribe(&add_who, |this, _, WhoPicked(known), cx| {
             match known.contact {
                 Some(audience) => {
-                    let guest = Guest { contact: known.id, name: known.name.to_string(), audience };
+                    let guest = Guest::new(known.id, known.name.to_string(), audience);
                     this.details.guests.get_or_insert_default().push(guest);
                 }
                 None => this.details.people.push(Participant { person: known.id, reply: Reply::Waiting }),
             }
+            this.follow_guests(cx);
             cx.notify();
         })
         .detach();
+
+        let event = existing.as_ref().map(|(event, _)| event.id);
+        let guests = details.guests.clone().unwrap_or_default();
+        let inviting = cx.new(|cx| Inviting::new(event, &guests, window, cx));
+        // The button at the end says whether emails go out.
+        cx.observe(&inviting, |_, _, cx| cx.notify()).detach();
+        cx.observe(&title, |this, _, cx| this.follow_guests(cx)).detach();
+        cx.observe(&location, |this, _, cx| this.follow_guests(cx)).detach();
+        cx.observe(&notes, |this, _, cx| this.follow_guests(cx)).detach();
 
         let is_new = existing.is_none();
         let icon = cx.new(|cx| {
@@ -236,11 +252,13 @@ impl Editor {
             times,
             repeat,
             add_who,
+            inviting,
             asks_which: false,
             saving: false,
             trouble: None,
         };
         editor.name_icon(cx);
+        editor.follow_guests(cx);
         editor
     }
 
@@ -280,6 +298,31 @@ impl Editor {
     fn follow(&self, cx: &mut Context<Self>) {
         let when = self.when(cx);
         self.repeat.update(cx, |repeat, cx| repeat.follow(when, cx));
+        self.follow_guests(cx);
+    }
+
+    /// What can be sent to the guests goes along with who they are, and nobody is invited to something that is over.
+    fn follow_guests(&self, cx: &mut Context<Self>) {
+        let is_once = self.repeat.read(cx).value().is_none();
+        let end = match self.when(cx) {
+            When::Days { last, .. } => last.at(23, 59, 59, 0),
+            When::Times { end, .. } => end,
+        };
+        let is_over = is_once && end < ZonedDateTime::now().datetime();
+        let guests = self.guests().to_vec();
+        let shape = Shape { is_over, has_meeting: self.has_meeting, is_changed: self.is_changed(cx) };
+        self.inviting.update(cx, |inviting, cx| inviting.follow(&guests, shape, cx));
+    }
+
+    /// Whether something is different that the guests know about the event.
+    fn is_changed(&self, cx: &App) -> bool {
+        let before = &self.details;
+        self.title.read(cx).value().trim() != before.title
+            || self.location.read(cx).value().trim() != before.location
+            || self.notes.read(cx).value() != before.notes
+            || self.when(cx) != before.when
+            || self.repeat.read(cx).value().map(|known| known.repeat) != before.repeat
+            || self.has_meeting != before.meeting.is_some()
     }
 
     fn start_on(&mut self, day: Date, window: &mut Window, cx: &mut Context<Self>) {
@@ -385,6 +428,7 @@ impl Editor {
         let existing = self.existing.as_ref().map(|(event, original)| (event.id, event.version, *original));
         let session = Account::session(cx);
         let day = details.when.start().date();
+        let (how, meeting) = (self.inviting.read(cx).how(cx), details.meeting);
         let call = online(cx, async move {
             let saved = match existing {
                 Some((id, version, original)) => {
@@ -392,20 +436,28 @@ impl Editor {
                 }
                 None => session.add_event(&details).await?,
             };
+            // What became of a part of a series is an event of its own.
+            let mut events: Vec<Uuid> = existing.map(|(id, ..)| id).into_iter().collect();
+            events.retain(|id| *id != saved.id);
+            events.push(saved.id);
             // Whoever adds a meeting wants to send somebody its link, which is in the details of the event.
-            Ok::<_, hub_client::Error>(match is_new_meeting {
+            let with_meeting = match is_new_meeting {
                 true => find_first(&session, saved.id, day, 1).await.ok().flatten(),
                 false => None,
-            })
+            };
+            Ok::<_, hub_client::Error>((with_meeting, events))
         });
         cx.spawn_in(window, async move |this, cx| {
             let answer = call.await;
             this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 match answer {
-                    Ok(with_meeting) => {
+                    Ok((with_meeting, events)) => {
                         if changed {
                             undoable(undo, cx);
+                        }
+                        if let Some(how) = how {
+                            inviting::tell(events, how, meeting, day, cx);
                         }
                         if let Some(occurrence) = with_meeting {
                             Details::open(occurrence, true, this.known.clone(), window, cx);
@@ -458,6 +510,7 @@ impl Editor {
             let id = guest.contact;
             let remove = cx.listener(move |this, _, _, cx| {
                 this.details.guests.get_or_insert_default().retain(|guest| guest.contact != id);
+                this.follow_guests(cx);
                 cx.notify();
             });
             let remove = div()
@@ -495,6 +548,7 @@ impl Editor {
             .child(who("People", &self.known.people, &picked, pick, cx))
             .child(div().pt(px(8.)).child(others))
             .child(smooth("guest-hints").children(hints))
+            .child(self.inviting.clone())
             .into_any_element()
     }
 
@@ -502,6 +556,7 @@ impl Editor {
         let style = cx.style();
         let change = cx.listener(|this, on: &bool, _, cx| {
             this.has_meeting = *on;
+            this.follow_guests(cx);
             cx.notify();
         });
         let words = self.has_meeting.then(|| {
@@ -593,7 +648,8 @@ impl Render for Editor {
                 this.save_for(scope, window, cx);
             })
         } else {
-            let save = Button::new("save", "Save")
+            let sends = self.inviting.read(cx).sends();
+            let save = Button::new("save", if sends { "Save and send" } else { "Save" })
                 .primary()
                 .busy(self.saving)
                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));

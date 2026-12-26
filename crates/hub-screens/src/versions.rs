@@ -7,7 +7,7 @@ use hub_home::{Home, HomeError};
 use hub_protocol::{
     Audience,
     customize::{Customization, CustomizationState},
-    screens::{Addition, Screen},
+    screens::{Addition, Everything, Screen},
 };
 use sqlx::{Connection, PgConnection, types::Json};
 use uuid::Uuid;
@@ -34,6 +34,13 @@ pub struct Row {
 }
 
 impl Row {
+    #[cfg(test)]
+    pub(crate) fn new(screen: Uuid, name: &str, code: &str) -> Self {
+        let (name, code) = (name.to_owned(), code.to_owned());
+        let (icon, about) = Default::default();
+        Self { id: Uuid::nil(), screen, name, icon, about, code, broken: None, brings: None }
+    }
+
     pub fn brings(&self) -> Brings {
         self.brings.clone().unwrap_or_else(|| Brings::guess(&self.code)).known()
     }
@@ -44,6 +51,8 @@ impl Row {
         if self.broken.is_some() {
             brings.replaces = None;
         }
+        // What everyone sees cannot show what somebody keeps to themselves.
+        let everything = brings.everything.filter(|_| audience == Audience::Private);
         let adds = brings.adds.into_iter().map(|spot| Addition { spot, from: self.screen });
         Screen {
             id: self.screen,
@@ -52,6 +61,7 @@ impl Row {
             about: self.about,
             audience,
             others: vec![],
+            everything: everything.map(|name| Everything { id: self.screen, name }),
             page: brings.page,
             element: brings.element.map(|element| element.tag),
             adds: adds.collect(),

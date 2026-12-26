@@ -4,6 +4,7 @@
 //! It is filled the way people would do it, through `hub-client`. A feature that wants something to show adds a module
 //! next to [`family`] and calls it in [`fill`].
 
+mod access;
 mod apps;
 mod calendar;
 mod chats;
@@ -13,8 +14,11 @@ mod day;
 mod designs;
 mod facts;
 mod family;
+mod features;
 mod files;
 mod friends;
+mod groups;
+mod guests;
 mod house;
 mod ideas;
 mod keepsakes;
@@ -219,6 +223,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     calendar::fill(family).await?;
     places::save(&family.alice).await?;
     let parents = facts::save(family).await?;
+    features::save(family).await?;
     to_do::for_a_surprise(&family.bob, parents).await?;
     let samples = data.join("samples");
     match photos::add(family, &samples).await {
@@ -228,6 +233,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     }
     pretend_ai::connect(&family.bob, hub).await?;
     chats::fill(family, data).await?;
+    groups::plan_a_party(family, data).await?;
     posts::write_all(family).await?;
     files::add(family, &data.join("papers")).await?;
     files::tell_story(&family.bob, data).await?;
@@ -237,6 +243,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     if let Err(error) = wiki::fill(family).await {
         tracing::warn!("The wiki is not complete: {error:#}");
     }
+    mail::arrivals::fill(family, post, &samples).await?;
     pretend_ai::move_in(&family.bob).await
 }
 

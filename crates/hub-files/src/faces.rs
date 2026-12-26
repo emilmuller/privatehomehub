@@ -173,7 +173,7 @@ impl Files {
                  where p.size = 'large' and p.source <> all($1)
                    and exists (select from known_faces where length(vector) > 0)
                    and exists (select from items i where i.blob = p.source and i.trashed_at is null
-                       and (i.parent = any(array(select id from out_of_photos))) is not true)
+                       and i.kind <> 'file' and (i.parent = any(array(select id from out_of_photos))) is not true)
                    and not exists (select from looked_for_faces l where l.source = p.source and l.round >= r.round)
                  order by b.added_at desc limit 1",
             )

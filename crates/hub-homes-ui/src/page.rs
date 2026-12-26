@@ -8,8 +8,8 @@ use hub_client::{
     protocol::homes::{HomeState, Homes, OtherHome},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Notice, Painting, Picked, Scrolls, Sky, StyledText, Tone, Toolbar, home_place,
-    menu, paper, row, screen, screen_about, smooth,
+    ActiveStyle, Button, Card, Icon, Notice, PAGE_EDGE, Painting, Picked, Scrolls, Sky, StyledText, Tone, Toolbar,
+    home_place, menu, paper, row, screen, screen_about, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -140,6 +140,7 @@ impl HomesPage {
                     .id(("house", index_of(id)))
                     .role(Aria::Button)
                     .aria_label(format!("{}, {state}", home.name))
+                    .hover(|this| this.opacity(0.85))
                     .on_click(look)
                     .into_any_element(),
             );
@@ -369,7 +370,7 @@ impl Render for HomesPage {
             }
         };
         let id = SharedString::from(showing.map_or_else(|| "homes".to_owned(), |home| format!("home-{home}")));
-        let content = div().id(id).size_full().scrolls().px(px(28.)).pt(px(20.)).pb(px(36.)).child(content);
+        let content = div().id(id).size_full().scrolls().px(PAGE_EDGE).pt(px(20.)).pb(px(36.)).child(content);
         match name {
             Some(name) => screen_about(None, &name, toolbar.inner(), content, cx),
             None => screen(toolbar.inner(), content, cx),

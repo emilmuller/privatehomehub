@@ -3,14 +3,16 @@ use std::{rc::Rc, time::Duration};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, Context, ElementId, KeystrokeEvent, MouseDownEvent, Pixels, Role, SharedString,
-    Subscription, Task, WeakEntity, Window, anchored, canvas, deferred, div, point, px,
+    Subscription, Task, WeakEntity, Window, anchored, canvas, div, point, px, size,
 };
 
 use crate::{
     ActiveStyle,
     choose::{floats, is_menu_open},
     focus::KeyboardFocus,
-    motion::Opens,
+    in_front::in_front,
+    motion::{Appears, Opener},
+    on_photo::off_photo,
 };
 
 /// How long the pointer rests on something before the card comes. Whoever only passes by should not see it.
@@ -171,21 +173,24 @@ impl RenderOnce for Peek {
                     peeking.close(cx);
                 }
             });
-            let card = floats(cx)
-                .id("card")
-                .occlude()
-                .on_hover(over_card)
-                .on_mouse_down_out(elsewhere)
-                // What is under the card has nothing to do with clicks on it.
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .child((self.card)(&close, window, cx))
-                .opens(false);
+            // It has a ground of its own, also if what opened it lies on a photo.
+            let card = off_photo(cx, |cx| {
+                floats()
+                    .id("card")
+                    .occlude()
+                    .on_hover(over_card)
+                    .on_mouse_down_out(elsewhere)
+                    // What is under the card has nothing to do with clicks on it.
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child((self.card)(&close, window, cx))
+                    .pops_out_of(Opener::at(trigger), "card-opens")
+            });
             let place = anchored()
                 .attach(trigger, Anchor::BottomLeft)
                 .anchor(Anchor::TopLeft)
                 .offset(point(px(0.), px(GAP)))
                 .snap_to_window_with_margin(px(8.));
-            deferred(place.child(card)).beyond_window().with_priority(2)
+            in_front(place.child(card), size(px(380.), px(420.)), window)
         });
         div()
             .id(self.id)

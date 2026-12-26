@@ -101,7 +101,9 @@ impl Shown {
         if self.look.has_table != look.has_table && self.look.place == look.place {
             self.folds = self.look.glass.map(|(high, ..)| (high.as_f32(), 0.));
         }
-        let is_only_later = Look { moment: self.look.moment, ..look } == self.look;
+        // The weather is a little different at every moment. That may not count, or a still sky would never be done.
+        let is_only_later = look.weather.looks_like(&self.look.weather)
+            && Look { moment: self.look.moment, weather: self.look.weather, ..look } == self.look;
         let is_new = !(is_only_later && (look.moment - self.look.moment).abs() < 90.);
         if is_new {
             self.to_settle = TO_SETTLE;
@@ -219,5 +221,48 @@ impl Render for LivingSky {
             }
         });
         div().relative().size_full().child(self.live.clone()).children(before)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{point, size};
+
+    use super::*;
+
+    #[test]
+    fn a_still_sky_is_done_although_time_goes_on() {
+        let weather = Weather { low: 0.4, wind: 3., ..Weather::default() };
+        let look = Look {
+            place: (59.9, 10.7),
+            moment: 1_798_286_400.,
+            weather,
+            moves: false,
+            glass: None,
+            horizon: 0.8,
+            has_table: false,
+        };
+        let mut shown = Shown { look, weather, moment: look.moment, drift: [0.; 2], to_settle: TO_SETTLE, folds: None };
+        let beat = Beat {
+            view: size(px(800.), px(600.)),
+            size: (800, 600),
+            scale: 1.,
+            passed: 0.2,
+            life: 0.,
+            lean: point(0., 0.),
+            shown_for: 1.,
+            moves: false,
+        };
+        let is_later = |shown: &mut Shown, seconds: f32| {
+            let weather = Weather { low: 0.4 + seconds / 10_000., ..weather };
+            shown.look(Look { moment: look.moment + f64::from(seconds), weather, ..look })
+        };
+        let pictures = (0..100).take_while(|step| {
+            assert!(!is_later(&mut shown, *step as f32 * 0.2));
+            shown.next(beat).1 != Good::For(STILL)
+        });
+        assert_eq!(pictures.count() as u32, TO_SETTLE - 1);
+        // An hour later the sun is elsewhere.
+        assert!(is_later(&mut shown, 3600.));
     }
 }

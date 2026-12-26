@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use hub_colors::Hue;
 use hub_contacts::Tie;
 use hub_dates::read::KnownPerson;
 use hub_home::{Home, HomeConnection, Part, Preview};
@@ -343,10 +344,10 @@ impl Store {
     }
 
     async fn add_first_calendars(&self) -> Result<()> {
-        let calendar = |name: &str, color: &str, icon: Option<&str>, content| CalendarDetails {
+        let calendar = |name: &str, color: Hue, icon: Option<&str>, content| CalendarDetails {
             name: name.into(),
             description: String::new(),
-            color: color.into(),
+            color: color.hex().into(),
             icon: icon.map(Into::into),
             people: vec![],
             content,
@@ -354,13 +355,13 @@ impl Store {
         match self.audience {
             Audience::Home => {
                 let birthdays = CalendarContent::Live { view: "calendar_birthdays".into() };
-                self.add_calendar(calendar("Family", "#3F7AE0", None, CalendarContent::Events)).await?;
-                self.add_calendar(calendar("Birthdays", "#D9578C", Some("🎂"), birthdays)).await?;
+                self.add_calendar(calendar("Family", Hue::Blue, None, CalendarContent::Events)).await?;
+                self.add_calendar(calendar("Birthdays", Hue::Pink, Some("🎂"), birthdays)).await?;
                 let holidays = CalendarContent::Holidays { country: None, region: None, kind: None };
-                self.add_calendar(calendar("Holidays", "#E5534B", Some("🎉"), holidays)).await?;
+                self.add_calendar(calendar("Holidays", Hue::Red, Some("🎉"), holidays)).await?;
             }
             Audience::Private => {
-                self.add_calendar(calendar("Personal", "#7B61D9", None, CalendarContent::Events)).await?;
+                self.add_calendar(calendar("Personal", Hue::Purple, None, CalendarContent::Events)).await?;
             }
             // Somebody puts one here when they need it.
             Audience::Circle(_) => {}
@@ -542,7 +543,9 @@ impl Store {
     pub async fn linked_contacts(&self, events: &[Uuid]) -> Result<Vec<Tie>> {
         let links = "select l.from_id as contact, l.to_id as thing from links l join entities c on c.id = l.from_id
             where l.to_id = any($1) and l.relation = 'attends' and c.kind = 'contact' order by l.created_at, l.id";
-        Ok(sqlx::query_as(links).bind(events).fetch_all(&mut *self.connection().await?).await?)
+        let links: Vec<(Uuid, Uuid)> =
+            sqlx::query_as(links).bind(events).fetch_all(&mut *self.connection().await?).await?;
+        Ok(links.into_iter().map(|(contact, event)| Tie::new(contact, event)).collect())
     }
 
     pub async fn unlink_contacts(&self, event: Uuid, contacts: &[Uuid]) -> Result<()> {

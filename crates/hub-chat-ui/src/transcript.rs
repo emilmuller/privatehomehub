@@ -17,14 +17,16 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, ObjectFit, SharedString, Stateful,
     Subscription, Task, Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{Account, Loaded, failure, go_to_part, go_to_screen_called, kept, online};
+use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to_part, go_to_screen_called, kept, online};
 use hub_client::{
     Session,
     protocol::{
+        access::Saved,
         ai::{
             AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, WaitsFor,
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, Viewers, WaitsFor,
             computer::{CommandState, RunningCommand},
+            is_signed_out_of,
         },
         projects::Project,
         screens::{Look, Touch},
@@ -33,8 +35,9 @@ use hub_client::{
 use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone,
-    dialog_content, high, open_beside, paper, smooth,
+    ActiveStyle, Button, DetailRows, Icon, Kind, Mood, Notice, Scrolls, Style, StyledText, Tone, dialog_content, high,
+    motion::{Moves as _, ROOM},
+    open_beside, paper, smooth,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -50,13 +53,16 @@ use crate::{
     look,
     made::{in_full, in_short, read_elsewhere, sent_in_full},
     model_input::Of,
-    motion::{FOLDING, appear, quick},
+    motion::{FOLDING, appear},
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
+    saved::{self, SavedCard},
+    setup::OWN_MODELS,
     take_over,
     talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
     watch::{self, Watch},
+    who_sees::who_sees,
     workplace::{Workplace, Workplaces},
     written::Writings,
 };
@@ -140,6 +146,8 @@ pub struct Transcript {
     hows: HashMap<usize, Entity<How>>,
     /// What the AI did to files, by the number of its row.
     changes: HashMap<usize, (Arc<Changed>, Entity<Card>)>,
+    /// What it saved in the hub, by the number of its row.
+    saved: HashMap<usize, Entity<SavedCard>>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
     lines: HashMap<SharedString, Rc<[(SharedString, Option<Lines>)]>>,
     /// What went into the steps that were opened, and what came out.
@@ -365,6 +373,7 @@ impl Transcript {
             planned: HashMap::new(),
             samples: HashMap::new(),
             changes: HashMap::new(),
+            saved: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
             opened: HashSet::new(),
@@ -402,6 +411,11 @@ impl Transcript {
 
     pub fn is_working(&self) -> bool {
         self.talk.ready().is_some_and(Talk::is_working)
+    }
+
+    /// What the assistant does here right now, and how many letters of its answer there are, for its icon.
+    pub fn doing(&self) -> (Mood, usize) {
+        self.talk.ready().map(Talk::doing).unwrap_or_default()
     }
 
     /// The question that the next words of the person answer.
@@ -659,7 +673,11 @@ impl Transcript {
         if is_live {
             for index in start..new {
                 let was = self.rows.get(index).filter(|_| index < old).map(Row::is_like);
-                if was != Some(rows[index].is_like()) {
+                let is_like = rows[index].is_like();
+                // It only moves down while the answer goes on above it.
+                let moved = matches!(rows[index], Row::Saved { .. })
+                    && self.rows.iter().any(|before| before.is_like() == is_like);
+                if was != Some(is_like) && !moved {
                     self.born.insert(index, Instant::now());
                 }
             }
@@ -833,6 +851,7 @@ impl Transcript {
             Row::Answer { number, text, is_writing } => self.answer_text(number, text, is_writing, shape, cx),
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
             Row::Changed { number, changed } => self.changed(number, &changed, cx),
+            Row::Saved { number, saved, deeds } => self.saved(number, &saved, &deeds, cx),
             Row::Piece(shown) => match self.piece(&shown, cx) {
                 Some(piece) => {
                     let next = self.rows[index..].iter().find_map(|row| match row {
@@ -852,7 +871,7 @@ impl Transcript {
             Row::Foot { number, turn } => self.foot(index, number, &turn, time, window, cx),
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
             Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, cx)).into_any_element(),
-            Row::Beginning => status("Thinking", cx).into_any_element(),
+            Row::Beginning => begins(cx).into_any_element(),
             Row::Notice(text) => aside(Icon::Clock, text, cx).into_any_element(),
             Row::Interrupted => aside(Icon::Info, "Stopped".into(), cx).into_any_element(),
             Row::Shortened => shortened(cx).into_any_element(),
@@ -873,7 +892,7 @@ impl Transcript {
                 this.child(div().absolute().inset(px(-10.)).rounded(px(18.)).bg(glow))
             })
             .child(content);
-        appear(block, born, px(10.), window, cx).into_any_element()
+        appear(block, born, window, cx).into_any_element()
     }
 
     /// Something of an answer that people can use. It runs on the hub from when it comes into view for the first time.
@@ -1021,6 +1040,34 @@ impl Transcript {
         div().w_full().max_w(px(WIDTH)).py(px(4.)).child(card.clone()).into_any_element()
     }
 
+    /// What the AI saved in the hub, and who can see it.
+    fn saved(
+        &mut self,
+        number: usize,
+        saved: &Arc<[Saved]>,
+        deeds: &Arc<[Uuid]>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let before = self.saved.get(&number).cloned();
+        let card = before.clone().filter(|card| card.read(cx).shows(saved, deeds)).unwrap_or_else(|| {
+            let is_open = before.is_some_and(|before| before.read(cx).is_open);
+            let card = cx.new(|cx| SavedCard::new(saved.clone(), deeds.clone(), is_open, cx));
+            let row_of = move |this: &Self| {
+                this.rows.iter().position(|row| matches!(row, Row::Saved { number: other, .. } if *other == number))
+            };
+            cx.observe(&card, move |this, _, cx| {
+                if let Some(row) = row_of(this) {
+                    cx.emit(Moved::Rows(row..row + 1));
+                }
+            })
+            .detach();
+            cx.subscribe(&card, |_, _, _: &saved::Resizes, cx| cx.emit(Moved::Hold)).detach();
+            self.saved.insert(number, card.clone());
+            card
+        });
+        div().w_full().max_w(px(WIDTH)).py(px(6.)).child(card).into_any_element()
+    }
+
     fn person(
         &mut self,
         index: usize,
@@ -1148,7 +1195,7 @@ impl Transcript {
         let openness = transition(
             SharedString::from(format!("turn-{}-{number}", cx.entity_id())),
             if is_open { 1.0_f32 } else { 0. },
-            quick(),
+            ROOM.transition(),
             window,
             cx,
         );
@@ -1180,6 +1227,10 @@ impl Transcript {
             let all = all.child(how).opacity(openness);
             MotionReveal::new(("turn-steps", number), openness, all.into_any_element())
         });
+        // Whoever does not like what the answer did should not have to look for the way back.
+        let how = (!turn.deeds.is_empty()).then(|| self.how(number, turn, cx));
+        let back = how.as_ref().and_then(|how| how.update(cx, |how, cx| how.way_back(cx)));
+        let said = how.as_ref().and_then(|how| how.read(cx).said());
         let sources = acts::draw_sources(&format!("turn-{}-{number}", cx.entity_id()), &turn.sources, cx);
         div()
             .w_full()
@@ -1187,7 +1238,8 @@ impl Transcript {
             .flex_col()
             .items_start()
             .children(sources.map(|sources| div().w_full().max_w(px(WIDTH)).pl(px(8.)).pt(px(6.)).child(sources)))
-            .child(div().ml(px(8.)).children(words))
+            .child(div().ml(px(8.)).flex().flex_wrap().items_center().gap(px(4.)).children(words).children(back))
+            .child(smooth(("said", number)).children(said.map(|said| div().pl(px(8.)).py(px(4.)).child(said))))
             .children(more)
             .into_any_element()
     }
@@ -1232,16 +1284,14 @@ impl Transcript {
         let openness = transition(
             SharedString::from(format!("work-{}-{number}", cx.entity_id())),
             if is_open { 1.0_f32 } else { 0. },
-            quick(),
+            ROOM.transition(),
             window,
             cx,
         );
-        let front = if running.is_some() {
-            AssistantIcon::new(("work-light", number), px(16.)).working(true).into_any_element()
-        } else if did().next_back().is_some_and(Step::has_failed) {
-            Icon::Warning.size(px(16.)).text_color(c.waiting_text).into_any_element()
-        } else {
-            did().next_back().map_or(StepKind::Thinking, |step| step.kind).icon().size(px(16.)).into_any_element()
+        let front = match (running, did().next_back()) {
+            (Some(step), _) => step.kind.icon().size(px(16.)).text_color(c.text),
+            (None, Some(last)) if last.has_failed() => Icon::Warning.size(px(16.)).text_color(c.waiting_text),
+            (None, last) => last.map_or(StepKind::Thinking, |step| step.kind).icon().size(px(16.)),
         };
         // What went wrong on the way matters less once it goes on.
         let failed = match (did().filter(|step| step.has_failed()).count(), did().count()) {
@@ -1285,7 +1335,7 @@ impl Transcript {
             .child(
                 div()
                     .text_body(&style)
-                    .text_color(c.text_secondary)
+                    .text_color(if running.is_some() { c.text } else { c.text_secondary })
                     .min_w_0()
                     // Open, it is there with all of its words.
                     .when(!is_open, |this| this.truncate())
@@ -1565,9 +1615,9 @@ impl Transcript {
         };
         let facts = facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts));
         let icon = match step.state {
-            StepState::Running => AssistantIcon::new(("step-light", place), px(14.)).working(true).into_any_element(),
-            StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text).into_any_element(),
-            StepState::Done => step.kind.icon().size(px(14.)).text_color(c.text_tertiary).into_any_element(),
+            StepState::Running => step.kind.icon().size(px(14.)).text_color(c.text),
+            StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text),
+            _ => step.kind.icon().size(px(14.)).text_color(c.text_tertiary),
         };
         let title = div()
             .id(("step", place))
@@ -1575,11 +1625,11 @@ impl Transcript {
             .items_center()
             .gap(px(6.))
             .text_body(&style)
-            .text_color(c.text_secondary)
+            .text_color(if step.state == StepState::Running { c.text } else { c.text_secondary })
             .child(div().min_w_0().child(step.words()))
             .children(facts)
             .children(changes::counts(added, removed, cx))
-            .children(step.has_failed().then(|| failure_note("Failed".into(), true, cx)))
+            .children(step.state.problem().map(|words| failure_note(words.into(), step.has_failed(), cx)))
             .when(has_more, |this| {
                 let chevron = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
                 this.child(chevron.size(px(12.)).flex_none().text_color(c.text_tertiary))
@@ -1681,10 +1731,15 @@ impl Transcript {
                                 let both = div().flex().flex_wrap().items_start().gap(px(12.));
                                 return this.child(both.child(words.scrolls()).children(page));
                             }
-                            _ => look::exact(&style)
-                                .id("details")
-                                .max_h(px(180.))
-                                .child(Code::asked(&call.name, &details).draw(("details", id.as_u128() as u64), cx)),
+                            _ => {
+                                let code = Code::asked(&call.name, &details);
+                                if code.language.is_none() {
+                                    plain(&details, &style).id("details").max_h(px(240.))
+                                } else {
+                                    let code = code.draw(("details", id.as_u128() as u64), cx);
+                                    look::exact(&style).id("details").max_h(px(180.)).child(code)
+                                }
+                            }
                         };
                         this.child(exactly.scrolls())
                     })
@@ -1772,6 +1827,19 @@ impl Transcript {
                     .child(div().text_caption(&style).child(hint))
                     .into_any_element()
             }
+            Some(WaitsFor::WhoSees { question, details, choices }) => {
+                let this = cx.weak_entity();
+                let on_pick = Rc::new(move |viewers: Viewers, _: &mut Window, cx: &mut App| {
+                    _ = this.update(cx, |this, cx| this.answer(id, Answer::SeenBy { viewers }, cx));
+                });
+                let details =
+                    (!details.is_empty()).then(|| div().text_note(&style).text_color(c.text_secondary).child(details));
+                card.child(head(Icon::Eye, question))
+                    .children(details)
+                    .child(who_sees(&choices, on_pick, cx))
+                    .child(div().text_caption(&style).child("Or type a reply below"))
+                    .into_any_element()
+            }
             _ => div().into_any_element(),
         }
     }
@@ -1844,6 +1912,32 @@ impl Transcript {
         .detach();
     }
 
+    /// Opens the sign-in over the chat, where "Try again" is waiting afterwards.
+    fn sign_in_again(&mut self, provider: String, window: &mut Window, cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        let settings = online(cx, async move { ai.own_settings().await });
+        cx.spawn_in(window, async move |this, cx| {
+            let settings = settings.await;
+            this.update_in(cx, |this, window, cx| match settings {
+                Ok(settings) => {
+                    let provider = settings.providers.into_iter().find(|one| one.name == provider);
+                    match provider.and_then(|provider| provider.account) {
+                        Some(account) => {
+                            hub_accounts_ui::look_at(account.id, hub_accounts_ui::Look::SignIn, window, cx);
+                        }
+                        // It has been removed since, and can be added there.
+                        None => go_to_part(ASSISTANT_MAY, OWN_MODELS, cx),
+                    }
+                }
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    cx.notify();
+                }
+            })
+        })
+        .detach();
+    }
+
     fn problem(&mut self, problem: SharedString, cx: &mut Context<Self>) -> AnyElement {
         let has_stopped = self.conversation().is_some_and(|c| c.state == ConversationState::Failed);
         if !has_stopped {
@@ -1859,6 +1953,11 @@ impl Transcript {
         };
         let raise = Button::new("raise", "Raise the limit")
             .on_click(|_, _, cx| go_to_part("ai-models", "Usage and limits", cx));
+        let sign_in = is_signed_out_of(&problem).map(|provider| {
+            let provider = provider.to_owned();
+            Button::new("sign-in", "Sign in again")
+                .on_click(cx.listener(move |this, _, window, cx| this.sign_in_again(provider.clone(), window, cx)))
+        });
         let others = others.into_iter().enumerate().map(|(place, name)| {
             Button::new(("other", place), format!("Continue with {name}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.go_on_with(name.clone(), cx)))
@@ -1872,6 +1971,7 @@ impl Transcript {
                     .gap(px(8.))
                     .pt(px(8.))
                     .children((is_limit && may_raise).then_some(raise))
+                    .children(sign_in)
                     .child(Button::new("go-on", "Try again").on_click(cx.listener(|this, _, _, cx| this.go_on(cx))))
                     .children(others),
             )
@@ -1880,7 +1980,7 @@ impl Transcript {
 }
 
 /// One of several answers to choose from.
-fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
+pub(crate) fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
     let c = &style.colors;
     div()
         .id(id)
@@ -1895,6 +1995,20 @@ fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
         .bg(c.control)
         .hover(|this| this.bg(c.control_hover).border_color(c.accent_text.opacity(0.5)))
         .active(|this| this.bg(c.control_pressed))
+}
+
+/// What somebody is asked about, in sentences and lists.
+fn plain(text: &str, style: &Style) -> Div {
+    let c = &style.colors;
+    div()
+        .w_full()
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(10.))
+        .bg(c.subtle_hover)
+        .text_body(style)
+        .text_color(c.text)
+        .child(text.trim().to_owned())
 }
 
 /// Words that belong to somebody else or go out to them, the way a mail program shows an email: who and what about on top,
@@ -1952,6 +2066,7 @@ pub fn said_bubble(
     writings: &mut Writings,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
+    writings.hug(cx.style().metrics.measure);
     let words = (!said.text.is_empty()).then(|| writings.draw(id, &said.text, cx.style().colors.on_said, true, cx));
     let style = cx.style();
     let ink = style.colors.on_said;
@@ -2038,17 +2153,12 @@ pub fn message(content: Vec<Content>) -> NewMessage {
     NewMessage { content, time_zone, ..Default::default() }
 }
 
-/// The icon of the assistant, and what it is doing.
-pub fn status(words: &'static str, cx: &App) -> impl IntoElement + use<> {
+/// Where there is nothing to show yet. The icon of the assistant moves next to it, and a shimmer over the words would draw
+/// the whole chat again for every picture of it.
+pub fn begins(cx: &App) -> Div {
     let style = cx.style();
-    div()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .h(high(34.))
-        .child(AssistantIcon::new("beginning", px(16.)).working(true))
-        // Only the icon moves. A shimmer over the words would draw the whole chat again for every picture of it.
-        .child(div().min_w_0().text_body(&style).text_color(style.colors.text_secondary).child(words))
+    let words = div().min_w_0().text_body(&style).text_color(style.colors.text_secondary).child("Thinking");
+    div().flex().items_center().h(high(34.)).child(words)
 }
 
 /// Behind a step. Quiet if the AI went on and it worked in the end.

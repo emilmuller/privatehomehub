@@ -12,7 +12,7 @@ use super::{
     Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
     mail::{get, may_send, post},
 };
-use crate::{books::Talk, secrecy::Secrecy, unasked::Back};
+use crate::{backs::Back, books::Talk, secrecy::Secrecy};
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -42,7 +42,7 @@ pub struct AnswerInvitationInput {
     note: String,
 }
 
-fn told(when: &When) -> String {
+pub(super) fn told(when: &When) -> String {
     match when {
         When::Days { first, last } if first == last => first.strftime("%A, %Y-%m-%d, the whole day").to_string(),
         When::Days { first, last } => format!("{first} to {last}, whole days"),
@@ -71,6 +71,7 @@ pub(super) fn show(one: &Invitation) -> String {
         InvitationState::Cancelled => "it was cancelled".into(),
         InvitationState::Outdated => "a later mail says something else about it".into(),
         InvitationState::Over => "it is over".into(),
+        InvitationState::Hosts => "the person has invited the others to it".into(),
     };
     let mut lines = vec![
         format!("Event: “{}”, {state}", first_words(&one.details.title, 200)),
@@ -114,6 +115,7 @@ async fn find(work: &Work, mail: Uuid) -> Result<(Invitation, Mailbox), Failure>
         InvitationState::Cancelled => Some("This event was cancelled"),
         InvitationState::Outdated => Some("A later mail says something else about this event. Answer that one"),
         InvitationState::Over => Some("This event is over"),
+        InvitationState::Hosts => Some("The person has sent this invitation themselves"),
     };
     if let Some(why) = why {
         return Err(Failure(why.into()));
@@ -195,7 +197,8 @@ impl Job for SayWhetherTheyCome {
         let said = AnswerInvitation { answer: input.answer.into(), words: input.note.trim().to_owned() };
         let is_mail = before.state == InvitationState::Asks;
         if !is_mail {
-            work.can_go_back(Back::Invitation { mail: input.mail }).await?;
+            // The event itself is in the history of the calendar.
+            work.can_go_back(Back::Invitation { mail: input.mail }, vec![]).await?;
         }
         let _: Invitation = post(work, &path, &said).await?;
         let text = match (is_mail, input.answer) {

@@ -4,17 +4,18 @@
 //! input of the call that made it, and runs again whenever somebody looks, so what it shows is always what is so now.
 
 use hub_protocol::{
+    Audience,
     ai::ConversationKind,
     screens::{Look, Touch},
 };
-use hub_screens::{PARTS, Reach, Task, Viewer, outline};
+use hub_screens::{Acting, PARTS, Task, Viewer, outline};
 use jiff::tz::TimeZone;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{AnswerFor, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Work, screen, sharing};
+use super::{AnswerFor, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Spot, Work, screen, sharing};
 use crate::{
     account::Account,
     books::{Body, Entry, Talk},
@@ -69,12 +70,18 @@ impl Job for Show {
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         // Looking changes nothing. A press could carry something private into the home, whatever the button says.
-        if !input.code.contains("actions") {
+        let place = input.place.there(&work.account).await?;
+        let mut there: Vec<Spot> =
+            acting(&work.account, place, &input.code).await?.into_iter().map(|one| one.audience.into()).collect();
+        if input.code.contains("actions") {
+            there.push(place.into());
+        }
+        there.dedup();
+        if there.is_empty() {
             return Ok(None);
         }
-        let place = input.place.there(&work.account).await?;
         let question = |who: &str| format!("Let “{}” change data that {who} can see?", input.title);
-        sharing(work, &[place.into()], question, input.code.clone()).await
+        sharing(work, &there, question, input.code.clone()).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -84,10 +91,17 @@ impl Job for Show {
         // Also what goes wrong can tell something.
         work.mark(place.into()).await?;
         let home = account.space(place).await?.home;
-        let (reach, task) = (screen::reach(account, place, &home), Task::Try(vec![]));
-        let ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), task).await?;
+        // Whoever had something against it has said so by now.
+        let elements = acting(account, place, &input.code).await?.into_iter().map(|one| one.version).collect();
+        work.show(|extras| extras.elements = elements);
+        let (reach, task) = (screen::reach_here(account, place, &home), Task::Try(vec![]));
+        let mut ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), task).await?;
         if !ran.brings.page {
             return Err(Failure("It needs a view. Additions and rules belong into save_screen".into()));
+        }
+        if let Some(look) = ran.looks.first() {
+            // Nobody should see something that does nothing.
+            ran.doubts.extend(account.hub.programs.mistakes(look).await);
         }
         if ran.doubts.is_empty() && input.last {
             return Ok(Output::new(COMPLETE, place));
@@ -105,10 +119,21 @@ impl Job for Show {
     }
 }
 
-/// Runs a piece for whoever looks at the conversation it is in. In a chat, `by` is the person.
+/// The elements in a piece that save something where others than those in the conversation see it.
+async fn acting(account: &Account, place: Audience, code: &str) -> Result<Vec<Acting>, Failure> {
+    let home = account.space(place).await?.home;
+    let reach = screen::reach_here(account, place, &home);
+    let mut all = hub_screens::acting_in(reach, code).await?;
+    all.retain(|one| one.audience != reach.knows);
+    Ok(all)
+}
+
+/// Runs a piece for whoever looks at the conversation it is in, by its call. In a chat, `by` is the person. `allowed` are
+/// the versions of elements that may save what the piece hands them.
 pub async fn touch(
     account: &Account,
-    input: &Value,
+    (call, input): (&str, &Value),
+    allowed: &[Uuid],
     touch: Touch,
     by: Option<Uuid>,
 ) -> Result<Option<Look>, hub_screens::ScreenError> {
@@ -116,7 +141,19 @@ pub async fn touch(
     let broken = |failure: Failure| hub_screens::ScreenError::Broken(failure.0);
     let place = input.place.there(account).await.map_err(broken)?;
     let home = account.space(place).await?.home;
-    let reach: Reach<'_> = screen::reach(account, place, &home);
+    // Everyone in a chat plays their own game.
+    let keeps = by.map_or_else(|| call.to_owned(), |by| format!("{call} {by}"));
+    if let Some(keep) = touch.keep {
+        hub_screens::is_short_enough(&keep)?;
+        account.books.keep_for_program(&keeps, &keep).await?;
+        return Ok(Some(Look::default()));
+    }
+    let reach = screen::reach_here(account, place, &home);
+    if let Some(element) = touch.always
+        && let Some(words) = hub_screens::sharing(reach, element, &input.title).await?
+    {
+        account.books.allow(&hub_screens::permission(call, element, &words), None).await?;
+    }
     let mut viewer: Viewer = screen::viewer(account).await.map_err(broken)?;
     if let Some(by) = by
         && let Some(person) = account.home.home.person(by).await?
@@ -127,7 +164,20 @@ pub async fn touch(
         viewer.zone = zone;
     }
     let task = touch.act.map_or(Task::Look, Task::Act);
-    Ok(hub_screens::run(reach, &input.code, &viewer, touch.state, task).await?.looks.pop())
+    let mut ran = hub_screens::run(reach, &input.code, &viewer, touch.state, task).await?;
+    if ran.asks
+        && let Some(look) = ran.looks.last_mut()
+    {
+        let keys = account.books.allowed_beginning_with(&hub_screens::permissions_on(call)).await?;
+        look.may_share = allowed.iter().copied().chain(hub_screens::allowed_elements(&keys)).collect();
+    }
+    let mut look = ran.looks.pop();
+    if let Some(look) = &mut look
+        && hub_screens::has_programs(look)
+    {
+        hub_screens::hand_back(look, account.books.kept_by_programs(&keeps).await?);
+    }
+    Ok(look)
 }
 
 /// What the AI says with a call, which stands above what it shows.

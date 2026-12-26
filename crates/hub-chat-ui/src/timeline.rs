@@ -1,16 +1,23 @@
 //! A chat from top to bottom: what was said in one conversation, what the AI told somebody about it by itself, and the
 //! days in between.
 
-use std::ops::Range;
+use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, FontWeight, StyleRefinement, Subscription, Window, div, px};
+use gpui_kit::{
+    AnyElement, Context, ElementId, Entity, EntityId, FontWeight, Pixels, StyleRefinement, Subscription, Window, div,
+    px,
+};
+use hub_app::HomeAssistant;
 use hub_client::protocol::ai::Notification;
 use hub_elements_ui::{ready, with_figures};
-use hub_ui::{ActiveStyle, Notice, StyledText, Tone};
+use hub_ui::{
+    ActiveStyle, AssistantLight, Notice, StyledText, Tone, floats_below, high, messages,
+    motion::{Moves as _, USUAL},
+};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -19,18 +26,24 @@ use crate::{
     composer::WIDEST,
     days::{between, day_name},
     look,
-    motion::{Held, smooth},
-    talk::Row,
+    motion::Held,
+    talk::{Row, listening},
     transcript::{self, Moved, Shape, Transcript, under},
 };
 
 pub struct Timeline {
     transcript: Entity<Transcript>,
+    /// The light in the icon of the assistant at the end. `None` if the icon stands somewhere else in the window.
+    light: Option<AssistantLight>,
+    /// How many letters somebody has written in the field below, and not sent.
+    written: usize,
     /// What the AI said about it by itself, with its text once it was in view.
     notes: Vec<Note>,
     items: Vec<Item>,
     scroller: Entity<MessageScrollerState>,
     held: Held,
+    /// How high the items are that were drawn.
+    heights: Rc<RefCell<HashMap<Item, Pixels>>>,
     _moves: Subscription,
 }
 
@@ -39,11 +52,13 @@ struct Note {
     text: Option<Entity<TextViewState>>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Item {
     Day(Date),
     Row(usize),
     Note(Uuid),
+    /// The icon of the assistant, which stays at the end of the chat and shows what it does.
+    Icon,
 }
 
 /// Who somebody hears from in an item.
@@ -58,19 +73,45 @@ enum From {
     Nobody,
 }
 
+/// How large the icon of the assistant is.
+const ICON: Pixels = px(30.);
+
 impl Timeline {
-    pub fn of(transcript: Entity<Transcript>, notes: Vec<Notification>, cx: &mut Context<Self>) -> Self {
+    pub fn of(
+        transcript: Entity<Transcript>,
+        notes: Vec<Notification>,
+        light: Option<AssistantLight>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let moves = cx.subscribe(&transcript, |this, _, moved, cx| this.follow(moved, cx));
         let mut this = Self {
             transcript,
+            light,
+            written: 0,
             notes: Vec::new(),
             items: Vec::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             held: Held::default(),
+            heights: Rc::default(),
             _moves: moves,
         };
         this.set_notes(notes, cx);
         this
+    }
+
+    /// How high all of it is together, as far as it was drawn. That is enough for a window that is as high as a short chat.
+    pub fn height(&self) -> Option<Pixels> {
+        let heights = self.heights.borrow();
+        let known = self.items.iter().filter_map(|item| heights.get(item)).copied();
+        known.reduce(|sum, height| sum + height)
+    }
+
+    /// The assistant listens while somebody writes to it.
+    pub fn hear(&mut self, written: usize, cx: &mut Context<Self>) {
+        if self.written != written {
+            self.written = written;
+            cx.notify();
+        }
     }
 
     pub fn set_notes(&mut self, notes: Vec<Notification>, cx: &mut Context<Self>) {
@@ -132,8 +173,11 @@ impl Timeline {
 
     fn all_items(&self, cx: &Context<Self>) -> Vec<Item> {
         let transcript = self.transcript.read(cx);
-        let mut all: Vec<(Timestamp, Item)> =
-            transcript.dates().iter().enumerate().map(|(row, at)| (*at, Item::Row(row))).collect();
+        // The icon says that it begins.
+        let is_shown =
+            |row: usize| !(self.light.is_some() && matches!(transcript.rows().get(row), Some(Row::Beginning)));
+        let rows = transcript.dates().iter().enumerate().filter(|(row, _)| is_shown(*row));
+        let mut all: Vec<(Timestamp, Item)> = rows.map(|(row, at)| (*at, Item::Row(row))).collect();
         all.extend(self.notes.iter().map(|note| (note.news.created_at, Item::Note(note.news.id))));
         all.sort_by_key(|(at, _)| *at);
 
@@ -150,6 +194,9 @@ impl Timeline {
             }
             items.push(item);
         }
+        if self.light.is_some() && !items.is_empty() {
+            items.push(Item::Icon);
+        }
         items
     }
 
@@ -162,7 +209,7 @@ impl Timeline {
                 _ => From::Work,
             },
             Item::Note(_) => From::Ai,
-            Item::Day(_) => From::Nobody,
+            Item::Day(_) | Item::Icon => From::Nobody,
         }
     }
 
@@ -177,6 +224,7 @@ impl Timeline {
         let shape = Shape { opens: before != Some(from), closes, ends, is_past };
         let gap = match (&item, from, before) {
             (Item::Day(_), ..) => 22.,
+            (Item::Icon, ..) => 10.,
             (_, _, None) => 12.,
             (_, _, Some(From::Nobody)) => 8.,
             (_, From::Foot, _) => 2.,
@@ -191,15 +239,52 @@ impl Timeline {
             }
             Item::Day(day) => between(day_name(day, ZonedDateTime::now().date()).into(), cx),
             Item::Note(id) => self.note(id, shape, cx),
+            Item::Icon => self.icon(window, cx),
         };
-        div()
+        let row = div()
             .w_full()
             .flex()
             .justify_center()
             .px(px(24.))
             .pt(px(gap))
             .when(is_last, |this| this.pb(px(18.)))
-            .child(div().w_full().max_w(px(WIDEST)).child(content))
+            .child(div().w_full().max_w(px(WIDEST)).child(content));
+        let (this, heights) = (cx.weak_entity(), self.heights.clone());
+        div()
+            .w_full()
+            .on_children_prepainted(move |rows, _, cx| {
+                let Some(height) = rows.first().map(|row| row.size.height) else { return };
+                if heights.borrow_mut().insert(item, height) != Some(height) {
+                    let this = this.clone();
+                    cx.defer(move |cx| drop(this.update(cx, |_, cx| cx.notify())));
+                }
+            })
+            .child(row)
+            .into_any_element()
+    }
+
+    /// What its icon is called, for the light in it. Each chat has one of its own.
+    pub fn icon_of(timeline: EntityId) -> ElementId {
+        ("icon-of-chat", timeline).into()
+    }
+
+    /// It listens, thinks, speaks and rests in one and the same place, so it goes from one to the other.
+    fn icon(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let transcript = self.transcript.read(cx);
+        let begins = transcript.rows().contains(&Row::Beginning);
+        let light = self.light.as_ref();
+        let (mood, letters) = listening(transcript.doing(), self.written);
+        let words = transition("begins", if begins { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(high(34.))
+            .ml(px(-2.))
+            .children(light.map(|light| {
+                HomeAssistant::face(Self::icon_of(cx.entity_id()), ICON, cx).of(light).mood(mood).letters(letters)
+            }))
+            .when(words > 0., |this| this.child(transcript::begins(cx).opacity(words)))
             .into_any_element()
     }
 
@@ -254,31 +339,21 @@ impl Render for Timeline {
         self.held.keep(&self.scroller, cx);
         let trouble = self.transcript.read(cx).trouble();
         let this = cx.entity();
-        let opacity = transition("opened", 1.0_f32, smooth(), window, cx);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .opacity(opacity)
-            .child(
-                div().flex_1().min_h_0().w_full().child(
-                    MessageScroller::new("talk", self.scroller.clone(), move |place, window, cx| {
-                        this.update(cx, |this, cx| this.item(place, window, cx))
-                    })
-                    .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
-                    .with_jump_button_label("Jump to latest")
-                    .with_jump_button_style(look::jump(&style))
-                    .size_full(),
-                ),
+        let shown = MessageScroller::new("talk", self.scroller.clone(), move |place, window, cx| {
+            this.update(cx, |this, cx| this.item(place, window, cx))
+        })
+        .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
+        .with_jump_button_label("Jump to latest");
+        let trouble = trouble.map(|words| {
+            div().w_full().flex().justify_center().px(px(24.)).pb(px(12.)).child(
+                div()
+                    .w_full()
+                    .max_w(px(WIDEST))
+                    .text_color(style.colors.critical)
+                    .child(Notice::new(Tone::Critical, "Something went wrong").text(words)),
             )
-            .children(trouble.map(|words| {
-                div().w_full().flex().justify_center().px(px(24.)).pb(px(12.)).child(
-                    div()
-                        .w_full()
-                        .max_w(px(WIDEST))
-                        .text_color(style.colors.critical)
-                        .child(Notice::new(Tone::Critical, "Something went wrong").text(words)),
-                )
-            }))
+        });
+        let shown = messages("all", &self.scroller, shown, look::jump(&style));
+        div().size_full().child(floats_below(shown, div().w_full().children(trouble)))
     }
 }

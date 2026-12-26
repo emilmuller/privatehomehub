@@ -48,6 +48,9 @@ pub(crate) fn begin_frame(window: &mut Window, cx: &App) {
         window.refreshing = true;
         window.fast_layers.layers.clear();
     }
+    window.retained_state.glides_at = (!cx.reduce_motion()).then(|| cx.background_executor().now());
+    window.retained_state.looks_glide = false;
+    crate::fast::hover_look::restore(window);
     note_dragged(window, cx);
     window.mark_changed_retained_views_dirty(cx);
 }
@@ -67,11 +70,11 @@ fn note_dragged(window: &mut Window, cx: &App) {
     }
 }
 
-/// Draws the next frame because what is dragged follows the pointer. Upstream
-/// refreshes the window here, which builds every view in it again on each
-/// move of the pointer.
+/// Draws the next frame though no view changed, because what is dragged
+/// follows the pointer, or an element has other colors under it. Refreshing
+/// the window instead would build every view in it again.
 #[inline(always)]
-pub(crate) fn follow_drag(window: &mut Window) {
+pub(crate) fn draw_next_frame(window: &mut Window) {
     if window.invalidator.not_drawing() {
         window.invalidator.set_dirty(
             true,
@@ -203,6 +206,7 @@ pub(crate) struct RetainedContext {
     pub(crate) element_offset: crate::Point<Pixels>,
     pub(crate) content_mask: ContentMask<Pixels>,
     pub(crate) text_style: TextStyle,
+    pub(crate) surroundings: crate::fast::surroundings::Surroundings,
     /// The rem size it was drawn with (upstream keys a cached view on it too).
     pub(crate) rem_size: Pixels,
     pub(crate) opacity: f32,
@@ -220,6 +224,7 @@ pub(crate) struct RetainedLayout {
     /// kept for as long as it is not built.
     pub(crate) element_states: Vec<(GlobalElementId, TypeId)>,
     pub(crate) text_style: TextStyle,
+    pub(crate) surroundings: crate::fast::surroundings::Surroundings,
     pub(crate) rem_size: Pixels,
     /// The layout key of the element the view hangs off, which keys the
     /// view's own node, when it was laid out in the request-layout walk.
@@ -233,6 +238,7 @@ pub(crate) struct RetainedLayoutRecording {
     element_states: usize,
     dependencies: DependencyRecording,
     text_style: TextStyle,
+    surroundings: crate::fast::surroundings::Surroundings,
     rem_size: Pixels,
     parent_layout_key: Option<u64>,
     /// What the view read while its `render` ran. See
@@ -340,6 +346,22 @@ pub(crate) struct RetainedState {
     /// The address of what was dragged when the last frame was drawn. See
     /// [`note_dragged`].
     pub(crate) dragged: Option<usize>,
+    /// Whether the style that is computed is the one that the element has while the pointer does nothing. See
+    /// [`crate::fast::hover_look`].
+    pub(crate) at_rest: bool,
+    /// What the element that is painted next has in its looks.
+    pub(crate) next_look: Option<crate::fast::hover_look::NextLook>,
+    /// The color that the text of the element that is painted next was laid out in, and the one that it has now.
+    pub(crate) other_text: Option<(crate::Hsla, crate::Hsla)>,
+    /// When the frame began, for what glides from one look to the other. Nothing if the person prefers less motion.
+    pub(crate) glides_at: Option<gpui_scheduler::Instant>,
+    /// When a tooltip was last there.
+    pub(crate) tooltip_seen_at: crate::fast::tooltip::SeenAt,
+    /// Whether anything still does, so that there has to be another frame.
+    pub(crate) looks_glide: bool,
+    /// Paints hover styles as upstream does, for tests to compare with.
+    #[cfg(test)]
+    pub(crate) without_looks: bool,
 }
 
 impl RetainedState {
@@ -363,6 +385,14 @@ impl RetainedState {
             installed_input_focus: None,
             font_generation: None,
             dragged: None,
+            at_rest: false,
+            other_text: None,
+            next_look: None,
+            glides_at: None,
+            tooltip_seen_at: None,
+            looks_glide: false,
+            #[cfg(test)]
+            without_looks: false,
         }
     }
 
@@ -483,6 +513,8 @@ impl PaintIndex {
                     + to.fast.window_control_hitboxes,
                 a11y_actions: self.fast.a11y_actions - from.fast.a11y_actions
                     + to.fast.a11y_actions,
+                look_marks: self.fast.look_marks - from.fast.look_marks + to.fast.look_marks,
+                pose_marks: self.fast.pose_marks - from.fast.pose_marks + to.fast.pose_marks,
             },
             mouse_listeners_index: self.mouse_listeners_index - from.mouse_listeners_index
                 + to.mouse_listeners_index,
@@ -724,6 +756,7 @@ impl Window {
             && context.opacity == self.element_opacity
             && context.content_mask == self.content_mask()
             && context.text_style == self.text_style()
+            && context.surroundings == self.surroundings
             && context.rem_size == self.rem_size()
             && context.composition_surface == crate::fast::composition::input_surface(self)
             && context.popup_band == crate::fast::beyond_window::bands::prepaint_band(self)
@@ -743,7 +776,10 @@ impl Window {
         if layout.keys.is_empty() {
             return None;
         }
-        if layout.rem_size != self.rem_size() || layout.text_style != self.text_style() {
+        if layout.rem_size != self.rem_size()
+            || layout.text_style != self.text_style()
+            || layout.surroundings != self.surroundings
+        {
             return None;
         }
         if !self
@@ -795,6 +831,7 @@ impl Window {
             element_states: self.next_frame.accessed_element_states.len(),
             dependencies: cx.begin_recording_dependencies(),
             text_style: self.text_style(),
+            surroundings: self.surroundings.clone(),
             rem_size: self.rem_size(),
             parent_layout_key: self.parent_layout_key(),
             render: None,
@@ -824,6 +861,7 @@ impl Window {
             element_states: self.next_frame.accessed_element_states[recording.element_states..]
                 .to_vec(),
             text_style: recording.text_style,
+            surroundings: recording.surroundings,
             rem_size: recording.rem_size,
             parent_layout_key: recording.parent_layout_key,
         };
@@ -1038,6 +1076,7 @@ impl Window {
                     element_offset: crate::Point::default(),
                     content_mask: ContentMask::default(),
                     text_style: TextStyle::default(),
+                    surroundings: Default::default(),
                     rem_size: Pixels::default(),
                     opacity: 1.,
                 }),
@@ -1115,6 +1154,7 @@ impl Window {
             element_offset: self.element_offset(),
             content_mask: self.content_mask(),
             text_style: self.text_style(),
+            surroundings: self.surroundings.clone(),
             rem_size: self.rem_size(),
             opacity: self.element_opacity,
         };
@@ -1333,6 +1373,8 @@ impl Window {
 pub(crate) struct FastPaintIndex {
     pub(crate) window_control_hitboxes: usize,
     pub(crate) a11y_actions: usize,
+    pub(crate) look_marks: usize,
+    pub(crate) pose_marks: usize,
 }
 
 impl FastPaintIndex {
@@ -1341,6 +1383,8 @@ impl FastPaintIndex {
         FastPaintIndex {
             window_control_hitboxes: window.next_frame.window_control_hitboxes.len(),
             a11y_actions: crate::fast::a11y::actions_index(window),
+            look_marks: window.next_frame.looks.marks.len(),
+            pose_marks: window.next_frame.poses.marks.len(),
         }
     }
 }
@@ -1832,7 +1876,7 @@ impl<V: View> ViewElement<V> {
                         {
                             return (root, ViewLayout::Spliced(splice));
                         }
-                        let start = note_rendering(window, cx, entity_id);
+                        let start = note_rendering(self, window, cx, entity_id, global_id);
                         let mut recording = window.begin_retained_layout(cx);
                         let mut element =
                             crate::view::render_view(self.view.take().unwrap(), window, cx);
@@ -2027,7 +2071,7 @@ impl<V: View> ViewElement<V> {
                         record.rebuild = rebuild.map(Rc::new);
                         return ViewPrepaint::Reused(index);
                     }
-                    let start = note_rendering(window, cx, entity_id);
+                    let start = note_rendering(self, window, cx, entity_id, global_id);
                     let recording = window.begin_retained(global_id, cx);
                     let mut element =
                         crate::view::render_view(self.view.take().unwrap(), window, cx);
@@ -2103,7 +2147,8 @@ impl<V: View> ViewElement<V> {
         let changes_before = window.layout_changes();
         let remeasures_before = window.layout_remeasures();
         let entity_id = self.entity_id;
-        let start = entity_id.map(|entity_id| note_rendering(window, cx, entity_id));
+        let start =
+            entity_id.map(|entity_id| note_rendering(self, window, cx, entity_id, global_id));
         let view = self.view.take().unwrap();
         let (mut element, layout_id) = window.with_layout_key_of_prepainting_element(|window| {
             let mut element = crate::view::render_view(view, window, cx);
@@ -2151,7 +2196,15 @@ impl<V: View> ViewElement<V> {
 /// Notes that the view `entity_id` begins to render, if it has not yet this
 /// frame: see [`RetainedState::rendering_since`]. Returns where in the write
 /// generation this render begins.
-fn note_rendering(window: &mut Window, cx: &App, entity_id: EntityId) -> u64 {
+fn note_rendering<V: View>(
+    _view: &ViewElement<V>,
+    window: &mut Window,
+    cx: &App,
+    entity_id: EntityId,
+    _global_id: &GlobalElementId,
+) -> u64 {
+    #[cfg(feature = "profiler")]
+    crate::fast::why::note_built(_view.view_type_name, entity_id, _global_id, window, cx);
     let since = cx.entities.write_generation();
     window
         .retained_state

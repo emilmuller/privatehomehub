@@ -65,7 +65,15 @@ pub fn is_possible() -> bool {
     has_landlock && without_network().is_ok()
 }
 
+/// Landlock can keep nothing in a folder that may be changed, and does not know this computer from others.
+pub fn is_possible_for_commands() -> bool {
+    false
+}
+
 pub fn start(program: &Program) -> io::Result<Running> {
+    if program.reaches_computer || !program.keeps.is_empty() {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
     let (mut files, filter) = (Some(files(program).map_err(io::Error::other)?), without_network()?);
     let mut command = Command::new(&program.file);
     command.args(&program.args);

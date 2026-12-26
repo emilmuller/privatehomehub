@@ -5,14 +5,18 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
         BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, Content, Conversation, ConversationChange,
-        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, MyAiSpending, NewConversation,
+        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, InView, LookedAround, MyAiSpending, NewConversation,
         NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
         SkillName, SkillVersion, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
+        handling::{Handled, Handling, SetHandling},
     },
+    notices::Thing,
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
+    wiki::Topic,
 };
+use jiff::Timestamp;
 use reqwest::Method;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -121,6 +125,17 @@ impl Ai {
 
     pub async fn conversation(&self, id: Uuid) -> Result<ConversationDetails, Error> {
         self.get(&format!("/conversations/{id}")).await
+    }
+
+    /// What a model got to read in this time, the newest first.
+    pub async fn model_requests(
+        &self,
+        conversation: Uuid,
+        since: Timestamp,
+        until: Option<Timestamp>,
+    ) -> Result<Vec<ModelRequest>, Error> {
+        let until = until.map(|until| format!("&until={until}")).unwrap_or_default();
+        self.get(&format!("/conversations/{conversation}/requests?since={since}{until}")).await
     }
 
     /// Exactly what a model got to read for one answer.
@@ -287,6 +302,23 @@ impl Ai {
         self.with(Method::DELETE, &format!("/schedules/{id}"), &()).await
     }
 
+    /// How the AI handles what comes in at one place, such as a mailbox, and what it did there lately.
+    pub async fn handling(&self, topic: &Topic) -> Result<Handling, Error> {
+        let session = &self.0;
+        let topic = [("topic", topic.to_string())];
+        read(session.send(Method::GET, "/ai/handling", |request| request.query(&topic)).await?).await
+    }
+
+    pub async fn turn_handling(&self, topic: &Topic, is_on: bool) -> Result<Handling, Error> {
+        self.with(Method::PUT, "/handling", &SetHandling { topic: topic.clone(), is_on }).await
+    }
+
+    /// What the AI did about one thing that came in, such as a conversation by mail.
+    pub async fn handled(&self, thing: &Thing) -> Result<Vec<Handled>, Error> {
+        let kind = serde_json::to_value(thing.kind).unwrap_or_default();
+        self.get(&format!("/handled/{}/{}", kind.as_str().unwrap_or_default(), thing.id)).await
+    }
+
     /// What the AI noticed by itself, and how much of that this person wants.
     pub async fn ideas(&self) -> Result<Ideas, Error> {
         self.get("/ideas").await
@@ -323,6 +355,12 @@ impl Ai {
 
     pub async fn read_notifications(&self, ids: &[Uuid]) -> Result<(), Error> {
         self.post("/notifications/read", &json!({ "ids": ids })).await
+    }
+
+    /// Says which conversation somebody has in front of them here, or that it is none. The hub forgets it when the
+    /// connection of [`events`](Self::events) ends.
+    pub async fn looks_at(&self, conversation: Option<Uuid>) -> Result<(), Error> {
+        self.with(Method::PUT, "/in-view", &InView { conversation }).await
     }
 
     /// How the AI does things, and how it behaves.

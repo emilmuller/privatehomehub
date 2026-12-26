@@ -17,8 +17,9 @@ use hub_client::{
     protocol::{Audience, File, NewAlbum, NewTag, Person, Tagged},
 };
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
+use serde_json::json;
 
-use crate::family::Family;
+use crate::{family::Family, pretend_ai::Say};
 
 const ORIGINALS: &str = "https://open-images-dataset.s3.amazonaws.com/validation";
 
@@ -55,6 +56,29 @@ pub fn of(album: &str, cache: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
+/// What the pretend AI says about photos. It cannot see them, but it knows when these were taken.
+pub fn seen(shown: &str, is_told: impl Fn(&str) -> bool) -> Say {
+    // They come with words such as "photo 1, 2026-05-30 09:50:".
+    let count = |what: &str, end: &str| (1..).take_while(|n| shown.contains(&format!("{what} {n}{end}"))).count();
+    if is_told("photo albums") {
+        let day = shown.split_once("photo 1, ").map_or("", |(_, first)| first);
+        let album = photos().find(|photo| day.starts_with(&photo.taken.date().to_string())).map(|photo| photo.album);
+        let album = album.filter(|album| !album.is_empty());
+        let form = json!({
+            "worth_an_album": album.is_some(),
+            "name": album.unwrap_or_default(),
+            "cover": count("photo", ",").div_ceil(2),
+        });
+        return Say { calls: vec![("album", form)], ..Say::default() };
+    }
+    if is_told("Each group has photos") {
+        let groups = (1..=count("group", ":")).map(|group| json!({ "group": group, "best": 1 }));
+        return Say { calls: vec![("best", json!({ "groups": groups.collect::<Vec<_>>() }))], ..Say::default() };
+    }
+    let photos = (1..=count("photo", ":")).map(|photo| json!({ "photo": photo, "is": "photo" }));
+    Say { calls: vec![("sort", json!({ "photos": photos.collect::<Vec<_>>() }))], ..Say::default() }
+}
+
 /// Downloads go to `cache`, so that a fresh home has them right away.
 pub async fn add(family: &Family, cache: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(cache)?;
@@ -87,7 +111,8 @@ pub async fn add(family: &Family, cache: &Path) -> anyhow::Result<()> {
     files.sort_by_key(|(photo, _)| photo.taken);
 
     let mut albums = HashMap::new();
-    for (photo, file) in files.iter().filter(|(photo, _)| !photo.album.is_empty()) {
+    let is_by_hand = |album: &str| !album.is_empty() && !FOUND_BY_THE_HUB.contains(&album);
+    for (photo, file) in files.iter().filter(|(photo, _)| is_by_hand(photo.album)) {
         if !albums.contains_key(photo.album) {
             let album = NewAlbum { space: Audience::Home, name: photo.album.into() };
             albums.insert(photo.album, family.alice.create_album(&album).await?.id);
@@ -99,10 +124,10 @@ pub async fn add(family: &Family, cache: &Path) -> anyhow::Result<()> {
         fs::write(&path, content)?;
         set_time(&path, taken.parse()?)?;
         let file = family.bob.upload(&path, Audience::Home, None, |_| {}).await?;
-        family
-            .alice
-            .add_to_album(*albums.get(album).context("a video is in an album without photos")?, file.id)
-            .await?;
+        if is_by_hand(album) {
+            let album = *albums.get(album).context("a video is in an album without photos")?;
+            family.alice.add_to_album(album, file.id).await?;
+        }
     }
     talk(family, &files).await
 }
@@ -113,6 +138,9 @@ const VIDEOS: [(&str, &str, &str, &[u8]); 3] = [
     ("VID_0108.mp4", "2026-08-10T11:32", "A week by the sea", include_bytes!("videos/kites.mp4")),
     ("VID_0109.mp4", "2026-12-05T13:41", "First snow", include_bytes!("videos/snow.mp4")),
 ];
+
+/// Nobody made these albums. The hub finds that they belong together, and the AI gives them a name ([`seen`]).
+const FOUND_BY_THE_HUB: [&str; 2] = ["Leo's birthday", "A week by the sea"];
 
 /// Where the family was. The photos do not say it, because Open Images removes that.
 const PLACES: [(&str, f64, f64); 9] = [

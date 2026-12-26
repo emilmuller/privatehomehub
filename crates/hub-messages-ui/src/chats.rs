@@ -12,8 +12,8 @@ use std::{
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{
-    About, Account, Nudge, Says, follow, keep, nudge, nudge_all, online, own_folder, run_with, set_badge, shown_in,
-    take_back, window_used_last,
+    About, Account, Nudge, Says, follow, is_home, keep, nudge, nudge_all, online, own_folder, run_with, set_badges,
+    shown_in, take_back, window_used_last,
 };
 use hub_calls_ui::Calls;
 use hub_client::{
@@ -23,7 +23,7 @@ use hub_client::{
         Sharing, View, Wish,
     },
     protocol::{
-        HubKey,
+        Circle, HubKey,
         chats::{ChatOptions, Writing},
     },
 };
@@ -35,6 +35,7 @@ use uuid::Uuid;
 use crate::{
     MESSAGES, assistants,
     faces::others,
+    group::show_pictures,
     group_photos::GroupPhotos,
     page,
     places::Places,
@@ -156,6 +157,7 @@ impl Chats {
                 self.view = view;
                 self.knows = true;
                 self.show_group_photos(cx);
+                show_pictures(&self.view, cx);
                 if self.view.sharing(Timestamp::now()).next().is_some() {
                     Places::of(cx).update(cx, |places, cx| places.tick(cx));
                 }
@@ -183,7 +185,8 @@ impl Chats {
     }
 
     fn count(&self, cx: &mut Context<Self>) {
-        set_badge(MESSAGES.id, self.view.unread(), cx);
+        let each = self.view.unread_in_each().map(|(chat, unread)| (Some(page::window_of(chat)), unread));
+        set_badges(MESSAGES.id, each, cx);
     }
 
     /// Says what is new while the app is behind other windows or there is no time to look.
@@ -328,27 +331,26 @@ impl Chats {
         }
     }
 
-    pub fn start(
+    /// The chat with one other person.
+    pub fn start(&mut self, who: Address, with_ai: bool, cx: &mut Context<Self>) -> Option<Uuid> {
+        self.begin(|client| client.start(ChatKind::Direct, "", "", &[who], with_ai), cx)
+    }
+
+    /// A chat for a call, also with nobody else yet.
+    pub fn start_meeting(&mut self, others: &[Address], title: &str, cx: &mut Context<Self>) -> Option<Uuid> {
+        self.begin(|client| client.start(ChatKind::Group, title, "🎥", others, false), cx)
+    }
+
+    /// The chat of a group at home. If it is there already, nothing changes. `guests` are from other homes.
+    pub fn start_group(
         &mut self,
-        others: &[Address],
-        title: &str,
+        group: &Circle,
         emoji: &str,
+        guests: &[Address],
         with_ai: bool,
         cx: &mut Context<Self>,
     ) -> Option<Uuid> {
-        let kind = if others.len() == 1 && title.is_empty() { ChatKind::Direct } else { ChatKind::Group };
-        self.begin(|client| client.start(kind, title, emoji, others, with_ai), cx)
-    }
-
-    /// A chat with a name of its own, also with only one other person or with nobody yet.
-    pub fn start_group(
-        &mut self,
-        others: &[Address],
-        title: &str,
-        emoji: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<Uuid> {
-        self.begin(|client| client.start(ChatKind::Group, title, emoji, others, false), cx)
+        self.begin(|client| client.start_group(group, emoji, guests, with_ai), cx)
     }
 
     /// Whoever starts a chat goes there at once, so it is in the view before anybody hears of it.
@@ -414,8 +416,8 @@ impl Chats {
 /// Whether somebody looks at a window that shows this chat, or that says that there is something new.
 fn sees(chat: Uuid, cx: &App) -> bool {
     let Some(window) = cx.active_window() else { return false };
-    // Only the main windows have the strip with the numbers.
-    let Some(shown) = shown_in(window.window_id(), cx) else { return true };
+    // Home and the main windows have the numbers.
+    let Some(shown) = shown_in(window.window_id(), cx) else { return is_home(window.window_id(), cx) };
     page::is_whole(&shown) || shown == page::window_of(chat)
 }
 

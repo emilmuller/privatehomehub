@@ -29,7 +29,10 @@ pub struct Only(Option<LocalSocketListener>);
 
 /// What somebody wants who opens the app.
 pub enum Ask {
-    Home,
+    /// The hub itself, and nothing in particular.
+    Hub,
+    /// Home in full screen, for a tablet on the wall.
+    Wall,
     /// The thing with this key.
     Thing(String),
     /// Something new in the section with this id.
@@ -37,6 +40,8 @@ pub enum Ask {
     Search,
     /// The small window that adds something.
     QuickAdd,
+    /// The one of the assistant.
+    Assistant,
     /// Files of this computer, which somebody wants to send somewhere.
     SendTo(Vec<PathBuf>),
     /// Something that another program has for the app.
@@ -47,11 +52,13 @@ impl Ask {
     /// For the way to an app that runs already.
     fn pack(&self) -> (u8, Cow<'_, str>) {
         match self {
-            Self::Home => (b'h', "".into()),
+            Self::Hub => (b'h', "".into()),
+            Self::Wall => (b'H', "".into()),
             Self::Thing(key) => (b'o', key.into()),
             Self::New(section) => (b'n', section.into()),
             Self::Search => (b's', "".into()),
             Self::QuickAdd => (b'a', "".into()),
+            Self::Assistant => (b'w', "".into()),
             Self::SendTo(files) => {
                 // The two do not have to be in the same folder.
                 let whole = |file: &PathBuf| path::absolute(file).unwrap_or_else(|_| file.clone());
@@ -65,12 +72,14 @@ impl Ask {
 
     fn unpack(kind: u8, words: String) -> Option<Self> {
         Some(match kind {
-            b'h' => Self::Home,
-            b'o' if words.is_empty() => Self::Home,
+            b'h' => Self::Hub,
+            b'H' => Self::Wall,
+            b'o' if words.is_empty() => Self::Hub,
             b'o' => Self::Thing(words),
             b'n' => Self::New(words),
             b's' => Self::Search,
             b'a' => Self::QuickAdd,
+            b'w' => Self::Assistant,
             b'f' => Self::SendTo(words.split(BETWEEN).filter(|file| !file.is_empty()).map(Into::into).collect()),
             b'l' => Self::Open(Handed::Link(words)),
             b'i' => Self::Open(Handed::File(words.into())),
@@ -176,7 +185,6 @@ impl Only {
                     return cx.update(commands::quit);
                 }
                 match Ask::unpack(asked, words) {
-                    Some(Ask::Home) => cx.update(desk::show_home),
                     Some(ask) => cx.update(|cx| desk::does(ask, cx)),
                     None => {}
                 }

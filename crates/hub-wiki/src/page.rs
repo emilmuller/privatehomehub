@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use hub_index::{Audience, Key, Thing};
 use hub_protocol::{
     self as protocol,
-    wiki::{WikiCard, WikiCite, WikiEdit, WikiLine, WikiLink, WikiMention, WikiPage, WikiSource},
+    wiki::{AppliesTo, WikiCard, WikiCite, WikiLine, WikiLink, WikiMention, WikiPage, WikiSource},
 };
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Date as SqlDate, Timestamp as SqlTimestamp};
@@ -30,14 +30,58 @@ pub enum Sight {
 #[derive(Debug, Clone, FromRow)]
 pub(crate) struct PageRow {
     pub id: Uuid,
-    pub folder: String,
-    pub name: String,
+    #[sqlx(flatten)]
+    pub cover: Cover,
     pub known_as: String,
     pub former: Vec<String>,
-    pub always: bool,
     pub version: i32,
     /// The account of whoever added it. Nobody for what a keeper has added.
     pub added_by: Option<Uuid>,
+}
+
+/// Everything about a page that is not on it.
+#[derive(Debug, Clone, Default, PartialEq, FromRow)]
+pub(crate) struct Cover {
+    pub folder: String,
+    pub name: String,
+    /// The AI has it in mind in every conversation.
+    pub always: bool,
+    /// When the AI goes by it, as [`AppliesTo`] writes it. Nothing if it says what is known.
+    applies_to: Option<String>,
+}
+
+pub(crate) const COVER: &str = "folder, name, always, applies_to";
+
+impl Cover {
+    pub fn new(folder: &str, name: &str) -> Self {
+        Self { folder: folder.into(), name: name.into(), ..Self::default() }
+    }
+
+    pub fn applies_to(&self) -> Option<AppliesTo> {
+        self.applies_to.as_deref().and_then(|word| word.parse().ok())
+    }
+
+    /// Whether it says what the AI should do. Then it is not one of the pages that are always in mind besides.
+    pub fn is_instructions(&self) -> bool {
+        self.applies_to.is_some()
+    }
+
+    pub fn with(self, always: bool, applies_to: Option<&AppliesTo>) -> Self {
+        Self { always: always && applies_to.is_none(), applies_to: applies_to.map(AppliesTo::to_string), ..self }
+    }
+
+    /// With what is different between these two.
+    pub fn changed(self, before: &Self, after: Self) -> Self {
+        fn newer<T: PartialEq>(now: T, before: &T, after: T) -> T {
+            if after == *before { now } else { after }
+        }
+        Self {
+            folder: newer(self.folder, &before.folder, after.folder),
+            name: newer(self.name, &before.name, after.name),
+            always: newer(self.always, &before.always, after.always),
+            applies_to: newer(self.applies_to, &before.applies_to, after.applies_to),
+        }
+    }
 }
 
 pub(crate) fn known_as(name: &str) -> String {
@@ -54,7 +98,7 @@ impl PageRow {
     /// Whether this is its name behind that of its folder, as in `House/Kitchen/Oven`. Lists of pages show them so.
     fn is_at(&self, path: &str) -> bool {
         let folder = path.strip_suffix(&self.known_as).and_then(|before| before.trim_end().strip_suffix('/'));
-        folder.is_some_and(|folder| is_the_end_of(&self.folder, folder))
+        folder.is_some_and(|folder| is_the_end_of(&self.cover.folder, folder))
     }
 }
 
@@ -123,7 +167,7 @@ pub(crate) struct Source {
     pub added_at: SqlTimestamp,
 }
 
-pub(crate) const PAGE: &str = "id, folder, name, known_as, former, always, version, added_by";
+pub(crate) const PAGE: &str = "id, folder, name, always, applies_to, known_as, former, version, added_by";
 pub(crate) const LINE: &str = "id, page, number, place, about, text, gap, by_person, by_name, private, made_in, \
                                made_at, against, check_on,
                                (select coalesce(jsonb_agg(jsonb_build_object(
@@ -181,7 +225,7 @@ impl Source {
     }
 }
 
-fn short(text: &str) -> String {
+pub(crate) fn short(text: &str) -> String {
     const LONGEST: usize = 120;
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match text.char_indices().nth(LONGEST) {
@@ -362,16 +406,17 @@ impl Wiki {
         })
     }
 
-    fn empty_card(&self, row: &PageRow) -> WikiCard {
+    pub(crate) fn empty_card(&self, row: &PageRow) -> WikiCard {
         WikiCard {
             of: self.of(),
             id: row.id,
-            folder: row.folder.clone(),
-            name: row.name.clone(),
+            folder: row.cover.folder.clone(),
+            name: row.cover.name.clone(),
             about: String::new(),
             changed_at: Timestamp::now(),
             changed_by: None,
-            always: row.always,
+            always: row.cover.always,
+            applies_to: row.cover.applies_to(),
             lines: 0,
             open: 0,
         }
@@ -449,7 +494,7 @@ impl Wiki {
     /// Every page of which this reader may see something, by folder and name.
     pub async fn cards(&self, sight: Sight) -> Result<Vec<WikiCard>> {
         let mut pages = self.rows().await?;
-        pages.sort_by_cached_key(|page| (page.folder.to_lowercase(), page.known_as.clone()));
+        pages.sort_by_cached_key(|page| (page.cover.folder.to_lowercase(), page.known_as.clone()));
         let seen = self.seen(self.all_lines().await?, sight, false).await?;
         let mut lines: HashMap<Uuid, Vec<&Line>> = HashMap::new();
         for line in &seen.lines {
@@ -491,37 +536,6 @@ impl Wiki {
              order by page, about desc, place, number"
         );
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(pages).fetch_all(&self.pool).await?)
-    }
-
-    /// What was done to a page, or to all of them, the last first.
-    pub async fn history(&self, page: Option<Uuid>, most: u32, sight: Sight) -> Result<Vec<WikiEdit>> {
-        type Row = (Uuid, String, i32, Option<Uuid>, String, String, SqlTimestamp, bool, Option<String>);
-        let rows: Vec<Row> = sqlx::query_as(
-            "select e.page, p.name, e.version, e.by_person, e.by_name, e.why, e.at, p.gone_at is not null, p.moved_to
-             from edits e join pages p on p.id = e.page
-             where ($1::uuid is null or e.page = $1) and ($3 or not e.private)
-             order by e.at desc, e.version desc limit $2",
-        )
-        .bind(page)
-        .bind(i64::from(most))
-        .bind(sight == Sight::All)
-        .fetch_all(&self.pool)
-        .await?;
-        let edits = rows.into_iter().map(|(page, name, version, by, by_name, why, at, is_gone, moved_to)| {
-            let moved_to = moved_to.and_then(|to| to.parse().ok());
-            WikiEdit {
-                // Others see it now, so that is where to find it.
-                of: moved_to.unwrap_or_else(|| self.of()),
-                page,
-                name,
-                version: version as u32,
-                by: by.map(|_| by_name),
-                why,
-                at: at.to_jiff(),
-                is_gone: is_gone && moved_to.is_none(),
-            }
-        });
-        Ok(edits.collect())
     }
 }
 

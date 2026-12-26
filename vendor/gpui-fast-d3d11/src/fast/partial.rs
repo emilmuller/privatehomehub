@@ -995,9 +995,14 @@ impl Partial {
         if !self.on {
             return Ok(None);
         }
+        // Glass changes with whatever is behind it, also outside of the damage.
+        if crate::fast::glass::is_in(scene) {
+            self.canvas = None;
+            return Ok(None);
+        }
         let dynamic = |id: AtlasTextureId| {
             id.kind == AtlasTextureKind::Polychrome
-                && crate::fast::dynamic_textures::view(id).is_some()
+                && (crate::fast::dynamic_textures::view(id).is_some() || crate::fast::spark::is_spark(id))
         };
         let Some(sigs) = signatures(scene, uploaded, &dynamic) else {
             self.canvas = None;

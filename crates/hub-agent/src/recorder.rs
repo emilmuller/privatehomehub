@@ -52,6 +52,13 @@ pub fn about<'a>(names: impl IntoIterator<Item = &'a str>) {
     *lock(&recorder.has_news) = true;
 }
 
+/// Says what the call that this runs in turns out to do, when its input alone does not tell, such as “Reading an email”.
+pub fn doing(what: &str) {
+    let Some(recorder) = current() else { return };
+    lock(&recorder.record).title = Some(what.to_owned());
+    *lock(&recorder.has_news) = true;
+}
+
 /// What the calls that run right now have done so far, by the id of the call in the books.
 #[derive(Default)]
 pub struct Running(Mutex<HashMap<Uuid, Weak<Recorder>>>);

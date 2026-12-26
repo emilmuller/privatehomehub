@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, online};
 use hub_client::protocol::mail::Party;
-use hub_ui::{ActiveStyle, Icon, StyledText, high, motion::Rise};
+use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, glass, high, motion::Appears};
 
 use crate::{who, words};
 
@@ -211,13 +211,10 @@ impl Receivers {
             .occlude()
             .w(px(340.))
             .p(px(4.))
-            .rounded(px(8.))
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow_lg()
+            .rounded(px(12.))
+            .on_glass(glass(px(12.)).thick(0.6))
             .children(rows.collect::<Vec<_>>())
-            .rise("offers", 0);
+            .appears("offers");
         let place = div().absolute().top(px(34.)).left(px(48.)).child(list);
         Some(deferred(place).with_priority(1).into_any_element())
     }

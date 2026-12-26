@@ -6,12 +6,12 @@ use hub_design::{BODY, Measure, Rgba, Scheme, Surface, Use, has_even_digits, is_
 use hub_emoji::{Emoji, find};
 use hub_icons::Layer;
 use hub_protocol::{
-    design::{Align, Amount, Drawing, Fill, Ink, Length, Node, Order, Paint, Role, Span, Tone},
+    design::{Align, Amount, Drawing, Fill, Ink, Length, Moves, Node, Order, Paint, Role, Span, Tone},
     screens::Part,
 };
 use jiff::Timestamp;
 
-use crate::{FACES, SCALE, drawn, ready_made};
+use crate::{FACES, SCALE, Shot, Shots, Side, drawn, ready_made};
 
 /// The longest emoji are families, with this many signs.
 const LONGEST_EMOJI: usize = 12;
@@ -29,6 +29,8 @@ struct Around {
     ink: Ink,
     words: Words,
     in_row: bool,
+    /// Whether there is something behind it already, so that a ready-made part needs no card of its own.
+    on_card: bool,
 }
 
 /// How words look that say nothing about it themselves.
@@ -81,9 +83,19 @@ struct Writer<'s> {
     /// How wide all of it is, in points.
     width: f32,
     now: Timestamp,
-    outline: &'s dyn Fn(&Part) -> String,
+    /// None if it is only about the words in the designs, and nobody looks at it.
+    ready: Option<Ready<'s>>,
     html: String,
     pictures: Vec<Vec<u8>>,
+}
+
+/// What is known about the parts that nobody has designed.
+#[derive(Clone, Copy)]
+pub struct Ready<'s> {
+    /// What one shows, in words.
+    pub outline: &'s dyn Fn(&Part) -> String,
+    pub shots: &'s Shots,
+    pub side: Side,
 }
 
 pub fn write(
@@ -91,13 +103,13 @@ pub fn write(
     scheme: &Scheme,
     (width, edge): (f32, f32),
     now: Timestamp,
-    outline: &dyn Fn(&Part) -> String,
+    ready: Option<Ready<'_>>,
 ) -> Page {
-    let mut writer = Writer { scheme, width, now, outline, html: String::with_capacity(4096), pictures: vec![] };
+    let mut writer = Writer { scheme, width, now, ready, html: String::with_capacity(4096), pictures: vec![] };
     let _ = write!(
         writer.html,
         "<!doctype html><html><head><style>* {{ box-sizing: border-box; }} html, body {{ margin: 0; }}
-         body {{ background: {}; color: {}; font: 400 {BODY}px/1.5 Onest; padding: {edge}px; }}
+         body {{ background: {}; color: {}; font: 400 {BODY}px/1.5 Inter; padding: {edge}px; }}
          div {{ position: relative; }}</style></head><body>
          <div style=\"display:flex;flex-direction:column;gap:12px;overflow:hidden\">",
         scheme.page,
@@ -108,6 +120,7 @@ pub fn write(
         ink: Ink::role(Role::Text),
         words: Words { size: BODY, weight: 400, even: false },
         in_row: false,
+        on_card: false,
     };
     parts.iter().for_each(|part| writer.part(part, &around));
     writer.html.push_str("</div></body></html>");
@@ -118,13 +131,13 @@ impl Writer<'_> {
     fn part(&mut self, part: &Part, around: &Around) {
         match part {
             Part::Design(node) => self.node(node, around),
-            Part::Row { parts } | Part::Card { parts, .. } if parts.iter().any(has_design) => {
+            Part::Row { parts } | Part::Card { parts, .. } if parts.iter().any(|part| has(part, &is_drawn)) => {
                 let row = if matches!(part, Part::Row { .. }) { "flex-direction:row" } else { "flex-direction:column" };
                 let _ = write!(self.html, "<div style=\"display:flex;{row};gap:12px\">");
                 parts.iter().for_each(|part| self.part(part, around));
                 self.html.push_str("</div>");
             }
-            Part::Grid { parts, width } if parts.iter().any(has_design) => {
+            Part::Grid { parts, width } if parts.iter().any(|part| has(part, &is_drawn)) => {
                 let least = width.unwrap_or(210.).clamp(120., 600.);
                 self.html.push_str("<div style=\"display:flex;flex-wrap:wrap;gap:16px\">");
                 for part in parts {
@@ -134,8 +147,16 @@ impl Writer<'_> {
                 }
                 self.html.push_str("</div>");
             }
-            _ if let Some(node) = ready_made::drawn(part, self.scheme.dark) => {
-                self.node(&node, &Around { in_row: false, ..*around })
+            Part::OnDevice(program)
+                if let Some(shot) = self.ready.and_then(|ready| ready.shots.get(&(program.id.clone(), ready.side))) =>
+            {
+                self.shot(shot, around);
+            }
+            // The app decides how those look, and what they do when there is little room.
+            _ if let Some(node) = ready_made::drawn(part, self.scheme.dark, around.on_card) => {
+                self.html.push_str("<div data-apart style=\"display:flex;flex-direction:column;width:100%\">");
+                self.node(&node, &Around { in_row: false, ..*around });
+                self.html.push_str("</div>");
             }
             // The others look good by themselves, so it is enough to know where they are.
             _ => {
@@ -143,9 +164,9 @@ impl Writer<'_> {
                 let quiet = self.scheme.paint(Ink::role(Role::Quiet), Use::Words, &around.on);
                 let _ = write!(
                     self.html,
-                    "<div style=\"border:1px dashed {line};border-radius:8px;padding:8px 12px;color:{quiet};\
+                    "<div data-apart style=\"border:1px dashed {line};border-radius:8px;padding:8px 12px;color:{quiet};\
                      font-size:12px;white-space:pre-wrap\">{}</div>",
-                    escaped((self.outline)(part).trim())
+                    self.ready.map(|ready| escaped((ready.outline)(part).trim())).unwrap_or_default()
                 );
             }
         }
@@ -159,6 +180,7 @@ impl Writer<'_> {
             ink: inked(around.ink, paint.color),
             words: around.words.inside(node),
             in_row: matches!(node.place.order, Order::Right | Order::Left),
+            on_card: true,
         };
         let mut look = String::new();
         self.placed(&mut look, node, around);
@@ -168,22 +190,28 @@ impl Writer<'_> {
         let use_ = if is_large || node.icon.is_some() { Use::LargeWords } else { Use::Words };
         let ink = self.scheme.paint(inner.ink, use_, &on);
         let _ = write!(look, "color:{ink};");
-        let _ = write!(self.html, "<div style=\"{look}\">");
+        let scrolls = if node.place.scrolls { " data-scrolls" } else { "" };
+        let _ = write!(self.html, "<div{scrolls} style=\"{look}\">");
         match node {
             Node { words, .. } if !words.is_empty() => {
                 words.iter().for_each(|span| self.span(span, &inner, use_));
             }
             Node { icon: Some(name), .. } => {
-                let layer = if is_plain_icon(&on, inner.ink) {
-                    Layer::Shape
-                } else {
-                    Layer::Colors(hub_icons::Lead::default())
-                };
                 let size = self.pixels(node, 16.);
+                let is_turned = node.turned != 0. || node.moves == Some(Moves::Spin);
+                let is_plain = is_plain_icon(&on, inner.ink, size / SCALE, is_turned);
+                let layer = if is_plain { Layer::Shape } else { Layer::Colors };
                 let svg = hub_icons::svg(name, size as u32, layer).unwrap_or_default();
                 // Lines are drawn in black, and nothing in the painted ones is.
-                let svg = svg.replace("\"#000\"", &format!("\"{ink}\""));
-                self.image(drawn(&svg, size), "width:100%;height:100%");
+                let mut svg = svg.replace("\"#000\"", &format!("\"{ink}\""));
+                if node.turned != 0. {
+                    let (whole, middle, turned) = (size.trunc(), size.trunc() / 2., node.turned);
+                    svg = format!(
+                        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {whole} {whole}\">\
+                         <g transform=\"rotate({turned} {middle} {middle})\">{svg}</g></svg>"
+                    );
+                }
+                self.image(|| drawn(&svg, size), "width:100%;height:100%");
             }
             Node { photo: Some(_), .. } => {
                 let _ = write!(
@@ -406,9 +434,8 @@ impl Writer<'_> {
             let mut rest = &text[range];
             while is_emoji && let Some((emoji, long)) = emoji_at(rest) {
                 let size = around.words.size * 1.15;
-                let svg = hub_emoji::svg(emoji, (size * SCALE).ceil() as u32).unwrap_or_default();
                 self.image(
-                    drawn(&svg, (size * SCALE).ceil()),
+                    || drawn(&hub_emoji::svg(emoji, (size * SCALE).ceil() as u32)?, (size * SCALE).ceil()),
                     &format!("width:{size}px;height:{size}px;vertical-align:-0.18em"),
                 );
                 rest = &rest[long..];
@@ -429,31 +456,80 @@ impl Writer<'_> {
     }
 
     fn drawing(&mut self, drawing: &Drawing, node: &Node, around: &Around) {
+        if self.ready.is_none() {
+            return;
+        }
         let same = self.scheme.paint(around.ink, Use::Shape, &around.on);
-        let place = hub_design::Around { scheme: self.scheme, on: &around.on, ink: same, font: "Onest", pointed: None };
+        let place = hub_design::Around { scheme: self.scheme, on: &around.on, ink: same, font: "Inter", pointed: None };
         let [_, _, width, height] = drawing.view;
         let svg = hub_design::svg(drawing, Some([width, height]), self.now, node.turned, &place).svg;
         let fit = if drawing.stretch { "fill" } else { "contain" };
+        let size = self.pixels(node, self.width);
         self.image(
-            drawn(&svg, self.pixels(node, self.width)),
+            || drawn(&svg, size),
             &format!("position:absolute;top:0;left:0;width:100%;height:100%;object-fit:{fit}"),
         );
     }
 
-    fn image(&mut self, png: Option<Vec<u8>>, look: &str) {
-        if let Some(png) = png {
+    fn shot(&mut self, shot: &Shot, around: &Around) {
+        let line = self.scheme.paint(Ink::role(Role::Line), Use::Line, &around.on);
+        let _ = write!(
+            self.html,
+            "<div data-apart style=\"width:100%;height:{}px;border:1px solid {line};border-radius:12px;overflow:hidden\">\
+             <img src=\"picture:{}\" style=\"width:100%;height:100%;object-fit:contain\"></div>",
+            shot.height,
+            self.pictures.len()
+        );
+        self.pictures.push(shot.png.clone());
+    }
+
+    fn image(&mut self, draw: impl FnOnce() -> Option<Vec<u8>>, look: &str) {
+        if self.ready.is_none() {
+            let _ = write!(self.html, "<span style=\"display:inline-block;{look}\"></span>");
+        } else if let Some(png) = draw() {
             let _ = write!(self.html, "<img src=\"picture:{}\" style=\"{look}\">", self.pictures.len());
             self.pictures.push(png);
         }
     }
 }
 
-fn has_design(part: &Part) -> bool {
+/// Whether it is one of those, or has one of them in it.
+pub fn has(part: &Part, which: &dyn Fn(&Part) -> bool) -> bool {
     match part {
-        Part::Design(_) => true,
-        Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => parts.iter().any(has_design),
+        part if which(part) => true,
+        Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => {
+            parts.iter().any(|part| has(part, which))
+        }
         _ => false,
     }
+}
+
+/// What is drawn as it looks, and not only as a box.
+fn is_drawn(part: &Part) -> bool {
+    matches!(part, Part::Design(_) | Part::OnDevice(_))
+}
+
+/// How wide a story is, in points.
+pub const STORY: f32 = 960.;
+
+/// Pictures in rows of two, with a line above each.
+pub fn story(shots: &[(String, Shot)], scheme: &Scheme, edge: f32) -> Page {
+    let mut html = format!(
+        "<!doctype html><html><head><style>* {{ box-sizing: border-box; }} html, body {{ margin: 0; }}
+         body {{ background: {}; color: {}; font: 400 13px/1.5 Inter; padding: {edge}px; }}
+         img {{ width: 100%; display: block; border: 1px solid {}; border-radius: 12px; }}</style></head><body>
+         <div style=\"display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px\">",
+        scheme.page,
+        scheme.text.over(scheme.page),
+        scheme.line.over(scheme.page),
+    );
+    let mut pictures = Vec::with_capacity(shots.len());
+    for (number, (words, shot)) in shots.iter().enumerate() {
+        let _ = write!(html, "<div><div>{}. {}</div><img src=\"picture:{number}\"></div>", number + 1, escaped(words));
+        pictures.push(shot.png.clone());
+    }
+    html.push_str("</div></body></html>");
+    Page { html, pictures }
 }
 
 fn inked(around: Ink, given: Option<Ink>) -> Ink {

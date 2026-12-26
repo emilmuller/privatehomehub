@@ -13,6 +13,8 @@ mod picture;
 mod shapes;
 mod words;
 
+pub(crate) use look::scheme;
+
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -32,7 +34,7 @@ use hub_client::protocol::{
     screens::Act,
 };
 use hub_design::{Scheme, Surface, Use};
-use hub_ui::{KeyboardFocus, motion::Rise};
+use hub_ui::{KeyboardFocus, motion::Appears};
 use jiff::Timestamp;
 use serde_json::Map;
 
@@ -125,7 +127,7 @@ pub fn draw(draw: &mut Draw<'_, '_, '_>, node: &Node, design: &str) -> AnyElemen
         .flex_col()
         .w_full()
         .child(drawn)
-        .rise(SharedString::from(format!("{design} rises")), 0)
+        .appears(SharedString::from(format!("{design} rises")))
         .into_any_element()
 }
 
@@ -195,8 +197,8 @@ impl Artist<'_, '_, '_, '_> {
             let stops = self.scheme.stops(fill, &around.on);
             this = this.child(self.measured(path));
             if let Some(room) = self.size_of(path) {
-                let image = self.picture(&format!("{path} back"), picture::filled(fill, &stops, room), room);
-                this = this.children(image.map(|image| picture::shown(image, self.corners(look.radius))));
+                let image = self.picture(&format!("{path} back"), picture::filled(fill, &stops, room), &[], room);
+                this = this.children(image.map(|(image, _)| picture::shown(image, self.corners(look.radius))));
             }
         }
         this = self.placed(this, node, &look, around, path);
@@ -210,11 +212,14 @@ impl Artist<'_, '_, '_, '_> {
                     Length::Points(amount) => Some(amount.at(self.now)),
                     _ => None,
                 });
+                let size = size.unwrap_or(16.);
                 let ink = look.inks.first().copied().unwrap_or(self.scheme.text);
-                let icon = icon(name).size(px((size.unwrap_or(16.) * self.points).round()));
+                let spins = node.moves == Some(Moves::Spin);
+                let is_plain = hub_design::is_plain_icon(&inner.on, words.ink(None), size, look.turned != 0. || spins);
+                let icon = icon(name).size(px((size * self.points).round()));
                 let icon = icon.text_color(hsla(ink)).turned(look.turned);
-                let icon = if hub_design::is_plain_icon(&inner.on, words.ink(None)) { icon.plain() } else { icon };
-                let icon = if node.moves == Some(Moves::Spin) { icon.spins() } else { icon };
+                let icon = if is_plain { icon.plain() } else { icon.painted() };
+                let icon = if spins { icon.spins() } else { icon };
                 this.flex().items_center().justify_center().child(icon)
             }
             Node { photo: Some(photo), .. } => {
@@ -564,7 +569,7 @@ impl Artist<'_, '_, '_, '_> {
             _ => None,
         };
         let this = this
-            .role(if matches!(press, Act::Link(_) | Act::Screen(_)) { Kind::Link } else { Kind::Button })
+            .role(if matches!(press, Act::Link(_) | Act::Screen(_) | Act::Open(_)) { Kind::Link } else { Kind::Button })
             .aria_label(name)
             .cursor_pointer()
             .track_focus(&focus.handle)
@@ -647,10 +652,11 @@ impl Artist<'_, '_, '_, '_> {
         &mut self,
         path: &str,
         svg: String,
+        ids: &[&str],
         room: Size<Pixels>,
-    ) -> Option<std::sync::Arc<gpui_kit::RenderImage>> {
+    ) -> Option<(std::sync::Arc<gpui_kit::RenderImage>, picture::Places)> {
         let (round, scale) = (self.state.round, self.draw.window.scale_factor());
-        self.state.pictures.get((&self.design, path), svg, room, scale, round, self.draw.cx)
+        self.state.pictures.get((&self.design, path), svg, ids, room, scale, round, self.draw.cx)
     }
 
     /// How many columns fit, each at least this wide.

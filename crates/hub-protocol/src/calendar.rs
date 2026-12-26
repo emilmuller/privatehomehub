@@ -27,7 +27,7 @@ pub struct CalendarDetails {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// Such as `#3F7AE0`. Apps adjust it to their light and dark looks.
+    /// Such as `#0088FF`, best one of [`COLORS`](crate::colors::COLORS). Apps adjust it to their light and dark looks.
     pub color: String,
     /// One emoji, such as `⚽`, that stands for its events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -392,6 +392,19 @@ pub struct Guest {
     pub name: String,
     #[serde(default = "nobody_else")]
     pub audience: Audience,
+    /// What they said about coming. Nothing if nobody has asked them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<Reply>,
+    /// The person who has invited them by mail, and who gets the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invited_by: Option<Uuid>,
+}
+
+impl Guest {
+    /// Nobody has asked them yet.
+    pub fn new(contact: Uuid, name: impl Into<String>, audience: Audience) -> Self {
+        Self { contact, name: name.into(), audience, reply: None, invited_by: None }
+    }
 }
 
 fn nobody_else() -> Audience {

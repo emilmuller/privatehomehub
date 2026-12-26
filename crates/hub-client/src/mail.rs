@@ -3,9 +3,9 @@ use hub_protocol::{
     accounts::NewAccount,
     mail::{
         AboutAddress, AnswerInvitation, Away, Change, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
-        FileLook, FindNews, FindThreads, Invitation, Label, MailActivity, MailNews, MailPage, Mailbox, MailboxDetails,
-        NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription, Subscription,
-        Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        FileLook, FindNews, FindThreads, GuestList, Invitation, Label, MailActivity, MailNews, MailPage, Mailbox,
+        MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription,
+        Subscription, TellGuests, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -110,6 +110,18 @@ impl Session {
     /// One of the pictures of its page.
     pub async fn mail_picture(&self, mail: Uuid, number: u32) -> Result<Vec<u8>, Error> {
         let path = format!("/mail/mails/{mail}/pictures/{number}");
+        let response = self.send(Method::GET, &path, |request| request).await?;
+        Ok(response.bytes().await?.to_vec())
+    }
+
+    /// The mail that goes out below a draft, as whoever gets it sees it.
+    pub async fn draft_original(&self, draft: Uuid) -> Result<MailPage, Error> {
+        self.get(&format!("/mail/drafts/{draft}/original")).await
+    }
+
+    /// One of the pictures in it.
+    pub async fn draft_picture(&self, draft: Uuid, number: u32) -> Result<Vec<u8>, Error> {
+        let path = format!("/mail/drafts/{draft}/original/pictures/{number}");
         let response = self.send(Method::GET, &path, |request| request).await?;
         Ok(response.bytes().await?.to_vec())
     }
@@ -262,6 +274,22 @@ impl Session {
     /// Takes the answer back, as long as it has not gone out, or takes the event out of the calendar.
     pub async fn take_back_answer(&self, mail: Uuid) -> Result<Invitation, Error> {
         let path = format!("/mail/mails/{mail}/invitation");
+        Ok(self.send(Method::DELETE, &path, |request| request).await?.json().await?)
+    }
+
+    /// Who comes to an event from outside the home, and what they know about it.
+    pub async fn guest_list(&self, event: Uuid) -> Result<GuestList, Error> {
+        self.get(&format!("/mail/invites/{event}")).await
+    }
+
+    /// Sends the guests of an event what they do not know yet.
+    pub async fn tell_guests(&self, event: Uuid, how: &TellGuests) -> Result<GuestList, Error> {
+        self.post(&format!("/mail/invites/{event}"), how).await
+    }
+
+    /// Stops what has not gone out yet to the guests of an event.
+    pub async fn stop_telling(&self, event: Uuid) -> Result<GuestList, Error> {
+        let path = format!("/mail/invites/{event}");
         Ok(self.send(Method::DELETE, &path, |request| request).await?.json().await?)
     }
 

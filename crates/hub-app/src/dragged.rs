@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, FontWeight, Pixels, Point, SharedString, Task, Window, div, px};
 use hub_client::Error;
-use hub_ui::{ActiveStyle, Icon, StyledText, high};
+use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, glass, high};
 use uuid::Uuid;
 
 use crate::{Account, online};
@@ -87,10 +87,7 @@ pub fn drag_label(icon: Icon, name: SharedString, count: usize, held: Point<Pixe
         .max_w(px(260.))
         .px(px(12.))
         .rounded(style.metrics.control_radius)
-        .bg(c.flyout)
-        .border_1()
-        .border_color(c.control_border)
-        .shadow_md()
+        .on_glass(glass(style.metrics.control_radius).high(1.6))
         .font_family(style.text_font.clone())
         .text_body(&style)
         .child(icon.size(px(16.)).flex_none().text_color(c.text_secondary))
@@ -101,7 +98,7 @@ pub fn drag_label(icon: Icon, name: SharedString, count: usize, held: Point<Pixe
                     .flex_none()
                     .px(px(6.))
                     .rounded_full()
-                    .bg(c.accent)
+                    .bg(c.accent_ground)
                     .text_color(c.on_accent)
                     .text_caption(&style)
                     .font_weight(FontWeight::SEMIBOLD)

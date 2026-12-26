@@ -13,13 +13,17 @@
 //! `shift` still count: `alt` types characters on macOS and moves by word in
 //! text, `shift-tab` moves focus. A key press that prefers character input
 //! (AltGr on Windows reports `control` and `alt`) is typing, so it counts too.
+//!
+//! `escape` leaves something, such as a menu that a click opened, and the focus
+//! goes back to where it was. Nobody navigates with it, so it doesn't count.
 
 use crate::KeyDownEvent;
 
 /// Whether `event` switches the window to keyboard modality.
 pub(crate) fn counts_as_keyboard(event: &KeyDownEvent) -> bool {
     let modifiers = &event.keystroke.modifiers;
-    event.prefer_character_input || !(modifiers.platform || modifiers.control)
+    event.prefer_character_input
+        || !(modifiers.platform || modifiers.control || event.keystroke.key == "escape")
 }
 
 #[cfg(test)]
@@ -68,6 +72,11 @@ mod tests {
                 "{keystroke} does not count"
             );
         }
+    }
+
+    #[test]
+    fn escape_does_not_count() {
+        assert!(!counts_as_keyboard(&key_down("escape", false)));
     }
 
     #[test]

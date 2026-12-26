@@ -1,0 +1,141 @@
+// Added for Private Home Hub.
+//! Says why views are built instead of drawn again from the last frame, for whoever looks for what makes a page slow.
+//! Nothing is written down unless the profiler traces.
+
+use crate::{App, EntityId, GlobalElementId, SharedString, Window, profiler::trace_enabled};
+use gpui_util::collections::FxHashMap;
+use std::{any::TypeId, cell::RefCell, mem, panic::Location};
+
+/// So many are kept until somebody takes them.
+const MOST: usize = 20_000;
+
+/// A view that was built.
+#[derive(Clone, Debug)]
+pub struct Built {
+    /// The name of its type.
+    pub view: &'static str,
+    /// What made it necessary.
+    pub why: SharedString,
+}
+
+#[derive(Default)]
+struct Log {
+    /// Where each entity was notified last.
+    notified: FxHashMap<EntityId, &'static Location<'static>>,
+    /// The type of each entity that was updated.
+    types: FxHashMap<EntityId, &'static str>,
+    /// Where a whole window was refreshed last.
+    refreshed: Option<&'static Location<'static>>,
+    built: Vec<Built>,
+}
+
+thread_local! {
+    static LOG: RefCell<Log> = RefCell::default();
+}
+
+/// The views built since this was called last. Empty unless [`crate::profiler::set_trace_enabled`] was called.
+pub fn take_built() -> Vec<Built> {
+    LOG.with_borrow_mut(|log| mem::take(&mut log.built))
+}
+
+#[inline(always)]
+pub(crate) fn note_notified(entity: EntityId, from: &'static Location<'static>) {
+    if trace_enabled() {
+        LOG.with_borrow_mut(|log| log.notified.insert(entity, from));
+    }
+}
+
+#[inline(always)]
+pub(crate) fn note_refreshed(from: &'static Location<'static>) {
+    if trace_enabled() {
+        LOG.with_borrow_mut(|log| log.refreshed = Some(from));
+    }
+}
+
+#[inline(always)]
+pub(crate) fn note_updated(entity: EntityId, entity_type: &'static str) {
+    if trace_enabled() {
+        LOG.with_borrow_mut(|log| log.types.insert(entity, entity_type));
+    }
+}
+
+/// Notes that `view` is about to be built.
+#[inline(always)]
+pub(crate) fn note_built(
+    view: &'static str,
+    entity: EntityId,
+    id: &GlobalElementId,
+    window: &Window,
+    cx: &App,
+) {
+    if trace_enabled() {
+        let why = reason(entity, id, window, cx).into();
+        LOG.with_borrow_mut(|log| {
+            if log.built.len() < MOST {
+                log.built.push(Built { view, why });
+            }
+            log.notified.remove(&entity);
+        });
+    }
+}
+
+fn reason(entity: EntityId, id: &GlobalElementId, window: &Window, cx: &App) -> String {
+    if window.refreshing {
+        return match LOG.with_borrow(|log| log.refreshed) {
+            Some(from) => format!("the whole window was refreshed by {from}"),
+            None => "the whole window was refreshed".into(),
+        };
+    }
+    let retained = &window.rendered_frame.retained;
+    let Some(record) = retained.find(id).map(|index| &retained.records[index]) else {
+        return "it wasn't there before".into();
+    };
+    let notified = |entity: &EntityId| LOG.with_borrow(|log| log.notified.get(entity).copied());
+    if let Some(from) = notified(&entity) {
+        return format!("notified by {from}");
+    }
+    let reads = &record.dependencies;
+    if let Some(changed) = cx.first_changed(reads, window.inside_notified_view()) {
+        return changed;
+    }
+    let is_other = |(hitbox, was): &&(crate::HitboxId, bool)| hitbox.hovered_now(window) != *was;
+    if let Some((hitbox, was)) = record.hover_dependencies.iter().find(is_other) {
+        let hitboxes = &window.rendered_frame.hitboxes;
+        let bounds = hitboxes.iter().find(|there| there.id == *hitbox).map(|there| there.bounds);
+        let what = if *was { "left" } else { "came to" };
+        return match bounds {
+            Some(at) => format!("the pointer {what} something of {:.0?}", at.size),
+            None => format!("the pointer {what} something"),
+        };
+    }
+    if window.retained_state.dirty_subtrees.contains(id) {
+        return "something in it was hovered, pressed or scrolled".into();
+    }
+    if crate::fast::layers::invalidate::offset_read_changed(window, reads) {
+        return "a scroll offset changed".into();
+    }
+    "it moved, or the view around it was built".into()
+}
+
+/// What a kind of state that views read is called.
+pub(crate) fn name_of(global: TypeId) -> &'static str {
+    use crate::fast::dependencies::ambient::{Keys, Pointer};
+    if global == TypeId::of::<Pointer>() {
+        "where the pointer is"
+    } else if global == TypeId::of::<Keys>() {
+        "the keys that are held"
+    } else {
+        "a global"
+    }
+}
+
+/// Where `entity` was notified last, in words.
+pub(crate) fn notified_from(entity: EntityId) -> String {
+    LOG.with_borrow(|log| {
+        let what = log.types.get(&entity).copied().unwrap_or("something");
+        match log.notified.get(&entity) {
+            Some(from) => format!("it read {what}, notified by {from}"),
+            None => format!("it read {what}, which was updated"),
+        }
+    })
+}

@@ -372,10 +372,21 @@ pub enum DeedKind {
 }
 
 /// Whether the hub keeps photos in order by itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct KeepsOrder {
     pub space: Audience,
     pub on: bool,
+    /// What the AI has not seen, because that would cost more than what is spent without asking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<PhotosWaiting>,
+}
+
+/// Photos that wait until somebody wants the AI to see them.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PhotosWaiting {
+    pub photos: u32,
+    /// About what it costs.
+    pub dollars: f64,
 }
 
 /// All photos, or what has changed since an app last asked.
@@ -445,7 +456,12 @@ impl Within {
 impl WallPhoto {
     /// `None` for what is neither a photo nor a video.
     pub fn of(file: &File) -> Option<Self> {
-        (file.is_picture() || file.is_video()).then(|| Self {
+        (file.is_picture() || file.is_video()).then(|| Self::first_page(file))
+    }
+
+    /// The same for a document, of which the first page can be seen.
+    pub fn first_page(file: &File) -> Self {
+        Self {
             id: file.id,
             space: file.space,
             video: file.is_video(),
@@ -459,7 +475,7 @@ impl WallPhoto {
             away: file.home.is_some(),
             within: file.within.clone().map(Box::new),
             focus: None,
-        })
+        }
     }
 }
 
@@ -498,7 +514,7 @@ pub struct Album {
     pub space: Audience,
     pub name: String,
     pub count: u64,
-    /// The newest photo.
+    /// The photo that stands for it, or else the newest.
     pub cover: Option<Uuid>,
     /// The same with everything about it, if the photo is not on the wall of this home.
     #[serde(default, skip_serializing_if = "Option::is_none")]

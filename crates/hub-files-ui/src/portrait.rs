@@ -23,7 +23,7 @@ use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use uuid::Uuid;
 
 use crate::{
-    cover::{follow, framed, photo},
+    cover::{framed, photo},
     files::as_photo,
     pictures::Pictures,
 };
@@ -295,7 +295,7 @@ impl Choosing {
             }
         })
         .detach();
-        let pictures = follow(cx);
+        let pictures = Pictures::of(cx);
         Self {
             subject,
             photos: Loaded::Loading,
@@ -621,7 +621,7 @@ impl Choosing {
                     .rounded(radius)
                     .hover(|this| this.opacity(0.88))
                     .on_click(cx.listener(move |this, _, window, cx| this.open(source.clone(), window, cx)))
-                    .child(photo(it, false, radius, 1., &self.pictures, window, cx))
+                    .child(photo(it, false, radius, &self.pictures, window, cx))
                     .when(is_current, |this| {
                         let ring = div().absolute().inset(px(-3.)).rounded(radius + px(3.)).border_2();
                         this.child(ring.border_color(c.accent))
@@ -669,7 +669,6 @@ impl Render for Choosing {
         let has_picture = self.subject.person.filter(|person| Faces::knows(*person, cx) && self.chosen.is_none());
         let remove = has_picture.map(|person| {
             Button::new("remove", "Remove picture")
-                .icon(Icon::Delete)
                 .disabled(self.saving)
                 .on_click(cx.listener(move |this, _, window, cx| this.remove(person, window, cx)))
                 .into_any_element()

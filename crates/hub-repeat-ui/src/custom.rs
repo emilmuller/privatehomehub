@@ -180,6 +180,7 @@ impl Custom {
             .child(div().w(px(72.)).flex_none().child(Field::new(&self.count, "Repeat every").bare().large()))
             .child(
                 Choice::new("unit", units, at)
+                    .in_form()
                     .placeholder("Custom")
                     .width(px(150.))
                     .on_pick(move |at, window, cx| pick(&at, window, cx)),
@@ -320,7 +321,7 @@ impl Render for Custom {
             .children(preview.map(|preview| preview.show(self.after_done, self.is_task, &style)));
         let done = cx.listener(|this, _, window, cx| this.done(window, cx));
         div().flex().flex_col().gap(px(14.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
-            Button::new("done", "Done").primary().disabled(!can_be).on_click(done),
+            Button::new("done", "Done").primary().needs((!can_be).then_some("Select when it repeats")).on_click(done),
             Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,

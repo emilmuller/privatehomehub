@@ -8,15 +8,17 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, Corners, CursorStyle, EventEmitter, FocusHandle, Global, HitboxBehavior, Hsla,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Rgba, Role,
-    SharedString, Window, canvas, div, point, px, size,
+    SharedString, Task, Window, canvas, div, point, px, size,
 };
-use hub_app::{Account, online};
+use hub_app::{Account, online, online_aside};
 use hub_client::{
     Session,
     protocol::mail::{Mail, MailPage},
 };
 use hub_page::{Look, Over, PIECE, Page, Paper, Piece, Reading, Said};
-use hub_ui::{ActiveStyle, Button, Coming, Icon, READING_FONTS, ReadingFont, StyledText, blue_first, progress_ring};
+use hub_ui::{
+    ActiveStyle, Button, Coming, Icon, ReadingFont, StyledText, TEXT_FONTS, blue_first, progress_ring, small_letters,
+};
 use image::RgbaImage;
 use tokio::sync::mpsc::unbounded_channel;
 use uuid::Uuid;
@@ -45,7 +47,7 @@ impl Global for Room {}
 
 /// Call it before there is any page.
 pub fn get_ready() {
-    hub_page::add_fonts(&READING_FONTS);
+    hub_page::add_fonts(&TEXT_FONTS);
     hub_page::get_ready();
 }
 
@@ -84,8 +86,16 @@ pub enum Did {
     Shown,
 }
 
+/// Where the hub has a page.
+#[derive(Debug, Clone, Copy)]
+enum Of {
+    Mail(Uuid),
+    /// What goes out below a draft.
+    Draft(Uuid),
+}
+
 pub struct Designed {
-    mail: Uuid,
+    of: Of,
     /// What it says, for those who cannot see it.
     words: SharedString,
     /// Whether it lies there like a sheet of paper. Others go on where the mail around them stops.
@@ -145,15 +155,33 @@ impl Heard {
 
 impl Designed {
     pub fn new(mail: &Mail, shows_earlier: bool, made: Made, cx: &mut Context<Self>) -> Self {
+        let (of, words) = (Of::Mail(mail.id), mail.text.clone().into());
+        Self::made(of, words, mail.is_designed, Sender::of(mail), shows_earlier, made, cx)
+    }
+
+    /// The mail that goes out below a draft, as whoever gets it sees it.
+    pub fn below(draft: Uuid, is_sheet: bool, sender: Sender, cx: &mut Context<Self>) -> Self {
+        Self::made(Of::Draft(draft), "Original email".into(), is_sheet, sender, true, Made::InView, cx)
+    }
+
+    fn made(
+        of: Of,
+        words: SharedString,
+        is_sheet: bool,
+        sender: Sender,
+        shows_earlier: bool,
+        made: Made,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         cx.on_release(|this: &mut Self, cx| this.forget(cx)).detach();
         let this = Self {
-            mail: mail.id,
-            words: mail.text.clone().into(),
-            is_sheet: mail.is_designed,
-            sender: Sender::of(mail),
+            of,
+            words,
+            is_sheet,
+            sender,
             page: None,
-            coming: Some(Coming::new(cx)),
+            coming: (made != Made::Ahead).then(|| Coming::new(cx)),
             about: None,
             waits: true,
             is_ahead: made == Made::Ahead,
@@ -204,9 +232,19 @@ impl Designed {
         std::mem::take(&mut self.pieces).into_values().for_each(|image| cx.drop_image(image, None));
     }
 
+    /// Asks the hub for something. While nobody has opened it, nobody waits for that.
+    fn ask<T: Send + 'static>(&self, cx: &App, call: impl Future<Output = T> + Send + 'static) -> Task<T> {
+        if self.is_ahead { online_aside(cx, call) } else { online(cx, call) }
+    }
+
     fn load(&self, cx: &mut Context<Self>) {
-        let (session, mail) = (Account::session(cx), self.mail);
-        let page = online(cx, async move { session.mail_page(mail).await });
+        let (session, of) = (Account::session(cx), self.of);
+        let page = self.ask(cx, async move {
+            match of {
+                Of::Mail(mail) => session.mail_page(mail).await,
+                Of::Draft(draft) => session.draft_original(draft).await,
+            }
+        });
         cx.spawn(async move |this, cx| {
             let page = page.await;
             this.update(cx, |this, cx| match page {
@@ -245,8 +283,13 @@ impl Designed {
         self.waits = true;
         let (done, mut all) = unbounded_channel::<()>();
         for number in 0..count {
-            let (session, mail, done) = (Account::session(cx), self.mail, done.clone());
-            let picture = online(cx, async move { session.mail_picture(mail, number).await });
+            let (session, of, done) = (Account::session(cx), self.of, done.clone());
+            let picture = self.ask(cx, async move {
+                match of {
+                    Of::Mail(mail) => session.mail_picture(mail, number).await,
+                    Of::Draft(draft) => session.draft_picture(draft, number).await,
+                }
+            });
             cx.spawn(async move |this, cx| {
                 let picture = picture.await.ok();
                 let _ = this.update(cx, |this, _| {
@@ -275,7 +318,8 @@ impl Designed {
 
     /// The person wants to see its pictures, whoever learns of it.
     pub fn show_pictures(&mut self, cx: &mut Context<Self>) {
-        let (session, mail) = (Account::session(cx), self.mail);
+        let Of::Mail(mail) = self.of else { return };
+        let session = Account::session(cx);
         if let Some(about) = &mut self.about {
             about.holds_back = false;
         }
@@ -454,6 +498,7 @@ impl Designed {
         let metrics = &style.metrics;
         let reading = Reading {
             size: metrics.reading.size.as_f32(),
+            small: small_letters(&style.reading_font, metrics.reading.size, cx).into(),
             line: metrics.measure.as_f32(),
             font: cx.global::<ReadingFont>().name.as_ref().map(|name| Arc::from(name.as_ref())),
         };
@@ -489,8 +534,10 @@ impl Designed {
         self.place = place;
         let width = place.size.width.as_f32().max(80.);
         let is_sheet = self.is_sheet(cx);
-        let room = cx.default_global::<Room>();
-        *(if is_sheet { &mut room.sheet } else { &mut room.clear }) = Some((width, scale));
+        if let Of::Mail(_) = self.of {
+            let room = cx.default_global::<Room>();
+            *(if is_sheet { &mut room.sheet } else { &mut room.clear }) = Some((width, scale));
+        }
         if self.waits {
             return;
         }
@@ -630,7 +677,7 @@ impl Render for Designed {
             None => px(if is_sheet { 160. } else { 40. }),
         };
         let sheet = div()
-            .id(SharedString::from(format!("designed-{}", self.mail)))
+            .id(SharedString::from(format!("designed-{:?}", self.of)))
             .role(Role::Document)
             .aria_label(self.words.clone())
             .track_focus(&self.focus)

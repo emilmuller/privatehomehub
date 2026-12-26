@@ -14,11 +14,7 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Field, Icon, StyledText, close_dialog, dialog_buttons, high, open_dialog, with_bar,
 };
 
-use crate::{
-    cover::{follow, photo},
-    files::as_photo,
-    pictures::Pictures,
-};
+use crate::{cover::photo, files::as_photo, pictures::Pictures};
 
 const WIDTH: Pixels = px(762.);
 const HIGH: Pixels = px(430.);
@@ -75,7 +71,7 @@ impl Choose {
                 this.look(cx);
             }
         });
-        let pictures = follow(cx);
+        let pictures = Pictures::of(cx);
         let (newest, scroll) = (Loaded::Loading, UniformListScrollHandle::new());
         Self { newest, found: None, search, searching: None, chosen, pictures, scroll, done, _typing: typing }
     }
@@ -133,7 +129,7 @@ impl Choose {
             .when(place.is_some(), |this| this.bg(c.selected_border))
             .hover(|this| this.opacity(0.9))
             .on_click(cx.listener(move |this, _, _, cx| this.turn(&photo_of, cx)))
-            .child(div().absolute().inset(inset).child(photo(it, false, px(6.), 1., &self.pictures, window, cx)))
+            .child(div().absolute().inset(inset).child(photo(it, false, px(6.), &self.pictures, window, cx)))
             .when(it.video, |this| {
                 let icon = Icon::Play.size(px(16.)).plain().text_color(white());
                 this.child(div().absolute().left(px(9.)).bottom(px(9.)).child(icon))
@@ -150,7 +146,7 @@ impl Choose {
                     .h(high(22.))
                     .px(px(5.))
                     .rounded_full()
-                    .bg(c.accent)
+                    .bg(c.accent_ground)
                     .border_2()
                     .border_color(white())
                     .text_caption(&style)

@@ -771,6 +771,13 @@ pub(crate) struct HitTest {
     pub(crate) hover_hitbox_count: usize,
 }
 
+impl HitTest {
+    /// What the pointer is on, from the front to the back.
+    fn hovered(&self) -> impl Iterator<Item = HitboxId> {
+        self.ids.iter().take(self.hover_hitbox_count).copied()
+    }
+}
+
 /// A type of window control area that corresponds to the platform window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WindowControlArea {
@@ -868,6 +875,8 @@ pub struct Hitbox {
     pub content_mask: ContentMask<Pixels>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
+    /// Whether what is here does something with a press, so that it doesn't move the window.
+    pub(crate) takes_press: bool,
 }
 
 impl Hitbox {
@@ -1092,6 +1101,8 @@ pub(crate) struct Frame {
     pub(crate) inspector_hitboxes: FxHashMap<HitboxId, crate::InspectorElementId>,
     pub(crate) tab_stops: TabStopMap,
     pub(crate) retained: crate::fast::retained::RetainedSubtrees,
+    pub(crate) looks: crate::fast::hover_look::FrameLooks,
+    pub(crate) poses: crate::fast::pose::FramePoses,
 }
 
 #[derive(Clone, Default)]
@@ -1158,6 +1169,8 @@ impl Frame {
             inspector_hitboxes: FxHashMap::default(),
             tab_stops: TabStopMap::default(),
             retained: crate::fast::retained::RetainedSubtrees::default(),
+            looks: Default::default(),
+            poses: Default::default(),
         }
     }
 
@@ -1178,6 +1191,8 @@ impl Frame {
         self.deferred_draws.clear();
         self.tab_stops.clear();
         crate::fast::retained::RetainedSubtrees::clear(&mut self.retained);
+        self.looks.clear();
+        self.poses.clear();
         self.focus = None;
 
         #[cfg(any(test, feature = "test-support"))]
@@ -1233,6 +1248,23 @@ impl Frame {
             hit_test.hover_hitbox_count = hit_test.ids.len();
         }
         hit_test
+    }
+
+    /// Whether what is there listens for a press of the main button, or is a control.
+    fn listens(&self, id: HitboxId) -> bool {
+        let mut hitboxes = self.hitboxes.iter();
+        hitboxes.any(|hitbox| hitbox.id == id && hitbox.takes_press)
+    }
+
+    /// Whether what is there does something with a press of the main button. Besides elements that
+    /// listen for it, these are controls that are disabled, and whatever has a cursor of its own,
+    /// such as text that can be selected and scrollbars.
+    fn takes_press(&self, id: HitboxId) -> bool {
+        self.listens(id)
+            || self
+                .cursor_styles
+                .iter()
+                .any(|request| request.hitbox_id == Some(id))
     }
 
     pub(crate) fn focus_path(&self) -> SmallVec<[FocusId; 8]> {
@@ -1588,6 +1620,7 @@ pub struct Window {
     pub(crate) global_ids: crate::fast::global_id::GlobalIdCache,
     pub(crate) retained_state: crate::fast::retained::RetainedState,
     pub(crate) text_style_stack: crate::fast::text_style::TextStyleStack,
+    pub(crate) surroundings: crate::fast::surroundings::Surroundings,
     pub(crate) fast_glyph_bounds: crate::fast::glyphs::GlyphBoundsCache,
     pub(crate) fast_glyph_transformation: crate::fast::glyph_transform::GlyphTransformation,
     pub(crate) fast_layers: crate::fast::layers::WindowLayers,
@@ -1619,6 +1652,7 @@ pub struct Window {
     pub(crate) default_prevented: bool,
     pub(crate) mouse_position: Point<Pixels>,
     pub(crate) mouse_hit_test: HitTest,
+    pub(crate) fast_clicked: Option<crate::fast::press::Clicked>,
     pub(crate) fast_pointer_outside: bool,
     modifiers: Modifiers,
     capslock: Capslock,
@@ -2648,14 +2682,7 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move || {
                 handle
-                    .update(&mut cx, |_, window, _cx| {
-                        for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
-                            if window.mouse_hit_test.ids.contains(&hitbox.id) {
-                                return Some(*area);
-                            }
-                        }
-                        None
-                    })
+                    .update(&mut cx, |_, window, _cx| window.window_control_at_pointer())
                     .with_context(|| {
                         format!(
                             "hit-testing window controls for window {:?}",
@@ -2803,6 +2830,7 @@ impl Window {
             global_ids: crate::fast::global_id::GlobalIdCache::default(),
             retained_state: crate::fast::retained::RetainedState::new(cx),
             text_style_stack: crate::fast::text_style::TextStyleStack::default(),
+            surroundings: Default::default(),
             fast_glyph_bounds: crate::fast::glyphs::GlyphBoundsCache::default(),
             fast_glyph_transformation: crate::fast::glyph_transform::GlyphTransformation::default(),
             fast_layers: crate::fast::layers::WindowLayers::default(),
@@ -2830,6 +2858,7 @@ impl Window {
             default_prevented: true,
             mouse_position,
             mouse_hit_test: HitTest::default(),
+            fast_clicked: None,
             fast_pointer_outside: false,
             modifiers,
             capslock,
@@ -3095,9 +3124,12 @@ impl Window {
     }
 
     /// Mark the window as dirty, scheduling it to be redrawn on the next frame.
+    #[cfg_attr(feature = "profiler", track_caller)]
     pub fn refresh(&mut self) {
         if self.invalidator.not_drawing() {
             self.refreshing = true;
+            #[cfg(feature = "profiler")]
+            crate::fast::why::note_refreshed(std::panic::Location::caller());
             self.invalidator.set_dirty(
                 true,
                 #[cfg(feature = "profiler")]
@@ -3453,15 +3485,20 @@ impl Window {
     /// which automatically respects [`App::reduce_motion`]. When using this
     /// method directly for decorative motion, check [`App::reduce_motion`]
     /// and skip the frame request when it is set.
+    #[track_caller]
     pub fn request_animation_frame(&self) {
         let entity = self.current_view();
         crate::fast::layers::invalidate::note_animation_frame(self, entity);
-        self.on_next_frame(move |_, cx| cx.notify(entity));
+        let from = std::panic::Location::caller();
+        self.on_next_frame(move |_, cx| cx.notify_from(entity, from));
     }
 
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
         let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
         self.rendered_frame.scene.advance_animations(elapsed);
+        // A texture that moves by itself knows when it has come to rest.
+        self.scene_animation_interval
+            .set(self.rendered_frame.scene.animation_frame_interval());
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -4401,6 +4438,7 @@ impl Window {
         self.text_system().finish_frame();
         crate::fast::global_id::GlobalIdCache::finish_frame(&mut self.global_ids);
         crate::fast::retained::finish_retained_frame(self);
+        crate::fast::hover_look::present(self);
         self.next_frame.finish(&mut self.rendered_frame);
 
         self.invalidator.set_phase(DrawPhase::Focus);
@@ -4649,6 +4687,8 @@ impl Window {
         crate::fast::composition::finish_input(self);
         self.mouse_hit_test = crate::fast::pointer::hit_test(self, &self.next_frame);
 
+        crate::fast::pose::find_leaving(self);
+
         // Now actually paint the elements.
         #[cfg(feature = "profiler")]
         let paint_start = self.window_profiler.now();
@@ -4661,6 +4701,7 @@ impl Window {
 
         crate::fast::composition::begin_overlay(self);
         self.paint_deferred_draws(cx);
+        crate::fast::pose::last_layer(self);
 
         if let Some(mut prompt_element) = prompt_element {
             prompt_element.paint(self, cx);
@@ -4721,7 +4762,8 @@ impl Window {
                 log::error!("Unexpectedly absent TooltipRequest");
                 continue;
             };
-            let mut element = tooltip_request.tooltip.view.clone().into_any_element();
+            let element = tooltip_request.tooltip.view.clone().into_any_element();
+            let mut element = crate::fast::tooltip::element(element, cx);
             let mouse_position = tooltip_request.tooltip.mouse_position;
             let tooltip_size = element.layout_as_root(AvailableSpace::min_size(), self, cx);
 
@@ -4768,6 +4810,7 @@ impl Window {
             self.with_absolute_element_offset(tooltip_bounds.origin, |window| {
                 element.prepaint(window, cx)
             });
+            crate::fast::tooltip::note_seen(self, cx);
 
             self.tooltip_bounds = Some(TooltipBounds {
                 id: tooltip_request.id,
@@ -4886,6 +4929,7 @@ impl Window {
                 .dispatch_tree
                 .set_active_node(deferred_draw.parent_node);
 
+            crate::fast::pose::next_layer(self);
             let paint_start = self.paint_index();
             let content_mask = deferred_draw.content_mask;
             if let Some(element) = deferred_draw.element.as_mut() {
@@ -5008,6 +5052,8 @@ impl Window {
 
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
         crate::fast::retained::reuse_paint_records(self, &range);
+        crate::fast::pose::reuse(self, &range);
+        crate::fast::hover_look::reuse(self, &range);
         crate::fast::composition::reuse_starts(self, &range);
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
@@ -6474,6 +6520,7 @@ impl Window {
             bounds,
             content_mask,
             behavior,
+            takes_press: false,
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         crate::fast::composition::record_input(self, id);
@@ -6486,6 +6533,40 @@ impl Window {
     pub fn insert_window_control_hitbox(&mut self, area: WindowControlArea, hitbox: Hitbox) {
         self.invalidator.debug_assert_paint();
         self.next_frame.window_control_hitboxes.push((area, hitbox));
+    }
+
+    /// Which control area of the window the pointer is on. What lies in front of one and does
+    /// something with a press keeps that press: a button on a drag area is clicked, and doesn't
+    /// move the window.
+    pub(crate) fn window_control_at_pointer(&self) -> Option<WindowControlArea> {
+        let controls = &self.rendered_frame.window_control_hitboxes;
+        if controls.is_empty() {
+            return None;
+        }
+        let area = |id| Some(controls.iter().find(|(_, hitbox)| hitbox.id == id)?.0);
+        for id in self.mouse_hit_test.hovered() {
+            if let Some(area) = area(id) {
+                return Some(area);
+            }
+            if self.rendered_frame.takes_press(id) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// What gets a press of the main button at the pointer: the front one of everything there that
+    /// does something with it.
+    pub(crate) fn takes_press_at_pointer(&self) -> Option<HitboxId> {
+        let mut hovered = self.mouse_hit_test.hovered();
+        hovered.find(|id| self.rendered_frame.takes_press(*id))
+    }
+
+    /// What looks pressed when somebody presses the main button at the pointer: the front one of
+    /// everything there that listens for it.
+    pub(crate) fn listens_at_pointer(&self) -> Option<HitboxId> {
+        let mut hovered = self.mouse_hit_test.hovered();
+        hovered.find(|id| self.rendered_frame.listens(*id))
     }
 
     /// Sets the key context for the current element. This context will be used to translate
@@ -7218,7 +7299,7 @@ impl Window {
             if event.is::<MouseMoveEvent>() {
                 // If this was a mouse move event, redraw the window so that the
                 // active drag can follow the mouse cursor.
-                crate::fast::retained::follow_drag(self);
+                crate::fast::retained::draw_next_frame(self);
             } else if event.is::<MouseUpEvent>() {
                 // If this was a mouse up event, cancel the active drag and redraw
                 // the window.
@@ -7231,6 +7312,8 @@ impl Window {
         if event.is::<MouseUpEvent>() && self.captured_hitbox.is_some() {
             self.captured_hitbox = None;
         }
+
+        crate::fast::hover_look::follow_pointer(self);
 
         // Runs after the listeners so that a drag they start takes effect in this event. Resolving
         // the cursor any earlier would briefly select whatever is under the pointer instead.

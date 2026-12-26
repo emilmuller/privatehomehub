@@ -40,10 +40,10 @@ fn is_there(talk: &Talk) -> bool {
 }
 
 /// Whether the AI may use websites as the person here. Nobody else has signed in anywhere, and what nobody has asked for
-/// is no reason to use a sign-in.
+/// is no reason to use a sign-in. A mail is none either.
 fn acts_as_them(work: &Work) -> bool {
     let is_for_one = matches!(work.account.works_for, WorksFor::Person { .. });
-    is_for_one && !work.is_outside && !work.is_unasked() && !work.is_tidying()
+    is_for_one && !work.is_outside && !work.is_unasked() && !work.is_tidying() && !work.talk.from_outside
 }
 
 fn host(address: &str) -> String {
@@ -198,7 +198,7 @@ pub struct BrowserOpen;
 impl Job for BrowserOpen {
     type Input = OpenInput;
     const NAME: &'static str = "browser_open";
-    const ABOUT: &'static str = "Opens a page in a real browser: for pages that web_fetch cannot read, and for \
+    const ABOUT: &'static str = "Opens a page in a real browser: for pages that open cannot read, and for \
         searching, filling in forms, comparing offers or anything else that takes clicks. You get the page as text in \
         which everything that can be used has a number, such as [12: a link] or [13 button: Search]. To search the \
         web, open https://duckduckgo.com/?q=… or the search of the website you need. Where the person has signed in, \
@@ -270,7 +270,7 @@ impl Job for BrowserUse {
     /// What is typed goes to the website, and so does which of many things is clicked.
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let tells = |step: &Step| !matches!(step, Step::Scroll(_) | Step::Back | Step::Wait(_));
-        if !work.is_private() || !input.steps.iter().any(tells) {
+        if !work.keeps_to_itself() || !input.steps.iter().any(tells) {
             return Ok(None);
         }
         let Some(tab) = work.account.hub.browsers.current(work.talk.shown.id).await else { return Ok(None) };
@@ -438,8 +438,9 @@ impl Job for BrowserTakeOver {
     }
 
     fn is_offered(talk: &Talk) -> bool {
-        // Whoever gave the job to a helper asks for it.
-        is_there(talk) && !is_helper(talk)
+        // Whoever gave the job to a helper asks for it. And a stranger could send somebody to a page that looks like the
+        // one of their bank.
+        is_there(talk) && !is_helper(talk) && !talk.from_outside
     }
 
     async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {

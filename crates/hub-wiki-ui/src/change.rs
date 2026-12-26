@@ -15,6 +15,7 @@ pub fn unchanged(page: &WikiPage) -> SaveWikiPage {
         name: page.card.name.clone(),
         about: page.card.about.clone(),
         always: page.card.always,
+        applies_to: page.card.applies_to.clone(),
         private: false,
         text: page.text.clone(),
         version: page.version,

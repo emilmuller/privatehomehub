@@ -7,11 +7,13 @@
 //! - `page` is what a window shows: a chat, the page of a project (`project`, with `details` beside it), or the one where
 //!   something new begins (`start`). `list` stands beside it.
 //! - `jobs` is the page of what the AI does by itself. [`tasks`] is what people have asked for there, and also stands in
-//!   other sections. `news` is what it says without being asked, and `mind` what it knows and may do.
+//!   other sections. [`handling`] is what it does by itself when something comes in there. `news` is what it says without being asked, and `mind` what it knows and may do.
 //! - `acts` is all that a step did on the way to its result, `exactly` what went in and came out, and `how` what an answer
 //!   as a whole took.
 //! - `watch` is the assistant's browser on the hub while it is used.
-//! - `glance` is what Home says about it.
+//! - `glance` is what Home says about it, and `page/panel.rs` is the small window that opens over whatever
+//!   somebody does.
+//! - `saved` is what it saved in the hub for an answer, and who can see that.
 //! - `folder` is the work in a folder, and `background` the commands that go on meanwhile. `changes` shows what is different
 //!   there afterwards, and `terminal` the commands.
 //! - `hands` is how the AI works on this computer, and how everything here asks for something on it or on another one that
@@ -20,6 +22,7 @@
 //! - `setup` is where the owner chooses the models of the home, and who steps in when one does not answer.
 //! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
+mod access;
 mod acts;
 mod assistant;
 mod attached;
@@ -36,6 +39,7 @@ mod details;
 mod exactly;
 mod folder;
 mod glance;
+pub mod handling;
 mod hands;
 mod how;
 mod ideas;
@@ -57,6 +61,7 @@ mod places;
 mod planned;
 mod preview;
 mod project;
+mod saved;
 mod setup;
 mod skill;
 mod start;
@@ -69,6 +74,7 @@ mod transcript;
 mod uses;
 mod watch;
 mod websites;
+mod who_sees;
 mod workplace;
 
 use std::{path::PathBuf, rc::Rc};
@@ -82,9 +88,9 @@ pub use computers::COMPUTERS;
 pub use glance::AtHand;
 pub use hub_elements_ui::{links, look, written};
 pub use mind::MIND;
-pub use model::ModelInUse;
+pub use model::{ModelInUse, where_it_goes};
 pub use naming::Naming;
-pub use page::{Page, begin, show};
+pub use page::{AtField, PANEL, PANEL_RADIUS, Page, at_field, begin, panel, show, when_at_field};
 pub use setup::MODELS;
 pub use transcript::{InChat, Moved, Shape, Transcript};
 
@@ -113,6 +119,11 @@ pub const ASSISTANT: Section =
         .opens(|thing, cx| {
             if let Some(project) = thing.is("home", "project") {
                 return Some(Rc::new(move |_, cx| begin(Some(project), cx)));
+            }
+            if let Some(task) = thing.is("tasks", "scheduled_task") {
+                return Some(Rc::new(move |_, cx| {
+                    page::in_the_window(move |page, _, cx| page.show_task(task, cx), cx)
+                }));
             }
             let (chat, entry) = (thing.is("conversations", "conversation")?, thing.part);
             // Somebody else's, or it was deleted.

@@ -1,11 +1,9 @@
-//! What Home can show that no other part of the hub knows about: what is left to set up, and the scene of the theme.
+//! What Home can show that no other part of the hub knows about: what is left to set up, and the earth.
 
 use hub_front::{Offer, Offers, Worth};
 use hub_home::Home;
-use hub_look::Looks;
 use hub_notice::{Answer, Asked};
 use hub_protocol::front::{HomeKind, HomeSize, HomeThing};
-use hub_themes::{Scene, When};
 use hub_vault::Vault;
 
 pub struct SetUp {
@@ -29,7 +27,7 @@ impl SetUp {
             return Ok(vec![]);
         }
         let left = |id: &str, name: &str, why: &str| {
-            let offer = Offer::new(HomeThing::new(HomeKind::SetUp, id), name, &[HomeSize::Small]);
+            let offer = Offer::new(HomeThing::new(HomeKind::SetUp, id), name, &[HomeSize::Medium]);
             offer.facts(why).worth(Worth::Useful, why)
         };
         let mut offers = Vec::new();
@@ -44,38 +42,17 @@ impl SetUp {
     }
 }
 
-/// The scene of the theme that somebody has on, for behind everything else.
-pub struct Scenes {
-    pub home: Home,
-    pub looks: Looks,
-}
+/// The earth from space, for behind everything else as long as there is no photo. The apps draw it.
+pub struct Earth;
 
-impl Offers for Scenes {
+impl Offers for Earth {
     fn name(&self) -> &'static str {
-        "scenes"
+        "earth"
     }
 
-    fn offers<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Offer>> {
-        Box::pin(async { self.scene(asked).await.map_err(|error| format!("{error:#}")) })
-    }
-}
-
-impl Scenes {
-    async fn scene(&self, asked: &Asked) -> anyhow::Result<Vec<Offer>> {
-        let today = asked.today();
-        let year = self.looks.of(asked.user, today, &asked.zone).await?;
-        let latitude = self.home.location().await?.map_or(0., |place| place.latitude);
-        let theme = year.on(today, latitude);
-        if theme.scene == Scene::None {
-            return Ok(vec![]);
-        }
-        let worth = match theme.when {
-            Some(When::Holiday(_)) => Worth::Useful,
-            _ => Worth::Usual,
-        };
-        let offer = Offer::new(HomeKind::Theme, "Theme background", &[HomeSize::Background]);
-        let offer = offer.chosen_at(self.looks.chosen_at(asked.user).await?);
-        let facts = format!("The {} theme: {}", theme.name, theme.about);
-        Ok(vec![offer.facts(facts).worth(worth, format!("Goes with your {} theme", theme.name))])
+    fn offers<'a>(&'a self, _: &'a Asked) -> Answer<'a, Vec<Offer>> {
+        let offer = Offer::new(HomeKind::Earth, "Earth", &[HomeSize::Background]);
+        let offer = offer.facts("The earth from space, as it looks right now");
+        Box::pin(async { Ok(vec![offer.worth(Worth::Little, "Shown when there's no photo")]) })
     }
 }

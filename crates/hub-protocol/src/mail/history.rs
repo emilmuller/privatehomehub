@@ -61,6 +61,8 @@ pub enum Author {
     Service,
     /// Another program or phone, or the mail service later on. The hub cannot tell them apart.
     Elsewhere,
+    /// Whoever changed the task in To-do.
+    ToDo,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +93,12 @@ pub enum Did {
     MarkedRead(bool),
     Flagged(bool),
     Done(bool),
+    /// Said that there was nothing to do, or that there was after all.
+    NoToDo(bool),
+    /// Took the task off the list.
+    RemovedToDo,
+    /// Gave the task another name or day.
+    ChangedToDo(String),
     /// To a folder with this role, or else with this name.
     Moved {
         role: Option<FolderRole>,
@@ -100,6 +108,10 @@ pub enum Did {
     Snoozed(Option<Timestamp>),
     /// What was snoozed is in the inbox again.
     CameBack,
+    /// Somebody hears of it if nobody has answered until then, or not any more.
+    Reminds(Option<Timestamp>),
+    /// It is in the inbox again, because nobody has answered.
+    NoReply,
     Labeled {
         name: String,
         on: bool,
@@ -163,6 +175,10 @@ impl Did {
             Self::Flagged(false) => "Removed the flag".into(),
             Self::Done(true) => "Marked the to-do as done".into(),
             Self::Done(false) => "Marked the to-do as not done".into(),
+            Self::NoToDo(true) => "Removed the to-do because it wasn't one".into(),
+            Self::NoToDo(false) => "Restored the to-do".into(),
+            Self::RemovedToDo => "Deleted the to-do".into(),
+            Self::ChangedToDo(what) => format!("Changed the to-do: {what}"),
             Self::Moved { role, name } => match role {
                 Some(role) => format!("Moved to {}", role.name()),
                 None => format!("Moved to {name}"),
@@ -170,6 +186,9 @@ impl Did {
             Self::Snoozed(Some(until)) => format!("Snoozed until {}", time(*until)),
             Self::Snoozed(None) => "Unsnoozed".into(),
             Self::CameBack => "Moved back to Inbox after the snooze".into(),
+            Self::Reminds(Some(at)) => format!("Set a reminder for {} if no one replies", time(*at)),
+            Self::Reminds(None) => "Removed the reminder".into(),
+            Self::NoReply => "Moved back to Inbox because no one replied".into(),
             Self::Labeled { name, on: true } => format!("Added the label {name}"),
             Self::Labeled { name, on: false } => format!("Removed the label {name}"),
             Self::Muted(true) => "Muted".into(),

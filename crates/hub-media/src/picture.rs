@@ -35,6 +35,11 @@ pub fn previews(picture: Vec<u8>) -> Result<Previews> {
     shrink(picture, turn, colours)
 }
 
+/// The same for a picture that was drawn here, such as a page.
+pub fn previews_of(picture: DynamicImage) -> Result<Previews> {
+    shrink(picture, Orientation::NoTransforms, None)
+}
+
 /// A JPEG for a screen that shows more than the large preview has.
 pub fn sharp(picture: Vec<u8>) -> Result<Vec<u8>> {
     const SCREEN: u32 = 3840;

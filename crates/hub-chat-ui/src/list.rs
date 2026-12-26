@@ -22,8 +22,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Picked, Scrolls, Side, StyledText, Sure,
-    fold_arrow, high, in_order, name_and_time, open_menu, side, side_heading, side_item, side_title, smooth,
+    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Nearby, OnGlass, Picked, Scrolls, Side,
+    Style, StyledText, Sure, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading,
+    side_item, side_title, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -79,6 +80,11 @@ pub struct List {
     shows_archive: bool,
 }
 
+/// Stands on a chat that waits for an answer. It is a sign and not another dot, because a dot says that something is new.
+pub fn waits(style: &Style) -> impl IntoElement + use<> {
+    Icon::Named("reply").size(px(14.)).flex_none().text_color(style.colors.accent_text)
+}
+
 impl List {
     pub fn new(cx: &mut App) -> Self {
         Self {
@@ -120,10 +126,7 @@ impl Render for DraggedChat {
             .max_w(px(240.))
             .px(px(12.))
             .rounded(style.metrics.control_radius)
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.control_border)
-            .shadow_md()
+            .on_glass(glass(style.metrics.control_radius).high(1.6))
             .font_family(style.text_font.clone())
             .text_body(&style)
             .child(Icon::Comment.size(px(16.)).flex_none().text_color(c.text_secondary))
@@ -210,7 +213,7 @@ impl Page {
             .size_full()
             .flex()
             .flex_col()
-            .child(side_title(ASSISTANT.name, div(), window, cx))
+            .child(side_title(ASSISTANT.name, Tools::new(), window, cx))
             .child(div().flex_none().px(px(10.)).pb(px(8.)).child(new))
             .child(field.flex_none().px(px(10.)).pb(px(4.)))
             .child(
@@ -364,7 +367,7 @@ impl Page {
         let first = |state| (!is_unfolded).then(|| chats.iter().find(|chat| chat.state == state)).flatten();
         let is_new = !is_unfolded && chats.iter().any(|chat| self.assistant.read(cx).is_new(chat));
         let mark = match (first(ConversationState::Waiting), first(ConversationState::Working)) {
-            (Some(_), _) => Some(div().size(px(8.)).rounded_full().bg(c.waiting).into_any_element()),
+            (Some(_), _) => Some(waits(&style).into_any_element()),
             (_, Some(_)) => {
                 Some(AssistantIcon::new(("project-light", number), px(14.)).working(true).into_any_element())
             }
@@ -438,8 +441,7 @@ impl Page {
             .child(div().min_w_0().truncate().text_body(&style).child(project.name.clone()))
             .children(whose)
             .child(div().flex_1())
-            .children(mark.map(|mark| at_rest(group.clone(), mark)))
-            .child(tools(group, [begin, more], cx));
+            .child(Nearby::new(("project-tools", number), group).instead_of(mark).child(begin).child(more));
         let all = self.list.shows_all_of.contains(&id);
         let most = if all { chats.len() } else { IN_A_PROJECT };
         let lines = is_unfolded.then(|| {
@@ -466,7 +468,11 @@ impl Page {
         cx.notify();
     }
 
-    pub(crate) fn line(&self, chat: &Conversation, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn line(&self, chat: &Conversation, cx: &mut Context<Self>) -> AnyElement {
+        main_row(self.open_id(cx) == Some(chat.id), cx, |cx| self.draw_line(chat, cx))
+    }
+
+    fn draw_line(&self, chat: &Conversation, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = chat.id;
@@ -482,7 +488,7 @@ impl Page {
             ConversationState::Working => {
                 Some(AssistantIcon::new(("light", number), px(14.)).working(true).into_any_element())
             }
-            ConversationState::Waiting => dot(c.waiting),
+            ConversationState::Waiting => Some(waits(&style).into_any_element()),
             ConversationState::Failed => {
                 Some(Icon::Warning.size(px(12.)).text_color(c.waiting_text).into_any_element())
             }
@@ -547,9 +553,8 @@ impl Page {
                 }),
             )
             .children(task)
-            .child(name_and_time(name, time.map(|time| at_rest(group.clone(), time)), &style).flex_1())
-            .children(mark.map(|mark| at_rest(group.clone(), mark)))
-            .child(tools(group, [more], cx))
+            .child(name.flex_1().min_w_0().truncate())
+            .child(Nearby::new(("tools", number), group).instead_of(mark.or(time)).child(more))
             .into_any_element()
     }
 
@@ -843,26 +848,6 @@ enum Deed {
     TakeOut,
     Archive(bool),
     Delete,
-}
-
-/// What the end of a row shows until the pointer is over it and its buttons take the place.
-fn at_rest(group: SharedString, mark: AnyElement) -> Div {
-    div().flex_none().group_hover(group, |this| this.opacity(0.)).child(mark)
-}
-
-/// Buttons at the end of a row, which are there while the pointer is over it.
-fn tools<const N: usize>(group: SharedString, buttons: [Button; N], cx: &App) -> Div {
-    let c = &cx.style().colors;
-    div()
-        .absolute()
-        .right(px(3.))
-        .top_0()
-        .bottom_0()
-        .flex()
-        .items_center()
-        .opacity(0.)
-        .group_hover(group, |this| this.opacity(1.))
-        .child(div().flex().rounded(px(6.)).bg(c.flyout).children(buttons))
 }
 
 /// Those whose name has all of the words, also when they were put away.

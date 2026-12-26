@@ -4,18 +4,18 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla,
-    MouseMoveEvent, Pixels, Point, SharedString, Size, SpringAnimation, TimedTransformation, Transformation,
-    WeakEntity, Window, WindowBounds, canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, size,
-    svg,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, MouseMoveEvent, Pixels,
+    Point, SharedString, Size, TimedTransformation, Transformation, WeakEntity, Window, WindowBounds, canvas, div,
+    fill, hsla, linear_color_stop, linear_gradient, point, px, rgb, size, svg,
 };
 use hub_app::{For, app_id, awaited, go_to, on_awaited, plain_frame};
 use hub_call_in::Waiting;
 use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble};
+use hub_colors::Hue;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Faces, Follows, GROUP, Icon, Link, Picked, Sign, Style, StyledText,
-    TitleBar, app_window_options, by_night, colors_of, high, keep_on_top, motion::GLIDE, open_menu, pt, set_corner,
-    set_title, smooth,
+    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Faces, Follows, GROUP, Icon, Link, OnGlass, Picked, Sign, Style,
+    StyledText, TitleBar, app_window_options, by_night, colors_of, glass, high, keep_on_top, motion::Appears,
+    open_menu, pt, set_corner, set_title, smooth,
 };
 
 use crate::{
@@ -25,7 +25,7 @@ use crate::{
     grid::{beside_screen, grid},
     guests::{copy_link, has_link, turn_off_link, who_wants_to_join},
     picture::{Fit, Moving},
-    ringing::{GREEN, RED, round},
+    ringing::{green, red, round},
     settings::CALL_SETTINGS,
     share::{SOUND, open_share},
     time,
@@ -291,7 +291,7 @@ impl CallWindow {
             .rounded_full()
             .bg(gpui_kit::white())
             .hover(|this| this.bg(hsla(0., 0., 0.88, 1.)))
-            .text_color(hsla(0.62, 0.3, 0.16, 1.))
+            .text_color(hsla(0., 0., 0.12, 1.))
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .on_click(move |_, _, _| caller.share(None))
             .child("Stop");
@@ -304,8 +304,8 @@ impl CallWindow {
             .pl(px(12.))
             .pr(px(4.))
             .rounded_full()
-            // Always the same deep blue, because the accent can be too light for white words.
-            .bg(hsla(0.6, 0.75, 0.36, 1.))
+            // Always the same blue, because the accent can be too light for white words.
+            .bg(rgb(Hue::Blue.ink(false)))
             .text_caption(&style)
             .text_color(gpui_kit::white())
             .child(Icon::Named("screen-share").size(px(15.)).plain().text_color(gpui_kit::white()))
@@ -488,9 +488,7 @@ impl CallWindow {
                 .pr(px(8.))
                 .py(px(7.))
                 .rounded(px(14.))
-                .bg(c.flyout)
-                .border_1()
-                .border_color(hsla(0., 0., 1., 0.1))
+                .on_glass(glass(px(14.)).thick(0.6))
                 .when(!is_small, |this| this.child(Avatar::new(group[0].name.clone()).size(px(30.))))
                 .child(
                     div()
@@ -545,7 +543,7 @@ impl CallWindow {
             match on {
                 true => round(id, Icon::Named(icon), name, glass, width),
                 false => {
-                    let dark = Icon::Named(icon).size(width * 0.5).plain().text_color(hsla(0.62, 0.3, 0.16, 1.));
+                    let dark = Icon::Named(icon).size(width * 0.5).plain().text_color(hsla(0., 0., 0.12, 1.));
                     round_with(id, dark, name, hsla(0., 0., 0.94, 1.), width)
                 }
             }
@@ -573,7 +571,7 @@ impl CallWindow {
         let invite = round("invite", Icon::PersonAdd, "Invite with a link", glass, width)
             .when(self.is_copying, |this| this.opacity(0.6))
             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.invite(event.position(), window, cx)));
-        let hang_up = round("hang-up", Icon::Named("hang-up"), "Leave call", RED, width).on_click(cx.listener(
+        let hang_up = round("hang-up", Icon::Named("hang-up"), "Leave call", red(), width).on_click(cx.listener(
             |this, _, window, _| {
                 this.hang_up();
                 window.remove_window();
@@ -803,7 +801,7 @@ fn tile(
         .letters(if is_tiny { style.metrics.fine } else { style.metrics.body })
         .text_color(gpui_kit::white())
         .child(words);
-    let ring = if speaks && !lost { GREEN } else { hsla(0., 0., 1., 0.05) };
+    let ring = if speaks && !lost { green() } else { hsla(0., 0., 1., 0.05) };
     div()
         .id(("person", turn))
         .relative()
@@ -1035,7 +1033,7 @@ impl Render for CallWindow {
                                 .px(px(14.))
                                 .py(px(8.))
                                 .rounded(px(10.))
-                                .bg(c.flyout)
+                                .on_glass(glass(px(10.)))
                                 .text_body(&style)
                                 .text_color(c.text)
                                 .flex()
@@ -1111,11 +1109,7 @@ impl Render for CallWindow {
                                 .child(TitleBar::new().in_the_dark().child(title)),
                         )
                         .child(bottom)
-                        .with_spring(
-                            "tools",
-                            SpringAnimation::new(GLIDE).to(if shows { 1.0_f32 } else { 0. }),
-                            |this, t| this.opacity(t.clamp(0., 1.)),
-                        ),
+                        .shown("tools", shows),
                 )
                 // In front of the shade, or the person themselves would get dark with it.
                 .children(mine.map(|picture| {

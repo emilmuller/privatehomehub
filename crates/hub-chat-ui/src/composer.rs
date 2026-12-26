@@ -13,18 +13,21 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, Animation, AnimationExt, AnyElement, ClipboardEntry, ClipboardItem, Context, EntityId, EventEmitter,
+    Anchor, Animation, AnimationExt, AnyElement, App, ClipboardEntry, ClipboardItem, Context, EntityId, EventEmitter,
     ExternalPaths, Focusable, Pixels, Role, SharedString, Subscription, Task, Window, div, img, px, white,
 };
-use hub_app::{Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, online, seen_by_icon};
+use hub_app::{
+    Account, DraggedFiles, HomeAssistant, ask_files, failure, half_written, keep_half_written, online, seen_by_icon,
+};
 use hub_client::protocol::{
     Audience, FileKind,
     ai::{Computer, Content, Freedom, computers::Ask},
 };
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Kind, Picked, StyledText, go_on_with, halo, high, menu,
-    motion::{mix, settle},
-    progress_ring, smooth, well,
+    ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Mood, Picked, SendButton, Sends, StyledText, go_on_with, halo,
+    high, menu,
+    motion::{Moves as _, USUAL, ease, mix},
+    progress_ring, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
 
 use uuid::Uuid;
@@ -33,7 +36,7 @@ use crate::{
     attached::{self, Attached, AttachedFile, Found},
     hands::{self, Where, name},
     mention::{self, Mention},
-    motion::{quick, smooth as smooth_motion},
+    talk::listening,
     transcript::WIDTH,
     workplace::Workplace,
 };
@@ -47,6 +50,10 @@ pub struct Composer {
     trouble: Option<SharedString>,
     /// The AI is busy, so the button stops it as long as nothing is written.
     pub is_working: bool,
+    /// It is all that a small window has, which looks like a field then.
+    pub is_bare: bool,
+    /// What the assistant does, where its icon stands in the field.
+    pub icon: Option<(Mood, usize)>,
     /// The AI asked something, and what is written here is the answer.
     pub is_answering: bool,
     /// Where the AI may work.
@@ -93,13 +100,15 @@ pub const WIDEST: f32 = WIDTH + 24.;
 const LARGEST_FILE: u64 = 16 << 20;
 
 /// Half as high as the field with one line, so that its ends are round.
-const RADIUS: Pixels = px(25.);
+const RADIUS: Pixels = px(ROUND);
+pub(crate) const ROUND: f32 = 18.;
 
 impl Composer {
-    pub fn new(place: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// It gets higher with what somebody writes, up to so many lines.
+    pub fn new(place: Place, lines: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let begun = half_written(&place.name, cx).unwrap_or_default();
         let text = cx.new(|cx| {
-            let mut text = TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true);
+            let mut text = TextareaState::new(window, cx).auto_grow(1, lines).submit_on_enter(true);
             go_on_with(begun, &mut text, window, cx);
             text
         });
@@ -125,6 +134,8 @@ impl Composer {
             trouble: None,
             is_working: false,
             is_answering: false,
+            is_bare: false,
+            icon: None,
             computer: None,
             place,
             aside: HashMap::new(),
@@ -286,6 +297,11 @@ impl Composer {
         if let Some(at) = self.offers(cx).map(|mention| mention.at) {
             self.mention_offer(at, window, cx);
         }
+    }
+
+    /// How many letters somebody has written, and not sent.
+    pub fn written(&self, cx: &App) -> usize {
+        self.text.read(cx).value().len()
     }
 
     fn is_empty(&self, cx: &Context<Self>) -> bool {
@@ -529,7 +545,7 @@ impl Composer {
     }
 
     /// What can go along with the words: photos and files, or a folder to work in.
-    fn more_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn more_menu(&self, cx: &mut Context<Self>) -> Menu {
         enum More {
             Files,
             Mention,
@@ -565,7 +581,6 @@ impl Composer {
                 });
             });
         })
-        .into_any_element()
     }
 
     /// Something that goes along, with a button that takes it out again.
@@ -603,6 +618,7 @@ impl Composer {
                         .top(px(4.))
                         .right(px(4.))
                         .bg(gpui_kit::black().opacity(0.6))
+                        .hover(|this| this.bg(gpui_kit::black().opacity(0.8)))
                         .text_color(white()),
                 )
                 .into_any_element(),
@@ -690,50 +706,18 @@ impl Composer {
         .into_any_element()
     }
 
-    fn button(&self, is_empty: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let stops = self.is_working && is_empty;
-        let is_ready = stops || !is_empty;
-        let strength = transition("ready", if is_ready { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let square = transition("stops", if stops { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let name = if stops { "Stop" } else { "Send" };
-        div()
-            .id("send")
-            .role(Role::Button)
-            .aria_label(name)
-            .relative()
-            .flex_none()
-            .size(px(38.))
-            .mx(px(1.))
-            // In the middle of a single line, however large the text is.
-            .my((high(40.) - px(38.)) / 2.)
-            .rounded_full()
-            .bg(style.colors.subtle_hover)
-            .when(is_ready, |this| {
-                this.hover(|this| this.opacity(0.9)).active(|this| this.opacity(0.75)).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        if stops { cx.emit(Said::Stop) } else { this.send(window, cx) }
-                    },
-                ))
-            })
-            .child(div().absolute().inset_0().rounded_full().opacity(strength).bg(style.colors.accent))
-            .child(div().absolute().inset_0().flex().items_center().justify_center().opacity(1. - square).child(
-                Icon::Up.size(px(16.)).text_color(if is_ready {
-                    style.colors.on_accent
-                } else {
-                    style.colors.text_disabled
-                }),
-            ))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(square)
-                    .child(div().size(px(11.)).rounded(px(3.)).bg(style.colors.on_accent)),
-            )
+    fn button(&self, is_empty: bool, there: f32, cx: &mut Context<Self>) -> SendButton {
+        let sends = match is_empty {
+            true if self.is_working => Sends::Stop,
+            true => Sends::Nothing,
+            false => Sends::Message,
+        };
+        let click = cx.listener(
+            move |this, _, window, cx| {
+                if sends == Sends::Stop { cx.emit(Said::Stop) } else { this.send(window, cx) }
+            },
+        );
+        SendButton::new(sends, click).there(there)
     }
 }
 
@@ -769,24 +753,24 @@ impl Composer {
         const RISES: f32 = 0.3;
         const STAYS: f32 = 0.55;
         let is_new = if self.place.is.is_none() { 1.0_f32 } else { 0. };
-        let light = transition("light", is_new, smooth_motion(), window, cx);
+        let light = transition("light", is_new, USUAL.transition(), window, cx);
         let is_still = cx.reduce_motion();
         (light > 0.).then(|| {
             let whole = div().absolute().inset_0();
             whole.with_animation("goes-around", Animation::new(GOES_AROUND), move |this, t| {
                 let t = if is_still { 1. } else { t };
                 let bright = match t < RISES {
-                    true => settle(t / RISES),
+                    true => ease(t / RISES),
                     false => mix(1., STAYS, (t - RISES) / (1. - RISES)),
                 };
-                this.child(halo(RADIUS, light * bright, settle(t) * 0.7))
+                this.child(halo(RADIUS, light * bright, ease(t) * 0.7))
             })
         })
     }
 }
 
 impl Focusable for Composer {
-    fn focus_handle(&self, cx: &gpui_kit::App) -> gpui_kit::FocusHandle {
+    fn focus_handle(&self, cx: &App) -> gpui_kit::FocusHandle {
         self.text.focus_handle(cx)
     }
 }
@@ -797,8 +781,7 @@ impl Render for Composer {
         let style = cx.style();
         let c = &style.colors;
         let is_empty = self.is_empty(cx);
-        let focused = self.text.focus_handle(cx).is_focused(window);
-        let lit = transition("lit", if focused { 1.0_f32 } else { 0. }, quick(), window, cx);
+        let bare = transition("bare", if self.is_bare { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
         let hint: SharedString = match (self.is_answering, self.is_working) {
             (true, _) => "Your answer".into(),
             (_, true) => "Send a follow-up".into(),
@@ -825,6 +808,12 @@ impl Render for Composer {
                 .child("Saved to your private files, in the folder “Paperwork”")
         });
         let more = self.more_menu(cx);
+        // It stands where people look for who listens.
+        let icon = self.icon.map(|doing| {
+            let (mood, letters) = listening(doing, self.written(cx));
+            let icon = HomeAssistant::face("icon", px(26.), cx).mood(mood).letters(letters);
+            div().flex().flex_none().items_center().h(writing_height(&style)).pl(px(8.)).child(icon)
+        });
         let place = self.computer.as_ref().map(|computer| {
             div()
                 .flex()
@@ -853,18 +842,13 @@ impl Render for Composer {
             .py(px(0.))
             .text_reading(&style);
 
-        div()
+        let line = writing_line(text, &style).pl(px(if icon.is_some() { 9. } else { 14. })).pr(px(14.));
+
+        let there = 1. - bare;
+        let field = writing_field(there, cx)
             .id("composer")
-            .relative()
-            .w_full()
-            .max_w(px(WIDEST))
-            .rounded(RADIUS)
             .children(self.light(window, cx))
-            .child(well(RADIUS, lit))
-            .flex()
-            .flex_col()
             .gap(px(10.))
-            .p(px(5.))
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
             .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))
@@ -878,6 +862,8 @@ impl Render for Composer {
             .capture_action(cx.listener(|this, _: &Escape, _, cx| {
                 if let Some(start) = this.offers(cx).map(|mention| mention.range.start) {
                     (this.mention, this.left_alone) = (None, Some(start));
+                    // It closes only that, and not the window as well.
+                    cx.stop_propagation();
                 }
             }))
             .children(self.mention.as_ref().and_then(|mention| mention.list(top, cx)))
@@ -894,13 +880,7 @@ impl Render for Composer {
                     .children(saved)
             })))
             .child(smooth("trouble").in_gap(px(10.)).children(trouble))
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .child(div().flex().items_center().h(high(40.)).pl(px(2.)).text_color(c.text_secondary).child(more))
-                    .child(div().flex_1().min_w_0().child(text))
-                    .child(self.button(is_empty, window, cx)),
-            )
+            .child(div().flex().items_end().children(icon).child(line));
+        writing_bar(writing_tool(more, there, cx), field, self.button(is_empty, there, cx)).max_w(px(WIDEST))
     }
 }

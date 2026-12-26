@@ -31,30 +31,26 @@ pub struct Earth {
     light: Option<(wgpu::TextureView, (u32, u32))>,
 }
 
-/// What `view.wgsl` calls `View`: how somebody sees a ball, which can be another one than the earth.
+/// What `view.wgsl` calls `View`: how somebody sees it.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct View {
-    pub eye: Vec3,
-    pub high: f32,
-    pub right: Vec3,
-    pub wide: f32,
-    pub up: Vec3,
-    pub life: f32,
-    pub ahead: Vec3,
-    pub drift: f32,
+struct View {
+    eye: Vec3,
+    high: f32,
+    right: Vec3,
+    wide: f32,
+    up: Vec3,
+    life: f32,
+    ahead: Vec3,
+    drift: f32,
     /// The direction in which the sun stands.
-    pub sun: Vec3,
-    pub light: f32,
-    pub middle: [f32; 2],
-    pub pixel: f32,
+    sun: Vec3,
+    light: f32,
+    middle: [f32; 2],
+    pixel: f32,
     /// How far the stars have turned.
-    pub turned: f32,
+    turned: f32,
 }
-
-/// The beginning of every shader that draws a ball, and the one that draws the stars around it.
-pub const VIEW: &str = include_str!("view.wgsl");
-pub const STARS_AROUND: &str = concat!(include_str!("view.wgsl"), include_str!("stars.wgsl"));
 
 impl Earth {
     /// With the colours that the season has at that moment. A computer can have several graphics cards, and the one that

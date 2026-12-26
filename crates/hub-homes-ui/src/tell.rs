@@ -4,7 +4,7 @@ use std::{
 };
 
 use gpui_kit::Context;
-use hub_app::{About, Account, Loaded, Nudge, Says, access_words, go_to, line, nudge};
+use hub_app::{About, Account, Loaded, Nudge, Says, access_words, go_to, is_looked_at, line, nudge};
 use hub_client::protocol::homes::{ALBUMS, CALENDARS, FILES, HomeState, Homes, OtherHome, Received};
 use uuid::Uuid;
 
@@ -65,8 +65,7 @@ impl Tell {
         let Some(before) = self.known.replace(now) else { return };
         for home in &homes.homes {
             let new: Vec<&Received> = home.received.iter().filter(|got| !received.contains(&got.id)).collect();
-            // Whoever looks at the app sees it there.
-            if !new.is_empty() && cx.active_window().is_none() {
+            if !new.is_empty() && !is_looked_at(OTHER_HOMES.id, cx) {
                 nudge(shared(home, &new), cx);
             }
         }
@@ -96,8 +95,7 @@ impl Tell {
             })
         });
         for news in news.collect::<Vec<_>>() {
-            // Whoever looks at the app sees it there.
-            if cx.active_window().is_none() {
+            if !is_looked_at(OTHER_HOMES.id, cx) {
                 nudge(news, cx);
             }
         }

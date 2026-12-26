@@ -1,7 +1,8 @@
 //! How the weather is said and which pictures and colours go with it.
 
-use gpui_kit::{Hsla, rgb};
+use gpui_kit::Hsla;
 use hub_client::protocol::weather::{CloudLayers, Forecast, Sky, Soon, Turn, WeatherHour};
+use hub_colors::Hue;
 use hub_dates::night_lights;
 use hub_sky::Weather;
 use hub_ui::{Style, region};
@@ -72,18 +73,12 @@ fn what_falls(hour: &WeatherHour) -> &'static str {
 
 /// Above freezing or below, as in every forecast that people in the north grew up with.
 pub fn warmth(celsius: f64, style: &Style) -> Hsla {
-    rgb(match (celsius >= 0., style.dark) {
-        (true, false) => 0xd9532c,
-        (true, true) => 0xe8623f,
-        (false, false) => 0x2f7fe0,
-        (false, true) => 0x4c9cf5,
-    })
-    .into()
+    style.colors.hue_text(if celsius >= 0. { Hue::Red } else { Hue::Blue })
 }
 
 /// What falls from the sky.
 pub fn water(style: &Style) -> Hsla {
-    rgb(if style.dark { 0x4c9cf5 } else { 0x2f7fe0 }).into()
+    style.colors.hue_text(Hue::Blue)
 }
 
 pub fn clock(moment: Timestamp, zone: &TimeZone) -> String {

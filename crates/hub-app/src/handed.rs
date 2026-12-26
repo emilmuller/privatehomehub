@@ -4,7 +4,7 @@
 
 use std::path::{self, PathBuf};
 
-use gpui_kit::App;
+use gpui_kit::{App, Global};
 use hub_ui::Icon;
 
 /// Something that somebody opened in another program.
@@ -34,6 +34,24 @@ pub struct Handles {
     /// What happens with them here.
     pub about: &'static str,
     pub open: fn(Handed, &mut App),
+    /// Whether it can do so now. Without a mailbox, for example, nobody can write an email here.
+    pub is_ready: fn(&mut App) -> bool,
+}
+
+/// Asks the sections which of them opens something. The app knows all sections and sets this.
+pub struct Openers(pub fn(&Handed) -> Option<&'static Handles>);
+
+impl Global for Openers {}
+
+/// Opens a link that somebody clicked in the app. What a section handles stays in the app, such as a new email to an
+/// address in a message. The rest is for the browser, or for the program that they chose for it.
+pub fn open_address(address: &str, cx: &mut App) {
+    let handed = Handed::Link(address.to_owned());
+    let own = cx.try_global::<Openers>().and_then(|openers| (openers.0)(&handed));
+    match own.filter(|handles| (handles.is_ready)(cx)) {
+        Some(handles) => (handles.open)(handed, cx),
+        None => cx.open_url(address),
+    }
 }
 
 impl Handed {

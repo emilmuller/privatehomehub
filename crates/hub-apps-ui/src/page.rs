@@ -192,7 +192,8 @@ impl Page {
                             .primary()
                             .large()
                             .busy(self.looking)
-                            .disabled(!has_code || !ready)
+                            .disabled(!ready)
+                            .needs((!has_code).then_some("Enter the code"))
                             .on_click(cx.listener(|this, _, window, cx| this.look(window, cx))),
                     ),
                 ),

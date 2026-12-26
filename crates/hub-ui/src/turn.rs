@@ -1,7 +1,7 @@
 //! One page takes the place of another, without a moment in which there is none.
 //!
 //! What a page shows is mostly still on its way when somebody goes there. So the page that was there stays until the next
-//! one has what it needs, which takes the hub a few hundredths of a second, and then one becomes the other. A new window
+//! one has what it needs, which takes the hub a few hundredths of a second, and then the next one is there. A new window
 //! waits in the same way before it shows itself, see [`Arrival`]. Every question to the hub says that its answer is on its
 //! way, with [`Coming`]. Whatever else a page has to wait for does the same.
 
@@ -23,12 +23,7 @@ use futures::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, AsyncApp, Context, Div, ElementId, Global, Hsla, Task, WeakEntity, Window, div,
-};
-
-use crate::{
-    motion::{TURN, settle},
-    style::ActiveStyle,
+    AnyElement, AnyView, App, AsyncApp, Context, Div, ElementId, Global, Task, WeakEntity, Window, div, posed,
 };
 
 /// After this long, a page that isn't there yet says itself what it's waiting for. Whoever clicks wants an answer.
@@ -119,12 +114,11 @@ impl Drop for Coming {
 /// Everything that begins to come from now on, for a window that shows itself when it is there.
 pub struct Arrival {
     since: u64,
-    began: Instant,
 }
 
 impl Arrival {
     pub fn new(cx: &App) -> Self {
-        Self { since: cx.global::<Waited>().next.get(), began: Instant::now() }
+        Self { since: cx.global::<Waited>().next.get() }
     }
 
     /// Waits for it, but not longer than anybody wants to.
@@ -143,7 +137,7 @@ impl Arrival {
                     told
                 })
             });
-            let Some(more) = more else { return CAME.set(Some((self.began, Instant::now() + AT_ONCE))) };
+            let Some(more) = more else { return CAME.set(Some(Instant::now() + AT_ONCE)) };
             match select(more, patience).await {
                 Either::Left((_, rest)) => patience = rest,
                 Either::Right(_) => return,
@@ -152,12 +146,9 @@ impl Arrival {
     }
 }
 
-/// What is in a place, and what was there before while it goes.
+/// What is in a place.
 pub struct Turn<W> {
     shown: Visit<W>,
-    before: Option<(Visit<W>, f32)>,
-    /// What both of them lie on. It's opaque, so that the new page covers the old one as it comes.
-    ground: Hsla,
 }
 
 #[derive(Clone)]
@@ -169,8 +160,6 @@ struct Visit<W> {
 
 struct Place<W> {
     shown: Visit<W>,
-    began: Instant,
-    before: Option<Visit<W>>,
     next: Option<Next<W>>,
 }
 
@@ -191,17 +180,9 @@ impl<W: Clone + PartialEq + 'static> Turn<W> {
     /// `what` says which page belongs here now. Make the page before, so that it's known what it waits for.
     pub fn to(id: impl Into<ElementId>, what: W, window: &mut Window, cx: &mut App) -> Self {
         let first = what.clone();
-        let place = window.use_keyed_state(id, cx, |_, _| Place {
-            shown: Visit { what: first, number: 0 },
-            began: Instant::now(),
-            before: None,
-            next: None,
-        });
-        let turn = place.update(cx, |place, cx| place.turn(what, cx));
-        if turn.before.is_some() {
-            window.request_animation_frame();
-        }
-        turn
+        let place =
+            window.use_keyed_state(id, cx, |_, _| Place { shown: Visit { what: first, number: 0 }, next: None });
+        place.update(cx, |place, cx| place.turn(what, cx))
     }
 
     /// The page that is to be seen, which is not yet the one that somebody wants while that is on its way.
@@ -209,37 +190,25 @@ impl<W: Clone + PartialEq + 'static> Turn<W> {
         &self.shown.what
     }
 
-    /// Draws the page, and the one before it for as long as that can be seen.
-    pub fn draw(self, mut page: impl FnMut(&W) -> AnyElement) -> Div {
-        let mut one = |visit: &Visit<W>| div().id(("page", visit.number)).absolute().inset_0().child(page(&visit.what));
-        let (part, ground) = (self.before.as_ref().map_or(1., |(_, part)| *part), self.ground);
-        // Nobody can press what is about to be gone.
-        let before = self.before.map(|(before, _)| one(&before).child(div().absolute().inset_0().occlude()));
-        let shown = one(&self.shown).when(part < 1., |this| this.bg(ground).opacity(part));
-        div().relative().size_full().children(before).child(shown)
+    /// Draws the page.
+    pub fn draw(self, page: impl FnOnce(&W) -> AnyElement) -> Div {
+        let Visit { what, number } = &self.shown;
+        // Nothing of the page before leaves by itself, see `posed`.
+        let page = posed(("page", *number), div().size_full().child(page(what)));
+        div().relative().size_full().child(page)
     }
 }
 
 impl<W: Clone + PartialEq + 'static> Place<W> {
     fn turn(&mut self, what: W, cx: &mut Context<Self>) -> Turn<W> {
-        let (is_other, ground) = (what != self.shown.what, cx.style().colors.pane);
-        if !is_other {
+        if what == self.shown.what {
             self.next = None;
         } else if let Some(has_all) = self.is_time(&what, cx) {
-            let shown = Visit { what, number: self.shown.number + 1 };
-            let before = std::mem::replace(&mut self.shown, shown);
-            // Where the wallpaper shows through a page, two of them on each other would be darker for a moment.
-            self.before = (ground.a >= 1. && !cx.reduce_motion()).then_some(before);
-            let now = Instant::now();
-            (self.next, self.began) = (None, now);
-            CAME.set(has_all.then_some((now, now + AT_ONCE)));
+            self.shown = Visit { what, number: self.shown.number + 1 };
+            self.next = None;
+            CAME.set(has_all.then(|| Instant::now() + AT_ONCE));
         }
-        let gone = self.began.elapsed();
-        if gone >= TURN {
-            self.before = None;
-        }
-        let part = settle((gone.as_secs_f32() / TURN.as_secs_f32()).min(1.));
-        Turn { shown: self.shown.clone(), before: self.before.clone().map(|before| (before, part)), ground }
+        Turn { shown: self.shown.clone() }
     }
 
     /// Whether to turn to a page now, and if so, whether it has everything or only kept somebody waiting for too long.
@@ -282,13 +251,12 @@ fn look_again<W: 'static>(place: &WeakEntity<Place<W>>, cx: &mut App) {
 }
 
 thread_local! {
-    /// While what began to appear came with a page that had everything.
-    static CAME: Cell<Option<(Instant, Instant)>> = const { Cell::new(None) };
+    /// Until then, what is new came with a page that had everything.
+    static CAME: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-/// Whether something that takes so long to appear, and is so far, came with a page. The page appears as a whole then, and
-/// nothing on it by itself. A page can be drawn again without what is around it, so this goes by the time.
-pub(crate) fn came_with_page(takes: Duration, so_far: f32) -> bool {
-    let (now, ago) = (Instant::now(), takes.mul_f32(so_far));
-    CAME.get().is_some_and(|(from, to)| now.duration_since(from) >= ago && now < to + ago)
+/// Whether something that is drawn for the first time came with a page. The page is there as a whole then, and nothing on
+/// it appears by itself. A page can be drawn again without what is around it, so this goes by the time.
+pub(crate) fn came_with_page() -> bool {
+    CAME.get().is_some_and(|until| Instant::now() < until)
 }

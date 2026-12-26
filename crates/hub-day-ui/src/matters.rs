@@ -1,29 +1,123 @@
 //! What needs somebody, and what can be done about it with one press.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, Pixels, SharedString, Size, Window, div, px,
-    relative,
-};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, Hsla, MouseButton, Pixels, SharedString, Task, Window, div, px};
 use hub_client::protocol::notices::{Notice, Weight};
 use hub_ui::{
-    ActiveStyle, Button, HomeTile, Icon, Kind, Picked, Picture, StyledText, menu, open_menu, over_photo, sign, smooth,
-    tile_message,
+    ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_ROW, high, menu, open_menu, over_photo, smooth,
+    tile_picture, tile_row,
 };
 
 use crate::{Today, open};
 
-/// One of them on Home, with as much of it as there is room for, and with what can be done about it. None when it is
-/// settled.
-pub fn notice<V>(today: &Entity<Today>, id: &str, room: Size<Pixels>, cx: &mut Context<V>) -> Option<AnyElement> {
-    let notice = today.read(cx).for_all_eyes().into_iter().find(|notice| notice.id == id)?;
-    Some(match notice.weight {
-        // It is red with white words, whatever is behind it.
-        Weight::Danger => over_photo(cx, |cx| tile(today, &notice, room, cx)).into_any_element(),
-        _ => tile(today, &notice, room, cx),
-    })
+/// How high [`danger`] is at least, for [`high`].
+const DANGER: f32 = 64.;
+
+/// One of several on Home, in a row that is this `wide`, with what can be done about it at the end.
+pub fn notice_row(today: &Entity<Today>, notice: &Notice, wide: Pixels, cx: &App) -> AnyElement {
+    /// With this much room there is a second button.
+    const TWO: Pixels = px(430.);
+    let style = cx.style();
+    // More of it is there one click away.
+    let (text, color) = text_of(today, notice, in_short(&notice.text), cx);
+    let has_presses = !notice.presses.is_empty();
+    let buttons = has_presses.then(|| presses(today, notice, if wide >= TWO { 2 } else { 1 }).into_any_element());
+    let row = tile_row(sign_of(today, notice, cx), notice.title.clone(), text, color, buttons, cx);
+    let row = row.h(high(TILE_ROW)).mx(px(-8.)).px(px(8.)).rounded(px(10.));
+    leads_on(row, today, notice)
+        .hover(|this| this.bg(style.colors.subtle_hover))
+        .active(|this| this.bg(style.colors.subtle_pressed))
+        .into_any_element()
+}
+
+/// The only one on Home, with all that there is to say about it.
+pub fn notice_alone(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElement {
+    let style = cx.style();
+    let (text, color) = text_of(today, notice, &notice.text, cx);
+    let title = div().text_strong(&style).line_clamp(2).text_ellipsis().child(notice.title.clone());
+    let text = div().text_note(&style).text_color(color).line_clamp(3).text_ellipsis().child(text);
+    let said = div().flex().flex_1().min_h_0().gap(px(12.)).child(tile_picture(sign_of(today, notice, cx)));
+    let said = said.child(div().flex_1().min_w_0().child(title).child(text));
+    let buttons = (!notice.presses.is_empty()).then(|| presses(today, notice, 3));
+    let all = div().flex().flex_col().flex_1().min_h_0().gap(px(8.)).child(said).children(buttons);
+    leads_on(all, today, notice).into_any_element()
+}
+
+/// That somebody may get hurt, across all of Home. It is red with white words, whatever is behind it.
+pub fn danger<V>(today: &Entity<Today>, notice: &Notice, radius: Pixels, cx: &mut Context<V>) -> AnyElement {
+    let red = cx.style().colors.danger;
+    let draw = |cx: &mut Context<V>| {
+        let style = cx.style();
+        let (text, _) = text_of(today, notice, &notice.text, cx);
+        let buttons = presses(today, notice, 2).into_any_element();
+        let row =
+            tile_row(sign_of(today, notice, cx), notice.title.clone(), text, style.colors.text, Some(buttons), cx);
+        leads_on(row.min_h(high(DANGER)).px(px(16.)).rounded(radius).bg(red), today, notice)
+    };
+    over_photo(cx, draw).into_any_element()
+}
+
+/// What it says, or why something that somebody tried has not worked.
+fn text_of(today: &Entity<Today>, notice: &Notice, text: &str, cx: &App) -> (SharedString, Hsla) {
+    let c = &cx.style().colors;
+    match today.read(cx).trouble(&notice.id) {
+        Some(trouble) => (trouble, c.critical),
+        None => (text.to_owned().into(), c.text_secondary),
+    }
+}
+
+/// All of it leads to what it is about, and a click with the right button offers the rest.
+fn leads_on(content: Div, today: &Entity<Today>, notice: &Notice) -> gpui_kit::Stateful<Div> {
+    let thing = notice.opens.clone().or_else(|| notice.about.clone());
+    with_menu(content, today, notice)
+        .group(group_of(notice))
+        .role(gpui_kit::Role::Link)
+        .aria_label(format!("{}. {}", notice.title, notice.text))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            if let Some(thing) = &thing {
+                open(thing, window, cx);
+            }
+        })
+}
+
+fn group_of(notice: &Notice) -> SharedString {
+    format!("of-{}", notice.id).into()
+}
+
+/// Its picture. Under the pointer there is a small cross at its corner, which dismisses it.
+fn sign_of(today: &Entity<Today>, notice: &Notice, cx: &App) -> Div {
+    const CROSS: Pixels = px(18.);
+    let style = cx.style();
+    let light = style.colors.text;
+    let ink = if style.dark || style.on_photo { gpui_kit::black() } else { gpui_kit::white() };
+    let wave_off = choose(today, notice);
+    let cross = div()
+        .id(SharedString::from(format!("dismiss-{}", notice.id)))
+        .role(gpui_kit::Role::Button)
+        .aria_label("Dismiss")
+        .tooltip(|window, cx| Tooltip::new("Dismiss").build(window, cx))
+        .absolute()
+        .top(px(-7.))
+        .left(px(-7.))
+        .size(CROSS)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(light)
+        .opacity(0.)
+        .group_hover(group_of(notice), |this| this.opacity(1.))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            wave_off(0, window, cx);
+        })
+        .child(Icon::Close.size(px(10.)).text_color(ink));
+    div().relative().child(Picture::new(&notice.icon).size(px(26.)).grey(style.on_photo)).child(cross)
 }
 
 /// What one part of the hub noticed, for the page of that part. `part` is the start of the ids, such as `contacts`.
@@ -41,58 +135,11 @@ pub fn notice_choices(today: &Entity<Today>, id: &str, cx: &App) -> Option<(Vec<
 
 type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// So much room there is in a low tile that has buttons at its end.
-const BUTTONS: Pixels = px(360.);
-
-fn tile(today: &Entity<Today>, notice: &Notice, room: Size<Pixels>, cx: &App) -> AnyElement {
-    let style = cx.style();
-    let inside = HomeTile::inside(room);
-    let thing = notice.opens.clone().or_else(|| notice.about.clone());
-    let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-        if let Some(thing) = &thing {
-            open(thing, window, cx);
-        }
-    };
-    let trouble = today.read(cx).trouble(&notice.id);
-    let color = if trouble.is_some() { style.colors.critical } else { style.colors.text_secondary };
-    let id = SharedString::from(format!("notice-{}", notice.id));
-    let tile = HomeTile::new(id, format!("{}. {}", notice.title, notice.text), go);
-    let has_presses = !notice.presses.is_empty();
-    if !HomeTile::is_tall(room) {
-        let has_buttons = has_presses && inside.width >= BUTTONS;
-        // More of it is there where the buttons are, one click away.
-        let text = trouble.unwrap_or_else(|| in_short(&notice.text).to_owned().into());
-        let words = tile_message(sign_of(notice, cx), notice.title.clone(), text, room, cx);
-        let buttons = has_buttons.then(|| presses(today, notice, 2).justify_end().max_w(relative(0.45)));
-        let line = div().size_full().flex().items_center().gap(px(14.));
-        return tile.child(line.child(words.flex_1().min_w_0()).children(buttons)).into_any_element();
-    }
-    let text = trouble.unwrap_or_else(|| notice.text.clone().into());
-    tile.child(
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(sign_of(notice, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(div().text_strong(&style).line_clamp(2).text_ellipsis().child(notice.title.clone()))
-                    .child(div().text_note(&style).text_color(color).line_clamp(3).text_ellipsis().child(text)),
-            )
-            .when(has_presses, |this| this.child(presses(today, notice, if inside.width < px(260.) { 2 } else { 3 }))),
-    )
-    .into_any_element()
-}
-
 /// The first sentence of a text that has more to say than there is room for. One alone is no text any more, and has no
 /// full stop.
 fn in_short(text: &str) -> &str {
-    /// What fits on two lines.
-    const FITS: usize = 64;
+    /// What fits on one line, beside a button.
+    const FITS: usize = 38;
     /// Shorter than this it is an abbreviation, or says too little.
     const LEAST: usize = 12;
     let mut ends = text.match_indices(". ").map(|(at, _)| at).filter(|at| *at >= LEAST);
@@ -103,35 +150,14 @@ fn in_short(text: &str) -> &str {
     }
 }
 
-/// Says that something private needs somebody, but not what, because anybody in the room can read it. `show` tells them.
-pub fn private_tile(
-    today: &Entity<Today>,
-    room: Size<Pixels>,
-    show: impl Fn(&mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Option<AnyElement> {
-    let today = today.read(cx);
-    if !today.is_private_urgent() {
-        return None;
-    }
-    let title = match today.private() {
-        1 => "1 private item needs attention".to_owned(),
-        count => format!("{count} private items need attention"),
-    };
-    let text = "Open to show details";
-    let lock = sign(Icon::Named("lock").size(px(20.)), cx);
-    let tile = HomeTile::new("private-notices", format!("{title}. {text}"), move |_, window, cx| show(window, cx));
-    Some(tile.child(tile_message(lock, title, text, room, cx)).into_any_element())
-}
-
-fn sign_of(notice: &Notice, cx: &App) -> Div {
-    sign(Picture::new(&notice.icon).size(px(20.)), cx)
-}
-
 /// All of them side by side. Each one keeps its column for as long as it is there, so that nothing jumps when another one
 /// is settled: what is below glides into its place.
 #[derive(Default)]
 pub struct Columns(Vec<Vec<Row>>);
+
+/// Longer than one picture takes to be drawn, and than a row takes to close.
+const A_FRAME: Duration = Duration::from_millis(16);
+const CLOSES: Duration = Duration::from_millis(220);
 
 struct Row {
     notice: Notice,
@@ -187,36 +213,54 @@ impl Columns {
         has_moved
     }
 
+    /// Opens what is new and forgets what has closed, once [`Self::take`] says that something moves. `find` is where
+    /// whoever draws them keeps them.
+    pub fn go_on<V: 'static>(find: fn(&mut V) -> &mut Self, cx: &mut Context<V>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            for (wait, go) in [(A_FRAME, Self::come_in as fn(&mut Self)), (CLOSES, Self::clear)] {
+                cx.background_executor().timer(wait).await;
+                let is_there = this.update(cx, |this, cx| {
+                    go(find(this));
+                    cx.notify();
+                });
+                if is_there.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
     /// Opens what is new, once it has been there closed.
-    pub fn come_in(&mut self) {
+    fn come_in(&mut self) {
         let rows = self.0.iter_mut().flatten().filter(|row| row.moves == Moves::In);
         rows.for_each(|row| row.moves = Moves::Not);
     }
 
     /// Forgets what has closed.
-    pub fn clear(&mut self) {
+    fn clear(&mut self) {
         self.0.iter_mut().for_each(|side| side.retain(|row| row.moves != Moves::Out));
     }
 
-    pub fn draw(&self, today: &Entity<Today>, cx: &App) -> Option<AnyElement> {
-        const GAP: Pixels = px(8.);
+    /// `row` draws one of them, with `gap` between them.
+    pub fn draw(&self, gap: Pixels, row: impl Fn(&Notice) -> AnyElement) -> Option<AnyElement> {
         if self.0.iter().all(Vec::is_empty) {
             return None;
         }
         let sides = self.0.iter().map(|side| {
             let rows = side.iter().map(|Row { notice, moves }| {
                 smooth(SharedString::from(format!("row-{}", notice.id)))
-                    .in_gap(GAP)
+                    .in_gap(gap)
                     .folded(*moves != Moves::Not)
-                    .child(row(today, notice, cx))
+                    .child(row(notice))
             });
-            div().flex().flex_col().flex_1().min_w_0().gap(GAP).children(rows.collect::<Vec<_>>())
+            div().flex().flex_col().flex_1().min_w_0().gap(gap).children(rows.collect::<Vec<_>>())
         });
-        Some(div().flex().gap(GAP).children(sides.collect::<Vec<_>>()).into_any_element())
+        Some(div().flex().gap(gap).children(sides.collect::<Vec<_>>()).into_any_element())
     }
 }
 
-fn row(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElement {
+/// One of them on a page, with everything about it.
+pub(crate) fn row(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
     let trouble = today.read(cx).trouble(&notice.id);
@@ -268,13 +312,13 @@ fn title(notice: &Notice, cx: &App) -> gpui_kit::Stateful<Div> {
     }
 }
 
-/// The buttons, the best one first. Only the first one of something that matters stands out.
+/// The buttons, the best one first. None of them stands out, because they are about many things and not the one thing that
+/// somebody came to do.
 fn presses(today: &Entity<Today>, notice: &Notice, most: usize) -> Div {
     let buttons = notice.presses.iter().take(most).enumerate().map(|(index, press)| {
         let (today, notice, press) = (today.clone(), notice.clone(), press.clone());
         let id = SharedString::from(format!("press-{index}-{}", notice.id));
-        let kind = if index == 0 && notice.weight > Weight::Note { Kind::Primary } else { Kind::Standard };
-        Button::new(id, press.label.clone()).small().kind(kind).on_click(move |_, _, cx| {
+        Button::new(id, press.label.clone()).small().on_click(move |_, _, cx| {
             // The line that it stands on leads somewhere else.
             cx.stop_propagation();
             today.update(cx, |today, cx| today.press(&notice, &press, cx));
@@ -322,10 +366,8 @@ mod tests {
     #[test]
     fn a_long_text_becomes_its_first_sentence() {
         assert_eq!(in_short("Until 20:00."), "Until 20:00");
-        assert_eq!(
-            in_short("Sunday at 15:00. Rose asks if you are coming."),
-            "Sunday at 15:00. Rose asks if you are coming."
-        );
+        assert_eq!(in_short("Sunday at 15:00. Rose asks you."), "Sunday at 15:00. Rose asks you.");
+        assert_eq!(in_short("Sunday at 15:00. Rose asks if you are coming."), "Sunday at 15:00");
         let long = "10 GB of 271 GB left. When it's full, nothing new can be saved. Delete what you don't need.";
         assert_eq!(in_short(long), "10 GB of 271 GB left");
         let long = "Dr. Holm has time on Monday, on Tuesday and on Friday. Which of these days is best for all of you?";

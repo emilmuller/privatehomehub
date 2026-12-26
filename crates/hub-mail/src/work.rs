@@ -55,12 +55,12 @@ pub enum Job {
     Keep(Uuid, Uuid),
     /// Send a draft of a person at some moment.
     Send(Uuid, Uuid, Timestamp),
-    /// Bring back what a person has snoozed until then.
+    /// Bring back what a person has snoozed until then, or wants an answer to by then.
     BringBack(Uuid, Timestamp),
 }
 
 /// Waits until some moment. The clock of the computer can change meanwhile, for example because it slept.
-async fn until(at: Timestamp) {
+pub async fn until(at: Timestamp) {
     const LONGEST: Duration = Duration::from_secs(60);
     while let Ok(left) = Duration::try_from(at.duration_since(Timestamp::now())).map(|left| left.min(LONGEST))
         && !left.is_zero()
@@ -107,7 +107,13 @@ impl Mail {
     /// Has everything up to date, for as long as the hub runs.
     pub async fn work(self) {
         self.begin(self.accounts().all().unwrap_or_default()).await;
-        tokio::join!(self.keep_all(), self.keep_sorting(), self.keep_knowing());
+        tokio::join!(
+            self.keep_all(),
+            self.keep_sorting(),
+            self.keep_knowing(),
+            self.keep_looking_back(),
+            self.keep_agreeing()
+        );
     }
 
     /// Whom somebody knows decides which mail is doubtful, so it is looked at again when that changes.
@@ -119,9 +125,14 @@ impl Mail {
                 Changed::Topics(topics) => [CONTACTS, KNOWN, PEOPLE].iter().any(|topic| topics.contains(*topic)),
             };
             if is_about_people {
-                users_of(&self.accounts().all().unwrap_or_default()).into_iter().for_each(|user| self.sort_soon(user));
+                self.everybody().into_iter().for_each(|user| self.sort_soon(user));
             }
         }
+    }
+
+    /// All those who have a mailbox here.
+    pub(crate) fn everybody(&self) -> BTreeSet<Uuid> {
+        users_of(&self.accounts().all().unwrap_or_default())
     }
 
     async fn begin(&self, mut accounts: Vec<Account>) {

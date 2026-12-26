@@ -1,30 +1,39 @@
-//! What is written in the family's documents, scans and photos, and in anything else that can be found.
+//! What is in files, whether they are the family's or were sent by someone, and in anything else that can be found: as text
+//! that the AI reads in parts, or as pictures.
 
-use hub_files::{FilesError, TextPage, Viewer, passages};
+use hub_files::{Closely, FilesError, TextPage, Viewer, passages};
 use hub_index::{Audience as Kept, OUTSIDE, is_private};
 use hub_protocol::{Audience, File, FileKind};
 use jiff::tz::TimeZone;
-use schemars::JsonSchema;
-use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Work, find, first_words, past::ReadConversation};
-use crate::{account::WorksFor, clock, finds::CONVERSATIONS, groups::Names, recorder, secrecy::Secrecy};
+use super::{
+    Failure, Work, find, first_words, library,
+    loose::{FileId, Found},
+    open::{As, Asked, Opened},
+};
+use crate::{account::WorksFor, clock, finds::CONVERSATIONS, groups::Names, secrecy::Secrecy};
 
-/// Characters of a document at once.
-const AT_ONCE: usize = 24_000;
-/// Of one that is longer, so many show what it is.
+/// Of a document that is longer than what fits, so many characters show what it is.
 const BEGINNING: usize = 3_000;
 /// Places in a document where words are written.
 const MOST_PLACES: usize = 12;
+/// Of more things than that, each picture is small.
+const LARGE: usize = 2;
+/// Pages at once, as pictures.
+const MOST_PICTURES: u32 = 6;
 
-/// Who looks at the files: the person, a group, or a chat, which only gets to see what belongs to everybody at home.
+/// Who looks at the files: the person, a group, or a chat, which gets to see what belongs to everybody at home and to the
+/// group whose chat it is.
 pub(super) async fn viewer(work: &Work) -> Result<Viewer, Failure> {
     let files = &work.account.hub.files;
     Ok(match &work.account.works_for {
         WorksFor::Person { user, person } => files.viewer(*user, *person, false).await?,
         WorksFor::Chat(chat) if chat.has_guests() => return Err(Failure("Someone here is not at home here".into())),
-        WorksFor::Chat(_) | WorksFor::Home => files.viewer_of_the_home().await?,
+        WorksFor::Chat(_) | WorksFor::Home => match work.account.groups.all().first() {
+            Some(group) => files.viewer_of_a_chat(group).await?,
+            None => files.viewer_of_the_home().await?,
+        },
         WorksFor::Group(group) => files.viewer_of_a_circle(group.id()).await?,
     })
 }
@@ -57,80 +66,136 @@ pub(super) fn about(file: &File, names: &Names, zone: &TimeZone) -> String {
     format!("“{}” ({kind} in {whose}, from {day}{taken}, id {})", file.name, file.id)
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub struct ReadDocumentInput {
-    id: Uuid,
-    /// Also a sheet or a slide.
-    #[serde(default)]
-    page: Option<u32>,
-    /// Begin at this line of the page.
-    #[serde(default)]
-    line: Option<usize>,
-    /// How many pages, 1 if left out.
-    #[serde(default)]
-    pages: Option<u32>,
-    /// Only show where one of these words is written. Give all that could stand there, in the language of the document.
-    #[serde(default)]
-    find: Option<String>,
+/// Which pages somebody wants to see.
+fn wanted(asked: &Asked<'_>) -> Vec<u32> {
+    if !asked.is_for_a_part() {
+        return Vec::new();
+    }
+    let first = asked.page.unwrap_or(1).max(1);
+    let count = asked.pages.unwrap_or(if asked.page.is_some() { 1 } else { MOST_PICTURES });
+    (first..first.saturating_add(count.clamp(1, MOST_PICTURES))).collect()
 }
 
-pub struct ReadDocument;
-
-impl Job for ReadDocument {
-    type Input = ReadDocumentInput;
-    const NAME: &'static str = "read_document";
-    const ABOUT: &'static str = "Reads a document, scan, photo or anything else that search finds, such as an event or a memo. \
-        Of a long one, the id alone shows the beginning and an outline.";
-
-    fn title(input: &Self::Input) -> String {
-        match &input.find {
-            Some(words) => format!("Searching a document for “{}”", first_words(words, 60)),
-            None => "Reading a document".into(),
-        }
+fn closely<'a>(asked: &Asked<'_>, pages: &'a [u32]) -> Closely<'a> {
+    match (asked.count > LARGE, pages) {
+        (true, _) => Closely::No,
+        (_, []) => Closely::Yes,
+        (_, pages) => Closely::Pages(pages),
     }
+}
 
-    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let has_guests = work.account.chat().is_some_and(|chat| chat.has_guests());
-        // Guests see no files of the home, but what belongs to their chat.
-        let read = match has_guests {
-            true => None,
-            false => match work.account.hub.files.text_of(&viewer(work).await?, input.id).await {
-                Err(FilesError::NotFound) => None,
-                read => Some(read?),
-            },
+/// Whether to look at it instead of reading it.
+fn is_to_look_at(work: &Work, asked: &Asked<'_>, is_picture: bool) -> bool {
+    let reads = asked.find.is_some() || asked.is_for_a_part();
+    !work.is_tidying() && (asked.r#as == As::Pictures || is_picture && !reads)
+}
+
+fn cannot_be_shown() -> Failure {
+    Failure("Nobody can say what this looks like. Open it without as".into())
+}
+
+/// A file of the hub, or what is in a folder.
+pub(super) async fn file(work: &Work, id: Uuid, asked: &Asked<'_>, zone: &TimeZone) -> Result<Option<Opened>, Failure> {
+    let files = &work.account.hub.files;
+    let viewer = viewer(work).await?;
+    let file = match files.file(&viewer, id).await {
+        Err(FilesError::NotFound) => return Ok(None),
+        file => file?,
+    };
+    if file.kind == FileKind::Folder {
+        return library::folder(work, &viewer, &file, asked, zone).await.map(Some);
+    }
+    let is_seen = file.is_picture() || file.is_video();
+    let about = about(&file, &work.account.groups.names().await?, zone);
+    let title = match file.is_video() {
+        true => "Viewing a video",
+        false if is_seen => "Viewing a photo",
+        false => "Reading a document",
+    };
+    let opened = |text: String| Opened::new(text, file.space).titled(title, file.title());
+    let pages = wanted(asked);
+    if is_to_look_at(work, asked, is_seen) {
+        let seen = files.look_at(&viewer, id, closely(asked, &pages)).await?;
+        if seen.pictures.is_empty() && !is_seen {
+            return Err(cannot_be_shown());
+        }
+        let count = seen.pages.map(|count| format!(", {count} pages")).unwrap_or_default();
+        let nothing = if seen.pictures.is_empty() { ": it can't be opened" } else { "" };
+        return Ok(Some(opened(format!("{about}{count}{nothing}")).with_pictures(seen.pictures)));
+    }
+    let read = files.text_of(&viewer, id).await?;
+    let text = format!("# {about}, {}\n{}", size(&read.pages), shown(&read.pages, asked, BEGINNING));
+    let is_picture = read.unseen || characters(&read.pages) == 0;
+    let mut opened = opened(text + &missing(read.unseen, read.is_cut));
+    // Nobody would get anything out of a scan otherwise.
+    if is_picture && asked.find.is_none() && !work.is_tidying() {
+        opened.pictures = files.look_at(&viewer, id, closely(asked, &pages)).await?.pictures;
+    }
+    Ok(Some(opened))
+}
+
+/// What was not read of a document.
+fn missing(unseen: bool, is_cut: bool) -> String {
+    let mut text = String::new();
+    if unseen {
+        text +=
+            "\n[Some of it is a picture, which cannot be read as text at the moment. Open it as pictures to see it.]";
+    }
+    if is_cut {
+        text += "\n[It is too long. The end was not read.]";
+    }
+    text
+}
+
+/// What somebody sent in a chat, or with an email.
+pub(super) async fn came_along(work: &Work, id: FileId, found: &Found, asked: &Asked<'_>) -> Result<Opened, Failure> {
+    let files = &work.account.hub.files;
+    let about = found.about(id);
+    let title = if found.is_seen() { "Viewing a photo or video" } else { "Reading a file" };
+    let opened = |text: String| Opened::new(text, found.secrecy.clone()).titled(title, &*found.name);
+    let pages = wanted(asked);
+    if is_to_look_at(work, asked, found.is_seen()) {
+        // For a small one, and of what is too large, the picture that was sent along has to do.
+        let is_small = asked.count > LARGE || found.is_too_large();
+        let preview = if is_small { found.preview(work).await? } else { None };
+        let loose = match preview {
+            Some(preview) => preview,
+            None => found.open(work).await?,
         };
-        let zone = clock::zone(&work.account.time_zone().await?);
-        let Some(read) = read else { return thing(work, &input, &zone).await };
-        recorder::about([&*read.file.name]);
-        let pages = &read.pages;
-        let names = work.account.groups.names().await?;
-        let mut text = format!("# {}, {}\n", about(&read.file, &names, &zone), size(pages));
-        text += &shown(pages, &input);
-        if read.unseen {
-            text += "\n[Some of it is a picture, which cannot be read at the moment.]";
+        let (pictures, count) = files.look_at_loose(&loose, closely(asked, &pages)).await;
+        if pictures.is_empty() {
+            return Err(cannot_be_shown());
         }
-        if read.is_cut {
-            text += "\n[It is too long. The end was not read.]";
-        }
-        Ok(Output::new(text, read.file.space))
+        let count = count.map(|count| format!(", {count} pages")).unwrap_or_default();
+        return Ok(opened(format!("{about}{count}")).with_pictures(pictures));
     }
+    let loose = found.open(work).await?;
+    let read = files.text_of_loose(&loose).await?;
+    let text = format!("# {about}, {}\n{}", size(&read.pages), shown(&read.pages, asked, BEGINNING));
+    let is_picture = read.unseen || characters(&read.pages) == 0;
+    let mut opened = opened(text + &missing(read.unseen, read.is_cut));
+    if is_picture && asked.find.is_none() {
+        opened.pictures = files.look_at_loose(&loose, closely(asked, &pages)).await.0;
+    }
+    Ok(opened)
 }
 
 /// Anything that is no file, as the search knows it.
-async fn thing(work: &Work, input: &ReadDocumentInput, zone: &TimeZone) -> Result<Output, Failure> {
+pub(super) async fn thing(
+    work: &Work,
+    id: Uuid,
+    asked: &Asked<'_>,
+    zone: &TimeZone,
+) -> Result<Option<Opened>, Failure> {
     let index = &work.account.hub.index;
     let reader = find::reader(work).await?;
-    let found = match index.named(&reader, input.id).await {
-        // That one also says what was removed since.
-        Some(key) if key.source == CONVERSATIONS => {
-            return Err(Failure(format!("This is a conversation. {} shows it", ReadConversation::NAME)));
-        }
+    let found = match index.named(&reader, id).await {
+        // Whoever may read it gets it from there, which also says what was removed since.
+        Some(key) if key.source == CONVERSATIONS => None,
         Some(key) => index.things(&reader, &[key]).await?.pop(),
         None => None,
     };
-    let Some((audience, thing)) = found else {
-        return Err(Failure("There is nothing with this id. Take one that search shows".into()));
-    };
+    let Some((audience, thing)) = found else { return Ok(None) };
     let mut about = vec![thing.kind.to_string()];
     about.extend(Some(thing.within.clone()).filter(|within| !within.is_empty()));
     about.extend(thing.at.map(|at| clock::written(at, zone)));
@@ -150,13 +215,12 @@ async fn thing(work: &Work, input: &ReadDocumentInput, zone: &TimeZone) -> Resul
         }
     }
     pages.sort_by_key(|page| page.page);
+    let title = first_words(&thing.title, 120);
     let text = format!(
-        "# “{}” ({}, id {}), {}\n{}\n[search with this id in with finds what belongs to it.]",
-        first_words(&thing.title, 120),
+        "# “{title}” ({}, id {id}), {}\n{}\n[search with this id in with finds what belongs to it.]",
         about.join(", "),
-        input.id,
         size(&pages),
-        shown(&pages, input)
+        shown(&pages, asked, BEGINNING)
     );
     let secrecy = match audience {
         Kept::Own(id) if is_private(&thing) => match work.account.groups.get(id) {
@@ -165,7 +229,17 @@ async fn thing(work: &Work, input: &ReadDocumentInput, zone: &TimeZone) -> Resul
         },
         Kept::Own(_) | Kept::Home => Secrecy::Open,
     };
-    Ok(Output::new(text, secrecy))
+    Ok(Some(Opened::new(text, secrecy).titled("Opening an item", title)))
+}
+
+/// Whether one of these words is written in it.
+pub(super) fn says(text: &str, words: &str) -> bool {
+    !passages::find(&one_page(text.to_owned()), words, 1).is_empty()
+}
+
+/// Something without pages.
+pub(super) fn one_page(text: String) -> [TextPage; 1] {
+    [TextPage { page: 1, name: None, text, seen: false }]
 }
 
 fn characters(pages: &[TextPage]) -> usize {
@@ -173,25 +247,52 @@ fn characters(pages: &[TextPage]) -> usize {
 }
 
 fn size(pages: &[TextPage]) -> String {
-    format!("{} pages, {} characters", pages.last().map_or(0, |page| page.page), characters(pages))
+    let characters = format!("{} characters", characters(pages));
+    match pages.last().map_or(0, |page| page.page) {
+        0 | 1 => characters,
+        count => format!("{count} pages, {characters}"),
+    }
 }
 
-/// The part that was asked for. Without any, all of it, or as much as says what is where.
-fn shown(pages: &[TextPage], input: &ReadDocumentInput) -> String {
+/// The part that was asked for. Without any, all of it, or as many characters of the beginning and what is where.
+pub(super) fn shown(pages: &[TextPage], asked: &Asked<'_>, beginning: usize) -> String {
     let (count, characters) = (pages.last().map_or(0, |page| page.page), characters(pages));
-    let asks_for_a_part = input.page.is_some() || input.line.is_some() || input.pages.is_some();
     if characters == 0 {
         "\nIt contains no readable text.\n".into()
-    } else if let Some(words) = &input.find {
+    } else if let Some(words) = asked.find {
         places(pages, words)
-    } else if asks_for_a_part {
-        let first = input.page.unwrap_or(1);
-        let last = first.saturating_add(input.pages.unwrap_or(1).max(1) - 1);
-        part(pages, (first, input.line.unwrap_or(1)), last, AT_ONCE)
-    } else if characters <= AT_ONCE {
+    } else if asked.is_for_a_part() {
+        let first = asked.page.unwrap_or(1);
+        let last = first.saturating_add(asked.pages.unwrap_or(1).max(1) - 1);
+        part(pages, (first, asked.line.unwrap_or(1)), last, asked.room())
+    } else if characters <= asked.room() {
         part(pages, (1, 1), count, usize::MAX)
     } else {
-        part(pages, (1, 1), count, BEGINNING) + &outline(pages)
+        part(pages, (1, 1), count, beginning.min(asked.room())) + &outline(pages)
+    }
+}
+
+/// Whether everything is on one page, so that nobody has to hear of pages.
+fn is_one(pages: &[TextPage]) -> bool {
+    matches!(pages, [page] if page.page == 1 && page.name.is_none() && !page.seen)
+}
+
+/// Where a place in it is.
+fn place(pages: &[TextPage], page: u32, line: usize) -> String {
+    match line {
+        _ if is_one(pages) => format!("line {line}"),
+        1 => format!("page {page}"),
+        line => format!("page {page}, line {line}"),
+    }
+}
+
+/// What stands above some of it.
+fn heading(pages: &[TextPage], page: u32, line: usize) -> String {
+    match (is_one(pages), line) {
+        (true, 1) => "\n".into(),
+        (true, line) => format!("\n## From line {line}\n"),
+        (false, 1) => format!("\n## Page {page}{}\n", note(pages, page)),
+        (false, line) => format!("\n## Page {page}{}, from line {line}\n", note(pages, page)),
     }
 }
 
@@ -206,16 +307,14 @@ fn part(pages: &[TextPage], from: (u32, usize), last: u32, room: usize) -> Strin
     let (pieces, next) = passages::excerpt(pages, from, last, room);
     let mut text = String::new();
     for piece in &pieces {
-        let from = if piece.line > 1 { format!(", from line {}", piece.line) } else { String::new() };
-        text += &format!("\n## Page {}{}{from}\n{}", piece.page, note(pages, piece.page), piece.text);
+        text += &heading(pages, piece.page, piece.line);
+        text += &piece.text;
     }
     if pieces.is_empty() {
         text += "\nNothing is written there.\n";
     }
-    match next {
-        Some((page, 1)) => text += &format!("\n[It goes on with page {page}.]\n"),
-        Some((page, line)) => text += &format!("\n[It goes on with page {page}, line {line}.]\n"),
-        None => {}
+    if let Some((page, line)) = next {
+        text += &format!("\n[It goes on with {}.]\n", place(pages, page, line));
     }
     text
 }
@@ -223,15 +322,12 @@ fn part(pages: &[TextPage], from: (u32, usize), last: u32, room: usize) -> Strin
 fn outline(pages: &[TextPage]) -> String {
     let sections = passages::outline(pages);
     if sections.iter().all(|section| section.title.is_empty()) {
-        return "\nIt has no headings. Use find to get to the right page.\n".into();
+        return "\nIt has no headings. Use find to get to the right part.\n".into();
     }
     let mut text = "\n# What is where\n".to_owned();
     for section in sections {
         let title = if section.title.is_empty() { "without a heading" } else { &section.title };
-        let place = match section.line {
-            1 => format!("page {}", section.page),
-            line => format!("page {}, line {line}", section.page),
-        };
+        let place = place(pages, section.page, section.line);
         text +=
             &format!("{}- {title} ({place}, {} lines)\n", "  ".repeat(section.level.saturating_sub(1)), section.lines);
     }
@@ -245,8 +341,7 @@ fn places(pages: &[TextPage], words: &str) -> String {
     }
     let mut text = String::new();
     for place in found.iter().take(MOST_PLACES) {
-        text +=
-            &format!("\n## Page {}{}, from line {}\n{}\n", place.page, note(pages, place.page), place.line, place.text);
+        text += &format!("{}{}\n", heading(pages, place.page, place.line), place.text);
     }
     if found.len() > MOST_PLACES {
         text += "\n[There are more places with fewer of the words.]\n";

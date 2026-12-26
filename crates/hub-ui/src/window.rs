@@ -1,13 +1,18 @@
-use std::{collections::HashSet, rc::Rc, sync::OnceLock};
+use std::{
+    collections::HashSet,
+    rc::Rc,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Role, SharedString,
     Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations,
-    WindowId, WindowOptions, div, point, px, rgb,
+    WindowId, WindowOptions, div, point, px, rgb, white,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::is_at_top};
+use crate::{ActiveStyle, Icon, Platform, Style, StyledText, style::lend};
 
 /// Takes away the shadow that Windows puts around the whole of a window, also where nothing is drawn. For small ones that
 /// float on the screen and draw a shadow of their own.
@@ -136,6 +141,25 @@ pub fn hide_from_captures(window: &Window) {
     let _ = window;
 }
 
+/// How long nobody has touched the mouse or the keyboard, in any program. Nothing where the system does not say.
+pub fn unused_for() -> Option<Duration> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::{
+            System::SystemInformation::GetTickCount,
+            UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
+        };
+        let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        // SAFETY: it gets a place for the answer that says how large it is.
+        #[allow(unsafe_code)]
+        let now = unsafe { GetLastInputInfo(&mut last).as_bool().then(|| GetTickCount()) }?;
+        // Both start over after 49 days.
+        Some(Duration::from_millis(now.wrapping_sub(last.dwTime).into()))
+    }
+    #[cfg(not(target_os = "windows"))]
+    None
+}
+
 /// Whether something fills the screen that nothing should come in front of, such as a film, a game or a presentation, or
 /// nobody can see it because it is locked.
 pub fn is_screen_taken() -> bool {
@@ -204,7 +228,6 @@ struct Floating(HashSet<WindowId>);
 
 impl Global for Floating {}
 
-#[cfg(target_os = "windows")]
 pub(crate) fn floats(window: &Window, cx: &App) -> bool {
     cx.try_global::<Floating>().is_some_and(|floating| floating.0.contains(&window.window_handle().window_id()))
 }
@@ -305,11 +328,11 @@ pub fn app_window_options(
         titlebar: Some(TitlebarOptions {
             title: Some(marked(&title)),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(14.), px(15.))),
+            traffic_light_position: Some(point(px(19.), px(19.))),
         }),
         app_owns_titlebar_drag: true,
         app_id: Some(app_id.to_owned()),
-        // On Windows 11 the material of the system takes its place, see `system`.
+        // Windows and macOS put glass behind it, see `window_glass.rs`.
         window_background: if cfg!(any(target_os = "windows", target_os = "macos")) {
             WindowBackgroundAppearance::Opaque
         } else {
@@ -354,12 +377,13 @@ impl ParentElement for TitleBar {
 impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut style = Style::clone(&cx.style());
-        let at_top = is_at_top(window, cx);
         if self.in_the_dark {
             style.colors = style.colors.on_photo();
         }
+        let buttons = lend(&Arc::new(style.clone()), cx, |cx| window_buttons(window, cx));
         div()
             .id("title-bar")
+            .relative()
             .flex()
             .flex_none()
             .w_full()
@@ -372,11 +396,11 @@ impl RenderOnce for TitleBar {
                     .min_w_0()
                     .items_center()
                     .gap(px(12.))
-                    .pl(if at_top && style.platform == Platform::MacOs { px(84.) } else { px(20.) })
+                    .pl(left_of_window(cx).max(px(16.)))
                     .window_control_area(WindowControlArea::Drag)
                     // Windows moves the window by itself. The others want to be asked.
                     .when(!cfg!(target_os = "windows"), |this| {
-                        this.on_mouse_down(MouseButton::Left, |event, window, _| {
+                        this.on_background_mouse_down(|event, window, _| {
                             if event.click_count == 2 {
                                 window.titlebar_double_click();
                             } else {
@@ -388,7 +412,8 @@ impl RenderOnce for TitleBar {
                     .when(!window.is_window_active(), |this| this.text_color(style.colors.text_tertiary))
                     .children(self.children),
             )
-            .when(at_top && style.platform != Platform::MacOs, |this| this.child(window_buttons(&style, window)))
+            // They have to be read on what is dark as well.
+            .children(buttons)
     }
 }
 
@@ -410,6 +435,25 @@ impl Control {
         }
     }
 
+    /// What it is in the font that Windows has for this.
+    fn letter(self) -> &'static str {
+        match self {
+            Self::Minimize => "\u{e921}",
+            Self::Maximize => "\u{e922}",
+            Self::Restore => "\u{e923}",
+            Self::Close => "\u{e8bb}",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Minimize => "minus",
+            Self::Maximize => "maximize",
+            Self::Restore => "window-restore",
+            Self::Close => "close",
+        }
+    }
+
     fn area(self) -> WindowControlArea {
         match self {
             Self::Minimize => WindowControlArea::Min,
@@ -418,126 +462,101 @@ impl Control {
         }
     }
 
+    /// Whether Windows has to know where it is, to show its snap layouts, and then also acts on a click. It isn't told about
+    /// the others, because it would show a yellow label from the time of Windows 95 over them.
+    fn has_snap_layouts(self) -> bool {
+        matches!(self, Self::Maximize | Self::Restore)
+    }
+
     fn act(self, window: &mut Window) {
         match self {
             Self::Minimize => window.minimize_window(),
             Self::Maximize | Self::Restore => window.zoom_window(),
-            Self::Close => window.remove_window(),
+            Self::Close => close(window),
         }
     }
 }
 
-/// What closes, hides and resizes a window. A Mac brings its own.
-pub fn window_buttons(style: &Style, window: &Window) -> impl IntoElement + use<> {
+/// Closes a window as its system does, so that it hears of it before, as a call does that hangs up.
+fn close(window: &mut Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::{
+            Foundation::{LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE},
+        };
+        if let Some(handle) = native(window) {
+            // SAFETY: The window is there while it handles a click, and nothing is handed over.
+            #[allow(unsafe_code)]
+            let asked = unsafe { PostMessageW(Some(handle), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            if asked.is_ok() {
+                return;
+            }
+        }
+    }
+    window.remove_window();
+}
+
+/// What the buttons of a window take in its upper left corner, before anything else begins. Only a Mac has them there.
+pub fn left_of_window(cx: &App) -> Pixels {
+    if cx.style().platform == Platform::MacOs { px(92.) } else { px(0.) }
+}
+
+/// What closes, hides and resizes a window, for the upper right corner. Put it last into the row at the top of the window.
+/// A Mac brings its own, at the left.
+pub fn window_buttons(window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     let middle = if window.is_maximized() { Control::Restore } else { Control::Maximize };
-    let mark = mark(style).map(|mark| mark.mx(px(8.)).py(px(2.)));
-    div().flex().flex_none().h_full().items_center().children(mark).child(controls(
-        &[Control::Minimize, middle, Control::Close],
-        style,
-        window,
-    ))
+    controls(&[Control::Minimize, middle, Control::Close], window, cx)
 }
 
 /// The only button that a dialog has.
-pub(crate) fn close_button(style: &Style, window: &Window) -> impl IntoElement + use<> {
-    controls(&[Control::Close], style, window)
+pub(crate) fn close_button(window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+    controls(&[Control::Close], window, cx)
 }
 
-fn controls(controls: &[Control], style: &Style, window: &Window) -> impl IntoElement + use<> {
-    let fluent = style.platform == Platform::Windows;
-    let active = window.is_window_active();
+/// As Windows draws them, and as high as the row that they are in.
+fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+    let style = cx.style();
+    if style.platform == Platform::MacOs {
+        return None;
+    }
+    let c = &style.colors;
+    let color = if window.is_window_active() { c.text } else { c.text_tertiary };
+    let buttons = controls.iter().map(|&control| {
+        let (hover, pressed, over) = match control {
+            Control::Close => (rgb(0xc42b1c).into(), Hsla { a: 0.9, ..rgb(0xc42b1c).into() }, white()),
+            _ => (c.subtle_hover, c.subtle_pressed, color),
+        };
+        div()
+            .id(control.name())
+            .role(Role::Button)
+            .aria_label(control.name())
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(46.))
+            .h_full()
+            .text_color(color)
+            .hover(|this| this.bg(hover).text_color(over))
+            .active(|this| this.bg(pressed))
+            .when(!cfg!(target_os = "windows") || control.has_snap_layouts(), |this| {
+                this.window_control_area(control.area())
+            })
+            .when(!cfg!(target_os = "windows") || !control.has_snap_layouts(), |this| {
+                this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, window, _| control.act(window))
+            })
+            .map(|this| match &style.window_font {
+                Some(font) => this
+                    .font_family(font.clone())
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::NORMAL)
+                    .child(control.letter()),
+                None => this.child(Icon::Named(control.icon()).size(px(12.)).plain()),
+            })
+    });
+    let buttons: Vec<_> = buttons.collect();
+    let mark = mark(&style).map(|mark| mark.mx(px(8.)));
     // Above the area that moves the window, which would answer for them otherwise.
-    div()
-        .relative()
-        .occlude()
-        .flex()
-        .flex_none()
-        .h_full()
-        .when(!fluent, |this| this.items_center().gap(px(10.)).pr(px(12.)))
-        .children(
-            controls
-                .iter()
-                .map(|&control| {
-                    let button = div()
-                        .id(control.name())
-                        .role(Role::Button)
-                        .aria_label(control.name())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .window_control_area(control.area())
-                        // On Windows the system acts on the area above, and shows its snap layouts for it.
-                        .when(!cfg!(target_os = "windows"), |this| {
-                            this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(move |_, window, _| control.act(window))
-                        });
-                    let color = if active { style.colors.text } else { style.colors.text_tertiary };
-                    if fluent {
-                        fluent_button(button, control, color, style)
-                    } else {
-                        round_button(button, control, color, style)
-                    }
-                })
-                .collect::<Vec<_>>(),
-        )
-}
-
-/// As tall as the title bar, right up in the corner, and a close button that turns red.
-fn fluent_button(
-    button: gpui_kit::Stateful<Div>,
-    control: Control,
-    color: Hsla,
-    style: &Style,
-) -> gpui_kit::Stateful<Div> {
-    let glyph = match control {
-        Control::Minimize => "\u{e921}",
-        Control::Maximize => "\u{e922}",
-        Control::Restore => "\u{e923}",
-        Control::Close => "\u{e8bb}",
-    };
-    let (hover, pressed) = if control == Control::Close {
-        (rgb(0xc42b1c).into(), Hsla { a: 0.9, ..rgb(0xc42b1c).into() })
-    } else {
-        (style.colors.subtle_hover, style.colors.subtle_pressed)
-    };
-    button
-        .w(px(46.))
-        .h_full()
-        .text_color(color)
-        .hover(|this| {
-            let this = this.bg(hover);
-            if control == Control::Close { this.text_color(gpui_kit::white()) } else { this }
-        })
-        .active(|this| this.bg(pressed))
-        .map(|this| match &style.window_font {
-            Some(font) => {
-                this.font_family(font.clone()).text_size(px(10.)).font_weight(FontWeight::NORMAL).child(glyph)
-            }
-            None => this.child(glyph_of(control, px(12.), color)),
-        })
-}
-
-fn round_button(
-    button: gpui_kit::Stateful<Div>,
-    control: Control,
-    color: Hsla,
-    style: &Style,
-) -> gpui_kit::Stateful<Div> {
-    button
-        .size(px(24.))
-        .rounded_full()
-        .bg(style.colors.control)
-        .hover(|this| this.bg(style.colors.control_hover))
-        .active(|this| this.bg(style.colors.control_pressed))
-        .child(glyph_of(control, px(14.), color))
-}
-
-fn glyph_of(control: Control, size: Pixels, color: Hsla) -> impl IntoElement {
-    let name = match control {
-        Control::Minimize => "minus",
-        Control::Maximize => "maximize",
-        Control::Restore => "window-restore",
-        Control::Close => "close",
-    };
-    Icon::Named(name).size(size).plain().text_color(color)
+    Some(div().relative().occlude().flex().flex_none().items_center().h_full().children(mark).children(buttons))
 }

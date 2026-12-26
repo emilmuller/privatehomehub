@@ -1,5 +1,6 @@
-//! Mail that waits for an answer, what has to be done because of one by today or tomorrow, invitations, and what could not
-//! be sent, in the overview of somebody's day. The AI has said so when it sorted the mail, so nobody is asked here.
+//! Mail that waits for an answer, what nobody has answered, invitations, and what could not be sent, in the overview of
+//! somebody's day. The AI has said so when it sorted the mail, so nobody is asked here. What has to be done because of a mail
+//! is a task in To-do, which reminds people of it.
 
 use std::collections::HashMap;
 
@@ -8,8 +9,8 @@ use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
     calendar::When,
     mail::{
-        self, AnswerInvitation, Change, ChangeThreads, Draft, DraftState, FindThreads, Invitation, InvitationState,
-        MailAccess, Party, Place, SendDraft, ThreadLine,
+        self, AnswerInvitation, Change, ChangeThreads, Changed, Draft, DraftState, FindThreads, Invitation,
+        InvitationState, MailAccess, News, Party, Place, Reminder, SendDraft, TellGuests, ThreadLine,
     },
     notices::{Does, NOTICES, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
@@ -18,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{Mail, Reader};
+use crate::{Mail, Reader, inviting::Outdated};
 
 /// More than this are one pile.
 const MOST: usize = 3;
@@ -30,37 +31,23 @@ const PATIENCE: i64 = 14;
 #[serde(rename_all = "snake_case")]
 enum Deed {
     NeedsNoAnswer(Uuid),
-    Done(Uuid),
+    /// The person does not wait for an answer in this conversation any more. The reminder was for then.
+    WaitsNoMore(Uuid, Timestamp),
     /// To the invitation in this mail.
     Say(Uuid, mail::Answer),
     /// A draft that could not be sent.
     SendAgain(Uuid),
+    /// The guests of this event hear how it is now.
+    TellGuests(Uuid),
+    /// They need not know.
+    LeaveGuests(Uuid),
 }
 
-/// How many days are left to do what there is to do, if that is not many. After a while, nobody has to hear of it any more.
-fn days_left(line: &ThreadLine, asked: &Asked) -> Option<i32> {
-    let to_do = line.to_do.as_ref().filter(|to_do| !to_do.is_done && !line.is_doubtful)?;
-    let days = (to_do.due? - asked.zone.to_datetime(asked.now).date()).get_days();
-    (-3..=1).contains(&days).then_some(days)
-}
-
-fn due(line: &ThreadLine, days: i32, mine: &[String]) -> Notice {
-    let (when, said, weight) = match days {
-        1 => ("tomorrow", "Due tomorrow", Weight::Matters),
-        0 => ("today", "Due today", Weight::Urgent),
-        _ => ("late", "Overdue", Weight::Matters),
-    };
-    Notice {
-        // Whoever put it off yesterday should hear of it on the last day.
-        id: format!("{}-{when}", line.id),
-        kind: "due".into(),
-        icon: "📌".into(),
-        title: line.to_do.as_ref().map(|to_do| to_do.text.clone()).unwrap_or_default(),
-        text: format!("{said}. From an email from {}", who(line, mine)),
-        weight,
-        presses: vec![press("Mark as done", &Deed::Done(line.id))],
-        ..notice(line, mine)
-    }
+/// Whether To-do reminds them of it already, because it has to be done by tomorrow. Nobody has to hear of it twice.
+fn is_pressing(line: &ThreadLine, asked: &Asked) -> bool {
+    let to_do = line.to_do.as_ref().filter(|to_do| to_do.task.is_some() && !to_do.is_done && !line.is_doubtful);
+    let due = to_do.and_then(|to_do| to_do.due);
+    due.is_some_and(|due| (due - asked.zone.to_datetime(asked.now).date()).get_days() <= 1)
 }
 
 fn press(label: &str, deed: &Deed) -> Press {
@@ -88,6 +75,32 @@ fn notice(line: &ThreadLine, mine: &[String]) -> Notice {
         about: Some(Thing::new(ThingKind::Mail, line.id)),
         opens: None,
         presses: vec![press("No reply needed", &Deed::NeedsNoAnswer(line.id))],
+    }
+}
+
+/// Somebody has not answered the person, who had wanted to hear of that.
+fn unanswered(line: &ThreadLine, reminder: &Reminder, mine: &[String], asked: &Asked) -> Notice {
+    let mut others =
+        line.people.iter().filter(|party| !mine.iter().any(|own| own.eq_ignore_ascii_case(&party.address)));
+    let title = match (others.next(), others.next()) {
+        (Some(one), None) => format!("{} hasn't replied", one.called()),
+        _ => "No one has replied".into(),
+    };
+    let what = reminder.why.clone().unwrap_or_else(|| format!("“{}”", line.subject));
+    let day = asked.day_of(reminder.sent_at);
+    let sent = match (asked.day_of(asked.now) - day).get_days() {
+        1 => "yesterday".into(),
+        2..=6 => day.strftime("on %A").to_string(),
+        _ => asked.on(day),
+    };
+    Notice {
+        id: format!("unanswered-{}-{}", line.id, reminder.at.as_second()),
+        kind: "unanswered".into(),
+        icon: "⏳".into(),
+        title,
+        text: format!("{}. Sent {sent}", what.trim_end_matches('.')),
+        presses: vec![press("No reply needed", &Deed::WaitsNoMore(line.id, reminder.at))],
+        ..notice(line, mine)
     }
 }
 
@@ -184,6 +197,74 @@ fn not_sent(draft: &Draft) -> Option<Notice> {
     })
 }
 
+/// Such as `Kari, Erik and 2 others`.
+fn names(all: &[&str]) -> String {
+    match all {
+        [] => "Someone".into(),
+        [one] => (*one).to_owned(),
+        [one, other] => format!("{one} and {other}"),
+        [one, other, third] => format!("{one}, {other} and {third}"),
+        [one, other, rest @ ..] => format!("{one}, {other} and {} others", rest.len()),
+    }
+}
+
+/// Those who were invited to something know it differently, because it was changed somewhere else than in the app, or
+/// because somebody closed that before they said what to do.
+fn outdated((event, list): &Outdated, asked: &Asked) -> Notice {
+    let (title, when) = (&list.title, &list.when);
+    let told: Vec<_> = list.waiting().filter(|(_, news)| *news != News::Invite).collect();
+    let who: Vec<&str> = told.iter().map(|(guest, _)| guest.name.as_str()).collect();
+    let (who, is_one) = (names(&who), who.len() == 1);
+    let is_update = told.iter().any(|(_, news)| *news == News::Update);
+    let dont = if is_one { "doesn't" } else { "don't" };
+    let (title, text, send) = match when {
+        // It is still in the calendar, only without them.
+        Some(_) if !is_update => {
+            let text = "You removed them from the event. An email can cancel their invitation";
+            (format!("{who} {dont} know they're no longer invited to {title}"), text.to_owned(), "Send cancellation")
+        }
+        Some(when) => {
+            let is_moved = list.changed.contains(&Changed::Time);
+            let text = match is_moved {
+                true => format!("It's {} now", lower(&at(when, asked))),
+                false => "Send an update so they know the latest details".into(),
+            };
+            let what = if is_moved { "the new time" } else { "about the changes" };
+            (format!("{who} {dont} know {what} of {title}").replace("changes of", "changes to"), text, "Send update")
+        }
+        None => {
+            let text = "It's no longer in your calendar. An email can tell them that it's cancelled";
+            (
+                format!("{who} still {} {title}", if is_one { "expects" } else { "expect" }),
+                text.to_owned(),
+                "Send cancellation",
+            )
+        }
+    };
+    Notice {
+        id: format!("guests-{event}"),
+        kind: "guests".into(),
+        icon: "💌".into(),
+        title,
+        text,
+        weight: Weight::Matters,
+        at: when.as_ref().and_then(begins),
+        people: vec![],
+        private: true,
+        about: when.as_ref().map(|_| Thing::new(ThingKind::Event, event)),
+        opens: None,
+        presses: vec![press(send, &Deed::TellGuests(*event)), press("Don't send", &Deed::LeaveGuests(*event))],
+    }
+}
+
+/// Such as `on Thursday at 18:00` in the middle of a sentence.
+fn lower(at: &str) -> String {
+    match at.split(' ').next() {
+        Some("Today" | "Tomorrow" | "Yesterday") => at[..1].to_lowercase() + &at[1..],
+        _ => format!("on {at}"),
+    }
+}
+
 /// The invitations in some conversations, each with its mail.
 #[derive(Default)]
 struct Invitations {
@@ -201,12 +282,9 @@ fn notices(
     mine: &[String],
     asked: &Asked,
 ) -> Vec<Notice> {
-    let pressing: Vec<_> = to_do.iter().filter_map(|line| Some((line, days_left(line, asked)?))).collect();
-    let is_pressing = |line: &ThreadLine| pressing.iter().any(|(one, _)| one.id == line.id);
     let is_invited = |line: &ThreadLine| invitations.waiting.contains_key(&line.id);
     let waiting: Vec<ThreadLine> =
-        waiting.iter().filter(|line| !is_pressing(line) && !is_invited(line)).cloned().collect();
-    let mut notices: Vec<Notice> = pressing.iter().map(|(line, days)| due(line, *days, mine)).collect();
+        waiting.iter().filter(|line| !is_pressing(line, asked) && !is_invited(line)).cloned().collect();
     let mut events: Vec<(jiff::civil::DateTime, Notice)> = vec![];
     for (thread, (mail, one)) in &invitations.waiting {
         events.push((one.when.start(), invited(*thread, *mail, one, asked)));
@@ -215,19 +293,20 @@ fn notices(
         events.push((one.when.start(), changed(*thread, *mail, one, asked)));
     }
     events.sort_by(|(one, a), (other, b)| (one, &a.id).cmp(&(other, &b.id)));
-    notices.extend(events.into_iter().map(|(_, notice)| notice));
+    let mut notices: Vec<Notice> = events.into_iter().map(|(_, notice)| notice).collect();
+    let overdue: Vec<ThreadLine> = to_do.iter().filter(|line| !is_pressing(line, asked)).cloned().collect();
+    notices.extend(unanswered_ones(&overdue, mine, asked));
     notices.extend(waits(&waiting, mine, asked));
     notices
 }
 
-fn waits(lines: &[ThreadLine], mine: &[String], asked: &Asked) -> Vec<Notice> {
-    let oldest = asked.hours_ahead(-24 * PATIENCE);
-    let waits: Vec<Notice> = lines.iter().filter(|line| line.at > oldest).map(|line| notice(line, mine)).collect();
-    if waits.len() <= MOST {
-        return waits;
+/// One notice instead of too many. `each` has one for every line.
+fn pile(lines: &[&ThreadLine], each: Vec<Notice>, say: &str, whose: &str, mine: &[String]) -> Vec<Notice> {
+    if each.len() <= MOST {
+        return each;
     }
     let mut names: Vec<&str> = vec![];
-    for name in lines.iter().filter(|line| line.at > oldest).map(|line| who(line, mine)) {
+    for name in lines.iter().map(|line| who(line, mine)) {
         if !names.contains(&name) {
             names.push(name);
         }
@@ -235,12 +314,27 @@ fn waits(lines: &[ThreadLine], mine: &[String], asked: &Asked) -> Vec<Notice> {
     let more = if names.len() > MOST { " and others" } else { "" };
     names.truncate(MOST);
     vec![Notice {
-        id: format!("pile-{}", waits[0].id),
-        title: format!("{} emails need your reply", waits.len()),
-        text: format!("From {}{more}", names.join(", ")),
+        id: format!("pile-{}", each[0].id),
+        title: format!("{} emails {say}", each.len()),
+        text: format!("{whose} {}{more}", names.join(", ")),
         presses: vec![],
-        ..waits[0].clone()
+        ..each[0].clone()
     }]
+}
+
+fn waits(lines: &[ThreadLine], mine: &[String], asked: &Asked) -> Vec<Notice> {
+    let oldest = asked.hours_ahead(-24 * PATIENCE);
+    let lines: Vec<&ThreadLine> = lines.iter().filter(|line| line.at > oldest).collect();
+    let each = lines.iter().map(|line| notice(line, mine)).collect();
+    pile(&lines, each, "need your reply", "From", mine)
+}
+
+fn unanswered_ones(lines: &[ThreadLine], mine: &[String], asked: &Asked) -> Vec<Notice> {
+    let oldest = asked.hours_ahead(-24 * PATIENCE);
+    let due = |line: &&ThreadLine| line.reminder.as_ref().is_some_and(|one| one.is_due && one.at > oldest);
+    let lines: Vec<&ThreadLine> = lines.iter().filter(due).collect();
+    let each = lines.iter().filter_map(|line| Some(unanswered(line, line.reminder.as_ref()?, mine, asked))).collect();
+    pile(&lines, each, "have no reply yet", "To", mine)
 }
 
 impl Mail {
@@ -252,7 +346,7 @@ impl Mail {
     async fn settle(&self, asked: &Asked, deed: Deed, is_settled: bool) -> Result<(), String> {
         let (thread, change) = match deed {
             Deed::NeedsNoAnswer(thread) => (thread, Change::ToAnswer(!is_settled)),
-            Deed::Done(thread) => (thread, Change::Done(is_settled)),
+            Deed::WaitsNoMore(thread, at) => (thread, Change::Remind((!is_settled).then_some(at))),
             Deed::Say(mail, answer) => {
                 let said = AnswerInvitation { answer, words: String::new() };
                 let done = match is_settled {
@@ -271,6 +365,13 @@ impl Mail {
                 };
                 let done = done.await;
                 return done.map(drop).map_err(|error| error.to_string());
+            }
+            Deed::TellGuests(event) if !is_settled => {
+                return self.stop_telling(reader(asked), event).await.map(drop).map_err(|error| error.to_string());
+            }
+            Deed::TellGuests(event) | Deed::LeaveGuests(event) => {
+                let how = TellGuests { quietly: matches!(deed, Deed::LeaveGuests(_)), ..Default::default() };
+                return self.tell_guests(reader(asked), event, how).await.map(drop).map_err(|error| error.to_string());
             }
         };
         let change = ChangeThreads { threads: vec![thread], change };
@@ -319,6 +420,10 @@ impl Lookout for Mail {
             });
             let drafts = self.drafts(reader(asked)).await.map_err(|error| error.to_string())?;
             let mut all: Vec<_> = drafts.iter().filter_map(not_sent).collect();
+            match self.outdated_guests(reader(asked)).await {
+                Ok(events) => all.extend(events.iter().map(|one| outdated(one, asked))),
+                Err(error) => tracing::warn!("What guests know could not be looked at: {error}"),
+            }
             all.extend(notices(&to_do, &waiting, &events, &mine, asked));
             Ok(all)
         })
@@ -328,15 +433,19 @@ impl Lookout for Mail {
         Box::pin(async {
             let deed = read(with)?;
             let said = match deed {
-                Deed::Done(_) => "Marked as done",
-                Deed::NeedsNoAnswer(_) => "No longer waiting for a reply",
+                Deed::NeedsNoAnswer(_) => "Marked as doesn't need a reply",
+                Deed::WaitsNoMore(..) => "No longer waiting for a reply",
                 Deed::Say(_, mail::Answer::Yes) => "Invitation accepted",
                 Deed::Say(_, mail::Answer::Maybe) => "Invitation tentatively accepted",
                 Deed::Say(_, mail::Answer::No) => "Invitation declined",
                 Deed::SendAgain(_) => "Sending again",
+                Deed::TellGuests(_) => "Sending in a moment",
+                Deed::LeaveGuests(_) => "Nothing is sent",
             };
+            // Nobody remembers what the guests had known before.
+            let back = (!matches!(deed, Deed::LeaveGuests(_))).then(|| with.clone());
             self.settle(asked, deed, true).await?;
-            Ok(Pressed { said: Some(said.into()), back: Some(with.clone()) })
+            Ok(Pressed { said: Some(said.into()), back })
         })
     }
 
@@ -384,6 +493,7 @@ mod tests {
             muted: false,
             is_doubtful: false,
             to_do: None,
+            reminder: None,
             mails: 2,
             unread: false,
             flagged: false,
@@ -405,25 +515,48 @@ mod tests {
     }
 
     #[test]
-    fn what_is_due_comes_first_and_only_once() {
-        let due = |name: &str, days: i64, left: i64| {
+    fn what_is_due_is_up_to_the_lists_of_to_do() {
+        let due = |name: &str, days: i64, left: i64, task| {
             let due = TimeZone::UTC.to_datetime(asked().now).date().checked_add(left.days()).unwrap();
             ThreadLine {
-                to_do: Some(ToDo { text: format!("Pay {name}"), due: Some(due), is_done: false }),
+                to_do: Some(ToDo { text: format!("Pay {name}"), due: Some(due), is_done: false, task }),
                 ..line(name, days)
             }
         };
-        let to_do = [due("Kari", 1, 1), due("Bo", 2, 0), due("Tove", 3, 9), due("Erik", 4, -20)];
-        let waiting = [to_do[0].clone(), to_do[2].clone()];
+        let task = Some(Uuid::from_u128(9));
+        let all = [due("Kari", 1, 1, task), due("Tove", 3, 9, task), due("Bo", 2, 0, None)];
         let mine = ["bob@bergs.example".to_owned()];
-        let found = notices(&to_do, &waiting, &Invitations::default(), &mine, &asked());
-        let said: Vec<_> = found.iter().map(|one| (one.title.as_str(), one.text.as_str(), one.weight)).collect();
+        let found = notices(&all, &all, &Invitations::default(), &mine, &asked());
+        let said: Vec<_> = found.iter().map(|one| one.title.as_str()).collect();
+        let expected = ["Tove is waiting for your reply", "Bo is waiting for your reply"];
+        assert_eq!(said, expected, "Kari's is due tomorrow, so To-do says that, and Bo's is on no list");
+    }
+
+    #[test]
+    fn it_says_what_nobody_has_answered() {
+        let sent = |name: &str, days: i64, why: Option<&str>, is_due| ThreadLine {
+            reminder: Some(Reminder {
+                at: asked().now,
+                is_due,
+                sent_at: asked().now - (24 * days).hours(),
+                why: why.map(str::to_owned),
+            }),
+            to_answer: false,
+            ..line(name, days)
+        };
+        let why = Some("You asked whether Friday works.");
+        let lines = [sent("Kari", 1, why, true), sent("Bo", 3, None, true), sent("Tove", 9, why, false)];
+        let mine = ["bob@bergs.example".to_owned()];
+        let found = notices(&lines, &[], &Invitations::default(), &mine, &asked());
+        let said: Vec<_> = found.iter().map(|one| (one.title.as_str(), one.text.as_str())).collect();
         let expected = [
-            ("Pay Kari", "Due tomorrow. From an email from Kari", Weight::Matters),
-            ("Pay Bo", "Due today. From an email from Bo", Weight::Urgent),
-            ("Tove is waiting for your reply", "Asks whether Friday works", Weight::Note),
+            ("Kari hasn't replied", "You asked whether Friday works. Sent yesterday"),
+            ("Bo hasn't replied", "“Dinner”. Sent on Monday"),
         ];
         assert_eq!(said, expected);
+        let many = [1, 2, 3, 4].map(|days| sent("Kari", days, why, true));
+        let found = notices(&many, &[], &Invitations::default(), &mine, &asked());
+        assert_eq!((found[0].title.as_str(), found[0].text.as_str()), ("4 emails have no reply yet", "To Kari"));
     }
 
     #[test]

@@ -224,9 +224,10 @@ impl Plan {
 const SAVED: &str = "Saved:";
 const DELETED: &str = "Deleted:";
 
-/// Everything that whoever the AI works for can see.
-async fn planner(account: &Account) -> Result<(Planner, TimeZone), Failure> {
-    let own = in_reach(account, Audience::Private).await?;
+/// Everything that whoever the AI works for can see, or only what the whole home sees if another app may not see more.
+async fn planner(work: &Work) -> Result<(Planner, TimeZone), Failure> {
+    let account = &work.account;
+    let own = in_reach(account, if work.is_outside { Audience::Home } else { Audience::Private }).await?;
     let zone = clock::zone(&account.time_zone().await?);
     Ok((Planner::new(account.home.home.clone(), own, account.hub.ties.clone()).await?, zone))
 }
@@ -273,7 +274,7 @@ fn check_title(title: &str, guests: &[Guest], calendar: &Calendar) -> Result<(),
 
 async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
     let account = &work.account;
-    let (planner, zone) = planner(account).await?;
+    let (planner, zone) = planner(work).await?;
     let calendar = match &input.calendar {
         Some(calendar) => Some(called(account, &planner.calendars().await?, calendar).await?),
         None => None,
@@ -287,7 +288,7 @@ async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
             match (place::person(account, name).await, contact(&contacts, name)) {
                 (Ok(id), _) => ids.push(id),
                 (Err(_), Some(Contact { id, name, audience, .. })) => {
-                    guests.push(Guest { contact: *id, name: name.clone(), audience: *audience });
+                    guests.push(Guest::new(*id, name.clone(), *audience));
                 }
                 (Err(failure), None) => return Err(failure),
             }
@@ -313,7 +314,8 @@ async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
             let planned = planned?;
             // This can be undone together with everything else about the event, and who comes is not a part of it.
             let there = planned.details.guests.as_deref().unwrap_or_default();
-            for Guest { contact, name, .. } in guests.iter().filter(|guest| !there.contains(guest)) {
+            let is_there = |guest: &&Guest| there.iter().any(|other| other.contact == guest.contact);
+            for Guest { contact, name, .. } in guests.iter().filter(|guest| !is_there(guest)) {
                 later.push_str(&format!(
                     "\n{name} is a contact and not in it yet. Add them with guests.add in use_calendars: {{ id: {}, contact: \
                      {contact} }}",
@@ -350,7 +352,7 @@ async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
 }
 
 async fn delete(work: &Work, input: &DeleteInput) -> Result<Plan, Failure> {
-    let (planner, zone) = planner(&work.account).await?;
+    let (planner, zone) = planner(work).await?;
     let planned = planner.delete(input.which.of(input.id), &zone).await?;
     let summary = format!("Delete “{}”", planned.details.title);
     Plan::new(work, (planner, planned), (summary, input.mode), DELETED).await

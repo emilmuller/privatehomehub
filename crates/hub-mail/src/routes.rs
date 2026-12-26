@@ -10,12 +10,13 @@ use hub_protocol::{
     Destination, File, ProblemCode,
     mail::{
         AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
-        FileLook, FindNews, FindThreads, Invitation, LARGEST_MAIL, Label, MailActivity, MailNews, MailPage, Mailbox,
-        MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription,
-        Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        FileLook, FindNews, FindThreads, GuestList, Invitation, LARGEST_MAIL, Label, MailActivity, MailFile, MailNews,
+        MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
+        StopSubscription, Subscription, TellGuests, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
+use hub_to_dos::ToDoError;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -51,11 +52,13 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/mails/{id}/page", get(page))
         .route("/mail/mails/{id}/pictures", post(show_pictures))
         .route("/mail/mails/{id}/pictures/{number}", get(picture))
+        .route("/mail/mails/{id}/files", get(files))
         .route("/mail/mails/{id}/files/{index}", get(file))
         .route("/mail/mails/{id}/files/{index}/keep", post(keep_file))
         .route("/mail/mails/{id}/files/{index}/look", get(look))
         .route("/mail/mails/{id}/files/{index}/look/{page}/{size}", get(look_at))
         .route("/mail/mails/{id}/invitation", post(answer_invitation).delete(take_back_answer))
+        .route("/mail/invites/{event}", get(guest_list).post(tell_guests).delete(stop_telling))
         .route("/mail/labels", get(labels).post(add_label))
         .route("/mail/labels/{id}", put(change_label).delete(remove_label))
         .route("/mail/rules", get(rules).post(add_rule))
@@ -73,6 +76,8 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/drafts/{id}/send", post(send))
         .route("/mail/drafts/{id}/stop", post(stop_sending))
         .route("/mail/drafts/{id}/restore", post(restore_draft))
+        .route("/mail/drafts/{id}/original", get(draft_original))
+        .route("/mail/drafts/{id}/original/pictures/{number}", get(draft_picture))
         .route("/mail/drafts/{id}/files/hub/{file}", post(attach_from_hub))
         .route("/mail/drafts/{id}/files/{index}", delete(detach))
         .route("/mail/drafts/{id}/files", post(attach).layer(DefaultBodyLimit::max(LARGEST_MAIL as usize)))
@@ -90,8 +95,8 @@ impl From<MailError> for ApiError {
             MailError::Papers(error) => error.into(),
             MailError::Contacts(error) => error.into(),
             MailError::Calendar(error) => error.into(),
-            MailError::Home(error) => error.into(),
-            MailError::Database(error) => error.into(),
+            MailError::Home(error) | MailError::ToDo(ToDoError::Home(error)) => error.into(),
+            MailError::Database(error) | MailError::ToDo(ToDoError::Database(error)) => error.into(),
         }
     }
 }
@@ -189,6 +194,18 @@ async fn page(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> R
     Ok(Json(mail.page(reader(&me), id).await?))
 }
 
+async fn draft_original(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<MailPage> {
+    Ok(Json(mail.draft_original(reader(&me), id).await?))
+}
+
+async fn draft_picture(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path((id, number)): Path<(Uuid, u32)>,
+) -> Result<Response, ApiError> {
+    Ok(as_bytes(mail.draft_picture(reader(&me), id, number).await?))
+}
+
 async fn show_pictures(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
     mail.show_pictures(reader(&me), id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -205,6 +222,10 @@ async fn picture(
     Path((id, number)): Path<(Uuid, u32)>,
 ) -> Result<Response, ApiError> {
     Ok(as_bytes(mail.picture(reader(&me), id, number).await?))
+}
+
+async fn files(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Vec<MailFile>> {
+    Ok(Json(mail.files(reader(&me), id).await?))
 }
 
 async fn file(
@@ -314,6 +335,23 @@ async fn answer_invitation(
 
 async fn take_back_answer(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Invitation> {
     Ok(Json(mail.take_back_answer(reader(&me), id).await?))
+}
+
+async fn guest_list(State(mail): State<Mail>, me: SignedIn, Path(event): Path<Uuid>) -> Reply<GuestList> {
+    Ok(Json(mail.guest_list(reader(&me), event).await?))
+}
+
+async fn tell_guests(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path(event): Path<Uuid>,
+    Body(how): Body<TellGuests>,
+) -> Reply<GuestList> {
+    Ok(Json(mail.tell_guests(reader(&me), event, how).await?))
+}
+
+async fn stop_telling(State(mail): State<Mail>, me: SignedIn, Path(event): Path<Uuid>) -> Reply<GuestList> {
+    Ok(Json(mail.stop_telling(reader(&me), event).await?))
 }
 
 async fn stop_sending(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Draft> {

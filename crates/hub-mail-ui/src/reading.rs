@@ -20,15 +20,22 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, Pixels, Role, ScrollHandle, SharedString,
     StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
-use hub_app::{Account, Loaded, failure, on_change, online, open, words::ago};
+use hub_app::{
+    AccessChip, Account, HomeAssistant, Loaded, failure, go_to_screen_called, on_change, online, online_aside, open,
+    words::ago,
+};
 use hub_chat_ui::{
+    Assistant,
     days::short_time,
+    handling::Arrivals,
     links::{is_meant, safe_links},
     look,
+    made::name_of,
 };
 use hub_client::{
     Error, Session,
     protocol::{
+        Audience,
         contacts::{CONTACTS, KNOWN},
         mail::{
             AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail, MailAccess,
@@ -36,18 +43,20 @@ use hub_client::{
         },
         notices::{Thing, ThingKind},
         papers::Paper,
+        search::Named,
     },
 };
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Notice, Peek, Picked, Scrolls, StyledText, Sure,
-    Tick, Tone, high, menu, motion::Rise, progress_ring, pt, smooth,
+    ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Link, Notice, Peek, Picked, Scrolls, StyledText,
+    Sure, Tick, Tone, high, menu, motion::Appears, progress_ring, pt, smooth,
 };
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
     activity,
+    automatic::EMAIL,
     composer::{Composer, Done},
     designed::{Designed, Did, Made, expect, trackers_said, whole},
     ideas::ideas,
@@ -76,8 +85,11 @@ pub struct Reading {
     /// What it is about, as far as anybody knows before it is here.
     subject: Option<SharedString>,
     pub thread: Loaded<Thread>,
-    /// Nobody has opened it yet.
+    /// Nobody has it open: not yet, or not any more.
     is_ahead: bool,
+    /// Something may have changed since it was asked for.
+    is_old: bool,
+    is_loading: bool,
     /// Until it is here, for whoever opens it.
     coming: Option<Coming>,
     post: Entity<Post>,
@@ -108,6 +120,8 @@ pub struct Reading {
     said: Option<(Tone, SharedString)>,
     /// What the hub would add because of it, once it has read it like a letter.
     letter: Option<(Uuid, Entity<Suggestions>)>,
+    /// What the assistant did with it by itself. It is asked for once somebody sees the conversation.
+    handled: Option<Entity<Arrivals>>,
     /// What came with the mails, in small.
     looks: Entity<Looks>,
     /// One of the files, over the whole window.
@@ -148,6 +162,13 @@ fn last_of(thread: &Thread) -> Option<Uuid> {
     mails.iter().rfind(|mail| !mail.is_mine).or(mails.last()).map(|mail| mail.id)
 }
 
+/// The same for an answer that the hub suggests. If nobody has answered the person, that goes to all of those again.
+fn begins_of(thread: &Thread) -> Option<Begins> {
+    let is_due = thread.line.reminder.as_ref().is_some_and(|reminder| reminder.is_due);
+    let own = thread.mails.iter().rfind(|mail| mail.is_mine && is_due);
+    own.map(|mail| Begins::AnswerAll(mail.id)).or_else(|| last_of(thread).map(Begins::Answer))
+}
+
 /// Tells the pages of the mails how much room they will have in a place of this width.
 pub fn make_room(width: Pixels, scale: f32, cx: &mut App) {
     let sheet = width.min(px(WIDEST)) - px(2. * SIDE);
@@ -157,13 +178,21 @@ pub fn make_room(width: Pixels, scale: f32, cx: &mut App) {
 impl Reading {
     /// Gets it ready for whoever may open it, who then calls [`Self::come`].
     pub fn new(id: Uuid, subject: Option<SharedString>, cx: &mut Context<Self>) -> Self {
-        on_change(cx, &[hub_client::protocol::mail::MAIL, CONTACTS, KNOWN], |this, cx| this.load(cx));
+        on_change(cx, &[hub_client::protocol::mail::MAIL, CONTACTS, KNOWN], |this, cx| {
+            this.is_old = true;
+            // What nobody has open can wait until somebody does.
+            if !this.is_ahead {
+                this.load(cx);
+            }
+        });
         on_change(cx, &["papers"], |this, cx| this.find_letter(cx));
         let mut this = Self {
             id,
             subject,
             thread: Loaded::Loading,
             is_ahead: true,
+            is_old: false,
+            is_loading: false,
             coming: None,
             post: Post::of(cx),
             texts: HashMap::new(),
@@ -182,6 +211,7 @@ impl Reading {
             busy: None,
             said: None,
             letter: None,
+            handled: None,
             looks: Looks::of(cx),
             viewer: None,
         };
@@ -202,10 +232,18 @@ impl Reading {
     /// Somebody opens it.
     pub fn come(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_ahead = false;
+        self.show_handled(cx);
         match &self.thread {
             Loaded::Ready(thread) if thread.line.unread => cx.emit(Wants::Seen),
+            Loaded::Ready(_) => {}
             Loaded::Loading => self.coming = Some(Coming::new(cx)),
-            _ => {}
+            // It may work now.
+            Loaded::Failed(_) => {
+                (self.thread, self.coming, self.is_old) = (Loaded::Loading, Some(Coming::new(cx)), true);
+            }
+        }
+        if self.is_old {
+            self.load(cx);
         }
         for designed in self.designed.values() {
             designed.update(cx, Designed::come);
@@ -217,12 +255,27 @@ impl Reading {
         }
     }
 
+    /// Whoever sees the conversation has seen what they were told about it.
+    fn show_handled(&mut self, cx: &mut Context<Self>) {
+        let thing = Thing::new(ThingKind::Mail, self.id);
+        let assistant = Assistant::listening(cx);
+        assistant.update(cx, |assistant, cx| assistant.read_about_thing(&thing, cx));
+        self.handled.get_or_insert_with(|| cx.new(|cx| Arrivals::about(thing, EMAIL, cx)));
+    }
+
+    /// Asks for it, one time after the other. What is there already stays until the answer comes.
     fn load(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.is_loading, true) {
+            self.is_old = true;
+            return;
+        }
+        self.is_old = false;
         let (session, id) = (Account::session(cx), self.id);
-        let answer = online(cx, async move { session.mail_thread(id).await });
+        let answer = online_aside(cx, async move { session.mail_thread(id).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
+                this.is_loading = false;
                 match answer {
                     Ok(thread) => {
                         let new = thread.mails.iter().filter(|mail| mail.unread).map(|mail| mail.id);
@@ -242,6 +295,9 @@ impl Reading {
                     }
                 }
                 this.coming = None;
+                if this.is_old && !this.is_ahead {
+                    this.load(cx);
+                }
                 cx.notify();
             });
         })
@@ -328,14 +384,13 @@ impl Reading {
             answer.update(cx, |answer, cx| answer.take(&idea, window, cx));
             return self.show_end(window, cx);
         }
-        let (id, known) = (self.id, self.last(cx));
+        let (id, known) = (self.id, self.thread.ready().and_then(begins_of));
         let begin = async move |session: Session| {
-            let last = match known {
-                Some(last) => Some(last),
+            let begins = match known {
+                Some(begins) => Some(begins),
                 // Somebody chose it before the conversation was here.
-                None => last_of(&session.mail_thread(id).await?),
+                None => begins_of(&session.mail_thread(id).await?),
             };
-            let begins = last.map(Begins::Answer);
             session.begin_mail(&NewDraft { mailbox: None, begins }).await
         };
         let done = move |this: &mut Self, draft, window: &mut Window, cx: &mut Context<Self>| {
@@ -455,7 +510,13 @@ impl Reading {
         .detach();
     }
 
-    /// Somebody goes to another conversation.
+    /// Somebody goes to another conversation. They see this one until that is there.
+    pub fn go(&mut self, cx: &mut App) {
+        self.leave(cx);
+        self.is_ahead = true;
+    }
+
+    /// Lets go of what somebody was writing.
     pub fn leave(&mut self, cx: &mut App) {
         if let Some(answer) = &self.answer {
             answer.update(cx, Composer::leave);
@@ -685,6 +746,25 @@ impl Reading {
                 .on_click(cx.listener(|this, _, window, cx| this.summarize(window, cx)));
             deeds.push(summarize.into_any_element());
         }
+        let overdue = line.reminder.as_ref().filter(|reminder| reminder.is_due);
+        if overdue.is_some() && self.answer.is_none() {
+            let now = when::now();
+            let moments = when::to_hear_back(now);
+            let later = Button::new("remind-later", "Remind me later").icon(Icon::Bell);
+            let this = cx.weak_entity();
+            let options = when::options("Remind me if no one replies", &moments, now);
+            let later = menu("remind-later-menu", later, Anchor::TopLeft, options, move |index, window, cx| {
+                let this = this.clone();
+                let then = move |at: Timestamp, _: &mut Window, cx: &mut App| {
+                    let _ = this.update(cx, |_, cx| cx.emit(Wants::Change(Change::Remind(Some(at)))));
+                };
+                when::picked(&moments, index, "Remind me if no one replies", "Set reminder", then, window, cx);
+            });
+            let done = Button::new("no-reminder", "No reply needed")
+                .kind(Kind::Subtle)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Change(Change::Remind(None)))));
+            deeds.extend([later.into_any_element(), done.into_any_element()]);
+        }
         let to_do = line.to_do.as_ref().map(|to_do| self.to_do(to_do, cx));
         if line.gist.is_none() && thread.points.is_empty() && to_do.is_none() && deeds.is_empty() {
             return None;
@@ -700,7 +780,13 @@ impl Reading {
                 .child(large().flex_1().min_w_0().child(point.clone()))
         });
         let points = (!thread.points.is_empty()).then(|| div().flex().flex_col().gap(px(4.)).children(points));
-        let gist = line.gist.clone().filter(|_| points.is_none()).map(|gist| large().child(gist));
+        // Nobody has said anything since then, so what they had asked is the news.
+        let awaits = overdue.map(|reminder| {
+            let sent = words::sent(reminder, ZonedDateTime::now().date());
+            let why = reminder.why.as_ref().map(|why| format!("{}. ", why.trim_end_matches('.'))).unwrap_or_default();
+            format!("{why}No one has replied. {sent}.")
+        });
+        let gist = awaits.or_else(|| line.gist.clone().filter(|_| points.is_none())).map(|gist| large().child(gist));
         let has_words = gist.is_some() || points.is_some();
         let light = has_words.then(|| AssistantIcon::new("advice", px(22.)).working(self.busy.is_some()));
         let words = has_words.then(|| {
@@ -708,7 +794,12 @@ impl Reading {
             div().flex().items_start().gap(px(14.)).children(light).child(words)
         });
         let below = || div().when(has_words, |this| this.pl(px(36.)));
-        let deeds = (!deeds.is_empty()).then(|| below().flex().flex_wrap().gap(px(8.)).children(deeds));
+        let row = || below().flex().flex_wrap().gap(px(8.));
+        // Asking again is one of the few things to do then, so it stands with the others.
+        let (ideas, deeds) = match ideas {
+            Some(ideas) if overdue.is_some() => (Some(row().child(ideas).children(deeds)), None),
+            ideas => (ideas.map(|ideas| below().child(ideas)), (!deeds.is_empty()).then(|| row().children(deeds))),
+        };
         let read_by = thread.read_by.as_ref().and_then(|deed| deed.model.as_ref()).map(|model| {
             div()
                 .id("read-by")
@@ -718,7 +809,7 @@ impl Reading {
                 .cursor_pointer()
                 .hover(|this| this.underline())
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Activity)))
-                .child(format!("Read by {}", activity::model(model)))
+                .child(format!("Read by {}", name_of(model)))
         });
         Some(
             div()
@@ -731,7 +822,7 @@ impl Reading {
                 .bg(c.subtle_hover)
                 .children(words)
                 .children(to_do.map(|to_do| below().child(to_do)))
-                .child(smooth("ideas").in_gap(px(12.)).children(ideas.map(|ideas| below().child(ideas))))
+                .child(smooth("ideas").in_gap(px(12.)).children(ideas))
                 .children(deeds)
                 .children(read_by.map(|read_by| below().child(read_by)))
                 .into_any_element(),
@@ -758,7 +849,7 @@ impl Reading {
         self.ask(Busy::Summarizing, async move |session| session.summarize_mail(id).await, done, window, cx);
     }
 
-    /// What there is to do because of it, to be ticked.
+    /// What there is to do because of it, to be ticked, and what that means.
     fn to_do(&self, to_do: &ToDo, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
@@ -787,13 +878,30 @@ impl Reading {
                     .child(to_do.text.clone()),
             )
             .children(due);
-        div()
+        let line = div()
             .flex()
             .items_center()
             .gap(px(12.))
             .child(Tick::new("done", format!("Mark “{}” as done", to_do.text), is_done).on_change(tick))
-            .child(words)
-            .into_any_element()
+            .child(words);
+        let about = words::about_to_do(to_do, &HomeAssistant::begins(cx), ZonedDateTime::now().date());
+        let list =
+            to_do.task.map(|_| Link::new("to-dos", "Open To-do", |_, _, cx| go_to_screen_called("To-do".into(), cx)));
+        let wrong = (!is_done).then(|| {
+            let wrong = cx.listener(|_, _, _, cx| cx.emit(Wants::Change(Change::NoToDo(true))));
+            Link::new("no-to-do", "Not a task", wrong)
+        });
+        let about = div()
+            // Below the words, which are beside the box.
+            .pl(px(35.))
+            .max_w(style.metrics.measure)
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(4.))
+            .child(div().text_caption(&style).child(about))
+            .child(div().flex().flex_wrap().gap_x(px(16.)).children(list).children(wrong));
+        div().flex().flex_col().gap(px(4.)).child(line).child(about).into_any_element()
     }
 
     /// Its labels, and why it is where it is. Each can be taken off here.
@@ -821,17 +929,23 @@ impl Reading {
             div()
                 .flex()
                 .items_center()
+                .max_w_full()
                 .gap(px(6.))
                 .text_body(&style)
                 .text_color(c.text_secondary)
                 .child(icon.size(px(16.)))
-                .child(words)
-                .children(undo)
+                .child(div().min_w_0().child(words))
+                .children(undo.map(|undo| div().flex_none().child(undo)))
                 .into_any_element()
         };
         if let Some(until) = line.snoozed_until {
             let words = format!("Snoozed until {}", when::until(until));
             chips.push(state(Icon::Clock, words, Some(("Unsnooze", Change::Snooze(None)))));
+        }
+        if let Some(reminder) = line.reminder.as_ref().filter(|reminder| !reminder.is_due) {
+            let why = reminder.why.as_ref().map(|why| format!("{}. ", why.trim_end_matches('.'))).unwrap_or_default();
+            let words = format!("{why}Reminder {} if no one replies", when::until(reminder.at));
+            chips.push(state(Icon::Bell, words, Some(("Remove reminder", Change::Remind(None)))));
         }
         if line.muted {
             let words = "New emails here skip the inbox".to_owned();
@@ -900,7 +1014,7 @@ impl Reading {
                 };
                 let _ = this.update(cx, |_, cx| cx.emit(wants));
             };
-            leaving::card(&draft, act, cx).border_t_1().rise("leaving", 0).into_any_element()
+            leaving::card(&draft, act, cx).border_t_1().appears("leaving").into_any_element()
         };
         drafts.into_iter().map(show).collect()
     }
@@ -1094,6 +1208,8 @@ impl Reading {
         let files = self.files(mail, turn, cx);
         let warning = self.warning(mail, turn, cx);
         let invitation = mail.invitation.as_deref().map(|one| self.invitation(mail, one, cx));
+        let invitation =
+            invitation.or_else(|| mail.guest_answer.as_deref().map(|one| invitation::guest_answer(id, one, cx)));
         // A sheet goes from side to side, but this belongs to the mail like its text.
         let invitation = invitation.map(|one| div().when(is_sheet, |this| this.pl(px(INDENT))).child(one));
         let mail = div().flex().flex_col().gap(px(14.)).py(px(10.)).child(head).child(
@@ -1116,7 +1232,7 @@ impl Reading {
         );
         match self.at_once.contains(&id) {
             true => mail.into_any_element(),
-            false => mail.rise(id, turn).into_any_element(),
+            false => mail.appears(id).into_any_element(),
         }
     }
 
@@ -1171,7 +1287,7 @@ impl Reading {
                 .border_1()
                 .border_color(c.card_border)
                 .child(answer.clone())
-                .rise("answer", 0)
+                .appears("answer")
                 .into_any_element();
         }
         let is_busy = self.busy == Some(Busy::Answering);
@@ -1229,6 +1345,11 @@ impl Render for Reading {
             }
         };
         let subject = words::subject(&thread.line.subject);
+        // It is the same for all of them.
+        let access = thread.mails.last().map(|mail| {
+            let chip = AccessChip::new("mail-access", Named::mail(mail.id), Audience::Private);
+            div().flex_none().pt(px(6.)).child(chip)
+        });
         let mails = self.mails(&thread, cx);
         let leaving = self.leaving(cx);
         let below = self.below(&thread, cx);
@@ -1281,9 +1402,17 @@ impl Render for Reading {
                         .px(px(SIDE))
                         .pt(px(4.))
                         .pb(px(40.))
-                        .child(div().text_title(&style).child(subject))
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(px(14.))
+                                .child(div().flex_1().min_w_0().text_title(&style).child(subject))
+                                .children(access),
+                        )
                         .child(smooth("states").children(self.states(&thread, cx)))
                         .child(smooth("advice").children(self.advice(&thread, cx)))
+                        .children(self.handled.clone())
                         .child(smooth("letter").in_gap(px(12.)).children(letter))
                         .child(smooth("said").in_gap(px(12.)).children(said.map(IntoElement::into_any_element)))
                         .child(smooth("opening").in_gap(px(12.)).children(opening))

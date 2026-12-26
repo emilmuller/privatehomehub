@@ -19,15 +19,26 @@ use uuid::Uuid;
 use super::{Failure, Job, Output, Place, Request, Spot, Work, element, sharing, skill::Edit, skill::edited};
 use crate::{
     account::{Account, WorksFor, lock},
+    backs::Back,
     clock,
     deeds::HubRequest,
-    unasked::Back,
 };
 
 /// What a screen gets to that is kept in `own`, the database of this audience.
 pub fn reach<'a>(account: &'a Account, audience: Audience, own: &'a Home) -> Reach<'a> {
     let house = account.chat().is_none_or(|chat| !chat.has_guests()).then_some(&account.hub.plugins);
-    Reach { audience, own, family: (audience != Audience::Home).then_some(&account.home.home), house }
+    Reach::new(audience, own, &account.home.home, house)
+}
+
+/// The same for something that is not saved, and so can contain everything that the conversation knows.
+pub fn reach_here<'a>(account: &'a Account, audience: Audience, own: &'a Home) -> Reach<'a> {
+    let is_everybody_here = match &account.works_for {
+        WorksFor::Home => true,
+        WorksFor::Chat(chat) => chat.is_whole_home() && !chat.has_guests(),
+        WorksFor::Person { .. } | WorksFor::Group(_) => false,
+    };
+    let knows = if is_everybody_here { Audience::Home } else { Audience::Private };
+    Reach { knows, ..reach(account, audience, own) }
 }
 
 /// A screen by its name, or an element by its tag or its name.
@@ -82,6 +93,11 @@ pub async fn sample(
     let code = program(work, &home, name, before.as_ref(), code, edits, go_back_to).await?;
     let ran = tried(work, reach(account, place, &home), name, &code, vec![]).await?;
     Ok(ran.looks.into_iter().next())
+}
+
+/// The last words about a program that has something wrong with it.
+pub fn correct(doubts: &[String]) -> String {
+    if doubts.is_empty() { String::new() } else { format!("\nPlease correct:\n- {}", doubts.join("\n- ")) }
 }
 
 /// Runs a program before it is saved. If it does not work, it stays as a draft that the AI can correct.
@@ -150,10 +166,11 @@ impl Job for OpenScreen {
         let look = hub_screens::run(reach, &row.code, &viewer(account).await?, Map::new(), Task::Try(vec![])).await;
         let mut look = match look {
             Ok(ran) => {
-                if let Some(look) = ran.looks.first() {
-                    element::attach(work, look).await;
-                }
-                shown(&ran, 0)
+                let drawn = match ran.looks.first() {
+                    Some(look) => element::attach(work, look, &[]).await,
+                    None => element::Drawn::default(),
+                };
+                shown(&ran, 0) + &drawn.in_words() + &correct(&drawn.problems)
             }
             Err(problem) => format!("Error: {problem}"),
         };
@@ -221,8 +238,8 @@ pub struct SaveInput {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct Trial {
-    action: String,
+pub struct Trial {
+    pub action: String,
     /// Words of a thing on the screen, such as the name an earlier trial added. The action gets what the screen passes
     /// on for it, such as its id. So there is no need to put test data into the database.
     #[serde(default)]
@@ -230,6 +247,14 @@ struct Trial {
     /// What people would type or choose, and whatever else the action needs.
     #[serde(default)]
     input: Map<String, Value>,
+}
+
+impl Trial {
+    pub fn attempt(&self) -> Attempt {
+        let doing =
+            Doing { action: self.action.clone(), with: self.input.clone(), values: Map::new(), of: None, at: None };
+        Attempt { doing, on: self.on.clone() }
+    }
 }
 
 pub struct SaveScreen;
@@ -300,11 +325,8 @@ impl Job for SaveScreen {
             return Err(Failure(hub_screens::no_icon(&icon)));
         }
 
-        let doings = input.trials.iter().map(|trial| Attempt {
-            doing: Doing { action: trial.action.clone(), with: trial.input.clone(), values: Map::new() },
-            on: trial.on.clone(),
-        });
-        let ran = tried(work, reach, &input.name, &code, doings.collect()).await?;
+        let attempts = input.trials.iter().map(Trial::attempt).collect();
+        let mut ran = tried(work, reach, &input.name, &code, attempts).await?;
         if place == Audience::Home && ran.brings.replaces.is_some() && !is_administrator(account).await? {
             return Err(Failure(format!(
                 "{ONLY_ADMINISTRATORS_REPLACE} Say so, and offer both: private for only this person, or asking an administrator."
@@ -337,11 +359,13 @@ impl Job for SaveScreen {
         };
         let version = hub_screens::save(reach.own, &change).await?;
         keep_draft(work, &input.name, None);
-        work.can_go_back(Back::Screen { place, version }).await?;
+        work.can_go_back(Back::Screen { place, version }, vec![]).await?;
 
         let mut text = format!("Saved. {}\n\nWhat it shows:\n", whereabouts(&ran.brings));
         if let Some(look) = ran.looks.first() {
-            element::attach(work, look).await;
+            let mut drawn = element::attach(work, look, &[]).await;
+            text.push_str(&drawn.in_words());
+            ran.doubts.append(&mut drawn.problems);
         }
         for number in 0..ran.looks.len() {
             if let Some(trial) = number.checked_sub(1).and_then(|number| input.trials.get(number)) {
@@ -352,9 +376,7 @@ impl Job for SaveScreen {
         if let Some(homes) = seen_elsewhere(account, change.screen).await? {
             text.push_str(&format!("\nShared with other homes: {homes}\n"));
         }
-        if !ran.doubts.is_empty() {
-            text.push_str(&format!("\nPlease correct:\n- {}", ran.doubts.join("\n- ")));
-        }
+        text.push_str(&correct(&ran.doubts));
         Ok(Output::new(text, place))
     }
 }
@@ -418,7 +440,7 @@ impl Job for RemoveScreen {
         let row = find(&home, &input.name).await?;
         let row = row.ok_or_else(|| Failure(format!("There is no screen or element called “{}” there", input.name)))?;
         let version = hub_screens::remove(&home, row.screen, &input.why, maker(account)).await?;
-        work.can_go_back(Back::Screen { place, version }).await?;
+        work.can_go_back(Back::Screen { place, version }, vec![]).await?;
         let mut text = String::from("Removed.");
         if let Some(tag) = element::tag_of(&row) {
             let all = hub_screens::list(&home).await?;
@@ -468,7 +490,7 @@ fn whereabouts(brings: &Brings) -> String {
     let mut words = Vec::new();
     match &brings.replaces {
         Some(page) => words.push(format!("It is what people see on the page {page} now.")),
-        None if brings.page => words.push("It is in the app now: on the bar on Home.".into()),
+        None if brings.page => words.push("It is in the app now, next to the other pages.".into()),
         None => {}
     }
     if !brings.adds.is_empty() {

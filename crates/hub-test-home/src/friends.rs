@@ -17,6 +17,7 @@ use hub_client::{
         screens::{Doing, Touch},
     },
 };
+use hub_colors::Hue;
 use hub_server::{Config, Hub};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -91,7 +92,7 @@ async fn share_photos(kari: &Session, bob: &Session, bobs_home: Uuid, samples: &
 /// there is football.
 async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path) -> anyhow::Result<()> {
     let cabin =
-        calendar::add(kari, Audience::Home, "Cabin bookings", "#12A383", Some("🏡"), CalendarContent::Events).await?;
+        calendar::add(kari, Audience::Home, "Cabin bookings", Hue::Green, Some("🏡"), CalendarContent::Events).await?;
     calendar::plan(kari, cabin, BOOKINGS).await?;
     kari.share_with_home(CALENDARS, &cabin.to_string(), bobs_home, Access::Edit).await?;
 
@@ -114,7 +115,13 @@ async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path
     // The page itself is one that every home has, and this list is what they take along together.
     if let Some(packing) = kari.screens().await?.into_iter().find(|screen| screen.name == "Packing") {
         let act = async |state: &Map<String, Value>, action: &str, with: Value| {
-            let doing = Doing { action: action.into(), with: serde_json::from_value(with)?, values: Map::new() };
+            let doing = Doing {
+                action: action.into(),
+                with: serde_json::from_value(with)?,
+                values: Map::new(),
+                of: None,
+                at: None,
+            };
             let touch = Touch { state: state.clone(), act: Some(doing), ..Touch::default() };
             anyhow::Ok(kari.screen(packing.id, &touch).await?.state)
         };

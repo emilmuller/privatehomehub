@@ -8,8 +8,8 @@ use hub_home::Home;
 use hub_protocol::{
     Audience,
     wiki::{
-        NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage,
-        WikiQuestion, WikiSource,
+        AppliesTo, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki,
+        WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
     },
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
@@ -56,6 +56,9 @@ pub fn router(gate: Gate, wikis: Wikis, home: Home) -> Router {
         .route("/wiki/questions", get(questions))
         .route("/wiki/settle", post(settle))
         .route("/wiki/pages", post(save))
+        .route("/wiki/topics", get(topics))
+        .route("/wiki/instructions", get(instructions).post(instruct))
+        .route("/wiki/{of}/pages/{id}/instructions/{line}", delete(withdraw))
         .route("/wiki/{of}/pages/{id}", get(page).delete(remove))
         .route("/wiki/{of}/pages/{id}/history", get(history))
         .route("/wiki/{of}/pages/{id}/versions/{version}", post(go_back))
@@ -101,6 +104,51 @@ async fn save(
     Body(change): Body<SaveWikiPage>,
 ) -> Result<Json<SavedWikiPage>> {
     Ok(Json(wikis.of(change.of, me.user_id, me.person_id).await?.save(&person(&home, &me).await?, &change).await?))
+}
+
+/// What this person can give instructions for, besides everything.
+async fn topics(State(wikis): State<Wikis>, me: SignedIn) -> Json<Vec<WikiTopic>> {
+    Json(wikis.topics(me.user_id, me.person_id).await)
+}
+
+#[derive(Deserialize)]
+struct About {
+    of: Audience,
+    applies_to: AppliesTo,
+}
+
+/// The page with the instructions for something, if there is one.
+async fn instructions(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Query(About { of, applies_to }): Query<About>,
+) -> Result<Json<Option<WikiPage>>> {
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    Ok(Json(match wiki.page_about(&applies_to, Sight::All).await {
+        Err(WikiError::NotFound) => None,
+        page => Some(page?),
+    }))
+}
+
+async fn instruct(
+    State(wikis): State<Wikis>,
+    State(home): State<Home>,
+    me: SignedIn,
+    Body(NewInstruction { of, applies_to, text }): Body<NewInstruction>,
+) -> Result<Json<Instruction>> {
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    Ok(Json(wiki.instruct(&person(&home, &me).await?, &applies_to, &text).await?))
+}
+
+async fn withdraw(
+    State(wikis): State<Wikis>,
+    State(home): State<Home>,
+    me: SignedIn,
+    Path((of, page, line)): Path<(Audience, Uuid, u32)>,
+) -> Result<StatusCode> {
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    wiki.withdraw(&person(&home, &me).await?, Instruction { page, line }).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// For the next change of a page, which names it by its id.

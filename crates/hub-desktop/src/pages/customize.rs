@@ -17,9 +17,10 @@ use hub_client::{
     },
 };
 use hub_elements_ui::{Gallery, Half, Screens, ask_for_change, ask_to_remove};
+use hub_features_ui::Requests;
 use hub_ui::{
-    ActiveStyle, AskName, Button, Card, Field, Icon, Notice, ON_OFF, Picked, Segmented, StyledText, Tone, high, menu,
-    on_off, page, row,
+    ActiveStyle, AppIcon, AskName, Button, Card, Field, Icon, Notice, ON_OFF, OnGlass, Picked, Segmented, StyledText,
+    Tone, glass, high, menu, on_off, page, row,
 };
 use uuid::Uuid;
 
@@ -32,7 +33,11 @@ pub const CUSTOMIZE: Section = Section::new("customize", "Customize", Icon::Name
     cx.new(|cx| Customizing::new(window, cx)).into()
 })
 .setting()
-.parts(&[Part::of("Pages", Icon::Named("adjust")), Part::of("Elements", Icon::Named("adjust"))]);
+.parts(&[
+    Part::of("Feature requests", Icon::Idea),
+    Part::of("Pages", Icon::Named("adjust")),
+    Part::of("Elements", Icon::Named("adjust")),
+]);
 
 const LINE: Pixels = px(46.);
 /// How many changes there are to see before somebody asks for more.
@@ -52,6 +57,8 @@ struct Customizing {
     just_now: Arrangement,
     /// What the AI has designed for its answers and for pages.
     elements: Entity<Gallery>,
+    /// What neither the app nor the assistant can do yet.
+    requests: Entity<Requests>,
     changes: Loaded<Vec<Customization>>,
     shows_all: bool,
     /// Those that the hub is undoing or restoring.
@@ -108,6 +115,7 @@ impl Customizing {
             of_everyone: Loaded::Loading,
             just_now: Arrangement::default(),
             elements: cx.new(Gallery::new),
+            requests: cx.new(Requests::new),
             changes: Loaded::Loading,
             shows_all: false,
             busy: HashSet::new(),
@@ -372,7 +380,7 @@ impl Customizing {
                     .items_center()
                     .gap(px(12.))
                     .when(place.is_hidden, |this| this.opacity(0.5))
-                    .child(place.icon.size(px(24.)).painted().flex_none())
+                    .child(AppIcon::new(place.icon, px(24.)))
                     .child(div().text_strong(&style).truncate().child(place.name.clone()))
                     .children(
                         quiet.map(|words| {
@@ -509,14 +517,11 @@ impl Render for Dragged {
             .h(high(38.))
             .px(px(12.))
             .rounded(style.metrics.control_radius)
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow_lg()
+            .on_glass(glass(style.metrics.control_radius).high(1.6))
             .font_family(style.text_font.clone())
             .text_strong(&style)
             .text_color(c.text)
-            .child(self.icon.size(px(22.)).painted())
+            .child(AppIcon::new(self.icon, px(22.)))
             .child(self.name.clone())
     }
 }
@@ -541,7 +546,7 @@ impl Render for Customizing {
                     Button::new("ask", "Ask")
                         .large()
                         .primary()
-                        .disabled(is_empty)
+                        .needs(is_empty.then_some("Describe what you want"))
                         .on_click(cx.listener(|this, _, window, cx| this.ask(window, cx))),
                 ),
         );
@@ -554,6 +559,7 @@ impl Render for Customizing {
             .on_drop(cx.listener(|this, _: &Dragged, _, cx| this.dropped(cx)))
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(ask)
+            .child(div().pt(px(8.)).child(self.requests.clone()))
             .child(self.pages(cx))
             .child(heading("Elements"))
             .child(self.elements.clone())

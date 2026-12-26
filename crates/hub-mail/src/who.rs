@@ -7,7 +7,7 @@ use hub_contacts::Everybody;
 use hub_home::Asking;
 use hub_protocol::{
     contacts::Known,
-    mail::{Doubt, Draft, Party, Thread, ThreadLine},
+    mail::{Doubt, Draft, Heard, Party, Thread, ThreadLine},
 };
 use uuid::Uuid;
 
@@ -53,6 +53,10 @@ impl Who {
                 self.introduce(invitation.from.iter_mut());
                 self.introduce(invitation.guests.iter_mut().map(|guest| &mut guest.party));
             }
+            // Whoever it is about can be somebody else than who sent it.
+            if let Some(answer) = mail.guest_answer.as_mut().filter(|answer| answer.heard != Heard::Unknown) {
+                self.introduce([&mut answer.guest]);
+            }
         }
     }
 
@@ -68,6 +72,11 @@ impl Who {
             Some(known) => format!("{} ({})", mail.sender.0, in_words(&known)),
             None => mail.sender.0.to_string(),
         }
+    }
+
+    /// Whoever a mail went to, for a model that reads it.
+    pub fn in_words(&self, party: &Party) -> String {
+        self.of(&party.address).map_or_else(|| party.to_string(), |known| format!("{party} ({})", in_words(&known)))
     }
 
     /// Finds people by what the person calls them as well, such as `from:mother`.

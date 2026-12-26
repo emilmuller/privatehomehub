@@ -7,12 +7,13 @@ use std::{path::Path, sync::Arc};
 use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
 use hub_app::{
     Account, ask_folder, failure, folder, go_to, is_test_copy, keep, kept, online, online_at_quit, own_folder,
+    stay_awake,
 };
 use hub_client::protocol::ai::{
     Computer, Freedom,
     computers::{Ask, KeepFile, KnownComputer},
 };
-use hub_local::{Folders, History, Pages, Python, this_computer};
+use hub_local::{Calls, Folders, History, Pages, Python, this_computer};
 use hub_ui::{Icon, Picked};
 use serde::de::DeserializeOwned;
 use tokio::sync::oneshot;
@@ -40,10 +41,14 @@ impl Hands {
         let folders = Arc::new(if is_test_copy() { folders.with_documents(place.join("documents")) } else { folders });
         let history = History::open(&place.join("changes-by-the-ai.redb"));
         let history = history.inspect_err(|error| tracing::warn!("Nothing can be undone: {error}")).ok();
+        let calls = Calls::open(&place.join("calls-of-the-ai.redb"));
+        let calls = calls.inspect_err(|error| tracing::warn!("Calls cannot be written down: {error}")).ok();
         let pages = Pages::new(place.join("browser"));
         // Everyone who uses this computer can share it.
         let python = Python::new(folder().unwrap_or_else(std::env::temp_dir).join("python"));
-        let works = hub_local::Hands::new(session.worker(), folders.clone(), history.map(Arc::new), pages, python);
+        let history = history.map(Arc::new);
+        let works = hub_local::Hands::new(session.worker(), folders.clone(), history, calls, pages, python);
+        keep_awake(&works, cx);
         let (work, end) = oneshot::channel();
         let working = works.clone().work();
         online(cx, async move {
@@ -61,6 +66,22 @@ impl Hands {
         .detach();
         Self { folders, works, _work: work }
     }
+}
+
+/// The computer does not go to sleep in the middle of something, also when somebody asked for it on their phone.
+fn keep_awake(works: &hub_local::Hands, cx: &mut Context<Hands>) {
+    let mut is_busy = works.is_busy();
+    cx.spawn(async move |this, cx| {
+        let mut _awake = None;
+        loop {
+            let busy = *is_busy.borrow_and_update();
+            _awake = busy.then(|| cx.update(|cx| stay_awake("The assistant is working", cx)));
+            if is_busy.changed().await.is_err() || this.upgrade().is_none() {
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 pub fn start(cx: &mut App) {
@@ -105,6 +126,14 @@ pub fn name_of(computer: &Computer, cx: &App) -> SharedString {
     }
     // It may have another name by now.
     known(computer.device_id, cx).map_or(&computer.name, |known| &known.name).clone().into()
+}
+
+/// The same for one that only its id is known of.
+pub fn name_by_id(computer: Uuid, cx: &App) -> SharedString {
+    if computer == here(cx) {
+        return "This computer".into();
+    }
+    known(computer, cx).map_or("Another computer".into(), |known| known.name.clone().into())
 }
 
 /// What the others call a computer, also the one that this app runs on.

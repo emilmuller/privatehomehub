@@ -2,15 +2,17 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Context, Entity, KeyBinding, SharedString, Window, actions, div, px};
+use gpui_kit::{Anchor, AnyElement, AnyView, App, Context, Entity, KeyBinding, SharedString, Window, actions, div, px};
 use hub_app::{Account, InTab, Part, Section, show};
 use hub_ui::{
-    ActiveStyle, Avatar, Field, Icon, ListKey, ListKeys, Platform, Reachable, Scrolls, StyledText, page_bounds,
-    scroll_to_place, search_key, side_heading, turns, wide, window_menu_button,
+    ActiveStyle, AppIcon, Avatar, Button, Field, Icon, ListKey, ListKeys, Reachable, Scrolls, StyledText,
+    left_of_window, main_row, scroll_to_place, search_key, side_heading, turns, wide, window_menu_button,
 };
 
 use crate::{
+    account::account_menu,
     pages::person,
+    remember::{self, Person},
     sections::{SETTINGS, SETTINGS_FOR},
 };
 
@@ -25,6 +27,8 @@ pub struct Settings {
     search: Entity<InputState>,
     /// The one that somebody searched for and went to.
     part: Option<&'static str>,
+    /// Everybody who uses this computer.
+    known: Vec<Person>,
 }
 
 /// A row on the left: a page, or one setting on it that was searched for.
@@ -82,7 +86,7 @@ impl Settings {
             }
         })
         .detach();
-        Self { section, page: (section.open)(window, cx), keys, search, part: None }
+        Self { section, page: (section.open)(window, cx), keys, search, part: None, known: remember::people() }
     }
 
     pub fn open(&mut self, section: &'static Section, window: &mut Window, cx: &mut Context<Self>) {
@@ -112,9 +116,13 @@ impl Settings {
 
     fn line(&self, line: Line, cx: &mut Context<Self>) -> AnyElement {
         let is_here = line.key() == self.here();
+        main_row(is_here, cx, |cx| self.draw_line(line, is_here, cx))
+    }
+
+    fn draw_line(&self, line: Line, is_here: bool, cx: &mut Context<Self>) -> AnyElement {
         let go = cx.listener(move |this, _, window, cx| this.go(line, window, cx));
         let Some(part) = line.part else {
-            let icon = line.section.icon.size(wide(18.)).painted();
+            let icon = AppIcon::new(line.section.icon, wide(20.));
             let row = self.keys.item_with(line.section.id, icon, line.section.name, None, is_here, cx);
             return row.on_click(go).into_any_element();
         };
@@ -128,7 +136,7 @@ impl Settings {
             .gap(px(9.))
             .py(px(5.))
             .px(px(10.))
-            .child(part.icon.size(wide(18.)).painted())
+            .child(AppIcon::new(part.icon, wide(20.)))
             .child(
                 div()
                     .flex_1()
@@ -144,15 +152,16 @@ impl Settings {
         let style = cx.style();
         let me = &cx.global::<Account>().me.person;
         let id = me.id;
-        div()
+        let more = Button::icon_only("account-more", Icon::More, "Switch user or sign out").small();
+        let profile = div()
             .id("account")
             .role(gpui_kit::Role::Button)
             .aria_label("Your profile")
             .flex()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
             .items_center()
             .gap(px(10.))
-            .mt(px(4.))
             .p(px(8.))
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(style.colors.subtle_hover))
@@ -166,14 +175,15 @@ impl Settings {
                     .min_w_0()
                     .child(div().text_strong(&style).truncate().child(me.name.clone()))
                     .child(div().text_caption(&style).truncate().child("Your profile")),
-            )
+            );
+        let more = account_menu(&self.known, more, Anchor::TopRight, |_, _| {}, cx);
+        div().flex().flex_none().items_center().gap(px(2.)).mt(px(4.)).child(profile).child(more)
     }
 }
 
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
         let mine = SETTINGS_FOR.iter().flat_map(|(_, all)| *all).filter(|section| section.is_for_me(cx));
         let mine: Vec<&'static Section> = mine.collect();
         let words = self.search.read(cx).value().trim().to_owned();
@@ -215,8 +225,7 @@ impl Render for Settings {
             let groups: Vec<_> = groups.collect();
             std::iter::once(self.account(cx).into_any_element()).chain(groups).collect()
         };
-        let menu = window_menu_button(window, cx).filter(|_| page_bounds(window, cx).top() == px(0.));
-        let mac = style.platform == Platform::MacOs;
+        let menu = window_menu_button(window, cx);
         div()
             .key_context("Settings")
             .on_action(cx.listener(|this, _: &FindSetting, window, cx| {
@@ -225,44 +234,43 @@ impl Render for Settings {
             .flex()
             .size_full()
             .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .w(wide(LIST))
-                    .h_full()
-                    .bg(c.side)
-                    .border_r_1()
-                    .border_color(c.divider)
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .h(style.metrics.title_bar_height)
-                            .gap(px(6.))
-                            .px(px(9.))
-                            .child(hub_ui::drag_area())
-                            .children(menu)
-                            .when(!mac, |this| this.child(div().relative().text_subtitle(&style).child("Settings"))),
-                    )
-                    .child(div().flex_none().px(px(8.)).pb(px(6.)).child(field))
-                    .child(
-                        self.keys
-                            .over(div(), rows, here.as_ref(), on_key, cx)
-                            .id("settings-list")
-                            .track_scroll(self.keys.scroll())
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .scrolls()
-                            .px(px(8.))
-                            .pb(px(12.))
-                            .children(content),
-                    ),
+                div().flex_none().w(wide(LIST)).h_full().child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(6.))
+                                .h(style.metrics.title_bar_height)
+                                .pl(left_of_window(cx).max(px(17.)) - px(4.))
+                                .child(hub_ui::drag_area())
+                                .children(menu)
+                                // Windows has the name of a program there, and a Mac has the buttons of the window.
+                                .when(left_of_window(cx) <= px(0.), |this| {
+                                    this.child(div().text_strong(&style).child("Settings"))
+                                }),
+                        )
+                        .child(div().flex_none().px(px(8.)).pb(px(6.)).child(field))
+                        .child(
+                            self.keys
+                                .over(div(), rows, here.as_ref(), on_key, cx)
+                                .id("settings-list")
+                                .track_scroll(self.keys.scroll())
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_h_0()
+                                .scrolls()
+                                .px(px(8.))
+                                .pb(px(12.))
+                                .children(content),
+                        ),
+                ),
             )
             .child(div().flex_1().min_w_0().h_full().child(turns("setting", self.page.clone(), window, cx)))
     }

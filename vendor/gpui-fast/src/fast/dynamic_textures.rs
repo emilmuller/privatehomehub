@@ -29,6 +29,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
+    time::Duration,
 };
 
 use crate::fast::layers::{Layer, scene::LAYER_TILE_TEXTURE_BASE};
@@ -109,6 +110,29 @@ impl DynamicTexture {
             "dynamic texture dimensions must be positive"
         );
         allocate(size, TextureSource::Gpu, |_| Ok(()))
+    }
+
+    /// Registers a texture whose renderer draws it anew for every present,
+    /// such as an icon that a shader moves.
+    ///
+    /// Nothing in the window is built or painted again for that: while
+    /// `wants` returns how long the window may wait, zero for every frame,
+    /// it presents the scene again, and once `wants` returns `None` it shows
+    /// the last state and stops. `wants` is asked before each present of a
+    /// frame that shows the texture directly. A copy in a scroll layer's
+    /// tile stays as it was drawn, so an element that moves within a list
+    /// has to be kept off its layer, see
+    /// [`crate::Window::note_native_view_placement`].
+    pub fn new_live(
+        size: crate::Size<DevicePixels>,
+        wants: fn(DynamicTextureId) -> Option<Duration>,
+    ) -> Result<Self> {
+        let texture = Self::new_gpu(size)?;
+        if let Some(state) = live_textures().get_mut(&texture.id) {
+            state.wants = Some(wants);
+        }
+        ANY_MOVES.store(true, Ordering::Relaxed);
+        Ok(texture)
     }
 
     /// Releases the texture without requiring a live window, for example
@@ -205,6 +229,32 @@ struct TextureState {
     /// so tiles showing refreshed contents are re-rendered instead of
     /// kept from the cache.
     version: u32,
+    /// For a texture that moves by itself, see [`DynamicTexture::new_live`].
+    wants: Option<fn(DynamicTextureId) -> Option<Duration>>,
+}
+
+/// Whether there ever was a texture that moves by itself. Frames don't look
+/// for one before that.
+static ANY_MOVES: AtomicBool = AtomicBool::new(false);
+
+/// The textures among these operations that move by themselves.
+pub(crate) fn moving(operations: &[PaintOperation], found: &mut Vec<DynamicTextureId>) {
+    found.clear();
+    if !ANY_MOVES.load(Ordering::Relaxed) {
+        return;
+    }
+    let textures = live_textures();
+    found.extend(
+        painted_textures(operations)
+            .filter(|id| textures.get(id).is_some_and(|state| state.wants.is_some())),
+    );
+}
+
+/// How long the window may wait before it shows this texture again, or
+/// `None` if it doesn't move now.
+pub(crate) fn frame_interval(id: DynamicTextureId) -> Option<Duration> {
+    let wants = live_textures().get(&id)?.wants?;
+    wants(id)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -294,6 +344,7 @@ fn allocate(
             size,
             source,
             version: 1,
+            wants: None,
         },
     );
 
@@ -372,7 +423,7 @@ pub(crate) fn paint(
     };
     window.next_frame.scene.insert_primitive(PolychromeSprite {
         order: 0,
-        pad: painted_version(texture.id),
+        pad: painted_version(texture.id) & 0xffff,
         grayscale: false.into(),
         bounds: window.snap_bounds(bounds),
         content_mask: window.snapped_content_mask(),
@@ -481,10 +532,8 @@ impl Window {
     /// texture keeps its previous contents, and the version the next paint
     /// carries does not advance.
     ///
-    /// Called outside a frame, this marks the window for a full redraw, so
-    /// cached content showing the texture — a retained view that would draw
-    /// nothing again, or a scroll-layer tile — re-renders with the new
-    /// contents even though no element state changed. Called while a frame is
+    /// Called outside a frame, this shows the new contents as
+    /// [`Window::refresh_dynamic_texture`] does. Called while a frame is
     /// drawing, the upload lands on the next frame and the window is not
     /// marked: painting cannot schedule a redraw, so an element that streams
     /// from its own paint should ask the window to draw again itself.
@@ -496,7 +545,8 @@ impl Window {
         bytes_per_row: u32,
     ) -> Result<()> {
         update(texture, bounds, bytes, bytes_per_row)?;
-        self.refresh();
+        // fast: nothing but the texture changed, so no view is built for it
+        self.show_written(texture);
         Ok(())
     }
 
@@ -506,8 +556,16 @@ impl Window {
     /// next paint carries. A removed texture is refused.
     pub fn refresh_dynamic_texture(&mut self, texture: DynamicTexture) -> Result<()> {
         mark_written(texture)?;
+        self.show_written(texture);
+        Ok(())
+    }
+
+    /// Shows what was written into `texture`: puts the last frame together
+    /// again where it shows the texture itself, and draws the layers again
+    /// that hold a copy of it.
+    fn show_written(&mut self, texture: DynamicTexture) {
         if !self.invalidator.not_drawing() {
-            return Ok(());
+            return;
         }
 
         let layers = &mut self.fast_layers;
@@ -518,7 +576,7 @@ impl Window {
         });
         let Some(usage) = dependencies.0.get(&texture.id) else {
             self.refresh();
-            return Ok(());
+            return;
         };
 
         for id in &usage.cached_layers {
@@ -534,7 +592,6 @@ impl Window {
         } else {
             self.refresh();
         }
-        Ok(())
     }
 
     /// Paints the current contents of a mutable texture into the scene.

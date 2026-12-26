@@ -9,7 +9,6 @@ use std::{fs, path::Path};
 use anyhow::bail;
 use hub_agent::{Hands, HubRequest};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{databases::Databases, hands::Inside};
@@ -24,6 +23,16 @@ pub struct Trouble {
     pub part: String,
     /// For the owner. Says nothing about what is in the home.
     pub what: String,
+    /// The hub has no such address, so the list below is wrong and not the home. Nobody misses an update for that, but the
+    /// tests find it.
+    #[serde(default)]
+    pub is_unknown: bool,
+}
+
+impl Trouble {
+    fn new(user: Option<Uuid>, part: impl Into<String>, what: String) -> Self {
+        Self { user, part: part.into(), what, is_unknown: false }
+    }
 }
 
 /// What did not work in the old version either.
@@ -32,6 +41,8 @@ const KNOWN: &str = "updates/troubles.json";
 /// Something out of every part of the home, by the crate that knows it. Everybody gets an answer to all of it, also when
 /// there is nothing yet, and none of it costs anything or changes something.
 const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
+    // The hub asks in the name of the assistant, which cannot see the accounts themselves.
+    ("hub-accounts", &["/accounts/services"]),
     (
         "hub-agent",
         &[
@@ -45,10 +56,11 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
         ],
     ),
     ("hub-apps", &["/apps"]),
-    ("hub-calendar", &["/calendars", "/calendar/providers", "/calendar/accounts"]),
+    ("hub-calendar", &["/calendars", "/calendar/providers"]),
     ("hub-changes", &["/activity?time_zone=UTC", "/changes?time_zone=UTC"]),
     ("hub-contacts", &["/contacts"]),
     ("hub-facts", &["/facts?person=00000000-0000-0000-0000-000000000000"]),
+    ("hub-features", &["/features"]),
     // Asking for the day makes the AI write about it. What it is made of comes from the others.
     ("hub-day", &[]),
     (
@@ -71,9 +83,10 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-front", &["/home/page?time_zone=UTC&is_check=true"]),
     ("hub-home", &["/people", "/home/location", "/restore-points"]),
     ("hub-homes", &["/homes"]),
+    // They belong to the programs of the assistant, which ask for them by themselves.
+    ("hub-libraries", &[]),
     ("hub-mail", &["/mail/mailboxes", "/mail/counts", "/mail/drafts"]),
     ("hub-messages", &["/chats", "/chats/archive", "/chats/contacts", "/chats/calls", "/old-chats"]),
-    ("hub-look", &["/themes?time_zone=UTC"]),
     ("hub-notice", &["/notices?time_zone=UTC"]),
     ("hub-papers", &["/papers"]),
     ("hub-plugins", &["/house", "/plugins"]),
@@ -81,6 +94,8 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-projects", &["/ai/projects"]),
     ("hub-screens", &["/screens", "/arrangement", "/customizations"]),
     ("hub-sources", &["/sources"]),
+    // Its tasks are on the page To-do, which belongs to the screens, and the mail shows them as well.
+    ("hub-to-dos", &[]),
     ("hub-vault", &["/me", "/devices", "/people/pictures"]),
     ("hub-wiki", &["/wiki", "/wiki/history", "/wiki/memos?of=home", "/wiki/memos?of=private", "/wiki/questions"]),
 ];
@@ -94,7 +109,7 @@ pub fn first_questions() -> impl Iterator<Item = &'static str> {
 pub async fn troubles(inside: &Inside, databases: &Databases) -> anyhow::Result<Vec<Trouble>> {
     let mut troubles = Vec::new();
     let mut lacks = |user, missing: Vec<String>| {
-        let trouble = |part: String| Trouble { user, what: format!("Missing in the database: {part}"), part };
+        let trouble = |part: String| Trouble::new(user, part.clone(), format!("Missing in the database: {part}"));
         troubles.extend(missing.into_iter().map(trouble));
     };
     lacks(None, databases.home.missing_parts().await?);
@@ -105,18 +120,17 @@ pub async fn troubles(inside: &Inside, databases: &Databases) -> anyhow::Result<
     for (user, _) in databases.vault.owners().await? {
         for question in first_questions() {
             let request = HubRequest { method: "GET", path: question.into(), body: None };
-            let what = match inside.ask(user, request).await {
+            let trouble = match inside.ask(user, request).await {
                 // Some things are only for the owner, who is asked as well.
                 Ok((200 | 403, _)) => continue,
-                // The hub has no such address, so this list is wrong and not the home. Nobody misses an update for that.
-                Ok((404 | 405, Value::Null)) => {
-                    tracing::warn!("The self-check asks for {question}, which doesn't exist");
-                    continue;
+                Ok((status, _)) => {
+                    let what = format!("Couldn't load {question}: error {status}");
+                    // Each of these asks for a list or a page that is always there, so nothing else can be not found.
+                    Trouble { is_unknown: matches!(status, 404 | 405), ..Trouble::new(Some(user), question, what) }
                 }
-                Ok((status, _)) => format!("Couldn't load {question}: error {status}"),
-                Err(error) => format!("Couldn't load {question}: {error:#}"),
+                Err(error) => Trouble::new(Some(user), question, format!("Couldn't load {question}: {error:#}")),
             };
-            troubles.push(Trouble { user: Some(user), part: question.into(), what });
+            troubles.push(trouble);
         }
     }
     Ok(troubles)
@@ -133,6 +147,8 @@ pub fn is_no_worse(data: &Path, troubles: Vec<Trouble>) -> anyhow::Result<()> {
     let known: Vec<Trouble> =
         fs::read(data.join(KNOWN)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
     let is_new = |trouble: &Trouble| !known.iter().any(|old| (old.user, &old.part) == (trouble.user, &trouble.part));
+    let (unknown, troubles): (Vec<_>, Vec<_>) = troubles.into_iter().partition(|trouble| trouble.is_unknown);
+    unknown.iter().for_each(|trouble| tracing::warn!("The self-check is out of date. {}", trouble.what));
     let new: Vec<Trouble> = troubles.into_iter().filter(is_new).collect();
     new.iter().for_each(|trouble| tracing::error!("{}", trouble.what));
     match new.into_iter().next() {
@@ -189,7 +205,7 @@ mod tests {
     fn only_what_worked_before_counts() {
         let data = tempfile::tempdir().unwrap();
         fs::create_dir(data.path().join("updates")).unwrap();
-        let trouble = |part: &str, what: &str| Trouble { user: None, part: part.into(), what: what.into() };
+        let trouble = |part: &str, what: &str| Trouble::new(None, part, what.into());
         assert!(is_no_worse(data.path(), vec![trouble("/papers", "error 500")]).is_err());
         remember(data.path(), &[trouble("/papers", "error 500")]).unwrap();
         // The new version may say it in other words.
@@ -197,5 +213,7 @@ mod tests {
         is_no_worse(data.path(), vec![]).unwrap();
         let worse = vec![trouble("/papers", "error 500"), trouble("/photos", "no photos")];
         assert_eq!(is_no_worse(data.path(), worse).unwrap_err().to_string(), "no photos");
+        let gone = Trouble { is_unknown: true, ..trouble("/calendar/accounts", "error 404") };
+        is_no_worse(data.path(), vec![gone]).unwrap();
     }
 }

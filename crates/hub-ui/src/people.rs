@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{rc::Rc, sync::LazyLock};
 
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
@@ -6,14 +6,16 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Hsla, ObjectFit, Pixels, Role, SharedString, Window, div, img,
     linear_color_stop, linear_gradient, px, rgb, size, transparent_black, white,
 };
+use hub_colors::Hue;
 use uuid::Uuid;
 
 use crate::{
-    ActiveStyle, Icon, StyledText,
+    ActiveStyle, Icon, Picture, StyledText,
     button::OnClick,
+    colors::legible,
     faces::{Face, face},
     focus::KeyboardFocus,
-    motion::{Warm, blend, hovered},
+    motion::{Lights, hovered},
     progress_ring_on,
     travel::{Travels, travels},
 };
@@ -57,8 +59,8 @@ impl Avatar {
         self
     }
 
-    /// It goes along from one page to the next, see [`travels`](crate::travels). For somebody whose page opens with a click
-    /// on their picture, or on what is around it.
+    /// It goes along from one page to the next, see [`travels`](crate::travels). Only for signing in, where somebody
+    /// clicks their picture and nothing else stays on the screen.
     pub fn travels(self) -> Travels {
         let id = self.person.map_or_else(|| ElementId::Name(self.name.clone()), ElementId::Uuid);
         travels(id, size(self.size, self.size), |size, _, _| self.size(size.width))
@@ -99,6 +101,30 @@ impl RenderOnce for Avatar {
             .text_color(gpui_kit::white())
             .child(initials(&self.name))
     }
+}
+
+/// From this size on, there is room for a color around an emoji.
+const TILE: Pixels = px(26.);
+
+/// An emoji that stands for a group, on a colour that belongs to the name. A small one stands alone, as large as it can
+/// be: on a colour, nobody could tell what it is.
+pub fn emoji_face(emoji: &str, name: &str, size: Pixels) -> AnyElement {
+    let place = div().flex().flex_none().items_center().justify_center().size(size);
+    if size < TILE {
+        return place.child(Picture::as_sent(emoji).size(size * 0.9)).into_any_element();
+    }
+    let (light, deep) = colors_of(name);
+    place
+        .rounded(size * GROUP)
+        .bg(linear_gradient(
+            145.,
+            linear_color_stop(light.opacity(0.55), 0.),
+            linear_color_stop(deep.opacity(0.55), 1.),
+        ))
+        .border_1()
+        .border_color(light.opacity(0.4))
+        .child(Picture::as_sent(emoji).size(size * 0.56))
+        .into_any_element()
 }
 
 /// Two people in the place of one, the first in front. `behind` is the colour they stand on.
@@ -170,7 +196,8 @@ impl RenderOnce for Changeable {
             .justify_center()
             .rounded(radius)
             .child(Icon::Edit.size(size * 0.42).text_color(gpui_kit::white()))
-            .warm(&self.id, is_hovered, |this, light| this.bg(gpui_kit::black().opacity(0.5 * light)).opacity(light));
+            .bg(gpui_kit::black().opacity(0.5))
+            .when(!is_hovered, |this| this.opacity(0.));
         div()
             .id(self.id)
             .role(Role::Button)
@@ -193,21 +220,28 @@ impl RenderOnce for Changeable {
     }
 }
 
-/// Quiet colours of the same depth, so that nobody stands out by accident. White reads well on all of them.
-const PORTRAITS: [(u32, u32); 12] = [
-    (0xc26a50, 0xb35c43),
-    (0x3f8580, 0x357772),
-    (0x7b68b3, 0x6d5aa5),
-    (0x5675b8, 0x4867aa),
-    (0xb4627c, 0xa5546e),
-    (0x9c7a32, 0x8d6c27),
-    (0x658548, 0x58773c),
-    (0x3f7f9f, 0x347191),
-    (0xb05a5a, 0xa14c4d),
-    (0x8f7059, 0x80634d),
-    (0x98609a, 0x89528b),
-    (0x65738c, 0x58667e),
-];
+/// The colours of the system, light and deep, so that white reads well on all of them. Yellow is not one of them, because
+/// it would have to be brown for that.
+static PORTRAITS: LazyLock<[(Hsla, Hsla); 12]> = LazyLock::new(|| {
+    const HUES: [Hue; 12] = [
+        Hue::Red,
+        Hue::Orange,
+        Hue::Green,
+        Hue::Mint,
+        Hue::Teal,
+        Hue::Cyan,
+        Hue::Blue,
+        Hue::Indigo,
+        Hue::Purple,
+        Hue::Pink,
+        Hue::Brown,
+        Hue::Gray,
+    ];
+    HUES.map(|hue| {
+        let color = rgb(hue.fill(false)).into();
+        (legible(color, white(), 2.9), legible(color, white(), 4.2))
+    })
+});
 
 /// A home as a small sign with a house on it, in a colour of its own.
 pub fn home_sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
@@ -224,16 +258,9 @@ pub fn home_sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
         .child(Icon::Home.size(size * 0.5).plain())
 }
 
-/// The same, which goes along from the card of a home to its page, see [`travels`](crate::travels).
-pub fn home_sign_of(home: Uuid, name: &str, wide: Pixels) -> Travels {
-    let name = name.to_owned();
-    travels(home, size(wide, wide), move |size, _, _| home_sign(&name, size.width))
-}
-
 /// The two colours that stand for a name, light and deep. The same name always gets the same ones.
 pub fn colors_of(name: &str) -> (Hsla, Hsla) {
-    let (light, deep) = PORTRAITS[portrait(name)];
-    (rgb(light).into(), rgb(deep).into())
+    PORTRAITS[portrait(name)]
 }
 
 fn portrait(name: &str) -> usize {
@@ -410,12 +437,11 @@ impl RenderOnce for Portrait {
         };
         // A ring around the face of whoever the pointer is over.
         let glow = c.accent;
-        let halo = div()
-            .absolute()
-            .inset(px(-3.))
-            .rounded_full()
-            .border_2()
-            .warm(&self.id, lit, move |this, light| this.border_color(blend(transparent_black(), glow, light)));
+        let halo = div().absolute().inset(px(-3.)).rounded_full().border_2().border_color(if lit {
+            glow
+        } else {
+            transparent_black()
+        });
         let busy = self.busy.then(|| {
             div()
                 .absolute()
@@ -471,12 +497,19 @@ pub struct Profile {
     id: ElementId,
     name: SharedString,
     person: Uuid,
+    is_named: bool,
     open: bool,
 }
 
 impl Profile {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, person: Uuid) -> Self {
-        Self { id: id.into(), name: name.into(), person, open: false }
+        Self { id: id.into(), name: name.into(), person, is_named: false, open: false }
+    }
+
+    /// With the name next to the picture, where there is room for it.
+    pub fn named(mut self) -> Self {
+        self.is_named = true;
+        self
     }
 }
 
@@ -496,9 +529,7 @@ impl RenderOnce for Profile {
         let style = cx.style();
         let radius = style.metrics.control_radius + px(4.);
         let focus = KeyboardFocus::of(&self.id, window, cx);
-        let hovered = hovered(&self.id, window, cx);
-        let lit = self.open || *hovered.read(cx);
-        let over = style.colors.subtle_hover;
+        let none = transparent_black();
         div()
             .id(self.id.clone())
             .role(Role::Button)
@@ -507,18 +538,14 @@ impl RenderOnce for Profile {
             .flex()
             .items_center()
             .justify_center()
-            .size(px(36.))
+            .h(px(36.))
+            .map(|this| if self.is_named { this.gap(px(8.)).px(px(6.)) } else { this.w(px(36.)) })
             .rounded(radius)
             .track_focus(&focus.handle)
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                });
-            })
             .child(Avatar::new(self.name.clone()).of(self.person).size(px(26.)))
+            .when(self.is_named, |this| this.child(div().text_body(&style).child(self.name.clone())))
             .children(focus.ring(radius, &style))
-            .warm(&self.id, lit, move |this, light| this.bg(blend(transparent_black(), over, light)))
+            .lights(self.open, [(none, none), (style.colors.subtle_hover, none)])
     }
 }
 

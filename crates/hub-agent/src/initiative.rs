@@ -17,12 +17,14 @@ use hub_notice::Asked;
 use hub_protocol::ai::{AiEvent, AiUse, Autonomy, IdeaOutcome};
 use jiff::{SignedDuration, Timestamp, ToSpan, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
     account::{Account, WorksFor},
+    backs,
     books::{Books, NewLetter, Origin, from_word},
-    chat, clock, ideas, knowledge, tasks, timer, tools, unasked,
+    chat, clock, handling, ideas, knowledge, tasks, timer, tools,
 };
 
 /// How often it is asked whether the moment is right, which only takes a look into the books.
@@ -195,8 +197,9 @@ pub async fn run(account: Arc<Account>) {
         tokio::time::sleep(TICK).await;
         let looked = async {
             ideas::forget_old_ones(&account).await?;
-            unasked::forget_old_ones(&account).await?;
+            backs::forget_old_ones(&account).await?;
             tasks::forget_old_ones(&account).await?;
+            handling::forget_old_ones(&account).await?;
             let moment = Moment::now(&account).await?;
             if moment.is_day() {
                 ideas::say_what_waited(&account).await?;
@@ -248,8 +251,10 @@ impl Moment {
         let pool = &account.books.pool;
         let autonomy = account.autonomy();
         let (looked_at, has_news): (Option<SqlTimestamp>, bool) = sqlx::query_as(
-            "select looked_at, exists (select from happenings where looked_at is null or at > looked_at)
-             from settings",
+            "select looked_at, exists (
+                 select from happenings where (looked_at is null or at > looked_at)
+                     and not exists (select from arrivals a where a.id = happenings.thing)
+             ) from settings",
         )
         .fetch_one(pool)
         .await?;
@@ -381,15 +386,16 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     let today = zone.to_datetime(now).date();
     let people = account.home.home.people().await?;
     let whom = match account.works_for {
-        WorksFor::Person { person, .. } => {
-            people.iter().find(|one| one.id == person).map(|one| one.name.clone()).unwrap_or_default()
-        }
+        WorksFor::Person { .. } => account.whom().await?,
         _ => "everyone at home".into(),
     };
 
     let mut news: Vec<(SqlTimestamp, String)> = sqlx::query_as(
+        // What came in and is handled needs no second look.
         "select at, text from happenings, settings
-         where looked_at is null or at > looked_at order by happenings.id desc limit $1",
+         where (looked_at is null or at > looked_at)
+             and not exists (select from arrivals a where a.id = happenings.thing)
+         order by happenings.id desc limit $1",
     )
     .bind(MOST_NEWS)
     .fetch_all(pool)
@@ -487,20 +493,24 @@ async fn begin(account: &Arc<Account>, lead: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Whether one more call would be too much looking up on the web for something nobody asked for. `earlier` are the tools
-/// used so far, including those of the same step.
-pub fn has_seen_enough<'a>(earlier: impl Iterator<Item = &'a str>, tool: &str) -> bool {
-    let cost = |tool: &str| match tool {
+/// Whether one more call would be too much looking up on the web for something nobody asked for. `earlier` are the calls
+/// so far, with their inputs, including those of the same step.
+pub fn has_seen_enough<'a>(earlier: impl Iterator<Item = (&'a str, &'a Value)>, (tool, input): (&str, &Value)) -> bool {
+    let cost = |tool: &str, input: &Value| match tool {
         // A search reads several pages.
         tools::SEARCH_WEB => 2,
-        _ if tool.contains("web") || tool.starts_with("browser_") => 1,
+        tools::OPEN => tools::opened_addresses(input).count(),
+        _ if tool.starts_with("browser_") => 1,
         _ => 0,
     };
-    cost(tool) > 0 && earlier.map(cost).sum::<usize>() + cost(tool) > MOST_LOOKUPS
+    let next = cost(tool, input);
+    next > 0 && earlier.map(|(tool, input)| cost(tool, input)).sum::<usize>() + next > MOST_LOOKUPS
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn at(text: &str) -> Timestamp {
@@ -566,11 +576,15 @@ mod tests {
 
     #[test]
     fn it_does_not_look_up_too_much_for_an_idea() {
-        let used = |tools: &[&'static str], next: &str| has_seen_enough(tools.iter().copied(), next);
-        assert!(!used(&["search_web", "search_web", "query", "web_fetch", "web_fetch", "web_fetch"], "web_fetch"));
-        assert!(used(&["search_web", "search_web", "web_fetch", "web_fetch", "web_fetch", "web_fetch"], "web_fetch"));
-        assert!(used(&["search_web", "search_web", "search_web", "web_fetch"], "search_web"));
-        assert!(!used(&["search_web"; 9], "query"), "the home costs nothing");
+        let page = json!({ "what": ["https://a.example"] });
+        let used = |tools: &[&'static str], next: &str, input: &Value| {
+            has_seen_enough(tools.iter().map(|tool| (*tool, &page)), (next, input))
+        };
+        assert!(!used(&["search_web", "search_web", "query", "open", "open", "open"], "open", &page));
+        assert!(used(&["search_web", "search_web", "open", "open", "open", "open"], "open", &page));
+        assert!(used(&["search_web", "search_web", "search_web", "open"], "search_web", &Value::Null));
+        let home = json!({ "what": ["The boiler", "tasks"] });
+        assert!(!used(&["search_web"; 9], "open", &home), "the home costs nothing");
     }
 
     #[test]

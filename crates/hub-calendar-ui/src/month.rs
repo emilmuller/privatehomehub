@@ -182,7 +182,7 @@ fn week(
                 Some(icon) => icon.into_any_element(),
                 None => {
                     let dot = div().flex_none().size(px(7.)).rounded_full();
-                    dot.bg(tints.of(occurrence, cx).solid).into_any_element()
+                    dot.bg(tints.of(occurrence, cx).plain).into_any_element()
                 }
             }
         });
@@ -286,7 +286,7 @@ fn day_cell(
         .h_full()
         .border_l_1()
         .border_color(c.divider)
-        .when(weekend || outside, |this| this.bg(c.subtle_pressed.opacity(0.6)))
+        .when(weekend || outside, |this| this.bg(c.subtle_hover.opacity(0.4)))
         .hover(|this| this.bg(c.subtle_hover))
         .when(day == page.day && !is_today, |this| this.bg(c.selected))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
@@ -347,7 +347,7 @@ fn day_cell(
                 .rounded_full()
                 .letters(style.metrics.caption)
                 .text_color(color)
-                .when(is_today, |this| this.bg(c.accent).font_weight(gpui_kit::FontWeight::SEMIBOLD))
+                .when(is_today, |this| this.bg(c.accent_ground).font_weight(gpui_kit::FontWeight::SEMIBOLD))
                 .when(!is_today, |this| this.hover(|this| this.bg(c.subtle_hover)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -410,7 +410,7 @@ fn chip(
             .bg(tint.solid)
             .text_color(tint.on_solid)
             .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .hover(|this| this.opacity(0.88))
+            .hover(|this| this.bg(tint.solid_hover))
             .shadow_xs()
             .child(crate::tint::name(&occurrence.title))
             .into_any_element();
@@ -422,7 +422,7 @@ fn chip(
         .bg(tint.soft)
         .hover(|this| this.bg(tint.soft_hover))
         .text_color(tint.text)
-        .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(tint.solid))
+        .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(tint.plain))
         .children(icon)
         .child(crate::tint::name(&occurrence.title).font_weight(gpui_kit::FontWeight::MEDIUM))
         .when(page.room.get().0 / 7. > room_for_times(), |this| {

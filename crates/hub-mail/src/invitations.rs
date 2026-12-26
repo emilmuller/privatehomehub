@@ -194,6 +194,11 @@ fn asks(row: &InvitationRow, says: &Invited, me: &Party) -> bool {
     says.method == Method::Request && !row.is_mine && !is_own
 }
 
+/// Whether the person has invited the others.
+fn is_host(row: &InvitationRow, says: &Invited, me: &Party) -> bool {
+    row.is_mine && says.organizer.as_ref().is_some_and(|from| from.address == me.address)
+}
+
 /// What the file knows about an answer that the person gave somewhere else.
 fn said_elsewhere(says: &Invited, me: &Party) -> Option<Answer> {
     says.guests.iter().find(|guest| guest.party.address == me.address)?.answer
@@ -409,21 +414,20 @@ impl Mail {
     /// What came in new mails about events: some ask the person, and some change what they have agreed to.
     pub(crate) async fn go_through_invitations(&self, user: Uuid) -> anyhow::Result<()> {
         let store = self.store(user).await?;
-        let mut viewer = None;
+        let viewer = Viewer { user, person: (self.0.setup.person)(user).await? };
         loop {
             let new = store.new_invitations().await?;
             if new.is_empty() {
                 break;
             }
-            let viewer = match viewer {
-                Some(viewer) => viewer,
-                None => *viewer.insert(Viewer { user, person: (self.0.setup.person)(user).await? }),
-            };
             for row in new {
                 self.go_through_one(viewer, &store, &row).await?;
             }
             self.tell(user, MAIL);
             self.notices_changed(user);
+        }
+        while self.go_through_answers(viewer, &store).await? {
+            self.tell(user, MAIL);
         }
         Ok(())
     }
@@ -512,6 +516,8 @@ impl Mail {
             tracing::warn!("The calendar could not be asked about an invitation: {error}");
             HashMap::new()
         });
+        let uids: Vec<&str> = all.iter().map(|(_, says)| says.uid.as_str()).collect();
+        let hosted = self.hosted_by_name(store, &uids).await?;
         let mut found: HashMap<Uuid, Invitation> = HashMap::new();
         for (row, says) in all {
             let Some(mailbox) = mailboxes.iter().find(|mailbox| mailbox.id == row.mailbox) else { continue };
@@ -525,6 +531,8 @@ impl Mail {
                 InvitationState::Over
             } else if asks(row, &says, &me) {
                 InvitationState::Asks
+            } else if is_host(row, &says, &me) {
+                InvitationState::Hosts
             } else {
                 InvitationState::Offers
             };
@@ -536,7 +544,10 @@ impl Mail {
                 (None, Some(said)) => (Some(said).filter(is_settled).and_then(AnswerRow::answer), Told::Sent),
                 (None, None) => (said_elsewhere(&says, &me), Told::Elsewhere),
             };
-            let is_told = answer.is_some() && state != InvitationState::Offers;
+            let is_told = answer.is_some() && !matches!(state, InvitationState::Offers | InvitationState::Hosts);
+            // Whoever invites others knows more than the mail by now.
+            let its_name = (says.uid.clone(), says.occurrence.clone().unwrap_or_default());
+            let own = hosted.get(&its_name).filter(|_| is_host(row, &says, &me));
             let when = says.next(now, &zone);
             let was = about.before(row).filter(|_| !row.is_cancelled()).and_then(|before| before.says(&zone));
             let was = was.filter(|was| is_moved(&says, was)).map(|was| was.next(now, &zone));
@@ -548,11 +559,11 @@ impl Mail {
                 state,
                 repeats: says.repeats(),
                 from: says.organizer.clone().filter(|from| from.address != me.address),
-                guests: guests.cloned().collect(),
+                guests: own.map_or_else(|| guests.cloned().collect(), |(_, guests)| guests.clone()),
                 link: says.link.clone(),
                 answer,
                 told: is_told.then_some(told),
-                event: its.map(|kept| kept.event),
+                event: its.map(|kept| kept.event).or(own.map(|(event, _)| *event)),
                 was: was.filter(|was| *was != when),
                 when,
                 plans: None,
@@ -620,14 +631,11 @@ impl Mail {
                 self.stop_answer(reader, &store, mail).await?;
                 let Some(to) = shown.from else { return Err(MailError::NotFound) };
                 let content = DraftContent {
-                    mailbox: row.mailbox,
                     to: vec![to],
-                    cc: vec![],
-                    bcc: vec![],
                     subject: subject(said.answer, &shown.details.title),
                     text: said.words.trim().to_owned(),
-                    event: None,
                     answer: Some(said.answer),
+                    ..DraftContent::new(row.mailbox)
                 };
                 let draft = store.add_draft(&content, Some(mail), None).await?;
                 if let Err(error) = self.send(reader, draft, SendDraft::default()).await {
@@ -644,6 +652,7 @@ impl Mail {
             InvitationState::Cancelled => return invalid("This event was cancelled"),
             InvitationState::Outdated => return invalid("There's a newer invitation to this event"),
             InvitationState::Over => return invalid("This event is over"),
+            InvitationState::Hosts => return invalid("You sent this invitation yourself"),
         }
         self.tell(reader.user, MAIL);
         self.notices_changed(reader.user);
@@ -740,16 +749,10 @@ fn subject(answer: Answer, title: &str) -> String {
     format!("{word}: {title}")
 }
 
-/// What an answer says for whoever reads it without a calendar.
-fn in_words(me: &str, answer: Answer, words: &str, says: &Invited, when: &When) -> String {
-    let did = match answer {
-        Answer::Yes => "accepted",
-        Answer::Maybe => "tentatively accepted",
-        Answer::No => "declined",
-    };
-    let who = if me.trim().is_empty() { "I have".to_owned() } else { format!("{} has", me.trim()) };
+/// When something is, for somebody who can be anywhere.
+pub(crate) fn written(when: &When) -> String {
     let day = |at: DateTime| at.strftime("%A, %-d %B %Y").to_string();
-    let mut time = match when {
+    match when {
         When::Days { first, last } if first == last => day(first.to_datetime(Time::midnight())),
         When::Days { first, last } => {
             format!("{} to {}", day(first.to_datetime(Time::midnight())), day(last.to_datetime(Time::midnight())))
@@ -759,7 +762,18 @@ fn in_words(me: &str, answer: Answer, words: &str, says: &Invited, when: &When) 
             let (from, to) = (start.strftime("%H:%M"), end.strftime("%H:%M"));
             format!("{}, {from} to {ends}{to} ({time_zone})", day(*start))
         }
+    }
+}
+
+/// What an answer says for whoever reads it without a calendar.
+fn in_words(me: &str, answer: Answer, words: &str, says: &Invited, when: &When) -> String {
+    let did = match answer {
+        Answer::Yes => "accepted",
+        Answer::Maybe => "tentatively accepted",
+        Answer::No => "declined",
     };
+    let who = if me.trim().is_empty() { "I have".to_owned() } else { format!("{} has", me.trim()) };
+    let mut time = written(when);
     if let Some(repeats) = says.repeats() {
         time += &format!("\n{repeats}");
     }
@@ -810,6 +824,7 @@ mod tests {
             away: None,
             loads_pictures: false,
             syncs_drafts: false,
+            follows_up: false,
         }
     }
 

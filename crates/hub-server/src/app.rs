@@ -18,13 +18,13 @@ use hub_contacts::Contacts;
 use hub_crypto::password::PasswordServer;
 use hub_day::Days;
 use hub_facts::Facts;
+use hub_features::Features;
 use hub_files::Files;
 use hub_front::Fronts;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_live::{Live, To};
-use hub_look::Looks;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -44,7 +44,7 @@ use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
 use crate::{
-    addresses,
+    access, addresses,
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
@@ -68,6 +68,7 @@ pub struct App {
     pub connections: Connections,
     pub contacts: Contacts,
     pub facts: Facts,
+    pub features: Features,
     pub history: History,
     pub screens: Screens,
     pub agents: Agents,
@@ -77,7 +78,6 @@ pub struct App {
     pub mail: Mail,
     pub posts: Posts,
     pub notices: Notices,
-    pub looks: Looks,
     pub fronts: Fronts,
     pub days: Days,
     pub sources: Sources,
@@ -169,6 +169,7 @@ pub fn router(app: &App) -> Router {
         .merge(arrivals::router())
         .merge(manage::router())
         .merge(circles::router())
+        .merge(access::router())
         .merge(emergency::router())
         .merge(place::router())
         .merge(start_by_itself::router())
@@ -178,6 +179,7 @@ pub fn router(app: &App) -> Router {
         .with_state(app.clone());
     let small_requests = own
         .merge(hub_contacts::router(gate.clone(), app.contacts.clone()))
+        .merge(hub_features::router(gate.clone(), app.features.clone()))
         .merge(hub_facts::router(gate.clone(), app.facts.clone()))
         .merge(hub_changes::router(gate.clone(), app.history.clone()))
         .merge(hub_weather::router(
@@ -193,7 +195,6 @@ pub fn router(app: &App) -> Router {
         .merge(hub_papers::router(gate.clone(), app.papers.clone()))
         .merge(hub_notice::router(gate.clone(), app.notices.clone()))
         .merge(hub_accounts::router(gate.clone(), app.connections.clone()))
-        .merge(hub_look::router(gate.clone(), app.looks.clone()))
         .merge(hub_front::router(gate.clone(), app.fronts.clone()))
         .merge(hub_day::router(gate.clone(), app.days.clone()))
         .merge(hub_sources::router(gate.clone(), app.sources.clone()))

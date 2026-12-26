@@ -68,6 +68,15 @@ impl Shareable for SharedAlbums {
         })
     }
 
+    /// Albums, and what else shows a set of photos, such as a post.
+    fn around(&self, _: Sharer, id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<(String, Uuid)>>> {
+        let sets = sqlx::query_as(
+            "select $2, album from album_items where item = $1
+             union all select s.area, s.id from set_items i join sets s on s.id = i.set_id where i.item = $1",
+        );
+        Box::pin(async move { Ok(sets.bind(id).bind(ALBUMS).fetch_all(&self.0.0.pool).await?) })
+    }
+
     fn concerns(&self, topic: &str) -> bool {
         matches!(topic, "albums" | "files")
     }
@@ -129,6 +138,17 @@ impl Shareable for SharedFiles {
             let viewer = self.0.viewer(sharer.account, sharer.person, false).await.map_err(refused)?;
             self.0.show_item_to(&viewer, id, audience).await.map_err(refused)
         })
+    }
+
+    /// The folders it is in, the closest first.
+    fn around(&self, _: Sharer, id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<(String, Uuid)>>> {
+        let folders = sqlx::query_as(
+            "with recursive up as (
+                 select id, parent, 0 as height from items where id = $1
+                 union all select o.id, o.parent, up.height + 1 from items o join up on o.id = up.parent
+             ) select $2, id from up where height > 0 order by height",
+        );
+        Box::pin(async move { Ok(folders.bind(id).bind(FILES).fetch_all(&self.0.0.pool).await?) })
     }
 
     fn concerns(&self, topic: &str) -> bool {

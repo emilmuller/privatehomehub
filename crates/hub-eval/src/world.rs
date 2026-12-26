@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     path::Path,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, bail};
@@ -17,8 +17,8 @@ use hub_client::{
         Audience, HubLink, Location,
         accounts::NewAccount,
         ai::{
-            AiPart, Answer, Content, ConversationDetails, ConversationState, EntryBody, NewConversation, NewMessage,
-            Preview, WaitsFor,
+            AiPart, Answer, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, EntryBody,
+            NewConversation, NewMessage, Preview, WaitsFor,
         },
         mail::{MailAccess, MailboxDetails},
         screens::{Look, Part, Touch},
@@ -38,6 +38,9 @@ pub const TIME_ZONE: &str = "Europe/Oslo";
 
 /// Where Emil gets mail, once he has a mailbox.
 const ADDRESS: &str = "emil@post.example";
+
+/// How long the answer of a helper takes at most to get to the one who started it.
+const ARRIVES: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Serialize)]
 pub struct Check {
@@ -60,6 +63,8 @@ pub struct World {
     /// What the AI asked permission for, which it always gets, and the ones it asked because it did not know something.
     pub asked: Vec<String>,
     pub questions: Vec<String>,
+    /// How long people waited for the AI.
+    pub waited: Duration,
     /// The changes that it showed first, which people always apply.
     pub previews: Vec<Preview>,
     /// What the last answer shows besides its words.
@@ -90,6 +95,7 @@ pub struct World {
 #[derive(Default)]
 pub struct Steps {
     pub count: usize,
+    pub helpers: usize,
     pub usage: Usage,
 }
 
@@ -120,6 +126,7 @@ impl World {
             kept: false,
             weather_service: None,
             sign_in_service: None,
+            issue_service: None,
             mail_service: Some(post.address().into()),
             // No question needs a map, and the real one is large.
             map: Some("http://127.0.0.1:9/no.pmtiles".into()),
@@ -150,6 +157,7 @@ impl World {
             checks: Vec::new(),
             asked: Vec::new(),
             questions: Vec::new(),
+            waited: Duration::ZERO,
             previews: Vec::new(),
             shown: String::new(),
             looks: Vec::new(),
@@ -196,21 +204,35 @@ impl World {
     // Mail
 
     /// Emil gets a mailbox, and the AI may do this much with it.
-    pub async fn mailbox(&self, access: MailAccess) -> anyhow::Result<()> {
+    pub async fn mailbox(&self, access: MailAccess) -> anyhow::Result<Uuid> {
         let password = "password".to_owned();
         self.post.add_mailbox(ADDRESS, &password);
         let mailbox = self.emil.add_mailbox(&NewAccount::mailbox(ADDRESS, &password)).await?;
         self.emil.change_mailbox(mailbox.id, &MailboxDetails { access, ..mailbox.details }).await?;
-        Ok(())
+        Ok(mailbox.id)
     }
 
     /// Somebody writes to Emil.
     pub fn deliver(&self, from: &str, subject: &str, text: &str) {
+        self.deliver_with(from, subject, text, None);
+    }
+
+    /// The same with a PDF, by its name.
+    pub fn deliver_with(&self, from: &str, subject: &str, text: &str, pdf: Option<(&str, &[u8])>) {
         let now = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
         let id = Uuid::now_v7();
+        let words = format!("Content-Type: text/plain; charset=utf-8\n\n{text}\n");
+        let content = match pdf {
+            Some((name, bytes)) => format!(
+                "MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"parts\"\n\n--parts\n{words}\n--parts\n\
+                 Content-Type: application/pdf; name=\"{name}\"\nContent-Disposition: attachment; filename=\"{name}\"\n\
+                 Content-Transfer-Encoding: base64\n\n{}\n--parts--\n",
+                BASE64_STANDARD.encode(bytes)
+            ),
+            None => words,
+        };
         let mail = format!(
-            "From: {from}\nTo: Emil Müller <{ADDRESS}>\nSubject: {subject}\nMessage-ID: <{id}@x.example>\nDate: {now}\n\
-             Content-Type: text/plain; charset=utf-8\n\n{text}\n"
+            "From: {from}\nTo: Emil Müller <{ADDRESS}>\nSubject: {subject}\nMessage-ID: <{id}@x.example>\nDate: {now}\n{content}"
         );
         self.post.deliver(ADDRESS, &mail);
     }
@@ -242,45 +264,77 @@ impl World {
         Ok(())
     }
 
-    /// Waits until the AI is done. Answers its questions the way a busy person does.
+    /// Waits until the AI and its helpers are done. Answers its questions the way a busy person does.
     pub async fn finish(&mut self, chat: Uuid) -> anyhow::Result<String> {
+        let began = Instant::now();
+        let answer = self.until_done(chat).await;
+        self.waited += began.elapsed();
+        answer
+    }
+
+    async fn until_done(&mut self, chat: Uuid) -> anyhow::Result<String> {
+        let mut quiet_since = None;
         loop {
+            let helpers = self.helpers(chat).await?;
+            for helper in helpers.iter().filter(|helper| helper.state == ConversationState::Waiting) {
+                self.answer(&self.emil.ai().conversation(helper.id).await?).await?;
+            }
+            let is_busy =
+                |one: &Conversation| matches!(one.state, ConversationState::Working | ConversationState::Waiting);
             let details = self.emil.ai().conversation(chat).await?;
             match details.conversation.state {
-                ConversationState::Idle if details.queued.is_empty() => {
-                    self.did = actions(&details);
-                    self.look_at_pieces(&details).await?;
-                    let texts = last_texts(&details);
-                    self.ending = texts.last().cloned().unwrap_or_default();
-                    return Ok(texts.join("\n\n"));
+                ConversationState::Idle if details.queued.is_empty() && !helpers.iter().any(is_busy) => {
+                    // What a helper says arrives a moment after it is done, and then the AI goes on.
+                    let quiet = quiet_since.get_or_insert_with(Instant::now).elapsed();
+                    if helpers.is_empty() || quiet > ARRIVES {
+                        self.did = actions(&details);
+                        self.look_at_pieces(&details).await?;
+                        let texts = last_texts(&details);
+                        self.ending = texts.last().cloned().unwrap_or_default();
+                        return Ok(texts.join("\n\n"));
+                    }
                 }
                 ConversationState::Failed => {
                     bail!("the AI gave up: {}", details.conversation.problem.unwrap_or_default())
                 }
-                ConversationState::Waiting => {
-                    for call in &details.calls {
-                        let answer = match &call.waits_for {
-                            Some(WaitsFor::Approval { question, details, .. }) => {
-                                self.asked.push(format!("{question} {details}"));
-                                Answer::AllowOnce
-                            }
-                            Some(WaitsFor::Preview { preview, .. }) => {
-                                self.previews.push(preview.clone());
-                                Answer::AllowOnce
-                            }
-                            Some(WaitsFor::Question { question, .. }) => {
-                                self.questions.push(question.clone());
-                                Answer::Text { text: "You decide, just do what you think is best.".into() }
-                            }
-                            _ => continue,
-                        };
-                        self.emil.ai().answer(call.id, &answer).await?;
+                state => {
+                    quiet_since = None;
+                    if state == ConversationState::Waiting {
+                        self.answer(&details).await?;
                     }
                 }
-                _ => {}
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+    }
+
+    /// Those who work for this conversation, also the ones that are done.
+    async fn helpers(&self, chat: Uuid) -> anyhow::Result<Vec<Conversation>> {
+        let mut all = self.emil.ai().conversations().await?;
+        all.retain(|one| one.kind == ConversationKind::Helper && one.parent == Some(chat));
+        Ok(all)
+    }
+
+    async fn answer(&mut self, details: &ConversationDetails) -> anyhow::Result<()> {
+        for call in &details.calls {
+            let answer = match &call.waits_for {
+                Some(WaitsFor::Approval { question, details, .. }) => {
+                    self.asked.push(format!("{question} {details}"));
+                    Answer::AllowOnce
+                }
+                Some(WaitsFor::Preview { preview, .. }) => {
+                    self.previews.push(preview.clone());
+                    Answer::AllowOnce
+                }
+                Some(WaitsFor::Question { question, .. }) => {
+                    self.questions.push(question.clone());
+                    Answer::Text { text: "You decide, just do what you think is best.".into() }
+                }
+                _ => continue,
+            };
+            self.emil.ai().answer(call.id, &answer).await?;
+        }
+        Ok(())
     }
 
     /// Lets whoever judges know what the AI did in a conversation that it began by itself.
@@ -313,7 +367,7 @@ impl World {
         self.seen = self.pictures.len();
         for look in self.looks.iter().filter(|look| format!("{look:?}").contains("Design(")) {
             let words = |part: &Part| hub_screens::outline(&Look { parts: vec![part.clone()], ..Look::default() });
-            self.pictures.extend(hub_snapshot::picture(&look.parts, &words));
+            self.pictures.extend(hub_snapshot::picture(&look.parts, &words, &hub_snapshot::Shots::new()));
         }
         Ok(())
     }
@@ -549,6 +603,8 @@ impl World {
                  from entries e join conversations c on c.id = e.conversation_id order by c.id, e.id",
             );
             let mut last = None;
+            let count = "select count(*) from conversations where kind = 'helper'";
+            steps.helpers += sqlx::query_scalar::<_, i64>(count).fetch_one(&mut books).await? as usize;
             for (conversation, title, kind, body) in entries.fetch_all(&mut books).await? {
                 if last.replace(conversation) != Some(conversation) {
                     text.push_str(&format!("\n# {person}: {title}\n"));

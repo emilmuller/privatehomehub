@@ -157,7 +157,7 @@ pub fn next_mark(page: &WikiPage, after: Option<u32>) -> String {
     like.replace("[x]", "[ ]").replace("[X]", "[ ]")
 }
 
-fn heading(text: &str) -> Option<usize> {
+pub fn heading(text: &str) -> Option<usize> {
     let level = text.bytes().take_while(|letter| *letter == b'#').count();
     ((1..=6).contains(&level) && text[level..].starts_with(' ')).then_some(level)
 }
@@ -320,6 +320,7 @@ mod tests {
                 changed_at: Timestamp::UNIX_EPOCH,
                 changed_by: None,
                 always: false,
+                applies_to: None,
                 lines: 0,
                 open: 0,
             },

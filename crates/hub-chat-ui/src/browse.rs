@@ -201,7 +201,7 @@ impl Render for Browse {
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         let choose = Button::new("choose", "Select folder")
             .primary()
-            .disabled(!self.can_choose())
+            .needs((!self.can_choose()).then_some("Select a folder"))
             .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx)));
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()

@@ -39,8 +39,8 @@ use tokio::sync::{mpsc::UnboundedReceiver, watch::Receiver};
 use uuid::Uuid;
 
 pub use effects::open_effects;
-pub use guests::{MeetingLink, can_join, change_meeting, meet, plan_meeting};
-pub use ringing::GREEN;
+pub use guests::{MeetingLink, can_join, change_meeting, meet, meeting_link, plan_meeting};
+pub use ringing::green;
 pub use settings::CALL_SETTINGS;
 
 /// Set this to try calls with made-up sound and pictures. No microphone and no camera is opened then. If it is the path of

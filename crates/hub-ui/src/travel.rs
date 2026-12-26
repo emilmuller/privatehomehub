@@ -1,9 +1,10 @@
-//! What somebody clicks goes along to the page that it opens: the picture of a person flies from its card to its place on
-//! their page, and back again. So people see where they went, and that it's still about the same.
+//! What somebody clicks grows into the page that it opens, as a photo does on a Mac: the cover of an album goes from its
+//! card to the top of the album, and back again. It only comes from what was clicked. A page that opens from somewhere
+//! else, such as a sidebar, is simply there, even if its cover was to be seen on the page before.
 //!
 //! ```ignore
 //! // On both pages, each with the size that it has there.
-//! travels(id, size(px(48.), px(48.)), move |size, _, _| Avatar::new(name).of(id).size(size.width))
+//! travels(album, size(relative(1.), relative(1.)), move |size, window, cx| cover.draw(size, window, cx))
 //! ```
 
 use std::{
@@ -15,18 +16,22 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Length, Pixels,
-    Point, Size, Style, Window, WindowId, bounds, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, Clicked, ElementId, GlobalElementId, InspectorElementId, LayoutId, Length,
+    Pixels, Size, Style, Window, WindowId, bounds, point, px, size,
 };
 
-use crate::motion::{GLIDE, mix};
+use crate::motion::{Moves as _, PHOTO_OPENS, mix};
 
 /// After this long it is so close that nobody sees a difference.
-pub(crate) const TRIP: Duration = Duration::from_millis(330);
+pub(crate) const TRIP: Duration = Duration::from_millis(250);
+
+/// What opens later than this after a click has nothing to do with it, or took so long that nobody expects it to move.
+const SOON: Duration = Duration::from_secs(1);
 
 /// Something that is on one page and on the next, and goes from the one place to the other. `key` says what it is, and is
 /// the same on both. `draw` gets the size that it has on the way, so it is for what looks right in every size: a picture,
-/// an icon, a cover with a name on it. Use it where the one place is gone when the other comes, and not for two that stay side by side.
+/// a cover with a name on it. Use it where the one place is gone when the other comes, and not for two that stay side by
+/// side. Small signs in a list or at the top of a page don't travel, because nothing does that on a Mac either.
 pub fn travels<E: IntoElement>(
     key: impl Into<ElementId>,
     size: Size<impl Into<Length> + Clone + std::fmt::Debug + Default + PartialEq>,
@@ -49,11 +54,14 @@ pub struct Travels {
 }
 
 /// One of the places where something is. Gpui keeps it for as long as it is there.
-#[derive(Default)]
 struct Place {
+    /// The path of the element that draws it.
+    id: String,
     /// Where it is in the last frame, if somebody can see it there, which is somewhere on the way while it travels.
     shown: Cell<Option<Bounds<Pixels>>>,
     trip: RefCell<Option<Trip>>,
+    /// The place it came from, where it goes back to.
+    came_from: RefCell<Option<String>>,
 }
 
 /// What there is to draw in a place.
@@ -82,14 +90,6 @@ thread_local! {
     static PLACES: RefCell<HashMap<(WindowId, ElementId), Vec<Weak<Place>>>> = RefCell::default();
 }
 
-/// How much of the way it has gone after so many seconds. It follows a spring that goes a little too far and comes back.
-pub(crate) fn share(seconds: f32) -> f32 {
-    let (frequency, damping) = GLIDE.canonical();
-    let swing = frequency * (1. - damping * damping).max(0.).sqrt();
-    let turned = swing * seconds;
-    1. - (-damping * frequency * seconds).exp() * (turned.cos() + damping * frequency / swing * turned.sin())
-}
-
 fn between(from: Bounds<Pixels>, to: Bounds<Pixels>, share: f32) -> Bounds<Pixels> {
     let mix = |from: Pixels, to: Pixels| px(mix(from.into(), to.into(), share));
     // Something that goes too far doesn't get smaller than nothing.
@@ -101,17 +101,25 @@ fn between(from: Bounds<Pixels>, to: Bounds<Pixels>, share: f32) -> Bounds<Pixel
 }
 
 impl Place {
-    /// Goes on a trip from where the same thing was until now, if somebody could see it there. Out of several places it's
-    /// the one next to the pointer, because that is the one they clicked.
-    fn arrive(self: &Rc<Self>, others: &mut Vec<Weak<Self>>, pointer: Point<Pixels>, now: Instant) {
+    fn new(id: String) -> Rc<Self> {
+        Rc::new(Self { id, shown: Cell::default(), trip: RefCell::default(), came_from: RefCell::default() })
+    }
+
+    /// Goes on a trip from where the same thing was until now, if somebody just clicked it there, or if it came there
+    /// from here.
+    fn arrive(self: &Rc<Self>, others: &mut Vec<Weak<Self>>, clicked: Option<Clicked>, now: Instant) {
         others.retain(|other| other.strong_count() > 0);
-        let all: Vec<_> = others.iter().filter_map(Weak::upgrade).collect();
-        // Where it is in several places on a page, it goes to the first one, and is in the others already.
-        let seen =
-            all.iter().filter(|other| !other.is_empty(others)).filter_map(|other| Some((other.shown.get()?, other)));
-        let away = |from: &Bounds<Pixels>| f32::from((from.center() - pointer).magnitude() as f32);
-        if let Some((from, left)) = seen.min_by(|(one, _), (other, _)| away(one).total_cmp(&away(other))) {
-            *self.trip.borrow_mut() = Some(Trip { from, left: Rc::downgrade(left), since: now });
+        let clicked = clicked.filter(|clicked| now.saturating_duration_since(clicked.at) < SOON);
+        let from = others.iter().filter_map(Weak::upgrade).find_map(|other| {
+            // Where it is in several places on a page, it goes to the first one, and is in the others already.
+            let from = other.shown.get().filter(|_| !other.is_empty(others))?;
+            let goes_back = other.came_from.borrow().as_ref() == Some(&self.id);
+            let was_clicked = clicked.is_some_and(|clicked| clicked.bounds.contains(&from.center()));
+            (goes_back || was_clicked).then_some((from, other))
+        });
+        if let Some((from, left)) = from {
+            *self.trip.borrow_mut() = Some(Trip { from, left: Rc::downgrade(&left), since: now });
+            *self.came_from.borrow_mut() = Some(left.id.clone());
         }
         others.push(Rc::downgrade(self));
     }
@@ -128,7 +136,7 @@ impl Place {
     fn on_the_way(&self, to: Bounds<Pixels>, now: Instant) -> Option<Bounds<Pixels>> {
         let mut trip = self.trip.borrow_mut();
         let at = trip.as_ref().filter(|trip| !trip.is_over());
-        let at = at.map(|trip| between(trip.from, to, share(now.duration_since(trip.since).as_secs_f32())));
+        let at = at.map(|trip| between(trip.from, to, PHOTO_OPENS.share(now.duration_since(trip.since))));
         if at.is_none() {
             *trip = None;
         }
@@ -171,10 +179,11 @@ impl Element for Travels {
         let (now, draw) = (Instant::now(), self.draw.take()?);
         let key = (window.window_handle().window_id(), self.key.clone());
         let mut others = PLACES.with_borrow_mut(|places| places.remove(&key)).unwrap_or_default();
-        let place = window.with_element_state(id?, |known: Option<Rc<Place>>, window| {
+        let id = id?;
+        let place = window.with_element_state(id, |known: Option<Rc<Place>>, window| {
             let place = known.unwrap_or_else(|| {
-                let place = Rc::<Place>::default();
-                place.arrive(&mut others, window.mouse_position(), now);
+                let place = Place::new(id.to_string());
+                place.arrive(&mut others, window.last_clicked(), now);
                 place
             });
             (place.clone(), place)
@@ -229,71 +238,53 @@ mod tests {
         bounds(point(px(left), px(0.)), size(px(wide), px(wide)))
     }
 
-    #[test]
-    fn it_goes_from_the_old_place_to_the_new_one() {
-        let (start, mut places) = (Instant::now(), Vec::new());
-        let card = Rc::new(Place::default());
-        card.arrive(&mut places, point(px(0.), px(0.)), start);
-        assert!(card.on_the_way(at(0., 48.), start).is_none(), "it was there first");
-        card.shown.set(Some(at(0., 48.)));
-        let page = Rc::new(Place::default());
-        page.arrive(&mut places, point(px(0.), px(0.)), start);
-        assert!(card.is_empty(&places) && !page.is_empty(&places));
-        assert_eq!(page.on_the_way(at(300., 112.), start), Some(at(0., 48.)));
-        let half = page.on_the_way(at(300., 112.), start + TRIP / 3).unwrap();
-        assert!(half.left() > px(100.) && half.size.width > px(60.), "{half:?}");
-        let end = page.on_the_way(at(300., 112.), start + TRIP).unwrap();
-        assert!((end.left() - px(300.)).abs() < px(1.), "{end:?}");
+    /// A click on something around it, such as its card.
+    fn click(left: f32, wide: f32, at_time: Instant) -> Option<Clicked> {
+        Some(Clicked { bounds: at(left, wide), at: at_time })
     }
 
     #[test]
-    fn it_turns_around_where_it_is() {
-        let (start, mut places) = (Instant::now(), Vec::new());
-        let page = Rc::new(Place::default());
-        page.arrive(&mut places, point(px(0.), px(0.)), start);
-        page.shown.set(Some(at(120., 80.)));
-        let card = Rc::new(Place::default());
-        card.arrive(&mut places, point(px(0.), px(0.)), start);
-        assert_eq!(card.on_the_way(at(0., 48.), start), Some(at(120., 80.)));
-    }
-
-    #[test]
-    fn it_comes_from_the_place_that_somebody_clicked() {
-        let (start, mut places) = (Instant::now(), Vec::new());
-        let both = [10., 500.].map(|left| {
-            let place = Rc::new(Place::default());
-            place.arrive(&mut places, point(px(0.), px(0.)), start);
-            (place, left)
-        });
-        for (place, left) in &both {
-            place.shown.set(Some(at(*left, 40.)));
-        }
-        let page = Rc::new(Place::default());
-        page.arrive(&mut places, point(px(505.), px(20.)), start);
-        assert_eq!(page.on_the_way(at(200., 100.), start), Some(at(500., 40.)));
-    }
-
-    #[test]
-    fn it_goes_to_one_place_only() {
-        let (start, mut places) = (Instant::now(), Vec::new());
-        let page = Rc::new(Place::default());
-        page.arrive(&mut places, point(px(0.), px(0.)), start);
-        page.shown.set(Some(at(120., 80.)));
-        let both = [(); 2].map(|()| {
-            let place = Rc::new(Place::default());
-            place.arrive(&mut places, point(px(0.), px(0.)), start);
+    fn it_only_goes_between_what_was_clicked_and_what_that_opened() {
+        let start = Instant::now();
+        let comes = |id: &str, places: &mut Vec<Weak<Place>>, clicked| {
+            let place = Place::new(id.to_owned());
+            place.arrive(places, clicked, start);
             place
-        });
-        assert_eq!(both.map(|place| place.on_the_way(at(0., 48.), start).is_some()), [true, false]);
-    }
+        };
+        let is_on_the_way = |place: &Rc<Place>| place.on_the_way(at(300., 112.), start).is_some();
 
-    #[test]
-    fn nothing_comes_from_where_nobody_saw_it() {
-        let (start, mut places) = (Instant::now(), Vec::new());
-        let gone = Rc::new(Place::default());
-        gone.arrive(&mut places, point(px(0.), px(0.)), start);
-        let page = Rc::new(Place::default());
-        page.arrive(&mut places, point(px(0.), px(0.)), start);
-        assert!(page.on_the_way(at(0., 48.), start).is_none());
+        // It is there first, and then goes to the page that a click on its card opens.
+        let mut places = Vec::new();
+        let on_card = comes("card", &mut places, click(0., 200., start));
+        assert!(!is_on_the_way(&on_card));
+        on_card.shown.set(Some(at(8., 48.)));
+        let on_page = comes("page", &mut places, click(0., 200., start));
+        assert!(on_card.is_empty(&places) && !on_page.is_empty(&places));
+        assert_eq!(on_page.on_the_way(at(300., 112.), start), Some(at(8., 48.)));
+        let half = on_page.on_the_way(at(300., 112.), start + TRIP / 3).unwrap();
+        assert!(half.left() > px(100.) && half.size.width > px(60.), "{half:?}");
+        let end = on_page.on_the_way(at(300., 112.), start + TRIP).unwrap();
+        assert!((end.left() - px(300.)).abs() < px(1.), "{end:?}");
+
+        // A button that goes back is somewhere else, and it turns around where it is. In a second place on that page it
+        // is there already.
+        drop(on_card);
+        on_page.shown.set(Some(at(120., 80.)));
+        let back = comes("card", &mut places, click(600., 20., start));
+        assert_eq!(back.on_the_way(at(8., 48.), start), Some(at(120., 80.)));
+        assert!(!is_on_the_way(&comes("card", &mut places, click(600., 20., start))));
+
+        // From a click in a sidebar, from one long ago, and from where nobody saw it, it doesn't go anywhere.
+        for (shown, clicked) in [
+            (Some(at(8., 48.)), click(600., 200., start)),
+            (Some(at(8., 48.)), None),
+            (Some(at(8., 48.)), start.checked_sub(SOON).and_then(|then| click(0., 200., then))),
+            (None, click(0., 200., start)),
+        ] {
+            let mut places = Vec::new();
+            let on_list = comes("list", &mut places, None);
+            on_list.shown.set(shown);
+            assert!(!is_on_the_way(&comes("page", &mut places, clicked)), "{clicked:?}");
+        }
     }
 }

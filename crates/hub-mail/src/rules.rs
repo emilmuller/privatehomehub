@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::{
     Mail, MailError, Reader, Result,
+    awaiting::come_due,
     content::bare_subject,
     history::{By, note},
     invalid, is_address,
@@ -277,7 +278,7 @@ impl Store {
         Ok(told.rows_affected() > 0)
     }
 
-    /// Brings back what was snoozed until now. Answers whether there was anything, and when the next one comes.
+    /// Brings back what was snoozed until now, and what nobody has answered in time. Answers whether there was anything, and when the next one comes.
     pub(crate) async fn bring_back(&self) -> Result<(bool, Option<Timestamp>)> {
         let mut tx = self.pool.begin().await?;
         let back: Vec<Uuid> = sqlx::query_scalar(
@@ -286,10 +287,13 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         note(&mut tx, &back, &By::new(Author::Hub).did(vec![Did::CameBack])).await?;
+        // After that, because what comes back may still wait for an answer.
+        let (has_overdue, reminder) = come_due(&mut tx).await?;
+        let snoozed: Option<SqlTimestamp> =
+            sqlx::query_scalar("select min(snoozed_until) from threads").fetch_one(&mut *tx).await?;
         tx.commit().await?;
-        let next: Option<SqlTimestamp> =
-            sqlx::query_scalar("select min(snoozed_until) from threads").fetch_one(&self.pool).await?;
-        Ok((!back.is_empty(), next.map(|next| next.to_jiff())))
+        let next = snoozed.map(|next| next.to_jiff()).into_iter().chain(reminder).min();
+        Ok((!back.is_empty() || has_overdue, next))
     }
 }
 
@@ -310,7 +314,10 @@ impl Mail {
         if details.changes.iter().any(|change| matches!(change, Change::Snooze(_))) {
             return invalid("A rule can't snooze emails");
         }
-        if details.changes.iter().any(|change| matches!(change, Change::Done(_))) {
+        if details.changes.iter().any(|change| matches!(change, Change::Remind(_))) {
+            return invalid("A rule can't set reminders");
+        }
+        if details.changes.iter().any(|change| matches!(change, Change::Done(_) | Change::NoToDo(_))) {
             return invalid("A rule can't mark emails as done");
         }
         if details.changes.iter().any(|change| matches!(change, Change::Vouch(_))) {
@@ -537,7 +544,7 @@ impl Mail {
         store.note(&[mail.thread], &By::new(Author::Hub).did(vec![Did::RepliedAway(to.address.clone())])).await
     }
 
-    /// Brings back what was snoozed, now and later.
+    /// Brings back what was snoozed and what nobody has answered, now and later.
     pub(crate) async fn bring_back(&self, user: Uuid) {
         let next = async {
             let (has_changed, next) = self.store(user).await?.bring_back().await?;

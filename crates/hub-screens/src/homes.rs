@@ -26,7 +26,7 @@ use hub_protocol::{
     Audience, HomeOf, ProblemCode, clean_name,
     design::{Drawing, Node, Shape, Span},
     homes::{Access, SCREENS},
-    screens::{Act, Button, Column, Form, Item, Look, Part, Screen, TableRow, Tag, Touch},
+    screens::{Act, Button, Column, Form, Item, Look, NamedAct, OnDevice, Part, Screen, TableRow, Tag, Touch},
 };
 use hub_web::{ApiError, Body};
 use jiff::tz::TimeZone;
@@ -149,7 +149,7 @@ async fn visit(
 impl Screens {
     /// Somebody from another home looks at a page of this one, or does something there.
     async fn visited(&self, from: &FromHome, id: Uuid, visit: Visit) -> Result<Look, ScreenError> {
-        let Visit { touch: Touch { state, act, on, time_zone }, name } = visit;
+        let Visit { touch: Touch { state, act, on, time_zone, .. }, name } = visit;
         let given = self.homes.given(from.id, SCREENS, &id.to_string()).await?.ok_or(ScreenError::NotFound)?;
         let can_edit = given.access == Access::Edit;
         if on.is_some() || (act.is_some() && !can_edit) {
@@ -209,6 +209,7 @@ impl Screens {
                     about: format!("Shared by {}", home.name),
                     audience: Audience::Home,
                     others: vec![],
+                    everything: None,
                     page: true,
                     element: None,
                     adds: vec![],
@@ -303,7 +304,7 @@ fn waits() -> Look {
 /// What may be seen of a page in another home than its own.
 fn outward(look: Look, can_edit: bool) -> Look {
     let guest = Guest { can_edit };
-    Look { parts: guest.parts(look.parts), state: look.state, say: look.say }
+    Look { parts: guest.parts(look.parts), state: look.state, say: look.say, may_share: vec![] }
 }
 
 struct Guest {
@@ -357,6 +358,11 @@ impl Guest {
             | Part::Slider { .. }
             | Part::Divider) => part,
             Part::Design(node) => Part::Design(Box::new(self.node(*node))),
+            Part::OnDevice(program) => {
+                let act = |one: NamedAct| Some(NamedAct { act: self.press(Some(one.act))?, name: one.name });
+                let acts = program.acts.into_iter().filter_map(act).collect();
+                Part::OnDevice(Box::new(OnDevice { acts, waits: true, ..*program }))
+            }
             Part::Event { .. }
             | Part::Agenda { .. }
             | Part::Photos { .. }
@@ -392,9 +398,14 @@ impl Guest {
     }
 
     fn item(&self, item: Item) -> Item {
-        let mut tags = item.tags;
+        let mut tags: Vec<Tag> = item.tags.into_iter().map(|tag| Tag { press: self.press(tag.press), ..tag }).collect();
         // Somebody here can have the same name, and this is not their portrait.
-        tags.extend(item.person.into_iter().chain(item.people).map(|text| Tag { text, color: None }));
+        tags.extend(item.person.into_iter().chain(item.people).map(|text| Tag {
+            text,
+            color: None,
+            icon: None,
+            press: None,
+        }));
         Item {
             tags,
             person: None,
@@ -426,12 +437,13 @@ impl Guest {
 
     fn act(&self, act: Act) -> Option<Act> {
         match act {
-            Act::Run { .. } => self.can_edit.then_some(act),
+            // What others have here is not a part of what somebody shares.
+            Act::Run { at, .. } => (self.can_edit && at.is_none()).then_some(act),
             Act::Set { .. } => Some(act),
             Act::Link(ref address) => hub_design::is_safe_link(address).then_some(act),
             Act::Form(form) => self.form(*form).map(|form| Act::Form(Box::new(form))),
             // The assistant here does not take orders from there, and nothing else here is theirs to open or share.
-            Act::Ask(_) | Act::Screen(_) | Act::Share { .. } => None,
+            Act::Ask(_) | Act::Screen(_) | Act::Share { .. } | Act::Open(_) => None,
         }
     }
 }

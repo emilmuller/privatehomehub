@@ -3,7 +3,7 @@
 use gpui_kit::SharedString;
 use hub_client::protocol::{
     activity::Sent,
-    ai::{Absence, Cost, CostOf, Instead, Made},
+    ai::{Absence, AiChoice, Cost, CostOf, Instead, Made},
 };
 
 /// Which model it was, how many milliseconds all of it took and what it cost, in a few words.
@@ -30,6 +30,14 @@ pub fn in_short(made: &[Made], took: u64) -> Option<SharedString> {
         words.push_str(&format!(" · {}", price(dollars)));
     }
     Some(words.into())
+}
+
+/// Which model it was, and whether anything left the home for it.
+pub fn name_of(by: &AiChoice) -> String {
+    match by.at_home {
+        true => format!("{} (local)", by.name),
+        false => format!("{} ({}, cloud)", by.name, by.provider),
+    }
 }
 
 /// What left the home, one line for each thing and where it went: `duckduckgo.com: Web search: “…”`.
@@ -86,7 +94,7 @@ pub fn costs(made: &[Made]) -> Vec<SharedString> {
 fn thousands(count: u64) -> String {
     let digits = count.to_string();
     let parts: Vec<&str> = digits.as_bytes().rchunks(3).rev().filter_map(|part| str::from_utf8(part).ok()).collect();
-    parts.join("\u{202f}")
+    parts.join("\u{a0}")
 }
 
 pub fn price(dollars: f64) -> String {
@@ -100,35 +108,39 @@ fn in_parts_of_a_cent(dollars: f64) -> String {
 
 /// The same for each model, with everything there is to know.
 pub fn in_full(made: &[Made]) -> Vec<SharedString> {
-    let mut all: Vec<(Made, usize)> = Vec::new();
+    let mut all: Vec<Made> = Vec::new();
     for one in made {
-        match all.iter_mut().find(|(sum, _)| sum.by == one.by) {
-            Some((sum, times)) => {
+        match all.iter_mut().find(|sum| sum.by == one.by) {
+            Some(sum) => {
                 sum.dollars += one.dollars;
                 sum.read += one.read;
                 sum.remembered += one.remembered;
                 sum.written += one.written;
                 sum.milliseconds += one.milliseconds;
-                *times += 1;
+                sum.requests = sum.requests.zip(one.requests).map(|(sum, more)| sum + more);
             }
-            None => all.push((one.clone(), 1)),
+            None => all.push(one.clone()),
         }
     }
-    let words = |(sum, times): (Made, usize)| {
+    let words = |sum: Made| {
         let place = if sum.by.at_home { "local" } else { "cloud" };
         let place = match (sum.by.own, sum.by.plan) {
             (true, true) => format!("{place}, your plan"),
             (true, false) => format!("{place}, your account"),
             (false, _) => place.to_owned(),
         };
-        let times = if times == 1 { "1 request".to_owned() } else { format!("{times} requests") };
+        let times = match sum.requests {
+            Some(1) => " 1 request.".to_owned(),
+            Some(times) => format!(" {times} requests."),
+            None => String::new(),
+        };
         let cost = match sum.dollars {
             dollars if dollars > 0. => in_parts_of_a_cent(dollars),
             _ if sum.by.plan => "included in your plan".into(),
             _ => "free".into(),
         };
         format!(
-            "{} ({}), {}, {place}. {times}. Input: {} tokens ({} cached). Output: {} tokens. Cost: {cost}.",
+            "{} ({}), {}, {place}.{times} Input: {} tokens ({} cached). Output: {} tokens. Cost: {cost}.",
             sum.by.name,
             sum.by.model,
             sum.by.provider,
@@ -159,4 +171,16 @@ fn why_absent(Instead { of, why }: &Instead) -> SharedString {
         Absence::Failed => format!("{of} couldn't continue this chat."),
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_says_whether_a_model_is_at_home() {
+        let by = AiChoice { name: "Claude Haiku 5.5".into(), provider: "Claude".into(), ..AiChoice::default() };
+        assert_eq!(name_of(&by), "Claude Haiku 5.5 (Claude, cloud)");
+        assert_eq!(name_of(&AiChoice { name: "Qwen".into(), at_home: true, ..by }), "Qwen (local)");
+    }
 }

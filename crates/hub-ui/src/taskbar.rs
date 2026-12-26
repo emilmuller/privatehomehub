@@ -8,8 +8,8 @@ use gpui_kit::{App, Hsla, Rgba, SvgRenderer};
 use image::RgbaImage;
 
 use crate::{
-    ActiveStyle,
-    window_icon::{drawing, hex, paint},
+    ActiveStyle, Icon,
+    window_icon::{IconPainter, hex, paint},
 };
 
 /// Windows that stand together on the taskbar. Pinned there, they start again from there.
@@ -60,7 +60,7 @@ fn number(count: usize, pixels: u32, [ground, ink]: [Hsla; 2], painter: &SvgRend
     let (words, size) = if count > 9 { ("9+".into(), 0.6) } else { (count.to_string(), 0.74) };
     let size = pixels as f32 * size;
     let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}"><circle cx="{middle}" cy="{middle}" r="{middle}" fill="{}"/><text x="{middle}" y="{}" text-anchor="middle" font-family="Segoe UI, Onest, sans-serif" font-weight="700" font-size="{size}" fill="{}">{words}</text></svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}"><circle cx="{middle}" cy="{middle}" r="{middle}" fill="{}"/><text x="{middle}" y="{}" text-anchor="middle" font-family="Segoe UI, Inter, sans-serif" font-weight="700" font-size="{size}" fill="{}">{words}</text></svg>"#,
         hex(ground),
         middle + size * 0.355,
         hex(ink),
@@ -72,9 +72,9 @@ fn number(count: usize, pixels: u32, [ground, ink]: [Hsla; 2], painter: &SvgRend
 /// A dot on it says that something is new.
 pub fn clock_icon(is_new: bool, cx: &App) -> Option<(Vec<u8>, u32)> {
     let pixels = clock_icon_size();
-    let mut picture = paint(&drawing("homehub", pixels)?, pixels, &cx.svg_renderer())?;
+    let mut picture = IconPainter::of(cx).picture(Icon::Named("homehub"), pixels)?;
     if is_new {
-        dot(&mut picture, cx.style().colors.waiting.into());
+        dot(&mut picture, cx.style().colors.alert.into());
     }
     Some((picture.into_raw(), pixels))
 }
@@ -322,7 +322,7 @@ mod on_windows {
     fn bring_number(key: isize, count: usize, window: &Window, cx: &App) {
         let pixels = (NUMBER * window.scale_factor()).round() as u32;
         let (style, painter) = (cx.style(), cx.svg_renderer());
-        let colors = [style.colors.waiting, style.colors.on_waiting];
+        let colors = [style.colors.alert, gpui_kit::white()];
         let painting = cx.background_executor().spawn(async move { number(count, pixels, colors, &painter) });
         cx.spawn(async move |_| {
             let Some(number) = painting.await.and_then(|picture| native_icon(&picture)).map(Owned) else { return };

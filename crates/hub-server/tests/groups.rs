@@ -24,7 +24,7 @@ use hub_client::{
     },
 };
 use jiff::civil::date;
-use serde_json::{Map, json};
+use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -118,6 +118,7 @@ async fn nobody_else_notices_a_surprise() {
         name: "What Leo wants".into(),
         about: "Ideas for presents".into(),
         always: false,
+        applies_to: None,
         private: false,
         text: "A telescope, the red one.".into(),
         version: 0,
@@ -232,8 +233,13 @@ async fn whoever_leaves_a_group_sees_nothing_of_it_at_once() {
     let matches = leo.add_calendar(&calendar("Matches", of)).await.unwrap();
     leo.add_event(&event(matches.id, "Final")).await.unwrap();
     let plan = upload(&leo, of, "plan.txt", b"Four four two").await;
-    let spot =
-        NewPlace { name: "Football field".into(), address: "Harbour Park".into(), latitude: 55.7, longitude: 12.6 };
+    let spot = NewPlace {
+        name: "Football field".into(),
+        address: "Harbour Park".into(),
+        latitude: 55.7,
+        longitude: 12.6,
+        icon: None,
+    };
     leo.save_place(&SavePlace { audience: of, place: spot }).await.unwrap();
     assert_eq!(emil.saved_places().await.unwrap().len(), 1);
     assert_eq!(anna.saved_places().await.unwrap().len(), 0);
@@ -270,6 +276,55 @@ async fn whoever_leaves_a_group_sees_nothing_of_it_at_once() {
     let _hub = hub.restart().await;
     assert!(sees_calendar(&leo, matches.id).await && !sees_calendar(&emil, matches.id).await);
     assert_eq!(anna.circles().await.unwrap()[0].people.len(), 2);
+}
+
+async fn is_told(session: &Session, title: &str) {
+    let is_told =
+        || async { session.ai().notifications().await.unwrap().iter().any(|told| told.title == title).then_some(()) };
+    until(title, is_told).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_group_can_be_restored() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let (anna_id, leo_id) = (person(&anna).await, person(&leo).await);
+    let Circle { id, .. } = emil.choose_people(Some("Boat".into()), vec![anna_id]).await.unwrap();
+    let of = Audience::Circle(id);
+    is_told(&anna, "Emil Müller added you to the group “Boat”").await;
+    let trips = anna.add_calendar(&calendar("Trips", of)).await.unwrap();
+    let map = upload(&emil, of, "map.txt", b"Past the lighthouse, then left").await;
+
+    let unnamed = emil.choose_people(None, vec![anna_id]).await.unwrap();
+    assert_eq!(refusal(emil.delete_circle(unnamed.id).await.unwrap_err()), ProblemCode::Refused);
+    assert_eq!(refusal(leo.delete_circle(id).await.unwrap_err()), ProblemCode::NotFound);
+
+    // It is gone for both of them at once, and their search does not find it either.
+    anna.delete_circle(id).await.unwrap();
+    is_told(&emil, "Anna deleted the group “Boat”").await;
+    for session in [&emil, &anna] {
+        assert!(session.circles().await.unwrap().iter().all(|circle| circle.id != id));
+        assert!(!sees_calendar(session, trips.id).await);
+        assert_eq!(refusal(session.file(map.id).await.unwrap_err()), ProblemCode::NotFound);
+        assert_eq!(finds(session, "lighthouse").await, [] as [&str; 0]);
+    }
+    let name = emil.choose_people(Some("Boat".into()), vec![leo_id]).await.unwrap();
+
+    // Only those who were in it know of it, also after the hub has started again.
+    let hub = hub.restart().await;
+    assert_eq!(leo.deleted_circles().await.unwrap(), []);
+    assert_eq!(refusal(leo.restore_circle(id).await.unwrap_err()), ProblemCode::NotFound);
+    let deleted = emil.deleted_circles().await.unwrap();
+    assert_eq!((deleted.len(), deleted[0].circle.id, deleted[0].by), (1, id, anna_id));
+
+    // Nobody would know which of two with the same name is which.
+    assert_eq!(refusal(emil.restore_circle(id).await.unwrap_err()), ProblemCode::Refused);
+    emil.change_circle(name.id, "Canoe".into(), name.people).await.unwrap();
+    emil.restore_circle(id).await.unwrap();
+    assert_eq!(emil.deleted_circles().await.unwrap(), []);
+    assert!(sees_calendar(&anna, trips.id).await);
+    assert_eq!(anna.file(map.id).await.unwrap().name, "map.txt");
+    drop(hub);
 }
 
 fn picture(color: [u8; 3]) -> Vec<u8> {
@@ -347,7 +402,7 @@ async fn whatever_is_shared_can_change_who_sees_it() {
 
 /// Runs what a page or a person does on it.
 async fn act(session: &Session, screen: Uuid, action: &str, with: serde_json::Value) -> Look {
-    let doing = Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), values: Map::new() };
+    let doing = Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), ..Doing::default() };
     session.screen(screen, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap()
 }
 
@@ -469,7 +524,9 @@ async fn a_single_list_can_be_shared() {
     assert_eq!(titles(&anna.screen(shared, &open).await.unwrap()), ["Order the cake"]);
     let first = anna.screen(shared, &Touch::default()).await.unwrap();
     assert_eq!(titles(&first), ["Order the cake"], "the only list is open right away");
-    assert!(!titles(&emil.screen(page.mine().unwrap(), &Touch::default()).await.unwrap()).contains(&"Party"));
+    // Their own page has everything, and says who else sees it.
+    let all = emil.screen(page.mine().unwrap(), &Touch::default()).await.unwrap();
+    assert!(titles(&all).contains(&"Party") && format!("{all:?}").contains("You and Anna"), "{all:?}");
 
     // Leo cannot find it, and Anna cannot take it away from Emil.
     assert_eq!(refusal(leo.sharing(THINGS, &list).await.unwrap_err()), ProblemCode::NotFound);

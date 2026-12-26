@@ -1,5 +1,7 @@
 //! The wiki with a real database, and a drawer of papers that stands for the rest of the hub.
 
+mod history;
+mod instructions;
 mod mentions;
 mod overtaken;
 mod share;
@@ -174,6 +176,7 @@ fn write(page: Option<Uuid>, steps: Vec<Step>) -> Write {
         folder: None,
         needs_folder: true,
         always: None,
+        applies_to: None,
         about: None,
         steps,
         why: "Something new came in".into(),
@@ -213,6 +216,7 @@ fn changed(page: &WikiPage, change: impl FnOnce(String) -> String) -> SaveWikiPa
         name: page.card.name.clone(),
         about: page.card.about.clone(),
         always: page.card.always,
+        applies_to: page.card.applies_to.clone(),
         private: false,
         text: change(page.text.clone()),
         version: page.version,
@@ -229,6 +233,7 @@ fn by_hand(name: &str, text: &str) -> SaveWikiPage {
         name: name.into(),
         about: String::new(),
         always: false,
+        applies_to: None,
         private: false,
         text: text.into(),
         version: 0,

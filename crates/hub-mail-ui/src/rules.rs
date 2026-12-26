@@ -175,16 +175,18 @@ fn does(change: &Change, post: &Post) -> String {
         Change::Move(FolderRole::Spam) => "move to spam".into(),
         Change::Move(_) => "keep in the inbox".into(),
         Change::MoveTo(id) => format!("move to “{}”", folder(id)),
-        Change::Sort(kind) => format!("show in “{}”", words::kind(kind)),
+        Change::Sort(kind) => format!("show in “{}”", kind.name()),
         Change::ToAnswer(true) => "mark as needs reply".into(),
         Change::ToAnswer(false) => "never ask for a reply".into(),
         Change::Done(_) => "mark as done".into(),
+        Change::NoToDo(_) => "remove the to-do".into(),
         Change::Label { label, on } => {
             let name = post.label(label).map_or("a label", |label| label.name.as_str());
             if on { format!("label “{name}”") } else { format!("remove “{name}”") }
         }
         Change::Mute(_) => "mute".into(),
         Change::Snooze(_) => "snooze".into(),
+        Change::Remind(_) => "set a reminder".into(),
         Change::Vouch(_) => "mark as safe".into(),
     }
 }
@@ -446,7 +448,7 @@ impl RuleForm {
             (Picked::from("Move to spam").icon(Icon::Named("not-allowed")), Goes::To(FolderRole::Spam)),
         ];
         for (index, kind) in words::KINDS.into_iter().enumerate() {
-            let picked = Picked::from(words::kind(kind));
+            let picked = Picked::from(kind.name());
             let picked = if index == 0 { picked.divided().heading("Show in") } else { picked };
             ways.push((picked, Goes::Shown(kind)));
         }
@@ -569,7 +571,7 @@ impl Render for RuleForm {
         let mut options = vec![Picked::from("None")];
         options.extend(
             known.iter().map(|label| {
-                Picked::from(label.name.clone()).color(hub_app::tint::Tint::of(&label.color, &style).solid)
+                Picked::from(label.name.clone()).color(hub_app::tint::Tint::of(&label.color, &style).plain)
             }),
         );
         options.push(Picked::from("New label").icon(Icon::Add).divided());
@@ -599,7 +601,11 @@ impl Render for RuleForm {
         });
 
         let details = self.details(cx);
-        let is_ready = !details.fits.is_empty() && !details.changes.is_empty();
+        let missing = match () {
+            () if details.fits.is_empty() => Some("Enter which emails the rule is for"),
+            () if details.changes.is_empty() => Some("Select what to do with them"),
+            () => None,
+        };
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         let content = div()
             .flex()
@@ -623,7 +629,7 @@ impl Render for RuleForm {
             Button::new("save-rule", if self.id.is_some() { "Save" } else { "Create" })
                 .primary()
                 .busy(self.busy)
-                .disabled(!is_ready)
+                .needs(missing)
                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             Button::new("no-rule", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
             None,

@@ -13,6 +13,8 @@
 //!   in earlier versions too.
 //! - **Many can write at once.** A change says which lines somebody saw and what they made of them. It is worked into the
 //!   page as it is by then. If two change the same line, both stay until somebody takes one away.
+//! - **The AI is told what to do in the same place.** Some pages are [instructions](instructions), for everything or only for
+//!   something such as mail. A line there rests on what a person said, and on nothing that comes from outside.
 //! - **Each has their own.** There is a wiki for the family, one for each account, one for each circle of people at home and
 //!   one for each chat that the AI is in, each in a database of its own. What is private to a person never gets into the
 //!   one of the family.
@@ -24,6 +26,8 @@ mod care;
 mod check;
 mod edit;
 mod finds;
+mod history;
+mod instructions;
 mod keeper;
 mod mentions;
 mod mind;
@@ -58,6 +62,7 @@ use uuid::Uuid;
 
 pub use check::{has_id, says};
 pub use finds::{MEMOS, PAGES, add_to};
+pub use instructions::{FOLDER as INSTRUCTIONS, Told, Topics};
 pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};
 pub use mind::{InMind, Open};
 pub use overtaken::{Changed, Overtaken};
@@ -109,6 +114,8 @@ struct Inner {
     live: Live,
     /// The chats and conversations from which something else is kept now than before.
     kept: broadcast::Sender<Uuid>,
+    /// What people can give instructions for.
+    topics: RwLock<Vec<Arc<dyn Topics>>>,
 }
 
 /// One of them, for somebody who may read and change it.
@@ -172,7 +179,8 @@ impl Wikis {
     ) -> Result<Self> {
         sqlx::migrate!().run(&home).await?;
         let (own, kept) = (databases.each("wiki"), broadcast::channel(256).0);
-        Ok(Self(Arc::new(Inner { home, own, circles, index, internet, live, kept })))
+        let topics = RwLock::default();
+        Ok(Self(Arc::new(Inner { home, own, circles, index, internet, live, kept, topics })))
     }
 
     /// The chats and conversations from which something is kept, or not any more. See [`Wikis::kept_from`].

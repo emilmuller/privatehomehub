@@ -2,6 +2,7 @@ use std::{collections::HashSet, ops::Range};
 
 use futures::StreamExt;
 use hub_blobs::{BlobId, ByteStream};
+use hub_index::Touch;
 use hub_protocol::{Audience, ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -66,7 +67,8 @@ pub(crate) struct Item {
 macro_rules! items {
     ($rest:literal) => {
         concat!(
-            "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, i.width, i.height, i.seconds,
+            "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, coalesce(i.width, p.width) as width,
+                    coalesce(i.height, p.height) as height, i.seconds,
                     i.taken_at, i.edited_at, i.latitude, i.longitude, i.location, i.uploaded_by, i.added_at, i.trashed_at,
                     i.out_of_photos, i.motion_at, i.motion_len, i.motion, i.stack,
                     i.edit is not null as edited,
@@ -316,6 +318,7 @@ impl Files {
         .bind(folder.keep_out_of_photos)
         .fetch_one(&self.0.pool)
         .await?;
+        viewer.touched(id, audience, Touch::Added);
         self.home_changed();
         self.file(viewer, id).await
     }
@@ -365,6 +368,7 @@ impl Files {
                 self.move_item(viewer, &video, destination).await?;
             }
         }
+        viewer.touched(id, item.audience, Touch::Changed);
         self.home_changed();
         self.file(viewer, id).await
     }
@@ -403,13 +407,16 @@ impl Files {
         let video = self.video_of(viewer, &item).await?.map(|video| video.id);
         let all: Vec<Uuid> = [id].into_iter().chain(video).collect();
         let inside = self.with_contents(&all).await?;
-        self.show_all_to(viewer, &all, &inside, space, Lands::WhereItWas).await
+        self.show_all_to(viewer, &all, &inside, space, Lands::WhereItWas).await?;
+        viewer.touched(id, item.audience, Touch::Changed);
+        Ok(())
     }
 
     /// The same for an album with all photos in it. They leave the other albums that they are in, because each album belongs
     /// to the people who see it.
     pub(crate) async fn show_album_to(&self, viewer: &Viewer, album: Uuid, space: Audience) -> Result<()> {
-        if self.album_audience(viewer, album).await? == viewer.audience(space)? {
+        let audience = self.album_audience(viewer, album).await?;
+        if audience == viewer.audience(space)? {
             return Ok(());
         }
         let photos: Vec<Item> = sqlx::query_as(items!(
@@ -424,7 +431,9 @@ impl Files {
             all.extend(self.video_of(viewer, photo).await?.map(|video| video.id));
         }
         let inside = self.with_contents(&all).await?;
-        self.show_all_to(viewer, &all, &inside, space, Lands::WithAlbum(album)).await
+        self.show_all_to(viewer, &all, &inside, space, Lands::WithAlbum(album)).await?;
+        viewer.touched(album, audience, Touch::Changed);
+        Ok(())
     }
 
     /// `all` is what moves, and `inside` that together with everything in it. All of it belongs to one audience.
@@ -601,6 +610,7 @@ impl Files {
         .await?;
         let name = free_name(&name_outside(&item), item.kind == "folder", &taken.into_iter().collect());
         let copy = self.copy(viewer, id, to, &name).await?;
+        viewer.touched(copy, viewer.audience(to.space)?, Touch::Added);
         self.file(viewer, copy).await
     }
 
@@ -689,6 +699,7 @@ impl Files {
             return Err(FilesError::Conflict);
         }
         tx.commit().await?;
+        viewer.deleted(id, item.audience, (&item.kind, &item.name));
         Ok(())
     }
 
@@ -721,6 +732,7 @@ impl Files {
         .bind(parent)
         .execute(&self.0.pool)
         .await?;
+        viewer.touched(id, item.audience, Touch::Added);
         self.file(viewer, id).await
     }
 
@@ -736,6 +748,7 @@ impl Files {
         }
         let all: Vec<Uuid> = [id].into_iter().chain(self.video_in_trash(viewer, &item).await?).collect();
         sqlx::query("delete from items where id = any($1)").bind(all).execute(&self.0.pool).await?;
+        viewer.deleted(id, item.audience, (&item.kind, &item.name));
         self.home_changed();
         self.remove_unused_blobs().await
     }

@@ -10,6 +10,7 @@
 mod access;
 mod activity;
 mod assistant;
+mod automatic;
 mod away;
 mod composer;
 mod designed;
@@ -121,6 +122,7 @@ const HANDLES: &[Handles] = &[Handles {
         let Handed::Link(link) = handed else { return };
         write_mail(Email::from_link(&link).unwrap_or_default(), cx);
     },
+    is_ready: |cx| post::Post::of(cx).read(cx).has_mailboxes(),
 }];
 
 /// Begins an email with whatever is known of it, from anywhere in the app. Whoever writes reads it over and sends it.

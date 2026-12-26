@@ -2,6 +2,7 @@
 //!
 //! The pages themselves, and the rules for them, are in [`hub_wiki`].
 
+use anyhow::Context;
 use hub_index::{Audience as Kept, Reader};
 use hub_protocol::{
     Audience,
@@ -89,12 +90,18 @@ impl Account {
         may_see.then(|| home_shelf(self.hub.wikis.home()))
     }
 
-    /// The one of a group that this person is in.
+    /// The one of a group within reach, see [`Groups`](crate::groups::Groups).
     pub async fn shelf_of_a_group(&self, group: Uuid) -> anyhow::Result<Shelf> {
-        let WorksFor::Person { user, person } = self.works_for else { anyhow::bail!("There are no groups here") };
         let audience = Audience::Circle(group);
+        let wiki = match self.works_for {
+            WorksFor::Person { user, person } => self.hub.wikis.of(audience, user, person).await?,
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => {
+                self.groups.get(group).context("There is no such group here")?;
+                self.hub.wikis.circle(group).await?
+            }
+        };
         Ok(Shelf {
-            wiki: self.hub.wikis.of(audience, user, person).await?,
+            wiki,
             // All of them know all of it.
             sight: Sight::All,
             is_private: false,
@@ -134,7 +141,10 @@ impl Account {
     pub fn reader(&self) -> Reader {
         match &self.works_for {
             WorksFor::Person { user, person } => Reader::who_lives_here(*user, *person),
-            WorksFor::Chat(chat) => Reader::chat(chat.memory(), !chat.has_guests()),
+            WorksFor::Chat(chat) => match self.groups.all().first() {
+                Some(group) => Reader::chat_of_a_circle(chat.memory(), group.id),
+                None => Reader::chat(chat.memory(), !chat.has_guests()),
+            },
             WorksFor::Home => Reader::home(),
             WorksFor::Group(group) => Reader::circle(group.id()),
         }
@@ -192,11 +202,11 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
             let rows: Vec<(Uuid, Uuid, SqlTimestamp, Json<Body>)> = sqlx::query_as(
                 "select e.id, e.conversation_id, e.created_at, e.body
                  from entries e join conversations c on c.id = e.conversation_id
-                 where (e.kind = 'person' or e.kind = 'result' and e.body->>'name' = $1)
+                 where (e.kind = 'person' or e.kind = 'result' and e.body->>'name' = any($1))
                      and ($2 or c.id = $3 or not c.private)
                  order by e.conversation_id = $3 desc, e.id desc limit $4",
             )
-            .bind(tools::ASK_PERSON)
+            .bind([tools::ASK_PERSON, tools::ASK_WHO_SEES].as_slice())
             .bind(is_private)
             .bind(talk)
             .bind(MESSAGES)
@@ -258,12 +268,13 @@ pub async fn topics(account: &Account, secrecy: &Secrecy, only_own: bool) -> any
         false => account.shelves(secrecy).await?,
     };
     for shelf in shelves {
-        let InMind { always, memos, others, hidden } = shelf.wiki.in_mind(shelf.sight).await?;
+        let InMind { always, memos, others, instructions, hidden } = shelf.wiki.in_mind(shelf.sight).await?;
         let whose = shelf.whose();
         for page in always {
             topics.push((format!("{PAGE}{}” ({whose})", page.card.name), page.text));
         }
         topics.push((format!("Other pages of the wiki ({whose})"), list(&others)));
+        topics.push((format!("Instructions to read before you do something like that ({whose})"), list(&instructions)));
         let memos: Vec<String> = memos.iter().map(|memo| format!("- {}", in_words(memo, &zone))).collect();
         topics.push((format!("Kept lately and not on a page yet ({whose})"), short(memos)));
         if !only_own {

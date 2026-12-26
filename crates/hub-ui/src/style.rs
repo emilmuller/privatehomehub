@@ -11,20 +11,20 @@ use std::{
 use gpui_kit::base::Theme as BaseTheme;
 use gpui_kit::component::{Theme, highlighter::HighlightTheme};
 use gpui_kit::{
-    App, Background, ColorSpace, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription,
-    TextSystem, Window, WindowAppearance, font, linear_color_stop, linear_gradient, px,
+    App, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription, TextSystem, Window,
+    WindowAppearance, font, px,
 };
-use hub_icons::Lead;
-use hub_themes::{Scene, Theme as Look, Tones};
+use hub_icons::Look;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    app_icon::IconStyle,
     code_colors::code_colors,
     colors::Colors,
-    motion::blend,
     outside::{Place, Sky, Weather},
     scroll::bars,
-    system::{self, Accent, System},
+    system::{self, Accent, AccentColor, System},
+    window_glass::{self, Transparency, wants_through},
 };
 
 /// The system the app is at home on. Decides about greys, fonts, sizes, corners and window buttons.
@@ -91,7 +91,7 @@ impl TextSize {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReadingFont {
-    /// Any font of this computer. Nothing for the one of the system.
+    /// Any font of this computer. Nothing for the one of the app.
     pub name: Option<SharedString>,
     /// Also for names, buttons and everything else, for people who read all text easier in it.
     pub everywhere: bool,
@@ -157,24 +157,6 @@ fn grown(size: f32, scale: f32) -> Pixels {
     px((size * (1. + (scale - 1.) * part) * 2.).round() / 2.)
 }
 
-/// The theme that the app wears.
-pub(crate) struct Worn(&'static Look);
-
-impl Global for Worn {}
-
-/// Gives the whole app another theme, in every window at once.
-pub fn wear(theme: &'static Look, cx: &mut App) {
-    if cx.global::<Worn>().0 != theme {
-        cx.set_global(Worn(theme));
-        every_window(cx);
-    }
-}
-
-/// The theme that the app wears right now.
-pub fn worn(cx: &App) -> &'static Look {
-    cx.global::<Worn>().0
-}
-
 /// What is outside the home, as soon as the app knows.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Outside {
@@ -211,11 +193,6 @@ pub fn outlook(cx: &App) -> Outlook {
     }
 }
 
-/// Whether there is something to see behind the sign-in and behind Home. Otherwise they are pages like all others.
-pub fn has_scene(cx: &App) -> bool {
-    worn(cx).scene != Scene::None
-}
-
 /// Where the home is, if the app knows.
 pub fn home_place(cx: &App) -> Option<Place> {
     Outside::get(cx).place
@@ -243,8 +220,9 @@ pub struct Metrics {
     /// How many times larger text is than usual, for what has sizes of its own, such as an email that somebody designed.
     pub text: f32,
     pub control_height: Pixels,
+    /// The same on a toolbar, where things float on a ground of their own.
+    pub tool_height: Pixels,
     pub control_radius: Pixels,
-    pub button_radius: Pixels,
     pub card_radius: Pixels,
     /// One line of a list.
     pub row_height: Pixels,
@@ -266,7 +244,7 @@ pub struct Metrics {
 }
 
 /// Keeps a window in the style of the app, see [`Style::follow_system`].
-pub type Follows = [Subscription; 7];
+pub type Follows = [Subscription; 11];
 
 /// How large letters are, and how high a line of them is. The two belong together: neither changes alone.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -281,39 +259,36 @@ impl Letters {
         let letters = grown(size, text);
         Self { size: letters, line: (letters * (line / size)).round() }
     }
+
+    /// The same for a font that needs letters so many times larger to look as large, see [`Style::matched`].
+    fn times(self, larger: f32) -> Self {
+        let size = px((self.size.as_f32() * larger * 2.).round() / 2.);
+        Self { size, line: (size * (self.line / self.size)).round() }
+    }
 }
 
 impl Metrics {
-    /// As large and as round as the controls of the system, with text that is so many times larger.
+    /// The sizes of a Mac on every system, with text that is so many times larger.
     ///
-    /// `docs/reading.md` says where the sizes come from.
-    fn of(platform: Platform, text: f32) -> Self {
-        let [control, radius, card, row, title] = match platform {
-            Platform::Windows => [32., 4., 8., 34., 25.],
-            Platform::MacOs => [28., 6., 10., 30., 23.],
-            Platform::Gnome => [34., 8., 12., 36., 24.],
-        };
-        // The points of a Mac are smaller on most of its screens, but they are also looked at from closer.
-        let [caption, body, reading] = match platform {
-            Platform::Windows | Platform::Gnome => [[13., 18.], [15., 21.], [17., 26.]],
-            Platform::MacOs => [[12., 16.], [14., 20.], [16., 24.]],
-        }
-        .map(|[size, line]| Letters::of(size, line, text));
+    /// `docs/reading.md` says where the sizes of letters come from.
+    fn of(text: f32) -> Self {
+        let [caption, body, reading] =
+            [[12., 16.], [14., 20.], [16., 24.]].map(|[size, line]| Letters::of(size, line, text));
         Self {
             text,
-            control_height: grown(control, text),
-            control_radius: px(radius),
-            button_radius: px(radius),
-            card_radius: px(card),
-            row_height: grown(row, text),
-            title_bar_height: px(46.),
+            control_height: grown(30., text),
+            tool_height: grown(36., text),
+            control_radius: px(8.),
+            card_radius: px(14.),
+            row_height: grown(32., text),
+            title_bar_height: px(16.) + grown(36., text),
             fine: Letters::of(12., 16., text),
             caption,
             body,
             reading,
-            subtitle: Letters::of(17., 24., text),
+            subtitle: Letters::of(16., 22., text),
             code: Letters::of(13., 20., text),
-            title: grown(title, text),
+            title: grown(23., text),
             display: grown(48., text),
             measure: (reading.size * 34.).round(),
         }
@@ -326,20 +301,23 @@ pub struct Style {
     pub dark: bool,
     /// Whether a picture is behind all of it, see [`over_photo`](crate::over_photo).
     pub on_photo: bool,
-    pub theme: &'static Look,
+    /// How much comes through windows, if anything does.
+    pub(crate) through: Option<Transparency>,
     pub colors: Colors,
-    /// The color that leads in painted icons.
-    pub lead: Lead,
+    /// What the icon of every part of the app looks like, see [`IconStyle`].
+    pub app_icons: Look,
     pub metrics: Metrics,
     pub text_font: SharedString,
-    /// The one that the system uses itself, also when somebody has chosen another one for all text.
-    pub system_font: SharedString,
+    /// The one that the app starts with, also when somebody has chosen another one for all text.
+    pub own_font: SharedString,
+    /// What Windows draws the buttons of a window with.
+    pub(crate) window_font: Option<SharedString>,
     pub display_font: SharedString,
     /// What people write is in this one, see [`ReadingFont`].
     pub reading_font: SharedString,
+    /// How many times larger its letters are than those of the app, so that they look as large, see [`Style::matched`].
+    reading_scale: f32,
     pub mono_font: SharedString,
-    /// The system's own font for window buttons, when it has one.
-    pub(crate) window_font: Option<SharedString>,
 }
 
 /// The style of the app, and the one that a part of a window has for itself while it is drawn.
@@ -371,15 +349,21 @@ pub(crate) fn lend<C: Borrow<App>, T>(style: &Arc<Style>, cx: &mut C, draw: impl
     drawn
 }
 
-/// Onest, where the system has no font of its own.
-const FONTS: [&[u8]; 3] = [
-    include_bytes!("../fonts/Onest-Regular.ttf"),
-    include_bytes!("../fonts/Onest-Medium.ttf"),
-    include_bytes!("../fonts/Onest-SemiBold.ttf"),
+/// Inter as it is drawn for large sizes.
+const DISPLAY_FONTS: [&[u8]; 4] = [
+    include_bytes!("../fonts/InterDisplay-Light.ttf"),
+    include_bytes!("../fonts/InterDisplay-Regular.ttf"),
+    include_bytes!("../fonts/InterDisplay-SemiBold.ttf"),
+    include_bytes!("../fonts/InterDisplay-Bold.ttf"),
 ];
 
-/// Those of [`ReadingFont::OWN`], also for whoever draws text without the framework.
-pub const READING_FONTS: [&[u8]; 8] = [
+/// Inter, and those of [`ReadingFont::OWN`]. Also for whoever draws text without the framework.
+pub const TEXT_FONTS: [&[u8]; 13] = [
+    include_bytes!("../fonts/Inter-Regular.ttf"),
+    include_bytes!("../fonts/Inter-Medium.ttf"),
+    include_bytes!("../fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../fonts/Inter-Bold.ttf"),
+    include_bytes!("../fonts/Inter-Italic.ttf"),
     include_bytes!("../fonts/AtkinsonHyperlegibleNext-Regular.ttf"),
     include_bytes!("../fonts/AtkinsonHyperlegibleNext-Italic.ttf"),
     include_bytes!("../fonts/AtkinsonHyperlegibleNext-SemiBold.ttf"),
@@ -392,25 +376,27 @@ pub const READING_FONTS: [&[u8]; 8] = [
 
 /// A regular and a strong font, for whoever draws letters into a picture.
 pub fn font_for_pictures() -> (&'static [u8], &'static [u8]) {
-    (FONTS[1], FONTS[2])
+    (TEXT_FONTS[1], TEXT_FONTS[2])
 }
 
 /// For words in drawings, which know neither the fonts above nor more than two of their own.
 pub(crate) fn drawn_font(is_strong: bool) -> &'static [u8] {
-    FONTS[if is_strong { 2 } else { 0 }]
+    TEXT_FONTS[if is_strong { 2 } else { 0 }]
 }
 
 pub(crate) fn init(cx: &mut App) {
-    if let Err(error) = cx.text_system().add_fonts(FONTS.into_iter().chain(READING_FONTS).map(Cow::Borrowed).collect())
-    {
+    let fonts = TEXT_FONTS.into_iter().chain(DISPLAY_FONTS).map(Cow::Borrowed).collect();
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
         tracing::error!(%error, "the fonts of the app could not be loaded");
     }
     cx.set_global(Appearance::default());
     cx.set_global(TextSize::default());
     cx.set_global(ReadingFont::default());
-    cx.set_global(Worn(&hub_themes::themes()[0]));
     cx.set_global(Outside::default());
     cx.set_global(Night::default());
+    cx.set_global(Transparency::default());
+    cx.set_global(AccentColor::default());
+    cx.set_global(IconStyle::default());
     system::init(Platform::current(), cx);
     apply(cx.window_appearance(), cx);
     // The sun goes down without telling anybody.
@@ -441,10 +427,10 @@ impl Style {
     pub fn follow_system<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Follows {
         let again = |_: &mut V, window: &mut Window, cx: &mut Context<V>| {
             apply(window.appearance(), cx);
-            system::dress(cx.style().dark, window, cx);
+            window_glass::fit(window, cx);
         };
         apply(window.appearance(), cx);
-        system::dress(cx.style().dark, window, cx);
+        window_glass::fit(window, cx);
         [
             cx.observe_window_appearance(window, again),
             // Some settings change without any signal, but nobody can change them without leaving the window.
@@ -458,55 +444,65 @@ impl Style {
             cx.observe_global_in::<ReadingFont>(window, again),
             cx.observe_global_in::<Outside>(window, again),
             cx.observe_global_in::<System>(window, again),
+            cx.observe_global_in::<Transparency>(window, again),
+            cx.observe_global_in::<AccentColor>(window, again),
+            cx.observe_global_in::<IconStyle>(window, again),
+            // Its glass depends on the screen that it is on.
+            cx.observe_window_bounds(window, |_, window, cx| window_glass::fit(window, cx)),
         ]
     }
 
-    pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, theme: &'static Look, fonts: &[String]) -> Self {
+    pub(crate) fn new(
+        platform: Platform,
+        dark: bool,
+        accent: Accent,
+        through: Option<Transparency>,
+        fonts: &[String],
+    ) -> Self {
         let installed = |names: &[&'static str]| names.iter().copied().find(|name| fonts.iter().any(|f| f == name));
-        // What the rest of the desktop is written in. An app in another font looks like a page from somewhere else.
-        let text = match platform {
-            Platform::Windows => ["Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI"].as_slice(),
-            Platform::MacOs => &["SF Pro Text", ".AppleSystemUIFont"],
-            Platform::Gnome => &["Adwaita Sans", "Cantarell"],
-        };
+        // A Mac has a font of its own, and only a Mac may have it. Inter was drawn after the same model.
+        let is_mac = platform == Platform::MacOs;
+        let own = |names: &[&'static str]| installed(names).filter(|_| is_mac);
+        let text_font = SharedString::from(own(&["SF Pro Text", ".AppleSystemUIFont"]).unwrap_or("Inter"));
         // The same letters, drawn for large sizes.
-        let display = match platform {
-            Platform::Windows => ["Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI"].as_slice(),
-            Platform::MacOs => &["SF Pro Display", ".AppleSystemUIFont"],
-            Platform::Gnome => &["Adwaita Sans", "Cantarell"],
-        };
-        let text_font = SharedString::from(installed(text).unwrap_or("Onest"));
+        let display_font =
+            SharedString::from(own(&["SF Pro Display", ".AppleSystemUIFont"]).unwrap_or("Inter Display"));
         let mono = ["Cascadia Mono", "SF Mono", "Adwaita Mono", "Consolas", "Menlo", "DejaVu Sans Mono"];
         Self {
             platform,
             dark,
             on_photo: false,
-            colors: Colors::new(platform, dark, accent, theme.tones.as_ref()),
-            lead: lead(theme.tones.as_ref()),
-            theme,
-            metrics: Metrics::of(platform, 1.),
+            through,
+            colors: Colors::new(platform, dark, accent, through),
+            app_icons: Look::Default,
+            metrics: Metrics::of(1.),
             reading_font: text_font.clone(),
-            system_font: text_font.clone(),
-            text_font,
-            display_font: installed(display).unwrap_or("Onest").into(),
-            mono_font: installed(&mono).unwrap_or(".SystemUIFont").into(),
+            reading_scale: 1.,
+            own_font: text_font.clone(),
             window_font: (platform == Platform::Windows)
                 .then(|| installed(&["Segoe Fluent Icons", "Segoe MDL2 Assets"]))
                 .flatten()
                 .map(SharedString::from),
+            text_font,
+            display_font,
+            mono_font: installed(&mono).unwrap_or(".SystemUIFont").into(),
         }
     }
 }
 
-/// Painted icons go with the theme. Without one of our own they stay blue, whatever color the system has.
-fn lead(tones: Option<&Tones>) -> Lead {
-    tones.map(|tones| Lead::like(tones.accent.0)).unwrap_or_default()
+/// The most that letters are made larger to look as large as those of the app.
+const MOST_LARGER: f32 = 1.25;
+
+/// How high the small letters of a font are at this size.
+pub fn small_letters(name: &SharedString, size: Pixels, cx: &App) -> Pixels {
+    let system = cx.text_system();
+    system.x_height(system.resolve_font(&font(name.clone())), size)
 }
 
 impl Style {
     /// The same style with text that is so many times larger.
     fn with_text(self, scale: f32) -> Self {
-        Self { metrics: Metrics::of(self.platform, scale), ..self }
+        Self { metrics: Metrics::of(scale), ..self }
     }
 
     /// The same style with another font for reading, if this computer has it.
@@ -520,38 +516,61 @@ impl Style {
         }
     }
 
+    /// The same style with letters of the chosen font that look as large as those of the app do.
+    ///
+    /// At the same size, one font draws an x much higher than another, and that is what people read by. `docs/reading.md`
+    /// has more about it. `small` is how high the small letters of a font are.
+    fn matched(self, small: impl Fn(&SharedString) -> f32) -> Self {
+        let (own, chosen) = (small(&self.own_font), small(&self.reading_font));
+        // Some fonts don't say it, or something that can't be right.
+        let scale = if own > 0. && chosen > 0. { (own / chosen).clamp(1., MOST_LARGER) } else { 1. };
+        let Metrics { fine, caption, body, reading, subtitle, .. } = self.metrics;
+        let everywhere = if self.text_font == self.reading_font { scale } else { 1. };
+        let metrics = Metrics {
+            fine: fine.times(everywhere),
+            caption: caption.times(everywhere),
+            body: body.times(everywhere),
+            subtitle: subtitle.times(everywhere),
+            reading: reading.times(scale),
+            ..self.metrics
+        };
+        Self { reading_scale: scale / everywhere, metrics, ..self }
+    }
+
+    /// How text to read looks in this font, for whoever has not chosen it yet.
+    pub fn reading_in(&self, font: &SharedString, cx: &App) -> Letters {
+        let style = Self {
+            reading_font: font.clone(),
+            text_font: self.own_font.clone(),
+            metrics: Metrics::of(self.metrics.text),
+            ..self.clone()
+        };
+        style.matched(|name| small_letters(name, px(16.), cx).into()).metrics.reading
+    }
+
+    /// How large letters have to be in the reading font, to look as large as these do in the font of the app.
+    pub fn for_reading(&self, letters: Letters) -> Letters {
+        letters.times(self.reading_scale)
+    }
+
     /// The same style when it is dark.
     pub(crate) fn by_night(&self, cx: &App) -> Self {
-        self.wearing(self.theme, true, cx)
+        self.when(true, cx)
     }
 
-    /// The same style with another theme.
-    pub(crate) fn wearing(&self, theme: &'static Look, dark: bool, cx: &App) -> Self {
-        let colors = Colors::new(self.platform, dark, cx.global::<System>().accent, theme.tones.as_ref());
-        Self { dark, colors, lead: lead(theme.tones.as_ref()), theme, ..self.clone() }
-    }
-
-    /// What the frame of a window is painted with, where nothing of the desktop comes through. A theme has a breath of its
-    /// color in there, as if some light came from above.
-    pub fn ground(&self) -> Background {
-        let c = &self.colors;
-        if self.theme.tones.is_none() {
-            return c.window.into();
-        }
-        let light = blend(c.window, c.accent, if self.dark { 0.13 } else { 0.10 });
-        linear_gradient(165., linear_color_stop(light, 0.), linear_color_stop(c.window, 0.75))
-            .color_space(ColorSpace::Oklab)
+    fn when(&self, dark: bool, cx: &App) -> Self {
+        let colors = Colors::new(self.platform, dark, AccentColor::now(cx), self.through);
+        Self { dark, colors, ..self.clone() }
     }
 }
 
-/// Whether the app shows the scene of the theme right now, which is dark.
+/// Whether the app shows the earth in space right now, which is dark.
 #[derive(Default)]
 struct Night(bool);
 
 impl Global for Night {}
 
-/// Makes the whole app dark for as long as it shows the scene of the theme, whatever people chose. Without a scene
-/// nothing changes.
+/// Makes the whole app dark for as long as it shows the earth in space, whatever people chose.
 pub fn set_night(is_night: bool, cx: &mut App) {
     if cx.global::<Night>().0 != is_night {
         cx.set_global(Night(is_night));
@@ -559,28 +578,41 @@ pub fn set_night(is_night: bool, cx: &mut App) {
     }
 }
 
-fn apply(system: WindowAppearance, cx: &mut App) {
-    cx.set_reduce_motion(!system::wants_motion());
+/// The style that people chose, if the app is dark for another reason right now, see [`set_night`]. For whatever is not on
+/// the way to the earth, such as what stays on the desktop.
+pub(crate) fn beside_night(cx: &App) -> Option<Arc<Style>> {
+    let is_other = cx.global::<Night>().0 && !wants_dark(cx.window_appearance(), cx);
+    is_other.then(|| Arc::new(own(cx).when(false, cx)))
+}
+
+/// Whether the app is dark because of what people chose here or in the system.
+fn wants_dark(system: WindowAppearance, cx: &App) -> bool {
     let wanted = match std::env::var("HUB_THEME").as_deref() {
         Ok("dark") => Appearance::Dark,
         Ok("light") => Appearance::Light,
         _ => *cx.global::<Appearance>(),
     };
     let is_dark = matches!(system, WindowAppearance::Dark | WindowAppearance::VibrantDark);
-    let dark = match wanted {
-        _ if cx.global::<Night>().0 && has_scene(cx) => true,
+    match wanted {
         Appearance::Dark => true,
         Appearance::Light => false,
         Appearance::System => is_dark,
         Appearance::Sky => is_dark || Sky::at(&jiff::ZonedDateTime::now(), Outside::get(cx).place).is_dark(),
-    };
-    let accent = cx.global::<System>().accent;
+    }
+}
+
+fn apply(system: WindowAppearance, cx: &mut App) {
+    cx.set_reduce_motion(!system::wants_motion());
+    let dark = cx.global::<Night>().0 || wants_dark(system, cx);
+    let accent = AccentColor::now(cx);
     let scale = cx.global::<TextSize>().scale(cx);
     TEXT_SCALE.store(scale.to_bits(), Relaxed);
     let fonts = cx.text_system().all_font_names();
-    let style = Style::new(Platform::current(), dark, accent, worn(cx), &fonts)
+    let mut style = Style::new(Platform::current(), dark, accent, wants_through(cx), &fonts)
         .with_text(scale)
-        .with_reading(cx.global::<ReadingFont>(), &fonts);
+        .with_reading(cx.global::<ReadingFont>(), &fonts)
+        .matched(|name| small_letters(name, px(16.), cx).into());
+    style.app_icons = cx.global::<IconStyle>().look(style.colors.accent);
     if cx.try_global::<ActiveStyleGlobal>().is_some_and(|current| *current.0 == style) {
         return;
     }
@@ -603,7 +635,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         theme.colors.muted_foreground = colors.text_tertiary;
         theme.colors.background = colors.window;
         theme.colors.caret = colors.accent_text;
-        theme.colors.selection = colors.selected;
+        theme.colors.selection = colors.selected_text;
         theme.colors.border = colors.flyout_border;
         theme.colors.popover = colors.flyout;
         theme.colors.popover_foreground = colors.text;
@@ -611,7 +643,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         theme.colors.accent_foreground = colors.text;
         theme.colors.switch = colors.text_disabled;
         theme.colors.overlay = Hsla { a: if style.dark { 0.55 } else { 0.3 }, ..gpui_kit::black() };
-        theme.colors.primary = colors.accent;
+        theme.colors.primary = colors.accent_ground;
         theme.colors.primary_foreground = colors.on_accent;
         // The colors of changed lines.
         theme.colors.success = colors.added_line;
@@ -721,20 +753,16 @@ impl<T: Styled + Sized> StyledText for T {}
 mod tests {
     use super::*;
 
-    const PLATFORMS: [Platform; 3] = [Platform::Windows, Platform::MacOs, Platform::Gnome];
-
     /// `docs/reading.md` says why.
     #[test]
     fn text_is_large_enough_with_room_between_the_lines() {
-        for platform in PLATFORMS {
-            for text in [1., 1.15, 1.3, 1.5] {
-                let all = Metrics::of(platform, text);
-                for Letters { size, line } in [all.fine, all.caption, all.body, all.reading, all.subtitle, all.code] {
-                    assert!(size >= px(12.) && line >= size * 1.3, "{platform:?} at {text}: {size} in {line}");
-                }
-                assert!(all.reading.size > all.body.size && all.body.size > all.caption.size);
-                assert!(all.reading.line >= all.reading.size * 1.45, "{platform:?} at {text}");
+        for text in [1., 1.15, 1.3, 1.5] {
+            let all = Metrics::of(text);
+            for Letters { size, line } in [all.fine, all.caption, all.body, all.reading, all.subtitle, all.code] {
+                assert!(size >= px(12.) && line >= size * 1.3, "at {text}: {size} in {line}");
             }
+            assert!(all.reading.size > all.body.size && all.body.size > all.caption.size);
+            assert!(all.reading.line >= all.reading.size * 1.45, "at {text}");
         }
     }
 
@@ -742,11 +770,32 @@ mod tests {
     fn a_font_that_is_not_there_changes_nothing() {
         let fonts = ["Literata".to_owned()];
         let accent = || Accent::from_one(gpui_kit::rgb(0x0067c0).into());
-        let system = || Style::new(Platform::Windows, false, accent(), &hub_themes::themes()[0], &fonts);
+        let system = || Style::new(Platform::Windows, false, accent(), None, &fonts);
         let chosen = |name: &str, everywhere| ReadingFont { name: Some(name.to_owned().into()), everywhere };
         assert_eq!(system().with_reading(&chosen("Papyrus", true), &fonts), system());
         let read = system().with_reading(&chosen("Literata", false), &fonts);
         assert_eq!((read.reading_font.as_ref(), &read.text_font), ("Literata", &system().text_font));
         assert_eq!(system().with_reading(&chosen("Literata", true), &fonts).text_font.as_ref(), "Literata");
+    }
+
+    #[test]
+    fn every_font_looks_as_large_as_the_one_of_the_app() {
+        let fonts = ["Literata".to_owned()];
+        let accent = Accent::from_one(gpui_kit::rgb(0x0067c0).into());
+        let system = Style::new(Platform::Windows, false, accent, None, &fonts);
+        let small = |lower: f32| move |name: &SharedString| if name == "Literata" { lower } else { 8.8 };
+        let chosen = |everywhere| ReadingFont { name: Some("Literata".into()), everywhere };
+        let usual = system.metrics.clone();
+
+        let read = system.clone().with_reading(&chosen(false), &fonts).matched(small(8.));
+        assert_eq!((read.metrics.reading.size, read.metrics.body), (px(17.5), usual.body));
+        assert_eq!(read.for_reading(usual.body).size, px(15.5));
+        assert_eq!(read.metrics.measure, usual.measure);
+        // With the font everywhere, everything is larger and nothing twice.
+        let all = system.clone().with_reading(&chosen(true), &fonts).matched(small(8.));
+        assert_eq!((all.metrics.body.size, all.for_reading(all.metrics.body)), (px(15.5), all.metrics.body));
+        // Neither the font of the app nor one that says nothing changes the sizes.
+        assert_eq!(system.clone().matched(small(8.)).metrics, usual);
+        assert_eq!(system.with_reading(&chosen(false), &fonts).matched(small(0.)).metrics, usual);
     }
 }

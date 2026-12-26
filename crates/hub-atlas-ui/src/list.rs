@@ -2,17 +2,18 @@
 //! stays as it is when somebody selects a row: the card on the map tells more, see [`crate::card`].
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Hsla, MouseButton, MouseDownEvent, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, MouseButton, MouseDownEvent, Window, div, px};
+use hub_app::icon_of;
 use hub_client::protocol::{Audience, MapPlace};
 use hub_map::Spot;
 use hub_ui::{
-    ActiveStyle, Choice, DetailRows, Details, Edge, Field, Icon, Notice, Rows, Scrolls, Side, StyledText, Tone,
-    in_order, progress_ring, region, side, side_heading, side_title, switch,
+    ActiveStyle, Choice, DetailRows, Details, Edge, Field, Icon, Notice, Picture, Rows, Scrolls, Side, StyledText,
+    Tone, Tools, in_order, progress_ring, region, side, side_heading, side_icon, side_title, switch, wide,
 };
 
 use crate::{
     directions::MapApp,
-    page::{AROUND, MapPage, Row, WIDTH, home_spot, looks},
+    page::{AROUND, MapPage, Row, WIDTH, home_spot},
     settings::Settings,
 };
 
@@ -32,7 +33,7 @@ impl MapPage {
         let field = Field::new(&self.words, "Search the map").icon(Icon::Search).bare();
         let field = self.keys.field(div(), Rows::new(self.rows(cx).len(), None), on_key, clear).child(field);
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, words));
-        let content = div().size_full().flex().flex_col().child(side_title("Map", div(), window, cx)).child(
+        let content = div().size_full().flex().flex_col().child(side_title("Map", Tools::new(), window, cx)).child(
             div()
                 .id("map-list")
                 .flex()
@@ -81,6 +82,7 @@ impl MapPage {
             let away = here.map(|home| region().distance(home.distance(spot)));
             let note = [&place.kind, &place.address].into_iter().filter(|part| !part.is_empty());
             let note = note.cloned().collect::<Vec<_>>().join(" · ");
+            let (icon, color) = self.sign(place, cx);
             let (row, is_here) = (Row::Found(number), self.row == Some(Row::Found(number)));
             let line = div()
                 .id(("found", number))
@@ -92,7 +94,7 @@ impl MapPage {
                 .py(px(7.))
                 .on_click(cx.listener(move |this, _, window, cx| this.select(row, window, cx)))
                 .on_mouse_down(MouseButton::Right, self.asks(row, cx))
-                .child(badge(looks(place, cx), 30.))
+                .child(icon.badge(color, px(30.), cx))
                 .child(
                     div()
                         .flex_1()
@@ -122,10 +124,16 @@ impl MapPage {
         let items = saved.iter().enumerate().map(|(number, saved)| {
             let (row, is_here) = (Row::Saved(saved.id), self.row == Some(Row::Saved(saved.id)));
             let is_mine = saved.audience == Audience::Private;
-            let icon = if is_mine { Icon::Lock } else { Icon::Named("bookmark") };
+            let icon = match icon_of(&saved.place, cx) {
+                Some(emoji) => Picture::new(&emoji).size(wide(18.)).into_any_element(),
+                None => side_icon(Icon::Named("bookmark"), cx).into_any_element(),
+            };
             let line = self
                 .keys
-                .item(("saved", number), icon, saved.place.name.clone(), is_here, cx)
+                .item_with(("saved", number), icon, saved.place.name.clone(), None, is_here, cx)
+                .when(is_mine, |this| {
+                    this.child(Icon::Lock.size(px(14.)).flex_none().text_color(style.colors.text_tertiary))
+                })
                 .on_click(cx.listener(move |this, _, window, cx| this.select(row, window, cx)))
                 .on_mouse_down(MouseButton::Right, self.asks(row, cx));
             (saved.id, line)
@@ -179,17 +187,4 @@ impl MapPage {
             .child(div().pt(px(12.)).child(Details::new("map-data", details).alone("Data and privacy").in_list()))
             .into_any_element()
     }
-}
-
-/// The icon of a place in a circle, as on the map.
-pub(crate) fn badge((icon, color): (Icon, Hsla), size: f32) -> impl IntoElement {
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(size))
-        .rounded_full()
-        .bg(color)
-        .child(icon.size(px((size * 0.54).round())).plain().text_color(gpui_kit::white()))
 }

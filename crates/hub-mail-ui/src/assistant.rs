@@ -1,13 +1,14 @@
-//! What the assistant does with the mail: what it found in it, tasks in the person's own words, and what it may do in each mailbox.
+//! What the assistant does with the mail: what it found in it, what it does with every new email by itself, tasks in the
+//! person's own words, and what it may do in each mailbox.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::HomeAssistant;
 use hub_chat_ui::tasks::{ShowChat, Tasks};
 use hub_client::protocol::mail::MAIL;
-use hub_ui::{ActiveStyle, PAGE_WIDTH, Scrolls, Segmented, StyledText, Toolbar, motion::Rise, screen};
+use hub_ui::{ActiveStyle, PAGE_WIDTH, Scrolls, Segmented, StyledText, Toolbar, motion::Appears, screen};
 
-use crate::{access::AllAccess, overview::Overview};
+use crate::{access::AllAccess, automatic::Automatic, overview::Overview};
 
 const EXAMPLES: [&str; 4] = [
     "Sort all my mail",
@@ -19,15 +20,17 @@ const EXAMPLES: [&str; 4] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Overview,
+    New,
     Tasks,
     Access,
 }
 
-const PARTS: [Part; 3] = [Part::Overview, Part::Tasks, Part::Access];
+const PARTS: [Part; 4] = [Part::Overview, Part::New, Part::Tasks, Part::Access];
 
 pub struct Assistant {
     part: Part,
     overview: Entity<Overview>,
+    automatic: Entity<Automatic>,
     tasks: Entity<Tasks>,
     access: Entity<AllAccess>,
 }
@@ -37,19 +40,31 @@ impl Assistant {
         let tasks = cx.new(|cx| Tasks::new(Some(MAIL), &EXAMPLES, cx));
         cx.subscribe(&tasks, |_, _, ShowChat(chat), cx| hub_chat_ui::show(*chat, cx)).detach();
         cx.observe(&tasks, |_, _, cx| cx.notify()).detach();
-        Self { part: Part::Overview, overview, tasks, access: cx.new(AllAccess::new) }
+        let automatic = cx.new(Automatic::new);
+        cx.observe(&automatic, |_, _, cx| cx.notify()).detach();
+        Self { part: Part::Overview, overview, automatic, tasks, access: cx.new(AllAccess::new) }
     }
 
     /// How many answers it waits for.
     pub fn questions(&self, cx: &Context<impl Sized>) -> usize {
-        self.tasks.read(cx).questions()
+        self.automatic.read(cx).questions(cx) + self.tasks.read(cx).questions()
+    }
+
+    /// The part that has the answers it waits for.
+    fn questions_in(&self, part: Part, cx: &App) -> usize {
+        match part {
+            Part::New => self.automatic.read(cx).questions(cx),
+            Part::Tasks => self.tasks.read(cx).questions(),
+            Part::Overview | Part::Access => 0,
+        }
     }
 
     /// Somebody comes back to the page.
     pub fn come_back(&mut self, cx: &mut Context<Self>) {
         self.tasks.update(cx, |tasks, cx| tasks.come_back(cx));
         // The number next to its name said that something waits here.
-        self.part = if self.questions(cx) > 0 { Part::Tasks } else { Part::Overview };
+        let waits = PARTS.into_iter().find(|part| self.questions_in(*part, cx) > 0);
+        self.part = waits.unwrap_or(Part::Overview);
         cx.notify();
     }
 }
@@ -70,14 +85,21 @@ impl Render for Assistant {
                       even through the assistant.";
         let part = match self.part {
             Part::Overview => self.overview.clone().into_any_element(),
+            Part::New => self.automatic.clone().into_any_element(),
             Part::Tasks => about(tasks.into(), self.tasks.clone().into_any_element()),
             Part::Access => about(access.into(), self.access.clone().into_any_element()),
         };
-        let names = PARTS.map(|part| match (part, self.questions(cx)) {
-            (Part::Overview, _) => "Overview".into(),
-            (Part::Tasks, 0) => "Tasks".into(),
-            (Part::Tasks, questions) => format!("Tasks {questions}").into(),
-            (Part::Access, _) => "Access".into(),
+        let names = PARTS.map(|part| {
+            let name = match part {
+                Part::Overview => "Overview",
+                Part::New => "New email",
+                Part::Tasks => "Tasks",
+                Part::Access => "Access",
+            };
+            match self.questions_in(part, cx) {
+                0 => name.into(),
+                questions => format!("{name} {questions}").into(),
+            }
         });
         let here = PARTS.iter().position(|part| *part == self.part).unwrap_or_default();
         let this = cx.weak_entity();
@@ -93,9 +115,9 @@ impl Render for Assistant {
             .gap(px(22.))
             .max_w(PAGE_WIDTH)
             .child(div().flex().child(Segmented::of("assistant-parts", names.into(), here, pick)))
-            .child(div().child(part).rise(("assistant-part", here), 0))
-            .rise("mail-assistant", 0);
+            .child(div().child(part).appears(("assistant-part", here)))
+            .appears("mail-assistant");
         let page = div().id("mail-assistant").size_full().scrolls().px(px(28.)).pt(px(6.)).pb(px(36.));
-        screen(Toolbar::new(HomeAssistant::name(cx)).inner().bare(), page.child(content), cx)
+        screen(Toolbar::new(HomeAssistant::name(cx)).inner(), page.child(content), cx)
     }
 }

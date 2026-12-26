@@ -3,6 +3,7 @@
 //! This crate does no I/O and knows nothing about encryption, so every other crate can depend on it cheaply.
 
 pub mod about;
+pub mod access;
 pub mod accounts;
 pub mod activity;
 pub mod ai;
@@ -23,6 +24,7 @@ mod edit;
 pub mod emergency;
 mod era;
 mod facts;
+pub mod features;
 mod files;
 pub mod front;
 mod home_photos;
@@ -54,7 +56,7 @@ pub mod updates;
 pub mod weather;
 pub mod wiki;
 
-pub use audience::{Audience, Circle, EditCircle, NewCircle, NoAudience};
+pub use audience::{Audience, Circle, DeletedCircle, EditCircle, KEEP_DELETED_CIRCLES, NewCircle, NoAudience};
 pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};
 pub use bytes::Bytes;
 pub use edit::{Crop, Edit, MOST_TILT};
@@ -66,10 +68,10 @@ pub use key::HubKey;
 pub use link::{HubLink, LinkError};
 pub use live::Changed;
 pub use messages::*;
-pub use names::{NameError, clean_name, normalize_password, normalize_username};
+pub use names::{NameError, clean_name, file_name, normalize_password, normalize_username};
 pub use place::{
-    AllowWeather, FindPlaces, Location, MapArea, MapPlace, NewHubName, NewPlace, Outside, PhotosThere, SavePlace,
-    SavedPlace, StartByItself, Weather,
+    AllowWeather, ChangePlace, FindPlaces, Location, MapArea, MapPlace, NewHubName, NewPlace, Outside, PhotosThere,
+    SavePlace, SavedPlace, StartByItself, Weather,
 };
 pub use posts::*;
 pub use problem::{Problem, ProblemCode};

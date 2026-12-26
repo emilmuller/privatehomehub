@@ -6,16 +6,15 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Window, div, px};
 use hub_app::{Account, HomeAssistant, Loaded, failure, on_change, online};
-use hub_chat_ui::{days::day_name, model_input};
+use hub_chat_ui::{days::day_name, made::name_of, model_input};
 use hub_client::{
     Error, Session,
     protocol::{
-        ai::AiChoice,
         contacts::{CONTACTS, KNOWN},
         mail::{Author, Deed, Did, MAIL, Party, Thread},
     },
 };
-use hub_ui::{ActiveStyle, Button, DetailRows, Icon, Kind, StyledText, motion::Rise, open_one_beside, region};
+use hub_ui::{ActiveStyle, Button, DetailRows, Icon, Kind, StyledText, motion::Appears, open_one_beside, region};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
@@ -128,14 +127,6 @@ fn deeds(did: &[Did]) -> String {
     words.join(", ")
 }
 
-/// Which model it was, and whether the mail left the home for it.
-pub fn model(by: &AiChoice) -> String {
-    match by.at_home {
-        true => format!("{} (local)", by.name),
-        false => format!("{} ({}, cloud)", by.name, by.provider),
-    }
-}
-
 /// What stands for whoever has no face.
 pub fn sign(by: &Author) -> Icon {
     match by {
@@ -145,6 +136,7 @@ pub fn sign(by: &Author) -> Icon {
         Author::Hub => Icon::Home,
         Author::Service => Icon::Cloud,
         Author::Elsewhere => Icon::Devices,
+        Author::ToDo => Icon::Named("chores"),
     }
 }
 
@@ -160,6 +152,7 @@ pub fn moved(deed: &Deed, service: &str, cx: &App) -> Option<String> {
         Author::Hub => return Some(format!("Moved to {place} automatically")),
         Author::Service => service.to_owned(),
         Author::Elsewhere => "another app or device".into(),
+        Author::ToDo => "To-do".into(),
     };
     Some(format!("Moved to {place} by {by}"))
 }
@@ -220,6 +213,7 @@ impl Activity {
                     Author::Hub => (sign(&deed.by), "Hub".into()),
                     Author::Service => (sign(&deed.by), hub_app::words::capital(&service())),
                     Author::Elsewhere => (sign(&deed.by), "Another app or device".into()),
+                    Author::ToDo => (sign(&deed.by), "To-do".into()),
                 };
                 (by, deeds(&deed.did))
             }
@@ -279,6 +273,7 @@ impl Activity {
     fn details(&self, index: usize, deed: &Deed) -> Option<AnyElement> {
         let why = match &deed.by {
             Author::Elsewhere => Some("Changed outside the hub, for example on your phone".into()),
+            Author::ToDo => Some("Changed on your list in To-do".into()),
             Author::Service => Some("It was there before the email reached your hub".into()),
             _ => deed.why.clone(),
         };
@@ -302,7 +297,7 @@ impl Activity {
                 .kind(Kind::Subtle)
                 .on_click(move |_, _, cx| go(Go::Rules, cx))
         });
-        let rows = DetailRows::new().reason(why).lines("Applies to", fits).model(deed.model.as_ref().map(model));
+        let rows = DetailRows::new().reason(why).lines("Applies to", fits).model(deed.model.as_ref().map(name_of));
         let buttons: Vec<_> = rules.into_iter().chain(input).collect();
         let buttons = (!buttons.is_empty()).then(|| div().flex().gap(px(4.)).ml(px(-8.)).children(buttons));
         Some(div().flex().flex_col().gap(px(4.)).pt(px(6.)).child(rows).children(buttons).into_any_element())
@@ -350,7 +345,7 @@ impl Activity {
             .children(days)
             .children(more)
             .children(kept)
-            .rise("mail-activity", 0)
+            .appears("mail-activity")
             .into_any_element()
     }
 }
@@ -377,12 +372,5 @@ mod tests {
         ];
         assert_eq!(deeds(&did), "Sorted into Personal, marked as needs reply, added the label House");
         assert_eq!(deeds(&[]), "");
-    }
-
-    #[test]
-    fn it_says_whether_a_model_is_at_home() {
-        let by = AiChoice { name: "Claude Haiku 5.5".into(), provider: "Claude".into(), ..AiChoice::default() };
-        assert_eq!(model(&by), "Claude Haiku 5.5 (Claude, cloud)");
-        assert_eq!(model(&AiChoice { name: "Qwen".into(), at_home: true, ..by }), "Qwen (local)");
     }
 }

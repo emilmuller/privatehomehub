@@ -6,31 +6,29 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle,
+    Anchor, AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, Entity, EventEmitter, FocusHandle,
     Focusable, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Task, Window, anchored,
     black, canvas, deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_app::{
-    Account, AddWho, FindWho, InTab, Loaded, OtherHomes, Thing, ToShare, WhoPicked, failure, on_change, online,
-    seen_by_icon, seen_by_whom, share, show, words,
+    AccessChip, Account, AddWho, FindWho, InTab, Loaded, Thing, ToShare, WhoPicked, failure, on_change, online, share,
+    show, words,
 };
 use hub_client::{
     Error, Session, Topic,
     protocol::{
         Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, PreviewSize, Tag, Tagged, WallPhoto,
-        Within,
-        contacts::CONTACTS,
-        homes::{ALBUMS, FILES},
+        Within, contacts::CONTACTS, homes::FILES, search::Named,
     },
 };
 use hub_talk_ui::Conversation;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Scrolls, Style, StyledText, TitleBar, details_row,
-    floats, high, menu_at,
-    motion::{Glide, Ramp, mix, spring},
+    ActiveStyle, Avatar, Button, Icon, Kind, OnGlass, Picked, Scrolls, Style, StyledText, TitleBar, Tools, details_row,
+    floats, glass, high, menu_at,
+    motion::{INSPECTOR, Moving, PHOTO_CLOSES, PHOTO_OPENS, USUAL, follow, mix},
     on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
 };
 use jiff::tz::TimeZone;
@@ -38,11 +36,11 @@ use uuid::Uuid;
 
 use crate::{
     PHOTOS,
-    cover::{between, filling, follow, photo},
+    cover::{between, filling, photo},
     edit::{Editor, EditorEvent},
     files::{as_photo, habits::Habits, open_document, show_document},
     film::{self, Film, FilmEvent},
-    on_home::show_on_home,
+    on_home::{self, show_on_home},
     photos::out_of_the_trash,
     pick,
     pictures::{Pictures, open_elsewhere},
@@ -96,22 +94,20 @@ pub struct Viewer {
     /// The details are still those of the photo before.
     stale: bool,
     opened: Instant,
-    opening: Ramp,
+    opening: Moving,
     from: Option<Bounds<Pixels>>,
-    closing: Option<Ramp>,
-    /// The photo before, and to which side it leaves.
-    turning: Option<(Ramp, usize, f32)>,
-    along: Glide,
-    sheet: Glide,
+    closing: Option<Moving>,
+    along: Moving,
+    sheet: Moving,
     /// 1 when it has the whole screen for itself.
-    full: Glide,
+    full: Moving,
     /// The buttons and the small photos, which go away on a full screen.
-    tools: Glide,
+    tools: Moving,
     /// Where the pointer was, and the wait until it has rested for long enough.
     pointer: Option<Point<Pixels>>,
     resting: Option<Task<()>>,
     habits: Entity<Habits>,
-    zoom: Glide,
+    zoom: Moving,
     /// How far the photo is moved, while it is larger than the window.
     moved: Point<Pixels>,
     grabbed: Option<Point<Pixels>>,
@@ -179,6 +175,9 @@ impl Viewer {
             window.focus(&this.focus, cx);
         };
         cx.subscribe_in(&find_who, window, name_face).detach();
+        // The next ones matter too, and whether one of them moves.
+        let pictures = Pictures::of(cx);
+        cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             alone: false,
             photos,
@@ -190,18 +189,17 @@ impl Viewer {
             details: Loaded::Loading,
             stale: false,
             opened: Instant::now(),
-            opening: Ramp::now(300),
+            opening: Moving::begins(PHOTO_OPENS),
             from: from.map(|from| from - page_bounds(window, cx).origin),
             closing: None,
-            turning: None,
-            along: Glide::still(index as f32),
-            sheet: Glide::still(f32::from(about)),
-            full: Glide::still(f32::from(window.is_fullscreen())),
-            tools: Glide::still(1.),
+            along: Moving::at_rest(index as f32),
+            sheet: Moving::at_rest(f32::from(about)),
+            full: Moving::at_rest(f32::from(window.is_fullscreen())),
+            tools: Moving::at_rest(1.),
             pointer: None,
             resting: None,
             habits,
-            zoom: Glide::still(1.),
+            zoom: Moving::at_rest(1.),
             moved: Point::default(),
             grabbed: None,
             conversation,
@@ -220,7 +218,7 @@ impl Viewer {
             trouble: None,
             window: Some(window.window_handle()),
             origin: page_bounds(window, cx).origin,
-            pictures: follow(cx),
+            pictures,
             focus,
         };
         this.load(cx);
@@ -344,9 +342,8 @@ impl Viewer {
 
     /// Rings around faces while the pointer is on the photo, which is at `place`.
     fn rings(&self, place: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let shown = spring("faces", f32::from(self.over || self.asked.is_some()), window, cx).clamp(0., 1.);
-        let still = self.turning.is_none() && self.closing.is_none();
-        if shown < 0.01 || !still {
+        let shown = follow("faces", f32::from(self.over || self.asked.is_some()), USUAL, window, cx).clamp(0., 1.);
+        if shown < 0.01 || self.closing.is_some() {
             return None;
         }
         let style = cx.style();
@@ -426,7 +423,7 @@ impl Viewer {
     }
 
     /// What can be said about the face somebody clicked.
-    fn face_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn face_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (Spot { face, tag }, place) = self.asked.clone()?;
         let Some(tag) = tag else {
             let close = cx.listener(|this, _: &gpui_kit::MouseDownEvent, window, cx| {
@@ -434,7 +431,7 @@ impl Viewer {
                 window.focus(&this.focus, cx);
                 cx.notify();
             });
-            let find = floats(cx).p(px(14.)).occlude().on_mouse_down_out(close).child(self.find_who.clone());
+            let find = floats().p(px(14.)).occlude().on_mouse_down_out(close).child(self.find_who.clone());
             let find = anchored().position(place).snap_to_window_with_margin(px(8.)).child(find);
             return Some(deferred(find).with_priority(2).into_any_element());
         };
@@ -465,6 +462,7 @@ impl Viewer {
                     cx.notify();
                 });
             },
+            window,
             cx,
         ))
     }
@@ -473,11 +471,9 @@ impl Viewer {
         if index == self.index || index >= self.photos.len() || self.closing.is_some() {
             return;
         }
-        let side = if index > self.index { 1. } else { -1. };
-        self.turning = Some((Ramp::now(280), self.index, side));
-        self.along.send(index as f32, 320, cx);
+        self.along.send(index as f32, USUAL, cx);
         self.index = index;
-        self.zoom = Glide::still(1.);
+        self.zoom = Moving::at_rest(1.);
         self.moved = Point::default();
         self.stale = true;
         self.trouble = None;
@@ -510,11 +506,11 @@ impl Viewer {
             self.turn_to(first, cx);
         }
         self.slides = Some(slides);
-        self.zoom.send(1., 220, cx);
+        self.zoom.send(1., USUAL, cx);
         if !window.is_fullscreen() {
             window.toggle_fullscreen();
         }
-        self.tools.send(0., 420, cx);
+        self.tools.send(0., USUAL, cx);
         cx.notify();
     }
 
@@ -524,7 +520,7 @@ impl Viewer {
             None => self.show_slides(false, window, cx),
             Some(slides) if slides.is_paused() => {
                 slides.start_over(cx);
-                self.tools.send(0., 420, cx);
+                self.tools.send(0., USUAL, cx);
             }
             Some(slides) => slides.pause(),
         }
@@ -541,7 +537,6 @@ impl Viewer {
         let Some(next) = self.slides.as_ref().and_then(|slides| slides.next(&self.photos, before)) else { return };
         // It starts the clock again, too.
         self.turn_to(next, cx);
-        self.turning = None;
         if let Some(slides) = &mut self.slides {
             slides.leaving = Some((before, Instant::now()));
         }
@@ -553,11 +548,10 @@ impl Viewer {
     fn change_to(&mut self, photos: Arc<Vec<WallPhoto>>, index: usize, cx: &mut Context<Self>) {
         let before = self.current();
         (self.photos, self.index) = (photos, index);
-        self.along = Glide::still(index as f32);
-        self.turning = None;
+        self.along = Moving::at_rest(index as f32);
         self.slides = None;
         if self.current() != before {
-            self.zoom = Glide::still(1.);
+            self.zoom = Moving::at_rest(1.);
             self.moved = Point::default();
             self.stale = true;
             self.asked = None;
@@ -727,7 +721,7 @@ impl Viewer {
         if self.alone {
             cx.emit(ViewerEvent::Closed);
         } else if self.closing.is_none() {
-            self.closing = Some(Ramp::now(240));
+            self.closing = Some(Moving::begins(PHOTO_CLOSES));
             cx.emit(ViewerEvent::Closing(self.current()));
             cx.notify();
         }
@@ -771,7 +765,7 @@ impl Viewer {
                     }
                 });
                 this.follow_edit(file, cx);
-                this.zoom = Glide::still(1.);
+                this.zoom = Moving::at_rest(1.);
                 this.faces = None;
                 this.load(cx);
             }
@@ -979,7 +973,8 @@ impl Viewer {
         }
         if !self.photos[self.index].video && !fixed {
             let show: Does = |this, _, cx| show_on_home(this.current(), cx);
-            all.push((Picked::from("Use on Home").icon(Icon::Home), show));
+            let (icon, name) = on_home::offer(cx);
+            all.push((Picked::from(name).icon(icon), show));
         }
         if self.outside.is_none() && self.photos[self.index].alike > 0 {
             let look: Does = |this, _, cx| this.show_alike(cx);
@@ -1104,7 +1099,7 @@ impl Viewer {
 
     fn toggle_sheet(&mut self, cx: &mut Context<Self>) {
         let to = 1. - self.sheet.target();
-        self.sheet.send(to, 260, cx);
+        self.sheet.send(to, INSPECTOR, cx);
         self.habits.update(cx, |habits, cx| habits.set_about_photos(to == 1., cx));
         cx.notify();
     }
@@ -1117,7 +1112,7 @@ impl Viewer {
             return;
         }
         if self.tools.target() < 1. {
-            self.tools.send(1., 160, cx);
+            self.tools.send(1., USUAL, cx);
             cx.notify();
         }
         self.rest(cx);
@@ -1128,7 +1123,7 @@ impl Viewer {
             cx.background_executor().timer(PATIENCE).await;
             let _ = this.update(cx, |this, cx| {
                 if this.full.target() == 1. && this.asked.is_none() {
-                    this.tools.send(0., 420, cx);
+                    this.tools.send(0., USUAL, cx);
                     cx.notify();
                 }
             });
@@ -1139,9 +1134,9 @@ impl Viewer {
     fn follow_screen(&mut self, window: &Window, cx: &mut Context<Self>) {
         let full = f32::from(window.is_fullscreen());
         if self.full.target() != full {
-            self.full.send(full, 220, cx);
+            self.full.send(full, USUAL, cx);
             // Whoever asked for a slideshow wants to see nothing else.
-            self.tools.send(f32::from(full == 0. || self.slides.is_none()), 160, cx);
+            self.tools.send(f32::from(full == 0. || self.slides.is_none()), USUAL, cx);
             self.pointer = None;
             if full == 1. {
                 self.rest(cx);
@@ -1162,7 +1157,7 @@ impl Viewer {
         } else {
             point(at.x - (at.x - self.moved.x) * (after / before), at.y - (at.y - self.moved.y) * (after / before))
         };
-        self.zoom.send(after, 160, cx);
+        self.zoom.send(after, USUAL, cx);
         cx.notify();
     }
 
@@ -1175,34 +1170,6 @@ impl Viewer {
         Bounds::new(origin, fitted)
     }
 
-    fn glass_button(
-        id: &'static str,
-        icon: Icon,
-        name: &'static str,
-        cx: &mut Context<Self>,
-        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) -> AnyElement {
-        div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(name)
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(32.))
-            .rounded(px(7.))
-            .hover(|this| this.bg(faint(0.14)))
-            .active(|this| this.bg(faint(0.14)))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                on_click(this, window, cx);
-            }))
-            .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
-            .child(icon.size(px(16.)).plain().text_color(white()))
-            .into_any_element()
-    }
-
     fn bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let photo = &self.photos[self.index];
@@ -1212,29 +1179,9 @@ impl Viewer {
             true => (false, 0, 0),
             false => (conversation.is_loved(cx), conversation.hearts(cx).len(), conversation.count()),
         };
-        let heart = div()
-            .id("love")
-            .role(Role::Button)
-            .aria_label("Like")
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .gap(px(7.))
-            .h(high(32.))
-            .min_w(px(32.))
-            .px(px(8.))
-            .rounded(px(7.))
-            .hover(|this| this.bg(faint(0.14)))
-            .on_click(cx.listener(|this, _, _, cx| this.love(cx)))
-            .tooltip(|window, cx| Tooltip::new("Like").build(window, cx))
-            .child(if loved {
-                Icon::Loved.size(px(16.)).painted()
-            } else {
-                Icon::Heart.size(px(16.)).plain().text_color(white())
-            })
-            .when(hearts > 0, |this| this.child(div().text_body(&style).text_color(white()).child(hearts.to_string())));
-        let mac = style.platform == Platform::MacOs;
+        let heart = Button::icon_only("love", if loved { Icon::Loved } else { Icon::Heart }, "Like")
+            .count(hearts)
+            .on_click(cx.listener(|this, _, _, cx| this.love(cx)));
         let corner = window_menu_button(window, cx).filter(|_| self.alone && self.origin.y <= px(0.));
         let (title, detail) = match &photo.within {
             // When it was made nobody knows.
@@ -1247,103 +1194,89 @@ impl Viewer {
             ("", count) => format!("{} of {count}", self.index + 1),
             (detail, count) => format!("{detail}, {} of {count}", self.index + 1),
         };
-        let tools = |this: Div| this.relative().occlude().flex().flex_none().items_center().gap(px(2.));
+        let access = (!self.is_fixed())
+            .then(|| on_photo(AccessChip::new(("access-of", self.index), Named::file(photo.id), photo.space).plain()));
+        // A click on the photo behind them does something else.
+        let tool =
+            |id: &'static str, icon: Icon, name: &'static str, act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+                Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    act(this, window, cx);
+                }))
+            };
+        // What one looks at, what one does with it, and what one sees of it.
+        let mut looks = Vec::new();
+        if photo.alike > 0 && self.outside.is_none() {
+            let alike = tool("alike", Icon::Named("copy"), "Similar photos", |this, _, cx| this.show_alike(cx));
+            looks.push(alike.count(photo.alike as usize + 1));
+        }
+        if photo.moves {
+            let moving = self.pictures.read(cx).is_moving(photo.id);
+            let live = tool("live", Icon::Named("live-photo"), "Play with sound", |this, _, cx| this.toggle_moving(cx));
+            looks.push(live.selected(moving));
+        }
+        if can_show(&self.photos) {
+            let goes_by = self.slides.as_ref().is_some_and(|slides| !slides.is_paused());
+            let (icon, name) = if goes_by { ("pause", "Pause") } else { ("play", "Slideshow") };
+            looks.push(tool("slides", Icon::Named(icon), name, |this, window, cx| this.toggle_slides(window, cx)));
+        }
+        let mut does = vec![heart];
+        if !photo.video && !self.is_fixed() {
+            does.push(tool("edit", Icon::Named("crop"), "Edit photo", |this, window, cx| this.edit(window, cx)));
+        }
+        does.push(tool("save", Icon::Download, "Download", |this, _, cx| this.save(cx)));
+        if !self.is_fixed() {
+            does.push(tool("trash", Icon::Delete, "Move to trash", |this, _, cx| this.trash(cx)));
+        }
+        let is_full = window.is_fullscreen();
+        let full = Icon::Named(if is_full { "fullscreen-exit" } else { "fullscreen" });
+        let mut sees = vec![tool("full", full, "Full screen", |_, window, _| window.toggle_fullscreen())];
+        if !is_full {
+            // They are below the details, so whoever wants to read them needs the same.
+            if said > 0 {
+                let comments = tool("comments", Icon::Comment, "Comments", |this, _, cx| this.toggle_sheet(cx));
+                sees.insert(0, comments.count(said));
+            }
+            let info = tool("info", Icon::Named("preview-pane"), "Details", |this, _, cx| this.toggle_sheet(cx));
+            sees.push(info.selected(self.sheet.target() == 1.));
+        }
+        if !self.alone {
+            sees.push(tool("apart", Icon::Apart, "Open in new window", |this, _, cx| this.go_apart(cx)));
+        }
+        let back = (!self.alone).then(|| tool("close", Icon::Back, "Back", |this, _, cx| this.close(cx)));
+        let group = |tools: Vec<Button>| {
+            let tools = tools.into_iter().fold(Tools::new(), |all, tool| all.tool(tool));
+            on_photo(div().relative().flex_none().child(tools))
+        };
+        let groups = [looks, does, sees].into_iter().filter(|tools| !tools.is_empty()).map(group);
         div()
             .flex()
             .size_full()
             .items_center()
             .gap(px(8.))
-            .pl(px(if mac && self.origin.y <= px(0.) { 84. } else { 10. }))
             .pr(px(8.))
-            .children(corner.map(|corner| tools(div()).child(corner)))
-            .when(!self.alone, |this| {
-                this.child(tools(div()).child(Self::glass_button("close", Icon::Back, "Back", cx, |this, _, cx| {
-                    this.close(cx);
-                })))
-            })
+            .children(corner.map(|corner| div().relative().occlude().flex_none().child(corner)))
+            .children(back.map(|back| group(vec![back])))
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .items_baseline()
-                    .gap(px(9.))
                     .pl(px(6.))
-                    .child(div().text_subtitle(&style).text_color(white()).truncate().child(title))
-                    .child(div().flex_none().text_caption(&style).text_color(faint(0.6)).child(detail)),
+                    .child(div().text_strong(&style).text_color(white()).truncate().child(title))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .text_caption(&style)
+                            .text_color(faint(0.7))
+                            .child(div().min_w_0().truncate().child(detail))
+                            .children(access),
+                    ),
             )
-            .child(
-                tools(div())
-                    .when(photo.alike > 0 && self.outside.is_none(), |this| {
-                        let count = div().pr(px(9.)).text_body(&style).text_color(white());
-                        let count = count.child((photo.alike + 1).to_string());
-                        let button =
-                            Self::glass_button("alike", Icon::Named("copy"), "Similar photos", cx, |this, _, cx| {
-                                this.show_alike(cx);
-                            });
-                        this.child(div().flex().items_center().child(button).child(count))
-                    })
-                    .when(photo.moves, |this| {
-                        let moving = self.pictures.read(cx).is_moving(photo.id);
-                        let button = Self::glass_button(
-                            "live",
-                            Icon::Named("live-photo"),
-                            "Play with sound",
-                            cx,
-                            |this, _, cx| this.toggle_moving(cx),
-                        );
-                        this.child(div().rounded(px(7.)).when(moving, |this| this.bg(faint(0.16))).child(button))
-                    })
-                    .when(can_show(&self.photos), |this| {
-                        let goes_by = self.slides.as_ref().is_some_and(|slides| !slides.is_paused());
-                        let (icon, name) = if goes_by { ("pause", "Pause") } else { ("play", "Slideshow") };
-                        this.child(Self::glass_button("slides", Icon::Named(icon), name, cx, |this, window, cx| {
-                            this.toggle_slides(window, cx);
-                        }))
-                    })
-                    .when(!photo.video && !self.is_fixed(), |this| {
-                        let edit =
-                            Self::glass_button("edit", Icon::Named("crop"), "Edit photo", cx, |this, window, cx| {
-                                this.edit(window, cx)
-                            });
-                        this.child(edit)
-                    })
-                    .child(heart)
-                    .child(Self::glass_button("save", Icon::Download, "Download", cx, |this, _, cx| this.save(cx)))
-                    .when(!self.is_fixed(), |this| {
-                        this.child(Self::glass_button("trash", Icon::Delete, "Move to trash", cx, |this, _, cx| {
-                            this.trash(cx);
-                        }))
-                    })
-                    .child(Self::glass_button(
-                        "full",
-                        Icon::Named(if window.is_fullscreen() { "fullscreen-exit" } else { "fullscreen" }),
-                        "Full screen",
-                        cx,
-                        |_, window, _| window.toggle_fullscreen(),
-                    ))
-                    .when(!window.is_fullscreen(), |this| {
-                        let open = self.sheet.target() == 1.;
-                        let pane = Icon::Named("preview-pane");
-                        let info = Self::glass_button("info", pane, "Details", cx, |this, _, cx| this.toggle_sheet(cx));
-                        // They are below the details, so whoever wants to read them needs the same.
-                        let said = (said > 0).then(|| {
-                            let button =
-                                Self::glass_button("comments", Icon::Comment, "Comments", cx, |this, _, cx| {
-                                    this.toggle_sheet(cx);
-                                });
-                            let count = div().pr(px(9.)).text_body(&style).text_color(white()).child(said.to_string());
-                            div().flex().items_center().child(button).child(count)
-                        });
-                        let info = div().rounded(px(7.)).child(info);
-                        this.children(said).child(info.when(open, |this| this.bg(faint(0.16))))
-                    })
-                    .when(!self.alone, |this| {
-                        this.child(Self::glass_button("apart", Icon::Apart, "Open in new window", cx, |this, _, cx| {
-                            this.go_apart(cx);
-                        }))
-                    }),
-            )
+            .children(groups)
     }
 
     /// The photos around this one.
@@ -1375,7 +1308,7 @@ impl Viewer {
                     cx.stop_propagation();
                     this.turn_to(n, cx);
                 }))
-                .child(photo(&self.photos[n], false, px(10. + near * 3.), 1., &self.pictures, window, cx))
+                .child(photo(&self.photos[n], false, px(10. + near * 3.), &self.pictures, window, cx))
         }))
     }
 
@@ -1491,12 +1424,7 @@ impl Viewer {
                 },
             );
             let albums = self.albums.ready().into_iter().flatten().filter(|album| details.albums.contains(&album.id));
-            let mut visible_to = vec![seen_by_whom(file.space, cx)];
-            let albums_of_it = details.albums.iter().map(|album| (ALBUMS, *album));
-            for (area, id) in albums_of_it.chain([(FILES, file.id)]).chain(file.parent.map(|folder| (FILES, folder))) {
-                let homes = OtherHomes::who_see(area, id, cx);
-                visible_to.extend(homes.into_iter().filter(|home| !visible_to.contains(home)).collect::<Vec<_>>());
-            }
+            let access = AccessChip::new("photo-access", Named::file(file.id), file.space).plain();
             let what = if self.photos[self.index].video { "video" } else { "photo" };
             let to_share = ToShare::all(FILES, [(file.id, file.space)], what);
             let facts = [
@@ -1504,7 +1432,6 @@ impl Viewer {
                 ("Size", size_of(file)),
                 ("Duration", file.seconds.map(words::length).unwrap_or_default()),
                 ("Location", file.location.clone()),
-                ("Visible to", visible_to.join(", ")),
             ];
             div()
                 .flex()
@@ -1564,6 +1491,7 @@ impl Viewer {
                                 .filter(|(_, value)| !value.is_empty())
                                 .map(|(name, value)| details_row(name, value, &style)),
                         )
+                        .child(details_row("Visible to", div().flex().child(on_photo(access)), &style))
                         .child(
                             div()
                                 .ml(px(-10.))
@@ -1633,13 +1561,8 @@ impl Viewer {
             Tagged::Person(id) => Some(id),
             _ => None,
         };
-        let seen_by = tag.seen_by.map(|audience| {
-            let words = format!("Visible to: {}", seen_by_whom(audience, cx));
-            div()
-                .id("seen-by")
-                .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
-                .child(seen_by_icon(audience).size(px(13.)).text_color(c.text_secondary))
-        });
+        let who = Named::thing(tag.tag.who.id());
+        let seen_by = tag.seen_by.map(|audience| on_photo(AccessChip::new("tag-access", who, audience).icon_only()));
         div()
             .id(id)
             .group("tag")
@@ -1669,6 +1592,7 @@ impl Viewer {
                         .rounded_full()
                         .p(px(5.))
                         .bg(c.accent)
+                        .hover(|this| this.bg(c.accent_hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let right = right.clone();
                             this.call(cx, async move |session: Session, file| {
@@ -1822,11 +1746,8 @@ fn style_on_photo(cx: &App) -> Style {
 
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.closing.is_some_and(|closing| closing.is_over(cx)) {
+        if self.closing.is_some_and(|closing| closing.is_there(cx)) {
             cx.emit(ViewerEvent::Closed);
-        }
-        if self.turning.is_some_and(|(turning, ..)| turning.is_over(cx)) {
-            self.turning = None;
         }
         // 0 on the wall, 1 when it fills the window.
         let there = match self.closing {
@@ -1847,7 +1768,7 @@ impl Render for Viewer {
         let sheet = self.sheet.at(window, cx) * (1. - full);
         let top = style.metrics.title_bar_height;
         let side = px(SHEET * sheet);
-        let alike = spring("alike", f32::from(self.outside.is_some()), window, cx).clamp(0., 1.);
+        let alike = follow("alike", f32::from(self.outside.is_some()), USUAL, window, cx).clamp(0., 1.);
         let room = Bounds::new(
             point(px(12.), top + px(6.)),
             size(whole.width - px(24.) - side, whole.height - top - px(STRIP + 12. + ALIKE * alike)),
@@ -1879,7 +1800,7 @@ impl Render for Viewer {
             None => resting,
         };
         let screen = Bounds::new(Point::default(), whole);
-        let slide = self.slides.as_mut().filter(|_| zoom == 1. && self.turning.is_none());
+        let slide = self.slides.as_mut().filter(|_| zoom == 1.);
         let (place, fading) = match slide {
             Some(slides) => {
                 let slide = slides.place(&current, screen, window, cx);
@@ -1888,7 +1809,7 @@ impl Render for Viewer {
             None => (place, None),
         };
         // A film has straight corners, and they are straight before it begins.
-        let round = 1. - spring("film", f32::from(self.film.is_some()), window, cx).clamp(0., 1.);
+        let round = 1. - follow("film", f32::from(self.film.is_some()), USUAL, window, cx).clamp(0., 1.);
         let radius = if zoom > 1. { 0. } else { 6. * (1. - full) * round };
         let radius = px(mix(tile::RADIUS.as_f32() * round, radius, there));
         let fade = if self.from.is_some() { 1. } else { there };
@@ -1903,23 +1824,13 @@ impl Render for Viewer {
                     .w(place.size.width)
                     .h(place.size.height)
                     .opacity(opacity)
-                    .child(photo(photo_, true, radius, 1., &self.pictures, window, cx))
+                    .child(photo(photo_, true, radius, &self.pictures, window, cx))
                     .into_any_element(),
             );
         };
         let is_video = current.video;
         let mut arriving = 1.;
-        if let Some((turning, before, to)) = self.turning {
-            let turned = turning.at(window, cx);
-            let before = &self.photos[before];
-            let mut leaving = Self::fit(before, room);
-            leaving.origin.x -= px(to * 70. * turned);
-            frame(before, leaving, 1. - turned * turned, window, cx);
-            arriving = turned;
-            let mut coming = place;
-            coming.origin.x += px(to * 90. * (1. - turned));
-            frame(&current, coming, (turned * 1.3).min(1.), window, cx);
-        } else if let Some((before, share)) = fading {
+        if let Some((before, share)) = fading {
             let before = &self.photos[before];
             // The old one only goes when the new one covers most of it, so that it never gets dark in between.
             frame(before, crate::slides::resting(before, screen), ((1. - share) * 2.).min(1.), window, cx);
@@ -1928,7 +1839,7 @@ impl Render for Viewer {
         } else {
             frame(&current, place, fade, window, cx);
         }
-        let film = self.film.clone().filter(|_| self.turning.is_none());
+        let film = self.film.clone();
         if let Some(picture) = film.as_ref().and_then(|film| film.read(cx).picture()) {
             let there = div().absolute().left(place.origin.x).top(place.origin.y);
             frames.push(there.w(place.size.width).h(place.size.height).opacity(fade).child(picture).into_any_element());
@@ -1942,8 +1853,7 @@ impl Render for Viewer {
         }
         // The room takes on the colours of the photo.
         let mut lights: Vec<AnyElement> = Vec::new();
-        let before = self.turning.map(|(_, before, _)| before).or(fading.map(|(before, _)| before));
-        let before = before.map(|before| self.photos[before].clone());
+        let before = fading.map(|(before, _)| self.photos[before].clone());
         for (photo, strength) in [(before, 1.), (Some(current), arriving)] {
             let Some(photo) = photo else { continue };
             let glimpse = photo.glimpse.as_ref().and_then(|glimpse| {
@@ -1955,12 +1865,12 @@ impl Render for Viewer {
         }
 
         let rings = (there == 1.).then(|| self.rings(place, window, cx)).flatten();
-        let face_menu = self.face_menu(cx);
+        let face_menu = self.face_menu(window, cx);
         let grabbing = self.grabbed.is_some();
         let center = room.center();
         let width = (whole.width - side).as_f32() + 20. * sheet;
         let tools = self.tools.at(window, cx);
-        let loose = spring("viewer-controls", 1., window, cx) * there * tools;
+        let loose = follow("viewer-controls", 1., USUAL, window, cx) * there * tools;
         // What cannot be seen should not take clicks.
         let has_tools = tools > 0.02;
         let has_slides = self.slides.is_some();
@@ -2141,7 +2051,7 @@ impl Render for Viewer {
                     })
                     // Otherwise it stands in the sheet.
                     .children(self.trouble.clone().filter(|_| sheet < 0.5).or(absent).map(|words| {
-                        let words = div().px(px(14.)).py(px(8.)).rounded(px(8.)).bg(style.colors.flyout).child(words);
+                        let words = div().px(px(14.)).py(px(8.)).rounded(px(12.)).on_glass(glass(px(12.))).child(words);
                         let color = if self.trouble.is_some() { style.colors.critical } else { style.colors.text };
                         let words = words.text_body(&style).text_color(color);
                         div().absolute().bottom(px(STRIP + 14.)).left_0().right_0().flex().justify_center().child(words)

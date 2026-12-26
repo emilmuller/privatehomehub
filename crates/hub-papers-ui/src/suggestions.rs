@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Task, Window, div, px};
-use hub_app::{Account, Loaded, can_undo, failure, on_change, online, open};
+use hub_app::{Account, Loaded, can_undo, failure, on_change, online, online_aside, open};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -16,7 +16,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, Notice, Picked, StyledText, Sure, Tone, menu, motion::Rise, progress_ring, smooth,
+    ActiveStyle, Button, Icon, Notice, Picked, StyledText, Sure, Tone, menu, motion::Appears, progress_ring, smooth,
 };
 use uuid::Uuid;
 
@@ -61,11 +61,8 @@ impl Suggestions {
     /// The newest letter that somebody finds in this place, such as a conversation by mail.
     pub fn of(place: Thing, cx: &mut App) -> Task<Option<Uuid>> {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.papers().await });
-        cx.background_executor().spawn(async move {
-            let papers = answer.await.ok()?;
-            papers.into_iter().find(|paper| paper.place.as_ref() == Some(&place)).map(|paper| paper.id)
-        })
+        let answer = online_aside(cx, async move { session.paper_at(&place).await });
+        cx.background_executor().spawn(async move { answer.await.ok().flatten() })
     }
 
     fn load_home(&mut self, cx: &mut Context<Self>) {
@@ -280,11 +277,11 @@ impl Suggestions {
                 let waits = paper.proposals.iter().filter(|proposal| proposal.state == ProposalState::Waiting);
                 // With a button for all of them, the others are quieter.
                 let is_only = waits.count() < 2;
-                let cards = paper.proposals.iter().enumerate().map(|(turn, proposal)| {
+                let cards = paper.proposals.iter().map(|proposal| {
                     let id = proposal.id;
                     let card = smooth(SharedString::from(format!("card-{id}")));
                     let card = div().child(card.child(self.proposal(proposal, is_only, cx)));
-                    card.rise(SharedString::from(format!("proposal-{id}")), turn).into_any_element()
+                    card.appears(SharedString::from(format!("proposal-{id}"))).into_any_element()
                 });
                 let cards: Vec<_> = cards.collect();
                 div().flex().flex_col().gap(px(8.)).children(cards).into_any_element()

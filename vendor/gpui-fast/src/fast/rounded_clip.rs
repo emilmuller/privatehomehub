@@ -174,6 +174,8 @@ pub(crate) struct SceneClips {
     pub(crate) scopes: Vec<Scope>,
     active: Vec<usize>,
     pub(crate) compiled: bool,
+    /// Whether something was moved after it was painted, so that it may lie above something else now (`fast::pose`).
+    pub(crate) has_moved: bool,
     pub(crate) native_batches: Option<Box<super::rounded_clip_scene::NativeBatches>>,
     /// The bounds trees `compile` orders the clip scenes with, kept from one
     /// frame to the next so each is replayed rather than built from scratch.
@@ -204,6 +206,7 @@ pub(crate) fn clear(scene: &mut Scene) {
     scene.fast_rounded_clip.scopes.clear();
     scene.fast_rounded_clip.active.clear();
     scene.fast_rounded_clip.compiled = false;
+    scene.fast_rounded_clip.has_moved = false;
 }
 
 /// The continuation paints descendants; the element's own border and drop
@@ -307,6 +310,7 @@ mod tests {
         Quad {
             bounds,
             content_mask: crate::ContentMask { bounds },
+            background: crate::black().into(),
             ..Default::default()
         }
     }

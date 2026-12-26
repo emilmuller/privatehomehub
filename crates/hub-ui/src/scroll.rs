@@ -1,4 +1,5 @@
-//! What is longer than its place scrolls, with a bar that shows where you are and how much there is.
+//! What is longer than its place scrolls, with a bar that shows where you are and how much there is. As on a Mac, it
+//! shows for a moment when the page opens, while something scrolls, and under the pointer.
 //!
 //! Everything that scrolls uses [`Scrolls`] or [`with_bar`] and nothing else, so that no place is without its bar.
 
@@ -10,12 +11,15 @@ use gpui_kit::base::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    A11ySubtreeBuilder, AbsoluteLength, AnyElement, App, Bounds, Div, ElementId, Global, GlobalElementId,
-    InspectorElementId, Interactivity, LayoutId, Pixels, ScrollHandle, SharedString, StyleRefinement, Window, canvas,
-    div, fill, point, px, size,
+    A11ySubtreeBuilder, AbsoluteLength, AnyElement, App, AsyncApp, Bounds, Div, ElementId, Global, GlobalElementId,
+    InspectorElementId, Interactivity, LayoutId, Pixels, ScrollHandle, SharedString, StyleRefinement, WeakEntity,
+    Window, canvas, div, fill, point, px, size,
 };
 
-use crate::{ActiveStyle, Colors, motion::OPEN};
+use crate::{
+    ActiveStyle, Colors,
+    frame::{clear_of_frame, goes_behind, scroll_edge, tools_veil},
+};
 
 /// The strip at the edge that the bar has for itself.
 const STRIP: Pixels = px(12.);
@@ -27,8 +31,15 @@ const WIDE: Pixels = px(8.);
 /// However long a list is, its bar can still be caught.
 const SHORTEST: Pixels = px(36.);
 
-/// How the bars look, here and in the parts of the kit that have their own, such as long text fields and chats. It's always
-/// there where there is more to see: whoever doesn't know that something goes on below never looks.
+/// How long a bar shows when its page opens, so that everybody sees that something goes on below.
+const GREETING: Duration = Duration::from_millis(1500);
+/// How long it stays after the last movement.
+const IDLE: Duration = Duration::from_millis(1100);
+const FADE: Duration = Duration::from_millis(260);
+/// It is there, or as wide as under the pointer.
+const COMES: Duration = Duration::from_millis(120);
+
+/// How the bars look, here and in the parts of the kit that have their own, such as long text fields and chats.
 pub(crate) fn bars(colors: &Colors) -> ScrollbarTheme {
     let (rest, near) = (colors.text_disabled, colors.text_tertiary);
     let styles = ScrollbarStyles::default()
@@ -37,8 +48,8 @@ pub(crate) fn bars(colors: &Colors) -> ScrollbarTheme {
         .thumb_hover(|thumb| thumb.bg(near).width(WIDE).radius(WIDE / 2.))
         .thumb_active(|thumb| thumb.bg(near).width(WIDE).radius(WIDE / 2.));
     ScrollbarTheme::new()
-        .with_mode(ScrollbarMode::Always)
-        .with_motion(ScrollbarMotion::default().with_expand(OPEN))
+        .with_mode(ScrollbarMode::Hover)
+        .with_motion(ScrollbarMotion::default().with_expand(COMES).with_enter(COMES).with_exit(FADE).with_idle(IDLE))
         .with_styles(styles)
 }
 
@@ -61,9 +72,39 @@ impl<E: StatefulInteractiveElement + Element> Scrolls for E {}
 
 /// For a list that only draws the rows in sight and keeps by itself where it is. It fills the box that comes back.
 pub fn with_bar(list: impl IntoElement, handle: &(impl ScrollbarHandle + Clone)) -> Div {
+    let (handle, its) = (handle.clone(), handle.clone());
+    let place = move |bounds, window: &mut Window, cx: &mut App| bar(&its, ScrollbarAxis::Vertical, bounds, window, cx);
     // Without a place of its own it would come after the list, where nobody sees it.
-    let bar = div().absolute().inset_0().child(Scrollbar::vertical(handle).viewport_from_layout());
-    div().relative().size_full().child(list).child(bar)
+    let bar = canvas(place, |_, mut bar, window, cx| bar.paint(window, cx)).absolute().inset_0();
+    let edge = move |at, (), window: &mut Window, cx: &mut App| scroll_edge(at, -handle.offset().y, window, cx);
+    let edge = canvas(|_, _, _| {}, edge).absolute().inset_0();
+    div().relative().size_full().child(list).child(edge).child(bar)
+}
+
+/// The bar of a box, laid out and ready to paint. It stays out of the round corners of the window and away from its tools.
+fn bar(
+    handle: &(impl ScrollbarHandle + Clone),
+    axis: ScrollbarAxis,
+    at: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let since = window.use_state(cx, |_, cx| {
+        let again = async move |this: WeakEntity<Instant>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(GREETING).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        };
+        cx.spawn(again).detach();
+        Instant::now()
+    });
+    let mode = if since.read(cx).elapsed() < GREETING { ScrollbarMode::Always } else { ScrollbarMode::Hover };
+    let room = clear_of_frame(at, window, cx);
+    // It can be shorter than the box, and still gets to its end together with it.
+    let whole = room.size + handle.content_size() - handle.viewport_bounds().size;
+    let bar = Scrollbar::new(handle).axis(axis).mode(mode).viewport_bounds(room).scroll_size(whole);
+    let mut bar = bar.into_any_element();
+    bar.prepaint_as_root(room.origin, room.size.into(), window, cx);
+    bar
 }
 
 /// The part of a page that somebody looks for by its name.
@@ -128,6 +169,10 @@ pub fn place(name: SharedString) -> impl IntoElement {
     canvas(look, light).absolute().inset_0()
 }
 
+fn with_more_above(bounds: Bounds<Pixels>, more: Pixels) -> Bounds<Pixels> {
+    Bounds::from_corners(point(bounds.left(), bounds.top() - more), bounds.bottom_right())
+}
+
 /// Moves a box to what is wanted, if that is in it.
 fn follow(handle: &ScrollHandle, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     if cx.try_global::<Wanted>().is_none_or(|wanted| wanted.top.is_none()) {
@@ -171,6 +216,12 @@ impl<E: StatefulInteractiveElement + Element> Scrolling<E> {
     pub fn track_scroll(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
         self
+    }
+
+    /// How far it goes on behind the tools of its page.
+    fn behind(&self, bounds: Bounds<Pixels>, window: &Window, cx: &App) -> Pixels {
+        let goes = self.axis != ScrollbarAxis::Horizontal;
+        goes.then(|| goes_behind(bounds, window, cx)).flatten().unwrap_or_default()
     }
 
     fn inside(&self) -> &E {
@@ -244,7 +295,16 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let inside = self.inside_mut().prepaint(id, inspector, bounds, state, window, cx);
+        let behind = self.behind(bounds, window, cx);
+        let whole = with_more_above(bounds, behind);
+        if behind > px(0.) {
+            // It is that much higher for what is in it, which nobody has to scroll further for.
+            let padding = &mut self.interactivity().base_style.padding.top;
+            let own = padding.map_or(px(0.), |own| own.to_pixels(bounds.size.width.into(), window.rem_size()));
+            *padding = Some((own + behind).into());
+        }
+        handle.goes_on_above(behind);
+        let inside = self.inside_mut().prepaint(id, inspector, whole, state, window, cx);
         if self.axis != ScrollbarAxis::Horizontal {
             follow(handle, bounds, window, cx);
         }
@@ -253,10 +313,8 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
         let clear = |corner: Option<AbsoluteLength>| corner.map_or(px(0.), |it| it.to_pixels(window.rem_size()) * 0.6);
         let (above, below) = (clear(corners.top_right), clear(corners.bottom_right));
         let bar = self.has_bar.then(|| {
-            let mut bar = Scrollbar::new(handle).axis(self.axis).into_any_element();
             let room = size(bounds.size.width, (bounds.size.height - above - below).max(px(0.)));
-            bar.prepaint_as_root(bounds.origin + point(px(0.), above), room.into(), window, cx);
-            bar
+            bar(handle, self.axis, Bounds::new(bounds.origin + point(px(0.), above), room), window, cx)
         });
         (inside, bar)
     }
@@ -266,12 +324,20 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
         id: Option<&GlobalElementId>,
         inspector: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        (state, _): &mut Self::RequestLayoutState,
+        (state, handle): &mut Self::RequestLayoutState,
         (inside, bar): &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.inside_mut().paint(id, inspector, bounds, state, inside, window, cx);
+        let behind = self.behind(bounds, window, cx);
+        let whole = with_more_above(bounds, behind);
+        self.inside_mut().paint(id, inspector, whole, state, inside, window, cx);
+        if behind > px(0.) {
+            let tools = Bounds::new(whole.origin, size(whole.size.width, behind));
+            tools_veil(tools, -handle.offset().y, window, cx);
+        } else if self.axis != ScrollbarAxis::Horizontal {
+            scroll_edge(bounds, -handle.offset().y, window, cx);
+        }
         if let Some(bar) = bar {
             bar.paint(window, cx);
         }

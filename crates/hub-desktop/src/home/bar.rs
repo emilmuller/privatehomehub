@@ -5,16 +5,15 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, SharedString, Window, div, px};
 use hub_app::{Account, all_doing};
 use hub_client::protocol::front::{HomeKind, HomeSize};
-use hub_files_ui::{PhotoOfTheDay, choose_picture};
+use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Busy, Button, Icon, Kind, Picked, Profile, StyledText, Toolbar, high, menu, shortcut,
 };
 
 use super::{Home, NARROW, ground};
 use crate::{
-    desktop::Going,
-    remember::Person,
-    search, share,
+    account::account_menu,
+    search,
     updates::{self, NewVersion},
 };
 
@@ -39,14 +38,10 @@ impl Home {
                 .on_click(|_, _, cx| search::open(cx))
         });
         let tools = div()
-            .relative()
             .flex()
             .items_center()
             .gap(px(2.))
             .h(high(HIGH))
-            .px(px(2.))
-            .rounded_full()
-            .child(ground(high(HIGH) / 2., false, cx))
             .children(search)
             .children(doing(cx))
             .children(update(cx))
@@ -54,7 +49,7 @@ impl Home {
             .child(self.sharing.clone())
             .children(self.bell(cx))
             .child(self.profile(cx));
-        let bar = Toolbar::new("").bare();
+        let bar = Toolbar::new("");
         let bar = caption.into_iter().fold(bar, Toolbar::left);
         let bar = field.into_iter().fold(bar, Toolbar::middle);
         bar.right(tools)
@@ -77,37 +72,9 @@ impl Home {
     }
 
     /// Who is here, and everybody else who uses this computer.
-    fn profile(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let Account { session, me } = cx.global::<Account>().clone();
-        let others: Vec<Person> =
-            self.known.iter().filter(|person| !person.is(session.hub(), &me.username)).cloned().collect();
-        let mut options = vec![Picked::from("Change picture").icon(Icon::Smile)];
-        for (index, person) in others.iter().enumerate() {
-            let elsewhere = person.hub.key != session.hub().key();
-            let option = Picked::from(person.name.clone()).person(person.id);
-            let option = if elsewhere { option.note(person.hub.name.clone()) } else { option };
-            options.push(if index == 0 { option.divided() } else { option });
-        }
-        let somebody = Picked::from("Switch user").icon(Icon::PersonAdd);
-        options.push(if others.is_empty() { somebody.divided() } else { somebody });
-        options.push(Picked::from("Sign out").icon(Icon::SignOut).divided());
-        let home = cx.entity().downgrade();
-        let myself = me.person.clone();
-        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            let Some(index) = index.checked_sub(1) else { return choose_picture(myself.clone(), None, window, cx) };
-            let home = home.clone();
-            let go = move |going, cx: &mut App| drop(home.update(cx, |_, cx| cx.emit(going)));
-            if let Some(person) = others.get(index) {
-                go(Going::To(person.clone()), cx);
-            } else if index > others.len() {
-                go(Going::Out, cx);
-            } else if others.is_empty() {
-                share::ask(move |cx| go(Going::ToSomebody, cx), window, cx);
-            } else {
-                go(Going::ToSomebody, cx);
-            }
-        };
-        menu("profile", Profile::new("me", me.person.name, me.person.id), Anchor::TopRight, options, pick)
+    fn profile(&self, cx: &App) -> impl IntoElement + use<> {
+        let me = &cx.global::<Account>().me.person;
+        account_menu(&self.known, Profile::new("me", me.name.clone(), me.id), Anchor::TopRight, |_, _| {}, cx)
     }
 }
 

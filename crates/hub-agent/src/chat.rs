@@ -9,6 +9,7 @@
 use std::sync::{Arc, RwLock};
 
 use anyhow::Context;
+use hub_ai::Message;
 use hub_index::Audience;
 use hub_protocol::{
     activity::ModelRequest,
@@ -52,6 +53,8 @@ pub struct Room {
     pub others: Vec<OtherAi>,
     /// Whether everybody with an account at home is in it. Then nothing said there is a secret at home.
     pub is_whole_home: bool,
+    /// The group at home whose chat it is. The AI gets to what the group has, as long as nobody else is in the chat.
+    pub group: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,8 +201,24 @@ impl Chat {
         self.room().people.iter().map(|member| member.person.filter(|_| !member.is_guest)).collect()
     }
 
+    /// The person behind an account of this home that is in it.
+    pub fn person_of(&self, account: Uuid) -> Option<Uuid> {
+        self.room().people.iter().find(|member| member.account == Some(account))?.person
+    }
+
     pub fn has_guests(&self) -> bool {
         self.has_guests
+    }
+
+    /// See [`Room::group`].
+    pub fn group(&self) -> Option<Uuid> {
+        self.room().group.filter(|_| !self.has_guests)
+    }
+
+    /// Whether all of these people are here.
+    pub fn has_all(&self, people: &[Uuid]) -> bool {
+        let here = self.people();
+        people.iter().all(|person| here.contains(&Some(*person)))
     }
 
     /// The way people read about it.
@@ -372,9 +391,9 @@ impl Agents {
         by: Uuid,
     ) -> Result<Option<Look>, TouchError> {
         let Some((account, talk)) = self.open_room(memory).await? else { return Ok(None) };
-        let input = account.books.call_input(talk, tools::SHOW, call).await.map_err(anyhow::Error::from)?;
-        let Some(input) = input else { return Ok(None) };
-        Ok(tools::touch(&account, &input, touch, Some(by)).await?)
+        let shown = account.books.call_and_extras(talk, tools::SHOW, call).await.map_err(anyhow::Error::from)?;
+        let Some((input, extras)) = shown else { return Ok(None) };
+        Ok(tools::touch(&account, (call, &input), &extras.elements, touch, Some(by)).await?)
     }
 
     /// What the AI wrote in this chat while it worked elsewhere. Otherwise it would not know its own words there.
@@ -518,6 +537,10 @@ async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::
     let recent = lines(&recent, &format!("{name} (the AI)"), &clock::zone(&account.time_zone().await?));
     let data = match chat.has_guests {
         true => "It knows only what was said here.",
+        false if !account.groups.all().is_empty() => {
+            "It has the shared data of the family and of the group that this chat belongs to: calendars, people, \
+             birthdays, photos, files, lists and more."
+        }
         false => "It has the family's shared data: calendar, people, birthdays, photos, files, lists and more.",
     };
     let others = if chat.room().others.is_empty() { "" } else { AFTER_OTHERS };
@@ -603,7 +626,7 @@ pub(crate) async fn ask(
     instructions: &str,
     question: String,
 ) -> anyhow::Result<String> {
-    Ok(account.hub.few_words(line, job, occasion, instructions, question).await?)
+    Ok(account.hub.few_words(line, job, occasion, instructions, Message::user(question)).await?)
 }
 
 /// The call that waits for a permission from the chat.
@@ -616,6 +639,7 @@ fn question(call: &StoredCall) -> Option<String> {
     match call.waits_for.as_ref()? {
         WaitsFor::Approval { question, .. }
         | WaitsFor::Question { question, .. }
+        | WaitsFor::WhoSees { question, .. }
         | WaitsFor::Folder { question, .. } => Some(question.clone()),
         WaitsFor::Preview { summary, .. } => Some(summary.clone()),
         WaitsFor::TakeOver { what, .. } => Some(what.clone()),
@@ -628,7 +652,9 @@ async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyh
     let written = written.join("\n");
     let asked = question(call).unwrap_or_default();
     let ask = format!("<question>\n{asked}\n</question>\n\n<answers>\n{written}\n</answers>\n\nYes, no or other?");
-    let occasion = account.occasion(format!("answer:{}", call.conversation), "Read the answer to a question in a chat");
+    let occasion = account
+        .occasion(format!("answer:{}", call.conversation), "Read the answer to a question in a chat")
+        .because("The assistant asked something there");
     let answer = ask_small(account, "whether it is a yes", &occasion, IS_IT_A_YES, ask).await?;
     Ok(match answer.trim_matches(|c: char| !c.is_alphabetic()) {
         "yes" => Some(Answer::AllowOnce),

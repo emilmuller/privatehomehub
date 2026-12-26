@@ -10,9 +10,10 @@ use gpui_kit::{
 use hub_app::{Account, Hit, Loaded, could_not_load, go_to, keep_in};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, Picture, Reachable, Scrolls, Side,
-    StyledText, Toolbar, Turn, cheer, fitting_icon, high, list_room, motion::Rise, page_width, paper, progress_ring,
-    screen, side, side_heading, side_icon, side_item, side_title, smooth, wide, with_list,
+    ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picture,
+    Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, cheer, fitting_icon, high, list_room, motion::Appears,
+    page_width, paper, progress_ring, screen, side, side_heading, side_icon, side_item, side_title, smooth, wide,
+    with_list,
 };
 
 use crate::{
@@ -128,7 +129,7 @@ impl HousePage {
                 let count = room.warmth.as_ref().map(|(value, unit)| words::measure(*value, Some(unit)).into());
                 let to = name.to_owned();
                 let is_here = self.room.as_deref() == Some(name);
-                let front = side_icon(sign_of(name), is_here, cx);
+                let front = side_icon(sign_of(name), cx);
                 self.keys
                     .item_with(("room", index), front, name.to_owned(), count, is_here, cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.go(Some(to.clone()), cx)))
@@ -145,29 +146,30 @@ impl HousePage {
                 cx.notify();
             }))
         });
-        let content = div().size_full().flex().flex_col().child(side_title(HOUSE.name, div(), window, cx)).child(
-            self.keys
-                .over(div(), rows, Some(&self.room), move |key, window, cx| on_key(&key, window, cx), cx)
-                .id("house-rooms")
-                .track_scroll(self.keys.scroll())
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .scrolls()
-                .gap(px(1.))
-                .px(px(8.))
-                .pb(px(12.))
-                .child(all)
-                .when(has_rooms, |this| this.child(side_heading("Rooms", cx)))
-                .children(items)
-                .child(div().flex_1())
-                .children(show),
-        );
+        let content =
+            div().size_full().flex().flex_col().child(side_title(HOUSE.name, Tools::new(), window, cx)).child(
+                self.keys
+                    .over(div(), rows, Some(&self.room), move |key, window, cx| on_key(&key, window, cx), cx)
+                    .id("house-rooms")
+                    .track_scroll(self.keys.scroll())
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .scrolls()
+                    .gap(px(1.))
+                    .px(px(8.))
+                    .pb(px(12.))
+                    .child(all)
+                    .when(has_rooms, |this| this.child(side_heading("Rooms", cx)))
+                    .children(items)
+                    .child(div().flex_1())
+                    .children(show),
+            );
         side(LIST, Edge::Left, WIDE, content, cx)
     }
 
-    fn room(&self, room: &Room<'_>, turn: usize, is_alone: bool, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn room(&self, room: &Room<'_>, is_alone: bool, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let owned = room.name.map(str::to_owned);
@@ -266,7 +268,7 @@ impl HousePage {
             .when(!room.tiles.is_empty(), |this| this.child(Tiles::new(key.clone(), of(&room.tiles)).as_wide_as(width)))
             .child(smooth(SharedString::from(format!("{key} unfolds"))).in_gap(px(10.)).children(rest))
             .children(more.map(|more| div().flex().child(more)))
-            .rise(SharedString::from(format!("{key} rises")), turn)
+            .appears(SharedString::from(format!("{key} rises")))
             .into_any_element()
     }
 }
@@ -447,7 +449,7 @@ fn nothing(cx: &App) -> AnyElement {
         .justify_center()
         .gap(px(8.))
         .px(px(28.))
-        .child(Icon::Named("smart-home").size(px(72.)))
+        .child(AppIcon::new(Icon::Named("smart-home"), px(72.)))
         .child(div().pt(px(8.)).text_title(&style).child("Set up your smart home"))
         .child(
             div().max_w(px(400.)).text_center().text_body(&style).text_color(style.colors.text_secondary).child(words),
@@ -456,7 +458,7 @@ fn nothing(cx: &App) -> AnyElement {
             let connect = Button::new("connect", "Add devices").primary().large();
             this.child(div().pt(px(12.)).child(connect.on_click(|_, _, cx| go_to(PLUGINS.id, cx))))
         })
-        .rise("nothing", 0)
+        .appears("nothing")
         .into_any_element()
 }
 
@@ -513,16 +515,14 @@ impl HousePage {
         let is_small = |room: &Room<'_>| room.tiles.len() <= 2;
         let room = page_width(window, cx).as_f32() - list_room(LIST, WIDE, window, cx);
         let room_for_two = room > wide(740.).as_f32();
-        let edge = if page_width(window, cx) < px(560.) { 16. } else { 28. };
-        let width = (room - 2. * edge).min(WIDEST);
+        let width = (room - 2. * PAGE_EDGE.as_f32()).min(WIDEST);
         let mut sections: Vec<AnyElement> = Vec::new();
         let mut left = shown.as_slice();
         while let [first, rest @ ..] = left {
-            let turn = sections.len() + 1;
             match rest {
                 [second, others @ ..] if room_for_two && is_small(first) && is_small(second) => {
                     let mut half = |room| {
-                        let room = self.room(room, turn, is_alone, (width - BETWEEN) / 2., cx);
+                        let room = self.room(room, is_alone, (width - BETWEEN) / 2., cx);
                         div().flex_1().min_w_0().child(room)
                     };
                     let (one, other) = (half(first), half(second));
@@ -530,13 +530,13 @@ impl HousePage {
                     left = others;
                 }
                 _ => {
-                    sections.push(self.room(first, turn, is_alone, width, cx));
+                    sections.push(self.room(first, is_alone, width, cx));
                     left = rest;
                 }
             }
         }
         let known = known(notes(&here_now), all, cx);
-        let content = div().id("house").size_full().scrolls().px(px(edge)).pt(px(18.)).pb(px(32.)).child(
+        let content = div().id("house").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(32.)).child(
             div()
                 .flex()
                 .flex_col()

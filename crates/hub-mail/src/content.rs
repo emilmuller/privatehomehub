@@ -2,14 +2,21 @@
 
 use std::sync::LazyLock;
 
-use hub_calendar::invited::{Invited, Method, invited};
+use hub_calendar::{
+    hosting::{Replied, replied},
+    invited::{Invited, Method, invited},
+};
 use hub_protocol::mail::{Kind, MailFile, Party, Unsubscribe};
 use jiff::Timestamp;
 use mail_parser::{AddressList, Message, MessageParser, MessagePart};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::{earlier, page::Page, text};
+use crate::{
+    earlier,
+    page::{Page, is_trap},
+    text,
+};
 
 /// More of a mail than this is not kept, in bytes.
 const MOST_TEXT: usize = 200_000;
@@ -50,6 +57,8 @@ pub struct Content {
     /// A program sent it, or it went to many people, so nobody should answer it automatically.
     pub is_automatic: bool,
     pub invite: Option<Invite>,
+    /// What somebody says to an invitation of the person.
+    pub said: Option<Said>,
 }
 
 /// A calendar file that invites the person to something, or that has something for their calendar.
@@ -57,6 +66,13 @@ pub struct Content {
 pub struct Invite {
     pub file: String,
     pub says: Invited,
+}
+
+/// A calendar file that answers an invitation.
+#[derive(Debug, Clone)]
+pub struct Said {
+    pub file: String,
+    pub says: Replied,
 }
 
 /// How to tell whoever sends something to stop.
@@ -145,22 +161,36 @@ pub fn attached<'m>(mail: &'m Message<'m>) -> Vec<MessagePart<'m>> {
     mail.parts().filter(|part| !part.is_multipart() && (part.is_attachment() || !part.is_text())).collect()
 }
 
+/// The text of a file for calendars.
+fn for_calendars((index, part): (usize, &MessagePart<'_>)) -> Option<(usize, String)> {
+    let mime = mime_of(part);
+    let is_calendar = mime == "text/calendar" || mime == "application/ics" || name_of(part, index).ends_with(".ics");
+    if !is_calendar || part.decoded_len() > LARGEST_INVITE {
+        return None;
+    }
+    let file = part.text().map(|text| text.into_owned());
+    let file = file.unwrap_or_else(|| String::from_utf8_lossy(&part.decoded()).into_owned());
+    Some((index, file.replace('\0', "")))
+}
+
+/// What a mail answers to an invitation, and which of what is [`attached`] says so.
+fn said(parts: &[MessagePart<'_>]) -> (Option<Said>, Vec<usize>) {
+    let read = |(index, file): (usize, String)| {
+        let says = replied(&file, "UTC").ok()??;
+        Some((index, Said { file, says }))
+    };
+    let (same, all): (Vec<_>, Vec<_>) = parts.iter().enumerate().filter_map(for_calendars).filter_map(read).unzip();
+    (all.into_iter().next(), same)
+}
+
 /// What a mail invites to, and which of what is [`attached`] says so. Many programs send the same file twice: once for
 /// other programs and once for people.
 fn invite(parts: &[MessagePart<'_>]) -> (Option<Invite>, Vec<usize>) {
-    let read = |(index, part): (usize, &MessagePart<'_>)| {
-        let mime = mime_of(part);
-        let is_calendar =
-            mime == "text/calendar" || mime == "application/ics" || name_of(part, index).ends_with(".ics");
-        if !is_calendar || part.decoded_len() > LARGEST_INVITE {
-            return None;
-        }
-        let file = part.text().map(|text| text.into_owned());
-        let file = file.unwrap_or_else(|| String::from_utf8_lossy(&part.decoded()).into_owned()).replace('\0', "");
+    let read = |(index, file): (usize, String)| {
         let says = invited(&file, "UTC").ok()??;
         Some((index, Invite { file, says }))
     };
-    let mut all: Vec<_> = parts.iter().enumerate().filter_map(read).collect();
+    let mut all: Vec<_> = parts.iter().enumerate().filter_map(for_calendars).filter_map(read).collect();
     // What somebody asks counts more than what they only send along.
     all.sort_by_key(|(index, invite)| (invite.says.method == Method::Publish, *index));
     let name = all.first().map(|(_, invite)| invite.says.name());
@@ -189,6 +219,23 @@ pub fn file(raw: &[u8], index: u32, name: &str) -> Option<(MailFile, Vec<u8>)> {
     Some((MailFile { index, name, mime, size: content.len() as u64 }, content))
 }
 
+/// The page of a mail as it came, if it has one that somebody could want to read. `between` stands between its parts.
+pub fn html(mail: &Message<'_>, between: &str) -> Option<String> {
+    mail.html_body().find(|part| part.is_content_type("text", "html"))?;
+    Some(mail.html_bodies().collect::<Vec<_>>().join(between)).filter(|html| !is_trap(html))
+}
+
+/// Those of its files that go along when somebody passes a mail on. What its page shows goes along with the page.
+pub fn passed_on(raw: &[u8], files: &[MailFile]) -> Vec<(MailFile, Vec<u8>)> {
+    let Some(mail) = MessageParser::default().parse(raw) else { return vec![] };
+    let shown = shown(&html(&mail, "\n").unwrap_or_default());
+    let parts = attached(&mail);
+    let is_in_page = |file: &&MailFile| {
+        parts.get(file.index as usize).is_some_and(|part| is_in_page(&mime_of(part), part.content_id(), &shown))
+    };
+    files.iter().filter(|file| !is_in_page(file)).filter_map(|one| file(raw, one.index, &one.name)).collect()
+}
+
 /// The page of a mail as its sender designed it.
 pub fn page(raw: &[u8]) -> Option<Page> {
     let mail = MessageParser::default().parse(raw)?;
@@ -198,8 +245,7 @@ pub fn page(raw: &[u8]) -> Option<Page> {
 
 /// Also the ids of the pictures that it shows, of those that came with it. `is_answer` if it repeats earlier mails.
 fn page_of(mail: &Message<'_>, is_answer: bool) -> Option<(Page, Vec<String>)> {
-    mail.html_body().find(|part| part.is_content_type("text", "html"))?;
-    let html = mail.html_bodies().collect::<Vec<_>>().join("<hr>");
+    let html = html(mail, "<hr>")?;
     let shown = shown(&html);
     let pictures = attached(mail).into_iter().filter_map(|part| {
         let (id, mime) = (part.content_id()?.trim_matches(['<', '>']), mime_of(&part));
@@ -215,10 +261,7 @@ fn page_of(mail: &Message<'_>, is_answer: bool) -> Option<(Page, Vec<String>)> {
 
 /// What a mail says, and what it repeats below that.
 fn words(mail: &Message<'_>) -> (String, String) {
-    let html = mail
-        .html_body()
-        .any(|part| part.is_content_type("text", "html"))
-        .then(|| mail.html_bodies().collect::<Vec<_>>().join("\n"));
+    let html = html(mail, "\n");
     let plain = || {
         let is_flowed =
             mail.text_body().next().and_then(|part| part.content_type()).is_some_and(|kind| {
@@ -375,6 +418,7 @@ impl Content {
             kind: Kind::Updates,
             is_automatic: true,
             invite: None,
+            said: None,
         }
     }
 }
@@ -430,7 +474,9 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         !is_in_page(&mime_of(part), part.content_id(), &shown) || is_pasted(is_designed, part.decoded_len() as u64)
     };
     let attached = attached(&mail);
-    let (invite, same) = invite(&attached);
+    let (invite, mut same) = invite(&attached);
+    let (said, others) = if invite.is_none() { said(&attached) } else { (None, vec![]) };
+    same.extend(others);
     let files = attached.into_iter().enumerate();
     let files = files.filter(|(index, part)| is_file(part) && !same.contains(index) && !is_for_programs(part));
     let files = files.map(|(index, part)| MailFile {
@@ -461,6 +507,7 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         kind,
         is_automatic,
         invite,
+        said,
     })
 }
 

@@ -1,20 +1,26 @@
 //! The wiki: what the family and each person know, on pages whose every line says where it is known from.
 //!
-//! [`page`] has the list of all pages, and beside it one of these: the [`overview`], the [`memories`], a page to read
-//! ([`reading`]) or a page to write ([`editor`]). [`blocks`] makes something to draw of the lines of a page, and
-//! [`source`] opens what they are known from, and [`sign`] is the picture that a page is known by. What can be done with a page is in [`deeds`].
+//! [`page`] has the list of all pages, and beside it one of these: the [`overview`], the [`memories`], the
+//! [`instructions`], a page to read
+//! ([`whole`]) or a page to write ([`editor`]). What several audiences have written about the same is one page here, as
+//! [`subject`] says, and [`reading`] is one of its parts. [`blocks`] makes something to draw of the lines of a page,
+//! [`source`] opens what they are known from, and [`sign`] is the picture that a page is known by. What can be done with a
+//! page is in [`deeds`].
 
 mod blocks;
 mod change;
 mod deeds;
 mod editor;
+mod instructions;
 mod memories;
 mod overview;
 mod page;
 mod reading;
 mod sign;
 mod source;
+mod subject;
 mod tree;
+mod whole;
 mod words;
 
 use std::rc::Rc;
@@ -24,13 +30,13 @@ use hub_app::{Go, Reference, Section, Thing, show};
 use hub_client::protocol::Audience;
 use hub_ui::Icon;
 
+pub use instructions::Instructions;
 use page::{Here, WikiPages};
 use uuid::Uuid;
 
 pub const WIKI: Section = Section::new("wiki", "Wiki", Icon::Book, |window, cx| WikiPages::of(window, cx).into())
     .about("Facts about your family and home")
     .size(SIZE.0, SIZE.1)
-    .tabbed()
     .things(|key, _| Some(thing_at(Here::from_key(key)?, "Wiki".into())))
     .opens(opens)
     .creates("New page", |window, cx| {
@@ -45,7 +51,7 @@ const LIST: (&str, f32) = ("wiki-list", 260.);
 /// The wiki with this in front, for a window or a tab of its own.
 fn thing_at(here: Here, title: SharedString) -> Thing {
     let make = move |window: &mut Window, cx: &mut App| WikiPages::at(here, window, cx);
-    Thing::new(here.key(), title, WIKI.icon, SIZE, make).tabbed()
+    Thing::new(here.key(), title, WIKI.icon, SIZE, make)
 }
 
 /// Opens a page of the wiki, from anywhere in the app.

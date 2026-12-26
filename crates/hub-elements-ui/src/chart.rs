@@ -1,16 +1,19 @@
 //! Charts: lines, bars, and parts of a whole.
 
-use std::{f32::consts::TAU, time::Duration};
+use std::f32::consts::TAU;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Bounds, Corners, FontWeight, Hsla, PathBuilder, Pixels, Point, SharedString,
-    Window, canvas, div, fill, linear_color_stop, linear_gradient, point, px, relative, size,
+    AnimationExt, AnyElement, Bounds, Corners, FontWeight, Hsla, PathBuilder, Pixels, Point, SharedString, Window,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, px, relative, size,
 };
 use hub_client::protocol::screens::{ChartKind, Label, Series};
-use hub_design::number;
-use hub_ui::{Style, StyledText, motion::settle};
+use hub_design::{number, slopes, steps};
+use hub_ui::{
+    Style, StyledText,
+    motion::{Moves as _, USUAL},
+};
 
 use crate::paint;
 
@@ -49,20 +52,6 @@ pub fn draw(
     }
 }
 
-/// Round numbers from below the smallest value to above the largest one. Zero is always in it, because bars and areas
-/// lie about sizes otherwise.
-fn scale(lowest: f64, highest: f64) -> Vec<f64> {
-    let (lowest, highest) = (lowest.min(0.), highest.max(0.));
-    let span = if highest > lowest { highest - lowest } else { 1. };
-    let raw = span / 4.;
-    let power = 10_f64.powf(raw.log10().floor());
-    let step = [1., 2., 2.5, 5., 10.].into_iter().map(|times| times * power).find(|step| *step >= raw * 0.999);
-    let step = step.unwrap_or(10. * power);
-    let first = (lowest / step).floor() as i64;
-    let last = ((if highest > lowest { highest } else { 1. }) / step).ceil() as i64;
-    (first..=last).map(|times| times as f64 * step).collect()
-}
-
 fn plot(
     path: &str,
     kind: ChartKind,
@@ -73,7 +62,7 @@ fn plot(
 ) -> AnyElement {
     let c = &style.colors;
     let values = || lines.iter().flat_map(|line| line.values.iter().flatten().copied());
-    let ticks = scale(values().fold(0., f64::min), values().fold(0., f64::max));
+    let ticks = steps(values().fold(0., f64::min), values().fold(0., f64::max));
     let (bottom, top) = (ticks[0], ticks[ticks.len() - 1]);
     let height_of = move |value: f64| ((value - bottom) / (top - bottom)) as f32;
 
@@ -99,7 +88,7 @@ fn plot(
     let (drawn, base) = (lines.clone(), height_of(0.));
     let marks = div().absolute().inset_0().with_animation(
         SharedString::from(format!("{path} grows")),
-        Animation::new(Duration::from_millis(520)).with_easing(settle),
+        USUAL.animation(),
         move |this, grown| {
             let lines = drawn.clone();
             this.child(
@@ -300,11 +289,13 @@ fn curves(
     }
 }
 
-/// A smooth line that goes through all points and never beyond them, so it shows no values that were not there.
+/// Draws on from the first of the points to the last, see [`slopes`].
 fn follow(path: &mut PathBuilder, points: &[Point<Pixels>]) {
-    for pair in points.windows(2) {
-        let half = (pair[1].x - pair[0].x) / 2.;
-        path.cubic_bezier_to(pair[1], point(pair[0].x + half, pair[0].y), point(pair[1].x - half, pair[1].y));
+    let steep = slopes(&points.iter().map(|at| (at.x.as_f32(), at.y.as_f32())).collect::<Vec<_>>());
+    for (pair, steep) in points.windows(2).zip(steep.windows(2)) {
+        let third = (pair[1].x - pair[0].x) / 3.;
+        let (leaves, arrives) = (point(third, third * steep[0]), point(third, third * steep[1]));
+        path.cubic_bezier_to(pair[1], pair[0] + leaves, pair[1] - arrives);
     }
 }
 
@@ -332,7 +323,7 @@ fn donut(path: &str, labels: &[Label], lines: &[Line], unit: Option<&str>, style
         .collect();
     let ring = div().relative().flex_none().size(px(168.)).with_animation(
         SharedString::from(format!("{path} turns")),
-        Animation::new(Duration::from_millis(620)).with_easing(settle),
+        USUAL.animation(),
         move |this, grown| {
             let slices = slices.clone();
             this.child(
@@ -406,21 +397,5 @@ fn slice(bounds: Bounds<Pixels>, slices: &[(f32, Hsla)], grown: f32, window: &mu
             window.paint_path(path, *color);
         }
         from = to;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scales_are_round_and_hold_everything() {
-        assert_eq!(scale(0., 87.), [0., 25., 50., 75., 100.]);
-        assert_eq!(scale(-3., 9.), [-5., 0., 5., 10.]);
-        assert_eq!(scale(0., 0.).last(), Some(&1.));
-        for (low, high) in [(0., 0.03), (-120., 5.), (5., 12_345.)] {
-            let ticks = scale(low, high);
-            assert!(ticks[0] <= low && ticks[ticks.len() - 1] >= high && ticks.len() < 9, "{ticks:?}");
-        }
     }
 }

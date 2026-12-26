@@ -25,7 +25,7 @@ use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;
 pub use notes::follow_house;
-pub use on_home::{has_devices, on_home};
+pub use on_home::{has_devices, has_notes, on_home, widget};
 
 pub const HOUSE: Section =
     Section::new("house", "Smart home", Icon::Named("smart-home"), |window, cx| page::HousePage::of(window, cx).into())

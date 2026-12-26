@@ -5,13 +5,14 @@ use std::collections::HashMap;
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, HighlightStyle, Hsla, Role, StyleRefinement, UnderlineStyle, base::SelectableText, div, px,
+    AnyElement, App, Entity, HighlightStyle, Hsla, Pixels, Role, StyleRefinement, UnderlineStyle, base::SelectableText,
+    div, px,
 };
 use hub_ui::{ActiveStyle, Icon, Style, StyledText, high};
 pub use hub_written::in_words;
 use hub_written::{links, markdown};
 
-use crate::{look, ready, with_figures};
+use crate::{hug::hug, look, ready, with_figures};
 
 /// How wide a diagram may be, which fits in every place where people write.
 const WIDE: f32 = 576.;
@@ -22,6 +23,8 @@ pub struct Writings {
     laid: HashMap<u64, Laid>,
     /// As small as the rest of the app, and not larger for reading.
     is_small: bool,
+    /// Plain words take no more room than their longest line, and wrap at this.
+    hugs: Option<Pixels>,
 }
 
 struct Laid {
@@ -44,6 +47,11 @@ impl Writings {
         Self { is_small: true, ..Self::default() }
     }
 
+    /// For bubbles, which end where their words end. Plain words wrap at `room`.
+    pub fn hug(&mut self, room: Pixels) {
+        self.hugs = Some(room);
+    }
+
     /// Draws what somebody wrote, to select, with a button for each page it leads to. `id` stands for the message, or whatever it is.
     /// `is_colored` says that it stands on the color of the app.
     pub fn draw(&mut self, id: u64, text: &str, ink: Hsla, is_colored: bool, cx: &mut App) -> AnyElement {
@@ -56,7 +64,7 @@ impl Writings {
             });
             self.laid.insert(id, Laid { text: text.to_owned(), shown });
         }
-        let letters = if self.is_small { style.metrics.body } else { style.metrics.reading };
+        let letters = if self.is_small { style.for_reading(style.metrics.body) } else { style.metrics.reading };
         let links = links(text);
         let pages: Vec<AnyElement> =
             links.iter().take(3).enumerate().map(|(at, link)| page(at, &text[link.clone()], ink, &style)).collect();
@@ -82,10 +90,13 @@ impl Writings {
                     underline: Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false }),
                     ..HighlightStyle::default()
                 };
-                SelectableText::new(("words", id), text.to_owned())
+                let words = SelectableText::new(("words", id), text.to_owned())
                     .in_paint_order()
-                    .highlights(links.iter().map(|range| (range.clone(), shown)))
-                    .into_any_element()
+                    .highlights(links.iter().map(|range| (range.clone(), shown)));
+                match self.hugs {
+                    Some(room) => hug(text.to_owned(), room, words).into_any_element(),
+                    None => words.into_any_element(),
+                }
             }
         };
         div()

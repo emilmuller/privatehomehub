@@ -28,6 +28,7 @@ pub(crate) mod em_metrics;
 pub(crate) mod global_id;
 pub(crate) mod glyph_transform;
 pub(crate) mod glyphs;
+pub(crate) mod hover_look;
 pub(crate) mod input_modality;
 pub(crate) mod interactive_text;
 pub(crate) mod interactivity;
@@ -45,17 +46,23 @@ pub(crate) mod observers;
 pub(crate) mod page_wheel;
 pub(crate) mod path_cache;
 pub(crate) mod pointer;
+pub(crate) mod pose;
 pub(crate) mod press;
+pub(crate) mod press_look;
 pub(crate) mod retained;
 pub(crate) mod rounded_clip;
 pub(crate) mod rounded_clip_scene;
 pub(crate) mod scene;
 pub(crate) mod splice;
 pub(crate) mod stats;
+pub(crate) mod surroundings;
 pub(crate) mod text;
 pub(crate) mod text_style;
+pub(crate) mod tooltip;
 pub(crate) mod tracked_entities;
 pub(crate) mod truncation;
+#[cfg(feature = "profiler")]
+pub mod why;
 
 #[cfg(test)]
 mod tests;

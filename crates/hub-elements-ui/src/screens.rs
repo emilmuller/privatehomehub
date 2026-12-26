@@ -49,6 +49,11 @@ impl Screens {
         })
     }
 
+    /// Whether the hub has said by now which ones there are.
+    pub fn is_known(&self) -> bool {
+        self.list.ready().is_some()
+    }
+
     /// The oldest first, so that they keep their places.
     pub fn list(&self) -> &[Screen] {
         self.list.ready().map_or(&[], Vec::as_slice)
@@ -62,6 +67,11 @@ impl Screens {
     /// The elements that the AI has saved, for its answers and for all programs.
     pub fn elements(&self) -> impl Iterator<Item = &Screen> {
         self.list().iter().filter(|screen| screen.element.is_some())
+    }
+
+    /// Whether somebody removed it. As long as the hub has not said which ones there are, nobody knows.
+    pub fn is_gone(&self, id: Uuid) -> bool {
+        self.list.ready().is_some_and(|all| !all.iter().any(|screen| screen.has(id)))
     }
 
     pub fn get(&self, id: Uuid) -> Option<&Screen> {
