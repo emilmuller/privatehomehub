@@ -19,6 +19,7 @@
 //! - [`mail`] says who wrote what, and what becomes of it. [`moments`] offers when it comes back or goes out.
 //! - [`map`] says what is written on a map, where it is written, and which programs know the way. [`locations`] says who
 //!   shares where they are, and for how much longer.
+//! - [`audience`] says who may see something, and [`access`] everything else about who gets at it and where it is kept.
 //! - [`homes`] says how other homes are and what they can do with this one, and [`sharing`] what people should know before
 //!   they share something. [`ai_sees`] says what the AI may look at by itself, who gets it and what it costs.
 //! - [`sources`] says how it goes with other systems that the hub imports from.
@@ -31,8 +32,10 @@
 //! - [`kinds`] calls the kind of a thing by its name.
 //! - [`pending`] holds what somebody did until the hub says it too, so that nothing flickers.
 
+pub mod access;
 pub mod activity;
 pub mod ai_sees;
+pub mod audience;
 pub mod autonomy;
 pub mod backups;
 pub mod calendar;

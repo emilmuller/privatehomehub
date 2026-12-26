@@ -1,22 +1,17 @@
 use std::sync::Arc;
 
 use hub_protocol::{Audience, calendar::*, changes::DeletedBy};
-use jiff::{ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
+use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Error, Session, copies::Copies, hub::read};
+use crate::{Error, Session, copies::Copies, hub::read, now, time_zone};
 
 mod ahead;
 mod guests;
 
 pub use ahead::Birthday;
-
-/// Where this device is, such as `Europe/Copenhagen`.
-pub fn time_zone() -> String {
-    TimeZone::system().iana_name().unwrap_or("UTC").to_owned()
-}
 
 /// The name of the copy of what is on.
 const COPIED: &str = "agenda";
@@ -99,7 +94,7 @@ impl Session {
     /// Keeps what is on from last month until a year from now on this device, so that people can look at any part of it
     /// while the hub cannot be reached. Only for a session [with copies](Self::with_copies).
     pub async fn copy_agenda(&self) -> Result<(), Error> {
-        let month = ZonedDateTime::now().date().first_of_month();
+        let month = now().date().first_of_month();
         let request = AgendaRequest {
             from: month.saturating_sub(1.month()),
             to: month.saturating_add(13.months()),
