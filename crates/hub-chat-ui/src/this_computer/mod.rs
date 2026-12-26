@@ -3,9 +3,8 @@
 
 mod preview;
 mod previews;
-mod settings;
 
-use std::{path::Path, sync::Arc};
+use std::{io, path::Path, sync::Arc};
 
 use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
 use hub_app::{Account, ask_folder, folder, is_test_copy, keep, online, online_at_quit, own_folder, stay_awake};
@@ -16,7 +15,8 @@ use serde::de::DeserializeOwned;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-pub use self::{previews::Previews, settings::settings};
+pub use self::previews::Previews;
+use crate::computers::Use;
 
 /// Whether the AI can work on what the app runs on.
 pub const IS_FOR_THE_AI: bool = true;
@@ -49,6 +49,7 @@ impl Hands {
         let (python, runner) = (Python::new(tools.join("python")), Runner::new(tools, place.join("commands")));
         let history = history.map(Arc::new);
         let works = hub_local::Hands::new(session.worker(), folders.clone(), history, calls, pages, python, runner);
+        works.take_others(session.worker(), place.join("people"));
         keep_awake(&works, cx);
         let (work, end) = oneshot::channel();
         let working = works.clone().work();
@@ -59,10 +60,10 @@ impl Hands {
             }
         })
         .detach();
-        // The browser would go on without the app.
+        // Browsers would go on without the app.
         cx.on_app_quit(|this: &mut Self, cx| {
             let works = this.works.clone();
-            online_at_quit(cx, async move { works.pages().stop().await })
+            online_at_quit(cx, async move { works.stop().await })
         })
         .detach();
         Self { folders, works, _work: work }
@@ -99,6 +100,24 @@ pub fn ask<T: DeserializeOwned + Send + 'static>(ask: Ask, cx: &mut App) -> Task
     let works = Hands::of_the_ai(cx).read(cx).works.clone();
     let answer = online(cx, async move { works.answer(ask).await });
     cx.spawn(async move |_| answer.await.map_err(SharedString::from))
+}
+
+/// Whether somebody lets the AI use this computer like that.
+pub fn is_on(what: Use, cx: &mut App) -> bool {
+    let folders = &Hands::of_the_ai(cx).read(cx).folders;
+    match what {
+        Use::InEveryChat => folders.is_for_every_chat(),
+        Use::FromOtherDevices => folders.is_shared(),
+    }
+}
+
+/// Only for somebody who sits here.
+pub fn turn(what: Use, on: bool, cx: &mut App) -> io::Result<()> {
+    let folders = &Hands::of_the_ai(cx).read(cx).folders;
+    match what {
+        Use::InEveryChat => folders.let_every_chat(on),
+        Use::FromOtherDevices => folders.share(on),
+    }
 }
 
 /// This computer with a folder, the way the hub knows it.

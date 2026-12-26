@@ -3,7 +3,10 @@
 //! PostgreSQL decides what is possible: the connection has the role of the database it is for. What is checked here
 //! only prevents accidents.
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::Duration,
+};
 
 use hub_home::{
     Draft, Home,
@@ -17,15 +20,19 @@ use hub_protocol::{
     wiki_data::{LiveBlock, live_values},
 };
 use hub_screens::{Asked, Broken, OnPage, Reach, ScreenError, Viewer, Watch};
+use hub_wiki::{Grounds, WikiError};
 use hub_words::{listed, shortened};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use super::{
     Exactly, Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
     elsewhere::{Elsewhere, Reached},
-    news, reaching_homes, screen, sharing,
+    news,
+    page::{self, SourceInput},
+    reaching_homes, screen, sharing,
 };
 use crate::{
     account::Space,
@@ -203,8 +210,27 @@ pub struct ChangeInput {
     #[serde(deserialize_with = "statements")]
     #[schemars(with = "String")]
     statements: Vec<String>,
+    /// What the new values rest on, if you have read them somewhere: a memo, a document, an email, a website. People see it
+    /// beside the row. Leave it out for what the person has just told you and for what you worked out yourself.
+    #[serde(default)]
+    sources: Vec<SourceInput>,
+    /// If lines of a wiki page become these rows, so that each fact stays in one place.
+    #[serde(default)]
+    from_page: Option<FromPage>,
     #[serde(default)]
     mode: Mode,
+}
+
+/// Lines of a page that become rows. What they rest on counts for the rows.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct FromPage {
+    /// The name of the page.
+    page: String,
+    /// The numbers of these lines, as open shows them.
+    lines: Vec<u32>,
+    /// What stands there instead: a block that shows the rows, such as "```live\nselect day as "Day", paid as "Paid" from
+    /// boiler_services order by day desc\n```".
+    instead: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -275,8 +301,21 @@ impl Job for ChangeData {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let change = change_of(work, &input).await?;
         let (spot, sql, is_made) = (change.spot.clone(), input.statements.join("\n"), change.mode == Mode::Now);
+        if is_made && let Some(from) = &input.from_page {
+            is_a_block(&from.instead)?;
+        }
         let mut output = change.run(work).await?;
         let Spot::There(database) = spot else { return Ok(output) };
+        if is_made && let Some(from) = input.from_page {
+            let written =
+                page::show_instead(work, input.database.clone(), from.page, &from.lines, from.instead, input.summary);
+            output.text += &match written.await {
+                Ok(page) => format!("\nThe page shows them now. {}", page.text),
+                Err(Failure(why)) => format!(
+                    "\nThe rows are there. The page still has the lines, so correct this and change it with write_page: {why}"
+                ),
+            };
+        }
         // Only another shape can leave a page behind.
         if is_made && input.statements.iter().any(|statement| !undo::can_undo(statement)) {
             if let Some(line) = notes::left_behind(work, database).await? {
@@ -296,6 +335,8 @@ async fn change_of(work: &Work, input: &ChangeInput) -> Result<Change, Failure> 
         summary: input.summary.clone(),
         details: String::new(),
         statements: input.statements.clone(),
+        sources: input.sources.clone(),
+        from_page: input.from_page.clone(),
         mode: input.mode,
         says: None,
         is_small: false,
@@ -307,6 +348,9 @@ pub struct Change {
     pub spot: Spot,
     pub summary: String,
     pub statements: Vec<String>,
+    /// What the new values rest on.
+    pub sources: Vec<SourceInput>,
+    pub from_page: Option<FromPage>,
     /// What it does, for whoever has to say yes. Empty if only the statements say it.
     pub details: String,
     pub mode: Mode,
@@ -330,6 +374,9 @@ impl Change {
             }
         };
         let Some(request) = request else { return Ok(None) };
+        if work.is_tidying() {
+            return Err(Failure("Only the person can decide that, and nobody is there now. Do without".into()));
+        }
         // They see each thing that would be there or different, and not only what the AI says about it.
         let preview = match self.spot {
             Spot::There(place) => foresee(work, place, &self.statements).await,
@@ -339,7 +386,9 @@ impl Change {
     }
 
     fn exactly(&self) -> Exactly {
-        Exactly { details: self.details.clone(), code: self.statements.join(";\n\n") }
+        let shows = self.from_page.iter().map(|from| from.instead.clone());
+        let code: Vec<String> = self.statements.iter().cloned().chain(shows).collect();
+        Exactly { details: self.details.clone(), code: code.join(";\n\n") }
     }
 
     async fn for_other_homes(&self, work: &Work) -> Result<Option<Request>, Failure> {
@@ -400,13 +449,18 @@ impl Change {
             let why = "Only the person can decide that, and only in the hub's own app. ask_hub_ai can ask them there";
             return Err(Failure(format!("{} {why}", request.question)));
         }
+        if work.is_tidying() {
+            may_tidy(work, &self).await?;
+        }
         let database = self.spot.made(&work.account).await?;
         let space = work.account.space(database).await?;
+        let grounds = grounds(work, database, self.sources, self.from_page.as_ref()).await?;
         let foreseen = foresee(work, database, &self.statements).await;
         // Where nobody watches, every row is written down so that the change can be undone. Otherwise a restore point has
         // to do, which disconnects everyone for a moment.
-        let mut is_recorded = work.is_unasked()
-            || work.is_recorded() && self.statements.iter().all(|statement| undo::can_undo(statement));
+        let is_alone = work.is_unasked() || work.is_tidying();
+        let mut is_recorded =
+            is_alone || work.is_recorded() && self.statements.iter().all(|statement| undo::can_undo(statement));
         let needs_restore_point = !self.is_small && self.statements.iter().any(|statement| is_hard_to_undo(statement));
         let label = format!("Before: {}", self.summary);
         if needs_restore_point && !is_recorded {
@@ -415,9 +469,9 @@ impl Change {
         let mut tries = 0;
         let results = loop {
             tries += 1;
-            match change(work, (database, &space), &self.statements, is_recorded).await {
+            match change(work, (database, &space), &self.statements, &grounds, is_recorded).await {
                 Ok(Some(results)) => break results,
-                Ok(None) if work.is_unasked() => {
+                Ok(None) if is_alone => {
                     let why = "Nothing was changed. This is too much at once to do without being asked";
                     return Err(Failure(why.into()));
                 }
@@ -585,6 +639,7 @@ async fn change(
     work: &Work,
     (place, space): (Audience, &Space),
     statements: &[String],
+    grounds: &Grounds,
     is_recorded: bool,
 ) -> Result<Option<Vec<String>>, Trouble> {
     let zone = work.account.time_zone().await?;
@@ -593,6 +648,7 @@ async fn change(
     let uses = Presses::trial_for(work, "This page", place);
     let screens = Screens::begin(work, &uses, (place, space), statements, &mut tx).await?;
     let recording = if is_recorded { Some(undo::record(&mut tx).await?) } else { None };
+    let known = undo::tables(&mut tx).await?;
     let mut results = execute(&mut tx, statements).await?;
     let missing = space.home.missing_parts_seen_by(&mut tx).await?;
     if !missing.is_empty() {
@@ -601,13 +657,21 @@ async fn change(
             missing.join(", ")
         )));
     }
+    space.home.note_origins(&mut tx, &grounds.rests_on).await.map_err(Trouble::Home)?;
+    let mut new = undo::tables(&mut tx).await?;
+    new.retain(|table| !known.contains(table));
+    space.home.note_origins_in_new(&mut tx, &new, &grounds.rests_on).await.map_err(Trouble::Home)?;
+    space.home.sift_origins(&mut tx, |row| grounds.of_row(row)).await.map_err(Trouble::Home)?;
     space.home.announce_new_tables(&mut tx).await?;
     if let Some(screens) = screens {
         screens.check(&mut tx).await?;
     }
     if let Some(recording) = recording {
         let Some(recorded) = recording.end(&mut tx).await? else { return Ok(None) };
-        if !work.may_replace(Area::Plans)
+        if work.is_tidying() {
+            prove(grounds, &recorded, &undo::keys(&mut tx).await?)?;
+        }
+        if (work.is_tidying() || !work.may_replace(Area::Plans))
             && let Some(what) = recorded.replaces(&work.recorded().await?)
         {
             return Err(Trouble::Other(format!(
@@ -628,6 +692,73 @@ async fn change(
             .push("Please describe new tables with COMMENT ON, so that you and others understand them later.".into());
     }
     Ok(Some(results))
+}
+
+/// Whoever keeps a wiki only changes the database of the same people, and only what can be undone.
+async fn may_tidy(work: &Work, change: &Change) -> Result<(), Failure> {
+    let own = work.account.own_shelf(work.is_private()).await?.audience;
+    if change.spot != own.into() {
+        return Err(Failure("While tidying up you only change the database of this wiki".into()));
+    }
+    match change.statements.iter().find(|statement| !undo::can_undo(statement)) {
+        Some(other) => Err(Failure(format!(
+            "While tidying up you only make tables and change rows, and not “{}”",
+            shortened(other, 60)
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn is_a_block(text: &str) -> Result<(), Failure> {
+    match LiveBlock::read(text.trim()) {
+        Some(_) => Ok(()),
+        None => Err(Failure("Nothing was changed. instead is a whole live block with a query of the rows".into())),
+    }
+}
+
+/// What rows of this database are to rest on, in the wiki of the same people.
+async fn grounds(
+    work: &Work,
+    place: Audience,
+    sources: Vec<SourceInput>,
+    from: Option<&FromPage>,
+) -> Result<Grounds, Failure> {
+    let account = &work.account;
+    if sources.is_empty() && from.is_none() {
+        return match work.is_tidying() {
+            true => Err(Failure("Every row rests on something here. Name it in sources".into())),
+            false => Ok(Grounds::default()),
+        };
+    }
+    let shelf = page::shelf_for(account, account.own_shelf(work.is_private()).await?, place).await?;
+    let mut cites = page::cites(work, &shelf, sources, &[]).await?;
+    if let Some(FromPage { page, lines, .. }) = from {
+        let there = shelf.wiki.page_called(page, shelf.sight).await.map_err(|error| match error {
+            WikiError::NotFound => Failure(format!("There is no page “{page}” for the people of this database")),
+            other => other.into(),
+        })?;
+        // Those change in their own way, which nothing that somebody else wrote may lead to.
+        if there.card.applies_to.is_some() {
+            return Err(Failure(format!("“{page}” says how to do something, and has no lines that become rows")));
+        }
+        cites.extend(shelf.wiki.cites_of(there.card.id, lines, shelf.sight).await?);
+    }
+    Ok(shelf.wiki.grounds(&cites, shelf.is_private, work.is_tidying(), &account.zone().await?).await?)
+}
+
+/// Where nobody watches, a row says no more than its sources do.
+fn prove(grounds: &Grounds, recorded: &Recorded, keys: &HashMap<String, Vec<String>>) -> Result<(), Trouble> {
+    for row in &recorded.rows {
+        // The database counts them itself.
+        let is_key = |name: &str| keys.get(&row.table).is_some_and(|keys| keys.iter().any(|key| key == name));
+        let [was, became] = [&row.was, &row.became].map(|row| -> Map<String, Value> {
+            row.as_deref().and_then(|row| serde_json::from_str(row).ok()).unwrap_or_default()
+        });
+        let is_new = |(name, value): &(&String, &Value)| was.get(*name) != Some(*value) && !is_key(name);
+        let new = became.iter().filter(is_new).map(|(_, value)| value);
+        grounds.prove(new).map_err(|why| Trouble::Other(format!("Nothing was changed. In {}: {why}", row.table)))?;
+    }
+    Ok(())
 }
 
 /// Keeps an eye on the screens while the shape of the database changes. They are somebody's shopping list, and the AI

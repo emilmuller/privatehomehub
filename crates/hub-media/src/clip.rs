@@ -119,6 +119,7 @@ impl Drop for Clip {
 }
 
 impl Work {
+    #[allow(clippy::disallowed_methods, reason = "only the hub makes clips")]
     fn new(video: Vec<u8>, most: u32) -> Result<Self> {
         let film = Film::open(Cursor::new(&video))?;
         if film.seconds() > MAX_SECONDS {

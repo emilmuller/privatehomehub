@@ -23,7 +23,7 @@ use super::{
     reading::{self, about, viewer},
     sharing,
 };
-use crate::{account::WorksFor, backs::Back, clock, filing, groups::Names, recorder, secrecy::Secrecy};
+use crate::{account::WorksFor, backs::Back, clock, groups::Names, put_away, recorder, secrecy::Secrecy};
 
 const MOST: usize = 200;
 /// More files than that are only counted.
@@ -801,7 +801,7 @@ pub async fn changes_only_what_is_new(work: &Work, input: &serde_json::Value) ->
         input.changes.iter().filter(|step| !leaves_them(step)).flat_map(|step| &step.ids).copied().collect();
     let touched = those(work, &viewer(work).await?, &ids).await;
     // What somebody uploaded to have it put away is as new, however long that is ago.
-    let theirs = filing::of(&work.account, work.talk.shown.id).await?;
+    let theirs = put_away::of(&work.account, work.talk.shown.id).await?;
     let is_new = |file: &File| file.added_at >= work.talk.shown.created_at || theirs.contains(&file.id);
     Ok(touched.len() == ids.len() && touched.iter().all(is_new))
 }

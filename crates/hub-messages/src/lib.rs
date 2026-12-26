@@ -28,7 +28,7 @@ use std::{
 
 use hub_guests::Guests;
 use hub_home::Home;
-use hub_homes::Homes;
+use hub_homes::{Chosen, Homes};
 use hub_live::{Live, To};
 use hub_protocol::{Era, HubKey, chats::*, meet::Guest};
 use hub_vault::Vault;
@@ -89,8 +89,9 @@ struct Inner {
 pub struct ForGuests {
     /// The key by which relays know this hub.
     pub key: [u8; 32],
-    /// The relays where they can meet the hub.
-    pub relays: Vec<String>,
+    /// The relays where they can meet the hub, and the public ones to choose from if it uses those.
+    pub relays: Chosen,
+    pub public: Vec<String>,
     /// Servers that say how a device looks from outside, as `host:port`.
     pub servers: Vec<String>,
     /// The page they open, if it is not the usual one.
@@ -144,8 +145,9 @@ impl Messages {
         let (changed, changed_calls) = unbounded_channel();
         let calls = hub_relay::Calls::start(changed, None)?;
         let (changed, changed_guests) = unbounded_channel();
-        let ForGuests { key: secret, relays, servers, page } = for_guests;
-        let guests = Guests::start(hub_guests::Setup { secret, relays, servers, calls: calls.clone(), changed });
+        let ForGuests { key: secret, relays: chosen, public, servers, page } = for_guests;
+        let guests =
+            Guests::start(hub_guests::Setup { secret, chosen, public, servers, calls: calls.clone(), changed });
         Ok(Self(Arc::new(Inner {
             pool,
             vault,

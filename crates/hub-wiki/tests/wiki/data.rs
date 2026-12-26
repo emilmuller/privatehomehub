@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use futures::future::{BoxFuture, join_all};
+use hub_home::Origin;
 use hub_protocol::{
     Audience::{Home, Private},
     screens::{Look, Touch},
@@ -75,6 +76,19 @@ impl Data for Tables {
         _: &'a str,
         _: &'a TableChange,
     ) -> BoxFuture<'a, Result<TableChanged, ApiError>> {
+        Box::pin(async { Err(ApiError::not_found()) })
+    }
+
+    fn origins<'a>(
+        &'a self,
+        _: &'a Viewing,
+        _: &'a str,
+        _: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<(Origin, bool)>, ApiError>> {
+        Box::pin(async { Err(ApiError::not_found()) })
+    }
+
+    fn database<'a>(&'a self, _: &'a Viewing) -> BoxFuture<'a, Result<hub_home::Home, ApiError>> {
         Box::pin(async { Err(ApiError::not_found()) })
     }
 }

@@ -18,6 +18,8 @@ pub enum Part {
     App,
     /// What the AI works with on computers without the app.
     Helper,
+    /// The relay that a home runs itself on a server.
+    Relay,
     /// Something that a later version has.
     #[serde(other)]
     Other,
@@ -48,6 +50,7 @@ impl Part {
             Self::Hub => "hub",
             Self::App => "app",
             Self::Helper => "helper",
+            Self::Relay => "relay",
             Self::Other => "other",
         }
     }

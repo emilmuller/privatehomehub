@@ -11,7 +11,7 @@
 //! something to do. So whatever somebody writes into a mail, the worst that comes of it is a notification that says who it
 //! is from.
 //!
-//! What people upload themselves without saying where it belongs comes in the same way, see [`crate::filing`].
+//! What people upload themselves without saying where it belongs comes in the same way, see [`crate::put_away`].
 //!
 //! Nothing may get lost only because the AI has a bad day. When no model can be reached, or the work fails, people are told
 //! that something came, as if the AI was not there.
@@ -42,7 +42,7 @@ use crate::{
     Agents, Answered, AskError, HubRequest,
     account::{Account, WorksFor},
     books::{Talk, from_word, word},
-    clock, filing, ideas, knowledge,
+    clock, ideas, knowledge, put_away,
     secrecy::Secrecy,
     tasks::{self, Brief},
     tools::{self, consent::plain},
@@ -193,7 +193,7 @@ fn noun(topic: &Topic) -> &str {
 /// What the AI has to know when it works on something that came in.
 pub fn instructions(topic: &Topic, person: &str) -> String {
     if *topic == Topic::files() {
-        return filing::instructions(person);
+        return put_away::instructions(person);
     }
     WORK.replace("{person}", person).replace("{noun}", noun(topic))
 }
@@ -427,7 +427,7 @@ pub async fn run(account: Arc<Account>) {
 /// Decides about everything that is new, begins to work on what takes work, and says how long there is nothing to do.
 async fn go_on(account: &Arc<Account>) -> anyhow::Result<Duration> {
     let pool = &account.books.pool;
-    let soon = filing::go_on(account).await?;
+    let soon = put_away::go_on(account).await?;
     loop {
         let query =
             format!("{ROW} where a.outcome is null and s.enabled and a.try_at <= now() order by a.at, a.id limit $1");
@@ -872,7 +872,7 @@ pub async fn finished(account: &Account, talk: &Talk, problem: Option<&str>) -> 
 /// The work on one of them is over or waits for the person, so there is time for the next one.
 pub async fn may_go_on(account: &Account, talk: &Talk) -> anyhow::Result<()> {
     if talk.source == Some(Topic::files()) {
-        filing::finished(account, talk.shown.id).await?;
+        put_away::finished(account, talk.shown.id).await?;
     }
     account.something_arrived.notify_one();
     account.emit(AiEvent::HandlingChanged);
@@ -1009,7 +1009,7 @@ pub async fn show(account: &Account, topic: &Topic) -> anyhow::Result<Handling> 
     let query = format!("{SHOWN_ROW} where a.schedule_id = $1 order by a.at desc, a.id limit $2");
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).bind(most).fetch_all(pool).await?;
     let handled = shown(account, rows).await?;
-    let files = if *topic == Topic::files() { filing::now(account, &handled).await? } else { Vec::new() };
+    let files = if *topic == Topic::files() { put_away::now(account, &handled).await? } else { Vec::new() };
     Ok(Handling { is_on, since: is_on.then(|| since.to_jiff()), problem, dollars, models, handled, files })
 }
 

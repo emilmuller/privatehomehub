@@ -19,7 +19,8 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    Bar, Fills, STRIP, Screen, Zoom, arrows, between, faint, filling, go_on, light_of, room, strip, tool, top_shade,
+    Bar, Fills, STRIP, Screen, Zoom, arrows, between, faint, filling, foot, go_on, light_of, room, strip, tool,
+    top_shade,
 };
 
 /// Lines on paper are easy to read at this width.
@@ -596,7 +597,8 @@ impl<S: Source> Looker<S> {
         let whole = window.viewport_size();
         let top = tools_height(window, cx);
         let count = self.items().len();
-        let below = if count > 1 { STRIP } else { 0. };
+        let foot = foot(window);
+        let below = foot + if count > 1 { STRIP } else { 0. };
         keep_clear(px(below + 10.), window, cx);
         let around = Bounds::new(
             point(px(12.), top + px(6.)),
@@ -707,8 +709,10 @@ impl<S: Source> Looker<S> {
             .when(has_shade && has_tools, |this| this.child(top_shade().opacity(tools)))
             .when(has_tools, |this| {
                 let bar = self.bar(page, window, cx);
-                this.child(div().absolute().top_0().left_0().right_0().opacity(tools).child(bar))
+                this.child(div().absolute().inset_0().opacity(tools).child(bar))
             })
-            .children(strip.map(|strip| div().absolute().left_0().right_0().bottom_0().opacity(tools).child(strip)))
+            .children(
+                strip.map(|strip| div().absolute().left_0().right_0().bottom(px(foot)).opacity(tools).child(strip)),
+            )
     }
 }
