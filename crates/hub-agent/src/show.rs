@@ -2,7 +2,7 @@
 
 use hub_ai::{Lookup, LookupKind, Part, Stop};
 use hub_protocol::ai::{
-    AiPart, Call, Content, Entry as Shown, EntryBody, WaitsFor, computer::FileChange, record::Record,
+    AiPart, Call, Content, Effects, Entry as Shown, EntryBody, WaitsFor, computer::FileChange, record::Record,
 };
 use jiff::Timestamp;
 
@@ -97,13 +97,17 @@ pub fn reworded(words: &str, orders: &str) -> String {
 
 /// What the hub tells the AI, in the way that people want to see it: their own words as if they had said them here, and
 /// everything long behind a line that says what it is.
-fn notice(text: &str) -> EntryBody {
+fn notice(text: &str, effects: &Effects) -> EntryBody {
     if let Some(written) = text.strip_prefix(GIVEN).or_else(|| text.strip_prefix(REWORDED))
         && let Some((words, _)) = written.split_once(END_OF_WORDS)
     {
         return EntryBody::Person { content: vec![Content::Text { text: words.into() }] };
     }
-    let folded = |headline: String, rest: &str| EntryBody::Notice { text: headline, report: Some(hidden::text(rest)) };
+    let folded = |headline: String, rest: &str| EntryBody::Notice {
+        text: headline,
+        report: Some(hidden::text(rest)),
+        effects: Effects { saved: hidden::saved(&effects.saved), ..effects.clone() },
+    };
     if let Some((title, about)) = text.strip_prefix(TASK).and_then(|text| text.split_once(IS_DUE)) {
         return folded(format!("Task “{title}” started"), about);
     }
@@ -125,9 +129,9 @@ fn notice(text: &str) -> EntryBody {
     if let Some(news) = text.strip_prefix(COMPUTER) {
         let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));
         let report = (!rest.trim().is_empty()).then(|| hidden::text(rest.trim_matches('\n')));
-        return EntryBody::Notice { text: hidden::text(headline), report };
+        return EntryBody::Notice { text: hidden::text(headline), report, effects: Effects::default() };
     }
-    EntryBody::Notice { text: text.to_owned(), report: None }
+    EntryBody::Notice { text: text.to_owned(), report: None, effects: Effects::default() }
 }
 
 /// Why the AI works on something that nobody asked for right now, in one line for people: what it heard from the hub.
@@ -142,7 +146,7 @@ pub fn reason(text: &str) -> Option<String> {
             None => format!("Task “{title}”, at the time it is set to"),
         });
     }
-    match notice(text) {
+    match notice(text, &Effects::default()) {
         EntryBody::Notice { text, .. } => Some(tools::first_words(&text, 200)),
         // Their own words, for a task that they have just written.
         _ => Some("You asked".into()),
@@ -159,7 +163,7 @@ pub fn entry(entry: &Entry) -> Option<Shown> {
     let body = match &entry.body {
         Body::Setup { .. } | Body::Background { .. } | Body::Pause { .. } => return None,
         Body::Person { content, .. } => EntryBody::Person { content: content.clone() },
-        Body::Notice { text, .. } => notice(text),
+        Body::Notice { text, effects, .. } => notice(text, effects),
         Body::Ai { reply, made } => EntryBody::Ai {
             parts: reply.parts.iter().flat_map(|one| said(one).into_iter().chain([part(one)])).collect(),
             interrupted: reply.stop == Stop::Interrupted,
@@ -243,7 +247,7 @@ mod tests {
     #[test]
     fn people_see_their_words_and_not_what_the_hub_adds() {
         for text in [given("Sort all my “mail”", "Set it up."), reworded("Sort all my “mail”", "Change it.")] {
-            let EntryBody::Person { content } = notice(&text) else { panic!("{text}") };
+            let EntryBody::Person { content } = notice(&text, &Effects::default()) else { panic!("{text}") };
             assert_eq!(content, [Content::Text { text: "Sort all my “mail”".into() }]);
         }
         for (text, headline, rest) in [
@@ -252,7 +256,7 @@ mod tests {
             (report("Trains", Ending::Finished, "At 9."), "Helper “Trains” finished", "At 9."),
             (report("Trains", Ending::Stopped, "By Kari."), "Helper “Trains” was stopped", "By Kari."),
         ] {
-            let EntryBody::Notice { text, report } = notice(&text) else { panic!("{text}") };
+            let EntryBody::Notice { text, report, .. } = notice(&text, &Effects::default()) else { panic!("{text}") };
             assert_eq!((&*text, report.as_deref()), (headline, Some(rest)));
         }
     }
