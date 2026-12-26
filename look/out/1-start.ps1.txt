@@ -1,0 +1,25 @@
+Start-Process : This command cannot be run due to the error: The system cannot find the file specified.
+At D:\a\privatehomehub\privatehomehub\look\do\1-start.ps1:3 char:1
++ Start-Process -WindowStyle Hidden -FilePath .\target\debug\homehub-te ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [Start-Process], InvalidOperationException
+    + FullyQualifiedErrorId : InvalidOperationException,Microsoft.PowerShell.Commands.StartProcessCommand
+ 
+Start-Process : This command cannot be run due to the error: The system cannot find the file specified.
+At D:\a\privatehomehub\privatehomehub\look\do\1-start.ps1:6 char:1
++ Start-Process -FilePath .\target\debug\homehub.exe -RedirectStandardO ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [Start-Process], InvalidOperationException
+    + FullyQualifiedErrorId : InvalidOperationException,Microsoft.PowerShell.Commands.StartProcessCommand
+ 
+--- started
+8084 54x41 at 735,987 [Xaml_WindowedPopupClass] PopupHost
+8084 1920x48 at 0,1032 [Shell_TrayWnd]    <- in front
+8084 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1516 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+8084 1920x1080 at 0,0 [Progman] Program Manager
+--- wiki
+8084 1920x48 at 0,1032 [Shell_TrayWnd] 
+8084 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1516 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+8084 1920x1080 at 0,0 [Progman] Program Manager   <- in front
