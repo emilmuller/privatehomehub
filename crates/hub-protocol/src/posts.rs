@@ -1,4 +1,4 @@
-//! Posts: what somebody wants to tell everybody at home, and other homes if they choose to. A post can also be a note on
+//! Posts: what somebody wants to tell everybody at home or a group, and other homes if they choose to. A post can also be a note on
 //! the wall at home, see [`Note`].
 
 use hub_colors::Hue;
@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Extra, Talk, WallPhoto, Who};
+use crate::{Audience, Extra, Talk, WallPhoto, Who};
 
 /// The topic of posts, and their area in the list of what other homes may see.
 pub const POSTS: &str = "posts";
@@ -38,6 +38,9 @@ pub struct Post {
     pub at: Timestamp,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub edited: bool,
+    /// Who sees it at home: everybody, or a group.
+    #[serde(default)]
+    pub audience: Audience,
     /// The other homes that see it. Empty for a post from another home, which does not say who else does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub homes: Vec<Uuid>,
@@ -168,7 +171,10 @@ pub struct NewPost {
     pub id: Option<Uuid>,
     #[serde(default)]
     pub text: String,
-    /// Photos and videos that the hub has. Those that only the author sees are shared with everybody at home by this.
+    /// Everybody at home, or a group.
+    #[serde(default)]
+    pub audience: Audience,
+    /// Photos and videos that the hub has. Those that only the author sees are shared with everybody who sees the post.
     #[serde(default)]
     pub photos: Vec<Uuid>,
     /// Other homes that see it too.
@@ -184,6 +190,8 @@ pub struct NewPost {
 pub struct ChangePost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<Audience>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photos: Option<Vec<Uuid>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

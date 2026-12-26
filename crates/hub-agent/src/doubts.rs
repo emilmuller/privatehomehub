@@ -178,14 +178,13 @@ fn ways(account: &Account, what: &AboutToShare, words: &Words) -> Vec<Way> {
     if homes.len() > 1 {
         reaches.extend(homes.iter().map(|home| Reach { audience: *audience, homes: vec![*home] }));
     }
-    if what.for_some {
-        if *audience == Audience::Home {
-            let groups = words.groups.iter().map(|(id, _)| Audience::Circle(*id));
-            reaches.extend(groups.map(|audience| Reach { audience, homes: Vec::new() }));
-        }
-        if matches!(account.works_for, WorksFor::Person { .. }) && *audience != Audience::Private {
-            reaches.push(Reach { audience: Audience::Private, homes: Vec::new() });
-        }
+    if what.for_some && *audience == Audience::Home {
+        let groups = words.groups.iter().map(|(id, _)| Audience::Circle(*id));
+        reaches.extend(groups.map(|audience| Reach { audience, homes: Vec::new() }));
+    }
+    let is_for_person = matches!(account.works_for, WorksFor::Person { .. });
+    if what.for_nobody && is_for_person && *audience != Audience::Private {
+        reaches.push(Reach { audience: Audience::Private, homes: Vec::new() });
     }
     let others = what.instead.iter().map(|instead| Way {
         words: format!("{}: {}", instead.label, instead.about),

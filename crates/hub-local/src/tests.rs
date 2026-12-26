@@ -1,4 +1,8 @@
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use hub_client::protocol::ai::{
     computer::{ChangeKind, CommandState, Surroundings},
@@ -24,6 +28,10 @@ struct Computer {
     told: mpsc::UnboundedReceiver<Happened>,
 }
 
+fn runner(place: &Path) -> Arc<Runner> {
+    Arc::new(Runner::new(place.join("tools"), place.join("commands")))
+}
+
 fn computer() -> Computer {
     let place = tempfile::tempdir().unwrap();
     let folder = place.path().join("mine");
@@ -38,6 +46,7 @@ fn computer() -> Computer {
         commands: Commands::new(tell, None),
         pages: Pages::new(place.path().join("browser")),
         python: Arc::new(Python::new(place.path().join("python"))),
+        runner: runner(place.path()),
         desks: Mutex::default(),
     };
     Computer { place, folder, tools, told }
@@ -50,8 +59,9 @@ impl Computer {
 
     async fn step_of(&self, answer: Uuid, call: &str, name: &str, input: Value) -> Outcome {
         let folder = self.folder.to_str().unwrap().to_owned();
+        let in_sandbox = name == "run_python" && hub_sandbox::is_possible();
         let (id, conversation, call, name) = (Uuid::now_v7(), Uuid::nil(), call.into(), name.into());
-        self.tools.perform(ComputerCall { id, conversation, call, answer, folder, name, input }).await
+        self.tools.perform(ComputerCall { id, conversation, call, answer, folder, in_sandbox, name, input }).await
     }
 
     async fn does(&self, name: &str, input: Value) -> Result<String, String> {
@@ -92,7 +102,7 @@ fn lines(from: usize, to: usize, first: &str, last: &str, text: &str) -> Value {
 }
 
 fn in_bash() -> bool {
-    matches!(crate::shell::Shell::here(), crate::shell::Shell::Bash(_))
+    cfg!(unix) || hub_shell::shell_name() == "Git Bash"
 }
 
 #[tokio::test]
@@ -108,6 +118,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
         commands: Commands::new(tell, None),
         pages: Pages::new(here.place.path().join("other")),
         python: Arc::new(Python::new(here.place.path().join("python"))),
+        runner: runner(here.place.path()),
         desks: Mutex::default(),
     };
     let call = ComputerCall {
@@ -116,6 +127,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
         call: String::new(),
         answer: Uuid::nil(),
         folder: here.folder.to_str().unwrap().into(),
+        in_sandbox: false,
         name: "list_files".into(),
         input: json!({}),
     };
@@ -422,7 +434,7 @@ async fn it_works_with_what_runs_in_the_background() {
         match tokio::time::timeout(Duration::from_secs(5), here.told.recv()).await.unwrap().unwrap() {
             Happened::Now(now, _) => seen.push((now.number, now.state, now.printed)),
             Happened::News(_, news) => break news,
-            Happened::GoesOn(_) | Happened::Over(_) => {}
+            Happened::Over => {}
         }
     };
     assert!(news.now && news.text.contains("Command 2") && news.text.contains("ended. Exit code 4"), "{}", news.text);

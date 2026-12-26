@@ -7,10 +7,12 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{get, put},
+    routing::{get, post, put},
 };
-use hub_home::{Entry, Home, Journal, PrivateHomes};
-use hub_protocol::{Audience, ChangePlace, Location, NewPlace, SavePlace, SavedPlace};
+use hub_home::{Entry, Home, Journal, PrivateHomes, time_zone_at};
+use hub_protocol::{
+    Audience, ChangePlace, Location, MOST_CLOCKS, NewPlace, PlaceShown, SavePlace, SavedPlace, ShowPlace, ShownIn,
+};
 use hub_vault::SignedInDevice;
 use hub_web::{Administrator, ApiError, SignedIn};
 use reqwest::Client;
@@ -24,7 +26,9 @@ pub fn router() -> Router<App> {
         .route("/home/location", get(location).put(set_location))
         .route("/locations", get(search))
         .route("/places", get(places).post(save_place))
+        .route("/places/shown", post(show_location))
         .route("/places/{id}", put(change_place).delete(remove_place))
+        .route("/places/{id}/shown", put(show_place))
 }
 
 async fn location(State(home): State<Home>, _: SignedIn) -> Result<Json<Option<Location>>, ApiError> {
@@ -45,21 +49,116 @@ async fn set_location(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Those of the family, and those that only this person or their circles can see.
 async fn places(
     State(home): State<Home>,
     State(private): State<PrivateHomes>,
     SignedIn { device: me, .. }: SignedIn,
 ) -> Result<Json<Vec<SavedPlace>>, ApiError> {
+    Ok(Json(all_places(&home, &private, &me).await?))
+}
+
+/// Those of the family, and those that only this person or their circles can see, with where this person sees them.
+async fn all_places(home: &Home, private: &PrivateHomes, me: &SignedInDevice) -> Result<Vec<SavedPlace>, ApiError> {
     let family = home.places().await?.into_iter().map(|place| (Audience::Home, place));
-    let mut all: Vec<_> = family.collect();
+    let mut found: Vec<_> = family.collect();
     for (audience, own) in private.reach(me.user_id, me.person_id).await? {
-        all.extend(own.home.places().await?.into_iter().map(|place| (audience, place)));
+        found.extend(own.home.places().await?.into_iter().map(|place| (audience, place)));
     }
-    let all = all.into_iter().map(|(audience, (id, place))| SavedPlace { id, audience, place });
-    let mut all: Vec<_> = all.collect();
+    let mine = private.open(me.user_id).await?.home;
+    let mut shown = mine.places_shown().await?;
+    let mut all = Vec::with_capacity(found.len());
+    for (audience, (id, place)) in found {
+        let (shown_in, known) = shown.remove(&id).unwrap_or_default();
+        let time_zone = match known.filter(|zone| jiff::tz::TimeZone::get(zone).is_ok()) {
+            Some(zone) => Some(zone),
+            None if shown_in.clock => {
+                let zone = time_zone_at(place.latitude, place.longitude).await;
+                if let Some(zone) = &zone {
+                    mine.keep_time_zone(id, zone).await?;
+                }
+                zone
+            }
+            None => None,
+        };
+        all.push(SavedPlace { id, audience, place, shown_in, time_zone: time_zone.filter(|_| shown_in.clock) });
+    }
     all.sort_by_key(|saved| saved.place.name.to_lowercase());
-    Ok(Json(all))
+    Ok(all)
+}
+
+/// Shows one in the world clock or in Weather, only for whoever asks.
+async fn show_place(
+    State(home): State<Home>,
+    State(private): State<PrivateHomes>,
+    SignedIn { device: me, .. }: SignedIn,
+    Path(id): Path<Uuid>,
+    Json(shown_in): Json<ShownIn>,
+) -> Result<StatusCode, ApiError> {
+    let all = all_places(&home, &private, &me).await?;
+    let place = all.iter().find(|saved| saved.id == id).ok_or_else(ApiError::not_found)?;
+    if shown_in.clock && !place.shown_in.clock {
+        check_clock(&all, &place.place.location()).await?;
+    }
+    private.open(me.user_id).await?.home.show_place(id, shown_in).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whether the world clock can have this one as well.
+async fn check_clock(all: &[SavedPlace], place: &Location) -> Result<(), ApiError> {
+    if all.iter().filter(|saved| saved.shown_in.clock).count() >= MOST_CLOCKS {
+        let words = format!("The world clock has room for {MOST_CLOCKS} places. Remove one first");
+        return Err(ApiError::bad_request(words));
+    }
+    match time_zone_at(place.latitude, place.longitude).await {
+        Some(_) => Ok(()),
+        None => Err(ApiError::bad_request("The time zone of this place is unknown")),
+    }
+}
+
+/// The same for somewhere that somebody searched for. So a town in the world clock is one that they know on the map, in
+/// Weather and wherever else they write its name.
+async fn show_location(
+    State(home): State<Home>,
+    State(private): State<PrivateHomes>,
+    SignedIn { device: me, .. }: SignedIn,
+    Json(ShowPlace { place, shown_in }): Json<ShowPlace>,
+) -> Result<Json<PlaceShown>, ApiError> {
+    let all = all_places(&home, &private, &me).await?;
+    let mut there: Vec<&SavedPlace> = all.iter().filter(|saved| saved.place.is_at(&place)).collect();
+    // The one that they see somewhere already comes first, and then their own.
+    there.sort_by_key(|saved| (saved.shown_in == ShownIn::default(), saved.audience != Audience::Private));
+    let known = there.first().map(|saved| (*saved).clone());
+    let is_new = known.is_none();
+    if shown_in.clock && !known.as_ref().is_some_and(|known| known.shown_in.clock) {
+        check_clock(&all, &place).await?;
+    }
+    let mine = private.open(me.user_id).await?.home;
+    let mut known = match known {
+        Some(known) => known,
+        None => {
+            let Location { latitude, longitude, country, .. } = place.clone();
+            let place =
+                NewPlace { name: place.town(), address: place.address, latitude, longitude, icon: None, country };
+            let place = checked(place)?;
+            let id = mine.add_place(&place).await?;
+            SavedPlace { id, audience: Audience::Private, place, shown_in: ShownIn::default(), time_zone: None }
+        }
+    };
+    known.shown_in = known.shown_in.and(shown_in);
+    mine.show_place(known.id, known.shown_in).await?;
+    Ok(Json(PlaceShown { place: known, is_new }))
+}
+
+/// As the hub keeps it.
+fn checked(place: NewPlace) -> Result<NewPlace, ApiError> {
+    let NewPlace { name, address, latitude, longitude, icon, country } = place;
+    let (name, icon) = (one_line(&name)?, known_icon(icon)?);
+    let country = country.and_then(|country| country_code(&country));
+    let place = NewPlace { name, address: tidy(&address), latitude, longitude, icon, country };
+    if !place.location().is_on_earth() || place.address.len() > 500 {
+        return Err(ApiError::bad_request("a place needs coordinates on Earth"));
+    }
+    Ok(place)
 }
 
 async fn save_place(
@@ -68,18 +167,13 @@ async fn save_place(
     SignedIn { device: me, .. }: SignedIn,
     Json(SavePlace { audience, place }): Json<SavePlace>,
 ) -> Result<Json<SavedPlace>, ApiError> {
-    let NewPlace { name, address, latitude, longitude, icon } = place;
-    let (name, icon) = (one_line(&name)?, known_icon(icon)?);
-    let place = NewPlace { name, address: tidy(&address), latitude, longitude, icon };
-    let on_earth = (-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude);
-    if !on_earth || place.address.len() > 500 {
-        return Err(ApiError::bad_request("a place needs coordinates on Earth"));
-    }
+    let place = checked(place)?;
     let home = match private.owner(audience, me.user_id, me.person_id)? {
         Some(owner) => private.open(owner).await?.home,
         None => home,
     };
-    Ok(Json(SavedPlace { id: home.add_place(&place).await?, audience, place }))
+    let id = home.add_place(&place).await?;
+    Ok(Json(SavedPlace { id, audience, place, shown_in: ShownIn::default(), time_zone: None }))
 }
 
 async fn change_place(

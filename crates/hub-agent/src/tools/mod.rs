@@ -50,6 +50,7 @@ mod skill;
 mod stranger;
 mod suggest;
 mod toolbox;
+mod visit;
 mod web;
 mod whereabouts;
 mod words;
@@ -62,15 +63,18 @@ pub use data::{look, shape};
 pub use element::{known as known_elements, tag_of as element_tag};
 pub use house::{USE_DEVICES, known as known_devices};
 pub use message::is_person;
+pub use needs_yes::Counts;
 pub use open::{addresses as opened_addresses, places};
 pub use page::known_things;
 pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words};
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
+pub use stranger::came_in;
 pub use suggest::{ReportInput, SuggestInput};
 pub use toolbox::{
     BROWSER, DATA, DESIGN, FEATURES, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by,
 };
+pub use visit::VisitSite;
 pub use words::Words;
 
 use std::{
@@ -102,6 +106,7 @@ use crate::{
     previews::Planned,
     saved::{self, Told},
     secrecy::Secrecy,
+    websites,
 };
 
 tokio::task_local! {
@@ -593,6 +598,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<browser::BrowserConfirm>(),
         hidden::<browser::BrowserTakeOver>(),
         hidden::<browser::BrowserSites>(),
+        hidden::<visit::VisitSite>(),
         hidden::<schedule::CreateSchedule>(),
         hidden::<schedule::ChangeSchedule>(),
         hidden::<hub::Use<{ deeds::PEOPLE }>>(),
@@ -671,6 +677,7 @@ const ONLY_OF_SOMEBODY: &[&str] = &[
     <ask::AskWhoSees as Job>::NAME,
     <browser::BrowserTakeOver as Job>::NAME,
     <browser::BrowserSites as Job>::NAME,
+    <visit::VisitSite as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
     <delegate::AskHome as Job>::NAME,
     <delegate::HandOver as Job>::NAME,
@@ -785,6 +792,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         <loose::KeepFile as Job>::NAME,
         <browser::BrowserTakeOver as Job>::NAME,
         <browser::BrowserSites as Job>::NAME,
+        <visit::VisitSite as Job>::NAME,
     ]
     .contains(&tool.name());
     let is_house =
@@ -852,6 +860,9 @@ pub fn about_permission(key: &str) -> String {
     }
     if let Some(address) = key.strip_prefix(hub_protocol::mail::SENDS_TO) {
         return format!("Send emails to {address}");
+    }
+    if let Some(words) = websites::about_right(key) {
+        return words;
     }
     if let Some(host) = key.strip_prefix("web:") {
         return format!("Use {host} after reading private information");
@@ -1076,6 +1087,7 @@ mod tests {
         "browser_use",
         "browser_confirm",
         "browser_take_over",
+        "visit_site",
         "create_schedule",
         "change_schedule",
         "save_event",

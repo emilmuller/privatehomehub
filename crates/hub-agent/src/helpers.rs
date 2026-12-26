@@ -48,6 +48,7 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
         Some(helper) => {
             // It gets to read what is known here by now.
             account.books.mark(helper.shown.id, &work.secrecy()).await?;
+            account.books.knows_from(helper.shown.id, parent).await?;
             let when = match is_busy(&helper) {
                 true => "is still working and reads this before its next step",
                 false => "goes on with this and still knows what it did before",

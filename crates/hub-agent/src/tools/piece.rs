@@ -153,7 +153,7 @@ pub async fn touch(
     if let Some(element) = touch.always
         && let Some(words) = hub_screens::sharing(reach, element, &input.title).await?
     {
-        account.books.allow(&hub_screens::permission(call, element, &words), None).await?;
+        account.allow(&hub_screens::permission(call, element, &words), None).await?;
     }
     let mut viewer: Viewer = screen::viewer(account).await.map_err(broken)?;
     if let Some(by) = by

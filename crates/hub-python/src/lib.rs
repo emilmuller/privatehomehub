@@ -181,8 +181,8 @@ impl Ready {
         let modules =
             std::env::join_paths(lib.into_iter().chain([script.folder.to_owned()])).map_err(io::Error::other)?;
         let homes = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "XDG_CACHE_HOME"];
-        let mut envs: Vec<(_, OsString)> = homes.into_iter().map(|name| (name, home.into())).collect();
-        envs.extend([
+        let mut envs: Vec<(OsString, OsString)> = homes.into_iter().map(|name| (name.into(), home.into())).collect();
+        let more: [(&str, OsString); 7] = [
             ("PYTHONPATH", modules),
             ("PYTHONNOUSERSITE", "1".into()),
             ("PYTHONDONTWRITEBYTECODE", "1".into()),
@@ -190,7 +190,8 @@ impl Ready {
             ("PYTHONUTF8", "1".into()),
             ("MPLBACKEND", "Agg".into()),
             ("MPLCONFIGDIR", home.join("matplotlib").into()),
-        ]);
+        ];
+        envs.extend(more.map(|(name, value)| (name.into(), value)));
         let reads = [Some(self.found.root.clone()), self.packages.clone()].into_iter().flatten().collect();
         Ok(Program {
             name: script.name.into(),
@@ -200,6 +201,7 @@ impl Ready {
             folder: script.folder.into(),
             reads,
             writes: vec![script.folder.into(), home.into()],
+            ..Program::default()
         })
     }
 }
