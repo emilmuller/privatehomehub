@@ -3,8 +3,9 @@
 use std::{collections::HashMap, fs, path::PathBuf, time::Duration};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, Entity, Pixels, Task, WeakEntity, Window, div, px};
+use gpui_kit::{App, Bounds, Context, Entity, Pixels, SharedString, Task, WeakEntity, Window, div, px};
 use hub_app::{keep, kept, own_folder};
+use hub_screens_ui::Screens;
 use hub_ui::{
     Icon, Picked, RightClickMenu, TILE_RADIUS, menu_layer,
     on_desktop::{Drag, OnDesktop, Screen, Spot, has_place, on_screens, screens},
@@ -67,6 +68,15 @@ impl Widgets {
                 .inspect_err(|error| tracing::warn!(%error, "nobody knows which widgets there were"))
                 .ok()
         });
+        // What the assistant made can be removed, and its widget goes with it.
+        let made = Screens::all(cx);
+        cx.observe(&made, |this, made, cx| {
+            let made = made.read(cx);
+            let is_gone = |placed: &Placed| matches!(placed.kind, Kind::Screen(id) if made.is_gone(id));
+            let gone: Vec<Uuid> = this.all.iter().filter(|placed| is_gone(placed)).map(|placed| placed.id).collect();
+            gone.into_iter().for_each(|id| this.remove(id, cx));
+        })
+        .detach();
         let this = cx.weak_entity();
         on_screens(
             move |cx| {
@@ -268,11 +278,11 @@ fn open(placed: Placed, spot: Spot, cx: &mut Context<Widgets>) -> anyhow::Result
     let window = OnDesktop::open(spot, TILE_RADIUS, cx, {
         let face = face.clone();
         let widgets = widgets.clone();
-        move |window, cx| {
-            if let Some(name) = kind.name(cx) {
-                window.set_window_title(&name);
-            }
-            cx.new(|_| Widget { id, face, widgets })
+        move |_, cx| {
+            cx.new(|cx| {
+                cx.observe(&face, |_, _, cx| cx.notify()).detach();
+                Widget { id, kind, name: "".into(), face, widgets }
+            })
         }
     })?;
     window.on_drag(
@@ -288,6 +298,9 @@ fn open(placed: Placed, spot: Spot, cx: &mut Context<Widgets>) -> anyhow::Result
 /// All of a window on the desktop.
 struct Widget {
     id: Uuid,
+    kind: Kind,
+    /// The title of the window, which screen readers say.
+    name: SharedString,
     face: Entity<Face>,
     widgets: WeakEntity<Widgets>,
 }
@@ -317,6 +330,11 @@ enum Choice {
 
 impl Render for Widget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = self.kind.name(cx).filter(|name| *name != self.name);
+        if let Some(name) = name {
+            window.set_window_title(&name);
+            self.name = name;
+        }
         let (id, widgets) = (self.id, self.widgets.clone());
         div()
             .id("widget")

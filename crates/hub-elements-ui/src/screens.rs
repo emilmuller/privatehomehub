@@ -64,6 +64,11 @@ impl Screens {
         self.list().iter().filter(|screen| screen.element.is_some())
     }
 
+    /// Whether somebody removed it. As long as the hub has not said which ones there are, nobody knows.
+    pub fn is_gone(&self, id: Uuid) -> bool {
+        self.list.ready().is_some_and(|all| !all.iter().any(|screen| screen.has(id)))
+    }
+
     pub fn get(&self, id: Uuid) -> Option<&Screen> {
         self.list().iter().find(|screen| screen.has(id))
     }
