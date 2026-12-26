@@ -31,6 +31,10 @@ body {
 .gpui-window[data-maximized] {
   border-radius: 0;
 }
+/* Its edges. */
+.gpui-window[data-maximized] > div {
+  display: none;
+}
 .gpui-window[data-see-through] {
   box-shadow: none;
 }

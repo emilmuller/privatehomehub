@@ -204,7 +204,7 @@ impl WebWindow {
 
         // The page says how large the first one is.
         let initial_bounds = match &frame {
-            Some(_) => crate::in_page::opens_at(&params, &browser_window),
+            Some(frame) => frame.opens_at(&params, &browser_window),
             None => Bounds::default(),
         };
         let initial_size = [initial_bounds.size.width, initial_bounds.size.height]
@@ -1089,7 +1089,7 @@ impl PlatformWindow for WebWindow {
     fn window_controls(&self) -> WindowControls {
         WindowControls {
             fullscreen: true,
-            maximize: self.inner.frame.is_some(),
+            maximize: self.inner.frame.as_ref().is_some_and(Frame::has_room),
             minimize: false,
             window_menu: false,
         }

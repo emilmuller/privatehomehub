@@ -584,11 +584,16 @@ pub(crate) fn close_button(window: &Window, cx: &App) -> Option<impl IntoElement
 fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     let style = cx.style();
     let offers = window.window_controls();
-    // A tab in a browser has none of these, but the windows in it do.
-    if style.platform == Platform::MacOs || cfg!(target_family = "wasm") && !offers.maximize {
+    // A tab in a browser has none of these, but the windows in it do. On a phone, those fill the page.
+    let is_tab = cfg!(target_family = "wasm") && !offers.maximize && !window.is_maximized();
+    if style.platform == Platform::MacOs || is_tab {
         return None;
     }
-    let controls = controls.iter().filter(|control| **control != Control::Minimize || offers.minimize);
+    let controls = controls.iter().filter(|control| match control {
+        Control::Minimize => offers.minimize,
+        Control::Maximize | Control::Restore => offers.maximize,
+        Control::Close => true,
+    });
     let c = &style.colors;
     let color = if window.is_window_active() { c.text } else { c.text_tertiary };
     let buttons = controls.map(|&control| {

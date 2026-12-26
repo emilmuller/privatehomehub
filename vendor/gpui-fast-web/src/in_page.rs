@@ -3,7 +3,8 @@
 //! The first window fills the page. Every further one is a box above it with a canvas of its own. Somebody can move it by
 //! what the app calls its title bar, and resize it at its edges. How a box looks is up to the page: it has the class
 //! `gpui-window`, `data-kind` says which kind it is, and `data-shown`, `data-see-through` and
-//! `data-maximized` are there while they are true.
+//! `data-maximized` are there while they are true. On a page that is too narrow for boxes, such as that of a phone, the
+//! windows fill it, and go back to their boxes once there is room.
 
 use std::{
     cell::{Cell, RefCell},
@@ -21,6 +22,8 @@ const IN_REACH: Pixels = px(48.);
 const EDGE: f32 = 5.;
 /// A window without a smallest size gets no smaller than this.
 const SMALLEST: Size<Pixels> = size(px(160.), px(80.));
+/// A page narrower than this has no room for windows in boxes.
+const ROOM_FOR_BOXES: Pixels = px(700.);
 
 /// What draws the windows after the first one.
 pub(crate) enum Further {
@@ -161,8 +164,12 @@ pub(crate) struct Frame {
     element: web_sys::HtmlElement,
     smallest: Size<Pixels>,
     is_resizable: bool,
+    /// Whether it is one that somebody works in, and nothing that lies above one.
+    is_usual: bool,
     /// Where it goes back to when it no longer fills the page.
     before: Cell<Option<Bounds<Pixels>>>,
+    /// The same for as long as the page has no room for its box.
+    without_room: Cell<Option<Bounds<Pixels>>>,
     /// Where in the window somebody holds it while they move it.
     held_at: Cell<Option<Point<Pixels>>>,
     is_shown: Cell<bool>,
@@ -190,7 +197,9 @@ impl Frame {
             element,
             smallest: params.window_min_size.unwrap_or(SMALLEST),
             is_resizable: params.is_resizable,
+            is_usual: !matches!(params.kind, WindowKind::Dialog | WindowKind::PopUp),
             before: Cell::new(None),
+            without_room: Cell::new(None),
             held_at: Cell::new(None),
             is_shown: Cell::new(params.show),
         };
@@ -232,7 +241,31 @@ impl Frame {
     }
 
     pub(crate) fn is_maximized(&self) -> bool {
-        self.before.get().is_some()
+        self.before.get().is_some() || self.without_room.get().is_some()
+    }
+
+    /// Whether somebody can choose if it fills the page.
+    pub(crate) fn has_room(&self) -> bool {
+        self.without_room.get().is_none()
+    }
+
+    /// Where it belongs in a page of this size, if it is at `bounds` now.
+    fn fits(&self, bounds: Bounds<Pixels>, page: Size<Pixels>) -> Bounds<Pixels> {
+        let whole = Bounds::new(Point::default(), page);
+        let has_room = !self.is_usual || page.width >= ROOM_FOR_BOXES;
+        let was = self.without_room.take();
+        self.without_room.set(if has_room { None } else { was.or(Some(bounds)) });
+        self.mark("data-maximized", self.is_maximized());
+        if self.is_maximized() { whole } else { in_reach(was.unwrap_or(bounds), page) }
+    }
+
+    /// Where it opens: where it wants to, as far as the page goes.
+    pub(crate) fn opens_at(&self, params: &WindowParams, browser_window: &web_sys::Window) -> Bounds<Pixels> {
+        let (page, wanted) = (page_size(browser_window), params.window_bounds.get_bounds());
+        let size = size(wanted.size.width.min(page.width), wanted.size.height.min(page.height));
+        let left = wanted.left().min(page.width - size.width).max(px(0.));
+        let top = wanted.top().min(page.height - size.height).max(px(0.));
+        self.fits(Bounds::new(point(left, top), size), page)
     }
 
     fn put(&self, bounds: Bounds<Pixels>) {
@@ -256,13 +289,11 @@ fn page_size(browser_window: &web_sys::Window) -> Size<Pixels> {
     size(px(length(browser_window.inner_width()) as f32), px(length(browser_window.inner_height()) as f32))
 }
 
-/// Where a window opens: where it wants to, as far as the page goes.
-pub(crate) fn opens_at(params: &WindowParams, browser_window: &web_sys::Window) -> Bounds<Pixels> {
-    let (page, wanted) = (page_size(browser_window), params.window_bounds.get_bounds());
-    let size = size(wanted.size.width.min(page.width), wanted.size.height.min(page.height));
-    let left = wanted.left().min(page.width - size.width).max(px(0.));
-    let top = wanted.top().min(page.height - size.height).max(px(0.));
-    Bounds::new(point(left, top), size)
+/// The same window, but with enough of it in the page.
+fn in_reach(bounds: Bounds<Pixels>, page: Size<Pixels>) -> Bounds<Pixels> {
+    let left = bounds.left().min(page.width - IN_REACH).max(IN_REACH - bounds.size.width);
+    let top = bounds.top().min(page.height - IN_REACH).max(px(0.));
+    Bounds::new(point(left, top), bounds.size)
 }
 
 /// Which edges somebody pulls, as -1, 0 or 1 for left and right, and for top and bottom.
@@ -337,27 +368,15 @@ impl WebWindowInner {
     pub(crate) fn follows(&self, pointer: Point<Pixels>) -> bool {
         let Some(held_at) = self.frame.as_ref().and_then(|frame| frame.held_at.get()) else { return false };
         let size = self.state.borrow().bounds.size;
-        self.move_to(self.in_reach(Bounds::new(pointer - held_at, size)));
+        self.move_to(in_reach(Bounds::new(pointer - held_at, size), self.page_size()));
         true
-    }
-
-    /// The same window, but with enough of it in the page.
-    fn in_reach(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
-        let page = self.page_size();
-        let left = bounds.left().min(page.width - IN_REACH).max(IN_REACH - bounds.size.width);
-        let top = bounds.top().min(page.height - IN_REACH).max(px(0.));
-        Bounds::new(point(left, top), bounds.size)
     }
 
     /// The page has another size.
     pub(crate) fn fit_into_page(&self) {
         let Some(frame) = &self.frame else { return };
         let bounds = self.state.borrow().bounds;
-        let fits = if frame.is_maximized() {
-            Bounds::new(Point::default(), self.page_size())
-        } else {
-            self.in_reach(bounds)
-        };
+        let fits = frame.fits(bounds, self.page_size());
         if fits != bounds {
             self.move_to(fits);
         }
@@ -365,7 +384,7 @@ impl WebWindowInner {
 
     /// Fills the page, or goes back to where it was. The window only hears it afterwards.
     pub(crate) fn maximize(self: &Rc<Self>) {
-        let Some(frame) = &self.frame else { return };
+        let Some(frame) = self.frame.as_ref().filter(|frame| frame.has_room()) else { return };
         let bounds = self.state.borrow().bounds;
         let next = match frame.before.take() {
             Some(before) => before,

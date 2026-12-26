@@ -15,6 +15,7 @@ use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Notice, Tone, progress_rin
 use hub_words::playback_time;
 
 use crate::{
+    back,
     desk::{self, SECTIONS},
     idle::Idle,
 };
@@ -55,6 +56,7 @@ impl Known {
 
 impl Inside {
     pub fn new(session: Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        back::watch(window.window_handle(), cx);
         Self {
             _follows: [Self::follow(&session, cx), Self::watch(session.clone(), cx)],
             _is_used: follow_window(window, cx),

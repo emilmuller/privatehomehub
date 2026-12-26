@@ -1,9 +1,12 @@
 // Signs in to a test home with a page, the way somebody would do it, and looks at what is left afterwards.
 //
 // node try.mjs <folder with the page> <address of the hub> <relay> <the example "browser" of hub-client> <folder for pictures>
-import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
+import { createReadStream, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { createServer } from "node:https";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
@@ -20,8 +23,27 @@ const hears = async () => JSON.parse((await heard.next()).value);
 const tells = (line) => device.stdin.write(`${line}\n`);
 const asks = (line) => (tells(line), hears());
 
+// It comes from a server on this computer, because a page is too large to hand it to the browser piece by piece.
+const secret = path.join(mkdtempSync(path.join(tmpdir(), "page-")), "tls");
+execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
+  "-subj", `/CN=${new URL(HOME).host}`, "-addext", `subjectAltName=DNS:${new URL(HOME).host}`, "-keyout", `${secret}.key`,
+  "-out", `${secret}.crt`], { stdio: "ignore" });
+const [key, cert] = [readFileSync(`${secret}.key`), readFileSync(`${secret}.crt`)];
+const known = new X509Certificate(cert).publicKey.export({ type: "spki", format: "der" });
+const server = createServer({ key, cert }, (asked, answer) => {
+  const name = path.normalize(new URL(asked.url, HOME).pathname).slice(new URL(HOME).pathname.length) || "index.html";
+  const file = path.join(folder, name);
+  const found = statSync(file, { throwIfNoEntry: false });
+  if (!found?.isFile()) return answer.writeHead(404).end();
+  answer.writeHead(200, { "content-type": TYPES[path.extname(name)] ?? "application/octet-stream", "content-length": found.size });
+  if (asked.method === "HEAD") return answer.end();
+  createReadStream(file).pipe(answer);
+});
+await new Promise((listens) => server.listen(0, "127.0.0.1", listens));
+
 const browser = await chromium.launch({
-  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
+  args: [`--host-resolver-rules=MAP ${new URL(HOME).host} 127.0.0.1:${server.address().port}`,
+    `--ignore-certificate-errors-spki-list=${createHash("sha256").update(known).digest("base64")}`, "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
     "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets"],
 });
 // The page draws on a canvas, so whoever runs this reads from the pictures what a step has to know.
@@ -33,12 +55,6 @@ const reads = async (what) => {
 const [width, height] = (process.env.SIZE ?? "1000x760").split("x").map(Number);
 const context = await browser.newContext({ viewport: { width, height }, userAgent: process.env.AGENT,
   colorScheme: process.env.DARK ? "dark" : "light", hasTouch: width < 600, isMobile: width < 600 });
-await context.route(`${HOME}**`, async (route) => {
-  const name = new URL(route.request().url()).pathname.slice(new URL(HOME).pathname.length) || "index.html";
-  const body = await readFile(path.join(folder, name)).catch(() => null);
-  const headers = { "content-type": TYPES[path.extname(name)] ?? "application/octet-stream", date: new Date().toUTCString() };
-  await route.fulfill(body ? { status: 200, headers, body } : { status: 404 });
-});
 const page = await context.newPage();
 page.on("console", (said) => console.log(`page ${said.type()}: ${said.text().slice(0, 600)}`));
 page.on("pageerror", (error) => console.log(`page fails: ${String(error.stack ?? error).slice(0, 900)}`));
@@ -160,7 +176,7 @@ const steps = {
   },
   async use() {
     // One line for each thing that somebody does there: click 100 200, type words, key Escape, drag 1 2 3 4, wheel 1 2 300,
-    // wait 2, shot name. An empty line ends it.
+    // tap 100 200, back, wait 2, shot name. An empty line ends it.
     const does = {
       click: (x, y) => page.mouse.click(+x, +y),
       twice: (x, y) => page.mouse.dblclick(+x, +y),
@@ -176,6 +192,8 @@ const steps = {
         await page.mouse.move(+x, +y);
         await page.mouse.wheel(0, +by);
       },
+      tap: (x, y) => page.touchscreen.tap(+x, +y),
+      back: () => page.goBack({ timeout: 1000 }).catch(() => {}),
       type: (...words) => page.keyboard.type(words.join(" ")),
       key: (key) => page.keyboard.press(key),
       size: (width, height) => page.setViewportSize({ width: +width, height: +height }),
@@ -204,4 +222,5 @@ try {
   device.stdin.end();
   process.stdin.destroy();
   await browser.close();
+  server.close();
 }

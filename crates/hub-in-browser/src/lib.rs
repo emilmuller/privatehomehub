@@ -4,6 +4,7 @@
 //! everything it knows is in its memory only, and signing out loads the page anew.
 #![cfg(target_family = "wasm")]
 
+mod back;
 mod desk;
 mod idle;
 mod inside;
@@ -19,7 +20,7 @@ use gpui_kit::{
 };
 use hub_client::{Phone, Reach, Relays, Session};
 use hub_ui::{ActiveStyle, Style, ground};
-use jiff::{SignedDuration, Timestamp};
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use tracing_subscriber::{filter::LevelFilter, prelude::*};
 use wasm_bindgen::prelude::*;
 
@@ -95,7 +96,8 @@ pub fn run(name: String, behind: f64, relays: Vec<String>) {
         .without_time()
         .with_writer(tracing_web::MakeWebConsoleWriter::new());
     tracing_subscriber::registry().with(log.with_filter(LevelFilter::WARN)).init();
-    Phone { name, looks_around: Arc::new(|| stream::empty().boxed()) }.is_this();
+    let zone = || TimeZone::system().iana_name().unwrap_or("UTC").to_owned();
+    Phone { name, zone: Arc::new(zone), looks_around: Arc::new(|| stream::empty().boxed()) }.is_this();
     let relays = if relays.is_empty() { Relays::Public } else { Relays::Own(relays) };
     let here = Here { behind: SignedDuration::from_millis(behind as i64), reach: Reach::Internet { relays, port: 0 } };
 
