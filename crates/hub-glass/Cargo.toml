@@ -1,6 +1,6 @@
 [package]
 name = "hub-glass"
-description = "Glass that blurs and bends what is behind it"
+description = "What the graphics card draws for us: glass that bends what is behind it, and the assistant's icon"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

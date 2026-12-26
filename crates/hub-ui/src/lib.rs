@@ -103,6 +103,7 @@ pub use ambience::screen_about;
 pub use apart::{Alone, Apart, Does, alone, apart};
 pub use arranged::{Arranged, set_arranged};
 pub use assistant_icon::AssistantIcon;
+pub use hub_glass::spark::Mood;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use cancel::cancel;

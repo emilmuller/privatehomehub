@@ -8,6 +8,9 @@
 //! glass leaves the place empty, see [`IS_THERE`].
 //!
 //! The picture is the same everywhere, because there is only one shader (`glass.wgsl`).
+//!
+//! The assistant's icon is of the same kind: liquid glass that moves, and that the renderer draws for every frame. See
+//! [`spark`].
 
 mod blur;
 mod pane;
@@ -18,6 +21,7 @@ mod on_direct3d;
 mod on_wgpu;
 #[cfg(windows)]
 pub mod screen;
+pub mod spark;
 
 use std::{
     collections::HashMap,
