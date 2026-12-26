@@ -7,13 +7,18 @@ use std::time::Duration;
 use common::{
     TestHub, family, family_with_leo,
     friends::until,
+    model::model,
     people::{Person, texts},
 };
 use hub_client::{
     Session,
-    messenger::{ChatView, GroupView, View, Wish},
-    protocol::Circle,
+    messenger::{ChatKind, ChatView, GroupView, View, Wish},
+    protocol::{
+        Audience, Circle,
+        calendar::{AgendaRequest, CalendarContent, CalendarDetails, EventDetails, EventStatus, NewCalendar, When},
+    },
 };
+use jiff::civil::date;
 use uuid::Uuid;
 
 async fn person(session: &Session) -> Uuid {
@@ -162,5 +167,92 @@ async fn a_group_that_was_made_without_an_app_gets_its_chat() {
     })
     .await;
     drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+/// What stands in the calendars of this person on the big day.
+async fn on_the_day(session: &Session) -> Vec<String> {
+    let day = date(2026, 5, 4);
+    let request = AgendaRequest { from: day, to: date(2026, 5, 5), time_zone: "UTC".into(), calendars: vec![] };
+    let mut titles: Vec<_> =
+        session.agenda(&request).await.unwrap().occurrences.into_iter().map(|one| one.title).collect();
+    titles.sort_unstable();
+    titles
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ai_in_the_chat_of_a_group_knows_what_the_group_has() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let anna_id = person(&anna).await;
+    let seen = model(&emil, |last| match () {
+        () if last.contains("Should the AI speak?") && last.contains("the big day") => "speak",
+        () if last.contains("Should the AI speak?") => "quiet",
+        () if last.contains("Saved:") => "Added.",
+        () if last.contains("Cake at noon") => "The cake comes at noon.",
+        () if last.contains("No events") => "I have no idea.",
+        () if last.contains("Add the balloons") => {
+            r#"call save_event {"calendar":"Surprises","title":"Balloons","start":"2026-05-04"}"#
+        }
+        () if last.contains("the big day") => r#"call agenda {"database":"private","from":"2026-05-04"}"#,
+        () => "[quiet]",
+    })
+    .await;
+    let group = emil.add_group("Surprise".into(), vec![anna_id]).await.unwrap();
+    let details = CalendarDetails {
+        name: "Surprises".into(),
+        description: String::new(),
+        color: "#3F7AE0".into(),
+        icon: None,
+        people: vec![],
+        content: CalendarContent::Events,
+    };
+    let calendar = NewCalendar { audience: Audience::Circle(group.id), details };
+    let calendar = emil.add_calendar(&calendar).await.unwrap().id;
+    let cake = EventDetails {
+        calendar,
+        title: "Cake at noon".into(),
+        when: When::Days { first: date(2026, 5, 4), last: date(2026, 5, 4) },
+        repeat: None,
+        location: String::new(),
+        notes: String::new(),
+        color: None,
+        icon: None,
+        busy: true,
+        status: EventStatus::Confirmed,
+        reminders: vec![],
+        people: vec![],
+        guests: None,
+        about: vec![],
+        meeting: None,
+    };
+    emil.add_event(&cake).await.unwrap();
+
+    let emil = Person::open(&emil, folder.path()).await;
+    let anna = Person::open(&anna, folder.path()).await;
+    emil.knows(2).await;
+    emil.sees("the AI", |view| {
+        view.contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some()).then_some(())
+    })
+    .await;
+    let chat = emil.chats.start_group(&group, "", &[], true).unwrap();
+    anna.sees("the chat", |view| view.chat(chat).map(drop)).await;
+    anna.chats.say(chat, "What is planned for the big day?").unwrap();
+    emil.reads(chat, "The cake comes at noon.").await;
+    assert!(seen.lock().unwrap().iter().any(|request| request.contains("the group that this chat belongs to")));
+
+    // Everybody in the group is here and hears it, so nobody has to allow anything.
+    emil.chats.say(chat, "Add the balloons for the big day").unwrap();
+    anna.reads(chat, "Added.").await;
+    assert_eq!(on_the_day(&anna.session).await, ["Balloons", "Cake at noon"]);
+    assert_eq!(on_the_day(&leo).await, [] as [&str; 0]);
+
+    // The same two people in another chat are not the group.
+    let other = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], true).unwrap();
+    anna.sees("the other chat", |view| view.chat(other).map(drop)).await;
+    anna.chats.say(other, "What is planned for the big day?").unwrap();
+    emil.reads(other, "I have no idea.").await;
+    drop((emil, anna, leo));
     hub.running.stop().await.unwrap();
 }

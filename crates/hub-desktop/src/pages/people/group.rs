@@ -29,8 +29,9 @@ pub fn from_key(key: &str) -> Option<Uuid> {
 
 fn known(id: Uuid, cx: &App) -> (String, SharedString, Sign) {
     let name = if Circles::get(id, cx).is_some() { seen_by(Audience::Circle(id), cx) } else { "Group".into() };
-    let sign = match photo_of(id, cx) {
-        Some(photo) => Sign::Face { name: name.clone(), person: Some(photo) },
+    let sign = match GroupPictures::of(id, cx) {
+        Some(GroupPicture::Photo(photo)) => Sign::Face { name: name.clone(), person: Some(*photo) },
+        Some(GroupPicture::Emoji(emoji)) => Sign::Emoji { emoji: emoji.clone(), name: name.clone() },
         None => Icon::Named("group").into(),
     };
     (format!("{}:{KEY}{id}", PEOPLE.id), name, sign)

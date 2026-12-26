@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels};
-use hub_app::{emoji_face, several_faces};
+use hub_app::several_faces;
 use hub_client::messenger::{ChatKind, ChatView, Emblem, MemberRole, MemberView, Reach};
-use hub_ui::{Avatar, Faces, GROUP};
+use hub_ui::{Avatar, Faces, GROUP, emoji_face};
 use uuid::Uuid;
 
 use crate::assistants::ai_face;

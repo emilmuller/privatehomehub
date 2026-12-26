@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, SvgRenderer, Task, Window, WindowId};
-use hub_icons::{Layer, Lead};
+use hub_icons::Layer;
 use image::{ImageFormat, RgbaImage};
 use uuid::Uuid;
 
@@ -30,6 +30,13 @@ pub fn set_window_face(name: &str, person: Option<Uuid>, window: &mut Window, cx
         Some(face) => Some(face.icon(pixels)),
         None => paint(&initials(&name, pixels), pixels, &painter),
     });
+}
+
+/// Gives the window of a group the emoji that stands for it.
+pub fn set_window_emoji(emoji: &str, window: &mut Window, cx: &mut App) {
+    let Some(emoji) = hub_emoji::find(emoji) else { return };
+    let painter = cx.svg_renderer();
+    set(window, cx, move |pixels| paint(&hub_emoji::svg(emoji, pixels)?, pixels, &painter));
 }
 
 /// The icons that are on their way to a window.
@@ -194,7 +201,7 @@ pub fn icon_png(name: &str, pixels: u32, painter: &SvgRenderer) -> Option<Vec<u8
 
 /// The icon with this name as an SVG in its own colors.
 pub(crate) fn drawing(name: &str, pixels: u32) -> Option<String> {
-    hub_icons::svg(name, pixels, Layer::Colors(Lead::default()))
+    hub_icons::svg(name, pixels, Layer::Colors)
 }
 
 /// A color as SVG writes it.

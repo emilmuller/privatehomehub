@@ -25,7 +25,7 @@ use hub_client::protocol::{
 };
 use hub_files_ui::Shelf;
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Icon, Menu, Notice, Picked, Picture, Segmented, Tone, Toolbar, Tools,
+    ActiveStyle, AfterClick, Button, Icon, Menu, Notice, Picked, Picture, Segmented, Tone, Toolbar, Tools, apart,
     daylight::Days, list_folds, list_room, menu, motion::Slides, open_menu, page_width, region, screen, smooth,
     status_bar, wide, with_list,
 };
@@ -967,6 +967,15 @@ impl CalendarPage {
         Some((self.tints(cx).of(next, cx).solid, words))
     }
 
+    fn days(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match self.view {
+            View::Month => crate::month::draw(self, window, cx),
+            View::Week | View::Day => crate::week::draw(self, window, cx),
+            View::Agenda => crate::agenda::draw(self, window, cx),
+            View::Family => crate::family::draw(self, window, cx),
+        }
+    }
+
     /// Notices how much is above and below the days. If that changed, they are drawn once more to fit.
     fn measure(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (around, page) = (self.around.clone(), cx.entity());
@@ -1011,14 +1020,13 @@ impl Render for CalendarPage {
         // The days are laid out for the room there is now. What was measured last would be one frame behind while someone
         // makes the window or the list beside them wider.
         self.room.set((f32::from(room), f32::from(window.viewport_size().height) - self.around.get()));
-        let content: AnyElement = match self.view {
-            View::Month => crate::month::draw(self, window, cx),
-            View::Week | View::Day => crate::week::draw(self, window, cx),
-            View::Agenda => crate::agenda::draw(self, window, cx),
-            View::Family => crate::family::draw(self, window, cx),
-        };
+        let content = apart("days", (), window, cx, |this, (), window, cx| this.days(window, cx));
         let (from, count) = self.moved;
-        let panel = shows_panel.then(|| crate::side::draw(self, window, cx));
+        let panel = shows_panel.then(|| crate::side::draw(window, cx));
+        let toolbar = apart("toolbar", (shows_panel, folds, room), window, cx, |this, given, _, cx| {
+            let (shows_panel, folds, room) = *given;
+            this.toolbar(shows_panel, folds, room, cx).into_any_element()
+        });
         let trouble = self.not_moved.clone().or(self.trouble.clone());
         let trouble = trouble.map(|words| div().px(px(12.)).py(px(8.)).child(Notice::new(Tone::Caution, words)));
         let body = div()
@@ -1048,7 +1056,7 @@ impl Render for CalendarPage {
                     .child(div().size_full().child(content).slides(("view", count), from)),
             )
             .child(self.status(cx));
-        let screen = screen(self.toolbar(shows_panel, folds, room, cx), body, cx);
+        let screen = screen(toolbar, body, cx);
         match panel {
             Some(panel) => with_list(panel, screen, AfterClick::Stays, window, cx),
             None => screen,

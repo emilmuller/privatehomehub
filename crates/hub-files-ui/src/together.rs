@@ -10,7 +10,6 @@ use hub_ui::{ActiveStyle, Button, Icon, Scrolls, StyledText, close_dialog, dialo
 use jiff::tz::TimeZone;
 
 use crate::{
-    cover::follow,
     photos::show_only,
     pictures::Pictures,
     shelf::show_photos,
@@ -52,7 +51,7 @@ pub fn show_together<F: Future<Output = Result<Vec<WallPhoto>, Error>> + Send + 
         let fetch = Loaded::fetcher(|this: &mut Together| &mut this.photos, call);
         on_change(cx, &["files"], move |_, cx| fetch(cx));
         let photos = Loaded::Ready(Arc::new(photos));
-        Together { name, photos, pictures: follow(cx), scroll: ScrollHandle::new() }
+        Together { name, photos, pictures: Pictures::of(cx), scroll: ScrollHandle::new() }
     };
     open_one_beside(format!("photos of {title}"), title, px(WIDTH), |_, cx| cx.new(make), window, cx);
 }

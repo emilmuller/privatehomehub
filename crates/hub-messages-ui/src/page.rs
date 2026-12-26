@@ -990,6 +990,9 @@ fn sign_of(chat: Uuid, cx: &mut App) -> Sign {
     if Faces::knows(chat.id, cx) {
         return Sign::Face { name, person: Some(chat.id) };
     }
+    if let Emblem::Emoji(emoji) = &chat.emblem {
+        return Sign::Emoji { emoji: emoji.clone().into(), name };
+    }
     let mut others = others(chat);
     let person = others.next().filter(|_| others.next().is_none()).and_then(|other| other.person);
     Sign::Face { name, person }

@@ -12,11 +12,7 @@ use hub_client::{
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, row, smooth, switch};
 use uuid::Uuid;
 
-use crate::{
-    cover::{follow, photo},
-    photos::out_of_the_trash,
-    pictures::Pictures,
-};
+use crate::{cover::photo, photos::out_of_the_trash, pictures::Pictures};
 
 const SMALL: f32 = 92.;
 /// Wider would be hard to read.
@@ -42,7 +38,7 @@ impl Order {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, &["order", "files", "albums"], |this: &mut Self| &mut this.deeds, deeds);
         Loaded::follow(cx, &["order"], |this: &mut Self| &mut this.keeps, keeps);
-        Self { deeds: Loaded::Loading, keeps: Loaded::Loading, pictures: follow(cx), trouble: None }
+        Self { deeds: Loaded::Loading, keeps: Loaded::Loading, pictures: Pictures::of(cx), trouble: None }
     }
 
     fn call<F>(&mut self, call: impl FnOnce(Session) -> F, cx: &mut Context<Self>)

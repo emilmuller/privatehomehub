@@ -78,5 +78,6 @@ pub const MESSAGES: Section =
         ])
         .starts(|cx| {
             cx.set_global(group::WAYS);
-            drop(chats::Chats::of(cx));
+            chats::Chats::of(cx);
+            whereabouts::say_while_shared(cx);
         });

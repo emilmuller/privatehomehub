@@ -4,7 +4,7 @@
 use std::{collections::HashMap, f32::consts::SQRT_2, sync::Arc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Corners, DevicePixels, Pixels, RenderImage, Size, SvgSize, Task, canvas};
+use gpui_kit::{Bounds, Context, Corners, DevicePixels, Pixels, RenderImage, Size, SvgSize, Task, canvas, px};
 use hub_client::protocol::design::Fill;
 use hub_design::Rgba;
 use hub_ui::brought;
@@ -18,9 +18,14 @@ const LARGEST: f32 = 4096.;
 #[derive(Default)]
 pub struct Pictures(HashMap<String, Picture>);
 
+/// Where shapes are, by their ids.
+pub type Places = Arc<HashMap<String, Bounds<Pixels>>>;
+
 struct Picture {
     svg: String,
     image: Option<Arc<RenderImage>>,
+    /// Where the shapes with a name are in `image`.
+    places: Places,
     /// Only one at a time. What is wanted when it is done comes next, so something that moves all the time never waits
     /// for pictures that nobody needs any more.
     painting: Option<Task<()>>,
@@ -28,19 +33,22 @@ struct Picture {
 }
 
 impl Pictures {
-    /// The picture as it is now. Whoever looks is told when it is another one.
+    /// The picture as it is now, and where the shapes with these ids are in it. Whoever looks is told when it is another
+    /// one.
     pub fn get(
         &mut self,
         (design, path): (&str, &str),
         svg: String,
+        ids: &[&str],
         room: Size<Pixels>,
         scale: f32,
         round: u64,
         cx: &mut Context<Live>,
-    ) -> Option<Arc<RenderImage>> {
+    ) -> Option<(Arc<RenderImage>, Places)> {
         let picture = self.0.entry(path.to_owned()).or_insert_with(|| Picture {
             svg: String::new(),
             image: None,
+            places: Places::default(),
             painting: None,
             round,
         });
@@ -51,9 +59,15 @@ impl Pictures {
             let scale = scale.min(LARGEST / largest);
             let pixels = room.map(|side| DevicePixels((side.as_f32() * scale).round().max(1.) as i32));
             let renderer = cx.svg_renderer();
+            let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();
             let painted = cx.background_spawn(async move {
                 let tree = renderer.parse_svg(svg.as_bytes())?;
-                renderer.render_parsed(&tree, SvgSize::ExactSize(pixels)).map(brought)
+                let places = ids.into_iter().filter_map(|id| {
+                    let place = tree.bounds_of(&id)?.map(px);
+                    Some((id, place))
+                });
+                let places = Places::new(places.collect());
+                renderer.render_parsed(&tree, SvgSize::ExactSize(pixels)).map(|image| (brought(image), places))
             });
             let (design, path) = (design.to_owned(), path.to_owned());
             picture.painting = Some(cx.spawn(async move |live, cx| {
@@ -63,7 +77,8 @@ impl Pictures {
                     let Some(picture) = state.and_then(|state| state.pictures.0.get_mut(&path)) else { return };
                     picture.painting = None;
                     match painted {
-                        Ok(image) => {
+                        Ok((image, places)) => {
+                            picture.places = places;
                             if let Some(before) = picture.image.replace(image) {
                                 cx.drop_image(before, None);
                             }
@@ -74,7 +89,7 @@ impl Pictures {
                 });
             }));
         }
-        picture.image.clone()
+        Some((picture.image.clone()?, picture.places.clone()))
     }
 
     /// Forgets what is not to be seen any more.

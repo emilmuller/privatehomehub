@@ -9,11 +9,11 @@ use gpui_kit::{
 use uuid::Uuid;
 
 use crate::{
-    ActiveStyle, Icon, StyledText,
+    ActiveStyle, Icon, Picture, StyledText,
     button::OnClick,
     faces::{Face, face},
     focus::KeyboardFocus,
-    motion::{Warm, blend, hovered},
+    motion::{Lights, Warm, blend, hovered},
     progress_ring_on,
     travel::{Travels, travels},
 };
@@ -99,6 +99,30 @@ impl RenderOnce for Avatar {
             .text_color(gpui_kit::white())
             .child(initials(&self.name))
     }
+}
+
+/// From this size on, there is room for a color around an emoji.
+const TILE: Pixels = px(26.);
+
+/// An emoji that stands for a group, on a colour that belongs to the name. A small one stands alone, as large as it can
+/// be: on a colour, nobody could tell what it is.
+pub fn emoji_face(emoji: &str, name: &str, size: Pixels) -> AnyElement {
+    let place = div().flex().flex_none().items_center().justify_center().size(size);
+    if size < TILE {
+        return place.child(Picture::as_sent(emoji).size(size * 0.9)).into_any_element();
+    }
+    let (light, deep) = colors_of(name);
+    place
+        .rounded(size * GROUP)
+        .bg(linear_gradient(
+            145.,
+            linear_color_stop(light.opacity(0.55), 0.),
+            linear_color_stop(deep.opacity(0.55), 1.),
+        ))
+        .border_1()
+        .border_color(light.opacity(0.4))
+        .child(Picture::as_sent(emoji).size(size * 0.56))
+        .into_any_element()
 }
 
 /// Two people in the place of one, the first in front. `behind` is the colour they stand on.
@@ -471,12 +495,19 @@ pub struct Profile {
     id: ElementId,
     name: SharedString,
     person: Uuid,
+    is_named: bool,
     open: bool,
 }
 
 impl Profile {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, person: Uuid) -> Self {
-        Self { id: id.into(), name: name.into(), person, open: false }
+        Self { id: id.into(), name: name.into(), person, is_named: false, open: false }
+    }
+
+    /// With the name next to the picture, where there is room for it.
+    pub fn named(mut self) -> Self {
+        self.is_named = true;
+        self
     }
 }
 
@@ -496,9 +527,7 @@ impl RenderOnce for Profile {
         let style = cx.style();
         let radius = style.metrics.control_radius + px(4.);
         let focus = KeyboardFocus::of(&self.id, window, cx);
-        let hovered = hovered(&self.id, window, cx);
-        let lit = self.open || *hovered.read(cx);
-        let over = style.colors.subtle_hover;
+        let none = transparent_black();
         div()
             .id(self.id.clone())
             .role(Role::Button)
@@ -507,18 +536,14 @@ impl RenderOnce for Profile {
             .flex()
             .items_center()
             .justify_center()
-            .size(px(36.))
+            .h(px(36.))
+            .map(|this| if self.is_named { this.gap(px(8.)).px(px(6.)) } else { this.w(px(36.)) })
             .rounded(radius)
             .track_focus(&focus.handle)
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                });
-            })
             .child(Avatar::new(self.name.clone()).of(self.person).size(px(26.)))
+            .when(self.is_named, |this| this.child(div().text_body(&style).child(self.name.clone())))
             .children(focus.ring(radius, &style))
-            .warm(&self.id, lit, move |this, light| this.bg(blend(transparent_black(), over, light)))
+            .lights(self.open, [(none, none), (style.colors.subtle_hover, none)])
     }
 }
 

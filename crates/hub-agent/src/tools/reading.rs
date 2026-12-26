@@ -18,13 +18,17 @@ const BEGINNING: usize = 3_000;
 /// Places in a document where words are written.
 const MOST_PLACES: usize = 12;
 
-/// Who looks at the files: the person, a group, or a chat, which only gets to see what belongs to everybody at home.
+/// Who looks at the files: the person, a group, or a chat, which gets to see what belongs to everybody at home and to the
+/// group whose chat it is.
 pub(super) async fn viewer(work: &Work) -> Result<Viewer, Failure> {
     let files = &work.account.hub.files;
     Ok(match &work.account.works_for {
         WorksFor::Person { user, person } => files.viewer(*user, *person, false).await?,
         WorksFor::Chat(chat) if chat.has_guests() => return Err(Failure("Someone here is not at home here".into())),
-        WorksFor::Chat(_) | WorksFor::Home => files.viewer_of_the_home().await?,
+        WorksFor::Chat(_) | WorksFor::Home => match work.account.groups.all().first() {
+            Some(group) => files.viewer_of_a_chat(group).await?,
+            None => files.viewer_of_the_home().await?,
+        },
         WorksFor::Group(group) => files.viewer_of_a_circle(group.id()).await?,
     })
 }

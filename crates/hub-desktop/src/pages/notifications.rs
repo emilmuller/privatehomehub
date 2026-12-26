@@ -44,7 +44,7 @@ const KINDS: [(About, Icon, &str, &str); 7] = [
         About::Attention,
         Icon::Warning,
         "Needs attention",
-        "Urgent items on Home. Smoke, gas, water and alarm warnings are always on.",
+        "Urgent items. Smoke, gas, water and alarm warnings are always on.",
     ),
     (About::Posts, Icon::Named("posts"), "Posts and comments", "New posts, and comments on yours."),
     (About::Homes, Icon::Named("homes"), "Other homes", "When a home connects or disconnects."),
@@ -60,7 +60,7 @@ const LIVE: [(LiveAbout, Icon, &str, &str); 4] = [
     ),
     (LiveAbout::Screenshots, Icon::Named("crop"), "Screenshots", "Send, save or ask about a screenshot you just took."),
     (LiveAbout::Codes, Icon::Named("key"), "Verification codes", "Copy codes from your email without opening it."),
-    (LiveAbout::Progress, Icon::Upload, "Uploads and imports", "Their progress while no window is open."),
+    (LiveAbout::Progress, Icon::Upload, "Uploads and imports", "Their progress."),
 ];
 
 const LIVE_IS: &str = if cfg!(target_os = "windows") {

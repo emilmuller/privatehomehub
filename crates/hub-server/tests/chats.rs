@@ -145,13 +145,17 @@ async fn a_chat_is_pinned_and_muted_on_every_device_of_one_person() {
     anna.reads(football, "Who drives?").await;
     emil.chats.say(talk, "Hello!").unwrap();
     anna.reads(talk, "Hello!").await;
-    let order = |view: &View| view.chats.iter().map(|chat| chat.id).collect::<Vec<_>>();
-    assert_eq!((order(&anna.chats.view().borrow()), anna.chats.view().borrow().unread()), (vec![talk, football], 2));
+    // Looks only once. Whoever looks a second time while the view waits to be changed waits forever.
+    let looks = |person: &Person| {
+        let view = person.chats.view().borrow().clone();
+        (view.chats.iter().map(|chat| chat.id).collect::<Vec<_>>(), view.unread())
+    };
+    assert_eq!(looks(&anna), (vec![talk, football], 2));
 
     let options = ChatOptions { pinned: true, mute: Some(Mute::Always) };
     anna.chats.set_options(football, options).unwrap();
     // It is there at once, and on the other device a moment later.
-    assert_eq!((order(&anna.chats.view().borrow()), anna.chats.view().borrow().unread()), (vec![football, talk], 1));
+    assert_eq!(looks(&anna), (vec![football, talk], 1));
     let known = |view: &View| view.chat(football).filter(|chat| chat.options == options).map(|_| ());
     phone.sees("that it is pinned", known).await;
     phone.chats.set_options(football, ChatOptions { pinned: false, ..options }).unwrap();

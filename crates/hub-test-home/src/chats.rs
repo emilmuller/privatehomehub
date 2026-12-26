@@ -42,6 +42,13 @@ impl Phone {
         Ok(Self { session, chats, app })
     }
 
+    /// The app that somebody is signed in with here. It goes on where it was, as long as the test home runs.
+    async fn of(session: &Session, data: &Path) -> anyhow::Result<Self> {
+        let folder = data.join("phones").join(session.me().await?.device_id.to_string());
+        tokio::fs::create_dir_all(&folder).await?;
+        Self::open(session, &folder).await
+    }
+
     /// The phone that somebody had the last time as well, with everything it remembers. Otherwise a new one.
     async fn keep(hub: SocketAddr, name: &str, folder: &Path) -> anyhow::Result<Self> {
         tokio::fs::create_dir_all(folder).await?;
@@ -125,11 +132,10 @@ impl Phone {
 
 /// What the friends next door talk about with this home. Their hub is another one.
 pub async fn with_friends(bob: &Session, kari: &Session, nils: &Session, data: &Path) -> anyhow::Result<()> {
-    let folder = tempdir(data)?;
     let samples = data.join("samples");
-    let bob = &Phone::open(bob, &folder).await?;
-    let kari = &Phone::open(kari, &folder).await?;
-    let nils = &Phone::open(nils, &folder).await?;
+    let bob = &Phone::of(bob, data).await?;
+    let kari = &Phone::of(kari, data).await?;
+    let nils = &Phone::of(nils, data).await?;
     let knows = |view: &View, who: Address| view.contacts.iter().any(|c| c.address == who && c.identity.is_some());
     bob.sees(|view| knows(view, kari.address()) && knows(view, nils.address())).await?;
     let view = bob.chats.view().borrow().clone();
@@ -189,12 +195,11 @@ fn answer(message: Uuid, text: &str) -> Content {
 }
 
 pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
-    let folder = tempdir(data)?;
     let samples = data.join("samples");
-    let bob = &Phone::open(&family.bob, &folder).await?;
-    let alice = &Phone::open(&family.alice, &folder).await?;
-    let emma = &Phone::open(&family.emma, &folder).await?;
-    let rose = &Phone::open(&family.rose, &folder).await?;
+    let bob = &Phone::of(&family.bob, data).await?;
+    let alice = &Phone::of(&family.alice, data).await?;
+    let emma = &Phone::of(&family.emma, data).await?;
+    let rose = &Phone::of(&family.rose, data).await?;
     for phone in [bob, alice, emma, rose] {
         let is_known = |view: &View| view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 5;
         phone.sees(is_known).await?;
@@ -271,10 +276,9 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
 
 /// Those who plan the birthday of Rose talk about it in their group.
 pub async fn about_the_party(family: &Family, group: &Circle, data: &Path) -> anyhow::Result<()> {
-    let folder = tempdir(data)?;
-    let bob = &Phone::open(&family.bob, &folder).await?;
-    let alice = &Phone::open(&family.alice, &folder).await?;
-    let emma = &Phone::open(&family.emma, &folder).await?;
+    let bob = &Phone::of(&family.bob, data).await?;
+    let alice = &Phone::of(&family.alice, data).await?;
+    let emma = &Phone::of(&family.emma, data).await?;
     let knows_all = |view: &View| view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 3;
     bob.sees(knows_all).await?;
     let chat = bob.chats.start_group(group, "🎂", &[], false)?;
@@ -423,11 +427,4 @@ impl Phone {
             heard.extend(known(&now));
         }
     }
-}
-
-/// What the apps of the family remember. New every time.
-fn tempdir(data: &Path) -> std::io::Result<std::path::PathBuf> {
-    let folder = data.join("phones").join(Uuid::now_v7().to_string());
-    std::fs::create_dir_all(&folder)?;
-    Ok(folder)
 }

@@ -10,7 +10,6 @@
 //! The hub knows them too, because the AI chooses icons for the screens that it makes.
 
 mod draw;
-mod lead;
 mod read;
 
 use std::{
@@ -19,15 +18,13 @@ use std::{
 };
 
 use draw::MIDDLE;
-pub use lead::Lead;
 use read::{Icon, Icons, Point, Shape};
 
 /// What to draw of an icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Layer {
-    /// Painted in its own colors, which are blue unless a theme leads with another one. An action has none, and is drawn in
-    /// lines.
-    Colors(Lead),
+    /// Painted in its own colors. An action has none, and is drawn in lines.
+    Colors,
     /// All lines, for one color of your choice.
     Shape,
     /// The lines that take the color of the text.
@@ -98,11 +95,11 @@ pub fn svg(name: &str, pixels: u32, layer: Layer) -> Option<String> {
 }
 
 /// The shapes of a painted icon, to draw with [`Layer::Part`] and [`Layer::PartLight`]. Empty for one that has only lines.
-pub fn parts(name: &str, lead: Lead) -> Vec<Part> {
+pub fn parts(name: &str) -> Vec<Part> {
     let shapes = icon(name).into_iter().flat_map(Icon::painted);
     let part = |(shape, color): (&Shape, &str)| {
         let Point { x, y } = shape.form.middle();
-        Part { colors: ICONS.colors[color].led_by(lead), place: [x, y].map(|at| (at - MIDDLE) / (2. * MIDDLE)) }
+        Part { colors: ICONS.colors[color].both(), place: [x, y].map(|at| (at - MIDDLE) / (2. * MIDDLE)) }
     };
     shapes.map(part).collect()
 }
@@ -131,9 +128,7 @@ mod tests {
     fn draws_every_icon_at_every_size() {
         for name in names() {
             for pixels in 8..=128 {
-                for layer in
-                    [Layer::Colors(Lead::default()), Layer::Shape, Layer::Ink, Layer::Accent, Layer::PartLight(0)]
-                {
+                for layer in [Layer::Colors, Layer::Shape, Layer::Ink, Layer::Accent, Layer::PartLight(0)] {
                     let svg = svg(name, pixels, layer).unwrap();
                     assert!(!svg.contains("NaN") && !svg.contains("inf"), "{name} at {pixels}: {svg}");
                 }
@@ -160,7 +155,7 @@ mod tests {
 
     #[test]
     fn takes_an_icon_apart() {
-        let parts = parts("assistant", Lead::default());
+        let parts = parts("assistant");
         assert_eq!(parts.len(), 3);
         assert_eq!(parts[0].colors, ["#439cf0", "#1162c6"]);
         assert!(parts[0].place[0] > 0. && parts[1].place.iter().all(|place| (-0.5..0.).contains(place)));

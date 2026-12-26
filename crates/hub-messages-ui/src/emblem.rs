@@ -3,10 +3,10 @@
 use bytes::Bytes;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Pixels, SharedString, Subscription, Window, div, px};
-use hub_app::{emoji_face, several_faces};
+use hub_app::several_faces;
 use hub_client::messenger::Emblem;
 use hub_files_ui::choose_photo;
-use hub_ui::{Avatar, Button, Changeable, EmojiPicker, Face, GROUP, Icon, Kind, PickedEmoji, flyout};
+use hub_ui::{Avatar, Button, Changeable, EmojiPicker, Face, GROUP, Icon, Kind, PickedEmoji, emoji_face, flyout};
 use uuid::Uuid;
 
 use crate::chats::Chats;

@@ -3,16 +3,18 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, Hsla, KeyBinding, SharedString, Window, actions, div, px, rgb,
+    Anchor, AnyElement, AnyView, App, Context, Entity, Hsla, KeyBinding, SharedString, Window, actions, div, px, rgb,
 };
 use hub_app::{ASSISTANT_MAY, Account, BRING, InTab, Part, Section, show};
 use hub_ui::{
-    ActiveStyle, Avatar, Field, Icon, ListKey, ListKeys, Reachable, Scrolls, StyledText, icon_tile, left_of_window,
-    main_row, scroll_to_place, search_key, side_heading, turns, wide, window_menu_button,
+    ActiveStyle, Avatar, Button, Field, Icon, ListKey, ListKeys, Reachable, Scrolls, StyledText, icon_tile,
+    left_of_window, main_row, scroll_to_place, search_key, side_heading, turns, wide, window_menu_button,
 };
 
 use crate::{
+    account::account_menu,
     pages::person,
+    remember::{self, Person},
     sections::{SETTINGS, SETTINGS_FOR},
 };
 
@@ -27,6 +29,8 @@ pub struct Settings {
     search: Entity<InputState>,
     /// The one that somebody searched for and went to.
     part: Option<&'static str>,
+    /// Everybody who uses this computer.
+    known: Vec<Person>,
 }
 
 /// A row on the left: a page, or one setting on it that was searched for.
@@ -104,7 +108,7 @@ impl Settings {
             }
         })
         .detach();
-        Self { section, page: (section.open)(window, cx), keys, search, part: None }
+        Self { section, page: (section.open)(window, cx), keys, search, part: None, known: remember::people() }
     }
 
     pub fn open(&mut self, section: &'static Section, window: &mut Window, cx: &mut Context<Self>) {
@@ -170,15 +174,16 @@ impl Settings {
         let style = cx.style();
         let me = &cx.global::<Account>().me.person;
         let id = me.id;
-        div()
+        let more = Button::icon_only("account-more", Icon::More, "Switch user or sign out").small();
+        let profile = div()
             .id("account")
             .role(gpui_kit::Role::Button)
             .aria_label("Your profile")
             .flex()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
             .items_center()
             .gap(px(10.))
-            .mt(px(4.))
             .p(px(8.))
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(style.colors.subtle_hover))
@@ -192,7 +197,9 @@ impl Settings {
                     .min_w_0()
                     .child(div().text_strong(&style).truncate().child(me.name.clone()))
                     .child(div().text_caption(&style).truncate().child("Your profile")),
-            )
+            );
+        let more = account_menu(&self.known, more, Anchor::TopRight, |_, _| {}, cx);
+        div().flex().flex_none().items_center().gap(px(2.)).mt(px(4.)).child(profile).child(more)
     }
 }
 

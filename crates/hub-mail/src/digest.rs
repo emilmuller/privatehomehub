@@ -390,13 +390,19 @@ impl Mail {
         let days = whens.iter().map(|when| when.start().date());
         let (Some(first), Some(last)) = (days.clone().min(), days.max()) else { return Ok(None) };
         let viewer = Viewer { user: reader.user, person: reader.person };
-        let calendars = self.0.setup.calendars.calendars(viewer).await?;
+        // Holidays, the moon and the weather keep nobody busy, and working them out takes a while.
+        let mut calendars = self.0.setup.calendars.calendars(viewer).await?;
+        calendars.retain(|calendar| calendar.details.content.has_events());
         let zone = self.zone().await;
+        // Without any, it would mean all of them.
+        if calendars.is_empty() {
+            return Ok(Some(Plans { zone, theirs: vec![] }));
+        }
         let request = AgendaRequest {
             from: first.saturating_sub(1.day()),
             to: last.min(first.saturating_add(FURTHEST.days())).saturating_add(2.days()),
             time_zone: zone.iana_name().unwrap_or("UTC").into(),
-            calendars: vec![],
+            calendars: calendars.iter().map(|calendar| calendar.id).collect(),
         };
         let agenda = self.0.setup.calendars.agenda(viewer, &request).await?;
         let theirs = agenda.occurrences.into_iter().filter(|plan| {

@@ -10,8 +10,8 @@ use hub_client::protocol::{
     homes::CALENDARS,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Scrolls, Side, StyledText, Tools, high, in_order,
-    list_folds, open_menu, pt, region, side, side_item, side_title, side_width,
+    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Scrolls, Side, StyledText, Tools, apart, high,
+    in_order, list_folds, open_menu, pt, region, side, side_item, side_title, side_width,
 };
 use jiff::{ToSpan, civil::Date};
 use uuid::Uuid;
@@ -35,7 +35,12 @@ fn room_for_month() -> f32 {
 }
 
 /// The panel on the left: a small month to get around quickly, and the calendars.
-pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> Side {
+pub fn draw(window: &mut Window, cx: &mut Context<CalendarPage>) -> Side {
+    let content = apart("side", (), window, cx, |page, (), window, cx| content(page, window, cx));
+    side(NAME, Edge::Left, WIDTH, content, cx)
+}
+
+fn content(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let is_theirs = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Shared { .. });
     let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
@@ -97,7 +102,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
     let width = side_width(NAME, WIDTH, cx);
     let width = if list_folds(window, cx) { width.max(WIDTH) } else { width };
     let room = width - 2. * PADDING - 1.;
-    let content = div()
+    div()
         .size_full()
         .flex()
         .flex_col()
@@ -118,8 +123,8 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                 .child(small_month(page, room, cx))
                 .children(groups)
                 .child(add),
-        );
-    side(NAME, Edge::Left, WIDTH, content, cx)
+        )
+        .into_any_element()
 }
 
 /// `room` is how wide it can be.

@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Pixels, SharedString, px};
 use uuid::Uuid;
 
-use crate::{Avatar, Icon};
+use crate::{Avatar, Icon, people::emoji_face};
 
 /// The small picture of what a window or a tab shows: in the title, on the taskbar, and where windows are listed.
 #[derive(Clone, PartialEq)]
@@ -12,6 +12,11 @@ pub enum Sign {
     Face {
         name: SharedString,
         person: Option<Uuid>,
+    },
+    /// A group that has an emoji for a picture.
+    Emoji {
+        emoji: SharedString,
+        name: SharedString,
     },
 }
 
@@ -31,6 +36,7 @@ impl Sign {
             Self::Icon(icon) => icon.size(size).painted().flex_none().into_any_element(),
             // Icons have some air around them.
             Self::Face { name, person } => Avatar::new(name.clone()).of(*person).size(size + px(2.)).into_any_element(),
+            Self::Emoji { emoji, name } => emoji_face(emoji, name, size + px(2.)),
         }
     }
 }

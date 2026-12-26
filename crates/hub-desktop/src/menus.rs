@@ -20,6 +20,9 @@ pub const QUICK_ADD: &str = "--quick-add";
 /// The same for the small window of the assistant.
 pub const ASSISTANT: &str = "--ask";
 
+/// What it takes to show Home in full screen, for a tablet on the wall.
+pub const WALL: &str = "--home";
+
 /// Makes something new in the section with this id.
 #[derive(Clone, PartialEq, Deserialize, Action)]
 #[action(namespace = app, no_json)]

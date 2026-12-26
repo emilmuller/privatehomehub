@@ -266,6 +266,7 @@ impl Scene {
         let mut primitive = primitive.clone();
         crate::fast::scene::set_draw_order(&mut primitive, order);
         match &primitive {
+            Primitive::Quad(quad) if crate::fast::hover_look::is_invisible(quad) => {}
             Primitive::Quad(quad) => self.quads.push(*quad),
             Primitive::MonochromeSprite(sprite) => self.monochrome_sprites.push(*sprite),
             Primitive::SubpixelSprite(sprite) => self.subpixel_sprites.push(*sprite),
@@ -278,7 +279,9 @@ impl Scene {
 
     pub(crate) fn fast_push_quad(&mut self, quad: Quad, order: DrawOrder) {
         let quad = Quad { order, ..quad };
-        self.quads.push(quad);
+        if !crate::fast::hover_look::is_invisible(&quad) {
+            self.quads.push(quad);
+        }
         self.paint_operations
             .push(PaintOperation::Primitive(Primitive::Quad(quad)));
     }
@@ -286,6 +289,7 @@ impl Scene {
     pub(crate) fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
         match primitive {
             Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
+            Primitive::Quad(quad) if crate::fast::hover_look::is_invisible(&quad) => {}
             Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
             Primitive::Path(mut path) => {
                 path.order = order;
@@ -1388,6 +1392,7 @@ mod tests {
         Quad {
             bounds: square(x),
             content_mask: ContentMask { bounds: square(x) },
+            background: crate::black().into(),
             ..Default::default()
         }
     }

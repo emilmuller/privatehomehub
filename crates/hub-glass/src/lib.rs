@@ -54,24 +54,6 @@ pub fn take(texture: u32) {
     }
 }
 
-/// How round the windows are that are glass as a whole, by the number that the system has for them.
-static WINDOWS: Mutex<Option<HashMap<isize, f32>>> = Mutex::new(None);
-
-/// How round the corners of a window are, in pixels. A renderer cuts them off, because the system can't.
-pub fn radius_of(window: isize) -> f32 {
-    let windows = WINDOWS.lock().unwrap_or_else(PoisonError::into_inner);
-    windows.as_ref().and_then(|windows| windows.get(&window).copied()).unwrap_or_default()
-}
-
-#[cfg(windows)]
-fn set_radius(window: isize, radius: f32) {
-    let mut windows = WINDOWS.lock().unwrap_or_else(PoisonError::into_inner);
-    match radius > 0. {
-        true => windows.get_or_insert_default().insert(window, radius),
-        false => windows.as_mut().and_then(|windows| windows.remove(&window)),
-    };
-}
-
 /// What this texture is made of, if it is glass.
 pub fn glass_of(texture: u32) -> Option<Glass> {
     panes().as_ref()?.get(&texture).copied()

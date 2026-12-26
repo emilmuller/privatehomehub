@@ -6,9 +6,9 @@
 use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Global, Pixels, SharedString, Window, div, linear_color_stop, linear_gradient};
+use gpui_kit::{AnyElement, App, Global, Pixels, SharedString, Window};
 use hub_client::protocol::{Audience, Circle};
-use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, Icon, Picked, Picture, Sure, colors_of, together};
+use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, Icon, Picked, Sure, emoji_face, together};
 use uuid::Uuid;
 
 use crate::{Account, Circles, HomePeople, Reference, did_not_work, gone, online};
@@ -210,32 +210,17 @@ pub fn group_face(group: &Circle, size: Pixels, cx: &App) -> AnyElement {
 pub fn several_faces(people: &[(String, Option<Uuid>)], title: &str, size: Pixels, cx: &App) -> AnyElement {
     match people {
         [] => emoji_face("💬", title, size),
-        [(name, person)] => Avatar::new(name.clone()).of(*person).size(size).into_any_element(),
+        // The face of the only other one would look like that person and not like a group.
+        [(name, person)] => {
+            let me = &cx.global::<Account>().me.person;
+            let front = Avatar::new(name.clone()).of(*person);
+            let behind = Avatar::new(me.name.clone()).of(me.id);
+            together(front, behind, size, cx.style().colors.window).into_any_element()
+        }
         [(first, first_person), (second, second_person), ..] => {
             let front = Avatar::new(first.clone()).of(*first_person);
             let behind = Avatar::new(second.clone()).of(*second_person);
             together(front, behind, size, cx.style().colors.window).into_any_element()
         }
     }
-}
-
-/// An emoji on a colour that belongs to the name.
-pub fn emoji_face(emoji: &str, name: &str, size: Pixels) -> AnyElement {
-    let (light, deep) = colors_of(name);
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(size)
-        .rounded(size * GROUP)
-        .bg(linear_gradient(
-            145.,
-            linear_color_stop(light.opacity(0.55), 0.),
-            linear_color_stop(deep.opacity(0.55), 1.),
-        ))
-        .border_1()
-        .border_color(light.opacity(0.4))
-        .child(Picture::as_sent(emoji).size(size * 0.56))
-        .into_any_element()
 }

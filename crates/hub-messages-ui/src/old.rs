@@ -9,14 +9,14 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, ListAlignment, ListOffset, Pixels, SharedString, StyleRefinement,
     Window, div, px,
 };
-use hub_app::{Account, Loaded, Thing, emoji_face, failure, keep, keep_in, online, words};
+use hub_app::{Account, Loaded, Thing, failure, keep, keep_in, online, words};
 use hub_chat_ui::{
     bubble::{self, Side, WIDTH},
     days::{between, day_name},
     written::Writings,
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, progress_ring, pt, screen};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, progress_ring, pt, screen};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 

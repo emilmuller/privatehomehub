@@ -1,6 +1,6 @@
 //! The widgets that somebody has on the desktop of this computer.
 
-use std::{collections::HashMap, fs, path::PathBuf, time::Duration};
+use std::{collections::HashMap, fs, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, Entity, Pixels, SharedString, Task, WeakEntity, Window, div, px};
@@ -38,11 +38,16 @@ struct Kept {
     widgets: Vec<serde_json::Value>,
     #[serde(default)]
     is_off: bool,
+    #[serde(default)]
+    is_known: bool,
 }
 
 pub struct Widgets {
     all: Vec<Placed>,
     is_off: bool,
+    /// Whether somebody has done anything with them. Until then, the first ones are just there, and nobody may know that
+    /// there are more.
+    is_known: bool,
     windows: HashMap<Uuid, (OnDesktop, Entity<Face>)>,
     file: Option<PathBuf>,
     saving: Option<Task<()>>,
@@ -60,6 +65,11 @@ impl Widgets {
         this
     }
 
+    /// The same if they are on the desktop already.
+    pub fn kept(cx: &App) -> Option<Entity<Self>> {
+        kept(cx)
+    }
+
     fn new(cx: &mut Context<Self>) -> Self {
         let file = own_folder(cx).map(|folder| folder.join("widgets.json"));
         let kept = file.as_ref().and_then(|file| fs::read(file).ok());
@@ -74,7 +84,12 @@ impl Widgets {
             let made = made.read(cx);
             let is_gone = |placed: &Placed| matches!(placed.kind, Kind::Screen(id) if made.is_gone(id));
             let gone: Vec<Uuid> = this.all.iter().filter(|placed| is_gone(placed)).map(|placed| placed.id).collect();
-            gone.into_iter().for_each(|id| this.remove(id, cx));
+            if !gone.is_empty() {
+                this.all.retain(|placed| !gone.contains(&placed.id));
+                this.arrange(cx);
+                this.save(cx);
+                cx.notify();
+            }
         })
         .detach();
         let this = cx.weak_entity();
@@ -87,6 +102,7 @@ impl Widgets {
         .detach();
         cx.on_release(|this, cx| this.windows.drain().for_each(|(_, (window, _))| window.close(cx))).detach();
         let is_off = kept.as_ref().is_some_and(|kept| kept.is_off);
+        let is_known = kept.as_ref().is_some_and(|kept| kept.is_known);
         let mut this = Self {
             // What a later version of the app put there is left out.
             all: kept
@@ -95,6 +111,7 @@ impl Widgets {
                 .filter_map(|one| serde_json::from_value(one.clone()).ok())
                 .collect(),
             is_off,
+            is_known,
             windows: HashMap::new(),
             file,
             saving: None,
@@ -115,6 +132,18 @@ impl Widgets {
         !self.is_off
     }
 
+    pub fn is_known(&self) -> bool {
+        self.is_known
+    }
+
+    /// Somebody knows how to get more of them, and needs no hint any more.
+    pub fn know(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.is_known, true) {
+            self.save(cx);
+            cx.notify();
+        }
+    }
+
     /// Takes all of them off the desktop, or puts them back where they were.
     pub fn turn(&mut self, is_on: bool, cx: &mut Context<Self>) {
         self.is_off = !is_on;
@@ -125,8 +154,26 @@ impl Widgets {
         self.all.iter().find(|placed| placed.kind == kind && placed.extent == extent).map(|placed| placed.id)
     }
 
+    /// Puts one on the desktop, or takes it away if it is there.
+    pub fn turn_over(&mut self, kind: Kind, extent: Extent, cx: &mut Context<Self>) {
+        match self.has(kind, extent) {
+            Some(id) => self.remove(id, cx),
+            None => self.add(kind, extent, cx),
+        }
+    }
+
+    /// Puts one of this kind on the desktop if there is none, whatever its size.
+    pub fn have(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        if self.is_off || self.all.iter().all(|placed| placed.kind != kind) {
+            match self.all.iter().any(|placed| placed.kind == kind) {
+                true => self.turn(true, cx),
+                false => self.add(kind, kind.extents()[0], cx),
+            }
+        }
+    }
+
     /// Puts one on the desktop, where there is room for it.
-    pub fn add(&mut self, kind: Kind, extent: Extent, cx: &mut Context<Self>) {
+    fn add(&mut self, kind: Kind, extent: Extent, cx: &mut Context<Self>) {
         self.is_off = false;
         self.put(kind, extent, cx);
         self.changed(cx);
@@ -176,6 +223,7 @@ impl Widgets {
         let screen = screens.iter().find(|screen| screen.id == spot.screen)?;
         let bounds = settled(spot.bounds, &self.on(screen.id, Some(id), &screens), screen);
         let spot = Spot { bounds, ..spot };
+        self.is_known = true;
         self.all.iter_mut().find(|placed| placed.id == id)?.at = At::of(spot, screen.free);
         self.save(cx);
         Some(spot)
@@ -191,7 +239,9 @@ impl Widgets {
         its.collect()
     }
 
+    /// Somebody did something with them.
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.is_known = true;
         self.arrange(cx);
         self.save(cx);
         cx.notify();
@@ -210,7 +260,7 @@ impl Widgets {
         let wanted: Vec<(Placed, Spot)> = self
             .all
             .iter()
-            .filter(|_| !self.is_off && has_place())
+            .filter(|_| !self.is_off && has_place(cx))
             .filter_map(|placed| {
                 let screen = screen_of(placed, &screens)?;
                 Some((*placed, Spot { screen: screen.id, bounds: placed.at.on(placed.extent.room(), screen.free) }))
@@ -219,7 +269,7 @@ impl Widgets {
         self.windows.retain(|id, (window, _)| {
             let stays = wanted.iter().any(|(placed, _)| placed.id == *id);
             if !stays {
-                window.close(cx);
+                window.fade(cx);
             }
             stays
         });
@@ -240,7 +290,7 @@ impl Widgets {
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(file) = self.file.clone() else { return };
         let widgets = self.all.iter().filter_map(|placed| serde_json::to_value(placed).ok()).collect();
-        let kept = Kept { widgets, is_off: self.is_off };
+        let kept = Kept { widgets, is_off: self.is_off, is_known: self.is_known };
         let before = self.saving.take();
         self.saving = Some(cx.background_executor().spawn(async move {
             // The last one wins.
@@ -308,21 +358,35 @@ struct Widget {
 impl Widget {
     /// What a click with the right button offers.
     fn choices(id: Uuid, widgets: &Entity<Widgets>, cx: &App) -> Option<(Vec<Picked>, Vec<Choice>)> {
-        let placed = *widgets.read(cx).all.iter().find(|placed| placed.id == id)?;
-        let extents = placed.kind.extents();
-        let sizes = extents.iter().filter(|_| extents.len() > 1);
-        let sizes =
-            sizes.map(|extent| (Picked::from(extent.name()).chosen(*extent == placed.extent), Choice::Resize(*extent)));
-        let has_sizes = extents.len() > 1;
-        let remove = Picked::from("Remove widget").icon(Icon::Delete);
-        let remove = if has_sizes { remove.divided() } else { remove };
-        let others = [(remove, Choice::Remove), (Picked::from("Edit widgets…").icon(Icon::Edit), Choice::Edit)];
-        Some(sizes.chain(others).unzip())
+        let widgets = widgets.read(cx);
+        let placed = *widgets.all.iter().find(|placed| placed.id == id)?;
+        let (offers, act) = widgets.windows.get(&id)?.1.read(cx).offers(cx);
+        let offers = offers.into_iter().enumerate().map(|(index, option)| (option, Choice::Offer(act.clone(), index)));
+        let extents = Some(placed.kind.extents()).filter(|extents| extents.len() > 1).unwrap_or_default();
+        let sizes = extents.iter().map(|extent| {
+            let option = Picked::from(extent.name()).chosen(*extent == placed.extent);
+            (option, Choice::Resize(*extent))
+        });
+        let others = [
+            (Picked::from("Remove widget").icon(Icon::Delete), Choice::Remove),
+            (Picked::from("Edit widgets…").icon(Icon::Edit), Choice::Edit),
+        ];
+        let mut all: Vec<(Picked, Choice)> = Vec::new();
+        for group in [offers.collect::<Vec<_>>(), sizes.collect(), others.into()] {
+            let begins = all.len();
+            all.extend(group);
+            if begins > 0 && begins < all.len() {
+                all[begins].0 = all[begins].0.clone().divided();
+            }
+        }
+        Some(all.into_iter().unzip())
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Choice {
+    /// Something about what it shows.
+    Offer(Rc<dyn Fn(usize, &mut App)>, usize),
     Resize(Extent),
     Remove,
     Edit,
@@ -346,7 +410,8 @@ impl Render for Widget {
                 let (options, choices) = offered.unwrap_or_default();
                 let run = move |index: usize, _: &mut Window, cx: &mut App| {
                     let Some(there) = &there else { return };
-                    match choices[index] {
+                    match choices[index].clone() {
+                        Choice::Offer(act, index) => act(index, cx),
                         Choice::Resize(extent) => there.update(cx, |all, cx| all.resize(id, extent, cx)),
                         Choice::Remove => there.update(cx, |all, cx| all.remove(id, cx)),
                         Choice::Edit => show_gallery(cx),

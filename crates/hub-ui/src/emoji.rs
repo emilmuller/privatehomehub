@@ -10,7 +10,6 @@ use gpui_kit::{
     StyleRefinement, Styled, Subscription, UniformListScrollHandle, Window, div, img, px, uniform_list,
 };
 use hub_emoji::{Emoji, Group, Languages};
-use hub_icons::Lead;
 use jiff::tz::TimeZone;
 
 use crate::{
@@ -78,7 +77,7 @@ impl RenderOnce for Picture {
                 let ours = if is_grey { ours.plain() } else { ours.when(size >= COLORED, SizedIcon::painted) };
                 return ours.into_any_element();
             }
-            match painted(emoji.as_str(), pixels, Lead::default(), || hub_emoji::svg(emoji, pixels), cx) {
+            match painted(emoji.as_str(), pixels, || hub_emoji::svg(emoji, pixels), cx) {
                 Some(image) => img(image).size(px(pixels as f32 / scale)).grayscale(is_grey).into_any_element(),
                 // Newer than our pictures, so the system draws it.
                 None => div().text_emoji(size).text_as_sign(0.84, size).child(emoji.as_str()).into_any(),

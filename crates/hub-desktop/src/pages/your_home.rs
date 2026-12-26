@@ -115,7 +115,7 @@ impl YourHome {
         let actions = is_in_charge.then(|| {
             Button::new("locate", action).on_click(|_, window, cx| locate::ask(window, cx)).into_any_element()
         });
-        let words = "Used for the calendar, weather, theme and assistant. Stored on your hub.";
+        let words = "Used for the calendar, weather and assistant. Stored on your hub.";
         let known = location.is_some();
         Card::new()
             .flush()

@@ -1,7 +1,7 @@
 //! What the app takes over from the system it runs on, so that it looks at home there: the accent colour that somebody
 //! chose, whether one may see through things, and whether they move.
 
-use gpui_kit::{App, BorrowAppContext, Global, Hsla, Window};
+use gpui_kit::{App, BorrowAppContext, Global, Hsla};
 
 use crate::{
     colors::{legible, rgb},
@@ -82,19 +82,9 @@ pub fn lets_through(cx: &App) -> bool {
     cx.global::<System>().transparency
 }
 
-/// Tells the system how a window should look around what it draws: whether it is dark, on which its shadow depends, and
-/// what one sees through it.
-pub(crate) fn dress(dark: bool, window: &mut Window, cx: &mut App) {
-    // Something that floats on the screen without a frame stays as it is.
-    if crate::window::floats(window, cx) {
-        return;
-    }
-    #[cfg(target_os = "windows")]
-    windows_11::darken(dark, window);
-    #[cfg(not(target_os = "windows"))]
-    let _ = dark;
-    crate::window_glass::fit(window, cx);
-}
+/// Tells the system whether a window is dark, on which the line around it and its shadow depend.
+#[cfg(target_os = "windows")]
+pub(crate) use windows_11::darken;
 
 /// Whether the system is set to show animations.
 pub(crate) fn wants_motion() -> bool {

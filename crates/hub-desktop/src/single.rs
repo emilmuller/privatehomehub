@@ -29,7 +29,10 @@ pub struct Only(Option<LocalSocketListener>);
 
 /// What somebody wants who opens the app.
 pub enum Ask {
-    Home,
+    /// The hub itself, and nothing in particular.
+    Hub,
+    /// Home in full screen, for a tablet on the wall.
+    Wall,
     /// The thing with this key.
     Thing(String),
     /// Something new in the section with this id.
@@ -49,7 +52,8 @@ impl Ask {
     /// For the way to an app that runs already.
     fn pack(&self) -> (u8, Cow<'_, str>) {
         match self {
-            Self::Home => (b'h', "".into()),
+            Self::Hub => (b'h', "".into()),
+            Self::Wall => (b'H', "".into()),
             Self::Thing(key) => (b'o', key.into()),
             Self::New(section) => (b'n', section.into()),
             Self::Search => (b's', "".into()),
@@ -68,8 +72,9 @@ impl Ask {
 
     fn unpack(kind: u8, words: String) -> Option<Self> {
         Some(match kind {
-            b'h' => Self::Home,
-            b'o' if words.is_empty() => Self::Home,
+            b'h' => Self::Hub,
+            b'H' => Self::Wall,
+            b'o' if words.is_empty() => Self::Hub,
             b'o' => Self::Thing(words),
             b'n' => Self::New(words),
             b's' => Self::Search,

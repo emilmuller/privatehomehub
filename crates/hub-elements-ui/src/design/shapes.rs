@@ -1,10 +1,9 @@
 //! Drawings in a design.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Bounds, Pixels, SharedString, Size, div, point, px, size};
-use hub_client::protocol::{design::Drawing, screens::Act};
+use gpui_kit::{AnyElement, Bounds, Pixels, SharedString, Size, div};
+use hub_client::protocol::design::{Drawing, Shape};
 use hub_design::Use;
-use resvg::usvg;
 
 use super::{
     Around, Artist, FRAME,
@@ -16,17 +15,7 @@ use super::{
 pub struct Drawn {
     change: Change<String>,
     room: Size<Pixels>,
-    spots: Vec<Spot>,
     pub round: u64,
-}
-
-/// A shape that somebody can press.
-#[derive(Clone)]
-struct Spot {
-    id: String,
-    place: Bounds<Pixels>,
-    press: Option<Act>,
-    about: Option<String>,
 }
 
 impl Artist<'_, '_, '_, '_> {
@@ -76,13 +65,9 @@ impl Artist<'_, '_, '_, '_> {
             Some(known) if known.room == room && !is_still => {
                 let from = between(&known.change).unwrap_or_else(|| known.change.to.clone());
                 let lasts = if self.is_new { GENTLE } else { QUICK };
-                let spots = spots(&drawn);
-                Drawn { change: Change::from(from, drawn.svg, lasts, round), room, spots, round }
+                Drawn { change: Change::from(from, drawn.svg, lasts, round), room, round }
             }
-            _ => {
-                let spots = spots(&drawn);
-                Drawn { change: Change::still(drawn.svg, round), room, spots, round }
-            }
+            _ => Drawn { change: Change::still(drawn.svg, round), room, round },
         };
         let svg = match between(&known.change) {
             Some(svg) => {
@@ -91,32 +76,35 @@ impl Artist<'_, '_, '_, '_> {
             }
             None => known.change.to.clone(),
         };
-        let spots = known.spots.clone();
         self.state.drawings.insert(path.clone(), known);
-        let image = self.picture(&path, svg, room);
-        let place = place.children(image.map(|image| picture::shown(image, Default::default())));
-        let spots = spots.into_iter().map(|spot| self.spot(spot, &path));
-        place.children(spots.collect::<Vec<_>>()).into_any_element()
+        let ids: Vec<_> = drawn.spots.iter().map(|(id, _)| id.as_str()).collect();
+        let Some((image, places)) = self.picture(&path, svg, &ids, room) else { return place.into_any_element() };
+        let spots = drawn.spots.iter().filter_map(|(id, shape)| {
+            let place = *places.get(id)?;
+            Some(self.spot(shape, place, format!("{path} {id}")))
+        });
+        let spots: Vec<_> = spots.collect();
+        place.child(picture::shown(image, Default::default())).children(spots).into_any_element()
     }
 
-    fn spot(&self, spot: Spot, path: &str) -> AnyElement {
-        let id = format!("{path} {}", spot.id);
-        let press = spot.press.filter(|press| !self.is_chosen(press));
+    /// Where somebody can press a shape, or read what it has to say.
+    fn spot(&self, shape: &Shape, place: Bounds<Pixels>, id: String) -> AnyElement {
+        let press = shape.press.clone().filter(|press| !self.is_chosen(press));
         let this = div()
             .id(SharedString::from(id.clone()))
             .absolute()
-            .left(spot.place.left())
-            .top(spot.place.top())
-            .w(spot.place.size.width)
-            .h(spot.place.size.height);
-        let this = match told(spot.about.as_deref(), press.as_ref()) {
+            .left(place.left())
+            .top(place.top())
+            .w(place.size.width)
+            .h(place.size.height);
+        let this = match told(shape.about.as_deref(), press.as_ref()) {
             Some(words) => with_tooltip(this, words),
             None => this,
         };
         match press {
             Some(press) => this
                 .role(gpui_kit::Role::Button)
-                .aria_label(spot.about.unwrap_or_default())
+                .aria_label(shape.about.clone().unwrap_or_default())
                 .cursor_pointer()
                 .on_hover(self.follow(&id))
                 .on_click(self.press(press, None))
@@ -131,21 +119,4 @@ fn between(change: &Change<String>) -> Option<String> {
     let share = change.share();
     let (from, to) = change.ends();
     if share >= 1. { None } else { hub_design::between(from, to, share) }
-}
-
-/// Where the shapes are that can be pressed. Words have no place of their own here, because nothing is known of their font.
-fn spots(drawn: &hub_design::Drawn) -> Vec<Spot> {
-    if drawn.spots.is_empty() {
-        return Vec::new();
-    }
-    let Ok(tree) = usvg::Tree::from_str(&drawn.svg, &usvg::Options::default()) else { return Vec::new() };
-    let place = |id: &str| {
-        let bounds = tree.node_by_id(id)?.abs_stroke_bounding_box();
-        let (left, top) = (px(bounds.x()), px(bounds.y()));
-        Some(Bounds::new(point(left, top), size(px(bounds.width()), px(bounds.height()))))
-    };
-    let each = drawn.spots.iter().filter_map(|(id, shape)| {
-        Some(Spot { id: id.clone(), place: place(id)?, press: shape.press.clone(), about: shape.about.clone() })
-    });
-    each.collect()
 }

@@ -4,19 +4,15 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, Entity, Global, Pixels, SharedString};
-use hub_client::{
-    LOOK,
-    protocol::{
-        Circle, Location, Me, Outside, Person, PersonSummary,
-        homes::{HOMES, HomeState, Homes, OtherHome},
-        weather::{Conditions, Sky},
-    },
+use hub_client::protocol::{
+    Circle, Location, Me, Outside, Person, PersonSummary,
+    homes::{HOMES, HomeState, Homes, OtherHome},
+    weather::{Conditions, Sky},
 };
-use hub_themes::Year;
 use hub_ui::{AssistantIcon, Icon, Place, Weather, set_place, set_weather};
 use uuid::Uuid;
 
-use crate::{Account, Circles, HomeThemes, Loaded, themes::dress};
+use crate::{Account, Circles, Loaded};
 
 /// Where the family lives.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -46,7 +42,6 @@ pub(crate) struct Facts {
     outside: Loaded<Outside>,
     people: Loaded<Vec<PersonSummary>>,
     assistant: Loaded<Person>,
-    themes: Loaded<Year>,
     homes: Loaded<Homes>,
     circles: Loaded<Vec<Circle>>,
 }
@@ -229,12 +224,6 @@ impl TheFacts {
             );
             Loaded::follow(
                 cx,
-                &[LOOK],
-                |this: &mut Facts| &mut this.themes,
-                |session| async move { session.themes().await },
-            );
-            Loaded::follow(
-                cx,
                 &[HOMES],
                 |this: &mut Facts| &mut this.homes,
                 |session| async move { session.homes().await },
@@ -276,7 +265,6 @@ impl TheFacts {
                 outside: Loaded::Loading,
                 people: Loaded::Loading,
                 assistant: Loaded::Loading,
-                themes: Loaded::Loading,
                 homes: Loaded::Loading,
                 circles: Loaded::Loading,
             }
@@ -311,9 +299,6 @@ impl TheFacts {
                     cx.refresh_windows();
                 }
             }
-            if let Some(themes) = facts.read(cx).themes.ready().cloned() {
-                HomeThemes::learn(themes, cx);
-            }
             let Facts { me, location, outside, .. } = facts.read(cx);
             let (me, location, outside) = (me.ready().cloned(), location.ready().cloned(), outside.ready().cloned());
             if let Some(outside) = outside.filter(|outside| outside != cx.global::<HomeWeather>().get()) {
@@ -336,7 +321,6 @@ impl TheFacts {
                 };
                 cx.set_global(location);
                 set_place(place, cx);
-                dress(cx);
             }
         })
         .detach();
