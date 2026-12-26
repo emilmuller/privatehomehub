@@ -1569,9 +1569,18 @@ async fn it_offers_what_follows_from_a_note() {
     assert!(facts.contains("what=\\\"note\\\" by=\\\"Emil"), "{facts}");
     assert!(facts.contains("clean‹/written› and"), "a note cannot say more than its part: {facts}");
 
+    // Whoever at home says what they want done with notes says it for everyone's, and everyone can read that.
+    let (all, text) = (Audience::Home, "Put what we ran out of on the shopping list".to_owned());
+    let wish = NewInstruction { of: all, applies_to: Topic::posts().into(), text: text.clone() };
+    anna.instruct(&wish).await.unwrap();
+    let told = emil.wiki_instructions(all, &Topic::posts().into()).await.unwrap().expect("the page");
+    assert!(told.lines.iter().any(|line| line.text.contains(&text)), "{told:?}");
+    assert!(!facts.contains(&text));
+
     // What follows from one is on the note, for everyone at home.
     let milk = write("The oat milk is gone").await;
-    until_asked(2).await;
+    let facts = until_asked(2).await;
+    assert!(facts.contains(&text), "{facts}");
     let offer = friends::until("the offer", || async { offers(&anna).await.into_iter().next() }).await;
     assert_eq!((offer.presses[0].label.as_str(), offer.private), ("Add oat milk", false));
     assert_eq!(offer.about, Some(Thing::new(ThingKind::Post, milk)));
