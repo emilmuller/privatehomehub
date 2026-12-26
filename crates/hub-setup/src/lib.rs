@@ -29,6 +29,8 @@ pub use hub::{
 };
 pub use parts::{Part, keep_parts};
 pub use ssh::{Computer, host, likely_computer};
+#[cfg(windows)]
+pub use windows::enter_start_menu;
 
 /// A kind of link or file that the app can open for other programs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -315,7 +315,7 @@ fn introduce(from: &From, number: &GUID) -> io::Result<()> {
     fs::create_dir_all(&folder)?;
     fs::write(&path, picture)?;
     let number = format!("{{{number:?}}}");
-    let start = format!("\"{}\" {QUIET}", std::env::current_exe()?.display());
+    let start = format!("\"{}\" {QUIET}", hub_ui::program()?.display());
     let tell = || {
         let about = CURRENT_USER.create(format!(r"Software\Classes\AppUserModelId\{}", from.id))?;
         about.set_string("DisplayName", from.name.as_ref())?;

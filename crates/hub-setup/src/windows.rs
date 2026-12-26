@@ -61,8 +61,9 @@ pub fn enter(programs: &Path, app: &Path, id: &str, opens: &[Opens]) -> io::Resu
     offer(&entry, app, id, opens)
 }
 
-/// Puts the shortcut to the app into its folder in the Start menu, where those to its parts are too.
-fn enter_start_menu(app: &Path, id: &str) -> io::Result<()> {
+/// Puts the shortcut to the app into its folder in the Start menu, where those to its parts are too. `id` is how the
+/// system knows it.
+pub fn enter_start_menu(app: &Path, id: &str) -> io::Result<()> {
     let folder = start_folder()?;
     fs::create_dir_all(&folder)?;
     let link = format!("{}.lnk", name());

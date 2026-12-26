@@ -328,6 +328,7 @@ flowchart LR
 | `hub-extras` | What the app downloads only when somebody needs it, such as the model that takes noise out of a call. The files are in there as well. |
 | `hub-licenses` | The licenses of our programs and of everything in them that others made |
 | `hub-installer` | `PrivateHomeHubSetup.exe`, the packed app and what unpacks it |
+| `hub-current` | `homehub-current.exe`, which stays in one place and opens the version of the app that is current, and its home if that does not run, on a computer where somebody uses each new version before it is published. `current.json` next to it says which that is. Shortcuts, pins, notifications and Windows itself start this one (`hub_ui::program`) |
 | `hub-publish` | `homehub-release`, which packs and signs a version |
 | `hub-stamp` | Puts the icon and the version into the programs for Windows |
 | `hub-server` | Puts the server together |
@@ -853,7 +854,7 @@ At the end they spring back with a glint. `spark/moves.rs` in `hub-glass` says w
 
 - *No domain name.* A passkey belongs to a name on the internet, and a hub at home has none. All hubs share one name (`RP_ID`), and each has an address below it that comes from its key (`origin`). The person signs that address, so an answer for one hub is worth nothing at another. Nobody has to own the name for this to be safe. Phone apps only accept a name that vouches for them, so it is one that we control. Changing it makes all passkeys useless.
 - *It opens the account key.* A signature lets somebody in, but does not open what is encrypted. So each passkey also works out a secret (the PRF extension), and that wraps a copy of the account key. The hub keeps the copy and never sees the secret. A passkey that has no secrets is refused when it is made. Windows Hello has them since the update of February 2026 (version 8 of its interface). Before that, Windows only offers phones and security keys.
-- *Whose it is.* The passkey names the person, so on a computer that several people share it also says who comes. The app remembers which one somebody uses there, and Windows goes straight to it. Windows Hello belongs to the Windows account: whoever can unlock that can use every passkey in it. People who share a Windows account better use their phones.
+- *Whose it is.* The passkey names the person, so on a computer that several people share it also says who comes. The app remembers which one somebody uses there, and Windows goes straight to it. Where the app does not remember one, Windows says which passkeys it keeps for whom (`kept`), so whoever the app knows is not offered the one for another home, which looks the same. If they have none there, or theirs was removed, the page asks for the password and then offers to make one. Windows Hello belongs to the Windows account: whoever can unlock that can use every passkey in it. People who share a Windows account better use their phones.
 - *When it is gone.* The password always works. A new password from a link removes all passkeys, because the account key they open is no more.
 - *Trying it out.* `cargo run -p hub-desktop --features pretend-passkeys` has passkeys that agree to everything and are gone when the app ends. Tests use the same (`hub_passkey::pretend`).
 
