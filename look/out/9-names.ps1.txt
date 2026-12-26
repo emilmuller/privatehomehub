@@ -1,0 +1,210 @@
+=== mail
+[Mail]
+TitleBar "Mail" at 592,16 1320x23
+MenuBar "System Menu Bar" at 592,16 22x22
+MenuItem "System" at 592,16 22x22
+Button "Menu" at 605,19 30x30
+Button "Mail settings" at 691,16 36x36
+Button "New email" at 730,16 36x36
+Button "Hide sidebar" at 772,16 36x36
+ListItem "Assistant" at 598,60 212x32
+ListItem "Inbox" at 598,93 212x32
+ListItem "Needs reply" at 598,126 212x32
+ListItem "Awaiting reply" at 598,159 212x32
+ListItem "Flagged" at 598,192 212x32
+ListItem "Snoozed" at 598,225 212x32
+ListItem "Drafts" at 598,258 212x32
+ListItem "Scheduled" at 598,291 212x32
+ListItem "Sent" at 598,324 212x32
+ListItem "Archive" at 598,357 212x32
+ListItem "Spam" at 598,390 212x32
+ListItem "Trash" at 598,423 212x32
+Button "New label" at 782,468 24x24
+ListItem "Family" at 598,493 212x32
+ListItem "House" at 598,526 212x32
+ListItem "School" at 598,559 212x32
+ListItem "Travel" at 598,592 212x32
+ListItem "House" at 598,661 212x32
+TabItem "bob@bergs.example" at 598,731 212x32
+Button "Mailbox settings" at 778,732 30x30
+TabItem "Add mailbox" at 598,764 212x32
+Button "Filter" at 1141,16 36x36
+Edit "Search mail" at 863,73 301x28
+TabItem "Personal  11" at 828,112 102x30
+TabItem "Updates  2" at 930,112 97x30
+TabItem "Newsletters  3" at 1027,112 121x30
+ListItem "Maja Strand. Tentative: Board game night. Maja might come to the board game night" at 822,150 359x82
+CheckBox "Select" at 836,160 36x37
+Button "Mark as read" at 1053,193 30x30
+Button "Snooze" at 1083,193 30x30
+Button "Archive" at 1113,193 30x30
+Button "Move to trash" at 1143,193 30x30
+ListItem "Erik Lund. Accepted: Board game night. Erik comes to the board game night" at 822,232 359x82
+CheckBox "Select" at 836,242 36x37
+Button "Mark as read" at 1053,275 30x30
+Button "Snooze" at 1083,275 30x30
+Button "Archive" at 1113,275 30x30
+Button "Move to trash" at 1143,275 30x30
+ListItem "Nils Holm. Can we borrow your trailer?. You asked to borrow the trailer on 9 January" at 822,314 359x82
+CheckBox "Select" at 836,324 36x37
+Button "Mark as unread" at 1053,357 30x30
+Button "Snooze" at 1083,357 30x30
+Button "Archive" at 1113,357 30x30
+Button "Move to trash" at 1143,357 30x30
+ListItem "Alice Berg. Our flights to Lisbon. Has booked the flights and sends the tickets. Marked as" at 822,396 359x82
+CheckBox "Select" at 836,406 36x37
+Button "Mark as unread" at 1053,439 30x30
+Button "Snooze" at 1083,439 30x30
+Button "Archive" at 1113,439 30x30
+Button "Move to trash" at 1143,439 30x30
+ListItem "Fjord Clinic. New letter from Fjord Clinic. Something the pretend AI does not know" at 822,478 359x82
+CheckBox "Select" at 836,488 36x37
+Button "Mark as read" at 1053,521 30x30
+Button "Snooze" at 1083,521 30x30
+Button "Archive" at 1113,521 30x30
+Button "Move to trash" at 1143,521 30x30
+ListItem "Lars at Fjord Garage. Your car is ready. The brakes are done, and Lars asks when you pick " at 822,560 359x82
+CheckBox "Select" at 836,570 36x37
+Button "Mark as read" at 1053,603 30x30
+Button "Snooze" at 1083,603 30x30
+Button "Archive" at 1113,603 30x30
+Button "Move to trash" at 1143,603 30x30
+ListItem "Nordvang School. Forest trip on Thursday. Leo needs rubber boots, lunch and something to s" at 822,642 359x82
+CheckBox "Select" at 836,652 36x37
+Button "Mark as read" at 1053,685 30x30
+Button "Snooze" at 1083,685 30x30
+Button "Archive" at 1113,685 30x30
+Button "Move to trash" at 1143,685 30x30
+ListItem "Kari Holm. New number, and a small favour. Asks for 6,000 kr from an address that isn't Ka" at 822,724 359x82
+CheckBox "Select" at 836,734 36x37
+Button "Mark as read" at 1053,767 30x30
+Button "Snooze" at 1083,767 30x30
+Button "Archive" at 1113,767 30x30
+Button "Move to trash" at 1143,767 30x30
+ListItem "Kari Holm. Cabin at Easter?. Wants to share the cabin from 24 March and asks who brings th" at 822,806 359x82
+CheckBox "Select" at 836,816 36x37
+Button "Mark as read" at 1053,849 30x30
+Button "Snooze" at 1083,849 30x30
+Button "Archive" at 1113,849 30x30
+Button "Move to trash" at 1143,849 30x30
+Button "Activity" at 1788,89 102x30
+Edit "Ask the assistant about your mail" at 1245,149 634x28
+CheckBox "Mark “Tell Kari if you're coming to the cabin” as done" at 1215,279 32x32
+Button "Tell Kari if you're coming to the cabin. Kari Holm" at 1249,284 636x37
+Button "Yes, from Thursday" at 1255,332 182x30
+Button "Not this year" at 1445,332 114x30
+CheckBox "Mark “Pick a time for the parents' evening” as done" at 1215,381 32x32
+Button "Pick a time for the parents' evening. Nordvang School" at 1249,386 636x37
+Button "5:40 pm, You're free" at 1255,458 112x59
+Button "6:20 pm, You're free" at 1375,458 112x59
+Button "7:10 pm, You're free" at 1495,458 112x59
+CheckBox "Mark “Pay 1,284 kr to Nordlys Energy” as done" at 1215,536 32x32
+Button "Pay 1,284 kr to Nordlys Energy. Nordlys Energy" at 1249,541 636x37
+Button "Twelfth Night dinner" at 1221,602 658x112
+Button "Yes" at 1221,684 53x30
+Button "Maybe" at 1282,684 74x30
+Button "No" at 1364,684 48x30
+Button "Snow and parking" at 1221,738 658x112
+Button "Yes" at 1221,820 53x30
+Button "Maybe" at 1282,820 74x30
+Button "No" at 1364,820 48x30
+Button "Suggest another time" at 1420,820 195x30
+CheckBox "Mark “Tell Erik whether to sell the boat” as done" at 1215,869 32x32
+Button "Tell Erik whether to sell the boat. Erik Lund" at 1249,874 636x37
+Button "Yes, sell it" at 1255,922 95x30
+Button "Ask for more" at 1358,922 114x30
+Button "No, keep it" at 1480,922 100x30
+CheckBox "Mark “Follow up with Nils Holm” as done" at 1215,971 32x32
+Button "Follow up with Nils Holm. Nils Holm" at 1249,976 636x37
+Button "Write a follow-up" at 1255,1024 143x30
+CheckBox "Mark “Clear the snow in week 3” as done" at 1215,1073 32x32
+Button "Clear the snow in week 3. Tove Nygård" at 1249,1078 636x37
+Button "Maja Strand. Maja might come to the board game night" at 1210,1182 680x54
+Button "Erik Lund. Erik comes to the board game night" at 1210,1236 680x54
+Button "Fjord Clinic. Something the pretend AI does not know" at 1210,1290 680x54
+Button "Lars at Fjord Garage. The brakes are done, and Lars asks when you pick up the car" at 1210,1344 680x54
+Button "Nordvang School. Leo needs rubber boots, lunch and something to sit on" at 1210,1398 680x54
+Button "Kari Holm. Asks for 6,000 kr from an address that isn't Kari's" at 1210,1452 680x54
+Button "Posten. Arrives tomorrow between 16 and 20" at 1210,1506 680x54
+Button "Fjell & Co. Wants your card number again, from a lookalike address" at 1210,1560 680x54
+Button "Show newsletters" at 1210,1614 680x54
+Button "Minimize" at 1774,8 46x52
+Button "Maximize" at 1820,8 46x52
+Button "Close" at 1866,8 46x52
+
+=== calendar
+[Calendar]
+TitleBar "Calendar" at 8,292 1080x23
+MenuBar "System Menu Bar" at 8,292 22x22
+MenuItem "System" at 8,292 22x22
+Button "Menu" at 21,295 30x30
+Button "Calendar settings" at 158,292 36x36
+Button "Hide sidebar" at 200,292 36x36
+Button "Search, add or ask" at 18,336 216x36
+Button "Previous month" at 176,384 30x30
+Button "Next month" at 206,384 30x30
+Button "More" at 205,630 30x30
+Button "More" at 205,659 30x30
+Button "More" at 205,688 30x30
+Button "More" at 205,717 30x30
+Button "More" at 205,746 30x30
+Button "More" at 205,775 30x30
+Button "More" at 205,804 30x30
+Button "More" at 205,833 30x30
+Button "More" at 205,862 30x30
+Button "More" at 205,891 30x30
+Button "More" at 205,920 30x30
+Button "More" at 205,949 30x30
+Button "More" at 205,978 30x30
+Button "More" at 205,1007 30x30
+Button "More" at 205,1072 30x30
+Button "More" at 205,1101 30x30
+Button "More" at 205,1166 30x30
+Button "More" at 205,1231 30x30
+Button "More" at 205,1296 30x30
+Button "More" at 205,1361 30x30
+TabItem "Add calendar" at 16,1406 220x32
+CheckBox "Mark as done" at 744,843 21x20
+CheckBox "Mark as done" at 511,970 21x20
+CheckBox "Mark as done" at 978,948 21x20
+CheckBox "Mark as done" at 978,970 21x20
+Button "Month" at 651,295 90x30
+Button "Previous" at 749,292 36x36
+Button "Today" at 788,295 69x30
+Button "Next" at 860,292 36x36
+Button "New event" at 904,292 36x36
+Button "Minimize" at 950,284 46x52
+Button "Maximize" at 996,284 46x52
+Button "Close" at 1042,284 46x52
+
+=== messages
+[Messages]
+TitleBar "Messages" at 932,312 980x23
+MenuBar "System Menu Bar" at 932,312 22x22
+MenuItem "System" at 932,312 22x22
+Button "Menu" at 945,315 30x30
+Button "New meeting" at 1099,312 36x36
+Button "New chat" at 1138,312 36x36
+Button "Hide sidebar" at 1180,312 36x36
+Edit "Search chats" at 977,357 226x28
+ListItem "Family" at 938,394 280x54
+ListItem "Kari Hansen" at 938,449 280x54
+ListItem "Weekend at the cabin" at 938,504 280x54
+ListItem "New Year's Eve" at 938,559 280x54
+ListItem "Rose's birthday" at 938,614 280x54
+ListItem "Alice Berg" at 938,669 280x54
+ListItem "Emma Berg" at 938,724 280x54
+ListItem "Rose Hill" at 938,779 280x54
+ListItem "Summer house" at 938,834 280x54
+ListItem "Parents" at 938,889 280x54
+Button "Alice Berg" at 1278,632 108x130
+Button "Emma Berg" at 1396,632 108x130
+Button "Rose Hill" at 1514,632 108x130
+Button "Kari Hansen" at 1632,632 108x146
+Button "Nils Hansen" at 1750,632 108x146
+Button "New group" at 1431,804 125x30
+Button "New meeting" at 1564,804 140x30
+Button "Minimize" at 1774,304 46x52
+Button "Maximize" at 1820,304 46x52
+Button "Close" at 1866,304 46x52
+
