@@ -71,6 +71,7 @@ impl Computer {
                 folder,
                 in_sandbox,
                 elsewhere: None,
+                others: vec![],
                 heavy: None,
                 name,
                 input,
@@ -88,6 +89,7 @@ impl Computer {
             folder: self.folder.to_string_lossy().into_owned(),
             in_sandbox: false,
             elsewhere: Some(folder.to_string_lossy().into_owned()),
+            others: vec![],
             heavy: None,
             name: name.into(),
             input,
@@ -160,6 +162,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
         folder: here.folder.to_str().unwrap().into(),
         in_sandbox: false,
         elsewhere: None,
+        others: vec![],
         heavy: None,
         name: "list_files".into(),
         input: json!({}),
@@ -640,6 +643,39 @@ async fn files_in_another_folder_that_somebody_allowed() {
     }
 }
 
+/// A command that works in several folders at once is one step.
+#[test]
+fn what_a_command_changes_in_several_folders_is_undone_together() {
+    let place = tempfile::tempdir().unwrap();
+    let work = place.path().canonicalize().unwrap();
+    let [shop, lib, all] = ["work/shop", "work/lib", "work"].map(|folder| work.join(folder));
+    for folder in [&shop, &lib] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("version"), "1").unwrap();
+    }
+    let history = History::open(&place.path().join("history.redb")).unwrap();
+    let step = |call: &str| Step { conversation: Uuid::nil(), call: call.into() };
+    let folders = [shop.clone(), lib.clone()];
+    let run = |call: &str, work: &dyn Fn()| {
+        folders.iter().for_each(|folder| drop(history.look(folder)));
+        work();
+        history.look_again(&folders, &step(call))
+    };
+    let set = |folder: &Path, text: &str| std::fs::write(folder.join("version"), text).unwrap();
+    let version = |folder: &Path| std::fs::read_to_string(folder.join("version")).unwrap();
+
+    assert!(run("nothing", &|| ()).is_none());
+    let one = run("one", &|| set(&lib, "one")).unwrap();
+    assert_eq!((one.folder, &*one.changes[0].path), (lib.clone(), "version"));
+    let both = run("both", &|| [&shop, &lib].iter().for_each(|folder| set(folder, "both"))).unwrap();
+    assert!(both.lost.is_empty());
+    let paths: Vec<_> = both.changes.iter().map(|change| &*change.path).collect();
+    assert_eq!((&both.folder, &paths[..]), (&all, &["shop/version", "lib/version"][..]));
+    let undone = history.undo(&all, &[step("both")], false, false).unwrap();
+    assert_eq!(undone, Undone::Done(vec!["lib/version".into(), "shop/version".into()]));
+    assert_eq!((version(&shop), version(&lib)), ("1".into(), "one".into()));
+}
+
 #[tokio::test]
 async fn heavy_commands_wait_for_their_turn() {
     let mut here = computer();
@@ -652,6 +688,7 @@ async fn heavy_commands_wait_for_their_turn() {
             folder: here.folder.to_string_lossy().into_owned(),
             in_sandbox: false,
             elsewhere: None,
+            others: vec![],
             heavy: heavy.map(str::to_owned),
             name: "run_command".into(),
             input: json!({ "command": command, "seconds": 2 }),

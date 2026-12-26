@@ -71,11 +71,21 @@ pub struct ComputerCall {
     /// the tools for files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elsewhere: Option<String>,
+    /// Other folders there that what runs in a sandbox reaches as well, because somebody has allowed them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<AllowedFolder>,
     /// What in a command keeps all of a computer busy, such as `cargo test`. Only a few of those run at a time there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heavy: Option<String>,
     pub name: String,
     pub input: Value,
+}
+
+/// A folder besides the one of the conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllowedFolder {
+    pub folder: String,
+    pub can_change: bool,
 }
 
 /// Sent by a computer when it is ready to work, also after it lost the connection.
@@ -99,6 +109,9 @@ pub struct ComputerResult {
     pub pictures: Vec<Picture>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileChange>,
+    /// The folder that this is in, unless it is the one that the call was for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_in: Option<String>,
     /// What the project wants for the file that this was about, besides the rules for everything. They come every time, and
     /// the hub knows which of them the AI has got.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

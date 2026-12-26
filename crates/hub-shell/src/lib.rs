@@ -23,6 +23,7 @@ pub use self::process::NO_WINDOW;
 pub use self::{
     asked::output_within,
     git::kept_in,
+    person::is_personal,
     process::{Input, Output, Process},
     runner::{Order, Runner, Tell, has_sandbox},
     shell::{find, is_installed, shell_name},

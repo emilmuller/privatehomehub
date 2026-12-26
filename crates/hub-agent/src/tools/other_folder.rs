@@ -4,10 +4,12 @@
 //! The hub only goes by how a path is written. The computer looks where it really leads, and refuses a folder that is a
 //! link to another one, so nobody gets to a place that nobody was asked about.
 
-use hub_protocol::ai::Computer;
-use serde_json::Value;
+use hub_protocol::ai::{Computer, computer::Program, computers::AllowedFolder};
+use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::{Failure, Request, Work, computer};
+use crate::books::Books;
 
 /// What a call reaches outside of the folder of its conversation.
 #[derive(Debug, PartialEq, Eq)]
@@ -50,6 +52,97 @@ pub fn other_folder(place: &Computer, tool: &str, input: &Value) -> Option<Other
     let is_secret = there.parts.iter().any(|part| part.starts_with('.') || part.eq_ignore_ascii_case("AppData"));
     // Such as `/home/emil`, `C:\Users\Emil` and everything around them.
     Some(OtherFolder { path, folder, is_wide: around.len() <= 3, around, is_secret })
+}
+
+impl OtherFolder {
+    /// Such as `lib`.
+    pub fn name(&self) -> &str {
+        name_of(&self.folder)
+    }
+
+    /// Whoever allows a folder allows what is in it, and changes only make sense to somebody who can read.
+    async fn is_allowed(&self, work: &Work, place: &Computer, changes: bool) -> sqlx::Result<bool> {
+        let enough: &[&str] = if changes { &[CHANGE] } else { &[READ, CHANGE] };
+        for folder in &self.around {
+            for kind in enough {
+                let key = key(place, kind, folder);
+                if work.account.books.is_allowed(work.talk.shown.id, &key, !self.is_wide).await? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Half of the computer is nothing that anybody should allow for good.
+    pub fn can_always(&self) -> bool {
+        !self.is_wide
+    }
+
+    /// The key for changing what is in it.
+    pub fn key(&self, place: &Computer) -> String {
+        key(place, CHANGE, &self.folder)
+    }
+}
+
+fn name_of(path: &str) -> &str {
+    path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(path)
+}
+
+fn key(place: &Computer, kind: &str, folder: &str) -> String {
+    computer::key(place, &format!("{kind}{folder}"))
+}
+
+/// The other folders that a command names because it changes files in them.
+fn named(place: &Computer, folders: &[String]) -> Result<Vec<OtherFolder>, Failure> {
+    let mut named: Vec<OtherFolder> = Vec::new();
+    for path in folders {
+        let Some(there) = other_folder(place, "list_files", &json!({ "path": path })) else { continue };
+        if there.is_secret {
+            return Err(Failure(format!(
+                "{} can hold sign-ins and keys, so commands in the sandbox don't get it",
+                there.folder
+            )));
+        }
+        if named.iter().all(|other| other.folder != there.folder) {
+            named.push(there);
+        }
+    }
+    Ok(named)
+}
+
+/// Those of them that nobody has allowed yet.
+pub async fn not_allowed_yet(work: &Work, place: &Computer, folders: &[String]) -> Result<Vec<OtherFolder>, Failure> {
+    let mut new = Vec::new();
+    for there in named(place, folders)? {
+        if !there.is_allowed(work, place, true).await? {
+            new.push(there);
+        }
+    }
+    Ok(new)
+}
+
+/// What a command or a script in a sandbox reaches besides its folder: what it names, and what else somebody has allowed.
+pub async fn for_sandbox(
+    books: &Books,
+    conversation: Uuid,
+    place: &Computer,
+    input: &Value,
+) -> sqlx::Result<Vec<AllowedFolder>> {
+    let folders = serde_json::from_value::<Program>(input.clone()).unwrap_or_default().folders;
+    let named = named(place, &folders).unwrap_or_default();
+    let mut all: Vec<_> =
+        named.into_iter().map(|there| AllowedFolder { folder: there.folder, can_change: true }).collect();
+    for kind in [READ, CHANGE] {
+        let start = key(place, kind, "");
+        for key in books.allowed_in(conversation, &start).await? {
+            let folder = key[start.len()..].to_owned();
+            if all.iter().all(|other| other.folder != folder) {
+                all.push(AllowedFolder { folder, can_change: false });
+            }
+        }
+    }
+    Ok(all)
 }
 
 /// A complete path, by its parts.
@@ -127,8 +220,7 @@ pub async fn permission(
     tool: &str,
     details: String,
 ) -> Result<Option<Request>, Failure> {
-    let name = |path: &str| path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(path).to_owned();
-    let (file, folder) = (name(&there.path), name(&there.folder));
+    let (file, folder) = (name_of(&there.path), there.name());
     let (what, changes) = match tool {
         "write_file" => (format!("Write {file} in “{folder}”"), true),
         "edit_file" => (format!("Edit {file} in “{folder}”"), true),
@@ -139,22 +231,14 @@ pub async fn permission(
     let sets_off = changes && computer::runs_by_itself(&there.path);
     let can_repeat = !there.is_secret && !sets_off;
     let can_always = can_repeat && !there.is_wide;
-    let key = |kind: &str, folder: &str| computer::key(place, &format!("{kind}{folder}"));
-    let (kind, enough): (_, &[&str]) = if changes { (CHANGE, &[CHANGE]) } else { (READ, &[READ, CHANGE]) };
-    if can_repeat {
-        // Whoever allows a folder allows what is in it, and changes only make sense to somebody who can read.
-        for folder in &there.around {
-            for kind in enough {
-                if work.account.books.is_allowed(work.talk.shown.id, &key(kind, folder), can_always).await? {
-                    return Ok(None);
-                }
-            }
-        }
+    if can_repeat && there.is_allowed(work, place, changes).await? {
+        return Ok(None);
     }
-    let here = if place.is_own { "the folder of this chat".into() } else { format!("“{}”", name(&place.folder)) };
+    let here =
+        if place.is_own { "the folder of this chat".into() } else { format!("“{}”", name_of(&place.folder)) };
     let details = if details.is_empty() { String::new() } else { format!("\n{details}") };
     Ok(Some(Request {
-        keys: if can_repeat { vec![key(kind, &there.folder)] } else { vec![] },
+        keys: if can_repeat { vec![key(place, if changes { CHANGE } else { READ }, &there.folder)] } else { vec![] },
         question: format!("{what} on {}? This is outside {here}.", place.name),
         details: format!("{}{details}", there.path),
         can_always,

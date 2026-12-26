@@ -6,6 +6,9 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 - Pictures for contacts, and the logos of companies in Mail. A picture that you choose comes first, then the one that someone chose in their own home. The assistant can find missing ones online if you ask it to. A logo is only shown if the email really comes from that company.
 - Python on your hub: the assistant can write a script to analyze a file or make a new one, also when you ask from your phone and your PC is off. Scripts have no internet and only see the files of their chat.
+- The assistant can move work between your computers, also changes that aren't in git yet. You can undo it like any other change.
+- Builds and tests that keep a computer busy run one after another there, even if several chats start them. The chat shows what a command is waiting for.
+- Commands can use other folders after you allow a folder once. You can undo what they change there, too.
 - Large documents and data files: the assistant reads the beginning and an outline first, then opens the parts it needs.
 - Word and PowerPoint files from before 2007 and RTF files can be searched, and the assistant can read them.
 

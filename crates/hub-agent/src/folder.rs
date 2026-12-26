@@ -193,6 +193,8 @@ are installed. `~` is a folder of its own that stays for this project, so caches
 install` adds are there the next time.
 - Packages can be installed, and public code can be cloned. For any other host, name it in `hosts`. What the sandbox \
 blocks says so in the output.
+- To change files in another folder, name that in `folders`. The person is asked once. Folders that they have allowed can \
+be read without that.
 - Servers on this computer can be reached at localhost, whether they run in the sandbox or not. So a server that you \
 start there works in other commands, in use_page and in the browser of the person.
 - Temporary files belong into `$TMPDIR`, because `/tmp` isn't there on every computer.

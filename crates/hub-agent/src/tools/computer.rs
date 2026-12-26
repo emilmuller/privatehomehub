@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::{
     Failure, Job, Output, Request, Work,
     commands::{Judged, Reach, judge},
-    other_folder::{self, other_folder},
+    other_folder::{self, OtherFolder, other_folder},
 };
 use crate::{books::Talk, workspace};
 
@@ -224,13 +224,18 @@ struct Wish<'a> {
     outside: bool,
     /// What it wants to reach from the sandbox, see [`Program::reaches`].
     hosts: Vec<String>,
+    /// Where else it wants to change files from the sandbox, as far as nobody has allowed it yet.
+    folders: Vec<OtherFolder>,
 }
 
 fn may_run(place: &Computer, wish: Wish<'_>, has_sandbox: bool) -> Asked {
-    let Wish { judged, purpose, text, outside, hosts } = wish;
+    let Wish { judged, purpose, text, outside, hosts, folders } = wish;
     let Plan { in_sandbox, is_free } = plan(place.freedom, has_sandbox, &judged, outside);
     let hosts = if in_sandbox { hosts } else { vec![] };
-    if is_free && hosts.is_empty() {
+    if place.freedom == Freedom::Look && !folders.is_empty() {
+        return Err(Failure(ONLY_LOOKING.into()));
+    }
+    if is_free && hosts.is_empty() && folders.is_empty() {
         return Ok(None);
     }
     if !is_free && place.freedom == Freedom::Look {
@@ -240,15 +245,24 @@ fn may_run(place: &Computer, wish: Wish<'_>, has_sandbox: bool) -> Asked {
         "" => String::new(),
         purpose => format!("{purpose}. "),
     };
-    let to_reach: Vec<_> = hosts.iter().map(|host| format!("web:{host}")).collect();
-    let reaches = if hosts.is_empty() { String::new() } else { format!(" to connect to {}", hosts.join(" and ")) };
+    let to_reach = hosts.iter().map(|host| format!("web:{host}"));
+    let to_reach: Vec<_> = to_reach.chain(folders.iter().map(|there| there.key(place))).collect();
+    let (paths, names): (Vec<_>, Vec<_>) =
+        folders.iter().map(|there| (there.folder.as_str(), format!("“{}”", there.name()))).unzip();
+    let wants = [
+        (!hosts.is_empty()).then(|| format!("connect to {}", hosts.join(" and "))),
+        (!paths.is_empty()).then(|| format!("change files in {}", paths.join(" and "))),
+    ];
+    let wants = wants.into_iter().flatten().collect::<Vec<_>>().join(" and ");
+    let reaches = if wants.is_empty() { wants } else { format!(" to {wants}") };
     if is_free {
+        let changes = (!names.is_empty()).then(|| format!("changes in {}", names.join(" and ")));
         return Ok(Some(Request {
             keys: to_reach,
             question: format!("{purpose}Allow this command{reaches}?"),
             details: text.into(),
-            can_always: true,
-            always: Some(hosts.join(" and ")),
+            can_always: folders.iter().all(|there| there.can_always()),
+            always: Some(hosts.into_iter().chain(changes).collect::<Vec<_>>().join(" and ")),
             ..Request::default()
         }));
     }
@@ -415,10 +429,14 @@ impl Job for RunCommand {
 
     async fn permission(work: &Work, input: &Self::Input) -> Asked {
         let (place, input) = (input.computer(work)?, &input.what);
-        let Program { command, purpose, outside, .. } = input;
-        let hosts = input.reaches();
-        let wish = Wish { judged: judge(command), purpose, text: command, outside: *outside, hosts };
-        may_run(place, wish, has_sandbox(work, place, false).await?)
+        let Program { command, purpose, outside, folders, .. } = input;
+        let (judged, hosts) = (judge(command), input.reaches());
+        let has_sandbox = has_sandbox(work, place, false).await?;
+        let folders = match plan(place.freedom, has_sandbox, &judged, *outside).in_sandbox {
+            true => other_folder::not_allowed_yet(work, place, folders).await?,
+            false => vec![],
+        };
+        may_run(place, Wish { judged, purpose, text: command, outside: *outside, hosts, folders }, has_sandbox)
     }
 
     async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
@@ -464,7 +482,7 @@ impl Job for RunPython {
     async fn permission(work: &Work, input: &Self::Input) -> Asked {
         let place = input.place(work)?;
         let PythonScript { purpose, code, .. } = &input.what;
-        let wish = Wish { judged: a_script(), purpose, text: code, outside: false, hosts: vec![] };
+        let wish = Wish { judged: a_script(), purpose, text: code, outside: false, hosts: vec![], folders: vec![] };
         may_run(place, wish, has_sandbox(work, place, true).await?)
     }
 

@@ -13,6 +13,11 @@ pub struct Person {
     pub variables: Vec<(OsString, OsString)>,
 }
 
+/// Whether a folder is one that nobody else should read all of, see [`Person::is_personal`].
+pub fn is_personal(folder: &Path) -> bool {
+    Person::here().is_personal(folder)
+}
+
 impl Person {
     pub fn here() -> Self {
         let home = std::env::home_dir().unwrap_or_default();

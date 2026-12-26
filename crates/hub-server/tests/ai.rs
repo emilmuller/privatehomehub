@@ -39,8 +39,11 @@ use hub_client::{
             NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SearchEngine, SignIn,
             TheirPart, WaitsFor, Watch, WebSearch, Website, WebsiteRight, When,
             browser::{BrowserNews, Glimpse, Hand, SignInState},
-            computer::CommandState,
-            computers::{Ask, ComputerResult, FileThere, FoldersThere, KeepFile, Step, StepsThere, THE_HUB, Undone},
+            computer::{ChangeKind, CommandState, FileChange},
+            computers::{
+                self, AboutComputer, Ask, ComputerEvent, ComputerReady, ComputerResult, FileThere, FoldersThere,
+                KeepFile, Step, StepsThere, THE_HUB, Undone,
+            },
             handling::{CameFrom, Handled, Handling, Outcome, Reading},
             record::{self, Did, Record},
         },
@@ -5489,6 +5492,89 @@ async fn the_person_allows_other_folders_when_it_needs_them() {
     });
     assert_eq!(changed.flatten().expect("where it was").folder, format!("{path}/2026"));
     app.abort();
+}
+
+/// The computer here only says that it has a sandbox for commands, because not every system has one.
+#[tokio::test]
+async fn commands_in_the_sandbox_get_other_folders_once_somebody_allows_them() {
+    let hub = TestHub::start().await;
+    let owner = owner(&hub).await;
+    model(&owner, 100_000, |seen| {
+        let run = |folders: &[&str]| call("run_command", json!({ "command": "cargo build", "folders": folders }));
+        match seen.last().as_str() {
+            last if last.contains("Build with it") => run(&["../lib", "/work/shop/app"]),
+            last if last.contains("Build again") => run(&["/work/lib/core"]),
+            last if last.contains("Only build") => run(&[]),
+            last if last.contains("With the keys") => run(&["/home/kim/.ssh"]),
+            _ => say("Done."),
+        }
+    })
+    .await;
+    let worker = connect(&hub, &owner).await;
+    let mut events = worker.events();
+    let about = AboutComputer { has_sandbox: true, has_sandbox_for_commands: true, ..Default::default() };
+    worker.ready(&ComputerReady { about, folders: vec!["/work/shop".into()], ..Default::default() }).await.unwrap();
+    let ai = owner.ai();
+    let computer = Computer {
+        device_id: owner.devices().await.unwrap().iter().find(|device| device.kind == DeviceKind::Helper).unwrap().id,
+        name: "Mac".into(),
+        folder: "/work/shop".into(),
+        platform: "macos".into(),
+        freedom: Freedom::Files,
+        is_own: false,
+    };
+    let project = NewProject { name: "Shop".into(), computer: Some(computer), ..Default::default() };
+    let project = Some(ai.make_project(&project).await.unwrap().id);
+    let id = ai.start(&NewConversation { project, ..Default::default() }).await.unwrap().id;
+
+    // What the computer is asked to run, and what else that reaches there.
+    let mut runs = async |result: ComputerResult| loop {
+        match events.next().await.expect("the hub goes on") {
+            ComputerEvent::Call { call } => {
+                worker.result(call.id, &result).await.unwrap();
+                assert!(call.in_sandbox);
+                return call.others.into_iter().map(|it| (it.folder, it.can_change)).collect::<Vec<_>>();
+            }
+            ComputerEvent::Ask { id, .. } => {
+                worker.tell(id, &computers::Told::Wrong { why: "Not now".into() }).await.unwrap();
+            }
+            _ => {}
+        }
+    };
+    let asked = async {
+        ai.say(id, "Build with it").await.unwrap();
+        let details = until(&ai, id, "a question", asks).await;
+        let Some(WaitsFor::Approval { question, always, can_always, .. }) = &details.calls[0].waits_for else {
+            unreachable!()
+        };
+        assert_eq!(question, "Allow this command to change files in /work/lib?");
+        assert_eq!((always.as_deref(), *can_always), (Some("changes in “lib”"), false));
+        ai.answer(details.calls[0].id, &Answer::AllowInConversation).await.unwrap();
+    };
+    let path = "lib/Cargo.lock".to_owned();
+    let change = FileChange { path, kind: ChangeKind::Changed, added: 1, removed: 0, diff: String::new() };
+    let changed = ComputerResult { changes: vec![change], changed_in: Some("/work".into()), ..Default::default() };
+    let (others, ()) = tokio::join!(runs(changed), asked);
+    assert_eq!(others, [("/work/lib".into(), true)]);
+    let details = until_idle(&ai, id).await;
+    let changed_on = details.entries.iter().rev().find_map(|entry| match &entry.body {
+        EntryBody::Result { changed_on, .. } => changed_on.clone(),
+        _ => None,
+    });
+    assert_eq!(changed_on.unwrap().folder, "/work");
+
+    // Nobody is asked again, and what doesn't have to change anything there only gets to read it.
+    for (says, expected) in [
+        ("Build again", vec![("/work/lib/core".into(), true), ("/work/lib".into(), false)]),
+        ("Only build", vec![("/work/lib".into(), false)]),
+    ] {
+        ai.say(id, says).await.unwrap();
+        assert_eq!(runs(ComputerResult::default()).await, expected);
+        until_idle(&ai, id).await;
+    }
+    ai.say(id, "With the keys").await.unwrap();
+    let (output, failed) = results(&until_idle(&ai, id).await).pop().unwrap();
+    assert!(failed && output.contains("can hold sign-ins and keys"), "{output}");
 }
 
 #[tokio::test]

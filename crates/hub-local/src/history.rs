@@ -81,9 +81,24 @@ struct Difference {
     after: Option<(Hash, Vec<u8>)>,
 }
 
+/// What a command has done.
+#[derive(Debug)]
+pub struct Changed {
+    pub folder: PathBuf,
+    /// By their paths in there.
+    pub changes: Vec<FileChange>,
+    /// Something was changed there as well, which nobody can undo.
+    pub lost: Vec<PathBuf>,
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct Trouble(String);
+
+/// The innermost folder that both are in.
+fn around(one: &Path, other: &Path) -> Option<PathBuf> {
+    one.ancestors().find(|folder| other.starts_with(folder)).map(ToOwned::to_owned)
+}
 
 macro_rules! from {
     ($($error:ty),*) => {
@@ -186,21 +201,56 @@ impl History {
         }
     }
 
-    /// After a command. Returns what it has changed.
-    pub fn look_again(&self, folder: &Path, step: &Step) -> Vec<FileChange> {
+    /// After a command. Returns what it has changed in one of these folders, or in several, and then in the folder that
+    /// all of them are in.
+    pub fn look_again(&self, folders: &[PathBuf], step: &Step) -> Option<Changed> {
         let _turn = self.turn.lock();
-        let look = || -> Result<Vec<FileChange>> {
-            let Some(differences) = self.differences(folder)? else { return Ok(Vec::new()) };
-            if differences.is_empty() {
-                return Ok(Vec::new());
+        let look = || -> Result<Option<Changed>> {
+            let mut found: Option<(PathBuf, Vec<Difference>)> = None;
+            let mut lost = Vec::new();
+            for folder in folders {
+                let differences = match self.differences(folder) {
+                    Ok(differences) => differences.unwrap_or_default(),
+                    Err(error) => {
+                        tracing::debug!("What a command changes in a folder cannot be seen: {error}");
+                        continue;
+                    }
+                };
+                if differences.is_empty() {
+                    continue;
+                }
+                found = match found {
+                    None => Some((folder.clone(), differences)),
+                    Some((first, mut all)) => match around(&first, folder) {
+                        Some(whole) => {
+                            let named = |of: &Path, list: Vec<Difference>| {
+                                let way = name(&whole, of);
+                                let path =
+                                    |path: &str| if way.is_empty() { path.into() } else { format!("{way}/{path}") };
+                                list.into_iter()
+                                    .map(|one| Difference { path: path(&one.path), ..one })
+                                    .collect::<Vec<_>>()
+                            };
+                            all = named(&first, all);
+                            all.extend(named(folder, differences));
+                            Some((whole, all))
+                        }
+                        // Such as two drives of Windows.
+                        None => {
+                            lost.push(folder.clone());
+                            Some((first, all))
+                        }
+                    },
+                };
             }
+            let Some((folder, differences)) = found else { return Ok(None) };
             let files = differences.iter().map(|now| KeptFile {
                 path: now.path.clone(),
                 before: now.before,
                 after: now.after.as_ref().map(|(hash, _)| *hash),
             });
             let write = self.book.begin_write()?;
-            add(&write, step, folder, files.collect())?;
+            add(&write, step, &folder, files.collect())?;
             write.commit()?;
             let mut changes = Changes::none();
             for now in differences {
@@ -211,11 +261,11 @@ impl History {
                 let before = before.map(Option::unwrap_or_default);
                 changes.add(now.path, before.as_deref(), now.after.as_ref().map(|(_, bytes)| &bytes[..]));
             }
-            Ok(changes.shown)
+            Ok(Some(Changed { folder, changes: changes.shown, lost }))
         };
         look().unwrap_or_else(|error| {
             tracing::warn!("What a command has changed cannot be seen: {error}");
-            Vec::new()
+            None
         })
     }
 

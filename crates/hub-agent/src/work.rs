@@ -47,8 +47,10 @@ use crate::{
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{
-        self, AnswerFor, AskWhoSees, BrowserTakeOver, Done, Failure, VisitSite, Work, consent::SAID_NO,
-        other_folder::other_folder, served::is_served,
+        self, AnswerFor, AskWhoSees, BrowserTakeOver, Done, Failure, VisitSite, Work,
+        consent::SAID_NO,
+        other_folder::{self, other_folder},
+        served::is_served,
     },
     workspace,
 };
@@ -1156,6 +1158,7 @@ impl Thread {
     async fn handle_call(&self, work: &Work, call: &StoredCall, speaks_up: bool) -> Result<()> {
         let books = &self.account.books;
         let (mut pictures, mut changes, mut rules, mut deed, mut allowed) = (vec![], vec![], vec![], None, None);
+        let mut changed_in = None;
         let mut record = Record::default();
         let result = match (call.state, &call.waits_for, &call.answer) {
             (CallState::Waiting, Some(waits_for), answer) => {
@@ -1174,6 +1177,7 @@ impl Thread {
                                 work.mark(Secrecy::Own).await?;
                             }
                             (pictures, changes, rules) = (result.pictures, result.changes, result.rules);
+                            changed_in = result.changed_in;
                             let took = call.began_at.map(|began| Timestamp::now().duration_since(began).as_millis());
                             record.milliseconds = took.and_then(|took| took.try_into().ok());
                             if result.failed { Err(Failure(result.output)) } else { Ok(result.output) }
@@ -1285,8 +1289,9 @@ impl Thread {
         let pictures = [pictures, std::mem::take(&mut extras.pictures)].concat();
         if !changes.is_empty() {
             extras.changed_on = place_of(call, &work.talk.shown).map(|place| {
-                let other = other_folder(place, &call.call.name, &call.call.input);
-                Computer { folder: other.map_or(place.folder.clone(), |other| other.folder), ..place.clone() }
+                let other = || other_folder(place, &call.call.name, &call.call.input).map(|other| other.folder);
+                let folder = changed_in.or_else(other).unwrap_or_else(|| place.folder.clone());
+                Computer { folder, ..place.clone() }
             });
             extras.changes = changes;
         }
@@ -1569,7 +1574,7 @@ impl Thread {
         if let WaitsFor::Computer { device_id, in_sandbox } = waits_for
             && let Some(place) = work.talk.shown.place_on(device_id)
         {
-            let call = computer_call(call, work.talk.head, place, in_sandbox);
+            let call = computer_call(&self.account.books, call, work.talk.head, place, in_sandbox).await?;
             self.account.tell_computer(device_id, &ComputerEvent::Call { call });
         }
         Ok(())
@@ -1711,8 +1716,18 @@ fn held(calls: &[StoredCall], talk: &Conversation, changes: impl Fn(&StoredCall)
 }
 
 /// `head` is the end of the conversation, which is the answer with the calls until all of them are done.
-pub fn computer_call(call: &StoredCall, head: Option<Uuid>, place: &Computer, in_sandbox: bool) -> ComputerCall {
+pub async fn computer_call(
+    books: &Books,
+    call: &StoredCall,
+    head: Option<Uuid>,
+    place: &Computer,
+    in_sandbox: bool,
+) -> sqlx::Result<ComputerCall> {
     let mut input = call.call.input.clone();
+    let others = match in_sandbox && place.device_id != THE_HUB {
+        true => other_folder::for_sandbox(books, call.conversation, place, &input).await?,
+        false => vec![],
+    };
     let elsewhere = other_folder(place, &call.call.name, &input).map(|there| {
         input["path"] = there.path.into();
         there.folder
@@ -1720,7 +1735,7 @@ pub fn computer_call(call: &StoredCall, head: Option<Uuid>, place: &Computer, in
     // What goes on in the background, such as a server, has to be there at once.
     let is_awaited = call.call.name == "run_command" && input["background"] != true;
     let heavy = input["command"].as_str().filter(|_| is_awaited).and_then(tools::heavy);
-    ComputerCall {
+    Ok(ComputerCall {
         id: call.id,
         conversation: call.conversation,
         call: call.call.id.clone(),
@@ -1728,10 +1743,11 @@ pub fn computer_call(call: &StoredCall, head: Option<Uuid>, place: &Computer, in
         folder: place.folder.clone(),
         in_sandbox,
         elsewhere,
+        others,
         heavy,
         name: call.call.name.clone(),
         input,
-    }
+    })
 }
 
 /// How people hear that something the owner allows is used up.

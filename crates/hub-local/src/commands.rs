@@ -2,7 +2,7 @@
 
 use std::{
     fmt::Write,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
@@ -12,7 +12,7 @@ use std::{
 
 use hub_client::protocol::ai::{
     computer::{CommandState, ComputerNews, LookAtCommand, Program, RunningCommand},
-    computers::Step,
+    computers::{AllowedFolder, Step},
 };
 use hub_shell::{Input, Order, Process, Runner};
 use jiff::Timestamp;
@@ -28,6 +28,7 @@ use uuid::Uuid;
 use crate::{
     about::Strength,
     calls::{Calls, Going, printed_by, write_down},
+    place,
     printed::{Copy, Printed},
 };
 
@@ -116,21 +117,25 @@ impl Commands {
         Self { all: Arc::default(), heavy_at_once, tell, book }
     }
 
-    /// Runs a command in the shell, see [`run`](Self::run).
+    /// Runs a command in the shell, see [`run`](Self::run). In a sandbox if it only gets these `others`.
     pub async fn run_in_shell(
         &self,
         runner: Arc<Runner>,
         folder: &Path,
         step: &Step,
         input: &Program,
-        in_sandbox: bool,
+        others: Option<Others>,
         heavy: Option<String>,
     ) -> Result<String, String> {
+        let in_sandbox = others.is_some();
+        let Others { reads, writes } = others.unwrap_or_default();
         let order = Order {
             folder: folder.to_owned(),
             text: input.command.clone(),
             in_sandbox,
             hosts: input.reaches(),
+            reads,
+            writes,
             // What waits for an answer that never comes would wait forever, so only what runs in the background gets one.
             has_stdin: input.background,
             goes_with_app: input.background,
@@ -142,7 +147,9 @@ impl Commands {
             if !is_denied {
                 return printed;
             }
-            printed + "\n[It ran in the sandbox. If it needs more than this folder, run it again with `outside`]"
+            printed
+                + "\n[It ran in the sandbox. To change files in another folder, name that in `folders`. If it can't work \
+                   there at all, run it again with `outside`]"
         })
     }
 
@@ -378,6 +385,29 @@ impl Commands {
 impl Drop for Commands {
     fn drop(&mut self) {
         self.all.lock().iter().for_each(|job| job.stop.notify_one());
+    }
+}
+
+/// What a command reaches in a sandbox besides its folder.
+#[derive(Debug, Default)]
+pub struct Others {
+    pub reads: Vec<PathBuf>,
+    pub writes: Vec<PathBuf>,
+}
+
+impl Others {
+    pub fn among(allowed: Vec<AllowedFolder>) -> Result<Self, String> {
+        let mut others = Self::default();
+        for AllowedFolder { folder, can_change } in allowed {
+            let place = place::elsewhere(&folder, can_change);
+            if can_change {
+                others.writes.push(place?);
+            } else {
+                // One that isn't there any more only matters to whoever wants something from it.
+                others.reads.extend(place.ok().filter(|place| place.is_dir() && *place == Path::new(&folder)));
+            }
+        }
+        Ok(others)
     }
 }
 
