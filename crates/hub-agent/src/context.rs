@@ -260,11 +260,15 @@ impl Scene {
         Ok(Self { project: project?, around })
     }
 
+    /// Who may know what the project tells it before anybody says anything.
+    fn start(&self) -> Secrecy {
+        self.project.as_ref().map(|project| project.secrecy.clone()).unwrap_or_default()
+    }
+
     /// Who may know what the AI hears here before anybody says anything. Files on somebody's own computer are as private as
     /// it gets, unless the AI has made all of them here.
     pub fn secrecy(&self) -> Secrecy {
-        let of_the_project = self.project.as_ref().map(|project| project.secrecy.clone()).unwrap_or_default();
-        of_the_project.and(self.around.iter().flatten().any(|around| !around.is_all_own).into())
+        self.start().and(self.around.iter().flatten().any(|around| !around.is_all_own).into())
     }
 }
 
@@ -272,7 +276,7 @@ impl Scene {
 pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Result<Body> {
     let tools = tools::definitions(account, talk);
     if talk.shown.kind == ConversationKind::Tidying {
-        return Ok(Body::Setup { system: tidy::instructions(account).await?, tools });
+        return Ok(Body::Setup { system: tidy::instructions(account, !talk.secrecy.is_open()).await?, tools });
     }
     let (person, start) = match &account.works_for {
         WorksFor::Person { person: id, .. } => {
@@ -320,7 +324,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
         system.push_str(&format!("\n\n{}", HUB.replace("{writing}", writing::RULES).replace("{person}", &person)));
     }
     system.push_str(&format!("\n\n# How you are\n{CHARACTER}"));
-    if let Some(general) = account.general_instructions(&Secrecy::Open).await? {
+    if let Some(general) = account.general_instructions(&scene.start(), scene.project.as_ref()).await? {
         system.push_str(&format!("\n\n{}", WANTED.replace("{general}", &general)));
     }
     if !is_in_a_folder && let Some(Location { address, latitude, longitude, .. }) = account.home.home.location().await?
@@ -424,7 +428,8 @@ pub async fn news(
         topics.extend(project.topics(account, talk, secrecy).await?);
     }
     topics.extend(knowledge::topics(account, secrecy, talk.is_in_a_folder).await?);
-    if let Some(all) = instructions::differs_in_private(account, secrecy).await? {
+    let start = scene.start();
+    if let Some(all) = instructions::differs_in_private(account, &start, secrecy, scene.project.as_ref()).await? {
         topics.push(("What people want from you, with what is private".into(), all));
     }
     topics.extend(of_the_person);
@@ -441,11 +446,12 @@ pub async fn news(
     let mut left = vec![];
     if talk.shown.computer.is_some() {
         let computers = account.known_computers().await?;
+        let lenders = account.lenders(&computers).await?;
         for (at, (place, around)) in talk.shown.places().zip(&scene.around).enumerate() {
             if at == 0 && talk.is_in_a_folder {
                 continue;
             }
-            let mut place_topics = workspace::topics(place, around.as_ref(), &computers);
+            let mut place_topics = workspace::topics(place, around.as_ref(), &computers, &lenders);
             if at > 0 {
                 let is_known =
                     |name: &str| name == folder::THE_SANDBOX && topics.iter().any(|(topic, _)| topic == name);
@@ -458,7 +464,7 @@ pub async fn news(
             place_topics.retain(|(name, _)| is_new || !name.ends_with(folder::FILES));
             topics.extend(place_topics);
         }
-        topics.extend(workspace::all_computers(talk, &computers));
+        topics.extend(workspace::all_computers(talk, &computers, &lenders));
         let is_there = |name: &String| topics.iter().any(|(topic, _)| topic == name);
         left = told().filter(|name| name.starts_with("On “") && name.ends_with(workspace::PLACE)).collect();
         left.retain(|name| !is_there(name));

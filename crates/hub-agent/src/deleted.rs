@@ -155,6 +155,7 @@ impl Account {
         let mut tx = self.books.pool.begin().await?;
         let is_there = trash::restore(&mut tx, id, person).await?.is_some();
         tx.commit().await?;
+        self.restore_page_of(id).await?;
         self.project_changed(id).await?;
         Ok(is_there)
     }

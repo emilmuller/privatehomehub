@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, SharedString, div, px};
+use gpui_kit::{Context, Div, Role, SharedString, div, px};
 use hub_client::protocol::ai::{computer::RunningCommand, computers::Ask};
 use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Kind, StyledText, high, smooth};
 use hub_views::conversation::places::page_in;
@@ -73,6 +73,8 @@ impl Page {
         });
         let line = div()
             .id(id("running"))
+            .role(Role::Button)
+            .aria_label(command.command.clone())
             .flex()
             .items_center()
             .gap(px(10.))

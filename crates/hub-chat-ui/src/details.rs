@@ -3,11 +3,10 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, Focusable, MouseButton, MouseDownEvent, Pixels,
-    Point, SharedString, WeakEntity, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, MouseButton, MouseDownEvent, Pixels, Point,
+    SharedString, WeakEntity, Window, div, px,
 };
 use hub_app::{Account, AskHub, DraggedFiles, Loaded, ask_files, failure, online, show, thing};
 use hub_client::{
@@ -16,12 +15,14 @@ use hub_client::{
         Audience,
         ai::{AiEvent, Computer},
         projects::{self, Project, ProjectChange, ProjectThing},
+        wiki::Topic,
     },
 };
 use hub_files_ui::{choose_photos, open_by_id, upload_into};
+use hub_instructions_ui::Instructions;
 use hub_ui::{
-    ActiveStyle, Asked, Button, FileIcon, Icon, IconChoice, IconChosen, LongField, Nearby, Picked, StyledText,
-    close_dialog, dialog_buttons, high, in_order, open_dialog, open_menu, progress_ring, smooth,
+    ActiveStyle, Button, FileIcon, Icon, IconChoice, IconChosen, Nearby, Picked, StyledText, high, in_order, open_menu,
+    progress_ring, smooth,
 };
 use uuid::Uuid;
 
@@ -40,6 +41,8 @@ pub(crate) struct Details {
     assistant: Entity<Assistant>,
     page: WeakEntity<Page>,
     pub icon: Entity<IconChoice>,
+    /// What people want in the project, and who has it. That decides where it is written down.
+    instructions: (Audience, Entity<Instructions>),
     things: Loaded<Vec<ProjectThing>>,
     shows_all: bool,
     /// How many files are being uploaded.
@@ -82,12 +85,13 @@ impl Details {
             }
         })
         .detach();
-        cx.observe_in(&assistant, window, |this, _, window, cx| this.follow_icon(window, cx)).detach();
+        cx.observe_in(&assistant, window, |this, _, window, cx| this.follow_project(window, cx)).detach();
         Self {
             project: id,
             assistant,
             page,
             icon,
+            instructions: (project.audience, instructions(project, window, cx)),
             things: Loaded::Loading,
             shows_all: false,
             uploading: 0,
@@ -102,14 +106,17 @@ impl Details {
         Loaded::fetch(cx, |this: &mut Self| &mut this.things, async move { ai.project_things(id).await });
     }
 
-    /// Somebody else at home, or the assistant, has given the project another icon or name.
-    fn follow_icon(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    /// Somebody else at home, or the assistant, has given the project another icon or name, or to other people.
+    fn follow_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         let Some(project) = self.assistant.read(cx).project(self.project).cloned() else { return };
         self.icon.update(cx, |icon, cx| {
             icon.set_name(&project.name, &[], cx);
             icon.set_icon(&project.icon, cx);
         });
+        if project.audience != self.instructions.0 {
+            self.instructions = (project.audience, instructions(&project, window, cx));
+        }
     }
 
     fn change(&self, change: ProjectChange, cx: &mut Context<Self>) {
@@ -221,47 +228,11 @@ impl Details {
         div().px(px(14.)).pb(px(12.)).text_caption(&style).text_color(style.colors.text_tertiary).child(words.into())
     }
 
-    fn instructions(&self, project: &Project, cx: &mut Context<Self>) -> Div {
+    /// They are on the page about the project in the wiki of whoever has it.
+    fn instructions(&self, cx: &App) -> Div {
         let style = cx.style();
-        let edit = cx.listener(|this, _: &ClickEvent, window, cx| this.edit_instructions(window, cx));
-        let about = project.about.trim().to_owned();
-        let (icon, name) = if about.is_empty() { (Icon::Add, "Add") } else { (Icon::Edit, "Edit") };
-        let tool = Button::icon_only("edit-instructions", icon, name).small().on_click(edit);
-        let part = Self::part("Instructions", Some(tool), cx);
-        if about.is_empty() {
-            return part.child(Self::quiet("What the assistant should know and do in every chat of this project.", cx));
-        }
-        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.edit_instructions(window, cx));
-        part.child(
-            div()
-                .id("instructions")
-                .mx(px(6.))
-                .mb(px(6.))
-                .px(px(8.))
-                .py(px(6.))
-                .mt(px(-6.))
-                .rounded(style.metrics.control_radius)
-                .hover(|this| this.bg(style.colors.subtle_hover))
-                .text_note(&style)
-                .line_clamp(7)
-                .on_click(open)
-                .child(about),
-        )
-    }
-
-    fn edit_instructions(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.assistant.read(cx).project(self.project).cloned() else { return };
-        let this = cx.weak_entity();
-        let make = move |window: &mut Window, cx: &mut App| {
-            let form = cx.new(|cx| Instructions {
-                text: cx.new(|cx| TextareaState::new(window, cx).default_value(project.about)),
-                audience: project.audience,
-                details: this,
-            });
-            let focus = form.read(cx).text.focus_handle(cx);
-            Asked::focused(form, focus)
-        };
-        open_dialog("Instructions", px(600.), make, window, cx);
+        let name = div().h(high(32.)).pl(px(14.)).flex().items_center().text_strong(&style).child("Instructions");
+        div().flex().flex_col().child(name).child(self.instructions.1.clone())
     }
 
     fn files(&self, cx: &mut Context<Self>) -> Div {
@@ -512,6 +483,11 @@ impl Details {
     }
 }
 
+fn instructions(project: &Project, window: &mut Window, cx: &mut Context<Details>) -> Entity<Instructions> {
+    let about = Topic::project(project.id).into();
+    cx.new(|cx| Instructions::of(vec![about], vec![project.audience], window, cx))
+}
+
 enum Deed {
     Show(PathBuf),
     Work(Where),
@@ -558,7 +534,7 @@ impl Render for Details {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(self.instructions(&project, cx))
+            .child(self.instructions(cx))
             .child(self.files(cx))
             .children(self.related(cx))
             .child(self.folders(&project, cx));
@@ -575,40 +551,5 @@ impl Render for Details {
                 this.add(files.ids.to_vec(), cx);
             }))
             .child(parts)
-    }
-}
-
-/// The dialog where people write what the assistant has to know in a project.
-struct Instructions {
-    text: Entity<TextareaState>,
-    audience: Audience,
-    details: WeakEntity<Details>,
-}
-
-impl Instructions {
-    fn save(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let about = self.text.read(cx).value().trim().to_owned();
-        let _ = self
-            .details
-            .update(cx, |details, cx| details.change(ProjectChange { about: Some(about), ..Default::default() }, cx));
-        close_dialog(window, cx);
-    }
-}
-
-impl Render for Instructions {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let shared = if self.audience == Audience::Private { "" } else { " Everyone in the project can change it." };
-        let note = format!("The assistant reads this in every chat of the project.{shared}");
-        let save =
-            Button::new("save", "Save").primary().on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(div().text_caption(&style).child(note))
-            .child(LongField::new(&self.text, "").height(px(260.)))
-            .child(dialog_buttons(save, cancel, None, cx))
     }
 }

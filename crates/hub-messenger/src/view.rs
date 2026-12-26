@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    content::{AiMark, Attachment, CallEnd, Content, Event, Item, What},
+    content::{AiMark, AiModels, Attachment, CallEnd, Content, Event, Item, What},
     core::{ChatRow, Job, Task},
     growing::Growing,
     identity::Address,
@@ -80,6 +80,8 @@ pub struct ChatView {
     pub messages: Arc<Vec<Message>>,
     /// The memos that somebody here took back.
     pub forgotten: Vec<Uuid>,
+    /// Which models the AIs use here, as they said themselves.
+    pub ai_models: HashMap<Address, AiModels>,
     /// What the AIs are writing right now. Each of these messages gets the same id. AIs also see it when another one is
     /// thinking about whether to say something, and then there is no answer in it.
     pub growing: Vec<Message>,
@@ -132,6 +134,11 @@ impl ChatView {
 
     pub fn member(&self, address: Address) -> Option<&MemberView> {
         self.members.iter().find(|member| member.address == address)
+    }
+
+    /// Whether anybody lives in another home than the person who looks at this.
+    pub fn has_guests(&self) -> bool {
+        self.homes.len() > 1
     }
 
     /// Whether this person can change anything about the chat itself from here.
@@ -254,6 +261,12 @@ pub enum Body {
     TakenBack,
     /// Something that happened to the chat.
     Event(Event),
+    /// An AI uses other models than before, because somebody has chosen one or because others get to read something now.
+    AiModels {
+        models: AiModels,
+        /// The name of the person who has chosen it.
+        by: Option<String>,
+    },
     /// Sealed with keys this device never had.
     Unreadable,
     /// Something that this version does not know, and its app did not say what it is.
@@ -413,7 +426,7 @@ pub(crate) fn chat<'a>(
         .min()
         .unwrap_or(i64::MAX);
     let read = members.iter().find(|member| member.is_me).map_or(0, |member| member.read).max(row.read);
-    let (messages, forgotten) = messages(names, items, jobs, shares, read_by_all);
+    let Folded { messages, forgotten, ai_models } = messages(names, items, jobs, shares, read_by_all);
     let is_new = |message: &&Message| {
         !message.is_mine
             && message.number.is_some_and(|number| number > read)
@@ -454,8 +467,15 @@ pub(crate) fn chat<'a>(
         at: messages.last().map_or(quiet_since, |message| message.at),
         messages: messages.into(),
         forgotten,
+        ai_models,
         growing: Vec::new(),
     }
+}
+
+struct Folded {
+    messages: Vec<Message>,
+    forgotten: Vec<Uuid>,
+    ai_models: HashMap<Address, AiModels>,
 }
 
 fn messages<'a>(
@@ -464,7 +484,7 @@ fn messages<'a>(
     jobs: impl Iterator<Item = &'a Job>,
     shares: &Shares,
     read_by_all: i64,
-) -> (Vec<Message>, Vec<Uuid>) {
+) -> Folded {
     let mut all = Folding {
         names,
         shares,
@@ -473,6 +493,7 @@ fn messages<'a>(
         messages: Vec::new(),
         places: HashMap::new(),
         forgotten: Vec::new(),
+        ai_models: HashMap::new(),
     };
     for item in items.values() {
         match &item.what {
@@ -496,7 +517,7 @@ fn messages<'a>(
             all.add(job.id, None, job.at, names.me, content, job.failed);
         }
     }
-    (all.messages, all.forgotten)
+    Folded { messages: all.messages, forgotten: all.forgotten, ai_models: all.ai_models }
 }
 
 struct Folding<'a> {
@@ -509,6 +530,7 @@ struct Folding<'a> {
     /// Where each message is, for those that come later and are about it.
     places: HashMap<Uuid, usize>,
     forgotten: Vec<Uuid>,
+    ai_models: HashMap<Address, AiModels>,
 }
 
 impl Folding<'_> {
@@ -615,6 +637,17 @@ impl Folding<'_> {
                 }
                 if !self.forgotten.contains(memo) {
                     self.forgotten.push(*memo);
+                }
+            }
+            Content::AiModels(models) => {
+                if self.is_ai(from) {
+                    let before = self.ai_models.insert(from, models.clone());
+                    // When it comes in, it says what it uses, which everybody finds with the members.
+                    let has_other_readers = before.is_some_and(|before| before.sends_to != models.sends_to);
+                    if models.by.is_some() || has_other_readers {
+                        let by = models.by.map(|by| self.names.of(by));
+                        self.push(id, number, at, from, Body::AiModels { models: models.clone(), by });
+                    }
                 }
             }
             Content::LocationUntil { .. }

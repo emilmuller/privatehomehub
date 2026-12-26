@@ -337,10 +337,7 @@ impl Setup {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(
-                    Button::icon_only("back", Icon::Back, "Back")
-                        .on_click(cx.listener(|this, _, _, cx| this.step_back(cx))),
-                )
+                .child(Button::back("back").on_click(cx.listener(|this, _, _, cx| this.step_back(cx))))
                 .child(div().flex_1().text_subtitle(&style).child(title))
                 .child(icon_of(adding.source).size(px(20.)).text_color(c.accent_text)),
         );
@@ -631,7 +628,8 @@ impl Render for AddingDialog {
             let adding = setup.adding.as_ref()?;
             // From the models back to what was typed for them.
             let back = (adding.connected.is_some() && matches!(adding.task, Task::Connect)).then(|| {
-                let back = Button::new("back", "Back").on_click(cx.listener(|this, _, _, cx| this.step_back(cx)));
+                let back =
+                    Button::new("back", "Back").leads_back().on_click(cx.listener(|this, _, _, cx| this.step_back(cx)));
                 back.into_any_element()
             });
             Some((setup.step(adding, cx), back, setup.trouble().into_any_element()))

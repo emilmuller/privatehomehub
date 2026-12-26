@@ -3,11 +3,11 @@ use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEffort, AiEvent, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer,
-        Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort, ChooseForUse,
-        ChooseLevel, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails, FirstWords, Helper,
-        HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask,
-        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Undone, Website,
+        AiEffort, AiEvent, AiInChat, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble,
+        AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort,
+        ChooseForUse, ChooseLevel, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails,
+        FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation,
+        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
         handling::{Handled, Handling},
     },
@@ -45,6 +45,25 @@ impl Ai {
 
     pub async fn choose_for_use(&self, choice: &ChooseForUse) -> Result<AiUses, Error> {
         self.with(Method::PUT, "/uses", choice).await
+    }
+
+    /// The same for everyone who has not chosen another one, and for what people share. Only for administrators.
+    pub async fn choose_for_home(&self, choice: &ChooseForUse) -> Result<AiUses, Error> {
+        self.with(Method::PUT, "/uses/home", choice).await
+    }
+
+    /// Which models the AI uses in a chat between people. Only for those who are in it, as long as the AI is.
+    pub async fn in_chat(&self, chat: Uuid) -> Result<AiInChat, Error> {
+        self.0.get(&format!("/chats/{chat}/ai/model")).await
+    }
+
+    /// Chooses the model for a chat between people. The one that the home uses there when there is no name.
+    pub async fn choose_model_in_chat(&self, chat: Uuid, model: Option<String>) -> Result<AiInChat, Error> {
+        self.0.put(&format!("/chats/{chat}/ai/model"), &ChooseModel { model }).await
+    }
+
+    pub async fn choose_effort_in_chat(&self, chat: Uuid, effort: Option<AiEffort>) -> Result<AiInChat, Error> {
+        self.0.put(&format!("/chats/{chat}/ai/effort"), &ChooseEffort { effort }).await
     }
 
     /// What the AI may look at by itself.
@@ -481,7 +500,12 @@ impl Ai {
         self.0.post(&format!("/ai{path}"), body).await
     }
 
-    async fn with<T: DeserializeOwned>(&self, method: Method, path: &str, body: &impl Serialize) -> Result<T, Error> {
+    pub(crate) async fn with<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, Error> {
         read(self.0.send(method, &format!("/ai{path}"), |request| request.json(body)).await?).await
     }
 }

@@ -55,7 +55,7 @@ try {
     New-Item $folder -ItemType Directory | Out-Null
     Invoke-Program 'gh' @('release', 'download', $tag, '--repo', $repository, '--dir', $folder)
     # Such as one that was signed before.
-    $scripts = 'install.sh', 'helper.sh'
+    $scripts = 'install.sh', 'helper.sh', 'relay.sh'
     Remove-Item (Join-Path $folder 'release.json'), ($scripts | ForEach-Object { Join-Path $folder $_ }) `
         -ErrorAction SilentlyContinue
     foreach ($file in Get-ChildItem $folder) {

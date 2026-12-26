@@ -32,7 +32,7 @@ pub fn fetch(mail: Uuid, file: u32, cx: &App) -> Box<dyn FnOnce(PathBuf) -> Work
     Box::new(move |path| {
         Box::pin(async move {
             let content = session.mail_file(mail, file).await?;
-            tokio::fs::write(path, content).await.map_err(|error| Error::Disk(error.into()))
+            hub_disk::write(path, content).await.map_err(|error| Error::Disk(error.into()))
         })
     })
 }

@@ -29,6 +29,7 @@ mod check;
 mod data;
 mod edit;
 mod files;
+mod filing;
 mod finds;
 mod history;
 mod instructions;
@@ -43,6 +44,7 @@ mod person;
 mod place;
 mod questions;
 mod routes;
+mod rows;
 mod share;
 mod sources;
 mod text;
@@ -67,9 +69,11 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 pub use activity::Edited;
+pub use care::Alike;
 pub use check::{has_id, says};
 pub use data::{Data, OnPage, Viewing, Visit, Wrong};
 pub use files::{Brought, Known, PageFile};
+pub use filing::{Changes, Folders, Unfiled, repeats};
 pub use finds::{MEMOS, PAGES, add_to};
 pub use instructions::{Ended, FOLDER as INSTRUCTIONS, Order, Orders, Told, Topics};
 pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};
@@ -79,6 +83,7 @@ pub use page::Sight;
 pub use person::Person;
 pub use questions::Ask;
 pub use routes::{person, router};
+pub use rows::Grounds;
 pub use share::SharedPages;
 pub use sources::{For, Kept, KeptFrom, NewMemo, Origin};
 pub use text::links;
@@ -97,6 +102,8 @@ pub enum WikiError {
     Database(#[from] sqlx::Error),
     #[error("the wiki's database cannot be set up: {0}")]
     Migration(#[from] sqlx::migrate::MigrateError),
+    #[error("the database of the home cannot be used: {0}")]
+    Home(#[from] hub_home::HomeError),
     #[error("a source cannot be read: {0:#}")]
     Source(anyhow::Error),
 }
@@ -123,6 +130,8 @@ struct Inner {
     live: Live,
     /// The chats and conversations from which something else is kept now than before.
     kept: broadcast::Sender<Uuid>,
+    /// The wikis in which something on the pages is different.
+    changed_pages: broadcast::Sender<Audience>,
     /// What people can give instructions for.
     topics: RwLock<Vec<Arc<dyn Topics>>>,
     /// What runs the queries on pages, once it is there.
@@ -189,10 +198,10 @@ impl Wikis {
         live: Live,
     ) -> Result<Self> {
         sqlx::migrate!().run(&home).await?;
-        let (own, kept) = (databases.each("wiki"), broadcast::channel(256).0);
+        let (own, kept, changed_pages) = (databases.each("wiki"), broadcast::channel(256).0, broadcast::channel(256).0);
         let topics = RwLock::default();
         let data = OnceLock::new();
-        Ok(Self(Arc::new(Inner { home, own, circles, index, internet, live, kept, topics, data })))
+        Ok(Self(Arc::new(Inner { home, own, circles, index, internet, live, kept, changed_pages, topics, data })))
     }
 
     /// The chats and conversations from which something is kept, or not any more. See [`Wikis::kept_from`].
@@ -350,6 +359,10 @@ impl Wikis {
     /// Tells the search and the apps.
     fn changed(&self, audience: Audience, part: &'static str, ids: impl IntoIterator<Item = Uuid>) {
         self.0.index.changed(part, audience, ids);
+        if part == PAGES {
+            // Fails if nobody listens.
+            let _ = self.0.changed_pages.send(audience);
+        }
         self.tell(audience);
     }
 

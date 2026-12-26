@@ -41,8 +41,16 @@ const MOST_TALKS: i64 = 80;
 const DAY: &str = "%a %-d %b %Y";
 const TIME: &str = "%a %-d %b, %H:%M";
 
+/// Work that could be better the next time.
+pub struct Detour {
+    /// Its steps, in words.
+    pub text: String,
+    /// How many of them didn't work.
+    pub failed: usize,
+}
+
 /// Which steps the work took in these conversations, each since this entry. Only of those in which it could be better.
-pub async fn detours(account: &Account, talks: &[(Uuid, Uuid)]) -> anyhow::Result<HashMap<Uuid, String>> {
+pub async fn detours(account: &Account, talks: &[(Uuid, Uuid)]) -> anyhow::Result<HashMap<Uuid, Detour>> {
     let (ids, since): (Vec<Uuid>, Vec<Uuid>) = talks.iter().copied().unzip();
     let rows: Vec<(Uuid, Json<Body>)> = sqlx::query_as(
         "select e.conversation_id, e.body from entries e
@@ -82,7 +90,7 @@ struct Taken {
     problem: Option<String>,
 }
 
-fn in_steps(steps: &[Taken]) -> Option<String> {
+fn in_steps(steps: &[Taken]) -> Option<Detour> {
     let failed = steps.iter().filter(|step| step.problem.is_some()).count();
     if steps.len() < MANY_STEPS && failed == 0 {
         return None;
@@ -100,7 +108,7 @@ fn in_steps(steps: &[Taken]) -> Option<String> {
     if steps.len() > MOST_STEPS {
         text += &format!("\n- and {} more", steps.len() - MOST_STEPS);
     }
-    Some(text + "\n")
+    Some(Detour { text: text + "\n", failed })
 }
 
 /// What this person corrected, undid or did not want since then.
@@ -248,11 +256,13 @@ mod tests {
     #[test]
     fn only_a_detour_is_worth_a_look() {
         assert!(in_steps(&[step("Open example.org", None), step("Look at the page", None)]).is_none());
-        let words = in_steps(&[step("Open example.org", Some("Not found")), step("Search", None)]).unwrap();
+        let detour = in_steps(&[step("Open example.org", Some("Not found")), step("Search", None)]).unwrap();
+        let words = detour.text;
+        assert_eq!(detour.failed, 1);
         assert!(words.starts_with("How that went: you took 2 steps, and 1 of them didn't work\n"), "{words}");
         assert!(words.contains("- Open example.org (didn't work: Not found)\n- Search"), "{words}");
         let many: Vec<Taken> = (0..40).map(|_| step("Look", None)).collect();
-        assert!(in_steps(&many).unwrap().contains("and 10 more"));
+        assert!(in_steps(&many).unwrap().text.contains("and 10 more"));
     }
 
     #[test]

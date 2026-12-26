@@ -1,17 +1,18 @@
 //! Recording a voice message where one would otherwise write.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, IntoElement, KeyDownEvent, ParentElement, Styled, Task, Window, canvas, div,
     fill, point, prelude::*, px, size,
 };
 use hub_app::words::length;
-use hub_calls_ui::voice::{self, Recorder, Recording, VoiceMessage, system_settings, trouble_in_words};
 use hub_client::Source;
+use hub_tasks::Instant;
 use hub_ui::{ActiveStyle, Link, StyledText, writing_height};
 
 use super::Composer;
+use crate::calls::voice::{self, Recorder, Recording, VoiceMessage, system_settings, trouble_in_words};
 
 /// Nobody is recorded without seeing it. After this long out of sight it ends, and waits to be sent.
 const UNSEEN: Duration = Duration::from_millis(1500);

@@ -74,7 +74,7 @@ impl HubLine {
     }
 
     pub async fn ready(&self, ready: &ComputerReady) -> Said<Vec<ComputerCall>> {
-        self.account.computer_ready(THE_HUB, ready.clone()).await.map_err(ApiError::internal)
+        self.account.computer_ready(THE_HUB, ready.clone(), false).await.map_err(ApiError::internal)
     }
 
     pub async fn result(&self, call: Uuid, result: &ComputerResult) -> Said {
@@ -164,7 +164,7 @@ impl Account {
         if self.hub.is_stopping() || works.as_ref().is_some_and(|task| !task.is_finished()) {
             return;
         }
-        let events = Mutex::new(Some(self.connect_computer(THE_HUB)));
+        let events = Mutex::new(Some(self.connect_computer(THE_HUB, false)));
         *works = Some(tokio::spawn(workroom.work(self.room(), HubLine { account: self.clone(), events })));
     }
 }

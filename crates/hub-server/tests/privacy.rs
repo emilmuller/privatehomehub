@@ -360,7 +360,7 @@ fn queries(who: &Somebody, child: &str) -> Vec<String> {
         format!(
             "space={space}&of={space}&time_zone={ZONE}&today={today}&person={child}&text={word}&q={word}&words={word}\
              &search={word}&south=-90&north=90&west=-180&east=180&latitude=59.9&longitude=10.7&is_check=true&applies_to=everything&address={word}@friends.example&apart=1&beginning={word}\
-             &name=list_{word}"
+             &name=list_{word}&key=%5B%221%22%5D"
         )
     };
     let words = who.words.iter().copied().chain(["a"]);
@@ -682,6 +682,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["contacts"],
         r#"{"id":"$id","audience":"home","name":"mine","phones":[],"emails":[],"addresses":[],"links":[]}"#,
     ),
+    ("PUT", "/contacts/{id}/picture/found", &[], r#"{"page":"https://quokka.example/team"}"#),
     ("PUT", "/facts/{id}", &[], r#"{"id":"$id","audience":"home","about":"$child","name":"mine","value":"mine"}"#),
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
     ("POST", "/connectors/{id}", &[], r#"{"name":"mine","audience":"home","rights":{"read":"allow"}}"#),
@@ -763,6 +764,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/ai/computer/news/{conversation}", &["ai/conversations"], r#"{"text":"mine","now":true}"#),
     ("POST", "/ai/computers/{id}/ask", &[], r#"{"for":"names","folder":"/"}"#),
     ("POST", "/ai/computers/{id}/keep", &[], r#"{"folder":"/","path":"mine.txt"}"#),
+    ("PUT", "/ai/computers/{id}/open-to", &[], r#"{"audience":"home"}"#),
     (
         "POST",
         "/ai/sharing/check",
@@ -799,6 +801,8 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/features/{id}/issue", &[], r#"{"title":"mine","body":"mine"}"#),
     // Chats between people. The hub cannot read what is said there, and keeps others out all the same.
     ("POST", "/chats/{id}/call", &[], r#"{"call":"$id","video":false,"part":"AAAAAAAAAAAAAAAAAAAAAA","terms":{}}"#),
+    ("PUT", "/chats/{id}/ai/model", &[], r#"{"model":null}"#),
+    ("PUT", "/chats/{id}/ai/effort", &[], r#"{"effort":"low"}"#),
     ("POST", "/chats/{id}/letters", &[], r#"{"id":"$id","epoch":0,"data":"AAAA"}"#),
     ("POST", "/chats/{id}/read", &[], r#"{"number":1}"#),
     ("POST", "/chats/{id}/signals", &[], r#"{"epoch":0,"about":null,"data":"AAAA"}"#),
@@ -1421,6 +1425,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/apps",
     "/apps/request",
     "/apps/request/answer",
+    "/browser/passkey",
     "/connectors/finish",
     "/oauth/revoke",
     "/oauth/token",
@@ -1440,6 +1445,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/ai/sees",
     "/ai/settings",
     "/ai/uses",
+    "/ai/uses/home",
     "/ai/websites",
     "/assistant/name",
     "/customizations",

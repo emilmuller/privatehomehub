@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Colors, Icon, StyledText,
-    cancel::hears_escape,
+    cancel::{Out, leads_out},
     choose::floats,
     dialog::is_in_dialog,
     focus::KeyboardFocus,
@@ -59,8 +59,9 @@ pub struct Button {
     held: bool,
     leads_to_menu: bool,
     is_open: Option<bool>,
-    cancels: bool,
+    out: Option<Out>,
     hint: Option<SharedString>,
+    explained: Option<SharedString>,
     count: Option<SharedString>,
     on_click: Option<OnClick>,
 }
@@ -72,12 +73,23 @@ impl Button {
 
     /// Leaves something as it was. Escape does the same for as long as this is shown.
     pub fn cancel(id: impl Into<ElementId>) -> Self {
-        Self { cancels: true, ..Self::new(id, "Cancel") }
+        Self { out: Some(Out::Cancel), ..Self::new(id, "Cancel") }
     }
 
     /// A button with only an icon. `name` is what a screen reader says.
     pub fn icon_only(id: impl Into<ElementId>, icon: Icon, name: impl Into<SharedString>) -> Self {
         Self { icon: Some(icon), name: Some(name.into()), kind: Kind::Subtle, ..Self::empty(id.into()) }
+    }
+
+    /// The arrow to where somebody came from.
+    pub fn back(id: impl Into<ElementId>) -> Self {
+        Self::icon_only(id, Icon::Back, "Back").leads_back()
+    }
+
+    /// Going back in a browser or on a phone does the same as a click on this, for as long as it is shown.
+    pub fn leads_back(mut self) -> Self {
+        self.out = Some(Out::Back);
+        self
     }
 
     /// Only the arrow that [`unfolds`](Self::unfolds) shows. `name` is what a screen reader says.
@@ -104,8 +116,9 @@ impl Button {
             held: false,
             leads_to_menu: false,
             is_open: None,
-            cancels: false,
+            out: None,
             hint: None,
+            explained: None,
             count: None,
             on_click: None,
         }
@@ -203,6 +216,12 @@ impl Button {
         self
     }
 
+    /// What there is to know about the label, for whoever points at it. It takes no room, unlike a [`hint`](Self::hint).
+    pub fn explained(mut self, words: impl Into<SharedString>) -> Self {
+        self.explained = Some(words.into());
+        self
+    }
+
     /// How much there is, next to an icon, such as how many people like something. Nothing if there is none.
     pub fn count(mut self, count: usize) -> Self {
         self.count = (count > 0).then(|| count.to_string().into());
@@ -264,10 +283,12 @@ impl RenderOnce for Button {
         let only_icon = self.label.is_none();
         let is_round = only_icon && self.count.is_none();
         let quiet = self.disabled || self.busy;
-        if self.cancels {
-            hears_escape(&self.id, self.on_click.clone().filter(|_| !quiet), window, cx);
+        if let Some(out) = self.out {
+            leads_out(out, &self.id, self.on_click.clone().filter(|_| !quiet), window, cx);
         }
         let name = self.name.clone().or_else(|| self.label.clone()).unwrap_or_default();
+        // An icon alone does not say to everybody what it does.
+        let tip = self.explained.or(self.name.filter(|_| only_icon));
         let text = match self.kind {
             _ if self.disabled => c.text_disabled,
             Kind::Primary => c.on_accent,
@@ -359,9 +380,9 @@ impl RenderOnce for Button {
             .child(words)
             .children(ring)
             .children(focus.as_ref().and_then(|focus| focus.ring(radius, &style)))
-            // An icon alone does not say to everybody what it does. While its menu is open, that says it.
-            .when_some(self.name.filter(|_| only_icon && !self.held), |this, name| {
-                this.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            // While its menu is open, that says it.
+            .when_some(tip.filter(|_| !self.held), |this, tip| {
+                this.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
             .into_any_element()
     }

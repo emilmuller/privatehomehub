@@ -350,9 +350,10 @@ impl WikiPages {
 
     /// Changes a page, or makes a new one with this name.
     fn write(&mut self, page: Option<Arc<WikiPage>>, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // A new page is most likely about something close to what somebody looks at.
+        // A new page is most likely for the same people as what somebody looks at. It can be about anything, so only a folder
+        // that they went to is one that they chose.
         let beside = self.folder.clone().or_else(|| match &self.here {
-            Here::Page(of, id) => self.subject(*of, *id, cx).map(|subject| (*of, subject.main().folder.clone())),
+            Here::Page(of, _) => Some((*of, String::new())),
             _ => None,
         });
         let subjects = self.pages.read(cx).subjects();

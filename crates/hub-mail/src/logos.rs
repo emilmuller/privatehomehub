@@ -97,10 +97,9 @@ impl Store {
         picture.fetch_optional(&self.pool).await?.ok_or(MailError::NotFound)
     }
 
-    /// Where the logo of a site came from.
-    pub async fn source_of_logo(&self, id: Uuid) -> Result<Option<String>> {
-        let source = sqlx::query_scalar("select source from logos where id = $1").bind(id);
-        Ok(source.fetch_optional(&self.pool).await?.flatten())
+    /// Whose logo it is.
+    pub async fn site_of_logo(&self, id: Uuid) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar("select site from logos where id = $1").bind(id).fetch_optional(&self.pool).await?)
     }
 
     /// The sites of companies whose logo it is time to look for, those who wrote last first.
@@ -159,8 +158,7 @@ impl Store {
                 let ((here, is_long), (there, _)) = (self.known_since(site).await?, self.known_since(&other).await?);
                 match here < there {
                     true => {
-                        let drop =
-                            "update logos set id = null, picture = null, print = null, source = null where site = $1";
+                        let drop = "update logos set id = null, picture = null, print = null where site = $1";
                         sqlx::query(drop).bind(&other).execute(&self.pool).await?;
                         is_other = true;
                     }
@@ -185,15 +183,14 @@ impl Store {
             return Ok(is_other);
         }
         sqlx::query(
-            "insert into logos (site, id, picture, print, source, look_again_at) values ($1, $2, $3, $4, $5, $6)
+            "insert into logos (site, id, picture, print, look_again_at) values ($1, $2, $3, $4, $5)
              on conflict (site) do update set id = excluded.id, picture = excluded.picture, print = excluded.print,
-                 source = excluded.source, look_again_at = excluded.look_again_at",
+                 look_again_at = excluded.look_again_at",
         )
         .bind(site)
         .bind(found.as_ref().map(|_| Uuid::new_v4()))
         .bind(found.as_ref().map(|logo| &logo.picture))
         .bind(found.as_ref().map(|logo| logo.print.as_bytes()))
-        .bind(found.as_ref().map(|logo| &logo.from))
         .bind(again.to_sqlx())
         .execute(&self.pool)
         .await?;

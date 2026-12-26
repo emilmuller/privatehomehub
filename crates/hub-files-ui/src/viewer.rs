@@ -8,7 +8,7 @@ use std::{
     path::Path,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::component::Selectable;
@@ -20,8 +20,8 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskHub, Asks, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing, ToShare,
-    WhoPicked, add_to_do, add_to_do_button, did_not_work, failure, on_change, online, online_aside, open_window, share,
-    show, show_on_desktop_words, words,
+    WhoPicked, add_to_do, add_to_do_button, ask_where_to, did_not_work, failure, on_change, online, online_aside,
+    open_window, share, show, show_on_desktop_words, words,
 };
 use hub_client::{
     Error, Session, Topic,
@@ -31,13 +31,14 @@ use hub_client::{
     },
 };
 use hub_talk_ui::Conversation;
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Picked, Scrolls, Style, StyledText, Sure, TitleBar, details_row, floats,
     foremost, high, menu_at,
     motion::{INSPECTOR, Moving, USUAL, follow, mix},
     on_glass, open_menu, over_photo, progress_ring_on, region, smooth,
 };
-use hub_viewer_ui::{Bar, Fills, Screen, Zoom, faint, go_on, strip, tool};
+use hub_viewer_ui::{Bar, Fills, NARROW, Screen, Zoom, faint, go_on, strip, tool};
 use hub_views::{files::size_of, photos};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -833,14 +834,13 @@ impl Viewer {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(details) = self.details.ready().filter(|_| !self.stale) else { return };
-        let folder = std::env::home_dir().unwrap_or_default();
-        let asked = cx.prompt_for_new_path(&folder, Some(&details.file.name));
+        let asked = ask_where_to(&details.file.name, cx);
         let session = Account::session(cx);
         let id = self.current();
         // An iPhone photo that moves is only whole with its video beside it, by the same name.
         let video = details.file.motion;
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = asked.await else { return };
+            let Some(path) = asked.await else { return };
             let save = async move {
                 if let Some(video) = video {
                     save_beside(&session, video, &path).await?;
@@ -1227,8 +1227,11 @@ impl Viewer {
         }
         let is_full = window.is_fullscreen();
         let full = Icon::Named(if is_full { "fullscreen-exit" } else { "fullscreen" });
-        let mut sees =
-            vec![tool("full", full, "Full screen", cx, |_: &mut Self, window, _| window.toggle_fullscreen())];
+        let mut sees = Vec::new();
+        // Without it, everything fits on a phone, and it's still in the menu.
+        if window.viewport_size().width >= NARROW {
+            sees.push(tool("full", full, "Full screen", cx, |_: &mut Self, window, _| window.toggle_fullscreen()));
+        }
         if !is_full {
             // They are below the details, so whoever wants to read them needs the same.
             if said > 0 {
@@ -1467,7 +1470,7 @@ impl Viewer {
         div()
             .id("sheet")
             .occlude()
-            .w(px(SHEET - 20.))
+            .w_full()
             .h_full()
             .rounded(px(12.))
             // Glass, and once a photo comes underneath, it has to hide even a white one.
@@ -1751,8 +1754,8 @@ async fn save_beside(session: &Session, video: Uuid, photo: &Path) -> Result<(),
     let video = session.file(video).await?;
     let ending = Path::new(&video.name).extension().unwrap_or("mov".as_ref()).to_owned();
     let mut to = photo.with_extension(&ending);
-    match tokio::fs::metadata(&to).await {
-        Ok(there) if there.len() == video.size => return Ok(()),
+    match hub_disk::size(&to).await {
+        Ok(there) if there == video.size => return Ok(()),
         Ok(_) => {
             let name = photo.file_stem().unwrap_or_default().to_string_lossy();
             to = photo.with_file_name(format!("{name} (movement)")).with_extension(&ending);

@@ -16,8 +16,8 @@ use futures::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, AsyncWindowContext, Bounds, ContentMask, Context, EventEmitter, MouseMoveEvent, Pixels, Point, RenderImage,
-    Size, Subscription, Task, WeakEntity, Window, canvas, div, point, px,
+    App, AsyncWindowContext, Bounds, ContentMask, Context, Corners, EventEmitter, MouseMoveEvent, Pixels, Point,
+    RenderImage, Size, Subscription, Task, WeakEntity, Window, canvas, div, point, px,
 };
 use hub_gpu::Picture;
 use image::{Frame, RgbaImage};
@@ -96,6 +96,8 @@ impl Tempo {
 /// A scene in a view. It fills its parent.
 pub struct Live<S: Scene> {
     picture: Option<MovingPicture>,
+    /// Stands there until there is one that moves.
+    at_rest: Option<Arc<RenderImage>>,
     /// Whether the graphics card may draw into the window. If it cannot, the app brings each picture there.
     is_direct: bool,
     still: Option<Arc<RenderImage>>,
@@ -178,6 +180,10 @@ const CALMLY: f32 = 0.25;
 const LARGEST: f32 = 8_300_000.;
 const LARGEST_TO_BRING: f32 = 3_700_000.;
 
+/// Whether scenes move here. A page does not get at the graphics card in a way that a scene could use yet, so it has
+/// their pictures.
+pub const MOVES: bool = !cfg!(target_family = "wasm");
+
 impl<S: Scene> Live<S> {
     /// `set_up` gets the scene ready on the graphics card with this name, in the background and again whenever nobody saw
     /// it for a while. `direct` says what to draw next, and how long that is good for.
@@ -196,6 +202,7 @@ impl<S: Scene> Live<S> {
         let now = Instant::now();
         Self {
             picture: None,
+            at_rest: None,
             is_direct: true,
             still: None,
             still_at: None,
@@ -401,15 +408,21 @@ impl<S: Scene> Live<S> {
         {
             mark(&format!("scene: {seen:?}"));
         }
+        self.at_rest = None;
+        self.begins(drawn.still.and_then(picture_of), cx);
+        Ok(())
+    }
+
+    /// There is something to see, and maybe a new still picture of it.
+    fn begins(&mut self, still: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
         if self.began.is_none() {
             self.began = Some(Instant::now());
             cx.emit(Began);
         }
-        if let Some(still) = drawn.still.and_then(picture_of) {
-            (self.still, self.still_at) = (Some(still), Some(Instant::now()));
+        if still.is_some() {
+            (self.still, self.still_at) = (still, Some(Instant::now()));
             cx.emit(NewStill);
         }
-        Ok(())
     }
 
     fn wants_still(&self) -> bool {
@@ -515,6 +528,9 @@ impl<S: Scene> Drawing<S> {
         mut direct: impl FnMut(Beat, &mut Window, &mut App) -> (S::Shot, Good),
         cx: &mut AsyncWindowContext,
     ) -> Option<()> {
+        if !MOVES {
+            return self.show_instead(cx).await;
+        }
         let mut frame = Instant::now();
         loop {
             self.until_uncovered(cx).await?;
@@ -686,17 +702,14 @@ impl<S: Scene> Drawing<S> {
     async fn show_instead(&self, cx: &mut AsyncWindowContext) -> Option<()> {
         if let Some(instead) = self.this.read_with(cx, |this, _| this.instead.clone()).ok()? {
             let picture = cx.background_executor().spawn(async move { instead() }).await;
-            let show = |this: &mut Live<S>, window: &mut Window, cx: &mut Context<Live<S>>| {
-                let Some(Picture { size, bytes, stride }) = picture else { return };
-                let still = Picture { size, bytes: bytes.clone(), stride };
-                let picture = Done::Picture(Picture { size, bytes, stride });
-                let drawn =
-                    Drawn { picture, sheets: None, still: this.wants_stills.then_some(still), took: Duration::ZERO };
-                if let Err(error) = this.show(drawn, window, cx) {
-                    tracing::warn!(%error, "not even a still picture of the scene can be shown");
-                }
-            };
-            self.this.update_in(cx, show).ok()?;
+            self.this
+                .update(cx, |this, cx| {
+                    let Some(picture) = picture.and_then(picture_of) else { return };
+                    this.at_rest = Some(picture.clone());
+                    this.begins(this.wants_stills.then_some(picture), cx);
+                    cx.notify();
+                })
+                .ok()?;
         }
         Some(())
     }
@@ -740,12 +753,19 @@ impl<S: Scene> Render for Live<S> {
                 window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
                     touched.update(cx, |this, _| this.touch(event.position, bounds)).ok();
                 });
-                let Some(picture) = &entity.read(cx).picture else { return };
-                let (wide, high) = picture.size();
+                let live = entity.read(cx);
+                let (picture, at_rest) = (live.picture.as_ref(), live.at_rest.clone());
+                let still =
+                    at_rest.as_ref().map(|still| still.size(0)).map(|size| (size.width.0 as u32, size.height.0 as u32));
+                let Some((wide, high)) = picture.map(|picture| picture.size()).or(still) else { return };
                 let (wide, high) = (wide as f32, high as f32);
                 let zoom = (bounds.size.width.as_f32() / wide).max(bounds.size.height.as_f32() / high);
                 let whole = Bounds::centered_at(bounds.center(), Size::new(px(wide * zoom), px(high * zoom)));
-                window.with_content_mask(Some(ContentMask { bounds }), |window| picture.paint(whole, window));
+                window.with_content_mask(Some(ContentMask { bounds }), |window| match (picture, at_rest) {
+                    (Some(picture), _) => picture.paint(whole, window),
+                    (None, Some(still)) => _ = window.paint_image(whole, whole, Corners::default(), still, 0, false),
+                    (None, None) => {}
+                });
             },
         );
         div().absolute().inset_0().child(view.absolute().inset_0())

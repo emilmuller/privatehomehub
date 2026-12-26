@@ -538,7 +538,7 @@ fn decide(messages: &[Value]) -> Say {
         return packing(&question, turn);
     }
     if about("keep track of the boiler") {
-        return boiler(turn);
+        return boiler(turn, &result().unwrap_or_default());
     }
     if about("electricity") {
         return piece("This is best shown as a chart.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
@@ -798,8 +798,8 @@ fn game_nights() -> Build {
     }
 }
 
-/// Makes the tables that the page about the boiler shows.
-fn boiler(turn: usize) -> Say {
+/// Makes the tables that the page about the boiler shows. The newest service rests on what Bob has told everyone.
+fn boiler(turn: usize, result: &str) -> Say {
     let tables = [
         "create table boiler_services (id uuid primary key default uuidv7(), day date not null, work text not null, \
          cost numeric(10, 2), done_by text, paid boolean not null default false, \
@@ -813,8 +813,7 @@ fn boiler(turn: usize) -> Say {
          ('2023-10-12', 'Rune, Oslo Varme', 'Service', 1950, true, 'By phone'), \
          ('2024-02-08', 'Ida, Oslo Varme', 'New flue gas sensor', 3480, true, 'By phone'), \
          ('2024-10-09', 'Rune, Oslo Varme', 'Service', 2050, true, 'Online'), \
-         ('2025-10-21', 'Rune, Oslo Varme', 'Service', 2190, true, 'Online'), \
-         ('2026-10-14', 'Rune, Oslo Varme', 'Service', 2290, false, 'Online')",
+         ('2025-10-21', 'Rune, Oslo Varme', 'Service', 2190, true, 'Online')",
         "create table boiler_pressure (day date primary key, bar numeric(3, 2) not null)",
         "comment on table boiler_pressure is 'What the needle of the boiler shows when the heating is cold, in bar.'",
         "insert into boiler_pressure select current_date - 7 * weeks, \
@@ -831,6 +830,14 @@ fn boiler(turn: usize) -> Say {
     let notes = "- `work` is “Service” for the yearly service. A repair says what was replaced.\n\
                  - The next service is due a year after the last row with “Service”.\n\
                  - A new row needs `day` and `work`. The invoice comes a week later, so leave `cost` empty until then.";
+    let newest = "insert into boiler_services (day, done_by, work, cost, paid, booked) values \
+                  ('2026-10-14', 'Rune, Oslo Varme', 'Service', 2290, false, 'Online')";
+    let memo = result.to_lowercase().split_once("serviced the boiler").and_then(|(before, _)| {
+        let (_, id) = before.rsplit_once("id ")?;
+        Some(id.get(..36)?.to_owned())
+    });
+    let sources: Vec<Value> =
+        memo.into_iter().map(|id| json!({ "id": id, "quote": "serviced the boiler on 14 October 2026" })).collect();
     match turn {
         0 => Say {
             thinking: "Nothing keeps track of this yet, so I create a table for the services and one for the pressure.",
@@ -840,7 +847,18 @@ fn boiler(turn: usize) -> Say {
             )],
             ..Say::default()
         },
-        1 => Say {
+        1 => Say { calls: vec![("search", json!({ "query": "Oslo Varme serviced the boiler" }))], ..Say::default() },
+        2 => Say {
+            calls: vec![(
+                "change_data",
+                json!({
+                    "database": "home", "summary": "Add the service of October", "statements": [newest],
+                    "sources": sources,
+                }),
+            )],
+            ..Say::default()
+        },
+        3 => Say {
             calls: vec![(
                 "write_page",
                 json!({

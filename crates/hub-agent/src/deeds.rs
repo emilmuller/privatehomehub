@@ -78,6 +78,8 @@ pub struct Deed {
     pub says_who: bool,
     /// Whom it tells something in words of the AI, when what it takes does not say so.
     pub tells: Tells,
+    /// How to say who gets to see it, or whatever else it lets them do.
+    pub seen_as: &'static str,
     /// Where the hub says who sees it until now. Showing it to anybody else needs a yes.
     pub so_far: Option<&'static str>,
     /// Where the hub says how it is now, if it wants to hear all of it again. The AI only says what should be different.
@@ -111,6 +113,7 @@ const fn deed(
         private: true,
         says_who: false,
         tells: Tells::Nobody,
+        seen_as: "Visible to",
         so_far: None,
         onto: None,
         shorten: None,
@@ -131,6 +134,10 @@ impl Deed {
 
     const fn tells(self, tells: Tells) -> Self {
         Self { tells, ..self }
+    }
+
+    const fn says(self, seen_as: &'static str) -> Self {
+        Self { seen_as, ..self }
     }
 
     const fn so_far(self, path: &'static str) -> Self {
@@ -296,8 +303,8 @@ pub const PARTS: [Part; 14] = [
     },
     Part {
         tool: "use_hub",
-        about: "the hub: its name, updates, backups, reaching it from anywhere, signed-in devices, connected accounts, \
-                apps and connectors",
+        about: "the hub: its name, updates, backups, reaching it from anywhere, signed-in devices, computers and \
+                who can use them, connected accounts, apps and connectors",
         names: &["hub", "backups", "devices", "accounts", "apps", "connectors"],
     },
     Part {
@@ -556,6 +563,41 @@ pub static DEEDS: &[Deed] = &[
         Mine,
         "{ what: a kind of work from assistant.models, model: string | null /* null for the choice of the home */ }",
         "Another model for one kind of work, only for this person. Undo it with the old one.",
+    ),
+    deed(
+        "assistant.choose_home_model",
+        "PUT",
+        "/ai/uses/home",
+        Final,
+        "{ what: a kind of work from assistant.models, model: string | null /* null for the usual one */ }",
+        "The same for everyone who has not chosen another one, and for what people share. Undo it with the old one. Only for \
+         administrators.",
+    ),
+    deed(
+        "assistant.chat_models",
+        "GET",
+        "/chats/{id}/ai/model",
+        Looks,
+        "{ id: id of a chat }",
+        "Which model the assistant uses in a chat between people, who chose that, which providers get to read the messages, \
+         and what else there is. The home pays for all of them.",
+    ),
+    deed(
+        "assistant.choose_chat_model",
+        "PUT",
+        "/chats/{id}/ai/model",
+        Final,
+        "{ id: id of a chat, model: string | null /* null for the choice of the home */ }",
+        "Another model for the assistant in one chat between people. Everyone in the chat sees who changed it. Undo it with \
+         the old one.",
+    ),
+    deed(
+        "assistant.choose_chat_effort",
+        "PUT",
+        "/chats/{id}/ai/effort",
+        Shared,
+        "{ id: id of a chat, effort: \"low\" | \"medium\" | \"high\" | \"highest\" | null /* null for the usual effort of the model */ }",
+        "How hard the assistant thinks in one chat between people.",
     ),
     deed(
         "assistant.model",
@@ -1750,6 +1792,24 @@ pub static DEEDS: &[Deed] = &[
         "Signs the person out on one of their devices, such as a phone that is lost.",
     ),
     deed(
+        "devices.computers",
+        "GET",
+        "/ai/computers",
+        Looks,
+        "",
+        "Computers that you can work on: whether each is on, who else can use it (open_to), what it is used for now, and who shares it with the person (lent_by).",
+    )
+    .shortened(computers),
+    deed(
+        "devices.share_computer",
+        "PUT",
+        "/ai/computers/{id}/open-to",
+        Final,
+        "{ id: one of the person's own computers, audience: \"home\" | \"private\" | names of the others }",
+        "Who else at home can use a computer with their assistant. Each of them gets a separate space there and can't get to anyone else's files. With \"private\", nobody else can, and what they run there stops.",
+    )
+    .says("Can be used by"),
+    deed(
         "accounts.list",
         "GET",
         "/accounts",
@@ -1966,6 +2026,18 @@ fn mailboxes(mut all: Value) -> Value {
             mailbox["folders"].as_array().into_iter().flatten().map(|folder| folder["name"].clone()).collect();
         mailbox["folders"] = Value::Array(folders);
         mailbox["service"] = mailbox["service"]["name"].clone();
+    }
+    all
+}
+
+/// What each has installed is in the instructions for working there.
+fn computers(mut all: Value) -> Value {
+    for computer in all.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        let shared = computer["about"]["is_shared"].take();
+        computer.retain(|name, _| {
+            ["id", "name", "is_on", "last_seen_at", "lent_by", "open_to", "used_now"].contains(&name.as_str())
+        });
+        computer.insert("other_devices_may_use_it".into(), shared);
     }
     all
 }

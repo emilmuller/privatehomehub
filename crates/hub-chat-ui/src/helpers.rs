@@ -1,15 +1,16 @@
 //! The helpers of a chat in one list: what each of them does right now, where, with which model, and what that took. It
 //! stands above the field where people write for as long as one of them works.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Window, div, px};
 use hub_app::{
     Account, Loaded, online, show,
     words::{dollars, many},
 };
 use hub_client::protocol::ai::{AiEvent, Conversation, ConversationKind, ConversationState, Helper};
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Icon, Scrolls, StyledText, dialog_content, high, open_one_beside, smooth,
 };
@@ -204,6 +205,8 @@ impl Helpers {
         let opens = title.clone();
         div()
             .id(("helper", number))
+            .role(Role::Button)
+            .aria_label(title.clone())
             .flex()
             .items_center()
             .gap(px(12.))
@@ -272,6 +275,9 @@ impl Render for Helpers {
             let words: Vec<String> = [Some(format!("{busy} of {count} working")), cost].into_iter().flatten().collect();
             div()
                 .id("fold-helpers")
+                .role(Role::Button)
+                .aria_label(NAME)
+                .aria_expanded(!is_folded)
                 .flex()
                 .items_center()
                 .gap(px(8.))

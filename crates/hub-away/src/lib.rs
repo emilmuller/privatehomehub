@@ -28,7 +28,7 @@ use tokio::io::Join;
 
 #[cfg(not(target_family = "wasm"))]
 pub use door::{Door, Porter, Visit};
-pub use hub_reach::{Flow, FlowsWith, Reach, Relays, stand_in};
+pub use hub_reach::{Chosen, Flow, FlowsWith, Reach, Relays, stand_in};
 pub use network::Network;
 pub use way::Way;
 

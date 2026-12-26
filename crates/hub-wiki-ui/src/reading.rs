@@ -16,8 +16,8 @@ use gpui_kit::{
     ScrollHandle, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, AskHub, Loaded, ToShare, did_not_work, every_minute, failure, on_any_change, on_change,
-    online, open, share,
+    AccessChip, Account, AskHub, Loaded, ToShare, ask_where_to, did_not_work, every_minute, failure, on_any_change,
+    on_change, online, open, share,
     words::{ago, size},
 };
 use hub_client::{
@@ -36,12 +36,14 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, FileIcon, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu,
-    motion::Appears, progress_ring, region, smooth,
+    ActiveStyle, Button, Choice, CopyButton, FileIcon, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high,
+    menu, motion::Appears, progress_ring, region, smooth,
 };
 use hub_views::{
     wiki::{
-        Block, Piece, Target, edited, known_from, pieces, target,
+        Block, Piece, Target,
+        detail::detail,
+        edited, known_from, pieces, target,
         writing::{self, Place, Writing, line, said_anew, ticked},
     },
     wiki_sources::{details, numbers, title},
@@ -558,6 +560,9 @@ impl Reading {
         let add = Button::icon_only("add-below", Icon::Add, "Add below")
             .small()
             .on_click(cx.listener(move |this, _, window, cx| this.write(Place::After(last), window, cx)));
+        // Only what stands there, without the words before it.
+        let copy = only.zip(self.laid.ready()).and_then(|(number, laid)| detail(&laid.page, line(&laid.page, number)?));
+        let copy = copy.map(|(_, value)| CopyButton::new("copy-detail", "Copy", value).small());
         let change = only.filter(|_| block.data.is_some()).map(|line| {
             Button::icon_only("change-data", Icon::Assistant, "Change with assistant").small().on_click(cx.listener(
                 move |this, _, window, cx| {
@@ -592,6 +597,7 @@ impl Reading {
             // They reach over the edge, where the pointer would be on the block before this one.
             .occlude()
             .hover(|this| this.opacity(1.))
+            .children(copy)
             .children(change)
             .child(edit)
             .child(add)
@@ -856,16 +862,14 @@ impl Reading {
         let name = path.rsplit('/').next().unwrap_or_default().to_owned();
         let (session, of, page) = (Account::session(cx), self.of, self.id);
         let bring =
-            move |to: PathBuf| async move { Ok(std::fs::write(to, session.wiki_file(of, page, &path).await?)?) };
+            move |to: PathBuf| async move { Ok(hub_disk::write(to, session.wiki_file(of, page, &path).await?).await?) };
         let opened = if open::can_open(&name) {
             open::open(id, &name, bring, cx)
         } else {
-            let home = std::env::home_dir().unwrap_or_default();
-            let folder = Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home);
-            let asked = cx.prompt_for_new_path(&folder, Some(&open::safe_name(&name)));
+            let asked = ask_where_to(&name, cx);
             cx.spawn(async move |_, cx| match asked.await {
-                Ok(Ok(Some(to))) => cx.update(|cx| online(cx, bring(to))).await,
-                _ => Ok(()),
+                Some(to) => cx.update(|cx| online(cx, bring(to))).await,
+                None => Ok(()),
             })
         };
         cx.spawn(async move |_, cx| {
