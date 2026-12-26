@@ -34,6 +34,8 @@ pub struct Pretend {
     pub is_slow_to_tell: bool,
     /// Has no secrets at all, like Windows Hello before 2026.
     pub has_no_secrets: bool,
+    /// Has one for every website that asks.
+    pub has_all: bool,
 }
 
 impl Pretend {
@@ -111,12 +113,26 @@ impl Authenticator for Pretend {
         if ask.is_elsewhere {
             return Err(Error::Cancelled);
         }
-        let secret_for = AuthenticatorPrfInputs { eval: Some(salt(ask.secret_for)), eval_by_credential: None };
+        if self.has_all && ask.only.is_empty() && !self.passkeys().iter().any(|one| one.rp_id == ask.rp_id) {
+            self.create(&New {
+                rp_id: ask.rp_id,
+                rp_name: ask.rp_id,
+                user: b"made up",
+                username: "made up",
+                name: "Made up",
+                client_data: b"{}",
+                known: &[],
+                secret_for: b"",
+            })?;
+        }
+        let secret_for = ask
+            .secret_for
+            .map(|secret_for| AuthenticatorPrfInputs { eval: Some(salt(secret_for)), eval_by_credential: None });
         let request = get_assertion::Request {
             rp_id: ask.rp_id.into(),
             client_data_hash: hash(ask.client_data),
             allow_list: named(ask.only),
-            extensions: Some(get_assertion::ExtensionInputs { hmac_secret: None, prf: Some(secret_for) }),
+            extensions: Some(get_assertion::ExtensionInputs { hmac_secret: None, prf: secret_for }),
             options: get_assertion::Options { up: true, uv: true },
             pin_auth: None,
             pin_protocol: None,

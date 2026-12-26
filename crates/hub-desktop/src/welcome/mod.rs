@@ -12,7 +12,7 @@ use gpui_kit::component::input::OtpState;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Task, Window};
 use hub_app::{
-    Account, AskHub, TestAccount, copies_of, follow, online, test_account,
+    Account, AskHub, TestAccount, copies_of, follow, online, passkeys, test_account,
     words::{capital, explain},
 };
 use hub_client::{
@@ -27,7 +27,7 @@ use hub_client::{
 use crate::{
     code::{self, ChooseCode},
     desktop::Inside,
-    drives, passkeys,
+    drives,
     remember::{self, Known, Person, WayIn},
     updates,
 };

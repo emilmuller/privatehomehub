@@ -15,7 +15,7 @@ use hub_protocol::{
 use hub_wiki::Told;
 
 use crate::{
-    context,
+    context, impersonal,
     instructions::caution,
     knowledge::Shelf,
     secrecy::Secrecy,
@@ -104,6 +104,21 @@ pub async fn all_about(work: &Work, used: Used<'_>) -> Result<Option<Notes>, Fai
     Ok((!notes.text.is_empty()).then_some(notes))
 }
 
+/// What the AI hears when it uses something that it has never noted anything about, such as a website where it has just
+/// arrived for the first time. This is how it gets better at things that nobody has taught it.
+pub async fn worth_noting(work: &Work, topic: &Topic) -> Result<Option<String>, Failure> {
+    let own = work.account.own_shelf(work.is_private()).await?;
+    let known = own.wiki.instructions(&[topic.clone().into()], own.sight).await?;
+    if work.is_elsewhere() || known.iter().any(|told| !told.noted.trim().is_empty()) {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "[You have no notes about using this yet. When you are done here, write down with write_page and when_using \
+         “{topic}” where things are, the way that worked and what did not, so that you need fewer steps the next time. \
+         Write nothing about the person or about what you found.]"
+    )))
+}
+
 /// Where there can be a page about it, and what that is about: everything of this kind first.
 async fn pages(work: &Work, used: Used<'_>) -> Result<Vec<(Shelf, Vec<Topic>)>, Failure> {
     let account = &work.account;
@@ -176,7 +191,7 @@ pub async fn named(work: &Work, shelf: &Shelf, words: &str) -> Result<Option<Top
 }
 
 /// Whether the AI may note these words. `size` is how long the page would become.
-pub fn may_note(_: &Work, topic: &Topic, _: &[&str], size: usize) -> Result<(), Failure> {
+pub async fn may_note(work: &Work, topic: &Topic, words: &[&str], size: usize) -> Result<(), Failure> {
     if size > LONGEST {
         let name = topic.thing.as_deref().unwrap_or(&topic.part);
         return Err(Failure(format!(
@@ -184,7 +199,18 @@ pub fn may_note(_: &Work, topic: &Topic, _: &[&str], size: usize) -> Result<(), 
              you use that. Keep what saves you a detour, and leave out the rest"
         )));
     }
-    Ok(())
+    // A table is described where its database is, for the same people. What a website shows is only for one of them.
+    let note = words.join("\n");
+    if topic.as_table().is_some() || note.trim().is_empty() {
+        return Ok(());
+    }
+    match impersonal::in_the_way(&work.account, &work.talk.shown, &note).await? {
+        None => Ok(()),
+        Some(why) => Err(Failure(format!(
+            "This wasn't noted, because {why}. A page about a website only says how the site works, for everyone who \
+             uses it. Leave that out. What is about someone belongs on a page about them"
+        ))),
+    }
 }
 
 /// Tables that somebody has written about and that do not exist any more, in words for whoever changed the shape.

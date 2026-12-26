@@ -184,7 +184,8 @@ pub fn what_for(job: &str) -> AiUse {
         | "whether it was requested before"
         | "whether they want to share it"
         | "whether it fits those who will see it"
-        | "whether a step needs a yes" => AiUse::Small,
+        | "whether a step needs a yes"
+        | "whether a note is private" => AiUse::Small,
         _ => AiUse::Other,
     }
 }
