@@ -62,7 +62,8 @@ impl HowMuch {
         let mine = self.general("mine", level, household.most, |levels, level, cx| {
             levels.change(Whose::Mine, |settings| settings.level = level, cx);
         });
-        let mine = row(icon(Icon::Person), name(Whose::Mine), about(level), vec![mine], true, cx);
+        let words = format!("{}. Only you can change this", about(level));
+        let mine = row(icon(Icon::Person), name(Whose::Mine), words, vec![mine], true, cx);
 
         let shared = household.shared.level;
         let choice = match is_in_charge {
@@ -71,7 +72,8 @@ impl HowMuch {
             }),
             false => self.only_says(shared, cx),
         };
-        let shared = row(icon(Icon::Home), name(Whose::Household), about_shared(shared), vec![choice], false, cx);
+        let words = format!("{}. Only administrators can change this", about_shared(shared));
+        let shared = row(icon(Icon::Home), name(Whose::Household), words, vec![choice], false, cx);
 
         let most = is_in_charge.then(|| {
             let choice = self.general("most", household.most, Autonomy::WorksFreely, |levels, level, cx| {

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Hsla, ObjectFit, RenderImage, Rgba, SharedString, Task, Window, div, img, px, relative};
+use gpui_kit::{Context, Hsla, ObjectFit, RenderImage, Rgba, Role, SharedString, Task, Window, div, img, px, relative};
 use hub_ui::{ActiveStyle, StyledText, brought};
 
 /// In pixels of the screen, so that it is sharp on fine ones too.
@@ -84,7 +84,15 @@ impl Render for Drawing {
                 // A narrow one stands in the middle instead of filling the page.
                 let width = (ratio * HIGHEST).min(1.);
                 let frame = div().w(relative(width)).aspect_ratio(ratio).child(picture);
-                div().id("drawing").aria_label(about).w_full().flex().justify_center().child(frame).into_any_element()
+                div()
+                    .id("drawing")
+                    .role(Role::Image)
+                    .aria_label(about)
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(frame)
+                    .into_any_element()
             }
             Some(Err(())) => div().text_caption(&style).child(about).into_any_element(),
             None => div().w_full().h(px(180.)).into_any_element(),

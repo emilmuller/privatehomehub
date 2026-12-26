@@ -92,7 +92,7 @@ mod who;
 mod windows;
 pub mod words;
 
-pub use access::{AccessChip, Fact, stands};
+pub use access::{AccessChip, Fact, seen_sign, stands};
 pub use ai_sees::{AiSeesRows, AskAiSees};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
@@ -149,7 +149,7 @@ pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_not
 pub use search_field::{OpenSearch, SEARCH_ADD_ASK, search_field};
 pub use section::{
     AI_MODELS, ASSISTANT_MAY, BRING, Badges, CONNECTIONS, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
-    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
+    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Seen, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
     go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
 pub use share::{ToShare, hide_shared, share};

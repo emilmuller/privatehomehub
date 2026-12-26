@@ -13,12 +13,13 @@ mod options;
 mod page;
 mod settings;
 
-use hub_app::Section;
+use hub_app::{Section, Seen};
 use hub_ui::Icon;
 pub use settings::MAP_SETTINGS;
 
 pub const MAP: Section =
     Section::new(hub_map_ui::MAP, "Map", Icon::Named("map"), |window, cx| page::MapPage::of(window, cx).into())
+        .seen(Seen::Each)
         .about("Places, people, events and photos")
         .size(1180., 780.)
         .finds(page::find_everywhere);

@@ -5,7 +5,7 @@ use std::{fs, path::PathBuf};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Window, div, px};
-use hub_app::{Part, Section, own_folder};
+use hub_app::{Part, Section, Seen, own_folder};
 use hub_ui::{ActiveStyle, Card, Choice, DetailRows, Details, Icon, page, row};
 use hub_views::map::MapApp;
 use serde::{Deserialize, Serialize};
@@ -56,6 +56,7 @@ fn file(cx: &App) -> Option<PathBuf> {
 
 pub const MAP_SETTINGS: Section =
     Section::new("map-settings", "Map", Icon::Named("map"), |_, cx| cx.new(|_| MapSettings).into())
+        .seen(Seen::App)
         .setting()
         .parts(&[Part::of(DIRECTIONS, Icon::Named("directions"))]);
 
