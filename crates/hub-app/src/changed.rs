@@ -9,7 +9,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience,
-        changes::{CHANGES, Change, ChangedThing, Field, How, Said},
+        changes::{CHANGES, Change, ChangedThing, Field, How},
         search::Named,
     },
 };
@@ -206,22 +206,10 @@ pub async fn turn_back(session: Session, change: Uuid, is_undone: bool) -> Resul
     Ok((reverted.stayed > 0).then(|| "Parts of it stayed, because someone has changed them since.".into()))
 }
 
-/// All of it in one line, such as `Start: 6 January at 14:15 → 7 January at 10:00`.
-pub fn told(field: &Field) -> String {
-    let said = |said: &Said| said_in(said, region());
-    let name = &field.name;
-    match (&field.was, &field.became) {
-        (Some(was), Some(became)) => format!("{name}: {} → {}", said(was), said(became)),
-        (None, Some(became)) => format!("{name}: {}", said(became)),
-        (Some(was), None) => format!("{name}: {} (removed)", said(was)),
-        (None, None) => format!("{name} changed"),
-    }
-}
-
 /// What it said before is crossed out.
 fn marked(field: &Field, region: &Region, c: &Colors) -> Marked {
-    let was = field.was.as_ref().map(|said| said_in(said, region)).unwrap_or_default();
-    let became = field.became.as_ref().map(|said| said_in(said, region)).unwrap_or_default();
+    let was = field.was.as_ref().map(|said| said.told(region)).unwrap_or_default();
+    let became = field.became.as_ref().map(|said| said.told(region)).unwrap_or_default();
     let text = match (was.is_empty(), became.is_empty()) {
         (false, false) => format!("{was} → {became}"),
         (true, true) => "Changed".into(),
@@ -236,12 +224,4 @@ fn marked(field: &Field, region: &Region, c: &Colors) -> Marked {
         looks.push((was.len()..text.len() - became.len(), old(None)));
     }
     Marked::new(text).with_highlights(looks)
-}
-
-fn said_in(said: &Said, region: &Region) -> String {
-    match said {
-        Said::Text(text) => text.split_whitespace().collect::<Vec<_>>().join(" "),
-        Said::Day(day) => day.strftime("%-d %B %Y").to_string(),
-        Said::Time(at) => format!("{} at {}", at.strftime("%-d %B"), region.time(at.time())),
-    }
 }

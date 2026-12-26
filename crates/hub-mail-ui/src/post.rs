@@ -12,6 +12,7 @@ use hub_app::{
 use hub_client::protocol::{
     contacts::{CONTACTS, KNOWN},
     mail::{Change, Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, MailAccess, Mailbox, NewMail, Template},
+    notices::{Thing, ThingKind},
 };
 use hub_client::{Error, Session};
 use hub_ui::Icon;
@@ -392,6 +393,7 @@ fn tell(mail: NewMail, cx: &mut App) {
         says: Says::from(mail.from.called().to_owned(), subject, "New email"),
         open: Rc::new(move |cx| show_thread(thread, cx)),
         or: None,
+        thing: Some(Thing::new(ThingKind::Mail, thread)),
     };
     nudge(new, cx);
 }

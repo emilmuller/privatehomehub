@@ -262,7 +262,6 @@ pub fn beside(
     page: &CalendarPage,
     day: Date,
     photos: &DayPhotos,
-    left: f32,
     with_number: bool,
     window: &mut Window,
     cx: &mut Context<CalendarPage>,
@@ -308,7 +307,7 @@ pub fn beside(
     div()
         .absolute()
         .top(px(5.))
-        .left(px(left))
+        .left(px(5.))
         .flex()
         .items_center()
         .gap(px(1.))

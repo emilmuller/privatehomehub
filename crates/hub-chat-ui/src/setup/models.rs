@@ -2,15 +2,20 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
-use hub_client::protocol::ai::{Absence, AiModel, AiPrice, AiSettings, AiTrouble};
+use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Subscription, Window, div, px};
+use hub_client::protocol::ai::{AiModel, AiPrice, AiSettings};
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Card, Choice, Field, Icon, Picked, StyledText, in_order, menu, row, smooth,
+    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, Choice, Field, FormGroup, Icon, LineAbove, Picked, StyledText,
+    form_row, in_order, menu, note_width, row, section, smooth,
 };
-use hub_views::models;
+use hub_views::models::{
+    self, EFFORTS,
+    costs::short,
+    sources::runs_at_home,
+    troubles::{in_words, trouble},
+};
 
-use super::{Place, Setup, adding::short, heading, services::runs_at_home};
-use crate::made::EFFORTS;
+use super::{Place, Setup};
 
 /// How many tokens a model may get to read at once.
 const ROOMS: [u32; 7] = [16_000, 32_000, 64_000, 128_000, 200_000, 300_000, 1_000_000];
@@ -22,25 +27,6 @@ pub(super) struct Details {
     input: Entity<InputState>,
     output: Entity<InputState>,
     _typed: [Subscription; 2],
-}
-
-/// What is wrong with this model or with everything its provider has.
-fn trouble<'a>(model: &AiModel, troubles: &'a [AiTrouble]) -> Option<&'a AiTrouble> {
-    troubles.iter().find(|trouble| match &trouble.provider {
-        Some(provider) => *provider == model.provider,
-        None => trouble.model == model.name,
-    })
-}
-
-pub(super) fn in_words(why: Absence) -> &'static str {
-    match why {
-        Absence::Unreachable | Absence::Failed => "isn't responding",
-        Absence::NoCredit => "is out of credit",
-        Absence::PlanUsedUp => "has reached its usage limit",
-        Absence::KeyRefused => "rejected the API key",
-        Absence::SignedOut => "needs you to sign in again",
-        Absence::LimitReached => "is paused until next month because you've reached the limit",
-    }
 }
 
 impl Setup {
@@ -157,7 +143,6 @@ impl Setup {
 
     /// For people who like to decide everything themselves.
     fn details(&self, details: &Details, model: &AiModel, cx: &Context<Self>) -> AnyElement {
-        let style = cx.style();
         let set = |change: fn(&mut AiModel, usize)| {
             let (this, name) = (cx.weak_entity(), model.name.clone());
             move |index: usize, _: &mut Window, cx: &mut App| {
@@ -177,46 +162,20 @@ impl Setup {
         let provider =
             self.settings.ready().and_then(|all| all.providers.iter().find(|one| one.name == model.provider));
         let costs_something = model.price.is_some() || provider.is_none_or(|provider| !runs_at_home(provider));
-        let half = || div().flex_1().min_w(px(220.));
-        let text = |words: SharedString| div().text_caption(&style).child(words);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .px(px(16.))
-            .pt(px(4.))
-            .pb(px(18.))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(16.))
-                    .child(
-                        half().child(
-                            Choice::new("effort", efforts, effort)
-                                .label("Thinking")
-                                .on_pick(set(|model, index| model.effort = EFFORTS[index].0)),
-                        ),
-                    )
-                    .child(half().child(Choice::new("reads", rooms.collect(), room).label("Context window").on_pick(
-                        set(|model, index| {
-                            model.context_window = ROOMS[index];
-                            model.max_output = model.max_output.min(ROOMS[index] / 4);
-                        }),
-                    ))),
-            )
-            .when(costs_something, |all| {
-                all.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(16.))
-                        .child(half().child(Field::new(&details.input, "Input price ($ per million tokens)")))
-                        .child(half().child(Field::new(&details.output, "Output price ($ per million tokens)"))),
-                )
-            })
-            .child(text(format!("Model ID at {}: {}", model.provider, model.model).into()))
-            .into_any_element()
+        let effort = Choice::new("effort", efforts, effort)
+            .label("Thinking")
+            .on_pick(set(|model, index| model.effort = EFFORTS[index].0));
+        let reads = Choice::new("reads", rooms.collect(), room).label("Context window").on_pick(set(|model, index| {
+            model.context_window = ROOMS[index];
+            model.max_output = model.max_output.min(ROOMS[index] / 4);
+        }));
+        let id = div().min_w_0().truncate().text_color(cx.style().colors.text_secondary).child(model.model.clone());
+        let rows = FormGroup::new().in_card().child(effort).child(reads).when(costs_something, |rows| {
+            rows.child(Field::new(&details.input, "Input price ($ per million tokens)"))
+                .child(Field::new(&details.output, "Output price ($ per million tokens)"))
+        });
+        // They begin where the name of the model does.
+        div().pl(px(40.)).child(rows.child(form_row("Model ID", id, cx))).into_any_element()
     }
 
     /// Who steps in, in their order.
@@ -277,33 +236,30 @@ impl Setup {
         });
         let nobody =
             (count == 0).then(|| {
-                div().px(px(16.)).pt(px(14.)).text_body(&style).text_color(c.text_secondary).child(
+                div().px(CARD_EDGE).pt(px(12.)).text_note(&style).max_w(note_width(&style)).child(
                     "No fallback. If the model isn't available, the assistant retries a few times and then stops.",
                 )
             });
         let at_home = "Chats with a local model only fall back to other local models, unless you allow it in the chat.";
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(heading(
-                "Fallback models",
-                "Used in this order when a model isn't available or is out of credit. The reply shows which model \
+        section(
+            "Fallback models",
+            "Used in this order when a model isn't available or is out of credit. The reply shows which model \
                  wrote it.",
-                cx,
-            ))
-            .child(
-                Card::new().flush().child(smooth("standins").children(nobody).children(rows)).child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(14.))
-                        .px(px(16.))
-                        .py(px(12.))
-                        .children(add)
-                        .child(div().flex_1().min_w(px(260.)).text_caption(&style).child(at_home)),
-                ),
-            )
+            cx,
+        )
+        .child(
+            Card::new().flush().child(smooth("standins").children(nobody).children(rows)).child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(14.))
+                    .px(CARD_EDGE)
+                    .py(px(10.))
+                    .when(count > 0, |this| this.line_above(&style))
+                    .children(add)
+                    .child(div().flex_1().min_w(px(260.)).text_caption(&style).child(at_home)),
+            ),
+        )
     }
 }

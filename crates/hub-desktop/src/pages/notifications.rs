@@ -75,7 +75,7 @@ const REVEALS: [(Reveals, &str); 3] =
     [(Reveals::Everything, "Name and content"), (Reveals::Name, "Name only"), (Reveals::Nothing, "No name or content")];
 
 const HIDDEN_ANYWAY: &str = if cfg!(windows) {
-    "Content is always hidden on the lock screen, and names too while you share your screen in a call."
+    "To reply to a message in its notification, choose Name and content. Content is always hidden on the lock screen, and names too while you share your screen in a call."
 } else {
     "Names and content are always hidden while you share your screen in a call."
 };

@@ -13,8 +13,8 @@ use hub_client::{
 };
 use hub_elements_ui::links::safe_links;
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_content, heading,
-    open_one_beside, row, smooth,
+    ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_content, open_one_beside,
+    row, section, smooth,
 };
 use uuid::Uuid;
 
@@ -180,10 +180,9 @@ impl Render for SkillWindow {
                     )
                     .child(remove),
             )
-            .child(smooth("trouble").children(trouble))
+            .child(smooth("trouble").in_gap(px(14.)).children(trouble))
             .child(Card::new().child(text))
-            .child(heading("Version history", "Restore any earlier version.", cx))
-            .child(history);
+            .child(section("Version history", "Restore any earlier version.", cx).child(history));
         dialog_content(content, window, cx)
     }
 }

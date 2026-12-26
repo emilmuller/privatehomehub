@@ -905,7 +905,7 @@ struct ToolsAbove;
 struct InSide(Pixels);
 
 /// Says something to everything that is inside it, however deep that is and whenever it's drawn.
-struct Says<T>(T, AnyElement);
+pub(crate) struct Says<T>(pub(crate) T, pub(crate) AnyElement);
 
 impl<T: Clone + PartialEq + 'static> Element for Says<T> {
     type RequestLayoutState = ();

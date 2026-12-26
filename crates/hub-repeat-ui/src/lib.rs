@@ -15,8 +15,8 @@ use hub_app::{Account, Loaded};
 use hub_client::protocol::calendar::{Repeat, Shift, SpecialDay, TaskRepeat, When};
 use hub_dates::{common_repeats, describe_task, end_on, move_rule, rule, tidy_rule, without_end};
 use hub_ui::{
-    ActiveStyle, Asked, Button, Choice, DateField, Field, Icon, Kind, Picked, Style, StyledText, close_dialog,
-    date_state, dialog_buttons, high, open_dialog, switch,
+    Asked, Button, Choice, DateField, Field, FormGroup, Icon, Kind, Picked, Style, StyledText, close_dialog,
+    date_state, dialog_buttons, form_row, form_words, open_dialog, smooth, switch,
 };
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
 
@@ -309,14 +309,12 @@ impl RepeatChoice {
                 .on_click(cx.listener(move |this, _, _, cx| this.shift(by, cx)))
         };
         is_special.then(|| {
-            div()
+            let steps = div()
                 .flex()
-                .items_center()
                 .gap(px(8.))
                 .child(step("earlier", "One day earlier", Icon::ChevronLeft, -1))
-                .child(step("later", "One day later", Icon::ChevronRight, 1))
-                .child(div().pl(px(6.)).text_body(&cx.style()).child("One day earlier or later"))
-                .into_any_element()
+                .child(step("later", "One day later", Icon::ChevronRight, 1));
+            form_row("One day earlier or later", steps, cx).into_any_element()
         })
     }
 }
@@ -354,11 +352,7 @@ impl Preview {
     /// What it does, and for a task also what happens when somebody is late.
     fn show(&self, after_done: bool, is_task: bool, style: &Style) -> AnyElement {
         let c = &style.colors;
-        let late = match (is_task, after_done) {
-            (false, _) => None,
-            (true, false) => Some("If a task is missed, the next date replaces it."),
-            (true, true) => Some("The next due date is set when the task is completed. Until then, it stays overdue."),
-        };
+        let late = late(after_done, is_task);
         div()
             .flex()
             .flex_col()
@@ -381,20 +375,25 @@ impl Preview {
     }
 }
 
+/// What happens when somebody is late.
+fn late(after_done: bool, is_task: bool) -> Option<&'static str> {
+    match (is_task, after_done) {
+        (false, _) => None,
+        (true, false) => Some("If a task is missed, the next date replaces it."),
+        (true, true) => Some("The next due date is set when the task is completed. Until then, it stays overdue."),
+    }
+}
+
 /// Lets something end, and says when.
-fn end_fields(
+fn end_rows(
+    rows: FormGroup,
     ends: bool,
     end: &Entity<DatePickerState>,
     change: impl Fn(bool, &mut Window, &mut gpui_kit::App) + 'static,
     cx: &gpui_kit::App,
-) -> AnyElement {
-    div()
-        .flex()
-        .items_end()
-        .gap(px(12.))
-        .child(div().flex().h(high(36.)).items_center().child(switch("ends", "End date", ends, cx, change)))
-        .when(ends, |this| this.child(DateField::new(end, "Ends on")))
-        .into_any_element()
+) -> FormGroup {
+    let day = ends.then(|| DateField::new(end, "Ends on"));
+    rows.child(switch("ends", "End date", ends, cx, change)).child(smooth("end-date").children(day))
 }
 
 /// The last day that something gets if nobody has said which.
@@ -408,21 +407,26 @@ impl Render for RepeatChoice {
             let day = self.ends.unwrap_or_else(|| usual_end(self.starts()));
             self.end.update(cx, |end, cx| end.set_date(day, window, cx));
         }
-        let style = cx.style();
         let choice = self.choice(cx);
         if self.is_slim {
             return div().w_full().child(choice);
         }
-        let fields = div().flex().flex_col().w_full().gap(px(10.)).child(choice.label("Repeat"));
-        let Some(repeat) = &self.repeat else { return fields };
+        let rows = FormGroup::new();
+        let Some(repeat) = &self.repeat else { return div().w_full().child(rows.child(choice.label("Repeat"))) };
         let change = cx.listener(|this, on: &bool, _, cx| {
             this.ends = on.then(|| usual_end(this.starts()));
             this.end_moves = true;
             this.touched(cx);
         });
-        let end = end_fields(self.ends.is_some(), &self.end, move |on, window, cx| change(&on, window, cx), cx);
-        let preview = self.preview.as_ref().map(|preview| preview.show(repeat.after_done, self.is_task, &style));
-        fields.children(self.shifts(cx)).children(preview).child(end)
+        // The choice above it says already how it repeats.
+        let next = self.preview.as_ref().filter(|_| !repeat.after_done).map(|preview| preview.next_days());
+        let next = next.map(|days| form_words(format!("Next: {days}"), cx));
+        let late = late(repeat.after_done, self.is_task).map(|words| form_words(words, cx));
+        let rows = rows
+            .child(div().w_full().child(choice.label("Repeat")).children(next).children(late))
+            .children(self.shifts(cx));
+        let change = move |on, window: &mut Window, cx: &mut gpui_kit::App| change(&on, window, cx);
+        div().w_full().child(end_rows(rows, self.ends.is_some(), &self.end, change, cx))
     }
 }
 
@@ -463,8 +467,7 @@ impl Render for SpecialPicker {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(Field::new(&self.search, "Choose a special day").icon(Icon::Search))
-            .child(list)
+            .child(FormGroup::new().child(Field::new(&self.search, "Search").icon(Icon::Search).bare()).child(list))
             .child(dialog_buttons(cancel, div(), None, cx))
     }
 }

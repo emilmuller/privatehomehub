@@ -15,8 +15,8 @@ use hub_app::{
 use hub_client::protocol::{File, FileKind, homes::FILES};
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText as _, begin_lasso,
-    behind_lines, choose_button, high, home_sign, lasso, main_row, open_menu, progress_ring, pull_edge, pulled,
-    with_bar,
+    behind_lines, choose_button, empty_page_with, high, home_sign, lasso, main_row, open_menu, progress_ring,
+    pull_edge, pulled, with_bar,
 };
 use hub_views::file_order::{self, Column};
 use uuid::Uuid;
@@ -629,9 +629,9 @@ impl Explorer {
             _ => None,
         };
         let (group, picture) = group.unzip();
-        let sign = picture
-            .or(faces)
-            .unwrap_or_else(|| self.here.icon().size(px(40.)).text_color(c.text_tertiary).into_any_element());
+        let sign = picture.or(faces).unwrap_or_else(|| {
+            self.here.icon().size(px(40.)).text_color(c.text_tertiary.opacity(0.7)).into_any_element()
+        });
         let upload = self.folders.read(cx).target(&self.here).map(|target| {
             let uploads = self.uploads.clone();
             Button::new("upload-first", "Upload files").icon(Icon::Upload).on_click(move |_, window, cx| {
@@ -642,17 +642,8 @@ impl Explorer {
             let open = Button::new("open-group", "Open group").icon(Icon::Named("group"));
             open.on_click(move |_, window, cx| open_group(group, window, cx))
         });
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(8.))
-            .pt(px(110.))
-            .px(px(24.))
-            .child(sign)
-            .child(div().pt(px(8.)).text_subtitle(&style).text_center().child(title))
-            .child(div().text_body(&style).text_center().text_color(c.text_secondary).child(text))
+        empty_page_with(sign, title, text, cx)
+            .h_full()
             .child(div().flex().gap(px(8.)).pt(px(8.)).children(upload).children(open))
             .into_any_element()
     }

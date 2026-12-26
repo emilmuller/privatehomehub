@@ -7,7 +7,8 @@ use hub_colors::{Accent, Greys};
 use hub_ui::{
     AboutEffects, AccentColor, ActiveStyle, AppIcon, Appearance, Card, Choice as Dropdown, Effects, EffectsChoice,
     Icon, IconStyle, Notice, Picked, Pictured, ReadingFont, Segmented, StyledText, Swatch, Swatches, TextSize, Tone,
-    Transparency, about_effects, can_see_through_windows, effects_choice, live::Trouble, page, row, smooth, switch,
+    Transparency, about_effects, can_see_through_windows, effects_choice, live::Trouble, page, row, section, smooth,
+    switch,
 };
 
 use crate::look;
@@ -53,7 +54,6 @@ impl AppearancePage {
     /// Light or dark, each as a small window that looks like it.
     fn mode(&self, cx: &mut Context<Self>) -> Div {
         const MODES: [Appearance; 4] = [Appearance::System, Appearance::Sky, Appearance::Light, Appearance::Dark];
-        let style = cx.style();
         let selected = MODES.iter().position(|mode| mode == cx.global::<Appearance>());
         let options = [
             ("System", sample(DAY, [false, true], cx)),
@@ -66,12 +66,7 @@ impl AppearancePage {
             look::set_appearance(MODES[index], cx);
         });
         let notes = ["Set by your system", "Dark at night", "Always light", "Always dark"];
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(div().px(px(4.)).text_strong(&style).child("Mode"))
-            .child(pick.at_least(px(150.)).notes(notes))
+        section("Mode", "", cx).child(pick.at_least(px(150.)).notes(notes))
     }
 
     /// The icons of apps, each as a few of them.
@@ -96,12 +91,7 @@ impl AppearancePage {
             look::set_icon_style(STYLES[index].0, cx);
         });
         let notes = ["Full color", "Color on black", "No color", "Your accent color"];
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(div().px(px(4.)).text_strong(&style).child("Icon style"))
-            .child(pick.at_least(px(150.)).notes(notes))
+        section("Icon style", "", cx).child(pick.at_least(px(150.)).notes(notes))
     }
 
     fn windows(&self, window: &Window, cx: &mut Context<Self>) -> Card {

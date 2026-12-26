@@ -8,49 +8,12 @@ use hub_client::{
     protocol::ai::{AiEvent, Area, Autonomy, AutonomySettings, HouseholdAutonomy, Ideas},
 };
 use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, StyledText, Tone, row, switch};
+use hub_views::autonomy::{LEVELS, about, about_shared, area, name};
 
 use crate::{assistant::Assistant, mind::MIND};
 
-const LEVELS: [Autonomy; 4] = [Autonomy::OnlyWhenAsked, Autonomy::Suggests, Autonomy::HelpsOut, Autonomy::WorksFreely];
-
 /// Wide enough for the longest name of a level.
 const CHOICE: f32 = 190.;
-
-fn name(level: Autonomy) -> &'static str {
-    match level {
-        Autonomy::OnlyWhenAsked => "Only when asked",
-        Autonomy::Suggests => "Suggests",
-        Autonomy::HelpsOut => "Helps out",
-        Autonomy::WorksFreely => "Works freely",
-    }
-}
-
-fn about(level: Autonomy) -> &'static str {
-    match level {
-        Autonomy::OnlyWhenAsked => "Does nothing until someone asks",
-        Autonomy::Suggests => "Suggests one thing a day at most, and changes nothing before you accept",
-        Autonomy::HelpsOut => "Adds things and fills in what's missing a few times a day, and tells you about it",
-        Autonomy::WorksFreely => "Can also edit what's already there, day and night. You can undo every change",
-    }
-}
-
-fn area(area: Area) -> &'static str {
-    match area {
-        Area::Plans => "Calendars and lists",
-        Area::Files => "Files and albums",
-        Area::Mail => "Email folders and drafts",
-        Area::Messages => "Questions to people at home",
-        Area::Devices => "Lights and devices",
-    }
-}
-
-/// The same for what everyone at home shares.
-fn about_shared(level: Autonomy) -> String {
-    match level {
-        Autonomy::OnlyWhenAsked => about(level).into(),
-        _ => format!("{}. Also reads new posts and notes right away", about(level)),
-    }
-}
 
 /// Which of the settings on this page.
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -6,7 +6,7 @@ use hub_client::{
     Error,
     protocol::{AWAY, HubKey, StartByItself, clean_name},
 };
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth, wide};
 
 use crate::locate;
 
@@ -100,23 +100,13 @@ impl YourHome {
         let is_in_charge = me.role.is_in_charge();
         let front = |icon: Icon| icon.size(px(24.)).text_color(style.colors.text_secondary);
         let name = if is_in_charge {
-            let changed = self.new_name(cx).is_some() || self.saving;
-            div()
-                .flex()
-                .items_end()
-                .gap(px(12.))
-                .p(px(20.))
-                .child(div().flex_1().child(Field::new(&self.name, "Name").icon(Icon::Home)))
-                .when(changed, |this| {
-                    this.child(
-                        div().pb(px(4.)).child(
-                            Button::new("rename", "Save")
-                                .primary()
-                                .busy(self.saving)
-                                .on_click(cx.listener(|this, _, _, cx| this.rename(cx))),
-                        ),
-                    )
-                })
+            let save = (self.new_name(cx).is_some() || self.saving).then(|| {
+                let save = Button::new("rename", "Save").primary().busy(self.saving);
+                save.on_click(cx.listener(|this, _, _, cx| this.rename(cx))).into_any_element()
+            });
+            let field = div().w(wide(220.)).child(Field::new(&self.name, "Name").bare()).into_any_element();
+            let actions = [field].into_iter().chain(save).collect();
+            row(front(Icon::Home), "Name", "Everyone at home and in connected homes sees this name.", actions, true, cx)
         } else {
             row(front(Icon::Home), me.hub.name, "Only administrators can change this.", Vec::new(), true, cx)
         };
