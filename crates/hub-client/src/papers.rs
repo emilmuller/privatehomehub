@@ -1,16 +1,22 @@
 use hub_protocol::{
     Destination,
+    notices::Thing,
     papers::{Accept, NewPaper, Page, Paper},
 };
 use reqwest::Method;
 use uuid::Uuid;
 
-use crate::{Error, Session};
+use crate::{Error, Session, hub::read};
 
 impl Session {
     /// What was handed in by whoever is signed in, newest first.
     pub async fn papers(&self) -> Result<Vec<Paper>, Error> {
         self.get("/papers").await
+    }
+
+    /// The newest one that somebody finds in this place, such as a conversation by mail.
+    pub async fn paper_at(&self, place: &Thing) -> Result<Option<Uuid>, Error> {
+        read(self.send(Method::GET, "/papers/at", |request| request.query(place)).await?).await
     }
 
     pub async fn paper(&self, id: Uuid) -> Result<Paper, Error> {

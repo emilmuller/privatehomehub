@@ -14,11 +14,11 @@ use crate::{
     desk, drives,
     home::Home,
     look,
-    remember::{self, Person, WayIn},
+    remember::{self, WayIn},
     welcome::{Arrival, Welcome},
 };
 
-/// The first window. Shows the way in, and after that Home.
+/// The first window. Shows the way in, and after that Home, on a computer that has one.
 pub struct Desktop {
     backdrop: Entity<Backdrop>,
     stage: Stage,
@@ -34,19 +34,11 @@ enum Stage {
     Inside(Entity<Home>),
 }
 
-/// What the way in and Home tell the window.
-pub enum Going {
-    Inside(Account),
-    /// Out of the hub, and next time with whatever they chose.
-    Out,
-    /// Somebody who used this computer before takes over.
-    To(Person),
-    /// Somebody new to this computer takes over.
-    ToSomebody,
-}
+/// What the way in tells the window: somebody is in.
+pub struct Inside(pub Account);
 
 impl Desktop {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(arrival: Arrival, ready: Task<()>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::from(Style::follow_system(window, cx));
         subscriptions.push(cx.observe_global::<HomeLocation>(|_, cx| look::save(cx)));
         subscriptions.push(follow_window(window, cx));
@@ -61,8 +53,8 @@ impl Desktop {
         let stage = if is_in {
             Stage::Inside(Self::home(&backdrop, window, cx))
         } else {
-            let welcome = cx.new(|cx| Welcome::new(Arrival::Start, Task::ready(()), window, cx));
-            cx.subscribe_in(&welcome, window, Self::go).detach();
+            let welcome = cx.new(|cx| Welcome::new(arrival, ready, window, cx));
+            cx.subscribe_in(&welcome, window, Self::come_in).detach();
             // Whoever stays signed in is inside before they would see any of it.
             cx.observe_in(&welcome, window, |this, welcome, window, cx| {
                 if !welcome.read(cx).may_walk_in() && matches!(this.stage, Stage::Welcome(_)) {
@@ -83,56 +75,32 @@ impl Desktop {
         show_window_menu(window, cx);
         set_title(&cx.global::<Account>().me.hub.name.clone(), window);
         let backdrop = backdrop.clone();
-        let home = cx.new(|cx| Home::new(backdrop, window, cx));
-        cx.subscribe_in(&home, window, Self::go).detach();
-        home
+        cx.new(|cx| Home::new(backdrop, window, cx))
     }
 
-    fn go<V: 'static>(&mut self, _: &Entity<V>, going: &Going, window: &mut Window, cx: &mut Context<Self>) {
-        match going {
-            Going::Inside(account) => {
-                account.clone().enter(cx);
-                drives::settle(&account.session, cx);
-                let stays = desk::come_in(cx);
-                set_night(false, cx);
-                if !stays {
-                    return;
-                }
-                self.backdrop.update(cx, |backdrop, cx| backdrop.come_down(cx));
-                let home = Self::home(&self.backdrop, window, cx);
-                if let Stage::Welcome(welcome) = std::mem::replace(&mut self.stage, Stage::Inside(home)) {
-                    self.behind_us = Some(welcome);
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(PAGE).await;
-                        this.update(cx, |this, cx| {
-                            this.behind_us = None;
-                            cx.notify();
-                        })
-                    })
-                    .detach();
-                }
-                cx.notify();
-            }
-            Going::Out => {
-                let ready = sign_out(cx);
-                desk::leave(Arrival::SignedOut(None), ready, cx);
-            }
-            Going::To(person) => {
-                let ready = Self::step_aside(cx);
-                desk::leave(Arrival::Person(person.clone()), ready, cx);
-            }
-            Going::ToSomebody => {
-                let hub = Account::session(cx).hub().clone();
-                let ready = Self::step_aside(cx);
-                desk::leave(Arrival::Somebody(hub), ready, cx);
-            }
+    fn come_in(&mut self, _: &Entity<Welcome>, inside: &Inside, window: &mut Window, cx: &mut Context<Self>) {
+        let Inside(account) = inside;
+        account.clone().enter(cx);
+        drives::settle(&account.session, cx);
+        let stays = desk::come_in(cx);
+        set_night(false, cx);
+        if !stays {
+            return;
         }
-    }
-
-    /// Makes room for somebody else. Whoever does not want them to get in is signed out.
-    fn step_aside(cx: &mut Context<Self>) -> Task<()> {
-        let is_open = remember::way_in(&Account::session(cx)) == Some(WayIn::Open);
-        if is_open { Task::ready(()) } else { sign_out(cx) }
+        self.backdrop.update(cx, |backdrop, cx| backdrop.come_down(cx));
+        let home = Self::home(&self.backdrop, window, cx);
+        if let Stage::Welcome(welcome) = std::mem::replace(&mut self.stage, Stage::Inside(home)) {
+            self.behind_us = Some(welcome);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PAGE).await;
+                this.update(cx, |this, cx| {
+                    this.behind_us = None;
+                    cx.notify();
+                })
+            })
+            .detach();
+        }
+        cx.notify();
     }
 
     /// Back to the door. `ready` is done when whoever leaves has put their things away.
@@ -140,7 +108,7 @@ impl Desktop {
         set_title(crate::NAME, window);
         set_night(true, cx);
         let welcome = cx.new(|cx| Welcome::new(arrival, ready, window, cx));
-        cx.subscribe_in(&welcome, window, Self::go).detach();
+        cx.subscribe_in(&welcome, window, Self::come_in).detach();
         self.stage = Stage::Welcome(welcome);
         self.backdrop.update(cx, |backdrop, cx| backdrop.leave(window, cx));
         cx.notify();

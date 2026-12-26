@@ -7736,7 +7736,6 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "markdown",
- "resvg",
  "serde",
  "serde_json",
  "tracing",

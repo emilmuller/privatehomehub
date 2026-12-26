@@ -106,7 +106,7 @@ fn about_the_day(
     let style = cx.style();
     let c = &style.colors;
     let days = plans.iter().filter(|plan| plan.is_mark).enumerate().map(|(index, plan)| {
-        let shown = plan.occurrence.clone();
+        let (shown, tint) = (plan.occurrence.clone(), Tint::of(&plan.color, &style));
         div()
             .id(("mark", index))
             .flex()
@@ -116,10 +116,10 @@ fn about_the_day(
             .h(high(24.))
             .px(px(9.))
             .rounded_full()
-            .bg(Tint::of(&plan.color, &style).soft)
+            .bg(tint.soft)
             .text_caption(&style)
             .text_color(c.text)
-            .hover(|this| this.opacity(0.8))
+            .hover(|this| this.bg(tint.soft_hover))
             .on_click(cx.listener(move |this, _, window, cx| this.open(&shown, window, cx)))
             .children(plan.icon.as_ref().map(|icon| Picture::new(icon).size(px(15.))))
             .child(SharedString::from(plan.title.clone()))

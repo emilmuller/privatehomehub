@@ -1,27 +1,31 @@
-//! All the windows together: Home, where everybody starts, where a click leads, and what happens to everything when
-//! somebody leaves.
+//! All the windows together: how somebody gets in, where a click leads, and what happens to everything when they leave.
+//!
+//! Where widgets can lie on the desktop there is no Home: its things are there, and the pages are apps in the menu of the
+//! system. So the first window is only the door, which closes behind whoever comes in, and [`open_hub`] shows the search
+//! with everything that can be opened. Everywhere else Home takes the place of the door, and so it does on a tablet on the
+//! wall, see [`stand_on_wall`].
 
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowOptions, px, size};
+use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowBounds, WindowOptions, px, size};
 use hub_app::{
-    Account, Destination, Goal, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows,
-    count_window, follow_arrangement, is_opening, keep_in, keep_windows_for_later, online, open::ShowText, own_section,
-    reopen_windows, show, show_and, show_window, shown_in, usual_place, window_used_last,
+    Account, Destination, Goal, Openers, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows,
+    count_window, follow_arrangement, go_to, is_opening, keep_in, keep_windows_for_later, online, open::ShowText,
+    own_section, reopen_windows, show, show_and, show_window, shown_in, usual_place,
 };
 use hub_screens_ui::{Screens, Whereabouts, section_thing};
-use hub_ui::{close_dialogs, scroll_to_place};
+use hub_ui::{close_dialogs, on_desktop, scroll_to_place};
 
 use crate::{
     NAME, as_apps, assistant_panel, at_taskbar,
     desktop::{self, Desktop},
     floating, handing,
     home::front::opened,
-    menus,
+    intro, look, menus,
     pages::CUSTOMIZE,
     quick_add,
-    remember::{self, Known},
+    remember::{self, Known, Person, WayIn},
     screenshots, search, sections,
     sections::{creates, section, sections, thing},
     send_to,
@@ -46,7 +50,7 @@ enum Way {
     Hidden,
 }
 
-/// Home, if it is open.
+/// Home, or the door, if one of them is open.
 #[derive(Default)]
 struct Desk {
     home: Option<(AnyWindowHandle, WeakEntity<Desktop>)>,
@@ -56,20 +60,25 @@ struct Desk {
     wants_home: bool,
     /// What to do as soon as somebody is in.
     wanted: Option<Box<dyn FnOnce(&mut App)>>,
-    /// What to do in Home as soon as it is open.
-    waiting: Vec<Then>,
+    /// Who should come in through the door that opens next, or why it is there.
+    arrival: Option<(Arrival, Task<()>)>,
     /// Somebody comes in without a window.
     quiet: Option<Task<()>>,
     /// They are in, and the windows they had open come back when they open the app.
     is_quiet: bool,
+    /// Home fills the screen, whatever its place was before.
+    is_on_wall: bool,
 }
 
 impl Global for Desk {}
 
 pub fn init(cx: &mut App) {
-    cx.set_global(Desk::default());
+    let is_on_wall = look::is_on_wall(cx);
+    cx.set_global(Desk { is_on_wall, ..Desk::default() });
+    on_desktop::keep_free(is_on_wall, cx);
     cx.set_global(Things(sections::thing));
     cx.set_global(Ways(sections::way));
+    cx.set_global(Openers(handing::opener));
     cx.set_global(ShowText(hub_files_ui::show_sent));
     cx.observe_global::<Destination>(|cx| {
         // Taking it is a change too, which leads here once more.
@@ -85,8 +94,13 @@ pub fn init(cx: &mut App) {
         if cx.global::<SignedOut>().0 {
             cx.global_mut::<SignedOut>().0 = false;
             if Account::is_in(cx) {
+                // Nobody has to see it before they open the app.
+                let is_quiet = cx.global::<Desk>().is_quiet;
                 let ready = remember::lock(&Account::session(cx), cx);
-                leave(Arrival::SignedOut(Some("You've been signed out on this device.".into())), ready, cx);
+                go_out(Arrival::SignedOut(Some("You've been signed out on this device.".into())), ready, cx);
+                if !is_quiet {
+                    show_door(cx);
+                }
             }
         }
     })
@@ -103,13 +117,80 @@ pub fn init(cx: &mut App) {
 /// Whether there is something to see, or nobody has asked for it.
 pub fn has_arrived(cx: &App) -> bool {
     let desk = cx.global::<Desk>();
-    desk.home.is_some() || desk.quiet.is_some() || desk.is_quiet
+    desk.home.is_some() || desk.quiet.is_some() || Account::is_in(cx)
+}
+
+/// Whether this computer shows Home, because nothing can lie on its desktop.
+pub fn has_home(cx: &App) -> bool {
+    !on_desktop::has_place(cx)
+}
+
+/// What somebody gets who opens the hub, and nothing in particular. Until they are in, it is the door.
+pub fn open_hub(cx: &mut App) {
+    if has_home(cx) { show_home(cx) } else { when_in(show_front, cx) }
 }
 
 /// Brings Home to the front, or opens it. Until somebody is in, it is the door.
-pub fn show_home(cx: &mut App) {
+fn show_home(cx: &mut App) {
     cx.global_mut::<Desk>().wants_home = true;
     show_door(cx);
+}
+
+/// What there is without Home: the windows that somebody had, and over them the search with everything that can be opened.
+/// Whoever is here for the first time hears where to find things instead.
+fn show_front(cx: &mut App) {
+    const LONGEST: Duration = Duration::from_secs(5);
+
+    let has_windows = std::mem::take(&mut cx.global_mut::<Desk>().is_quiet) && reopen_windows(cx);
+    if intro::is_new(cx) {
+        return intro::open(cx);
+    }
+    if !has_windows {
+        return search::open(cx);
+    }
+    // Each of them comes to the front, which closes a small window.
+    let asked = Instant::now();
+    cx.spawn(async move |cx| {
+        while cx.update(|cx| is_opening(cx)) && asked.elapsed() < LONGEST {
+            cx.background_executor().timer(Duration::from_millis(30)).await;
+        }
+        cx.update(search::open);
+    })
+    .detach();
+}
+
+/// Shows what needs somebody.
+fn show_notices(cx: &mut App) {
+    if has_home(cx) { show_home(cx) } else { go_to(hub_day_ui::ATTENTION.id, cx) }
+}
+
+/// Makes a tablet on the wall of this computer, or a computer again: Home fills the screen, and nothing lies on the
+/// desktop.
+pub fn stand_on_wall(stands: bool, cx: &mut App) {
+    on_desktop::keep_free(stands, cx);
+    if stands {
+        cx.global_mut::<Desk>().is_on_wall = true;
+        show_home(cx);
+        fill_screen(true, cx);
+        return;
+    }
+    cx.global_mut::<Desk>().is_on_wall = false;
+    if has_home(cx) {
+        fill_screen(false, cx);
+    } else if let Some((home, _)) = cx.global::<Desk>().home.clone().filter(|_| Account::is_in(cx)) {
+        cx.defer(move |cx| drop(home.update(cx, |_, window, _| window.remove_window())));
+    }
+}
+
+fn fill_screen(fills: bool, cx: &mut App) {
+    let Some((home, _)) = cx.global::<Desk>().home.clone() else { return };
+    cx.defer(move |cx| {
+        let _ = home.update(cx, |_, window, _| {
+            if window.is_fullscreen() != fills {
+                window.toggle_fullscreen();
+            }
+        });
+    });
 }
 
 /// Lets people see the door, or what is in its place by now.
@@ -127,24 +208,6 @@ pub fn is_hidden(cx: &App) -> bool {
     cx.global::<Desk>().is_hidden
 }
 
-/// Does something in the window that somebody used last, and brings it to the front. Without any window, Home opens for it.
-pub fn in_a_window(then: Then, cx: &mut App) {
-    match window_used_last(cx) {
-        Some(window) => cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| {
-                window.activate_window();
-                then(window, cx);
-            });
-        }),
-        None => {
-            let desk = cx.global_mut::<Desk>();
-            desk.waiting.push(then);
-            desk.wants_home = true;
-            open_home(Way::InFront, cx);
-        }
-    }
-}
-
 fn open_home(way: Way, cx: &mut App) {
     let desk = cx.global_mut::<Desk>();
     if std::mem::replace(&mut desk.is_opening, true) {
@@ -154,10 +217,14 @@ fn open_home(way: Way, cx: &mut App) {
     // From here on it is up to the door who comes in.
     desk.quiet = None;
     let was_quiet = std::mem::take(&mut desk.is_quiet);
+    let (arrival, ready) = desk.arrival.take().unwrap_or((Arrival::Start, Task::ready(())));
+    let is_on_wall = desk.is_on_wall;
     let bounds = usual_place(HOME, size(px(1240.), px(820.)), cx);
+    let bounds = if is_on_wall { WindowBounds::Fullscreen(bounds.get_bounds()) } else { bounds };
     let options = hub_ui::app_window_options(NAME.into(), app_id(), bounds, size(px(340.), px(460.)));
     let options = WindowOptions { focus: way == Way::InFront, show: way != Way::Hidden, ..options };
-    let opening = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Desktop::new(window, cx)));
+    let opening =
+        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Desktop::new(arrival, ready, window, cx)));
     cx.spawn(async move |cx| {
         let opened = opening.await;
         cx.update(|cx| {
@@ -173,15 +240,18 @@ fn open_home(way: Way, cx: &mut App) {
                     if was_quiet && Account::is_in(cx) {
                         reopen_windows(cx);
                     }
-                    for then in std::mem::take(&mut cx.global_mut::<Desk>().waiting) {
-                        let _ = window.update(cx, |_, window, cx| then(window, cx));
-                    }
                 }
                 Err(error) => tracing::error!(%error, "the window could not be opened"),
             }
         });
     })
     .detach();
+}
+
+/// Whether Home or the door is on its way.
+#[cfg(target_os = "linux")]
+pub fn is_opening_home(cx: &App) -> bool {
+    cx.global::<Desk>().is_opening
 }
 
 /// Lets whoever uses this computer in without a window, so that messages and reminders come before anybody opens the app.
@@ -218,10 +288,14 @@ pub fn wait_quietly(cx: &mut App) {
 
 /// Does what somebody asked for from outside of the app, such as from the taskbar: now, or as soon as they are in.
 pub fn does(ask: Ask, cx: &mut App) {
-    let is_home = matches!(ask, Ask::Home);
+    // These two know what to do until somebody is in.
+    match ask {
+        Ask::Hub => return open_hub(cx),
+        Ask::Wall => return stand_on_wall(true, cx),
+        _ => {}
+    }
     let act = move |cx: &mut App| match ask {
-        // Until somebody is in, it is the door.
-        Ask::Home => show_home(cx),
+        Ask::Hub | Ask::Wall => {}
         Ask::Thing(key) => open(&key, cx),
         Ask::New(id) => make_new(&id, cx),
         Ask::Search => search::open(cx),
@@ -230,7 +304,7 @@ pub fn does(ask: Ask, cx: &mut App) {
         Ask::SendTo(files) => send_to::ask(files, cx),
         Ask::Open(handed) => handing::open(handed, cx),
     };
-    if is_home { act(cx) } else { when_in(act, cx) }
+    when_in(act, cx);
 }
 
 /// Does it now, or as soon as somebody is in.
@@ -275,7 +349,7 @@ pub fn open(key: &str, cx: &mut App) {
         opened(key, cx);
         show(thing, cx);
     } else {
-        show_home(cx);
+        open_hub(cx);
     }
 }
 
@@ -364,18 +438,19 @@ pub fn section_in(window: &Window, cx: &App) -> Option<&'static Section> {
 }
 
 /// Somebody came in: starts what every section does in the background, puts their windows back, and does what they came
-/// for. True if Home takes the place of the door. Otherwise that goes as soon as there is something else to see.
+/// for. True if Home takes the place of the door. Otherwise the door goes as soon as there is something else to see.
 pub fn come_in(cx: &mut App) -> bool {
     begin_to_use(cx);
     start_sections(cx);
+    let has_home = has_home(cx);
     let desk = cx.global_mut::<Desk>();
-    let (wanted, wants_home) = (desk.wanted.take(), desk.wants_home);
+    let (wanted, wants_home) = (desk.wanted.take(), desk.wants_home && has_home);
     let door = desk.home.as_ref().map(|(door, _)| *door);
     if let Some(door) = door.filter(|_| !wants_home) {
         count_window(door, false, cx);
     }
     let is_enough = if wanted.is_some() && !wants_home {
-        // They asked for one thing and get only that. The rest comes with Home.
+        // They asked for one thing and get only that. The rest comes when they open the hub.
         keep_windows_for_later(cx);
         cx.global_mut::<Desk>().is_quiet = true;
         true
@@ -386,9 +461,13 @@ pub fn come_in(cx: &mut App) -> bool {
         act(cx);
     }
     // Something that is no longer there leads Home, too.
-    let desk = cx.global_mut::<Desk>();
-    if std::mem::take(&mut desk.wants_home) || !is_enough {
-        desk.is_quiet = false;
+    let wants_home = std::mem::take(&mut cx.global_mut::<Desk>().wants_home);
+    if !has_home {
+        if !is_enough {
+            show_front(cx);
+        }
+    } else if wants_home || !is_enough {
+        cx.global_mut::<Desk>().is_quiet = false;
         if let Some(door) = door {
             count_window(door, true, cx);
         }
@@ -406,13 +485,13 @@ fn close(door: AnyWindowHandle, cx: &mut App) {
 
     let asked = Instant::now();
     cx.spawn(async move |cx| {
-        while cx.update(|cx| is_opening(cx) || cx.windows().len() < 2) && asked.elapsed() < LONGEST {
+        while cx.update(|cx| is_opening(cx) || on_desktop::other_windows(cx) < 2) && asked.elapsed() < LONGEST {
             cx.background_executor().timer(Duration::from_millis(30)).await;
         }
         let wants_home = cx.update(|cx| cx.global::<Desk>().wants_home);
         let _ = door.update(cx, |_, window, _| window.remove_window());
         if wants_home {
-            cx.update(show_home);
+            cx.update(open_hub);
         }
     })
     .detach();
@@ -425,7 +504,7 @@ fn start_sections(cx: &mut App) {
             start(cx);
         }
     }
-    hub_day_ui::tell_what_cannot_wait(show_home, cx);
+    hub_day_ui::tell_what_cannot_wait(show_notices, cx);
     follow_arrangement(cx);
     Screens::all(cx);
     menus::fill(cx);
@@ -434,14 +513,22 @@ fn start_sections(cx: &mut App) {
     screenshots::start(cx);
 }
 
-/// Somebody leaves. Nothing of theirs stays on the screen, in any window, and Home goes back to being the door. `ready`
-/// is done when they have put their things away.
-pub fn leave(arrival: Arrival, ready: Task<()>, cx: &mut App) {
-    // Whoever comes next finds the door. Nobody has to see it before they open the app.
-    if !go_out(arrival, ready, cx) && !cx.global::<Desk>().is_quiet {
-        show_home(cx);
-    }
-    cx.global_mut::<Desk>().is_quiet = false;
+/// Out of the hub, and next time with whatever they chose.
+pub fn sign_out(cx: &mut App) {
+    let ready = desktop::sign_out(cx);
+    go_out(Arrival::SignedOut(None), ready, cx);
+    show_door(cx);
+}
+
+/// Somebody who used this computer before takes over, or somebody new to it.
+pub fn switch_user(to: Option<Person>, cx: &mut App) {
+    let session = Account::session(cx);
+    let arrival = to.map_or_else(|| Arrival::Somebody(session.hub().clone()), Arrival::Person);
+    // Whoever does not want others to get in is signed out.
+    let is_open = remember::way_in(&session) == Some(WayIn::Open);
+    let ready = if is_open { Task::ready(()) } else { desktop::sign_out(cx) };
+    go_out(arrival, ready, cx);
+    show_door(cx);
 }
 
 /// The same when nobody is there. They come back with their code or their passkey.
@@ -449,24 +536,25 @@ pub fn lock(cx: &mut App) {
     let Some(person) = remember::known(&Account::session(cx)) else { return };
     let had_windows = !cx.windows().is_empty();
     let ready = desktop::sign_out(cx);
-    if !go_out(Arrival::Locked(person), ready, cx) && had_windows {
+    go_out(Arrival::Locked(person), ready, cx);
+    if cx.global::<Desk>().home.is_none() && had_windows {
         // Where there was something of theirs, they see how to get back to it.
         open_home(Way::Behind, cx);
     }
 }
 
-/// Closes everything. False if there is no Home that could be the door.
-fn go_out(arrival: Arrival, ready: Task<()>, cx: &mut App) -> bool {
+/// Nothing of whoever leaves stays on the screen, in any window. Home goes back to being the door, or else the next one that
+/// opens knows how it came to that. `ready` is done when they have put their things away.
+fn go_out(arrival: Arrival, ready: Task<()>, cx: &mut App) {
     close_own_windows(cx);
     floating::close_all(cx);
     at_taskbar::stop(cx);
     close_dialogs(cx);
     Account::leave(cx);
     let desk = cx.global_mut::<Desk>();
-    desk.waiting.clear();
+    desk.is_quiet = false;
     let Some((window, desktop)) = desk.home.clone() else {
-        ready.detach();
-        return false;
+        return desk.arrival = Some((arrival, ready));
     };
     // It was open, so it is again for whoever comes in.
     desk.wants_home = true;
@@ -475,5 +563,4 @@ fn go_out(arrival: Arrival, ready: Task<()>, cx: &mut App) -> bool {
             desktop.update(cx, |desktop, cx| desktop.to_the_door(arrival, ready, window, cx))
         });
     });
-    true
 }

@@ -15,7 +15,7 @@ actions!(
         Search,
         OpenSettings,
         ShowShortcuts,
-        ShowHome,
+        OpenHub,
         NewTab,
         CloseTab,
         CloseWindow,
@@ -32,12 +32,12 @@ actions!(
     ]
 );
 
-/// Opens the thing with this number on Home. The first one is Home itself.
+/// Opens the page with this number. Where there is Home, that is the first one.
 #[derive(Clone, PartialEq, Deserialize, Action)]
 #[action(namespace = app, no_json)]
 pub struct Go(pub usize);
 
-/// The keys for the things on Home, in their order.
+/// The keys for the pages, in their order.
 const PLACES: [&str; 9] = [
     main_key!("1"),
     main_key!("2"),
@@ -73,7 +73,7 @@ pub fn init(cx: &mut App) {
     bindings.extend(PLACES.iter().zip(0..).map(|(keys, number)| KeyBinding::new(keys, Go(number), None)));
     cx.bind_keys(bindings);
 
-    cx.on_action(|_: &ShowHome, cx| desk::show_home(cx));
+    cx.on_action(|_: &OpenHub, cx| desk::open_hub(cx));
     cx.on_action(|_: &Search, cx| search::open(cx));
     cx.on_action(|_: &OpenSettings, cx| when_in(cx, |cx| desk::open_settings(None, cx)));
     cx.on_action(|_: &BringBack, cx| when_in(cx, bring_back));
@@ -106,8 +106,8 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(|Go(number): &Go, cx| {
         let number = *number;
-        when_in(cx, move |cx| match number.checked_sub(1) {
-            None => desk::show_home(cx),
+        when_in(cx, move |cx| match number.checked_sub(dock::first_number(cx)) {
+            None => desk::open_hub(cx),
             Some(place) => {
                 if let Some(entry) = dock::all(cx).get(place) {
                     desk::open(&entry.key, cx);

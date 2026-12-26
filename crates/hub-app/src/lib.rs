@@ -85,7 +85,7 @@ pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use find_who::{AddWho, FindWho, Known, WhoPicked};
 pub use half_written::{half_written, keep_half_written};
-pub use handed::{Handed, HandedKind, Handles};
+pub use handed::{Handed, HandedKind, Handles, Openers, open_address};
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, keep_screen_on, longest_pause, stay_on};
 pub use kept::{keep, keep_in, kept, let_go};
@@ -99,7 +99,7 @@ pub use nudge::{
     About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, line, nudge, nudge_all, nudges,
     others_watch, reveals, take_back, tell_about, tells_about,
 };
-pub use online::{Online, ask_hub, follow, online, online_at_quit, run_with, runtime, soon};
+pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
 pub use own::{copies_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind, kind_in_words};
@@ -107,7 +107,7 @@ pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use section::{
     ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,
-    go_to_part, go_to_screen, go_to_screen_called, offer_access, set_badge, set_badges, when_badges,
+    go_to_part, go_to_screen, go_to_screen_called, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
 pub use share::{ToShare, access_words, hide_shared, share};
 pub use takes::Taker;
@@ -118,11 +118,11 @@ pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, 
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
-    count_window, follow_window, forget_window_set, frame, frame_on, gather, is_on_top, is_opening, is_test_copy,
-    keep_windows_for_later, new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set, own_section,
-    own_window, plain_frame, remember_window, reopen_windows, save_window_set, save_windows, show, show_and,
-    show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing, usual_place, when_none_is_left,
-    window_count, window_sets, window_used_last,
+    count_window, follow_window, forget_window_set, frame, frame_on, gather, is_home, is_looked_at, is_on_top,
+    is_opening, is_test_copy, keep_windows_for_later, new_tab, next_tab, on_windows_change, open_tab, open_window,
+    open_window_set, own_section, own_window, plain_frame, remember_window, reopen_windows, save_window_set,
+    save_windows, show, show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing,
+    usual_place, when_none_is_left, window_count, window_sets, window_used_last,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};

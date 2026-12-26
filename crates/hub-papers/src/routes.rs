@@ -1,11 +1,12 @@
 use axum::{
     Json, Router,
-    extract::{FromRef, Path, State},
+    extract::{FromRef, Path, Query, State},
     http::StatusCode,
     routing::{get, post},
 };
 use hub_protocol::{
     Destination,
+    notices::Thing,
     papers::{Accept, NewPaper, Page, Paper},
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
@@ -24,6 +25,7 @@ pub fn router(gate: Gate, papers: Papers) -> Router {
     Router::new()
         .route("/papers", get(all_papers).post(hand_in))
         .route("/papers/place", post(place))
+        .route("/papers/at", get(at))
         .route("/papers/{id}", get(paper).delete(remove))
         .route("/papers/{id}/pages", get(pages))
         .route("/papers/{id}/again", post(read_again))
@@ -59,6 +61,10 @@ async fn all_papers(State(papers): State<Papers>, me: SignedIn) -> Reply<Vec<Pap
 
 async fn place(State(papers): State<Papers>, me: SignedIn) -> Reply<Destination> {
     Ok(Json(papers.place(reader(&me)).await?))
+}
+
+async fn at(State(papers): State<Papers>, me: SignedIn, Query(place): Query<Thing>) -> Reply<Option<Uuid>> {
+    Ok(Json(papers.at(reader(&me), &place).await?))
 }
 
 async fn hand_in(

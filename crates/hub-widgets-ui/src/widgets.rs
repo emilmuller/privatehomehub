@@ -210,7 +210,7 @@ impl Widgets {
         let wanted: Vec<(Placed, Spot)> = self
             .all
             .iter()
-            .filter(|_| !self.is_off && has_place())
+            .filter(|_| !self.is_off && has_place(cx))
             .filter_map(|placed| {
                 let screen = screen_of(placed, &screens)?;
                 Some((*placed, Spot { screen: screen.id, bounds: placed.at.on(placed.extent.room(), screen.free) }))

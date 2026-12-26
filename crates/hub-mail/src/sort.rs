@@ -1,5 +1,5 @@
 //! Has the AI look at new mail: which part of the inbox it belongs into, what it is about in a line, whether somebody
-//! waits for an answer, and whether there is a date in it to remember.
+//! waits for an answer, and whether there is a date in it to remember. What the person sent is up to [`crate::awaiting`].
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -216,6 +216,7 @@ impl Mail {
             self.notices_changed(user);
         }
         self.read_whole(user, &store).await?;
+        self.look_back(user, &store).await?;
         self.notices_changed(user);
         Ok(())
     }

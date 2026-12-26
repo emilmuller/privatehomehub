@@ -200,8 +200,9 @@
 
     hub.is_design = value => designs.has(value);
 
-    /// Draws a saved element with what it is given. It gets nothing else.
+    /// Draws a saved element with what it is given.
     hub.draw = (draw, given, inside, state) => {
+        hub.remember(state);
         // A design that was handed over is still one.
         const again = value => {
             if (Array.isArray(value)) return value.map(again);

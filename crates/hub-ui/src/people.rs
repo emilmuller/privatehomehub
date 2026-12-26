@@ -13,7 +13,7 @@ use crate::{
     button::OnClick,
     faces::{Face, face},
     focus::KeyboardFocus,
-    motion::{Warm, blend, hovered},
+    motion::{Lights, Warm, blend, hovered},
     progress_ring_on,
     travel::{Travels, travels},
 };
@@ -496,9 +496,7 @@ impl RenderOnce for Profile {
         let style = cx.style();
         let radius = style.metrics.control_radius + px(4.);
         let focus = KeyboardFocus::of(&self.id, window, cx);
-        let hovered = hovered(&self.id, window, cx);
-        let lit = self.open || *hovered.read(cx);
-        let over = style.colors.subtle_hover;
+        let none = transparent_black();
         div()
             .id(self.id.clone())
             .role(Role::Button)
@@ -510,15 +508,9 @@ impl RenderOnce for Profile {
             .size(px(36.))
             .rounded(radius)
             .track_focus(&focus.handle)
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                });
-            })
             .child(Avatar::new(self.name.clone()).of(self.person).size(px(26.)))
             .children(focus.ring(radius, &style))
-            .warm(&self.id, lit, move |this, light| this.bg(blend(transparent_black(), over, light)))
+            .lights(self.open, [(none, none), (style.colors.subtle_hover, none)])
     }
 }
 

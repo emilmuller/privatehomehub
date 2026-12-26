@@ -1,13 +1,13 @@
 //! Everybody who shares where they are, for the page with the map, and what stays in sight for as long as somebody does it themselves.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString,
     Subscription, Task, Window, div, px,
 };
-use hub_app::{Hit, HomeLocation, words};
+use hub_app::{Deed, Front, Hit, HomeLocation, Live, LiveAbout, Says, end_live, every_minute, keep, show_live, words};
 use hub_client::messenger::{Address, Message, Position, Sharing};
 use hub_map_ui::{Looks, Marker, Pieces, SURE, Spot, Wish};
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, ListKeys, OnGlass, StyledText, glass, high, smooth};
@@ -333,6 +333,61 @@ impl SharingPill {
             (shared, ends)
         };
         Self { shared: Steady::new(say, cx) }
+    }
+}
+
+/// The same for as long as Home is not open: a pill at the edge of the screen, whatever program somebody uses.
+struct WhileShared {
+    /// Which one is there, and what it says.
+    shown: Option<(SharedString, SharedString)>,
+}
+
+/// Does so for as long as somebody is signed in.
+pub(crate) fn say_while_shared(cx: &mut App) {
+    keep(cx, |cx| {
+        let chats = Chats::of(cx);
+        cx.observe(&chats, |this: &mut WhileShared, _, cx| this.look(cx)).detach();
+        // The time that is left goes on without anybody doing anything.
+        cx.observe_self(WhileShared::look).detach();
+        every_minute(cx);
+        WhileShared { shown: None }
+    });
+}
+
+impl WhileShared {
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let shared = Chats::of(cx).read(cx).shared_by_me();
+        let ends: Option<Vec<Timestamp>> = shared.iter().map(|sharing| sharing.until).collect();
+        let until = ends.and_then(|ends| ends.into_iter().max());
+        let now = shared.first().map(|sharing| {
+            // Whoever closes it means this time, and not the next one.
+            let since = until.map_or_else(|| "live".to_owned(), |until| until.to_string());
+            let id = format!("sharing-{} {since}", sharing.from.mark());
+            (SharedString::from(id), left(until, &ZonedDateTime::now()))
+        });
+        if now == self.shown {
+            return;
+        }
+        let before = std::mem::replace(&mut self.shown, now.clone());
+        if let Some((id, _)) = before.filter(|(id, _)| now.as_ref().is_none_or(|(now, _)| now != id)) {
+            end_live(&id, cx);
+        }
+        let Some((id, ends)) = now else { return };
+        let me = shared[0].from;
+        let stop = move |cx: &mut App| {
+            let chats = Chats::of(cx);
+            shared.iter().for_each(|sharing| chats.read(cx).stop_sharing_location(sharing));
+        };
+        let says = Says::openly("Sharing your location", ends.clone());
+        let live = Live {
+            short: ends,
+            large_for: Duration::from_secs(5),
+            stays: true,
+            deeds: vec![Deed { name: "Stop".into(), icon: None, then: Rc::new(stop) }],
+            only_without_home: true,
+            ..Live::new(id, LiveAbout::Location, Front::Icon(Icon::Place), says, move |cx| show_on_map(Some(me), cx))
+        };
+        show_live(live, cx);
     }
 }
 

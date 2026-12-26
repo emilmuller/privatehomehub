@@ -10,9 +10,9 @@ use std::{any::Any, collections::HashMap, rc::Rc};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Global, GlobalElementId, InspectorElementId,
-    KeyDownEvent, LayoutId, MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea,
-    WindowId, canvas, div, fill, linear_color_stop, linear_gradient, point, px, size,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FontWeight, Global, GlobalElementId,
+    InspectorElementId, KeyDownEvent, LayoutId, MouseButton, Pixels, Point, Role, SharedString, Stateful, Window,
+    WindowControlArea, WindowId, div, fill, linear_color_stop, linear_gradient, point, px, size,
 };
 
 use crate::{
@@ -34,19 +34,13 @@ use crate::{
 };
 
 /// What a window has around its page.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq)]
 struct Around {
     /// How high the row of tabs is right now, see [`set_tabs`].
     tabs: Pixels,
     /// What a list on the left takes that stays while pages change, at the usual text size.
     rail: f32,
     has_menu: bool,
-    /// Whether what is drawn right now belongs to a page that has its tools above it, see [`Beneath`].
-    is_beneath: bool,
-    /// From where to where the list beside a page is that is drawn right now.
-    side: Option<(Pixels, Pixels)>,
-    /// How much has scrolled away behind these tools.
-    gone: Pixels,
 }
 
 impl Around {
@@ -76,8 +70,14 @@ fn around(window: &Window, cx: &App) -> Around {
     cx.try_global::<Windows>().and_then(|windows| windows.0.get(&id).copied()).unwrap_or_default()
 }
 
+/// Everything that asked what is [`around`] is drawn again for a change, so what stays the same isn't written.
 fn change_around(window: &Window, cx: &mut App, change: impl FnOnce(&mut Around)) {
-    change(cx.default_global::<Windows>().0.entry(window.window_handle().window_id()).or_default());
+    let before = around(window, cx);
+    let mut after = before;
+    change(&mut after);
+    if after != before {
+        cx.default_global::<Windows>().0.insert(window.window_handle().window_id(), after);
+    }
 }
 
 type DrawTabs = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -92,10 +92,15 @@ struct TabRow {
     springs: Springs,
 }
 
+/// Each is an entity of its own, so that only the tools of its own window are drawn again when something about it changes.
 #[derive(Default)]
-struct TabRows(HashMap<WindowId, TabRow>);
+struct TabRows(HashMap<WindowId, Entity<TabRow>>);
 
 impl Global for TabRows {}
+
+fn tab_row_of(window: &Window, cx: &App) -> Option<Entity<TabRow>> {
+    cx.try_global::<TabRows>()?.0.get(&window.window_handle().window_id()).cloned()
+}
 
 /// How high the row is, with the room below the tabs.
 fn tabs_high() -> Pixels {
@@ -110,27 +115,25 @@ pub fn set_tabs(
     cx: &mut App,
 ) {
     let draw: DrawTabs = Rc::new(draw);
-    let rows = &mut cx.default_global::<TabRows>().0;
-    match rows.get_mut(&window.window_handle().window_id()) {
-        Some(row) => (row.draw, row.is_open) = (draw, is_open),
-        None => {
-            let height = Spring::at(f32::from(is_open));
-            let row = TabRow { draw, is_open, height, springs: Springs::default() };
-            rows.insert(window.window_handle().window_id(), row);
-        }
+    if let Some(row) = tab_row_of(window, cx) {
+        row.update(cx, |row, cx| {
+            (row.draw, row.is_open) = (draw, is_open);
+            cx.notify();
+        });
+        return;
     }
-    // They are drawn by the page, which doesn't know that something changed.
-    window.refresh();
+    let height = Spring::at(f32::from(is_open));
+    let row = cx.new(|_| TabRow { draw, is_open, height, springs: Springs::default() });
+    cx.default_global::<TabRows>().0.insert(window.window_handle().window_id(), row);
 }
 
 fn tab_row(window: &mut Window, cx: &mut App) -> Option<Div> {
-    let id = window.window_handle().window_id();
-    let mut row = cx.default_global::<TabRows>().0.remove(&id)?;
-    row.springs.begin(cx);
-    let open = row.springs.send(&mut row.height, f32::from(row.is_open), GLIDE, 0.004).clamp(0., 1.);
-    row.springs.end(window);
-    let draw = row.draw.clone();
-    cx.global_mut::<TabRows>().0.insert(id, row);
+    let (draw, open) = tab_row_of(window, cx)?.draw(cx, |row, cx| {
+        row.springs.begin(cx);
+        let open = row.springs.send(&mut row.height, f32::from(row.is_open), GLIDE, 0.004).clamp(0., 1.);
+        row.springs.end(window);
+        (row.draw.clone(), open)
+    });
     change_around(window, cx, |around| around.tabs = tabs_high() * open);
     if open <= 0. {
         return None;
@@ -799,32 +802,31 @@ pub fn drag_area() -> impl IntoElement {
 
 /// A page: its tools at the top, and under them what it is about. All of it lies on one calmer place that goes up to the
 /// edges of the window, as in macOS.
-pub fn screen(toolbar: Toolbar, body: impl IntoElement, _: &App) -> Div {
+pub fn screen(toolbar: impl IntoElement, body: impl IntoElement, _: &App) -> Div {
     on_page(below(toolbar, body))
 }
 
-pub(crate) fn below(toolbar: Toolbar, body: impl IntoElement) -> Div {
+pub(crate) fn below(toolbar: impl IntoElement, body: impl IntoElement) -> Div {
     let body = div().flex().flex_1().min_h_0().w_full().child(WithBeside(body.into_any_element()));
     // The tools are drawn after the page, because they float over what scrolls there.
-    let tools = div().relative().flex_none().w_full().child(tools_veil()).child(toolbar);
-    div().size_full().flex().flex_col_reverse().child(Beneath(body.into_any_element())).child(tools)
+    let tools = div().flex_none().w_full().child(toolbar);
+    div().size_full().flex().flex_col_reverse().child(Says(ToolsAbove, body.into_any_element())).child(tools)
 }
 
-/// What a page has below its tools. A box in it that begins right there goes on behind them when somebody scrolls, see
-/// [`goes_behind`].
-struct Beneath(AnyElement);
+/// Said to what a page has below its tools. A box in it that begins right there goes on behind them when somebody scrolls,
+/// see [`goes_behind`].
+#[derive(Clone, PartialEq)]
+struct ToolsAbove;
 
-impl Beneath {
-    fn draw<T>(window: &mut Window, cx: &mut App, draw: impl FnOnce(&mut Window, &mut App) -> T) -> T {
-        let before = around(window, cx).is_beneath;
-        change_around(window, cx, |around| around.is_beneath = true);
-        let drawn = draw(window, cx);
-        change_around(window, cx, |around| around.is_beneath = before);
-        drawn
-    }
-}
+/// Said to what a list beside a page has in it, with its width. Rows that scroll get a line above them there, see
+/// [`scroll_edge`].
+#[derive(Clone, PartialEq)]
+struct InSide(Pixels);
 
-impl Element for Beneath {
+/// Says something to everything that is inside it, however deep that is and whenever it's drawn.
+struct Says<T>(T, AnyElement);
+
+impl<T: Clone + PartialEq + 'static> Element for Says<T> {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
@@ -843,7 +845,7 @@ impl Element for Beneath {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        (self.0.request_layout(window, cx), ())
+        (window.with_surroundings(self.0.clone(), |window| self.1.request_layout(window, cx)), ())
     }
 
     fn prepaint(
@@ -855,8 +857,7 @@ impl Element for Beneath {
         window: &mut Window,
         cx: &mut App,
     ) {
-        change_around(window, cx, |around| around.gone = px(0.));
-        Self::draw(window, cx, |window, cx| self.0.prepaint(window, cx));
+        window.with_surroundings(self.0.clone(), |window| self.1.prepaint(window, cx));
     }
 
     fn paint(
@@ -869,67 +870,15 @@ impl Element for Beneath {
         window: &mut Window,
         cx: &mut App,
     ) {
-        Self::draw(window, cx, |window, cx| self.0.paint(window, cx));
-    }
-}
-
-/// What a list beside a page has in it. Rows that scroll get a line above them there, see [`scroll_edge`].
-struct InSide(AnyElement);
-
-impl Element for InSide {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.0.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        (): &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.0.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        at: Bounds<Pixels>,
-        (): &mut (),
-        (): &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        change_around(window, cx, |around| around.side = Some((at.left(), at.right())));
-        self.0.paint(window, cx);
-        change_around(window, cx, |around| around.side = None);
+        window.with_surroundings(self.0.clone(), |window| self.1.paint(window, cx));
     }
 }
 
 /// How far a box that scrolls goes on behind the tools of its page, if it begins right below them.
 pub(crate) fn goes_behind(at: Bounds<Pixels>, window: &Window, cx: &App) -> Option<Pixels> {
     let height = tools_height(window, cx);
-    (around(window, cx).is_beneath && (at.top() - height).abs() < px(1.5)).then_some(height)
+    let is_beneath = window.surroundings::<ToolsAbove>().is_some();
+    (is_beneath && (at.top() - height).abs() < px(1.5)).then_some(height)
 }
 
 /// The part of a box where its bar can be: below the tools of the window, and not in its round corners.
@@ -946,32 +895,25 @@ pub(crate) fn clear_of_frame(at: Bounds<Pixels>, window: &Window, cx: &App) -> B
     Bounds::from_corners(point(at.left(), top), point(at.right(), bottom))
 }
 
-/// Says how much of such a box has scrolled away behind the tools.
-pub(crate) fn went_behind(gone: Pixels, window: &Window, cx: &mut App) {
-    change_around(window, cx, |around| around.gone = around.gone.max(gone));
-}
-
-/// Keeps tools easy to read while something is behind them. Before anything has scrolled there it is not there at all.
-fn tools_veil() -> impl IntoElement {
-    let paint = |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
-        let shown = (around(window, cx).gone / px(14.)).clamp(0., 1.);
-        if shown <= 0. {
-            return;
-        }
-        let style = cx.style();
-        let (page, line) = (style.colors.pane, style.colors.divider);
-        // Words that shine through between tabs look like a part of their names.
-        let least = if around(window, cx).tabs > px(0.) { 0.97 } else { 0.84 };
-        let veil = linear_gradient(
-            180.,
-            linear_color_stop(page.opacity(0.97 * shown), 0.),
-            linear_color_stop(page.opacity(least * shown), 1.),
-        );
-        window.paint_quad(fill(bounds, veil));
-        let edge = Bounds::new(point(bounds.left(), bounds.bottom() - px(1.)), size(bounds.size.width, px(1.)));
-        window.paint_quad(fill(edge, line.opacity(shown)));
-    };
-    canvas(|_, _, _| {}, paint).absolute().inset_0()
+/// Keeps the tools easy to read while such a box has something behind them. Before anything has scrolled there it is not
+/// there at all. `tools` is the part of them that is above the box, and `gone` how much of it is out of view above.
+pub(crate) fn tools_veil(tools: Bounds<Pixels>, gone: Pixels, window: &mut Window, cx: &App) {
+    let shown = (gone / px(14.)).clamp(0., 1.);
+    if shown <= 0. {
+        return;
+    }
+    let style = cx.style();
+    let (page, line) = (style.colors.pane, style.colors.divider);
+    // Words that shine through between tabs look like a part of their names.
+    let least = if around(window, cx).tabs > px(0.) { 0.97 } else { 0.84 };
+    let veil = linear_gradient(
+        180.,
+        linear_color_stop(page.opacity(0.97 * shown), 0.),
+        linear_color_stop(page.opacity(least * shown), 1.),
+    );
+    window.paint_quad(fill(tools, veil));
+    let edge = Bounds::new(point(tools.left(), tools.bottom() - px(1.)), size(tools.size.width, px(1.)));
+    window.paint_quad(fill(edge, line.opacity(shown)));
 }
 
 /// Puts something on the calmer place that a page is, together with its tools, see [`page_fill`].
@@ -983,11 +925,10 @@ pub fn on_page(content: impl IntoElement) -> Div {
 /// page, such as a search field. Before that there is none, because nothing has to be told apart. `at` is what scrolls,
 /// and `gone` how much of it is out of view above.
 pub(crate) fn scroll_edge(at: Bounds<Pixels>, gone: Pixels, window: &mut Window, cx: &mut App) {
-    let around = around(window, cx);
     let title_bar = cx.style().metrics.title_bar_height;
     let is_same = |a: Pixels, b: Pixels| (a - b).abs() < px(1.5);
-    let is_side = around.side.is_some_and(|(left, right)| is_same(at.left(), left) && is_same(at.right(), right));
-    let is_below_tools = is_same(at.top(), title_bar) || is_same(at.top(), title_bar + around.tabs);
+    let is_side = window.surroundings().is_some_and(|InSide(width)| is_same(at.size.width, *width));
+    let is_below_tools = is_same(at.top(), title_bar) || is_same(at.top(), tools_height(window, cx));
     if gone > px(0.) && (is_side || is_below_tools) {
         let color = cx.style().colors.divider;
         let line = Bounds::new(at.origin, size(at.size.width, px(1.)));
@@ -1124,7 +1065,7 @@ impl RenderOnce for Side {
         let list = div().relative().flex_none().w(px(width)).h_full().overflow_hidden();
         // A side list and a page are told apart by their tone, and two pages by a line.
         if !is_page {
-            return list.child(InSide(content));
+            return list.child(Says(InSide(px(width)), content));
         }
         let list = list.border_color(cx.style().colors.divider);
         let list = if edge == Edge::Left { list.border_r_1() } else { list.border_l_1() };

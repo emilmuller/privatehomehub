@@ -2,10 +2,10 @@ use gpui_kit::{Hsla, SharedString};
 use hub_app::words::many;
 use hub_calendar_ui::day;
 use hub_client::protocol::mail::{
-    Answer, Change, Doubt, Draft, Fits, FolderRole, Guest, Kind, Mail, Mailbox, Party, Place,
+    Answer, Change, Doubt, Draft, Fits, FolderRole, Guest, Kind, Mail, Mailbox, Party, Place, Reminder, ToDo,
 };
 use hub_ui::{Colors, Icon};
-use jiff::civil::Date;
+use jiff::{civil::Date, tz::TimeZone};
 
 use crate::when;
 
@@ -124,6 +124,26 @@ pub fn due(due: Date, today: Date) -> (String, Urgency) {
     }
 }
 
+/// What it means that something to do stands with a conversation, and what a tick does. `place` is the page of the
+/// assistant, which lists it as long as the conversation `is_in_inbox`.
+///
+/// `finder` is the assistant at the beginning of a sentence.
+pub fn about_to_do(to_do: &ToDo, is_in_inbox: bool, finder: &str, place: &str, today: Date) -> String {
+    if to_do.is_done {
+        return format!("Marked as done and removed from the to-dos under {place}. Uncheck it to add it back.");
+    }
+    let found = format!("{finder} found this to-do in the email.");
+    if !is_in_inbox {
+        return format!("{found} It isn't listed under {place}, because the email isn't in your inbox.");
+    }
+    let listed = format!("{found} It's listed under {place} until you mark it as done or archive the email.");
+    // The hub says so on the last day before, see `noticing.rs` of `hub-mail`.
+    match to_do.due {
+        Some(due) if (due - today).get_days() > 1 => format!("{listed} You'll get a reminder the day before it's due."),
+        _ => listed,
+    }
+}
+
 /// The title over what there is to do and what is new, and the line below it.
 pub fn overview(to_do: usize, new: usize) -> (String, String) {
     let new_mail = match new {
@@ -176,6 +196,7 @@ pub fn place(place: Place) -> (&'static str, Icon) {
         Place::ToDo => ("To do", Icon::Check),
         Place::Flagged => ("Flagged", Icon::Named("flag-it")),
         Place::Snoozed => ("Snoozed", Icon::Clock),
+        Place::Awaiting => ("Awaiting reply", Icon::Bell),
         Place::Label(_) => ("Label", Icon::Named("tag")),
         Place::Sent => ("Sent", Icon::Send),
         Place::Archive => ("Archive", Icon::Archive),
@@ -204,6 +225,7 @@ pub fn nothing(place: Place) -> (&'static str, &'static str) {
         Place::ToDo => ("Nothing to do", "Emails that ask you to do something show up here."),
         Place::Flagged => ("No flagged emails", "Flag emails to find them here."),
         Place::Snoozed => ("No snoozed emails", "Snoozed emails come back to the inbox at the time you choose."),
+        Place::Awaiting => ("Not waiting for replies", "Emails with a reminder show up here until someone replies."),
         Place::Label(_) => ("No emails with this label", "Drag emails here, or press L to label them."),
         Place::Sent => ("No sent emails", ""),
         Place::Archive => ("The archive is empty", "Archived emails show up here."),
@@ -259,6 +281,8 @@ pub fn done(change: Change, count: usize) -> Option<String> {
         Change::Sort(to) => Some(format!("New mail from this sender will show up in “{}”", kind(to))),
         Change::Snooze(Some(until)) => Some(format!("{} until {}", what("Snoozed"), when::until(until))),
         Change::Snooze(None) => Some(what("Unsnoozed")),
+        Change::Remind(Some(at)) => Some(format!("{} for {}", what("Reminder set"), when::until(at))),
+        Change::Remind(None) => Some(what("Reminder removed")),
         Change::Mute(true) => Some(what("Muted")),
         Change::Mute(false) => Some(what("Unmuted")),
         Change::Vouch(true) => Some(what("Marked as safe")),
@@ -269,6 +293,18 @@ pub fn done(change: Change, count: usize) -> Option<String> {
         | Change::Done(false)
         | Change::Vouch(false)
         | Change::Label { .. } => None,
+    }
+}
+
+/// When somebody has sent something, such as `Sent yesterday`.
+pub fn sent(reminder: &Reminder, today: Date) -> String {
+    let day = TimeZone::system().to_datetime(reminder.sent_at).date();
+    match (today - day).get_days() {
+        0 => "Sent today".into(),
+        1 => "Sent yesterday".into(),
+        2..=6 => day.strftime("Sent on %A").to_string(),
+        _ if day.year() == today.year() => day.strftime("Sent on %-d %B").to_string(),
+        _ => day.strftime("Sent on %-d %B %Y").to_string(),
     }
 }
 
@@ -359,12 +395,14 @@ pub fn leaves(place: Place, change: Change) -> bool {
         (Place::Trash, Change::Move(to)) => to != FolderRole::Trash,
         (Place::Inbox(_), Change::Move(to)) => to != FolderRole::Inbox,
         (Place::Snoozed, Change::Move(_) | Change::MoveTo(_) | Change::Snooze(None) | Change::Mute(true)) => true,
+        (Place::Awaiting, Change::Remind(None) | Change::Mute(true)) => true,
         (Place::Inbox(_) | Place::ToAnswer | Place::ToDo, Change::Snooze(until)) => until.is_some(),
         (Place::Inbox(_) | Place::ToAnswer | Place::ToDo, Change::Mute(on)) => on,
         (Place::Label(here), Change::Label { label, on }) => here == label && !on,
-        (Place::Flagged | Place::ToAnswer | Place::ToDo | Place::Sent | Place::Label(_), Change::Move(to)) => {
-            matches!(to, FolderRole::Spam | FolderRole::Trash)
-        }
+        (
+            Place::Flagged | Place::Awaiting | Place::ToAnswer | Place::ToDo | Place::Sent | Place::Label(_),
+            Change::Move(to),
+        ) => matches!(to, FolderRole::Spam | FolderRole::Trash),
         (Place::Folder(_), Change::Move(_)) => true,
         (Place::Folder(here), Change::MoveTo(to)) => here != to,
         (Place::Inbox(_) | Place::Archive | Place::Spam | Place::Trash, Change::MoveTo(_)) => true,
@@ -422,6 +460,23 @@ mod tests {
     }
 
     #[test]
+    fn a_to_do_says_where_it_is_listed_and_when_it_reminds() {
+        let today = jiff::civil::date(2027, 1, 12);
+        let said = |days: Option<i32>, is_done, is_in_inbox| {
+            let due = days.map(|days| today.checked_add(jiff::Span::new().days(days)).unwrap());
+            let to_do = ToDo { text: "Pay the bill".into(), due, is_done };
+            about_to_do(&to_do, is_in_inbox, "The assistant", "Assistant", today)
+        };
+        assert!(
+            said(None, false, true).ends_with("listed under Assistant until you mark it as done or archive the email.")
+        );
+        assert!(said(Some(4), false, true).ends_with("You'll get a reminder the day before it's due."));
+        assert!(!said(Some(1), false, true).contains("reminder"), "that day has come");
+        assert!(said(Some(4), false, false).ends_with("because the email isn't in your inbox."));
+        assert!(said(Some(4), true, true).starts_with("Marked as done"));
+    }
+
+    #[test]
     fn the_overview_begins_with_what_matters_most() {
         assert_eq!(overview(3, 1), ("3 things to do".into(), "1 new email.".into()));
         assert_eq!(overview(1, 0), ("1 thing to do".into(), "No new mail.".into()));
@@ -459,6 +514,7 @@ mod tests {
         assert!(leaves(Place::Label(label), Change::Label { label, on: false }));
         assert!(!leaves(Place::Label(label), Change::Label { label: Uuid::nil(), on: false }));
         assert!(leaves(Place::Snoozed, Change::Snooze(None)) && !leaves(inbox, Change::Snooze(None)));
+        assert!(leaves(Place::Awaiting, Change::Remind(None)) && !leaves(Place::Sent, Change::Remind(None)));
         assert!(leaves(Place::ToAnswer, Change::ToAnswer(false)) && !leaves(Place::Everywhere, Change::Flag(false)));
     }
 }

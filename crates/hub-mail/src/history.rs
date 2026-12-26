@@ -82,6 +82,7 @@ pub struct State {
     is_done: bool,
     muted: bool,
     snoozed_until: Option<SqlTimestamp>,
+    remind_at: Option<SqlTimestamp>,
     is_vouched: bool,
     labels: Vec<String>,
     /// Where most people would say that it is. There is no folder while the hub looks for where another program put it.
@@ -120,6 +121,7 @@ impl State {
             Change::ToAnswer(on) => differs(self.to_answer != before.to_answer, Did::NeedsReply(on)),
             Change::Done(on) => differs(self.is_done != before.is_done, Did::Done(on)),
             Change::Snooze(until) => differs(self.snoozed_until != before.snoozed_until, Did::Snoozed(until)),
+            Change::Remind(at) => differs(self.remind_at != before.remind_at, Did::Reminds(at)),
             Change::Label { .. } => self.labeled(before),
             // A new mail in a silent conversation goes where the others are.
             Change::Mute(on) if self.muted == before.muted => self.moved(before).filter(|_| on),
@@ -132,7 +134,7 @@ impl State {
 /// How these conversations are now.
 pub async fn states(tx: &mut PgConnection, threads: &[Uuid]) -> Result<Vec<State>> {
     Ok(sqlx::query_as(
-        "select t.id, t.unread, t.flagged, t.kind, t.to_answer, t.done_at is not null as is_done, t.muted, t.snoozed_until,
+        "select t.id, t.unread, t.flagged, t.kind, t.to_answer, t.done_at is not null as is_done, t.muted, t.snoozed_until, t.remind_at,
              exists (select from mails where thread = t.id and is_vouched) as is_vouched,
              array(select name from labels where id = any(t.labels) order by name) as labels,
              p.role, p.name as folder, coalesce(p.is_label, false) as is_label

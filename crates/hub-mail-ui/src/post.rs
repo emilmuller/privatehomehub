@@ -4,10 +4,10 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::{App, ClipboardItem, Context, Entity};
+use gpui_kit::{App, ClipboardItem, Context, Entity, Task};
 use hub_app::{
     About, Account, Deed, Front, Live, LiveAbout, Loaded, Nudge, Says, did_not_work, end_live, gone, keep, line, nudge,
-    on_change, online, set_badge, show_live, shows_live, went_wrong, words::many,
+    on_change, online, online_aside, set_badge, show_live, shows_live, went_wrong, words::many,
 };
 use hub_client::Session;
 use hub_client::protocol::{
@@ -92,9 +92,14 @@ impl Post {
         Loaded::fetch(cx, |this: &mut Self| &mut this.mailboxes, async move { session.mailboxes().await });
     }
 
+    /// Asks the hub for something. A page that opens only waits for it the first time: later there is what was there before.
+    fn ask<T: Send + 'static>(&self, cx: &App, call: impl Future<Output = T> + Send + 'static) -> Task<T> {
+        if self.mailboxes.ready().is_some() { online_aside(cx, call) } else { online(cx, call) }
+    }
+
     fn count(&self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.mail_counts().await });
+        let answer = self.ask(cx, async move { session.mail_counts().await });
         cx.spawn(async move |this, cx| {
             let Ok(counts) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
@@ -109,7 +114,7 @@ impl Post {
 
     fn load_labels(&self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.mail_labels().await });
+        let answer = self.ask(cx, async move { session.mail_labels().await });
         cx.spawn(async move |this, cx| {
             let Ok(labels) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
@@ -122,7 +127,7 @@ impl Post {
 
     fn load_templates(&self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.mail_templates().await });
+        let answer = self.ask(cx, async move { session.mail_templates().await });
         cx.spawn(async move |this, cx| {
             let Ok(templates) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
@@ -149,7 +154,7 @@ impl Post {
         self.asked += 1;
         let asked = self.asked;
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.mail_drafts().await });
+        let answer = self.ask(cx, async move { session.mail_drafts().await });
         // One that is there although the hub had deleted it by now is there because somebody took that back.
         let known: Vec<Uuid> = self.deleted.iter().filter(|(_, is_done)| **is_done).map(|(id, _)| *id).collect();
         cx.spawn(async move |this, cx| {
@@ -249,7 +254,7 @@ impl Post {
         }
         self.asks = true;
         let (session, find) = (Account::session(cx), FindNews { after: self.newest });
-        let answer = online(cx, async move { session.mail_news(&find).await });
+        let answer = self.ask(cx, async move { session.mail_news(&find).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {

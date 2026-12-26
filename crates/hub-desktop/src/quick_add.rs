@@ -13,7 +13,7 @@ use hub_app::{Account, half_written, keep_half_written};
 use hub_calendar_ui::{Quick, QuickEvent, fill_in};
 use hub_ui::{ActiveStyle, Button, Follows, Icon, Style, StyledText, high, progress_ring, region, smooth};
 
-use crate::{assistant_panel, desk, floating};
+use crate::{assistant_panel, desk, floating, single::Ask};
 
 actions!(quick_add, [Take, Leave, NextCalendar, LastCalendar]);
 
@@ -39,7 +39,7 @@ pub fn init(cx: &mut App) {
 /// Opens it, or closes it again.
 pub fn open(cx: &mut App) {
     if !Account::is_in(cx) {
-        return desk::show_home(cx);
+        return desk::does(Ask::QuickAdd, cx);
     }
     floating::toggle(KIND, size(WIDTH, HEIGHT), QuickAdd::new, cx);
 }

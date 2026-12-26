@@ -183,7 +183,7 @@ impl Screens {
         let zone = zone.clone();
         let (reach, viewer) = match rule.owner {
             None => (
-                Reach { audience: Audience::Home, own: &self.family, family: None, house },
+                Reach::new(Audience::Home, &self.family, &self.family, house),
                 Viewer { id: Uuid::nil(), name: String::new(), zone },
             ),
             Some((user, person)) => {
@@ -194,7 +194,7 @@ impl Screens {
                 };
                 let (id, name) = known.map(|person| (person.id, person.name)).unwrap_or_default();
                 let audience = person.map_or(Audience::Circle(user), |_| Audience::Private);
-                (Reach { audience, own: &own, family: Some(&self.family), house }, Viewer { id, name, zone })
+                (Reach::new(audience, &own, &self.family, house), Viewer { id, name, zone })
             }
         };
         if rule.in_a_row >= MOST_IN_A_ROW {

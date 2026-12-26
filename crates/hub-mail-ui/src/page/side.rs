@@ -17,7 +17,14 @@ fn takes(item: Stateful<Div>, change: Change, cx: &mut Context<MailPage>) -> Sta
 }
 
 impl MailPage {
-    pub(super) fn places(&self, mailboxes: &[Mailbox], window: &Window, cx: &mut Context<Self>) -> Side {
+    pub(super) fn places(mailboxes: Vec<Mailbox>, window: &mut Window, cx: &mut Context<Self>) -> Side {
+        let places = apart("mail-places", mailboxes, window, cx, |this, mailboxes, window, cx| {
+            this.all_places(mailboxes, window, cx)
+        });
+        side("mail-places", Edge::Left, PLACES, places, cx)
+    }
+
+    fn all_places(&self, mailboxes: &[Mailbox], window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let post = self.post.read(cx);
         let (counts, drafts, scheduled) = (post.counts, post.open_drafts().count(), post.scheduled().len());
         let labels = post.labels.clone();
@@ -57,6 +64,8 @@ impl MailPage {
             .on_drop(cx.listener(|this, dragged: &DraggedMail, window, cx| {
                 this.ask_until(dragged.threads.clone(), window.mouse_position(), window, cx);
             }));
+        // Most people have never set a reminder, and need no place for them.
+        let shows_awaiting = counts.awaiting > 0 || self.here == Here::In(Place::Awaiting);
         let questions = self.assistant.read(cx).questions(cx);
         let is_here = self.here == Here::Assistant && !is_searching;
         let mailbox = self.mailbox;
@@ -70,6 +79,7 @@ impl MailPage {
             Some(assistant),
             Some(item(INBOX, number(counts.for_you), cx)),
             Some(item(Place::ToAnswer, number(counts.to_answer), cx)),
+            shows_awaiting.then(|| item(Place::Awaiting, number(counts.awaiting), cx)),
             Some(item(Place::Flagged, None, cx)),
             Some(snoozed),
             Some(of_writing(Here::Drafts, "Drafts", Icon::Edit, drafts, cx)),
@@ -82,7 +92,9 @@ impl MailPage {
         ];
         let mut rows: Vec<(Here, SharedString)> = vec![(Here::Assistant, HomeAssistant::name(cx).into())];
         let of_place = |place: Place| (Here::In(place), words::place(place).0.into());
-        rows.extend([INBOX, Place::ToAnswer, Place::Flagged, Place::Snoozed].map(of_place));
+        rows.extend([INBOX, Place::ToAnswer].map(of_place));
+        rows.extend(shows_awaiting.then(|| of_place(Place::Awaiting)));
+        rows.extend([Place::Flagged, Place::Snoozed].map(of_place));
         rows.push((Here::Drafts, "Drafts".into()));
         rows.extend((scheduled > 0 || self.here == Here::Scheduled).then(|| (Here::Scheduled, "Scheduled".into())));
         rows.extend([Place::Sent, Place::Archive, Place::Spam, Place::Trash].map(of_place));
@@ -134,7 +146,7 @@ impl MailPage {
         };
         let on_key = cx.listener(Self::on_place_key);
         let on_key = move |key: ListKey<Here>, window: &mut Window, cx: &mut App| on_key(&key, window, cx);
-        let content = div().size_full().flex().flex_col().child(side_title(MAIL.name, tools, window, cx)).child(
+        let places = div().size_full().flex().flex_col().child(side_title(MAIL.name, tools, window, cx)).child(
             self.places
                 .over(div(), rows, Some(&here).filter(|_| !is_searching), on_key, cx)
                 .id("mail-places")
@@ -159,7 +171,7 @@ impl MailPage {
                 .children(boxes)
                 .child(add),
         );
-        side("mail-places", Edge::Left, PLACES, content, cx)
+        places.into_any_element()
     }
 
     /// One of the places, which are gone through with the arrow keys.

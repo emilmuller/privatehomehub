@@ -24,8 +24,9 @@ use uuid::Uuid;
 
 use crate::{
     Mail, MailError, Purpose, Reader, Result,
+    awaiting::follow_up,
     history::By,
-    store::{LONG, Store},
+    store::{LONG, MailboxRow, Store},
     text,
 };
 
@@ -333,10 +334,13 @@ impl Mail {
         let ids: Vec<Uuid> = to_do.iter().map(|line| line.id).collect();
         let mut replies = self.ideas(reader, &store, &ids).await?;
         let mut invitations = self.waiting_invitations(reader, &store, &ids).await?;
+        let mailboxes = store.mailboxes().await?;
         let to_do = to_do.into_iter().map(|line| {
             let invitation = invitations.remove(&line.id).map(|(mail, invitation)| (mail, Box::new(invitation)));
             // One question at a time.
-            let replies = replies.remove(&line.id).filter(|_| invitation.is_none()).unwrap_or_default();
+            let mut replies = replies.remove(&line.id).filter(|_| invitation.is_none()).unwrap_or_default();
+            let access = mailboxes.iter().find(|mailbox| mailbox.id == line.mailbox).map(MailboxRow::access);
+            replies.extend(follow_up(&line, access.unwrap_or(MailAccess::Off)));
             OverviewLine { replies, invitation, line }
         });
         Ok(Overview { to_do: to_do.collect(), news, newsletters })
@@ -386,13 +390,19 @@ impl Mail {
         let days = whens.iter().map(|when| when.start().date());
         let (Some(first), Some(last)) = (days.clone().min(), days.max()) else { return Ok(None) };
         let viewer = Viewer { user: reader.user, person: reader.person };
-        let calendars = self.0.setup.calendars.calendars(viewer).await?;
+        // Holidays, the moon and the weather keep nobody busy, and working them out takes a while.
+        let mut calendars = self.0.setup.calendars.calendars(viewer).await?;
+        calendars.retain(|calendar| calendar.details.content.has_events());
         let zone = self.zone().await;
+        // Without any, it would mean all of them.
+        if calendars.is_empty() {
+            return Ok(Some(Plans { zone, theirs: vec![] }));
+        }
         let request = AgendaRequest {
             from: first.saturating_sub(1.day()),
             to: last.min(first.saturating_add(FURTHEST.days())).saturating_add(2.days()),
             time_zone: zone.iana_name().unwrap_or("UTC").into(),
-            calendars: vec![],
+            calendars: calendars.iter().map(|calendar| calendar.id).collect(),
         };
         let agenda = self.0.setup.calendars.agenda(viewer, &request).await?;
         let theirs = agenda.occurrences.into_iter().filter(|plan| {
