@@ -262,7 +262,10 @@ pub(crate) fn fit(window: &mut Window, cx: &mut App) {
     let is_new = pane.much != much;
     pane.much = much;
     #[cfg(target_os = "windows")]
-    windows_11::fit(&mut pane, is_new, &style_of(pane.by_night, cx), window);
+    {
+        let style = style_of(pane.by_night, cx);
+        windows_11::fit(&mut pane, is_new, &style, window);
+    }
     #[cfg(target_os = "macos")]
     if is_new {
         use gpui_kit::WindowBackgroundAppearance::{Blurred, Opaque};

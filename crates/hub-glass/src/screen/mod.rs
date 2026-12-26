@@ -1,9 +1,9 @@
-//! Makes a whole window out of glass: the desktop and other windows are seen through it, soft in the middle, and clear
-//! and bent at its round edge.
+//! Frosted glass for parts of a window, such as its sidebar: the desktop and other windows shine through it as soft colors.
+//! It also makes the corners of a window rounder than Windows does.
 //!
 //! Windows does all of that while it puts together the screen, so it is live, it goes along when the window is moved,
 //! and nobody records anything. It lies below what the window draws. The window has to leave out what should be seen
-//! through, and adds the tone and the light on the edge itself.
+//! through, and draws the line around itself.
 //!
 //! This rests on functions that Windows has for itself, see [`private`]. Where one of them is missing there is an error,
 //! and the window needs something else to lie on.
@@ -11,7 +11,6 @@
 
 mod effects;
 mod private;
-mod rim;
 
 use std::{
     cell::{OnceCell, RefCell},
@@ -24,9 +23,9 @@ use windows::{
     UI::{
         Color,
         Composition::{
-            CompositionGradientBrush, CompositionMappingMode, CompositionRoundedRectangleGeometry, CompositionStretch,
-            CompositionSurfaceBrush, CompositionVisualSurface, Compositor, ContainerVisual,
-            Desktop::DesktopWindowTarget, SpriteVisual, Visual,
+            CompositionBrush, CompositionEffectFactory, CompositionMappingMode, CompositionRadialGradientBrush,
+            CompositionRoundedRectangleGeometry, CompositionStretch, CompositionSurfaceBrush, CompositionVisualSurface,
+            Compositor, ContainerVisual, Desktop::DesktopWindowTarget, SpriteVisual, Visual,
         },
     },
     Win32::{
@@ -63,20 +62,18 @@ use windows_numerics::{Vector2, Vector3};
 
 use self::{
     effects::{blur, factory, given, through},
-    private::Others,
-    rim::{Rim, as_it_is},
+    private::{Asking, Others},
 };
-use crate::{Edge, Through};
+use crate::Through;
 
 /// How the glass of a window looks. Lengths are in pixels of the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
-    /// How round the corners are. A window without round corners has no round edge.
+    /// How round the corners are.
     pub radius: f32,
-    pub edge: Edge,
-    /// How soft what is behind becomes, as the standard deviation of a blur. There is less of it at the edge.
+    /// How soft what is behind becomes, as the standard deviation of a blur.
     pub blur: f32,
-    /// What the glass does to light and colors. There is less of that at the edge, too.
+    /// What the glass does to light and colors.
     pub through: Through,
     /// How dark the shadow is in its corners, where 1 goes with the one that Windows gives to the window in use.
     pub shadow: f32,
@@ -103,6 +100,22 @@ impl ScreenGlass {
         let mut pane = self.0.borrow_mut();
         if pane.look == look { Ok(()) } else { pane.build(look) }
     }
+
+    /// Which parts of the window show something of the glass, in pixels from its upper left corner. Windows does nothing
+    /// for the others. Without any it is the whole window, as in the beginning.
+    pub fn only(&self, parts: &[RECT]) -> Result<()> {
+        let mut pane = self.0.borrow_mut();
+        if pane.parts == parts {
+            return Ok(());
+        }
+        let is_as_many = pane.parts.len() == parts.len();
+        pane.parts = parts.to_vec();
+        if is_as_many {
+            return pane.fit(place_of(pane.window));
+        }
+        let look = pane.look;
+        pane.build(look)
+    }
 }
 
 impl Drop for ScreenGlass {
@@ -123,6 +136,7 @@ impl Drop for ScreenGlass {
 struct Shared {
     compositor: Compositor,
     device: IDCompositionDesktopDevice,
+    asking: Asking,
     _queue: Option<DispatcherQueueController>,
 }
 
@@ -173,15 +187,18 @@ impl Shared {
             // SAFETY: the function is there for as long as the program, and is called on this thread.
             unsafe { SetWinEventHook(event, event, None, Some(on_other_order), 0, 0, WINEVENT_OUTOFCONTEXT) };
         }
-        Ok(Self { compositor, device, _queue: queue })
+        Ok(Self { compositor, device, asking: Asking::new()?, _queue: queue })
     }
 }
 
 struct Pane {
     window: HWND,
     look: Look,
+    parts: Vec<RECT>,
     shared: Rc<Shared>,
     others: Others,
+    /// The same at a fraction of its size. Nobody sees the difference once it is blurred, and it is much less work.
+    small: Others,
     layers: Option<Layers>,
     root: ContainerVisual,
     _target: DesktopWindowTarget,
@@ -196,8 +213,11 @@ impl Pane {
         let root = shared.compositor.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
         target.SetRoot(&root)?;
-        let others = Others::new(&shared.device, screens(), hidden_from(window, &in_order()))?;
-        let mut pane = Self { window, look, shared, others, layers: None, root, _target: target };
+        let hidden = hidden_from(window, &in_order());
+        let picture = |less| Others::new(&shared.asking, &shared.device, screens(), less, hidden.clone());
+        let (others, small) = (picture(1)?, picture(LESS)?);
+        let parts = Vec::new();
+        let mut pane = Self { window, look, parts, shared, others, small, layers: None, root, _target: target };
         pane.build(look)?;
         Ok(pane)
     }
@@ -207,11 +227,13 @@ impl Pane {
         crate::set_radius(self.window.0 as isize, look.radius);
         // SAFETY: only asks.
         let unit = unsafe { GetDpiForWindow(self.window) } as f32 / 96.;
-        let layers = Layers::new(&self.shared, &self.others.visual, look, unit)?;
-        let children = self.root.Children()?;
-        children.RemoveAll()?;
-        children.InsertAtTop(&layers.all)?;
-        self.layers = Some(layers);
+        let layers = Layers::new(&self.shared.compositor, self, unit)?;
+        self.root.Children()?.InsertAtTop(&layers.all)?;
+        // Both changes are seen in the same frame.
+        let before = self.layers.replace(layers);
+        if let Some(before) = &before {
+            self.root.Children()?.Remove(&before.all)?;
+        }
         self.fit(place_of(self.window))
     }
 
@@ -224,7 +246,7 @@ impl Pane {
             && inside.right > 0
             && inside.bottom > 0
         {
-            layers.fit(at, (inside.right, inside.bottom), screens())?;
+            layers.fit(at, inside, &self.parts, screens())?;
         }
         // SAFETY: there is nothing to it.
         unsafe { self.shared.device.Commit() }
@@ -232,13 +254,18 @@ impl Pane {
 
     /// Shows everything without these windows.
     fn leave_out(&mut self, windows: Vec<HWND>) -> Result<()> {
-        if self.others.show(screens(), windows)? {
+        // Both have to know.
+        if self.small.show(screens(), windows.clone())? | self.others.show(screens(), windows)? {
             // SAFETY: there is nothing to it.
             unsafe { self.shared.device.Commit()? };
         }
         Ok(())
     }
 }
+
+/// How many pixels of the screen become one before they are blurred, in each direction. With more than this, thin lines
+/// would flicker.
+const LESS: i32 = 4;
 
 /// How the glass is put together, from the back to the front.
 struct Layers {
@@ -248,88 +275,162 @@ struct Layers {
     shape: CompositionRoundedRectangleGeometry,
     /// What Windows shows of the window, whose corners are less round.
     cut: CompositionRoundedRectangleGeometry,
-    rim: Option<Rim>,
-    /// The part of the screen that is behind the window, and a little more for the blur.
-    screen: CompositionVisualSurface,
+    corners: Vec<Corner>,
+    frosted: Vec<Frosted>,
     margin: i32,
-    seen: SpriteVisual,
-    /// What that is in. Windows closes a visual when the one around it goes, also while somebody still has it.
-    _around: ContainerVisual,
-    soft: CompositionVisualSurface,
-    middle: Middle,
 }
 
 impl Layers {
-    fn new(shared: &Shared, others: &Visual, look: Look, unit: f32) -> Result<Self> {
-        let compositor = &shared.compositor;
+    fn new(compositor: &Compositor, pane: &Pane, unit: f32) -> Result<Self> {
+        let look = pane.look;
         let all = compositor.CreateContainerVisual()?;
-        let glass = compositor.CreateContainerVisual()?;
         let shape = compositor.CreateRoundedRectangleGeometry()?;
         shape.SetCornerRadius(Vector2 { X: look.radius, Y: look.radius })?;
-        let band = if look.radius > 0. { look.edge.width } else { 0. };
         let cut = compositor.CreateRoundedRectangleGeometry()?;
         cut.SetOffset(Vector2 { X: FRAME, Y: 0. })?;
         cut.SetCornerRadius(Vector2 { X: ROUND * unit, Y: ROUND * unit })?;
-        let mut rim = None;
-        if band >= 1. {
+        let glass = compositor.CreateContainerVisual()?;
+        let mut corners = Vec::new();
+        if look.radius > 0. {
             glass.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
-            let edge = Rim::new(compositor, others, &look)?;
-            glass.Children()?.InsertAtTop(&edge.all)?;
-            // Outside of our corners is the screen as it is, over what Windows draws at the top of a window by itself.
             let outside = compositor.CreateContainerVisual()?;
             outside.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
             outside.SetClip(&compositor.CreateGeometricClipWithGeometry(&cut)?)?;
-            let clear = compositor.CreateSpriteVisual()?;
-            clear.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
-            clear.SetBrush(&as_it_is(compositor, &edge.behind)?)?;
-            outside.Children()?.InsertAtTop(&clear)?;
-            for corner in shadows(compositor, look.radius, look.shadow)? {
-                outside.Children()?.InsertAtTop(&corner)?;
+            for at in [[0., 0.], [1., 0.], [0., 1.], [1., 1.]] {
+                let corner = Corner::new(compositor, &pane.others.visual, at, &look)?;
+                outside.Children()?.InsertAtTop(&corner.all)?;
+                corners.push(corner);
             }
             all.Children()?.InsertAtTop(&outside)?;
-            rim = Some(edge);
         }
         all.Children()?.InsertAtTop(&glass)?;
 
-        let screen = compositor.CreateVisualSurface()?;
-        screen.SetSourceVisual(others)?;
-        let effect = through("Through", look.through, blur("Blur", look.blur.max(0.1), given("Screen")));
-        let brush = factory(compositor, &effect)?.CreateBrush()?;
-        brush.SetSourceParameter(&HSTRING::from("Screen"), &as_it_is(compositor, &screen)?)?;
-        let seen = compositor.CreateSpriteVisual()?;
-        seen.SetBrush(&brush)?;
-        // A picture of something begins where that begins, but this begins somewhere around the window.
-        let around = compositor.CreateContainerVisual()?;
-        around.Children()?.InsertAtTop(&seen)?;
-        let soft = compositor.CreateVisualSurface()?;
-        soft.SetSourceVisual(&around)?;
-        let middle = Middle::new(compositor, &soft, look.radius.max(band), band)?;
-        glass.Children()?.InsertAtTop(&middle.all)?;
+        let soft = blur("Blur", (look.blur / LESS as f32).max(0.1), given("Screen"));
+        let effect = factory(compositor, &through("Through", look.through, soft))?;
+        let mut frosted = Vec::new();
+        for _ in 0..pane.parts.len().max(1) {
+            let part = Frosted::new(compositor, &pane.small.visual, &effect)?;
+            glass.Children()?.InsertAtTop(&part.all)?;
+            frosted.push(part);
+        }
         let margin = (look.blur * 3.).ceil() as i32;
-        Ok(Self { all, glass, shape, cut, rim, screen, margin, seen, _around: around, soft, middle })
+        Ok(Self { all, glass, shape, cut, corners, frosted, margin })
     }
 
-    fn fit(&self, at: POINT, (width, height): (i32, i32), screens: RECT) -> Result<()> {
-        let size = Vector2 { X: width as f32, Y: height as f32 };
-        let on_screens = |x: i32, y: i32| Vector2 { X: (x - screens.left) as f32, Y: (y - screens.top) as f32 };
-        // There is nothing beyond the screens, and a blur would make that dark.
-        let left = (at.x - self.margin).max(screens.left);
-        let top = (at.y - self.margin).max(screens.top);
-        let right = (at.x + width + self.margin).min(screens.right).max(left + 1);
-        let bottom = (at.y + height + self.margin).min(screens.bottom).max(top + 1);
-        let around = Vector2 { X: (right - left) as f32, Y: (bottom - top) as f32 };
-        self.screen.SetSourceOffset(on_screens(left, top))?;
-        self.screen.SetSourceSize(around)?;
-        self.seen.SetOffset(Vector3 { X: (left - at.x) as f32, Y: (top - at.y) as f32, Z: 0. })?;
-        self.seen.SetSize(around)?;
-        self.soft.SetSourceSize(size)?;
+    /// `window` is its inside, and `at` is where on the screen that begins.
+    fn fit(&self, at: POINT, window: RECT, parts: &[RECT], screens: RECT) -> Result<()> {
+        let size = Vector2 { X: window.right as f32, Y: window.bottom as f32 };
         self.all.SetSize(size)?;
         self.glass.SetSize(size)?;
         self.shape.SetSize(size)?;
         self.cut.SetSize(Vector2 { X: (size.X - 2. * FRAME).max(0.), Y: (size.Y - FRAME).max(0.) })?;
-        self.middle.fit(size)?;
-        self.rim.as_ref().map_or(Ok(()), |rim| rim.fit(on_screens(at.x, at.y), size))
+        let on_screens = Vector2 { X: (at.x - screens.left) as f32, Y: (at.y - screens.top) as f32 };
+        self.corners.iter().try_for_each(|corner| corner.fit(on_screens, size))?;
+        let parts = if parts.is_empty() { &[window] } else { parts };
+        self.frosted.iter().zip(parts).try_for_each(|(frosted, part)| frosted.fit(at, *part, self.margin, screens))
     }
+}
+
+/// One part of the window that is frosted glass.
+struct Frosted {
+    all: SpriteVisual,
+    /// The part of the small screen that is behind it, and a little more for the blur.
+    screen: CompositionVisualSurface,
+    seen: SpriteVisual,
+    /// What that is in. Windows closes a visual when the one around it goes, also while somebody still has it.
+    around: ContainerVisual,
+    soft: CompositionVisualSurface,
+}
+
+impl Frosted {
+    fn new(compositor: &Compositor, small: &Visual, effect: &CompositionEffectFactory) -> Result<Self> {
+        let screen = compositor.CreateVisualSurface()?;
+        screen.SetSourceVisual(small)?;
+        let brush = effect.CreateBrush()?;
+        brush.SetSourceParameter(&HSTRING::from("Screen"), &as_it_is(compositor, &screen)?)?;
+        let seen = compositor.CreateSpriteVisual()?;
+        seen.SetBrush(&brush)?;
+        let around = compositor.CreateContainerVisual()?;
+        around.Children()?.InsertAtTop(&seen)?;
+        let soft = compositor.CreateVisualSurface()?;
+        soft.SetSourceVisual(&around)?;
+        let large = compositor.CreateSurfaceBrushWithSurface(&soft)?;
+        large.SetStretch(CompositionStretch::Fill)?;
+        let all = compositor.CreateSpriteVisual()?;
+        all.SetBrush(&large)?;
+        Ok(Self { all, screen, seen, around, soft })
+    }
+
+    fn fit(&self, at: POINT, part: RECT, margin: i32, screens: RECT) -> Result<()> {
+        let less = LESS;
+        // There is nothing beyond the screens, and a blur would make that dark. It begins and ends at whole pixels of the
+        // small screen, so that what stands still behind a window also does in the glass while that is moved.
+        let span = |from: i32, to: i32, first: i32, last: i32| {
+            let begin = (from - margin - first).max(0) / less;
+            let end = (to + margin - first).min(last - first).div_euclid(less).max(begin + 1);
+            (begin as f32, (end - begin) as f32, (from - first) as f32 / less as f32 - begin as f32)
+        };
+        let (left, width, x) = span(at.x + part.left, at.x + part.right, screens.left, screens.right);
+        let (top, height, y) = span(at.y + part.top, at.y + part.bottom, screens.top, screens.bottom);
+        let around = Vector2 { X: width, Y: height };
+        self.screen.SetSourceOffset(Vector2 { X: left, Y: top })?;
+        self.screen.SetSourceSize(around)?;
+        self.seen.SetSize(around)?;
+        self.around.SetSize(around)?;
+        let size = Vector2 { X: (part.right - part.left) as f32, Y: (part.bottom - part.top) as f32 };
+        self.soft.SetSourceOffset(Vector2 { X: x, Y: y })?;
+        self.soft.SetSourceSize(Vector2 { X: size.X / less as f32, Y: size.Y / less as f32 })?;
+        self.all.SetOffset(Vector3 { X: part.left as f32, Y: part.top as f32, Z: 0. })?;
+        self.all.SetSize(size)
+    }
+}
+
+/// What is outside of our round corner and still inside of the one that Windows cuts: the screen as it is, over what
+/// Windows draws at the top of a window by itself, and the shadow of the window.
+struct Corner {
+    all: ContainerVisual,
+    /// Which one it is, from the left and from the top.
+    at: [f32; 2],
+    behind: CompositionVisualSurface,
+    radius: f32,
+}
+
+impl Corner {
+    fn new(compositor: &Compositor, others: &Visual, at: [f32; 2], look: &Look) -> Result<Self> {
+        let [right, down] = at;
+        let radius = look.radius;
+        let size = Vector2 { X: radius, Y: radius };
+        let all = compositor.CreateContainerVisual()?;
+        all.SetSize(size)?;
+        all.SetOffset(Vector3 { X: -radius * right, Y: -radius * down, Z: 0. })?;
+        all.SetRelativeOffsetAdjustment(Vector3 { X: right, Y: down, Z: 0. })?;
+        let behind = compositor.CreateVisualSurface()?;
+        behind.SetSourceVisual(others)?;
+        behind.SetSourceSize(size)?;
+        for brush in [as_it_is(compositor, &behind)?.cast()?, shadow(compositor, at, look)?.cast::<CompositionBrush>()?]
+        {
+            let sprite = compositor.CreateSpriteVisual()?;
+            sprite.SetSize(size)?;
+            sprite.SetBrush(&brush)?;
+            all.Children()?.InsertAtTop(&sprite)?;
+        }
+        Ok(Self { all, at, behind, radius })
+    }
+
+    fn fit(&self, window: Vector2, size: Vector2) -> Result<()> {
+        let [right, down] = self.at;
+        let from = |begin, length, end| begin + (length - self.radius) * end;
+        self.behind.SetSourceOffset(Vector2 { X: from(window.X, size.X, right), Y: from(window.Y, size.Y, down) })
+    }
+}
+
+/// A picture that begins in the upper left corner and is as large as it is.
+fn as_it_is(compositor: &Compositor, picture: &CompositionVisualSurface) -> Result<CompositionSurfaceBrush> {
+    let brush = compositor.CreateSurfaceBrushWithSurface(picture)?;
+    brush.SetStretch(CompositionStretch::None)?;
+    brush.SetHorizontalAlignmentRatio(0.)?;
+    brush.SetVerticalAlignmentRatio(0.)?;
+    Ok(brush)
 }
 
 /// How round Windows makes the corners of what it shows of a window, in units. It says 8, but 6 is what it does, which is
@@ -340,129 +441,22 @@ const FRAME: f32 = 1.;
 
 /// Windows cuts the corners of a window less than ours are round, and its shadow begins only there. This is the shadow
 /// between the two, as dark as the one that it goes on with.
-fn shadows(compositor: &Compositor, radius: f32, much: f32) -> Result<Vec<SpriteVisual>> {
+fn shadow(compositor: &Compositor, [right, down]: [f32; 2], look: &Look) -> Result<CompositionRadialGradientBrush> {
     /// How dark it is right at the glass and at the corner of the window, above and below.
     const ABOVE: [f32; 2] = [0.07, 0.045];
     const BELOW: [f32; 2] = [0.18, 0.14];
-    let corners = [(0., 0., ABOVE), (1., 0., ABOVE), (0., 1., BELOW), (1., 1., BELOW)];
-    let made = corners.into_iter().map(|(right, down, dark)| {
-        let middle = |far: f32| radius * (1. - far);
-        let brush = compositor.CreateRadialGradientBrush()?;
-        brush.SetMappingMode(CompositionMappingMode::Absolute)?;
-        brush.SetEllipseCenter(Vector2 { X: middle(right), Y: middle(down) })?;
-        let corner = radius * std::f32::consts::SQRT_2;
-        brush.SetEllipseRadius(Vector2 { X: corner, Y: corner })?;
-        for (place, dark) in [(1. / std::f32::consts::SQRT_2, dark[0]), (1., dark[1])] {
-            let color = Color { A: (dark * much * 255.) as u8, R: 0, G: 0, B: 0 };
-            brush.ColorStops()?.Append(&compositor.CreateColorGradientStopWithOffsetAndColor(place, color)?)?;
-        }
-        let sprite = compositor.CreateSpriteVisual()?;
-        sprite.SetSize(Vector2 { X: radius, Y: radius })?;
-        sprite.SetOffset(Vector3 { X: -radius * right, Y: -radius * down, Z: 0. })?;
-        sprite.SetRelativeOffsetAdjustment(Vector3 { X: right, Y: down, Z: 0. })?;
-        sprite.SetBrush(&brush)?;
-        Ok(sprite)
-    });
-    made.collect()
-}
-
-/// The soft part of the glass. Towards the edge there is less and less of it.
-struct Middle {
-    all: ContainerVisual,
-    /// Each piece shows its part of the same picture, from this share of the window on.
-    pieces: Vec<(CompositionSurfaceBrush, Vector2, Vector2)>,
-}
-
-impl Middle {
-    /// The edge is `band` wide and goes around the corners in a curve with this radius. There is none with 0.
-    fn new(compositor: &Compositor, soft: &CompositionVisualSurface, radius: f32, band: f32) -> Result<Self> {
-        let all = compositor.CreateContainerVisual()?;
-        all.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
-        let mut pieces = Vec::new();
-        // Start and length of each third, in pixels and as a share of the window.
-        let corner = if band > 0. { radius } else { 0. };
-        let thirds = [(0., 0., corner, 0.), (corner, 0., -2. * corner, 1.), (-corner, 1., corner, 0.)];
-        for (row, (top, top_share, height, height_share)) in thirds.into_iter().enumerate() {
-            for (column, (left, left_share, width, width_share)) in thirds.into_iter().enumerate() {
-                let is_middle = (row, column) == (1, 1);
-                if corner <= 0. && !is_middle {
-                    continue;
-                }
-                let picture = as_it_is(compositor, soft)?;
-                let sprite = compositor.CreateSpriteVisual()?;
-                sprite.SetOffset(Vector3 { X: left, Y: top, Z: 0. })?;
-                sprite.SetRelativeOffsetAdjustment(Vector3 { X: left_share, Y: top_share, Z: 0. })?;
-                sprite.SetSize(Vector2 { X: width, Y: height })?;
-                sprite.SetRelativeSizeAdjustment(Vector2 { X: width_share, Y: height_share })?;
-                if is_middle {
-                    sprite.SetBrush(&picture)?;
-                } else {
-                    let brush = compositor.CreateMaskBrush()?;
-                    brush.SetSource(&picture)?;
-                    brush.SetMask(&fade(compositor, [column, row], radius, band)?)?;
-                    sprite.SetBrush(&brush)?;
-                }
-                all.Children()?.InsertAtTop(&sprite)?;
-                pieces.push((picture, Vector2 { X: left, Y: top }, Vector2 { X: left_share, Y: top_share }));
-            }
-        }
-        Ok(Self { all, pieces })
-    }
-
-    fn fit(&self, size: Vector2) -> Result<()> {
-        for (picture, from, share) in &self.pieces {
-            picture.SetOffset(Vector2 { X: -(from.X + share.X * size.X), Y: -(from.Y + share.Y * size.Y) })?;
-        }
-        Ok(())
-    }
-}
-
-/// How much there is of the soft part in one of the outer pieces: nothing at the very edge, and all of it where the glass
-/// is flat. Each of `at` is 0, 1 or 2, from left to right and from top to bottom.
-fn fade(compositor: &Compositor, at: [usize; 2], radius: f32, band: f32) -> Result<CompositionSurfaceBrush> {
-    let is_corner = !at.contains(&1);
-    let brush: CompositionGradientBrush = if is_corner {
-        // Around the middle of the corner.
-        let brush = compositor.CreateRadialGradientBrush()?;
-        let middle = |at| if at == 0 { radius } else { 0. };
-        brush.SetEllipseCenter(Vector2 { X: middle(at[0]), Y: middle(at[1]) })?;
-        brush.SetEllipseRadius(Vector2 { X: radius, Y: radius })?;
-        brush.cast()?
-    } else {
-        // From the inside to the outside.
-        let brush = compositor.CreateLinearGradientBrush()?;
-        let [from, to] = [0., radius].map(|outward| {
-            let place = |at| match at {
-                0 => radius - outward,
-                1 => 0.,
-                _ => outward,
-            };
-            Vector2 { X: place(at[0]), Y: place(at[1]) }
-        });
-        brush.SetStartPoint(from)?;
-        brush.SetEndPoint(to)?;
-        brush.cast()?
-    };
+    let [glass, corner] = if down > 0. { BELOW } else { ABOVE };
+    let radius = look.radius;
+    let brush = compositor.CreateRadialGradientBrush()?;
     brush.SetMappingMode(CompositionMappingMode::Absolute)?;
-    const STEPS: usize = 6;
-    for step in 0..=STEPS {
-        let share = step as f32 / STEPS as f32;
-        let much = 1. - share * share * (3. - 2. * share);
-        let color = Color { A: (much * 255.) as u8, R: 255, G: 255, B: 255 };
-        let place = 1. - band / radius * (1. - share);
+    brush.SetEllipseCenter(Vector2 { X: radius * (1. - right), Y: radius * (1. - down) })?;
+    let far = radius * std::f32::consts::SQRT_2;
+    brush.SetEllipseRadius(Vector2 { X: far, Y: far })?;
+    for (place, dark) in [(1. / std::f32::consts::SQRT_2, glass), (1., corner)] {
+        let color = Color { A: (dark * look.shadow * 255.) as u8, R: 0, G: 0, B: 0 };
         brush.ColorStops()?.Append(&compositor.CreateColorGradientStopWithOffsetAndColor(place, color)?)?;
     }
-    // Only a picture can say how much there is of another.
-    let sprite = compositor.CreateSpriteVisual()?;
-    let size = Vector2 { X: radius, Y: radius };
-    sprite.SetSize(size)?;
-    sprite.SetBrush(&brush)?;
-    let picture = compositor.CreateVisualSurface()?;
-    picture.SetSourceVisual(&sprite)?;
-    picture.SetSourceSize(size)?;
-    let picture = compositor.CreateSurfaceBrushWithSurface(&picture)?;
-    picture.SetStretch(CompositionStretch::Fill)?;
-    Ok(picture)
+    Ok(brush)
 }
 
 /// Where all screens are together.

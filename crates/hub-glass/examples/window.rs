@@ -26,7 +26,7 @@ mod shows {
 
     use anyhow::{Context, Result};
     use hub_glass::{
-        Edge, Through,
+        Through,
         screen::{Look, ScreenGlass},
     };
     use windows::{
@@ -137,7 +137,8 @@ mod shows {
     }
 
     fn attribute(window: HWND, which: DWMWINDOWATTRIBUTE, value: u32) -> Result<()> {
-        Ok(unsafe { DwmSetWindowAttribute(window, which, (&raw const value).cast(), 4)? })
+        unsafe { DwmSetWindowAttribute(window, which, (&raw const value).cast(), 4)? };
+        Ok(())
     }
 
     fn open(is_board: bool, place: (i32, i32), size: (i32, i32)) -> Result<HWND> {
@@ -295,11 +296,9 @@ mod shows {
 
     fn look() -> Look {
         // As on a screen with 1.5 pixels for each unit.
-        let edge = Edge { width: 26., height: 10., base: 40., apart: 0.06, shine: 0., sky: 0. }.times(1.5);
         Look {
-            radius: 30.,
-            edge,
-            blur: 10.5,
+            radius: 25.5,
+            blur: 75.,
             through: Through { light: 0.45, color: [2.1, 0.9, 2.3], toward: 0.12 },
             shadow: 1.,
         }
@@ -346,14 +345,44 @@ mod shows {
 
         let began = Instant::now();
         glass.change(Look { radius: 0., ..look() })?;
+        glass.only(&[RECT { left: 0, top: 0, right: 348, bottom: SIZE.1 }])?;
+        wait(200);
+        save(folder, "1-sidebar")?;
+        glass.only(&[])?;
         glass.change(look())?;
         println!("changing it twice took {:?}", began.elapsed());
 
+        // The glass has to be there in every frame, also while its parts change. The board is brighter than what the glass
+        // makes of white.
+        paint(below, |_, _| 0xffffff);
+        let RECT { left, top, .. } = inside(window);
+        let point = |pixels: &[u32]| pixels[((top + 200) * WIDE + left + 200) as usize] & 255;
+        let calm = point(&seen()?);
+        let sidebar = RECT { left: 0, top: 0, right: 348, bottom: SIZE.1 };
+        let mut flashes = 0;
+        for step in 0..40 {
+            glass.only(&[sidebar][..(step + 1) % 2])?;
+            work();
+            unsafe { DwmFlush()? };
+            flashes += i32::from(point(&seen()?).abs_diff(calm) > 2);
+        }
+        println!(
+            "white is {calm} through the glass, and it was something else in {flashes} of 40 frames with other parts"
+        );
+        anyhow::ensure!(calm < 250, "the glass is empty");
+
         // How dark the shadow is that Windows draws, and what it does at the corners.
         paint(below, |_, _| 0xffffff);
-        for (name, corners) in [("2-white-round", 2), ("3-white-square", 1)] {
+        for (name, corners, in_use) in [("2-in-use", 2, true), ("2-not-in-use", 2, false), ("3-square", 1, false)] {
             attribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, corners)?;
-            wait(300);
+            unsafe {
+                let _ = SetForegroundWindow(if in_use { window } else { below });
+                // The board must not be in front of it.
+                SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;
+            }
+            glass.change(Look { shadow: if in_use { 1. } else { 0.6 }, ..look() })?;
+            wait(400);
+            println!("{name}: really {}", unsafe { GetForegroundWindow() } == window);
             let pixels = save(folder, name)?;
             let RECT { left, top, right, bottom } = inside(window);
             let at = |x: i32, y: i32| pixels[(y * WIDE + x) as usize] & 255;
@@ -400,7 +429,7 @@ mod shows {
         let meter = Meter::new()?;
         let busy = |what: &str| {
             meter.begin();
-            let until = Instant::now() + Duration::from_secs(5);
+            let until = Instant::now() + Duration::from_secs(4);
             let mut frames = 0;
             while Instant::now() < until {
                 unsafe {
@@ -412,12 +441,15 @@ mod shows {
             }
             let [gpu, memory, cpu] = meter.end();
             println!(
-                "{what}: {frames} frames in 5 s, dwm.exe takes {gpu:.1} % of 3D, {memory:.0} MB there, {cpu:.0} % of a core"
+                "{what}: {frames} frames in 4 s, dwm.exe takes {gpu:.1} % of 3D, {memory:.0} MB there, {cpu:.0} % of a core"
             );
         };
         glass.change(look())?;
         paint(below, colorful);
-        busy("with glass");
+        busy("all of it glass");
+        glass.only(&[RECT { left: 0, top: 0, right: 348, bottom: SIZE.1 }])?;
+        busy("a sidebar of glass");
+        glass.only(&[])?;
         let mut size = SIZE;
         let began = Instant::now();
         for step in 0..60 {
