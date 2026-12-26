@@ -25,6 +25,7 @@ use crate::{
     helpers, initiative, instructions, knowledge, people,
     projects::Here,
     secrecy::Secrecy,
+    show,
     standins::Candidate,
     tasks, tidy,
     tools::{self, BROWSER, DATA, DESIGN, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW, served::Kit},
@@ -1000,6 +1001,22 @@ pub fn answer(path: &[Entry]) -> String {
     said.map(books::said).unwrap_or_default()
 }
 
+/// What a helper has to say in the end. If the hub had a remark about its answer, the next one only says what is different,
+/// so whoever it works for gets both.
+pub fn report(path: &[Entry]) -> String {
+    let mut said = vec![answer(path)];
+    let mut before = path;
+    while let Some(at) =
+        before.iter().rposition(|entry| matches!(entry.body, Body::Person { .. } | Body::Notice { .. }))
+        && matches!(&before[at].body, Body::Notice { text, .. } if show::is_remark(text))
+    {
+        before = &path[..at];
+        said.push(answer(before));
+    }
+    said.reverse();
+    said.join("\n\n[The hub asked whether that is right. This is what the helper said then:]\n\n")
+}
+
 /// The step that decides whether it is the AI's turn. The others only add something for the AI.
 pub fn last_said(path: &[Entry]) -> Option<&Body> {
     path.iter().rev().map(|entry| &entry.body).find(|body| {
@@ -1220,6 +1237,21 @@ mod tests {
 
     fn person(text: &str) -> Body {
         Body::Person { content: vec![Content::Text { text: text.into() }], note: String::new(), pressed: None }
+    }
+
+    #[test]
+    fn a_report_keeps_what_the_helper_said_before_a_remark() {
+        let notice = |text: String| Body::Notice { text, note: String::new(), effects: Default::default() };
+        let mut path = turn(0, "Letters 1 to 20: A01 is wet");
+        assert_eq!(report(&path), "Letters 1 to 20: A01 is wet");
+        path.push(entry(1, notice(show::nothing_changed())));
+        path.extend(turn(2, "Nothing was changed").split_off(3));
+        let said = report(&path);
+        assert!(said.starts_with("Letters 1 to 20: A01 is wet\n") && said.ends_with("\nNothing was changed"), "{said}");
+        // What it said about an earlier task was reported then.
+        path.push(entry(3, notice(show::helps("Now letters 21 to 40"))));
+        path.extend(turn(4, "B02 is wet").split_off(3));
+        assert_eq!(report(&path), "B02 is wet");
     }
 
     #[test]
