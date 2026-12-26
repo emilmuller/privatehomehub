@@ -41,8 +41,8 @@ pub const INSPECTOR: Glide = Glide::curve(220, EASE_IN_OUT);
 
 /// A menu goes. It comes at once.
 pub(crate) const MENU_GOES: Glide = Glide::curve(250, EASE);
-const POPOVER_COMES: Glide = Glide::spring(0.3, 0.79);
-const POPOVER_GOES: Glide = Glide::spring(0.35, 0.86);
+const POPOVER_COMES: Glide = Glide::spring(0.32, 0.8);
+const POPOVER_GOES: Glide = Glide::spring(0.35, 0.85);
 /// Something that says what just happened, or asks something, comes.
 const ALERT_COMES: Glide = Glide::curve(250, EASE);
 /// It goes.
