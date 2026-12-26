@@ -1,6 +1,6 @@
 //! What there is to know about the day, for everything on the screen that shows some of it.
 
-use std::{rc::Rc, time::Duration};
+use std::time::Duration;
 
 use gpui_kit::{App, Context, Entity, SharedString, Task};
 use hub_app::{Account, AskHub, Loaded, can_undo, failure, gone, keep, on_any_change, online};
@@ -11,10 +11,7 @@ use hub_client::protocol::{
     notices::{Does, Notice, Press, PressNotice, TakeBack, Thing, WantNotices},
     weather::Forecast,
 };
-use hub_ui::{
-    daylight::{Daylight, Days},
-    region,
-};
+use hub_ui::region;
 use hub_views::today::Known;
 use jiff::{ZonedDateTime, civil::Date};
 
@@ -29,7 +26,6 @@ pub struct Today {
     known: Known,
     pub(crate) everybody: Entity<Everybody>,
     forecast: Loaded<Option<Forecast>>,
-    light: Days,
     /// What went wrong with a notice.
     trouble: Option<(String, SharedString)>,
     _clock: Task<()>,
@@ -75,14 +71,8 @@ impl Today {
                 }
             }
         });
-        let mut today = Self {
-            known: Known::default(),
-            everybody,
-            forecast: Loaded::Loading,
-            light: Days::default(),
-            trouble: None,
-            _clock: clock,
-        };
+        let mut today =
+            Self { known: Known::default(), everybody, forecast: Loaded::Loading, trouble: None, _clock: clock };
         today.load(cx).detach();
         today
     }
@@ -135,10 +125,6 @@ impl Today {
 
     pub fn forecast(&self) -> Option<&Forecast> {
         self.forecast.ready()?.as_ref()
-    }
-
-    pub fn light(&self, day: Date, cx: &App) -> Rc<Daylight> {
-        self.light.on(day, ZonedDateTime::now().time_zone(), cx)
     }
 
     /// Everything that is the matter, the most important first.
