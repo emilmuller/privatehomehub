@@ -46,11 +46,16 @@ pub const NOT_NOTED: &str =
     "This answer says that something can't be done here, but no feature request was added for it.";
 
 /// How the AI hears that it left out to write down what is missing.
-pub fn not_noted() -> String {
+pub fn not_noted(is_run: bool) -> String {
+    let then = match is_run {
+        true => "Do not notify them again. Then end with your sentence for the list once more.",
+        false => {
+            "Then say in one short sentence that it is noted. If nothing would have to be built for it, say in one sentence \
+             what they can do instead. Leave out everything that you have already said."
+        }
+    };
     format!(
-        "{NOT_NOTED}\nIf this app or your tools lack something for it, open {} now and note it with {}. Then say in one \
-         short sentence that it is noted. If nothing would have to be built for it, say in one sentence what they can do \
-         instead. Leave out everything that you have already said.",
+        "{NOT_NOTED}\nIf this app or your tools lack something for it, open {} now and note it with {}. {then}",
         tools::FEATURES,
         tools::REQUEST_FEATURE
     )
