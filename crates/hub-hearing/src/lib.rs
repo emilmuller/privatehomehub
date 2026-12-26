@@ -78,7 +78,7 @@ macro_rules! kind {
 /// by itself which one it hears. Norwegian is not among them.
 pub const EUROPEAN: Kind = kind!(
     "parakeet-tdt-0.6b-v3",
-    "istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+    "istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/676e7dfc730a954fba4463b3c03611ab513fa273",
     670_619_706,
     "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09",
     "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",

@@ -5,10 +5,10 @@ use gpui_kit::{AnyElement, App, ClickEvent, Context, SharedString, Window, div, 
 use hub_app::{Account, Loaded, can_restore, failure, online, tint::Tint, words::ago};
 use hub_client::protocol::{DAYS_NOTES_ARE_KEPT, Post, changes::DeletedBy};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Scrolls, StyledText, open_one_beside, wide};
-use hub_written::in_short;
+use hub_views::notes::in_short;
 use uuid::Uuid;
 
-use crate::{TOPICS, news::in_short as photos_in_words};
+use crate::TOPICS;
 
 pub fn open(window: &mut Window, cx: &mut App) {
     let make = |_: &mut Window, cx: &mut App| cx.new(History::new);
@@ -69,7 +69,7 @@ impl History {
             Some(who) => format!("Removed by {} {}", who.first_name(), ago(at)),
             None => format!("Removed automatically {}", ago(at)),
         };
-        let words = if note.text.is_empty() { photos_in_words(note) } else { in_short(&note.text) };
+        let words = in_short(note);
         let restore = cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.ask(|session| async move { session.put_on_wall(id).await }, |_, _| {}, cx);
         });
