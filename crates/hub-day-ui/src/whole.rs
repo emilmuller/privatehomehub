@@ -1,20 +1,18 @@
 //! Everything that needs somebody. Home shows it over the page.
 
-use std::time::Duration;
-
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, Task, Window, div, px};
 use hub_app::{Account, Loaded, can_undo, online};
 use hub_client::protocol::notices::{NOTICES, NoticeKind, WantNotices};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, head, menu, smooth};
 
-use crate::{Today, matters::Columns};
+use crate::{
+    Today,
+    matters::{Columns, row},
+};
 
 /// So much room for each column of notices, or more.
 const COLUMN: Pixels = px(390.);
-const A_FRAME: Duration = Duration::from_millis(16);
-/// Longer than something takes to close.
-const CLOSES: Duration = Duration::from_millis(220);
 
 pub struct Whole {
     today: Entity<Today>,
@@ -121,21 +119,10 @@ impl Render for Whole {
         let private = today.private();
         let count = ((self.width / COLUMN) as usize).clamp(1, 3);
         if self.columns.take(&notices, count) {
-            self.moves = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(A_FRAME).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.columns.come_in();
-                    cx.notify();
-                });
-                cx.background_executor().timer(CLOSES).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.columns.clear();
-                    cx.notify();
-                });
-            }));
+            self.moves = Some(Columns::go_on(|this: &mut Self| &mut this.columns, cx));
         }
         let covered = self.covered(private, cx);
-        let list = self.columns.draw(&self.today, cx);
+        let list = self.columns.draw(px(8.), |notice| row(&self.today, notice, cx));
         let is_empty = list.is_none() && covered.is_none();
         let style = cx.style();
         let nothing = is_empty.then(|| {

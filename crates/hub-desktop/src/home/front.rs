@@ -1,7 +1,7 @@
 //! What is on Home right now. The hub chooses it, see `hub-front`.
 //!
 //! Nothing moves while somebody looks at it. What the hub chose in the meantime waits until they look away, unless it is
-//! urgent, or they decided something by hand, here or in the settings. Only what is no longer true goes at once, and comes
+//! urgent, or they decided something themselves, here or in the settings. Only what is no longer true goes at once, and comes
 //! back if it is again.
 
 use std::time::{Duration, Instant};
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{App, Context, Entity, Task};
 use hub_app::{Account, can_undo, did_not_work, gone, keep, on_any_change, online};
 use hub_client::{
-    Error, Session,
+    Session,
     protocol::front::{ChosenBy, HomeKind, HomePage, HomePlaced, HomeSize, HomeThing, HomeWish, Wish},
 };
 use hub_ui::region;
@@ -37,8 +37,6 @@ pub struct Front {
     anew: bool,
     asked: u64,
     answered: u64,
-    /// Where something is while somebody drags it.
-    carried: Option<(HomeThing, usize)>,
     _clock: Task<()>,
 }
 
@@ -84,7 +82,6 @@ impl Front {
             anew: false,
             asked: 0,
             answered: 0,
-            carried: None,
             _clock: clock,
         };
         front.load(cx).detach();
@@ -169,58 +166,34 @@ impl Front {
         self.shown.as_ref()
     }
 
-    /// What is on the page, with what somebody drags in the place where it would stay.
+    /// What is on the page.
     pub fn things(&self) -> Vec<HomePlaced> {
-        let mut things = self.shown.as_ref().map(|page| page.things.clone()).unwrap_or_default();
-        if let Some((thing, place)) = &self.carried {
-            put(&mut things, thing, *place);
-        }
-        things
+        self.shown.as_ref().map(|page| page.things.clone()).unwrap_or_default()
     }
 
-    /// Lets something follow the pointer, or lets go of it.
-    pub fn carry(&mut self, carried: Option<(HomeThing, usize)>, cx: &mut Context<Self>) {
-        if self.carried != carried {
-            self.carried = carried;
-            cx.notify();
-        }
-    }
-
-    pub fn carried(&self) -> Option<(HomeThing, usize)> {
-        self.carried.clone()
-    }
-
-    /// Changes what somebody decided about one thing. They see it before the hub has answered.
-    pub fn want(&mut self, thing: HomeThing, change: impl FnOnce(&mut Wish), cx: &mut Context<Self>) {
-        let before = self.wish(&thing);
-        let mut wish = before;
-        change(&mut wish);
+    /// Says whether somebody always or never wants to see something. They see it before the hub has answered.
+    pub fn want(&mut self, thing: HomeThing, show: Option<bool>, cx: &mut Context<Self>) {
+        let (before, wish) = (self.wish(&thing), Wish { show });
         if wish == before {
             return;
         }
-        let is_hidden = wish.show == Some(false);
         let name = self.name(&thing);
-        let mut new = vec![HomeWish { thing: thing.clone(), wish }];
-        let mut old = vec![HomeWish { thing: thing.clone(), wish: before }];
         if let Some(mut page) = self.shown.clone() {
             obey(&mut page, &thing, wish);
-            for (thing, before, wish) in moved_along(&mut page, &thing) {
-                old.push(HomeWish { thing: thing.clone(), wish: before });
-                new.push(HomeWish { thing, wish });
-            }
             self.show(page, true, cx);
         }
         self.next = None;
         self.changed = self.asked;
         let session = Account::session(cx);
-        let answer = online(cx, want_all(session, new));
+        let (new, old) = (HomeWish { thing: thing.clone(), wish }, HomeWish { thing, wish: before });
+        let answer = online(cx, async move { session.want_on_home(&new).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let load = this.update(cx, |this, cx| {
                 match answer {
-                    Ok(()) => {
-                        let back = move |session| want_all(session, old);
-                        match is_hidden {
+                    Ok(_) => {
+                        let back = move |session: Session| async move { session.want_on_home(&old).await.map(drop) };
+                        match show == Some(false) {
                             true => gone(format!("“{name}” is hidden from Home"), back, cx),
                             false => can_undo(back, cx),
                         }
@@ -278,66 +251,25 @@ fn in_front(things: &[HomePlaced]) -> usize {
     things.iter().filter(|placed| placed.size != HomeSize::Background).count()
 }
 
-fn put(things: &mut Vec<HomePlaced>, thing: &HomeThing, place: usize) {
-    if let Some(at) = things.iter().position(|placed| placed.thing == *thing) {
-        let placed = things.remove(at);
-        things.insert(place.min(in_front(things)), placed);
-    }
-}
-
 /// What somebody decided, before the hub has put it together.
 fn obey(page: &mut HomePage, thing: &HomeThing, wish: Wish) {
     if let Some(other) = page.others.iter_mut().find(|other| other.thing == *thing) {
         other.wish = wish;
     }
-    let Some(at) = page.things.iter().position(|placed| placed.thing == *thing) else { return };
     if wish.show == Some(false) {
-        page.things.remove(at);
-        return;
+        page.things.retain(|placed| placed.thing != *thing);
     }
-    let placed = &mut page.things[at];
-    placed.wish = wish;
-    if let Some(size) = wish.size {
-        placed.size = size;
-        // Only one can be behind the others.
-        if size == HomeSize::Background {
-            page.things.retain(|other| other.thing == *thing || other.size != HomeSize::Background);
-        }
+    if let Some(placed) = page.things.iter_mut().find(|placed| placed.thing == *thing) {
+        placed.wish = wish;
     }
-    if let Some(place) = wish.place {
-        put(&mut page.things, thing, place as usize);
-    }
-}
-
-async fn want_all(session: Session, wishes: Vec<HomeWish>) -> Result<(), Error> {
-    for wish in &wishes {
-        session.want_on_home(wish).await?;
-    }
-    Ok(())
-}
-
-/// What somebody put in its place earlier, and what has another number there now because of this one: what they wanted
-/// of it, and what they want. Without that, it would push the others around once the hub puts the page together.
-fn moved_along(page: &mut HomePage, moved: &HomeThing) -> Vec<(HomeThing, Wish, Wish)> {
-    let numbered = page.things.iter_mut().enumerate();
-    let others = numbered
-        .filter(|(at, placed)| placed.thing != *moved && placed.wish.place.is_some_and(|place| place as usize != *at));
-    let change = |(at, placed): (usize, &mut HomePlaced)| {
-        let before = placed.wish;
-        placed.wish.place = Some(at as u32);
-        (placed.thing.clone(), before, placed.wish)
-    };
-    others.map(change).collect()
 }
 
 /// What changes while somebody is looking: what is no longer there goes, and what cannot wait comes, or what they have just
-/// asked for, or what was `gone` and is there again. Everything else keeps its place and its size, unless somebody decided
-/// otherwise, such as with "Undo".
+/// asked for, or what was `gone` and is there again. Everything else keeps its place and its size.
 fn meanwhile(shown: &HomePage, gone: &[(usize, HomePlaced)], new: &HomePage) -> HomePage {
     let now = |placed: &HomePlaced| {
         if let Some(now) = new.things.iter().find(|now| now.thing == placed.thing) {
-            let size = if now.wish == placed.wish { placed.size } else { now.size };
-            return Some(HomePlaced { size, ..now.clone() });
+            return Some(HomePlaced { size: placed.size, ..now.clone() });
         }
         let other = new.others.iter().find(|other| other.thing == placed.thing)?;
         (other.wish.show != Some(false)).then(|| placed.clone())
@@ -348,12 +280,6 @@ fn meanwhile(shown: &HomePage, gone: &[(usize, HomePlaced)], new: &HomePage) -> 
         // Another one can be behind the others by now.
         if back.size != HomeSize::Background || in_front(&things) == things.len() {
             things.insert(at.min(things.len()), back);
-        }
-    }
-    for (at, placed) in new.things.iter().enumerate() {
-        let before = shown.things.iter().find(|before| before.thing == placed.thing);
-        if before.is_some_and(|before| before.wish.place != placed.wish.place) {
-            put(&mut things, &placed.thing, at);
         }
     }
     // Such as a theme that they chose in another window.
@@ -421,7 +347,6 @@ mod tests {
             thing: kind.into(),
             name: format!("{kind:?}"),
             size,
-            sizes: vec![],
             why: String::new(),
             by: ChosenBy::Assistant,
             urgent: false,
@@ -468,31 +393,9 @@ mod tests {
     }
 
     #[test]
-    fn what_somebody_put_in_its_place_keeps_its_neighbors() {
-        let mut shown = page(vec![placed(Day, Large), placed(House, Small), placed(Weather, Small)], &[]);
-        shown.things[2].wish.place = Some(2);
-        let wish = |place| Wish { place: Some(place), ..Wish::default() };
-        obey(&mut shown, &House.into(), wish(2));
-        assert_eq!(kinds(&shown), [Day, Weather, House]);
-        assert_eq!(moved_along(&mut shown, &House.into()), [(Weather.into(), wish(2), wish(1))]);
-        assert_eq!(moved_along(&mut shown, &House.into()), []);
-    }
-
-    #[test]
-    fn undo_counts_at_once() {
-        let mut shown = page(vec![placed(House, Medium), placed(Day, Large), placed(Weather, Small)], &[]);
-        shown.things[0].wish = Wish { place: Some(0), size: Some(Medium), show: None };
-        let new = page(vec![placed(Day, Large), placed(Weather, Medium), placed(House, Small)], &[]);
-        let now = meanwhile(&shown, &[], &new);
-        assert_eq!(kinds(&now), [Day, Weather, House]);
-        assert_eq!((now.things[1].size, now.things[2].size), (Small, Small));
-    }
-
-    #[test]
     fn what_somebody_asks_for_elsewhere_comes_at_once() {
         let shown = page(vec![placed(Day, Large), placed(House, Small), placed(Photo, Background)], &[Theme, Weather]);
-        let always =
-            |kind, size| HomePlaced { wish: Wish { show: Some(true), ..Default::default() }, ..placed(kind, size) };
+        let always = |kind, size| HomePlaced { wish: Wish { show: Some(true) }, ..placed(kind, size) };
         let theme = always(Theme, Background);
         let new = page(vec![placed(Day, Large), theme.clone()], &[House, Photo, Weather]);
         let now = meanwhile(&shown, &[], &new);
@@ -518,17 +421,11 @@ mod tests {
     }
 
     #[test]
-    fn what_somebody_does_by_hand_happens_at_once() {
-        let mut it = page(
-            vec![placed(Day, Large), placed(Weather, Small), placed(House, Small), placed(Photo, Background)],
-            &[],
-        );
-        obey(&mut it, &House.into(), Wish { place: Some(0), ..Default::default() });
-        assert_eq!(kinds(&it), [House, Day, Weather, Photo]);
-        obey(&mut it, &House.into(), Wish { place: Some(9), size: Some(Medium), show: None });
-        assert_eq!(kinds(&it), [Day, Weather, House, Photo]);
-        assert_eq!(it.things[2].size, Medium);
-        obey(&mut it, &Photo.into(), Wish { show: Some(false), ..Default::default() });
-        assert_eq!(kinds(&it), [Day, Weather, House]);
+    fn what_somebody_hides_goes_at_once() {
+        let mut it = page(vec![placed(Day, Large), placed(Weather, Small), placed(Photo, Background)], &[]);
+        obey(&mut it, &Weather.into(), Wish { show: Some(false) });
+        assert_eq!(kinds(&it), [Day, Photo]);
+        obey(&mut it, &Day.into(), Wish { show: Some(true) });
+        assert_eq!(it.things[0].wish.show, Some(true));
     }
 }

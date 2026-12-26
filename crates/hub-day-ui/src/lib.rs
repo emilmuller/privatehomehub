@@ -12,9 +12,9 @@ mod today;
 mod whole;
 mod words;
 
-pub use matters::{notice, notice_choices, noticed_by, private_tile};
+pub use matters::{Columns, danger, notice_alone, notice_choices, notice_row, noticed_by};
 pub use open::{open, open_paper};
-pub use ribbon::{my_day, schedule};
+pub use ribbon::schedule;
 pub use tell::tell_what_cannot_wait;
 pub use today::Today;
 pub use whole::{Closed, Whole};
