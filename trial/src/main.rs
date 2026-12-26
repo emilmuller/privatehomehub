@@ -106,7 +106,7 @@ mod windows {
         }
 
         fn bash(&self, name: &str, script: &str) -> (i32, String) {
-            let bash = r"C:\Program Files\Git\bin\bash.exe";
+            let bash = env::var("TRIAL_BASH").unwrap_or(r"C:\Program Files\Git\bin\bash.exe".into());
             let file = self.home.join("script.sh");
             fs::write(&file, script).unwrap();
             self.run(name, &format!("\"{bash}\" \"{}\"", text(&file)))
@@ -229,9 +229,12 @@ mod windows {
             println!("opening {name}: {:#x}", open_directory(name));
         }
         trial.bash("bash with a place for its objects", "echo hi from $BASH_VERSION in $(pwd); ls -la; echo one | sed s/one/two/ | cat; echo made > made-by-bash.txt; cat made-by-bash.txt; for i in 1 2 3; do echo $(echo $i | cat); done; diff <(echo a) <(echo b); git log --oneline");
-        if env::args().any(|arg| arg == "--no-bash") { return; }
+        if env::var("TRIAL_NEW_BASH").is_err() { return; }
+        // SAFETY: Nothing else runs in this program right now.
+        unsafe { env::set_var("TRIAL_BASH", env::var("TRIAL_NEW_BASH").unwrap()) };
+        for at in 0..10 { trial.bash(&format!("new bash {at}"), "echo $BASH_VERSION; echo one | sed s/one/two/ | cat; diff <(echo a) <(echo b); echo x > /dev/null && echo null"); }
         trial.bash("bash", "echo hi from $BASH_VERSION in $(pwd); ls -la; echo one | sed s/one/two/ | cat; echo made > made-by-bash.txt; cat made-by-bash.txt; chcp.com 65001; python -c 'print(\"blåbær\")'");
-        trial.bash("git init and commit", "git init 2>&1; echo a > a.txt; git add .; git commit -m 'First' 2>&1; git status; git log --oneline; git switch -c other 2>&1; git diff HEAD | head");
+        trial.bash("git init and commit", "rm -rf .git a.txt cloned venv app gone net; git init 2>&1; echo a > a.txt; git add .; git commit -m 'First' 2>&1; git status; git log --oneline; git switch -c other 2>&1; git diff HEAD | head");
         trial.bash("git after that", "echo b >> a.txt; git commit -am 'Second' 2>&1; git log --oneline; echo '#!/bin/sh' > .git/hooks/pre-commit && echo 'BAD: hook written'; git config core.fsmonitor evil && echo 'BAD: config written'; git stash list; git worktree list");
         trial.bash("git clone", "git clone --depth 1 https://github.com/octocat/Hello-World.git cloned 2>&1; ls cloned");
         trial.bash("node", "node -v; npm -v; node -e 'const c=require(\"child_process\");console.log(c.execSync(\"echo child\").toString());const s=c.spawn(process.execPath,[\"-e\",\"console.log(1)\"]);s.stdout.on(\"data\",d=>console.log(\"piped\",d.toString()));'");

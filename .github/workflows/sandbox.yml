@@ -27,10 +27,26 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: stable
       - run: |
-          New-Item -ItemType Directory -Force C:\homehub-trial\tools | Out-Null
-          curl.exe -sSL -o C:\homehub-trial\tools\busybox.exe https://frippery.org/files/busybox/busybox64a.exe
-          C:\homehub-trial\tools\busybox.exe | Select-Object -First 2
-      - run: .\target\debug\trial.exe C:\homehub-trial --no-bash
+          $tools = 'C:\homehub-trial\tools'
+          New-Item -ItemType Directory -Force $tools | Out-Null
+          gh release list --repo git-for-windows/git --limit 4
+          gh release list --repo git-for-windows/git-snapshots --limit 4
+          gh release download v2.56.0.windows.4 --repo git-for-windows/git --pattern 'MinGit-*-busybox-arm64.zip' --output $tools\mingit.zip
+          Expand-Archive $tools\mingit.zip $tools\mingit
+          Get-ChildItem $tools\mingit -Recurse -Filter '*busybox*' | Select-Object FullName, Length
+          Copy-Item (Get-ChildItem $tools\mingit -Recurse -Filter 'busybox.exe' | Select-Object -First 1).FullName $tools\busybox.exe
+          & $tools\busybox.exe | Select-Object -First 2
+          $new = gh release list --repo git-for-windows/git-snapshots --limit 1 --json tagName --jq '.[0].tagName'
+          gh release view $new --repo git-for-windows/git-snapshots --json assets --jq '.assets[].name'
+          gh release download $new --repo git-for-windows/git-snapshots --pattern 'PortableGit-*arm64.7z.exe' --output $tools\portable.exe
+          & $tools\portable.exe -y "-o$tools\git" | Out-Null
+          Start-Sleep 20
+          & $tools\git\bin\bash.exe -c 'echo $BASH_VERSION; uname -a; git --version'
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: .\target\debug\trial.exe C:\homehub-trial
+        env:
+          TRIAL_NEW_BASH: C:\homehub-trial\tools\git\bin\bash.exe
       - if: always()
         uses: actions/upload-artifact@v6
         with:
