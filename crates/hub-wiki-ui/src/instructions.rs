@@ -17,8 +17,8 @@ use hub_client::{
 };
 use hub_elements_ui::links::safe_links;
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Scrolls, StyledText, Tone, Toolbar, in_order, page_column,
-    row, screen, smooth,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, in_order,
+    page_column, row, screen, smooth,
 };
 use uuid::Uuid;
 
@@ -386,7 +386,7 @@ impl Render for AllInstructions {
         parts.push(part("Skills", "How your assistant does something. It reads a skill when it needs it.", skills, cx));
         let style = cx.style();
         let about = "What you want your assistant to do, and how. You can also tell it in a chat.";
-        let content = div().id("wiki-instructions").size_full().scrolls().px(px(28.)).pt(px(18.)).pb(px(48.)).child(
+        let content = div().id("wiki-instructions").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(48.)).child(
             page_column()
                 .gap(px(26.))
                 .child(div().text_body(&style).text_color(style.colors.text_secondary).child(about))
