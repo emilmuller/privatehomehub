@@ -35,6 +35,7 @@ mod tasks;
 mod ticks;
 mod week;
 mod which;
+mod widget;
 mod words;
 mod world;
 
@@ -55,6 +56,7 @@ pub use person::{
 pub use quick::{Quick, QuickEvent};
 pub use tasks::{done, tick};
 pub use tint::Tint;
+pub use widget::events_widget;
 pub use words::{day, here, when};
 
 /// The tables on the hub that decide what a calendar shows. A change in one of them is on the screen right away.

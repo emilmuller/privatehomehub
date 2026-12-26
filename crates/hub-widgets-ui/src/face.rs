@@ -1,0 +1,160 @@
+//! What stands on a widget, drawn by the part of the app that it is about.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, Size, Task, Window, div, px};
+use hub_app::{go_to_screen, keep};
+use hub_client::protocol::notices::{Notice, Weight};
+use hub_day_ui::{Columns, Today, danger, in_words, notice_alone, notice_row};
+use hub_files_ui::PhotoOfTheDay;
+use hub_screens_ui::Screens;
+use hub_ui::{
+    ActiveStyle, HomeTile, Icon, StyledText, TILE_RADIUS, TILE_ROW, high, tile_figure, tile_icon, tile_more, tile_name,
+};
+use jiff::ZonedDateTime;
+use uuid::Uuid;
+
+use crate::{
+    all_that_needs_attention,
+    kinds::{Extent, Kind},
+};
+
+pub struct Face {
+    kind: Kind,
+    extent: Extent,
+    today: Entity<Today>,
+    photo: Entity<PhotoOfTheDay>,
+    screens: Entity<Screens>,
+    /// What needs attention, so that a row closes when it is settled.
+    rows: Columns,
+    moves: Option<Task<()>>,
+}
+
+impl Face {
+    pub fn new(kind: Kind, extent: Extent, cx: &mut Context<Self>) -> Self {
+        let today = Today::of(cx);
+        cx.observe(&today, |_, _, cx| cx.notify()).detach();
+        let photo = keep(cx, PhotoOfTheDay::new);
+        cx.observe(&photo, |_, _, cx| cx.notify()).detach();
+        let screens = Screens::all(cx);
+        cx.observe(&screens, |_, _, cx| cx.notify()).detach();
+        hub_house_ui::follow_house(cx);
+        Self { kind, extent, today, photo, screens, rows: Columns::default(), moves: None }
+    }
+
+    pub fn set_extent(&mut self, extent: Extent, cx: &mut Context<Self>) {
+        self.extent = extent;
+        cx.notify();
+    }
+
+    /// None for as long as there is nothing to show, or if there never is.
+    fn draw(&mut self, room: Size<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let today = self.today.read(cx);
+        match self.kind {
+            Kind::Events => Some(hub_calendar_ui::events_widget(today.everybody(), room, cx)),
+            Kind::Weather => hub_weather_ui::widget(today.forecast()?, room, cx),
+            Kind::Attention => Some(self.attention(room, cx)),
+            Kind::Today => self.day(cx),
+            Kind::Schedule => hub_day_ui::schedule(today, room, cx),
+            Kind::House => hub_house_ui::widget(room, cx),
+            Kind::Photo => PhotoOfTheDay::framed(&self.photo, room, window, cx),
+            Kind::Screen(id) => self.screen(id, room, cx),
+        }
+    }
+
+    /// The day in a sentence, as large as fits.
+    fn day(&self, cx: &App) -> Option<AnyElement> {
+        let style = cx.style();
+        let today = self.today.read(cx);
+        let brief = Some(today.brief()).filter(|brief| !brief.pieces.is_empty())?;
+        let day = hub_calendar_ui::day(today.date(), ZonedDateTime::now().date());
+        let go = |_: &ClickEvent, _: &mut Window, cx: &mut App| hub_app::go_to(hub_calendar_ui::CALENDAR.id, cx);
+        let letters = if brief.text().chars().count() < 110 { style.metrics.reading } else { style.metrics.body };
+        let words = div()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .font_family(style.reading_font.clone())
+            .letters(letters)
+            .child(in_words(brief, style.colors.text));
+        Some(HomeTile::new("today", brief.text(), go).child(tile_name(day, None, cx)).child(words).into_any_element())
+    }
+
+    /// Everything that somebody can do something about, one below the other. Of what is private it only says that there
+    /// is something.
+    fn attention(&mut self, room: Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
+        let today = &self.today;
+        let all = today.read(cx).for_all_eyes();
+        if let Some(notice) = all.iter().find(|notice| notice.weight == Weight::Danger) {
+            return div().size_full().child(danger(today, notice, TILE_RADIUS, cx)).into_any_element();
+        }
+        let private = today.read(cx).private();
+        let words = match private {
+            0 => None,
+            1 => Some("1 private item".to_owned()),
+            count => Some(format!("{count} private items")),
+        };
+        let open = |_: &ClickEvent, _: &mut Window, cx: &mut App| all_that_needs_attention(cx);
+        let tile = HomeTile::new("attention", "Needs attention", open);
+        let name = |more| tile_name("Needs attention", more, cx);
+        if all.is_empty() {
+            let has_day = today.read(cx).has_day();
+            let words = words.unwrap_or_else(|| "Nothing right now".to_owned());
+            let icon = tile_icon(if private > 0 { Icon::Lock } else { Icon::Check }, px(28.), cx);
+            let figure = has_day.then(|| tile_figure(icon, "", words, cx));
+            return tile.child(name(None)).children(figure).into_any_element();
+        }
+        // Without a name there is room for one more. The rows say what they are about themselves.
+        let without_name = ((room.height - HomeTile::around().height + px(1.)) / high(TILE_ROW)).floor() as usize;
+        let has_name = self.extent == Extent::Large || all.len() > without_name || private > 0 || all.len() == 1;
+        let most = if has_name { HomeTile::rows(room) } else { without_name };
+        let shown: Vec<Notice> = all.iter().take(most).cloned().collect();
+        let more = tile_more(all.len() - shown.len())
+            .or_else(|| words.map(|words| div().flex_none().child(words).into_any_element()));
+        let tile = tile.children(has_name.then(|| name(more)));
+        if self.rows.take(&shown, 1) {
+            self.moves = Some(Columns::go_on(|this: &mut Self| &mut this.rows, cx));
+        }
+        if let [only] = &*shown {
+            return tile.child(notice_alone(today, only, cx)).into_any_element();
+        }
+        let wide = room.width - HomeTile::around().width;
+        let rows = self.rows.draw(HomeTile::between(shown.len(), room), |notice| notice_row(today, notice, wide, cx));
+        tile.children(rows).into_any_element()
+    }
+
+    /// What there is to do on a screen that the assistant made, or else what that says in a few words.
+    fn screen(&self, id: Uuid, room: Size<Pixels>, cx: &App) -> Option<AnyElement> {
+        let screens = self.screens.read(cx);
+        let screen = screens.get(id)?;
+        let everybody = self.today.read(cx).everybody();
+        if let Some(tasks) = hub_calendar_ui::to_do(everybody, id, &screen.name, room, cx) {
+            return Some(tasks);
+        }
+        let known = screens.glances().into_iter().find(|(screen, _)| screen.id == id).map(|(_, known)| known);
+        let icon = tile_icon(hub_screens_ui::icon(&screen.icon), px(32.), cx);
+        let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to_screen(id, cx);
+        let (big, small) = known.map(|known| (known.big.clone(), known.small.clone())).unwrap_or_default();
+        let tile = HomeTile::new(("screen", id.as_u64_pair().1), format!("{}. {big}. {small}", screen.name), open);
+        let figure = tile_figure(icon, big, small, cx);
+        Some(tile.child(tile_name(screen.name.clone(), None, cx)).child(figure).into_any_element())
+    }
+
+    /// What it is for, while it has nothing to show.
+    fn empty(&self, cx: &mut App) -> AnyElement {
+        let icon = self.kind.icon(cx);
+        let name = self.kind.name(cx).unwrap_or_else(|| "Removed".into());
+        let icon = tile_icon(icon, px(28.), cx).into_any_element();
+        let open = |_: &ClickEvent, _: &mut Window, _: &mut App| {};
+        let tile = HomeTile::new("empty", name.clone(), open).child(tile_name(name, None, cx));
+        tile.child(div().flex().flex_1().items_center().justify_center().opacity(0.5).child(icon)).into_any_element()
+    }
+}
+
+impl Render for Face {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let room = self.extent.room();
+        let drawn = self.draw(room, window, cx).unwrap_or_else(|| self.empty(cx));
+        // The window may still be on its way to this size.
+        div().w(room.width).h(room.height).text_body(&cx.style()).child(drawn)
+    }
+}

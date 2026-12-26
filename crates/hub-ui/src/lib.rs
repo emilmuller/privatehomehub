@@ -146,10 +146,10 @@ pub use glide::{glides, takes_steps};
 pub use ground::{ground, ground_for};
 pub use halo::halo;
 pub use home_tile::{
-    HomeTile, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name, tile_picture,
-    tile_row, tile_words,
+    HomeTile, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name, tile_number,
+    tile_picture, tile_row, tile_words,
 };
-pub use icon::{Assets, Icon, logo};
+pub use icon::{Assets, Icon, SizedIcon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use icon_tile::icon_tile;
 pub use in_front::in_front;

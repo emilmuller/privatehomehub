@@ -18,6 +18,9 @@ use crate::{
     icon::{SizedIcon, painted},
 };
 
+/// From this size on, the drawings of our own have colors.
+const COLORED: Pixels = px(20.);
+
 /// One emoji as a picture. Anything else shows nothing. The weather looks as it does everywhere else in the app.
 #[derive(IntoElement)]
 pub struct Picture {
@@ -70,7 +73,10 @@ impl RenderOnce for Picture {
         let pixels = (f32::from(size) * scale).round() as u32;
         let content = emoji.filter(|_| pixels > 0).map(|emoji| {
             if let Some(ours) = ours {
-                return ours.size(size).when(is_grey, SizedIcon::plain).into_any_element();
+                // Beside other emoji it has colors as well, if it is large enough for them.
+                let ours = ours.size(size);
+                let ours = if is_grey { ours.plain() } else { ours.when(size >= COLORED, SizedIcon::painted) };
+                return ours.into_any_element();
             }
             match painted(emoji.as_str(), pixels, Lead::default(), || hub_emoji::svg(emoji, pixels), cx) {
                 Some(image) => img(image).size(px(pixels as f32 / scale)).grayscale(is_grey).into_any_element(),

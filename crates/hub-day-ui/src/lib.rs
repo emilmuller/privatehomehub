@@ -17,5 +17,5 @@ pub use open::{open, open_paper};
 pub use ribbon::schedule;
 pub use tell::tell_what_cannot_wait;
 pub use today::Today;
-pub use whole::{Closed, Whole};
+pub use whole::{ATTENTION, Closed, Whole};
 pub use words::in_words;
