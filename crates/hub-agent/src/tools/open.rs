@@ -38,7 +38,7 @@ const AT_LEAST: usize = 4_000;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct OpenInput {
-    /// Up to 24 ids that another tool shows, addresses of web pages, names of wiki pages or skills, or places.
+    /// Up to 24 ids that another tool shows, addresses of web pages, names of wiki pages and skills, or places.
     what: Vec<String>,
     /// Only the parts with one of these words. Give all that could stand there, in the language it is written in. In mail,
     /// write it the way mail programs do: from: and to: with an address, a name or who it is to them, such as from:mother,
@@ -256,7 +256,7 @@ enum What<'a> {
     Web(&'a str),
     Id(FileId),
     Place(Place<'a>),
-    /// Of a page or a skill.
+    /// Of a page, or a file that belongs to one.
     Name(&'a str),
 }
 

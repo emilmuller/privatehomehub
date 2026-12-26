@@ -164,6 +164,20 @@ pub fn on_change<V: 'static>(
     });
 }
 
+/// The same for a topic that is only known while the app runs, such as a table that the AI has made.
+pub fn on_change_of<V: 'static>(
+    cx: &mut Context<V>,
+    topics: Vec<String>,
+    mut then: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) {
+    on_news(cx, move |this, changed, cx| {
+        let topics: Vec<&str> = topics.iter().map(String::as_str).collect();
+        if changed.concerns(&topics) {
+            then(this, cx);
+        }
+    });
+}
+
 /// The same for a view that can show anything the hub knows, so that nobody can say which topics matter to it.
 ///
 /// There can be many such changes, and what has to be worked out again can take a while. So whatever changes before `then`

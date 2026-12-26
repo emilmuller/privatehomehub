@@ -58,6 +58,7 @@ pub mod skills;
 pub mod sky;
 pub mod sources;
 mod storage;
+pub mod tables;
 mod talk;
 pub mod to_dos;
 pub mod updates;

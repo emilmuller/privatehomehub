@@ -21,6 +21,7 @@ use hub_client::{
             EntryBody, NewConversation, NewMessage, Preview, WaitsFor,
         },
         screens::{Look, Part, ShowProgram, Touch},
+        wiki::{AppliesTo, SaveWikiPage},
     },
 };
 use hub_pretend_mail::{PretendMail, Skills};
@@ -47,7 +48,7 @@ const ARRIVES: Duration = Duration::from_secs(2);
 pub struct Check {
     pub what: String,
     pub passed: bool,
-    /// Helps to understand why it failed.
+    /// Helps to understand why it failed, or how it passed.
     pub saw: Option<String>,
 }
 
@@ -185,8 +186,21 @@ impl World {
             skill: models.skill.as_ref().map(|(name, _)| name.clone()),
         };
         if let Some((name, text)) = &models.skill {
-            let skill = "insert into skills (name, about, text, always, why) values ($1, $1, $2, false, 'To try it')";
-            sqlx::query(skill).bind(name).bind(text).execute(&mut world.home().await?).await?;
+            let page = SaveWikiPage {
+                of: Audience::Home,
+                id: None,
+                folder: "Instructions".into(),
+                name: name.clone(),
+                about: name.clone(),
+                always: false,
+                applies_to: Some(AppliesTo::WhenItFits),
+                private: false,
+                text: text.clone(),
+                version: 0,
+                shown: Vec::new(),
+                sources: Vec::new(),
+            };
+            world.emil.save_wiki_page(&page).await?;
         }
         Ok(world)
     }
@@ -461,9 +475,9 @@ impl World {
         self.checks.push(Check { what: what.into(), passed, saw: None });
     }
 
-    /// Like [`World::check`], and notes what was there if it was wrong.
+    /// Like [`World::check`], and notes what was there.
     pub fn check_saw(&mut self, what: &str, passed: bool, saw: impl std::fmt::Display) {
-        let saw = (!passed).then(|| saw.to_string().chars().take(300).collect());
+        let saw = Some(saw.to_string().chars().take(4000).collect());
         self.checks.push(Check { what: what.into(), passed, saw });
     }
 

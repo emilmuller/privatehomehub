@@ -17,7 +17,7 @@ use std::{
 use data_encoding::BASE64URL_NOPAD;
 use hub_client::{
     Hub, Session,
-    passkey::{Answer, Ask, Authenticator, Created, Error, KeptBy, New, Secret},
+    passkey::{Answer, Ask, Authenticator, Created, Error, Kept, KeptBy, New, Secret},
     protocol::FromAnywhere,
 };
 use serde_json::{Value, json};
@@ -78,6 +78,10 @@ impl Authenticator for Steered {
             signature: vec![],
             secret: bytes(&answer, "secret").map(Secret::new),
         })
+    }
+
+    fn kept(&self, _: &str) -> Option<Vec<Kept>> {
+        None
     }
 
     fn forget(&self, _: &[u8]) {}

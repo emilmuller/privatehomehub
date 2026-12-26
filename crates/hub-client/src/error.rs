@@ -28,6 +28,9 @@ pub enum Error {
     #[cfg(target_family = "wasm")]
     #[error("the passkey does not say which hub it is for")]
     OlderPasskey,
+    /// This device keeps none for the person who wants to come in, and they did not use one from another device.
+    #[error("there is no passkey for this person here")]
+    NoPasskeyHere,
     /// Whatever keeps the passkeys did not answer.
     #[error("{0}")]
     Passkey(#[from] hub_passkey::Error),
@@ -47,6 +50,9 @@ pub enum Error {
     NewVersion(Arc<hub_release::Error>),
 }
 
+/// The hub cannot say which of the two it is.
+const NO_PASSKEY: &str = "This passkey isn't for this home, or it was removed. Enter your password instead.";
+
 impl Error {
     /// What it means for people, and what they can do about it.
     pub fn explain(&self) -> String {
@@ -63,11 +69,15 @@ impl Error {
             Error::WrongCode { left: 0 } => "Enter your password. After that, you can use your PIN again.",
             Error::WrongCode { left: 1 } => "Wrong PIN. 1 try left.",
             Error::WrongCode { left } => return format!("Wrong PIN. {left} tries left."),
-            Error::NoPasskey => "This passkey no longer works with this hub. Sign in with your password.",
+            Error::NoPasskey => NO_PASSKEY,
             #[cfg(target_family = "wasm")]
             Error::OlderPasskey => {
                 "This passkey was created before browser access was available. Create a new one in the app, or approve on \
                  another device."
+            }
+            Error::NoPasskeyHere => {
+                "There's no passkey for your account on this device. Enter your password, or use a passkey on your phone \
+                 or a security key."
             }
             Error::Passkey(trouble) => match trouble {
                 hub_passkey::Error::Cancelled => "The passkey wasn't used. Try again.",
@@ -94,7 +104,7 @@ impl Error {
             Error::Refused(problem) => match problem.code {
                 ProblemCode::WrongPassword => "Wrong username or password. Try again.",
                 ProblemCode::NoCode => "Enter your password.",
-                ProblemCode::NoPasskey => "This passkey no longer works with this hub. Sign in with your password.",
+                ProblemCode::NoPasskey => NO_PASSKEY,
                 ProblemCode::SlowDown => "Too many attempts. Wait a minute and try again.",
                 ProblemCode::LinkNotValid => "This link has expired or was already used. Ask for a new one.",
                 ProblemCode::UsernameTaken => "This username is taken. Choose another one.",

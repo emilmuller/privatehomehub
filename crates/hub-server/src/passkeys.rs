@@ -136,6 +136,10 @@ fn no_passkey() -> ApiError {
     ApiError::new(ProblemCode::NoPasskey, "Your hub doesn't recognize this passkey. Sign in with your password")
 }
 
+fn too_late() -> ApiError {
+    ApiError::refused("That took too long. Try again")
+}
+
 /// What the library reads is in the words of browsers.
 fn in_its_words<T: DeserializeOwned>(answer: impl Serialize) -> Result<T, ApiError> {
     let read = serde_json::to_value(answer).and_then(serde_json::from_value);
@@ -173,12 +177,7 @@ async fn finish_new(
     me: SignedIn,
     Json(body): Json<NewPasskeyFinish>,
 ) -> Result<Json<Passkey>, ApiError> {
-    let (_, state) = app
-        .passkeys
-        .new
-        .take(body.id)
-        .filter(|(user, _)| *user == me.user_id)
-        .ok_or_else(|| ApiError::refused("That took too long. Try again"))?;
+    let (_, state) = app.passkeys.new.take(body.id).filter(|(user, _)| *user == me.user_id).ok_or_else(too_late)?;
     let answer = in_its_words(json!({
         "id": body.credential_id,
         "rawId": body.credential_id,
@@ -229,7 +228,7 @@ async fn login_finish(
     State(app): State<App>,
     Json(body): Json<PasskeyLoginFinish>,
 ) -> Result<Json<SignedInReply>, ApiError> {
-    let state = app.passkeys.logins.take(body.login_id).ok_or_else(no_passkey)?;
+    let state = app.passkeys.logins.take(body.login_id).ok_or_else(too_late)?;
     let device = CheckedDevice::new(body.answer.device.clone())?;
     let owner = check(&app, &app.passkeys.checks, state, body.answer).await?;
     come_in(&app, owner, device.as_new()).await
@@ -276,7 +275,10 @@ async fn check(
     body: PasskeyAnswer,
 ) -> Result<Owner, ApiError> {
     let FoundPasskey { id, user_id, credential, wrapped_account_key } =
-        app.vault.passkey(body.person, &body.credential_id.0).await?.ok_or_else(no_passkey)?;
+        app.vault.passkey(body.person, &body.credential_id.0).await?.ok_or_else(|| {
+            tracing::info!("Somebody holds up a passkey that was removed or is for another home");
+            no_passkey()
+        })?;
     let mut credential: webauthn_rs::prelude::Passkey =
         serde_json::from_value(credential).map_err(ApiError::internal)?;
     let answer = in_its_words(json!({

@@ -60,7 +60,7 @@ fn login(keeper: &Pretend, key: &DeviceKey, at: Timestamp, origin: &str) -> (Bro
     let challenge = data_encoding::BASE64URL_NOPAD.encode(&passkey::challenge(&key.public_key(), at));
     let client_data = json!({ "type": "webauthn.get", "challenge": challenge, "origin": origin, "crossOrigin": false });
     let client_data = client_data.to_string().into_bytes();
-    let ask = Ask { rp_id: RP_ID, client_data: &client_data, only: &[], secret_for: SECRET_FOR };
+    let ask = Ask { rp_id: RP_ID, client_data: &client_data, only: &[], is_elsewhere: false, secret_for: SECRET_FOR };
     let answer = keeper.ask(&ask).unwrap();
     let answer_to_hub = PasskeyAnswer {
         credential_id: answer.credential_id.into(),
