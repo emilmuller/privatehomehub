@@ -130,7 +130,7 @@ impl Edited {
                 Some(Change {
                     id,
                     at: last.at.to_jiff(),
-                    by: who(last.person),
+                    by: who(last.person).or_else(|| last.signed()),
                     by_assistant: last.is_assistant,
                     home: None,
                     audience: wiki.of(),

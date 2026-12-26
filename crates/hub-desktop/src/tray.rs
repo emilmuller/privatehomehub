@@ -76,15 +76,15 @@ mod windows {
     };
 
     use crate::{
-        NAME, anywhere::Anywhere, assistant_panel, commands, desk, look, quick_add, search, sections::SETTINGS,
-        single::Ask, start_by_itself,
+        NAME, anywhere::Anywhere, assistant_panel, commands, desk, look, search, sections::SETTINGS, single::Ask,
+        start_by_itself,
     };
 
     /// The icon goes away with this.
     struct Tray {
         icon: TrayIcon,
         /// The line of the menu that says which keys do the same.
-        quick_add: MenuItem,
+        search: MenuItem,
         /// How many new things it speaks of.
         new: usize,
     }
@@ -93,7 +93,6 @@ mod windows {
 
     enum Asked {
         Open,
-        QuickAdd,
         Assistant,
         Search,
         Widgets,
@@ -103,12 +102,11 @@ mod windows {
 
     pub fn show(cx: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let item = |id: &str, text: &str| MenuItem::with_id(id, text, true, None);
-        let quick = item("quick-add", "Quick add");
+        let search = item("search", "Search");
         let menu = Menu::with_items(&[
             &item("open", "Open"),
-            &quick,
+            &search,
             &item("assistant", "Ask the assistant"),
-            &item("search", "Search"),
             &item("widgets", hub_widgets_ui::WIDGETS.name),
             &item("settings", "Settings"),
             &PredefinedMenuItem::separator(),
@@ -121,7 +119,7 @@ mod windows {
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()?;
-        cx.set_global(Tray { icon, quick_add: quick, new: 0 });
+        cx.set_global(Tray { icon, search, new: 0 });
         cx.observe_global::<Anywhere>(say_keys).detach();
         say_keys(cx);
         when_badges(say_what_is_new, cx);
@@ -141,7 +139,6 @@ mod windows {
         }));
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let _ = say.send(match event.id.as_ref() {
-                "quick-add" => Asked::QuickAdd,
                 "assistant" => Asked::Assistant,
                 "search" => Asked::Search,
                 "widgets" => Asked::Widgets,
@@ -153,7 +150,6 @@ mod windows {
         cx.spawn(async move |cx| {
             while let Some(asked) = said.recv().await {
                 cx.update(|cx| match asked {
-                    Asked::QuickAdd => quick_add::open(cx),
                     Asked::Assistant => assistant_panel::open(cx),
                     Asked::Search => search::open(cx),
                     Asked::Widgets => desk::does(Ask::Thing(hub_widgets_ui::WIDGETS.id.into()), cx),
@@ -171,7 +167,7 @@ mod windows {
                     let starts = start_by_itself::is_possible() && start_by_itself::is_on();
                     let words = if starts {
                         "You'll keep getting messages and reminders. It also starts with Windows, which you can turn off \
-                         in Settings > Notifications."
+                         in Settings > General."
                     } else {
                         "You'll keep getting messages and reminders."
                     };
@@ -199,11 +195,11 @@ mod windows {
         Ok(())
     }
 
-    /// Shows in the menu which keys open quick add from everywhere.
+    /// Shows in the menu which keys open the search from everywhere.
     fn say_keys(cx: &mut App) {
         let anywhere = cx.global::<Anywhere>();
         let keys = anywhere.works().then(|| Accelerator::new(anywhere.keys.mods, anywhere.keys.key));
-        if let Err(error) = cx.global::<Tray>().quick_add.set_accelerator(keys) {
+        if let Err(error) = cx.global::<Tray>().search.set_accelerator(keys) {
             tracing::warn!(%error, "the menu by the clock cannot say the shortcut");
         }
     }
