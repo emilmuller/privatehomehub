@@ -7,14 +7,18 @@ use gpui_kit::{
 };
 use hub_client::{
     Error, Session,
-    protocol::changes::{CHANGES, Change, ChangedThing, Field, How, Said},
+    protocol::{
+        Audience,
+        changes::{CHANGES, Change, ChangedThing, Field, How, Said},
+        search::Named,
+    },
 };
 use hub_ui::{
     ActiveStyle, Button, Colors, Icon, Kind, Region, StyledText, dialog_room, open_beside, pt, region, with_bar,
 };
 use uuid::Uuid;
 
-use crate::{Account, Loaded, icon_of_kind, words::capital};
+use crate::{AccessChip, Account, Loaded, icon_of_kind, words::capital};
 
 /// Wide enough for the names that most fields have, so that what they say begins at the same place.
 fn names_wide() -> Pixels {
@@ -24,17 +28,23 @@ fn names_wide() -> Pixels {
 /// How much is taken from the color of what is no longer true.
 const FADED: f32 = 0.4;
 
-/// Every thing with all that is different about it. `more` is how many there are besides those.
-pub fn changed_things(things: &[ChangedThing], more: usize, cx: &App) -> Div {
+/// Every thing with all that is different about it. `more` is how many there are besides those. `audience` is
+/// who can see them with the change, unless somebody has chosen others since.
+pub fn changed_things(things: &[ChangedThing], more: usize, audience: Option<Audience>, cx: &App) -> Div {
     let style = cx.style();
     let more = (more > 0).then(|| {
         let words = format!("And {more} more");
         div().pl(px(26.)).text_caption(&style).text_color(style.colors.text_secondary).child(words)
     });
-    div().flex().flex_col().gap(px(10.)).children(things.iter().map(|thing| changed_thing(thing, cx))).children(more)
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .children(things.iter().map(|thing| changed_thing(thing, audience, cx)))
+        .children(more)
 }
 
-fn changed_thing(thing: &ChangedThing, cx: &App) -> Div {
+fn changed_thing(thing: &ChangedThing, audience: Option<Audience>, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
     let how = match thing.how {
@@ -51,12 +61,17 @@ fn changed_thing(thing: &ChangedThing, cx: &App) -> Div {
             .child(div().flex_none().min_w(names_wide()).text_color(c.text_tertiary).child(field.name.clone()))
             .child(div().flex_1().min_w_0().text_color(c.text).child(marked(field, region(), c)))
     });
+    let access = audience.zip(thing.id).filter(|_| thing.how != How::Deleted).map(|(audience, id)| {
+        let sign = SharedString::from(format!("changed-access-{id}"));
+        div().flex_none().self_center().child(AccessChip::new(sign, Named::thing(id), audience).plain())
+    });
     let head = div()
         .flex()
         .items_baseline()
         .gap(px(8.))
         .child(div().min_w_0().text_body(&style).child(name))
-        .child(div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(how));
+        .child(div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(how))
+        .children(access);
     div()
         .flex()
         .gap(px(10.))
@@ -93,8 +108,11 @@ impl Render for WholeChange {
             self.list.reset(count);
         }
         let row = cx.processor(|this: &mut Self, at: usize, _, cx| {
-            let thing = this.change.ready().and_then(|change| change.things.get(at));
-            div().pb(px(12.)).pr(px(14.)).children(thing.map(|thing| changed_thing(thing, cx))).into_any_element()
+            let thing = this
+                .change
+                .ready()
+                .and_then(|change| change.things.get(at).map(|thing| changed_thing(thing, Some(change.audience), cx)));
+            div().pb(px(12.)).pr(px(14.)).children(thing).into_any_element()
         });
         div().h(height).child(with_bar(list(self.list.clone(), row).size_full(), &self.list))
     }
@@ -120,7 +138,7 @@ pub fn change_details(
         };
         div().pl(px(26.)).text_caption(&style).text_color(style.colors.text_secondary).child(words)
     });
-    let things = changed_things(&change.things, 0, cx);
+    let things = changed_things(&change.things, 0, Some(change.audience), cx);
     let all = (change.more > 0).then(|| {
         let id = change.id;
         let words = format!("Show all {}", change.things.len() + change.more);
@@ -132,6 +150,7 @@ pub fn change_details(
         div().flex().pl(px(14.)).child(all)
     });
     div()
+        .id(change.id)
         .flex()
         .items_start()
         .gap(px(12.))

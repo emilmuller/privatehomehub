@@ -28,7 +28,10 @@ use sqlx::PgPool;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::account::{Account, lock};
+use crate::{
+    account::{Account, lock},
+    tools,
+};
 
 /// The name of the secret in the safe.
 const SECRET: &str = "browser";
@@ -36,7 +39,7 @@ const SECRET: &str = "browser";
 const WAY_IN: &[u8] = b"way in";
 /// Somebody who says that they are done right after the hub has seen it is right.
 const JUST_NOW: i64 = 60;
-const ALL_RIGHTS: [WebsiteRight; 2] = [WebsiteRight::Book, WebsiteRight::Send];
+const ALL_RIGHTS: [WebsiteRight; 3] = [WebsiteRight::Visit, WebsiteRight::Book, WebsiteRight::Send];
 
 #[derive(Debug, thiserror::Error)]
 pub enum WebsiteError {
@@ -128,22 +131,29 @@ struct Row {
     may: Vec<String>,
 }
 
-/// What a permission for this is called.
-pub fn right_key(website: Uuid, right: WebsiteRight) -> String {
+/// What a permission for this is called. `site` is the first one of the website.
+pub fn right_key(site: &str, right: WebsiteRight) -> String {
     let right = match right {
+        WebsiteRight::Visit => "visit",
         WebsiteRight::Book => "book",
         WebsiteRight::Send => "send",
     };
-    format!("{}{right}", rights_of(website))
+    format!("{RIGHTS}{site}:{right}")
 }
 
-/// How the names of all permissions for a website begin.
-fn rights_of(website: Uuid) -> String {
-    format!("{RIGHTS}{}:", website.simple())
-}
+/// How the names of all permissions for websites begin.
+const RIGHTS: &str = "site:";
 
-/// Permissions for websites are shown with the website, and nowhere else.
-pub const RIGHTS: &str = "site:";
+/// The same in words. None if it is a permission for something else.
+pub fn about_right(key: &str) -> Option<String> {
+    let (site, right) = key.strip_prefix(RIGHTS)?.rsplit_once(':')?;
+    let site = hub_sites::readable(site);
+    Some(match right {
+        "book" => format!("Book, change and cancel appointments on {site}"),
+        "send" => format!("Send messages and forms on {site}"),
+        _ => format!("Open {site} as you"),
+    })
+}
 
 /// A website that somebody has signed in to, for using it as them.
 pub struct Known {
@@ -160,7 +170,12 @@ pub struct Known {
 impl Known {
     /// As people read it, such as `example.com`.
     pub fn site(&self) -> String {
-        hub_sites::readable(self.profile.sites.first().map(String::as_str).unwrap_or_default())
+        hub_sites::readable(self.name())
+    }
+
+    /// The first one of its sites, which stands for all of them.
+    pub fn name(&self) -> &str {
+        self.profile.sites.first().map(String::as_str).unwrap_or_default()
     }
 
     /// What there is to say when they have to sign in again.
@@ -179,13 +194,20 @@ impl Known {
             through: through.iter().map(|site| hub_sites::readable(site)).collect(),
             their_part,
             reader: None,
+            about: String::new(),
         }
     }
 }
 
 impl Row {
+    fn permission(&self, right: WebsiteRight) -> String {
+        let key = right_key(self.sites.first().map(String::as_str).unwrap_or_default(), right);
+        // Nobody is asked for this one but where something from outside is the reason.
+        if right == WebsiteRight::Visit { tools::came_in(key) } else { key }
+    }
+
     fn shown(&self) -> Website {
-        let may = |right: &WebsiteRight| self.may.contains(&right_key(self.id, *right));
+        let may = |right: &WebsiteRight| self.may.contains(&self.permission(*right));
         Website {
             knows_way: self.way_in.is_some(),
             may: ALL_RIGHTS.into_iter().filter(may).collect(),
@@ -215,13 +237,13 @@ fn now() -> i64 {
 impl Account {
     /// Those that the person has signed in to.
     pub async fn websites(&self) -> sqlx::Result<Vec<Website>> {
-        let rows = "select *, may_there(id) as may from websites where signed_in_at is not null order by sites[1]";
+        let rows = "select *, may_there(sites) as may from websites where signed_in_at is not null order by sites[1]";
         let rows: Vec<Row> = sqlx::query_as(rows).fetch_all(&self.books.pool).await?;
         Ok(rows.iter().map(Row::shown).collect())
     }
 
     async fn website(&self, id: Uuid) -> Result<Row> {
-        let row = "select *, may_there(id) as may from websites where id = $1";
+        let row = "select *, may_there(sites) as may from websites where id = $1";
         let row = sqlx::query_as(row).bind(id).fetch_optional(&self.books.pool).await?;
         row.ok_or(WebsiteError::NotFound)
     }
@@ -234,7 +256,7 @@ impl Account {
     }
 
     async fn website_at(&self, site: &str) -> sqlx::Result<Option<Row>> {
-        let row = "select *, may_there(id) as may from websites
+        let row = "select *, may_there(sites) as may from websites
              where $1 = any(sites) order by sites[1] = $1 desc, created_at limit 1";
         sqlx::query_as(row).bind(site).fetch_optional(&self.books.pool).await
     }
@@ -312,7 +334,7 @@ impl Account {
         }
         if let Some(may) = &change.may {
             for right in ALL_RIGHTS {
-                let key = right_key(id, right);
+                let key = row.permission(right);
                 if may.contains(&right) {
                     self.books.allow(&key, None).await?;
                 } else {
@@ -345,7 +367,7 @@ impl Account {
                 }
                 let (id, key) = (Uuid::now_v7(), Zeroizing::new(random_bytes::<32>()));
                 let new = "insert into websites (id, sites, address, key) values ($1, array[$2], $3, $4)
-                     returning *, may_there(id) as may";
+                     returning *, may_there(sites) as may";
                 let sealed = self.hub.seal.locker()?.seal(id.as_bytes(), &*key);
                 let new = sqlx::query_as(new).bind(id).bind(&site).bind(&address).bind(sealed);
                 let new: Row = new.fetch_one(&self.books.pool).await?;
@@ -404,7 +426,7 @@ impl Account {
         browsers.close(id).await;
         browsers.note(id).await;
         let done = "update websites set sites = $2, signed_in_at = now(), way_in = coalesce($3, way_in) where id = $1
-             returning *, may_there(id) as may";
+             returning *, may_there(sites) as may";
         let done = sqlx::query_as(done).bind(id).bind(&sites).bind(way);
         let done: Option<Row> = done.fetch_optional(&self.books.pool).await?;
         self.emit(AiEvent::WebsitesChanged);
@@ -447,13 +469,12 @@ impl Account {
 
     /// Nobody is signed in there any more, and nothing is left of it.
     pub async fn forget_website(&self, id: Uuid) -> Result<()> {
-        let gone = sqlx::query("delete from websites where id = $1").bind(id).execute(&self.books.pool).await?;
+        let gone = sqlx::query_scalar("delete from websites where id = $1 returning sites").bind(id);
+        let gone: Option<Vec<String>> = gone.fetch_optional(&self.books.pool).await?;
         // The browsers of everyone are in one place, so what isn't theirs ends here.
-        if gone.rows_affected() == 0 {
-            return Err(WebsiteError::NotFound);
-        }
+        let sites = gone.ok_or(WebsiteError::NotFound)?;
         self.hub.browsers.forget(id).await;
-        let rights = sqlx::query("delete from permissions where starts_with(key, $1)").bind(rights_of(id));
+        let rights = sqlx::query("delete from permissions where key = any(may_there($1))").bind(sites);
         rights.execute(&self.books.pool).await?;
         self.emit(AiEvent::WebsitesChanged);
         Ok(())
@@ -461,7 +482,7 @@ impl Account {
 
     /// Everything that a browser may have left behind when the hub was switched off at a bad moment.
     pub async fn browser_profiles(&self) -> anyhow::Result<Vec<Profile>> {
-        let rows = "select *, may_there(id) as may from websites";
+        let rows = "select *, may_there(sites) as may from websites";
         let rows: Vec<Row> = sqlx::query_as(rows).fetch_all(&self.books.pool).await?;
         let profiles = rows.iter().filter_map(|row| self.profile(row).transpose());
         profiles.collect()

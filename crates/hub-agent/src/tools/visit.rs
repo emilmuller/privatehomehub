@@ -4,20 +4,20 @@
 //! to do, and nothing begins before they say so: no website asks them to approve something that they do not expect. The
 //! work waits for as long as it takes, and goes on by itself once they are in, see [`websites`](crate::websites).
 
-use hub_protocol::ai::{Answer, SignIn, WaitsFor};
+use hub_protocol::ai::{Answer, SignIn, WaitsFor, WebsiteRight};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{
-    Failure, Job, Output, Work,
-    browser::{self, acts_as_them, go_to},
+    Failure, Job, Output, Request, Work,
+    browser::{self, can_be_them, go_to},
     consent::SAID_NO,
-    is_helper,
+    is_helper, stranger,
 };
 use crate::{
     books::Talk,
     secrecy::Secrecy,
-    websites::{Known, complete},
+    websites::{Known, complete, right_key},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -37,10 +37,11 @@ struct Place {
     known: Option<Known>,
 }
 
-async fn place(work: &Work, site: &str) -> Result<Place, Failure> {
+/// None if only the person can say it: a website that they have never used here, where a stranger could have named it.
+async fn place(work: &Work, site: &str) -> Result<Option<Place>, Failure> {
     let written = complete(site).ok_or_else(|| Failure(format!("{site} isn't the address of a website")))?;
     if let Some(known) = work.account.signed_in_at(&written).await? {
-        return Ok(Place { address: known.address.clone(), known: Some(known) });
+        return Ok(Some(Place { address: known.address.clone(), known: Some(known) }));
     }
     let wanted = hub_sites::site(&written).unwrap_or_default();
     let alike = work.account.websites().await?.into_iter().find(|one| hub_sites::are_alike(&one.site, &wanted));
@@ -51,12 +52,15 @@ async fn place(work: &Work, site: &str) -> Result<Place, Failure> {
             one.site
         )));
     }
+    if work.talk.from_outside {
+        return Ok(None);
+    }
     if hub_sites::hides(&written) {
         return Err(Failure(format!("{site} hides whose website it is. Use the address that people know")));
     }
     // Nothing of a longer address is needed to sign in, and it could tell something.
     let host = hub_sites::host(&written).unwrap_or_default();
-    Ok(Place { address: browser::front_page(&written, &host), known: None })
+    Ok(Some(Place { address: browser::front_page(&written, &host), known: None }))
 }
 
 impl Job for VisitSite {
@@ -79,32 +83,66 @@ impl Job for VisitSite {
         browser::is_there(talk) && !is_helper(talk)
     }
 
+    /// Whoever asks for something themselves wants it. Where something from outside is the reason, they are asked, unless
+    /// they have to sign in anyway.
+    async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        if !can_be_them(work) || !work.talk.from_outside {
+            return Ok(None);
+        }
+        let Some(Place { known: Some(known), .. }) = place(work, &input.site).await? else { return Ok(None) };
+        let request = Request {
+            keys: vec![right_key(known.name(), WebsiteRight::Visit)],
+            question: format!("Open {} as you?", known.site()),
+            details: input.why.trim().into(),
+            can_always: true,
+            always: Some(format!("visits to {}", known.site())),
+        };
+        let is_in = browser::as_them(work, &known.address).await?.is_some() || is_in(work, &known).await?;
+        Ok(is_in.then_some(request))
+    }
+
     async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
-        if !acts_as_them(work) {
+        if !can_be_them(work) {
             return Err(Failure("Nobody is signed in to websites here".into()));
         }
         let place = place(work, &input.site).await?;
         let why = input.why.trim().to_owned();
-        let sign_in = match &place.known {
-            Some(known) if is_in(work, known).await? => return Ok(None),
-            Some(known) => known.sign_in(why),
-            None => SignIn {
-                site: hub_sites::readable(&hub_sites::site(&place.address).unwrap_or_default()),
-                address: place.address,
-                why,
-                is_new: true,
-                ..SignIn::default()
-            },
+        let (sign_in, chosen) = match place {
+            Some(Place { known: Some(known), .. }) => {
+                if is_in(work, &known).await? {
+                    return Ok(None);
+                }
+                (known.sign_in(why), known.reader)
+            }
+            Some(Place { address, known: None }) => {
+                let site = hub_sites::readable(&hub_sites::site(&address).unwrap_or_default());
+                (SignIn { site, address, why, is_new: true, ..SignIn::default() }, None)
+            }
+            None => (SignIn { why, is_new: true, ..SignIn::default() }, None),
         };
-        let chosen = place.known.and_then(|known| known.reader);
         let reader = work.account.reads_outside(&work.talk.shown, chosen).await?;
-        Ok(Some(WaitsFor::SignIn(Box::new(SignIn { reader, ..sign_in }))))
+        let about = match work.talk.from_outside {
+            true => stranger::why_it_asks(&work.account, work.talk.shown.id).await?,
+            false => String::new(),
+        };
+        Ok(Some(WaitsFor::SignIn(Box::new(SignIn { reader, about, ..sign_in }))))
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let place = place(work, &input.site).await?;
-        go_to(work, &place.address, true).await
+        let known = place(work, &input.site).await?.and_then(|place| place.known);
+        let known = known.ok_or_else(|| Failure("The person hasn't signed in there".into()))?;
+        // They have said yes to this website, and that counts until this is done.
+        allow(work, &known).await?;
+        go_to(work, &known.address, true).await
     }
+}
+
+/// From now on, this conversation may use the website as them.
+async fn allow(work: &Work, known: &Known) -> Result<(), Failure> {
+    for key in stranger::keys(work, vec![right_key(known.name(), WebsiteRight::Visit)]) {
+        work.account.books.allow(&key, Some(work.talk.shown.id)).await?;
+    }
+    Ok(())
 }
 
 /// Opens the website and looks whether they are still signed in. Nobody else sees what is there.
@@ -131,6 +169,7 @@ impl VisitSite {
         if !is_in(work, &known).await? {
             return Err(still_out());
         }
+        allow(work, &known).await?;
         let output = go_to(work, &known.address, true).await?;
         work.mark(Secrecy::Own).await?;
         Ok(output.text)

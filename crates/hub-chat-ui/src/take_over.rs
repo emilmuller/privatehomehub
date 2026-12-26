@@ -1,6 +1,7 @@
 //! A window in which the person uses a page of the assistant's browser with their own hands: to sign in to a website, or to
 //! enter what only they may enter. The assistant gets nothing of the page until they are done.
 
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, failure, online};
@@ -9,8 +10,8 @@ use hub_client::protocol::ai::{
     browser::{Hand, SignInState},
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, high,
-    open_one_beside,
+    ActiveStyle, Asked, AssistantIcon, Button, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog,
+    dialog_buttons, high, open_dialog, open_one_beside,
 };
 use uuid::Uuid;
 
@@ -49,6 +50,60 @@ pub fn sign_in(address: &str, call: Option<Uuid>, window: &mut Window, cx: &mut 
         None => "Sign in to a website".into(),
     };
     open_website(title, address.to_owned(), Why::SignIn(call), window, cx);
+}
+
+/// Asks for the address first, for a call that must not say it itself.
+pub fn ask_where(call: Uuid, window: &mut Window, cx: &mut App) {
+    let make = move |window: &mut Window, cx: &mut App| {
+        let view = cx.new(|cx| Where::new(call, window, cx));
+        let focus = view.read(cx).address.focus_handle(cx);
+        Asked::focused(view, focus)
+    };
+    open_dialog("Website address", px(440.), make, window, cx);
+}
+
+/// Asks which website they mean.
+struct Where {
+    call: Uuid,
+    address: Entity<InputState>,
+}
+
+impl Where {
+    fn new(call: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let address = cx.new(|cx| InputState::new(window, cx).placeholder("example.com"));
+        cx.subscribe_in(&address, window, |this, _, event, window, cx| match event {
+            InputEvent::PressEnter { .. } => this.go(window, cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
+        })
+        .detach();
+        Self { call, address }
+    }
+
+    fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let address = self.address.read(cx).value().trim().to_owned();
+        if !address.is_empty() {
+            sign_in(&address, Some(self.call), window, cx);
+            close_dialog(window, cx);
+        }
+    }
+}
+
+impl Render for Where {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_empty = self.address.read(cx).value().trim().is_empty();
+        let go = Button::new("go", "Sign in")
+            .primary()
+            .needs(is_empty.then_some("Enter the address of a website"))
+            .on_click(cx.listener(|this, _, window, cx| this.go(window, cx)));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(Field::new(&self.address, "Website address"))
+            .child(dialog_buttons(go, cancel, None, cx))
+    }
 }
 
 /// Opens a website that they are signed in to already.

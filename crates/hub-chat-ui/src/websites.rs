@@ -192,6 +192,11 @@ impl Options {
             })
         };
         part("Allowed without asking", cx)
+            .child(right(
+                "may-visit",
+                "Open this website when something arrives, such as an email",
+                WebsiteRight::Visit,
+            ))
             .child(right("may-book", "Book, change and cancel appointments", WebsiteRight::Book))
             .child(right("may-send", "Send messages and forms", WebsiteRight::Send))
             .child(

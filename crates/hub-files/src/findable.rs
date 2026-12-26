@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{Files, Result};
 
-const NAME: &str = "files";
+pub(crate) const NAME: &str = "files";
 /// Where the triggers speak.
 const CHANNEL: &str = "findable";
 /// Comes before the id of a mark, see [`Source::send_mark`].

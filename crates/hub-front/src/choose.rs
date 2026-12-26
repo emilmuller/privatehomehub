@@ -292,7 +292,7 @@ impl Table {
             why: match offer.worth {
                 _ if self.wish(offer).show == Some(false) => "You chose to never show it",
                 _ if offer.is_behind() && has_background => "Something else is in the background",
-                _ if offer.is_told => "Something else on Home already says it",
+                _ if offer.is_told => "Something else already says it",
                 Worth::Little => "There's little to see in it right now",
                 _ => "Other things matter more right now",
             }

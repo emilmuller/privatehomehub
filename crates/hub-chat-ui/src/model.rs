@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Window, div};
-use hub_app::{ASSISTANT_MAY, Account, failure, go_to, go_to_part, online};
+use hub_app::{ASSISTANT_MAY, Account, failure, go_to, go_to_part, online, words::and};
 use hub_client::protocol::ai::AiChoice;
 use hub_ui::{Button, Icon, Kind, Picked, Tools, menu};
 
@@ -46,6 +46,18 @@ pub(crate) fn place(choice: &AiChoice) -> (Icon, String) {
         _ if choice.provider == OWN_COMPUTER => (Icon::Home, "Runs on your own computer".into()),
         (true, true) => (Icon::Home, format!("Runs on {}", choice.provider)),
         (false, _) => (Icon::Cloud, format!("Runs at {}", choice.provider)),
+    }
+}
+
+/// Who gets to read `what` when the assistant does, in a sentence.
+pub fn where_it_goes(what: &str, cx: &mut App) -> String {
+    let assistant = Assistant::listening(cx);
+    let status = assistant.read(cx).status();
+    let Some(status) = status else { return format!("{what} is sent to the assistant's models.") };
+    let outside: Vec<_> = status.sends_to.iter().filter(|one| *one != OWN_COMPUTER).cloned().collect();
+    match and(&outside) {
+        Some(outside) => format!("{what} is sent to {outside}, where the assistant's models run."),
+        None => format!("{what} stays at home, because the assistant's models run there."),
     }
 }
 

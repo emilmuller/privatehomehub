@@ -10,7 +10,8 @@ create table website_visits (
     primary key (conversation_id, website_id)
 );
 -- The permissions that count for a website: what the AI does there without asking each time.
-create function may_there(website uuid) returns text[] language sql stable as $$
+create function may_there(sites text[]) returns text[] language sql stable as $$
     select coalesce(array_agg(key order by key), '{}') from permissions
-    where conversation_id is null and starts_with(key, 'site:' || replace(website::text, '-', '') || ':')
+    where conversation_id is null
+        and (starts_with(key, 'site:' || sites[1] || ':') or starts_with(key, 'came-in:site:' || sites[1] || ':'))
 $$;

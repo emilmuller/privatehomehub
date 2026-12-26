@@ -1,5 +1,6 @@
 //! The Private Home Hub server as a library, so that tests can run a complete one.
 
+mod access;
 mod across;
 mod addresses;
 mod app;
@@ -37,9 +38,10 @@ use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
+use futures::future::BoxFuture;
 use hands::Inside;
 use hub_accounts::{Accounts, Connections, PartOfHub};
-use hub_agent::{Agents, AskError, Occasion};
+use hub_agent::{Agents, Arrival, AskError, Occasion};
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
@@ -62,7 +64,13 @@ use hub_notice::Notices;
 use hub_papers::{Papers, Reader};
 use hub_plugins::Plugins;
 use hub_posts::Posts;
-use hub_protocol::{Audience, HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, normalize_username};
+use hub_protocol::{
+    Audience, HubKey, HubLink, RestorePoint, RestorePointReason,
+    ai::Absence,
+    normalize_username,
+    notices::{Thing, ThingKind},
+    wiki::Topic,
+};
 use hub_screens::{Screens, Things};
 use hub_sources::Sources;
 use hub_to_dos::ToDos;
@@ -71,7 +79,7 @@ use hub_vault::{Vault, VaultError};
 use hub_weather::{NightSky, WeatherService};
 use hub_web::Gate;
 use hub_wiki::{SharedPages, Wikis};
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -401,6 +409,11 @@ impl Hub {
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
             tasks: tasks(agents.clone(), databases.vault.clone()),
             person: person(databases.vault.clone()),
+            handler: Box::new(MailHandler {
+                agents: agents.clone(),
+                vault: databases.vault.clone(),
+                wikis: wikis.clone(),
+            }),
             pretend: config.mail_service.clone(),
         })?;
         wikis.add_topics(Arc::new(mail.clone()));
@@ -788,6 +801,59 @@ fn tasks(agents: Agents, vault: Vault) -> Box<hub_mail::AskTask> {
             agents.task(user, person, task).await
         })
     })
+}
+
+/// Lets the AI handle new mail, where people have turned that on.
+struct MailHandler {
+    agents: Agents,
+    vault: Vault,
+    wikis: Wikis,
+}
+
+impl MailHandler {
+    async fn owner(&self, user: Uuid) -> anyhow::Result<(Uuid, Uuid)> {
+        let owner = self.vault.owners().await?.into_iter().find(|(known, _)| *known == user);
+        owner.context("there is no such account")
+    }
+}
+
+impl hub_mail::Handler for MailHandler {
+    fn since(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Timestamp>>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            self.agents.handles(user, person, &Topic::mail_account(mailbox)).await
+        })
+    }
+
+    fn take(&self, user: Uuid, mailbox: Uuid, mails: Vec<hub_mail::Handed>) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            let arrivals = mails.into_iter().map(|mail| Arrival {
+                id: mail.mail,
+                thing: Thing { kind: ThingKind::Mail, id: mail.thread.to_string() },
+                from: mail.from,
+                title: mail.subject,
+                text: mail.text,
+                facts: mail.facts,
+                // Nobody else ever hears of it, unless its owner wants that.
+                audience: Audience::Private,
+                at: mail.at,
+                is_doubtful: mail.is_doubtful,
+                is_seen: mail.is_seen,
+                is_news: mail.is_news,
+            });
+            self.agents.arrived(user, person, &Topic::mail_account(mailbox), arrivals.collect()).await
+        })
+    }
+
+    fn forget(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            let topic = Topic::mail_account(mailbox);
+            self.agents.stop_handling(user, person, &topic).await?;
+            Ok(self.wikis.of(Audience::Private, user, person).await?.drop_topic(&topic).await?)
+        })
+    }
 }
 
 fn person(vault: Vault) -> Box<hub_mail::AskPerson> {

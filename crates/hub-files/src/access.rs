@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use hub_blobs::Key;
 use hub_home::Entry;
+use hub_index::{Touch, gone, touched};
 use hub_protocol::{Audience, Circle};
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Result};
+use crate::{Files, FilesError, Result, findable::NAME};
 
 /// One person looking at files. Holds the only audiences they belong to: the home, themselves and their circles.
 #[derive(Clone, Debug)]
@@ -71,6 +72,25 @@ impl Viewer {
 
     pub(crate) fn space(&self, audience: Uuid) -> Audience {
         self.sees.iter().find(|one| one.id == audience).map_or(Audience::Private, |one| one.space)
+    }
+
+    /// Where the search has what belongs to this audience.
+    fn shelf(&self, audience: Uuid) -> hub_index::Audience {
+        match self.space(audience) {
+            Audience::Home => hub_index::Audience::Home,
+            Audience::Private => hub_index::Audience::Own(self.user),
+            Audience::Circle(id) => hub_index::Audience::Own(id),
+        }
+    }
+
+    /// Tells whoever watches that something of this audience is new, different or gone.
+    pub(crate) fn touched(&self, id: Uuid, audience: Uuid, how: Touch) {
+        touched(NAME, id, how, Some(self.shelf(audience)));
+    }
+
+    /// The same for what is deleted now, with its kind and its name.
+    pub(crate) fn deleted(&self, id: Uuid, audience: Uuid, was: (&str, &str)) {
+        gone(NAME, id, was, Some(self.shelf(audience)));
     }
 
     /// Whether somebody who can see what is in one of them cannot see what is in the other.

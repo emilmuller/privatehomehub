@@ -21,6 +21,7 @@ use super::{
     consent::SAID_NO,
     is_helper,
     needs_yes::{Counts, needs_yes, opening_needs_yes},
+    stranger,
     web::{address, permission_to_open},
 };
 use crate::{
@@ -41,9 +42,42 @@ pub(super) fn is_there(talk: &Talk) -> bool {
 
 /// Whether the AI may use websites as the person here. Nobody else has signed in anywhere, and what nobody has asked for
 /// is no reason to use a sign-in.
-pub(super) fn acts_as_them(work: &Work) -> bool {
+pub(super) fn can_be_them(work: &Work) -> bool {
     let is_for_one = matches!(work.account.works_for, WorksFor::Person { .. });
     is_for_one && !work.is_outside && !work.is_unasked() && !work.is_tidying()
+}
+
+/// The website at an address, if the AI uses it as the person here. A mail is no reason for that either, so where something
+/// from outside is the reason, they have said yes to this website before.
+pub(super) async fn as_them(work: &Work, address: &str) -> Result<Option<Known>, Failure> {
+    if !can_be_them(work) {
+        return Ok(None);
+    }
+    let Some(known) = work.account.signed_in_at(address).await? else { return Ok(None) };
+    let may = !work.talk.from_outside || is_allowed(work, right_key(known.name(), WebsiteRight::Visit)).await?;
+    Ok(may.then_some(known))
+}
+
+async fn is_allowed(work: &Work, key: String) -> Result<bool, Failure> {
+    for key in stranger::keys(work, vec![key]) {
+        if !work.account.books.is_allowed(work.talk.shown.id, &key, true).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether they let the AI do this there without asking. Whoever lets it go there because of a mail means the same by it as
+/// for what they ask themselves.
+async fn may_do_there(work: &Work, known: &Known, right: WebsiteRight) -> Result<bool, Failure> {
+    let (books, talk) = (&work.account.books, work.talk.shown.id);
+    let key = right_key(known.name(), right);
+    if is_allowed(work, key.clone()).await? {
+        return Ok(true);
+    }
+    let visit = stranger::came_in(right_key(known.name(), WebsiteRight::Visit));
+    let goes_alone = work.talk.from_outside && books.is_allowed_for_good(&visit).await?;
+    Ok(goes_alone && books.is_allowed(talk, &key, true).await?)
 }
 
 fn host(address: &str) -> String {
@@ -111,29 +145,20 @@ impl<'a> Watcher<'a> {
 }
 
 /// Whether a step may happen without asking: because nothing comes of it, or because they allow that on this website.
-async fn may_do(work: &Work, deed: &Deed) -> bool {
-    match needs_yes(work, deed).await {
+async fn may_do(work: &Work, deed: &Deed) -> Result<bool, Failure> {
+    Ok(match needs_yes(work, deed).await {
         Counts::Not => true,
         Counts::Always => false,
-        Counts::As(right) => match key_for(work, &deed.address, right).await {
-            Some(key) => work.account.books.is_allowed(work.talk.shown.id, &key, true).await.unwrap_or(false),
+        Counts::As(right) => match as_them(work, &deed.address).await? {
+            Some(known) => may_do_there(work, &known, right).await?,
             None => false,
         },
-    }
-}
-
-/// The name of the permission for doing this on a website where they are signed in.
-async fn key_for(work: &Work, address: &str, right: WebsiteRight) -> Option<String> {
-    if !acts_as_them(work) {
-        return None;
-    }
-    let website = work.account.signed_in_at(address).await.ok().flatten()?;
-    Some(right_key(website.id, right))
+    })
 }
 
 impl Along for Watcher<'_> {
     async fn before(&mut self, deed: &Deed) -> Result<(), BrowserError> {
-        if !self.is_allowed && !may_do(self.work, deed).await {
+        if !self.is_allowed && !may_do(self.work, deed).await.unwrap_or(false) {
             return Err(BrowserError::Page(HELD.into()));
         }
         if let Some(recorder) = &self.recorder {
@@ -193,7 +218,7 @@ pub(super) async fn go_to(work: &Work, url: &str, is_open: bool) -> Result<Outpu
     let page = WebPage { address: url.into(), ..WebPage::default() };
     let place = recorder.as_ref().map(|recorder| recorder.begin(Did::Opened { page, picture: None }));
     let opened = async {
-        let website = if acts_as_them(work) { work.account.signed_in_at(url).await? } else { None };
+        let website = as_them(work, url).await?;
         let tab = match &website {
             Some(website) => open_as_them(work, website).await?,
             None => work.account.hub.browsers.tab(work.talk.shown.id).await?,
@@ -251,7 +276,7 @@ impl Job for BrowserOpen {
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         // They have signed in there so that the AI uses it.
-        if acts_as_them(work) && work.account.signed_in_at(&input.url).await?.is_some() {
+        if as_them(work, &input.url).await?.is_some() {
             return Ok(opening_needs_yes(work, &input.url).await.then(|| Request {
                 keys: vec![],
                 question: format!("Open this page on {} as you?", host(&input.url)),
@@ -304,7 +329,7 @@ impl Job for BrowserUse {
     /// What is typed goes to the website, and so does which of many things is clicked.
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let tells = |step: &Step| !matches!(step, Step::Scroll(_) | Step::Back | Step::Wait(_));
-        if !work.is_private() || !input.steps.iter().any(tells) {
+        if !work.keeps_to_itself() || !input.steps.iter().any(tells) {
             return Ok(None);
         }
         let Some(tab) = work.account.hub.browsers.current(work.talk.shown.id).await else { return Ok(None) };
@@ -422,10 +447,14 @@ impl Job for BrowserConfirm {
         let (website, step) = (host(&plan.deed.address), plan.deed.words());
         let details = format!("Website: {website}\nStep: {step}\n\n{}", plan.around);
         let right = match needs_yes(work, &plan.deed).await {
-            Counts::As(right) => key_for(work, &plan.deed.address, right).await.map(|key| (right, key)),
+            Counts::As(right) => match as_them(work, &plan.deed.address).await? {
+                Some(known) if may_do_there(work, &known, right).await? => return Ok(None),
+                known => known.map(|known| (right, right_key(known.name(), right))),
+            },
             Counts::Not | Counts::Always => None,
         };
         let always = right.as_ref().map(|(right, _)| match right {
+            WebsiteRight::Visit => format!("visits to {website}"),
             WebsiteRight::Book => format!("bookings on {website}"),
             WebsiteRight::Send => format!("messages and forms on {website}"),
         });
@@ -474,8 +503,9 @@ impl Job for BrowserTakeOver {
     }
 
     fn is_offered(talk: &Talk) -> bool {
-        // Whoever gave the job to a helper asks for it.
-        is_there(talk) && !is_helper(talk)
+        // Whoever gave the job to a helper asks for it. And a stranger could send somebody to a page that looks like the
+        // one of their bank.
+        is_there(talk) && !is_helper(talk) && !talk.from_outside
     }
 
     async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
@@ -539,11 +569,12 @@ impl Job for BrowserSites {
     async fn run(work: &Work, _: Self::Input) -> Result<Output, Failure> {
         let websites = work.account.websites().await?;
         let line = |website: &Website| {
-            let may = match website.may.as_slice() {
-                [] => "",
-                [WebsiteRight::Book] => ", where you may book by yourself",
-                [WebsiteRight::Send] => ", where you may send messages and forms by yourself",
-                _ => ", where you may book and send messages and forms by yourself",
+            let may = |right| website.may.contains(&right);
+            let may = match (may(WebsiteRight::Book), may(WebsiteRight::Send)) {
+                (false, false) => "",
+                (true, false) => ", where you may book by yourself",
+                (false, true) => ", where you may send messages and forms by yourself",
+                (true, true) => ", where you may book and send messages and forms by yourself",
             };
             format!("- {}: {}{may}", website.site, website.address)
         };

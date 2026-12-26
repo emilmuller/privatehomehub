@@ -21,9 +21,10 @@ use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to_part, go_to_screen_
 use hub_client::{
     Session,
     protocol::{
+        access::Saved,
         ai::{
             AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, SignIn, TheirPart, WaitsFor,
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, SignIn, TheirPart, Viewers, WaitsFor,
             computer::{CommandState, RunningCommand},
             is_signed_out_of,
         },
@@ -55,11 +56,13 @@ use crate::{
     motion::{FOLDING, appear},
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
+    saved::{self, SavedCard},
     setup::OWN_MODELS,
     take_over,
     talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
     watch::{self, Watch},
+    who_sees::who_sees,
     workplace::{Workplace, Workplaces},
     written::Writings,
 };
@@ -143,6 +146,8 @@ pub struct Transcript {
     hows: HashMap<usize, Entity<How>>,
     /// What the AI did to files, by the number of its row.
     changes: HashMap<usize, (Arc<Changed>, Entity<Card>)>,
+    /// What it saved in the hub, by the number of its row.
+    saved: HashMap<usize, Entity<SavedCard>>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
     lines: HashMap<SharedString, Rc<[(SharedString, Option<Lines>)]>>,
     /// What went into the steps that were opened, and what came out.
@@ -368,6 +373,7 @@ impl Transcript {
             planned: HashMap::new(),
             samples: HashMap::new(),
             changes: HashMap::new(),
+            saved: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
             opened: HashSet::new(),
@@ -667,7 +673,11 @@ impl Transcript {
         if is_live {
             for index in start..new {
                 let was = self.rows.get(index).filter(|_| index < old).map(Row::is_like);
-                if was != Some(rows[index].is_like()) {
+                let is_like = rows[index].is_like();
+                // It only moves down while the answer goes on above it.
+                let moved = matches!(rows[index], Row::Saved { .. })
+                    && self.rows.iter().any(|before| before.is_like() == is_like);
+                if was != Some(is_like) && !moved {
                     self.born.insert(index, Instant::now());
                 }
             }
@@ -841,6 +851,7 @@ impl Transcript {
             Row::Answer { number, text, is_writing } => self.answer_text(number, text, is_writing, shape, cx),
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
             Row::Changed { number, changed } => self.changed(number, &changed, cx),
+            Row::Saved { number, saved, deeds } => self.saved(number, &saved, &deeds, cx),
             Row::Piece(shown) => match self.piece(&shown, cx) {
                 Some(piece) => {
                     let next = self.rows[index..].iter().find_map(|row| match row {
@@ -1027,6 +1038,34 @@ impl Transcript {
             (changed.clone(), card)
         });
         div().w_full().max_w(px(WIDTH)).py(px(4.)).child(card.clone()).into_any_element()
+    }
+
+    /// What the AI saved in the hub, and who can see it.
+    fn saved(
+        &mut self,
+        number: usize,
+        saved: &Arc<[Saved]>,
+        deeds: &Arc<[Uuid]>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let before = self.saved.get(&number).cloned();
+        let card = before.clone().filter(|card| card.read(cx).shows(saved, deeds)).unwrap_or_else(|| {
+            let is_open = before.is_some_and(|before| before.read(cx).is_open);
+            let card = cx.new(|cx| SavedCard::new(saved.clone(), deeds.clone(), is_open, cx));
+            let row_of = move |this: &Self| {
+                this.rows.iter().position(|row| matches!(row, Row::Saved { number: other, .. } if *other == number))
+            };
+            cx.observe(&card, move |this, _, cx| {
+                if let Some(row) = row_of(this) {
+                    cx.emit(Moved::Rows(row..row + 1));
+                }
+            })
+            .detach();
+            cx.subscribe(&card, |_, _, _: &saved::Resizes, cx| cx.emit(Moved::Hold)).detach();
+            self.saved.insert(number, card.clone());
+            card
+        });
+        div().w_full().max_w(px(WIDTH)).py(px(6.)).child(card).into_any_element()
     }
 
     fn person(
@@ -1765,15 +1804,26 @@ impl Transcript {
                         .child(div().flex_1().min_w_0().text_note(&style).text_color(c.text_secondary).child(words))
                 });
                 let facts = div().flex().flex_col().gap(px(8.)).children(facts.collect::<Vec<_>>());
-                let SignIn { site, address, why, .. } = *sign_in;
-                let open = Button::new(("sign-in", id.as_u128() as u64), "Sign in")
-                    .primary()
-                    .on_click(move |_, window, cx| take_over::sign_in(&address, Some(id), window, cx));
+                let SignIn { site, address, why, about, .. } = *sign_in;
+                let question = match site.is_empty() {
+                    true => "Sign in to a website?".into(),
+                    false => format!("Sign in to {site}?"),
+                };
+                let open = Button::new(("sign-in", id.as_u128() as u64), "Sign in").primary().on_click(
+                    move |_, window, cx| match address.is_empty() {
+                        true => take_over::ask_where(id, window, cx),
+                        false => take_over::sign_in(&address, Some(id), window, cx),
+                    },
+                );
                 let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
                     cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
                 );
-                card.child(head(Icon::Globe, format!("Sign in to {site}?")))
-                    .child(div().text_body(&style).child(why))
+                let about = (!about.is_empty())
+                    .then(|| div().text_note(&style).text_color(c.text_secondary).child(SharedString::from(about)));
+                card.child(head(Icon::Globe, question))
+                    .child(
+                        div().flex().flex_col().gap(px(4.)).child(div().text_body(&style).child(why)).children(about),
+                    )
                     .child(facts)
                     .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
                     .into_any_element()
@@ -1797,6 +1847,19 @@ impl Transcript {
                     .children(details)
                     .when(!choices.is_empty(), |this| this.child(div().flex().flex_col().gap(px(8.)).children(choices)))
                     .child(div().text_caption(&style).child(hint))
+                    .into_any_element()
+            }
+            Some(WaitsFor::WhoSees { question, details, choices }) => {
+                let this = cx.weak_entity();
+                let on_pick = Rc::new(move |viewers: Viewers, _: &mut Window, cx: &mut App| {
+                    _ = this.update(cx, |this, cx| this.answer(id, Answer::SeenBy { viewers }, cx));
+                });
+                let details =
+                    (!details.is_empty()).then(|| div().text_note(&style).text_color(c.text_secondary).child(details));
+                card.child(head(Icon::Eye, question))
+                    .children(details)
+                    .child(who_sees(&choices, on_pick, cx))
+                    .child(div().text_caption(&style).child("Or type a reply below"))
                     .into_any_element()
             }
             _ => div().into_any_element(),
@@ -1939,7 +2002,7 @@ impl Transcript {
 }
 
 /// One of several answers to choose from.
-fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
+pub(crate) fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
     let c = &style.colors;
     div()
         .id(id)
@@ -2238,7 +2301,11 @@ impl Render for Beside {
 /// What somebody should know before they sign in: what they have to do, where that is and who reads the pages.
 fn sign_in_facts(sign_in: &SignIn, has_home: bool) -> Vec<(Icon, SharedString)> {
     let mut facts: Vec<(Icon, SharedString)> = Vec::new();
-    if sign_in.is_new {
+    if sign_in.site.is_empty() {
+        let words = "You haven't used this website with your assistant before. Enter the address that you always use, and \
+                     not one from the message.";
+        facts.push((Icon::Info, words.into()));
+    } else if sign_in.is_new {
         let words = format!(
             "You haven't used {} with your assistant before. Check that this is the right address.",
             sign_in.site
