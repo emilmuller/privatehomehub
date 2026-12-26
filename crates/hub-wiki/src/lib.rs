@@ -70,7 +70,7 @@ pub use check::{has_id, says};
 pub use data::{Data, OnPage, Viewing, Visit, Wrong};
 pub use files::{Brought, PageFile};
 pub use finds::{MEMOS, PAGES, add_to};
-pub use instructions::{FOLDER as INSTRUCTIONS, Told, Topics};
+pub use instructions::{FOLDER as INSTRUCTIONS, Order, Orders, Told, Topics};
 pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};
 pub use mind::{InMind, Open};
 pub use overtaken::{Changed, Overtaken};
@@ -274,7 +274,7 @@ impl Wikis {
     }
 
     /// The same, without their own if nothing is in it yet.
-    pub(crate) async fn all_there(&self, user: Uuid, person: Uuid) -> Result<Vec<Wiki>> {
+    pub async fn all_there(&self, user: Uuid, person: Uuid) -> Result<Vec<Wiki>> {
         let own = self.if_there(Audience::Own(user)).await?;
         let mut all = vec![self.home()];
         all.extend(own.map(|own| Wiki { person: Some(person), ..own }));
@@ -364,7 +364,7 @@ impl Wikis {
 
 impl Wiki {
     /// How whoever reads it calls it.
-    fn of(&self) -> protocol::Audience {
+    pub fn of(&self) -> protocol::Audience {
         match self.audience {
             Audience::Home => protocol::Audience::Home,
             Audience::Own(id) if self.all.0.circles.is_there(id) => protocol::Audience::Circle(id),

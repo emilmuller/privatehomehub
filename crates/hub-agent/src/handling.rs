@@ -296,6 +296,7 @@ async fn turn(account: &Account, topic: &Topic, is_on: bool) -> anyhow::Result<(
         .await?;
     }
     account.something_arrived.notify_one();
+    account.instructions_changed.notify_one();
     account.emit(AiEvent::HandlingChanged);
     Ok(())
 }

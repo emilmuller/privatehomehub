@@ -14,6 +14,7 @@ use crate::{
     knowledge::Shelf,
     notes,
     secrecy::Secrecy,
+    standing,
     tools::{Failure, Work},
 };
 
@@ -32,12 +33,14 @@ impl Account {
     /// what is only for this. Empty if they want nothing.
     ///
     /// What others at home write is not part of it, because it is about something that only this person has. Neither is what
-    /// the AI noted itself, because nobody watches this work, and nobody has asked for that.
+    /// the AI noted itself, because nobody watches this work, and nobody has asked for that. What a task takes care of would
+    /// be done twice.
     pub async fn instructions(&self, topic: &Topic) -> anyhow::Result<String> {
         let shelf = self.own_shelf(true).await?;
         let about: Vec<AppliesTo> =
             [AppliesTo::Everything].into_iter().chain(topic.with_all_above().into_iter().map(Topic::into)).collect();
-        let told = shelf.wiki.instructions(&about, shelf.sight).await?;
+        let done_by_tasks = standing::done_by_tasks(self).await?;
+        let told = shelf.wiki.instructions_but(&about, shelf.sight, &done_by_tasks).await?;
         let asked = told.into_iter().filter(|page| !page.asked.is_empty());
         let asked = asked.map(|page| in_words(&Told { noted: String::new(), ..page }, "##"));
         Ok(asked.collect::<Vec<_>>().join("\n\n"))
@@ -47,8 +50,10 @@ impl Account {
     pub async fn general_instructions(&self, secrecy: &Secrecy) -> anyhow::Result<Option<String>> {
         let mut texts = Vec::new();
         let mut size = 0;
+        let done_by_tasks = standing::done_by_tasks(self).await?;
         for shelf in self.shelves(secrecy).await? {
-            let told = shelf.wiki.instructions(&[AppliesTo::Everything], shelf.sight).await?;
+            let told =
+                shelf.wiki.instructions_but(&[AppliesTo::Everything], shelf.sight, &done_by_tasks).await?;
             let (mut pages, mut left_out) = (Vec::new(), Vec::new());
             for page in &told {
                 let words = in_words(page, "###");

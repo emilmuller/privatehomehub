@@ -174,7 +174,7 @@ pub fn what_for(job: &str) -> AiUse {
         "answer" | "helper" | "search" | "notes" | "the same question about many things" => AiUse::Assistant,
         "coding" => AiUse::Coding,
         "chat" | "whether to speak" | "whether it is a yes" => AiUse::Messages,
-        "task" | "whether it waits for this" => AiUse::Tasks,
+        "task" | "whether it waits for this" | "whether it has to happen by itself" => AiUse::Tasks,
         "idea" | "search for an idea" | "whether there is something to do" => AiUse::Suggestions,
         "tidying" | "what is worth keeping" | "whether it was said" => AiUse::Wiki,
         "part of the hub" | "few words" | "whether an email says too much" | "what to do about it" => AiUse::Reading,

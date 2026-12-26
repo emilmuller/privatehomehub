@@ -29,7 +29,7 @@ use crate::{
     known_look::from_elsewhere,
     notices::{Notice, Thing},
     screens::Look,
-    wiki::Topic,
+    wiki::{InstructionIn, Topic},
 };
 
 /// Whether the AI can be used, and what this person may choose from.
@@ -1558,6 +1558,9 @@ pub enum Answer {
     },
 }
 
+/// What the hub says when somebody's tasks change, see [`Schedule`].
+pub const SCHEDULES: &str = "schedules";
+
 /// Something that happens by itself, later or again and again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Schedule {
@@ -1596,6 +1599,9 @@ pub struct Schedule {
     /// The latest times that it did something, or wants to know something, the newest first.
     #[serde(default)]
     pub runs: Vec<TaskRun>,
+    /// The line among the person's instructions that it does. Deleting one of them deletes the other as well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<InstructionIn>,
 }
 
 /// One time that a task did its work.
