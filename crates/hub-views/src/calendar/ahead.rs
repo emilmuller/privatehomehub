@@ -239,7 +239,7 @@ pub mod tests {
         Occurrence {
             calendar: Default::default(),
             event: None,
-            audience: None,
+            audience: Some(Audience::Home),
             original: None,
             title: "Dentist".into(),
             when: When::Times {
@@ -311,6 +311,15 @@ pub mod tests {
         };
         assert_eq!(titles(1), ["Dentist"]);
         assert_eq!(titles(9), ["Dentist", "Chore", "Football"]);
+    }
+
+    #[test]
+    fn what_nobody_knows_enough_about_is_covered() {
+        let known = known();
+        let shown = |audience| details(&known, Occurrence { audience, ..known.occurrences[0].clone() }).covered().title;
+        assert_eq!(shown(Some(Audience::Home)), "Breakfast");
+        assert_eq!(shown(Some(Audience::Private)), "Private event");
+        assert_eq!(shown(None), "Private event", "its calendar isn't there, which would say who can see it");
     }
 
     #[test]
