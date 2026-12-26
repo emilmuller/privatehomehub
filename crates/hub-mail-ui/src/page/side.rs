@@ -1,7 +1,5 @@
 //! The places on the left. Conversations can be dropped on them.
 
-use gpui_kit::component::Selectable;
-
 use hub_app::app_settings;
 
 use super::*;
