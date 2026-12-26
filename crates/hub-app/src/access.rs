@@ -384,11 +384,6 @@ fn line_with(sign: AnyElement, words: impl Into<SharedString>, cx: &App) -> Div 
         .child(div().flex_1().min_w_0().child(words.into()))
 }
 
-/// This person and `others`, who share nothing yet that only they can see.
-pub fn you_and(others: &[Uuid], cx: &App) -> SharedString {
-    everyone(cx).you_and(others).into()
-}
-
 /// What is known about things that are in view somewhere, so that each is only asked for once.
 #[derive(Default)]
 struct Standings {

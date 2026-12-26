@@ -49,8 +49,10 @@ fn content(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>)
     for audience in audiences(cx) {
         let seen = page.calendars.iter().filter(|calendar| calendar.audience == audience);
         let seen = seen.filter(|calendar| !is_combined(calendar) && !is_theirs(calendar)).collect();
-        let faces = faces(audience, 14., style.colors.window, cx).map(IntoElement::into_any_element);
         let group = named_group(audience, cx).cloned();
+        // Without a name of its own, it is already called after those in it.
+        let faces = group.as_ref().and_then(|_| faces(audience, 14., style.colors.window, cx));
+        let faces = faces.map(IntoElement::into_any_element);
         kinds.push((seen_by(audience, cx), seen_by_picture(audience, px(14.), cx), faces, group, seen));
     }
     let combined = page.calendars.iter().filter(|calendar| is_combined(calendar)).collect();
