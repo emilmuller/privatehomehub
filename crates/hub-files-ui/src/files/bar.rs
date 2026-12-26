@@ -50,14 +50,11 @@ impl Explorer {
         // With little room the search is a button, and takes the place of the rest while somebody uses it.
         let (is_tight, is_searching) = (room < wide(ROOM_FOR_SEARCH).as_f32(), is_searching(&self.search, window, cx));
         let search = Field::new(&self.search, "Search").in_toolbar().icon(Icon::Search);
-        let across = || div().flex_grow(1000.).flex_basis(px(0.)).min_w_0().occlude();
         if is_tight && is_searching {
-            return Toolbar::new("").inner().places("Folders").lead(across().child(search));
+            return Toolbar::new("").inner().places("Folders").across(search);
         }
         if let Some(typing) = &self.typing {
-            let path = across().child(self.typed(typing, cx));
-            let lead = div().flex().flex_grow(1000.).flex_basis(px(0.)).min_w_0().items_center().gap(px(8.));
-            return Toolbar::new("").inner().places("Folders").lead(lead.child(ways).child(path));
+            return Toolbar::new("").inner().places("Folders").lead(ways).across(self.typed(typing, cx));
         }
         // The name opens the list of folders where that has no room of its own.
         let toolbar = Toolbar::new(self.folders.read(cx).name(&self.here)).inner();

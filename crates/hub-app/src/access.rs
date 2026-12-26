@@ -24,7 +24,7 @@ use hub_client::{
         search::Named,
     },
 };
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Close, Icon, Kind, Peek, StyledText, region};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Close, Icon, Kind, LEAST_FACE, Peek, StyledText, region};
 use hub_views::access::{self, kept_at};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -354,7 +354,7 @@ fn head(
 ) -> Div {
     let style = cx.style();
     let c = &style.colors;
-    let sign = match faces(audience, 26., c.flyout, cx) {
+    let sign = match faces(audience, LEAST_FACE, c.flyout, cx) {
         Some(faces) => faces.into_any_element(),
         None => div()
             .size(px(32.))

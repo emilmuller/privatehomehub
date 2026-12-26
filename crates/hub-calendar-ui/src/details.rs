@@ -11,8 +11,8 @@ use hub_client::{
 };
 use hub_elements_ui::{Additions, additions};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picture, StyledText, Sure, Tone, close_dialog, dialog_buttons,
-    open_beside, region, smooth,
+    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Notice, Picture, StyledText, Sure, Tone, close_dialog,
+    dialog_buttons, open_beside, region, smooth,
 };
 use hub_views::calendar::{
     ahead::{done, screen_of, source_of},
@@ -297,13 +297,13 @@ impl Details {
                             show(thing, cx);
                         }
                     })
-                    .child(Avatar::new(person.name.clone()).of(person.id).size(px(22.)))
+                    .child(Avatar::new(person.name.clone()).of(person.id).size(LEAST_FACE))
                     .child(person.name)
                     .into_any_element()
             });
             let faces: Vec<AnyElement> = people.collect();
             // The first line of either stands beside the icon.
-            let begins = if faces.is_empty() { px(-8.) } else { px(-3.) };
+            let begins = if faces.is_empty() { px(-8.) } else { px(-6.) };
             let faces = (!faces.is_empty()).then(|| div().flex().flex_wrap().ml(px(-3.)).children(faces));
             let content = div().flex().flex_col().gap(px(4.)).mt(begins).children(faces).children(self.guests(cx));
             lines.push(line(Icon::People, content.into_any_element()));

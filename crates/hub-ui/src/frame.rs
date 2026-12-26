@@ -5,7 +5,7 @@
 //! screen(Toolbar::new("Files").right(new_folder), body)
 //! ```
 
-use std::{any::Any, collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
@@ -16,22 +16,22 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Field, Icon, OnGlass, Reachable, Sign, Style, StyledText,
+    ActiveStyle, Field, Icon, Reachable, Sign, StyledText,
     arranged::{self, WithBeside, called_here, is_its_name, width_beside},
-    button::{Button, OnClick},
+    button::OnClick,
     cancel::{Out, leads_out},
-    choose::{Menu, Segmented, asked_about},
+    choose::asked_about,
     drawer::{self, WhereButton, hide_list, list_folds, list_shown, toggle_button},
-    glass::capsule,
     high,
     icon::SizedIcon,
     logo,
-    motion::{Appears, USUAL_SPRING, mix},
+    motion::{USUAL_SPRING, mix},
     page::PAGE_EDGE,
     pull::{pull_edge, stop_pulling},
     spring::{Spring, Springs},
+    tools::{Drawn, GAP, InRoom, Tool, Tools, fit, text_width, tools},
     wide,
-    window::{WindowMenuArea, left_of_window, window_buttons},
+    window::{WindowMenuArea, left_of_window, width_of_buttons, window_buttons},
     window_glass::{self, page_fill},
 };
 
@@ -206,7 +206,8 @@ pub fn window_menu_button(window: &Window, cx: &App) -> Option<AnyElement> {
         .active(|this| this.bg(c.subtle_pressed))
         .on_click(open)
         .child(match corner {
-            Some(sign) => sign.size(px(20.)),
+            // A face fills the button.
+            Some(sign) => sign.size(px(if sign.is_face() { 26. } else { 20. })),
             None => logo(px(20.)).into_any_element(),
         });
     Some(button.into_any_element())
@@ -237,14 +238,12 @@ pub fn page_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
 
 /// The button with the menu of the app is as wide and as high as this.
 const MENU_BUTTON: Pixels = px(30.);
-/// Between the tools on a bar.
-const GAP: Pixels = px(8.);
-/// A field to search in is no narrower than this.
-const LEAST_TO_SEARCH: Pixels = px(130.);
+/// As much of a title stays there as fits into this, before the tools beside it give up their words.
+const LEAST_OF_TITLE: Pixels = px(150.);
+/// What is between the title, the tools and the buttons of the window.
+const AROUND_TOOLS: Pixels = px(18.);
 /// A toolbar with less room than this leaves its quieter words out where its title opens the list.
 const ROOM_FOR_ONE_LINE: f32 = 560.;
-/// About what the list takes that is beside an inner toolbar.
-const LIST: f32 = 280.;
 /// A list that hangs under its name is a little wider than most are beside a page.
 const LEAST_UNDER_NAME: f32 = 250.;
 
@@ -284,136 +283,17 @@ impl RenderOnce for TitleSign {
     }
 }
 
-/// Something that people do on a [`Toolbar`].
-struct Tool {
-    draw: Box<dyn FnOnce(bool) -> AnyElement>,
-    /// Whether it stands on a ground that the toolbar gives it. Something with a color of its own does not.
-    is_on_ground: bool,
-    /// Only an icon. Those next to each other share one ground, so that few shapes stand on the bar.
-    is_quiet: bool,
-    /// How wide it would like to be, for one that makes room for the title.
-    width: Option<Pixels>,
-    id: Option<ElementId>,
-}
-
-impl Tool {
-    fn new<T: IntoElement + 'static>(tool: T) -> Self {
-        let it: &dyn Any = &tool;
-        let (button, menu) = (it.downcast_ref::<Button>(), it.downcast_ref::<Menu>());
-        let is_quiet = button.is_some_and(Button::is_quiet) || menu.is_some_and(Menu::is_quiet);
-        let is_colored = button.is_some_and(Button::is_colored);
-        let views = it.downcast_ref::<Segmented>();
-        let id = button.map(Button::id).or(menu.map(Menu::id)).or(views.map(Segmented::id)).cloned();
-        let is_on_ground = !is_colored && (button.is_some() || menu.is_some() || views.is_some());
-        let draw = |mut tool: T, in_group| {
-            let it: &mut dyn Any = &mut tool;
-            if let Some(button) = it.downcast_mut::<Button>() {
-                button.put_in_toolbar(in_group);
-            } else if let Some(menu) = it.downcast_mut::<Menu>() {
-                menu.put_in_toolbar(in_group);
-            } else if let Some(views) = it.downcast_mut::<Segmented>() {
-                views.put_in_toolbar();
-            }
-            tool.into_any_element()
-        };
-        Self { draw: Box::new(move |in_group| draw(tool, in_group)), is_on_ground, is_quiet, width: None, id }
-    }
-
-    /// What the ground of a group is called that begins with this.
-    fn ground(&self) -> Option<ElementId> {
-        self.id.clone().map(|id| (id, "ground").into())
-    }
-}
-
-/// What the tools of a group float on: a round piece of glass over the page. `is_parted` puts a line between them, for
-/// steps back and forward.
-fn group(tools: Vec<Tool>, is_parted: bool, style: &Style) -> Div {
-    let height = style.metrics.tool_height;
-    let id = tools[0].ground().unwrap_or_else(|| "ground".into());
-    let mut drawn = Vec::new();
-    for tool in tools {
-        if is_parted && !drawn.is_empty() {
-            drawn.push(div().flex_none().w(px(1.)).h(px(16.)).bg(style.colors.divider).into_any_element());
-        }
-        drawn.push((tool.draw)(true));
-    }
-    let ground = div().relative().flex().flex_none().items_center().h(height).rounded(height / 2.);
-    let tools = div().relative().flex().items_center().gap(px(1.)).children(drawn);
-    div().flex_none().child(ground.on_glass(capsule(height / 2.)).child(tools).swells(id))
-}
-
-/// Tools in their order. Icons next to each other are a group, and everything else has a ground of its own.
-fn tools(tools: Vec<Tool>, cx: &App) -> Vec<Div> {
-    let style = cx.style();
-    let mut groups: Vec<(bool, Vec<Tool>)> = Vec::new();
-    for tool in tools {
-        match groups.last_mut() {
-            Some((true, group)) if tool.is_quiet => group.push(tool),
-            _ => groups.push((tool.is_quiet, vec![tool])),
-        }
-    }
-    let alone = |tools: Vec<Tool>| {
-        let tools = tools.into_iter().map(|tool| match tool.ground() {
-            // A button with a color is its own piece of glass.
-            Some(id) if !tool.is_on_ground => (tool.draw)(false).swells(id).into_any_element(),
-            _ => (tool.draw)(false),
-        });
-        div().flex_none().children(tools)
-    };
-    let draw = |tools: Vec<Tool>| match tools[0].width {
-        Some(width) => alone(tools).flex_shrink(1000.).w(width).min_w(LEAST_TO_SEARCH),
-        None if tools.iter().all(|tool| tool.is_on_ground) => group(tools, false, &style),
-        None => alone(tools),
-    };
-    groups.into_iter().map(|(_, tools)| draw(tools)).collect()
-}
-
-/// A tool inside of something else that is one, such as what opens a flyout. It leaves presses to that as well, so it
-/// doesn't keep them from what is behind it like [`Tools`].
-pub(crate) fn tool_in_another(tool: impl IntoElement + 'static, cx: &App) -> Div {
-    div().flex().flex_none().children(tools(vec![Tool::new(tool)], cx))
-}
-
-/// The same without a ground, for a tool that something else gives one.
-pub(crate) fn bare_tool(tool: impl IntoElement + 'static) -> AnyElement {
-    (Tool::new(tool).draw)(true)
-}
-
-/// Tools that belong together and share one ground, such as those beside the title of a list, or the steps to the days
-/// before and after with the word for today between them.
-#[derive(IntoElement, Default)]
-pub struct Tools(Vec<Tool>);
-
-impl Tools {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn tool(mut self, tool: impl IntoElement + 'static) -> Self {
-        self.0.push(Tool::new(tool));
-        self
-    }
-}
-
-impl RenderOnce for Tools {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let is_group = !self.0.is_empty() && self.0.iter().all(|tool| tool.is_on_ground);
-        // Nothing of what is behind them gets a press between them.
-        let row = div().flex().flex_none().items_center().gap(px(8.)).occlude();
-        if is_group { row.child(group(self.0, true, &cx.style())) } else { row.children(tools(self.0, cx)) }
-    }
-}
-
 /// The top of a page. It moves the window, and has the tools of the page and the buttons of the window in it.
 #[derive(IntoElement, Default)]
 pub struct Toolbar {
     sign: Option<AnyElement>,
     lead: Option<AnyElement>,
+    across: Option<AnyElement>,
     title: SharedString,
     goes_on: Option<SharedString>,
     detail: Option<SharedString>,
     left: Vec<Tool>,
-    middle: Option<Tool>,
+    middle: Vec<Tool>,
     right: Vec<Tool>,
     inner: bool,
     opens_list: bool,
@@ -459,6 +339,12 @@ impl Toolbar {
         self
     }
 
+    /// In place of the title, as wide as the tools leave room for, such as a field to type in.
+    pub fn across(mut self, content: impl IntoElement) -> Self {
+        self.across = Some(content.into_any_element());
+        self
+    }
+
     /// How the title goes on in thinner letters, such as the year after a month. Both are larger then, because the title is
     /// what people look for on this page.
     pub fn goes_on(mut self, words: impl Into<SharedString>) -> Self {
@@ -480,7 +366,7 @@ impl Toolbar {
 
     /// In the middle of the window. It gets narrower and makes room when what is at both ends needs it.
     pub fn middle(mut self, tool: impl IntoElement + 'static) -> Self {
-        self.middle = Some(Tool::new(tool));
+        self.middle = vec![Tool::new(tool)];
         self
     }
 
@@ -494,7 +380,7 @@ impl Toolbar {
     /// The field to search in, which goes where the next tool on the right would. It is `width` wide where there is room
     /// for that, and gets narrower before the title is cut off.
     pub fn search(mut self, field: Field, width: Pixels) -> Self {
-        self.right.push(Tool { width: Some(width), ..Tool::new(field) });
+        self.right.push(Tool::new(field).makes_room(width));
         self
     }
 
@@ -559,7 +445,19 @@ impl RenderOnce for Above {
 }
 
 impl RenderOnce for Toolbar {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (height, tabs) = (cx.style().metrics.title_bar_height, tab_row(window, cx));
+        // A list beside the page, or a window that somebody made narrow, leaves it less room than anybody can know before.
+        let tools = InRoom::new(|room, window, cx| self.in_room(room, window, cx).into_any_element());
+        let bar = div().id("title-bar").relative().flex_none().w_full().h(height).child(drag_area()).child(tools);
+        div().flex().flex_col().flex_none().w_full().child(bar).children(tabs)
+    }
+}
+
+impl Toolbar {
+    /// All that is on it. The buttons of the window have their place first. What doesn't fit beside them gets narrower: the
+    /// quieter words and the field to search in, then the buttons, which only keep their icons, and at last the title.
+    fn in_room(mut self, room: Pixels, window: &mut Window, cx: &mut App) -> Div {
         self.title = called_here(self.title, window, cx);
         self.places = self.places.map(|places| called_here(places, window, cx));
         let style = cx.style();
@@ -568,10 +466,12 @@ impl RenderOnce for Toolbar {
         // Its list opens from the title then, and nothing is left of it.
         let folds = self.opens_list || (self.inner && list_folds(window, cx));
         // Before a path it is there as well, and a title makes way for a button that leads back.
-        let (places, lead) = (self.places.filter(|_| folds), self.lead);
-        let is_place = folds && lead.is_none() && !self.title.is_empty();
-        let name = places.clone().or_else(|| is_place.then(|| self.title.clone())).filter(|_| lead.is_none());
-        let before = places.filter(|_| lead.is_some()).map(WhereButton);
+        let (places, has_lead) = (self.places.filter(|_| folds), self.lead.is_some() || self.across.is_some());
+        let is_place = folds && !has_lead && !self.title.is_empty();
+        let name = places.clone().or_else(|| is_place.then(|| self.title.clone())).filter(|_| !has_lead);
+        let before = places.filter(|_| has_lead).map(WhereButton);
+        let [before, lead] = [before.map(WhereButton::into_any_element), self.lead]
+            .map(|part| part.map(|part| Drawn::new(part, window, cx)));
         let has_words = name.is_some() || !self.title.is_empty();
         let has_title = has_words || self.detail.is_some() || self.sign.is_some();
         let inner = self.inner && !folds;
@@ -580,7 +480,6 @@ impl RenderOnce for Toolbar {
         // The corner of the window belongs to a list that stays.
         let corner = if around(window, cx).rail > 0. { PAGE_EDGE } else { edge(window, cx) };
         let edge = if inner { px(mix(corner.as_f32(), PAGE_EDGE.as_f32(), shown)) } else { corner };
-        let room = page_width(window, cx) - px(LIST * shown);
         // As in macOS the quieter words are under the title.
         let is_stacked = self.detail.is_some() && name.is_none();
         let menu = window_menu_button(window, cx).filter(|_| shown < 1. && around(window, cx).rail <= 0.);
@@ -588,10 +487,17 @@ impl RenderOnce for Toolbar {
         let sign = self.sign.filter(|_| menu.is_none() || !has_sign(window, cx));
         // The sign in the corner says it as well.
         let can_go = menu.is_some() && !is_stacked && self.on_title.is_none() && is_its_name(&self.title, window, cx);
-        let height = style.metrics.tool_height;
+        let menu_takes = if menu.is_some() { MENU_BUTTON + GAP } else { px(0.) };
+        let takes = menu_takes + if show_list.is_some() { style.metrics.tool_height + GAP } else { px(0.) };
+        let words = if name.is_some() { name.as_ref() } else { Some(&self.title) };
+        let words =
+            words.map(|words| text_width(words, style.metrics.subtitle.size, FontWeight::SEMIBOLD, &style, window));
+        let taken = [&before, &lead].into_iter().flatten().fold(px(0.), |sum, part| sum + part.width() + GAP);
+        let taken = taken + edge + takes * (1. - shown) + words.unwrap_or_default().min(LEAST_OF_TITLE);
+        let sign_takes = if sign.is_some() { MENU_BUTTON } else { px(0.) };
+        let taken = taken + sign_takes + AROUND_TOOLS + width_of_buttons(window, cx);
+        fit([&mut self.left, &mut self.middle, &mut self.right], room - taken, window, cx);
         let first = (menu.is_some() || show_list.is_some()).then(|| {
-            let menu_takes = if menu.is_some() { MENU_BUTTON + GAP } else { px(0.) };
-            let takes = menu_takes + if show_list.is_some() { height + GAP } else { px(0.) };
             let first = div().flex().flex_none().items_center().gap(GAP);
             first.ml(-takes * shown).opacity(1. - shown).children(menu).children(show_list.into_iter().flatten())
         });
@@ -679,6 +585,9 @@ impl RenderOnce for Toolbar {
             .children(first)
             .children(before)
             .children(lead)
+            .children(
+                self.across.map(|content| div().flex_grow(1000.).flex_basis(px(0.)).min_w_0().occlude().child(content)),
+            )
             // Something else can be in its place, such as a path.
             .children(has_title.then(|| {
                 let sign = has_words.then_some(TitleSign);
@@ -686,17 +595,10 @@ impl RenderOnce for Toolbar {
             }))
             .children(on_the_bar(self.left));
         let right = on_the_bar(self.right);
-        let bar = div()
-            .id("title-bar")
-            .relative()
-            .flex()
-            .flex_none()
-            .w_full()
-            .h(style.metrics.title_bar_height)
-            .child(drag_area());
-        let bar = match self.middle.map(|tool| tools(vec![tool], cx)) {
+        let bar = div().flex().size_full();
+        match tools(self.middle, cx) {
             // What is at both ends takes the same room, as long as there is enough for it.
-            Some(middle) => {
+            middle if !middle.is_empty() => {
                 let side = |this: Div| {
                     let mut this = this.flex_1();
                     this.style().flex_basis = Some(px(0.).into());
@@ -714,10 +616,8 @@ impl RenderOnce for Toolbar {
                             .children(buttons),
                     )
             }
-            None => bar.child(lead.pr(px(10.)).child(div().flex_1()).children(right)).children(buttons),
-        };
-        let tabs = tab_row(window, cx);
-        div().flex().flex_col().flex_none().w_full().child(bar).children(tabs)
+            _ => bar.child(lead.pr(px(10.)).child(div().flex_1()).children(right)).children(buttons),
+        }
     }
 }
 

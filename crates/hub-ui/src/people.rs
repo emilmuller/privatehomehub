@@ -3,7 +3,7 @@ use std::{rc::Rc, sync::LazyLock};
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, Hsla, ObjectFit, Pixels, Role, SharedString, Window, div, img,
+    AnyElement, App, ClickEvent, Div, ElementId, Hsla, ObjectFit, Pixels, Role, SharedString, Window, div, img,
     linear_color_stop, linear_gradient, px, rgb, size, transparent_black, white,
 };
 use hub_colors::Hue;
@@ -37,6 +37,9 @@ pub struct Avatar {
 /// How round a group is, as a share of its width, which tells it apart from a person at a glance.
 pub const GROUP: f32 = 0.34;
 
+/// Nobody is recognized on a picture that is smaller than this. Where there is less room, a name or an icon says more.
+pub const LEAST_FACE: Pixels = px(28.);
+
 impl Avatar {
     pub fn new(name: impl Into<SharedString>) -> Self {
         Self { name: name.into(), person: None, logo: None, face: None, size: px(32.), round: CIRCLE }
@@ -60,8 +63,9 @@ impl Avatar {
         self
     }
 
+    /// Never smaller than [`LEAST_FACE`].
     pub fn size(mut self, size: Pixels) -> Self {
-        self.size = size;
+        self.size = size.max(LEAST_FACE);
         self
     }
 
@@ -139,9 +143,26 @@ pub fn emoji_face(emoji: &str, name: &str, size: Pixels) -> AnyElement {
         .into_any_element()
 }
 
-/// Two people in the place of one, the first in front. `behind` is the colour they stand on.
+/// A group without a picture, on a colour that belongs to its name. A small one stands alone, as an icon does.
+pub fn group_tile(name: &str, size: Pixels) -> AnyElement {
+    if size < LEAST_FACE {
+        return Icon::Named("group").size(size).flex_none().into_any_element();
+    }
+    on_its_color(name, 145., size, size * GROUP).child(Icon::Named("group").size(size * 0.6).plain()).into_any_element()
+}
+
+/// Of two people [`together`], each is this large as a share of both.
+const OF_TWO: f32 = 0.66;
+
+/// Whether both of two people [`together`] can be recognized.
+pub fn has_room_for_two(size: Pixels) -> bool {
+    size * OF_TWO >= LEAST_FACE
+}
+
+/// Two people in the place of one, the first in front, where it [has room for them](has_room_for_two). `behind` is the
+/// colour they stand on.
 pub fn together(first: Avatar, second: Avatar, size: Pixels, behind: Hsla) -> impl IntoElement {
-    let small = size * 0.66;
+    let small = size * OF_TWO;
     let front = div().p(px(1.5)).rounded_full().bg(behind).child(first.size(small));
     div()
         .relative()
@@ -257,6 +278,11 @@ static PORTRAITS: LazyLock<[(Hsla, Hsla); 12]> = LazyLock::new(|| {
 
 /// A home as a small sign with a house on it, in a colour of its own.
 pub fn home_sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
+    on_its_color(name, 150., size, size * 0.3).child(Icon::Home.size(size * 0.5).plain())
+}
+
+/// A tile for something white, in the colour of a name.
+fn on_its_color(name: &str, turned: f32, size: Pixels, radius: Pixels) -> Div {
     let (light, deep) = colors_of(name);
     div()
         .flex()
@@ -264,10 +290,9 @@ pub fn home_sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
         .items_center()
         .justify_center()
         .size(size)
-        .rounded(size * 0.3)
-        .bg(linear_gradient(150., linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
+        .rounded(radius)
+        .bg(linear_gradient(turned, linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
         .text_color(white())
-        .child(Icon::Home.size(size * 0.5).plain())
 }
 
 /// The two colours that stand for a name, light and deep. The same name always gets the same ones.
@@ -554,7 +579,7 @@ impl RenderOnce for Profile {
             .map(|this| if self.is_named { this.gap(px(8.)).px(px(6.)) } else { this.w(px(36.)) })
             .rounded(radius)
             .track_focus(&focus.handle)
-            .child(Avatar::new(self.name.clone()).of(self.person).size(px(26.)))
+            .child(Avatar::new(self.name.clone()).of(self.person).size(LEAST_FACE))
             .when(self.is_named, |this| this.child(div().text_body(&style).child(self.name.clone())))
             .children(focus.ring(radius, &style))
             .lights(self.open, [(none, none), (style.colors.subtle_hover, none)])

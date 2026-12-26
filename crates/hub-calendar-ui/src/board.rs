@@ -15,7 +15,7 @@ use hub_client::protocol::{
     calendar::{Look, Occurrence},
     weather::Forecast,
 };
-use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tick, daylight::Daylight, high, pt, region};
+use hub_ui::{ActiveStyle, Avatar, Icon, LEAST_FACE, Picture, StyledText, Tick, daylight::Daylight, high, pt, region};
 use hub_views::{
     calendar::{ahead::done, plans::Plan},
     hours::{Place, Scale, Side, Words, arrange, hour_on, span},
@@ -433,9 +433,9 @@ impl<'a> Board<'a> {
         let faces = |plan: &Plan| {
             let people = plan.whose.iter().filter_map(|id| self.people.iter().find(|person| person.id == *id));
             let faces: Vec<_> =
-                people.take(4).map(|person| Avatar::new(person.name.clone()).of(person.id).size(px(22.))).collect();
+                people.take(4).map(|person| Avatar::new(person.name.clone()).of(person.id).size(LEAST_FACE)).collect();
             // It is for everyone when it is nobody's in particular.
-            let everyone = faces.is_empty().then(|| Icon::People.size(px(22.)).painted());
+            let everyone = faces.is_empty().then(|| Icon::People.size(LEAST_FACE).painted());
             div().flex().flex_none().gap(px(3.)).children(faces).children(everyone)
         };
         let lines = plans.into_iter().map(|(index, plan)| {
@@ -497,15 +497,14 @@ fn is_all_day_task(plan: &Plan, day: Date, zone: &TimeZone) -> bool {
 
 fn name(whose: Whose, cx: &App) -> Div {
     let style = cx.style();
-    const FACE: Pixels = px(28.);
     let me: Uuid = cx.global::<Account>().me.person.id;
     let (face, words) = match whose {
         Some(person) => {
             let first = person.name.split_whitespace().next().unwrap_or(&person.name).to_owned();
             let words = if person.id == me { "You".into() } else { first };
-            (Avatar::new(person.name.clone()).of(person.id).size(FACE).into_any_element(), words)
+            (Avatar::new(person.name.clone()).of(person.id).size(LEAST_FACE).into_any_element(), words)
         }
-        None => (Icon::People.size(FACE).into_any_element(), "Everyone".into()),
+        None => (Icon::People.size(LEAST_FACE).into_any_element(), "Everyone at home".into()),
     };
     div()
         .flex()
@@ -535,14 +534,6 @@ pub fn about(plan: &Plan) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView
     lines.extend(Some(plan.place.clone()).filter(|place| !place.is_empty()));
     let words = SharedString::from(lines.join("\n"));
     move |window, cx| Tooltip::new(words.clone()).build(window, cx)
-}
-
-/// The faces of the family, for the way to this.
-pub fn faces(people: &[Person]) -> Vec<AnyElement> {
-    let face = |person: &Person| {
-        div().ml(px(-6.)).child(Avatar::new(person.name.clone()).of(person.id).size(px(22.))).into_any_element()
-    };
-    people.iter().take(5).map(face).collect()
 }
 
 /// Says where it is now on a line with colours. `down` is where its middle is.

@@ -33,8 +33,8 @@ use hub_client::{
 use hub_talk_ui::Conversation;
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Scrolls, Style, StyledText, Sure, TitleBar, details_row, floats,
-    foremost, high, menu_at,
+    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Picked, Scrolls, Style, StyledText, Sure, TitleBar,
+    details_row, floats, foremost, high, menu_at,
     motion::{INSPECTOR, Moving, USUAL, follow, mix},
     on_glass, open_menu, over_photo, progress_ring_on, region, smooth,
 };
@@ -1528,7 +1528,7 @@ impl Viewer {
             .bg(c.control)
             .border_1()
             .border_color(c.control_border)
-            .child(Avatar::new(tag.tag.name.clone()).of(at_home).size(px(26.)))
+            .child(Avatar::new(tag.tag.name.clone()).of(at_home).size(LEAST_FACE))
             .child(div().text_body(&style).child(match tag.confirmed {
                 true => tag.tag.name.clone(),
                 false => format!("{}?", tag.tag.name),

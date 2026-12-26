@@ -301,8 +301,8 @@ pub fn about_chat(uses: &AiInChat, is_between_homes: bool) -> String {
         }
     }
     all.push(match is_between_homes {
-        true => "Anyone from your home in this chat can change the model, and everyone sees who did.".into(),
-        false => "Anyone in this chat can change the model, and everyone sees who did.".into(),
+        true => "Anyone from your home in this chat can change the model. The chat shows who did.".into(),
+        false => "Anyone in this chat can change the model. The chat shows who did.".into(),
     });
     all.join(" ")
 }
@@ -402,7 +402,7 @@ mod tests {
             about_chat(&chat, true),
             "What your home's assistant reads is sent to Claude, where the assistant's models run. Your home pays for this. \
              Qwen decides whether to reply, and Opus writes the reply. Anyone from your home in this chat can change the \
-             model, and everyone sees who did."
+             model. The chat shows who did."
         );
         let picker = Picker::in_chat(Uuid::nil(), &chat, false).unwrap();
         assert_eq!((picker.label().as_str(), chosen(&picker)), ("Opus", vec!["Default: Opus", "Medium"]));
@@ -412,7 +412,7 @@ mod tests {
         assert_eq!(
             about_chat(&chat, false),
             "What you write here stays at home, because the assistant's models run there. Anyone in this chat can change the \
-             model, and everyone sees who did."
+             model. The chat shows who did."
         );
         (chat.now.model, chat.gone) = (None, Some("Gemma".into()));
         assert!(about_chat(&chat, false).starts_with("Gemma is no longer available. The assistant can't reply"));

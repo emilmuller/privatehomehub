@@ -13,11 +13,12 @@ use crate::{
     choose::floats,
     dialog::is_in_dialog,
     focus::KeyboardFocus,
-    frame::{page_width, tool_in_another},
+    frame::page_width,
     in_front::{MARGIN, foremost},
     motion::{Appears, Late, Lights, Opener, Surface},
     parts::{fold_arrow, progress_ring_on},
     style::wide,
+    tools::{Look, tool_in_another},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -38,7 +39,7 @@ const ROOM_FOR_WORDS: f32 = 620.;
 
 pub(crate) type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-#[derive(IntoElement)]
+#[derive(IntoElement, Clone)]
 pub struct Button {
     id: ElementId,
     label: Option<SharedString>,
@@ -172,11 +173,39 @@ impl Button {
         &self.id
     }
 
-    pub(crate) fn put_in_toolbar(&mut self, in_group: bool) {
-        self.in_toolbar = !in_group || self.label.is_none();
-        if in_group && self.kind == Kind::Standard {
+    pub(crate) fn put_in_toolbar(&mut self, look: Look) {
+        // One that opens a flyout draws its ground by itself, and is put on that later.
+        self.fold(look.folded);
+        if self.is_tool {
+            return;
+        }
+        self.in_toolbar = !look.in_group || self.label.is_none();
+        if look.in_group && self.kind == Kind::Standard {
             self.kind = Kind::Subtle;
         }
+    }
+
+    /// Leaves only the icon, or all of it, whatever [`folds`](Self::folds) says.
+    fn fold(&mut self, folded: Option<bool>) {
+        self.folds &= folded.is_none();
+        if folded == Some(true) && self.can_fold() {
+            (self.name, self.hint, self.leads_to_menu) = (self.label.take(), None, false);
+        }
+    }
+
+    /// Whether its icon alone still says what it does.
+    pub(crate) fn can_fold(&self) -> bool {
+        self.icon.is_some() && self.label.is_some()
+    }
+
+    /// Only a circle with an icon in it.
+    pub(crate) fn is_only_icon(&self) -> bool {
+        self.label.is_none() && self.count.is_none() && !self.is_tool
+    }
+
+    /// Looks the same and does nothing, to find out how wide it is.
+    pub(crate) fn only_drawn(self) -> Self {
+        Self { out: None, on_click: None, needs: None, ..self }
     }
 
     /// For one that a [`Toolbar`](crate::Toolbar) can't see, because it opens a flyout or a view draws it.
@@ -185,7 +214,8 @@ impl Button {
         self
     }
 
-    /// Only its icon in a narrow window, so that the title beside it keeps its room.
+    /// Only its icon in a narrow window, so that what is beside it keeps its room. On a
+    /// [`Toolbar`](crate::Toolbar) every button with an icon does so by itself.
     pub fn folds(mut self) -> Self {
         self.folds = true;
         self
@@ -263,8 +293,8 @@ impl RenderOnce for Button {
         if take(&mut self.is_tool) {
             return tool_in_another(self, cx).into_any_element();
         }
-        if self.folds && self.icon.is_some() && page_width(window, cx) < wide(ROOM_FOR_WORDS) {
-            (self.name, self.hint, self.leads_to_menu) = (self.label.take(), None, false);
+        if self.folds && page_width(window, cx) < wide(ROOM_FOR_WORDS) {
+            self.fold(Some(true));
         }
         if self.kind == Kind::Danger && !is_in_dialog(window) {
             self.kind = Kind::Standard;

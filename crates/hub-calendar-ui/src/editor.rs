@@ -476,9 +476,9 @@ impl Editor {
                 .hover(|this| this.bg(c.subtle_hover))
                 .on_click(remove)
                 .child(Icon::Close.size(px(12.)).text_color(c.text_secondary));
-            guests::chip(guest, 24., cx)
+            guests::chip(guest, cx)
                 .gap(px(8.))
-                .h(high(32.))
+                .h(high(36.))
                 .pl(px(4.))
                 .pr(px(6.))
                 .border_1()

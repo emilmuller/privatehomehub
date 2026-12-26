@@ -6,8 +6,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, SharedString, Window, div, px, relative};
 use hub_client::protocol::{Audience, Chosen, Circle};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, FORM_PICTURE, FormGroup, FormOption, Link, Notice, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, form_row, open_dialog, smooth,
+    ActiveStyle, Avatar, Button, CARD_EDGE, FORM_PICTURE, FormGroup, FormOption, LEAST_FACE, Link, Notice, StyledText,
+    Tone, close_dialog, dialog_buttons, dialog_content, form_row, open_dialog, smooth,
 };
 use uuid::Uuid;
 
@@ -156,7 +156,7 @@ impl PeopleAndGroups {
             return line.child("Select any groups and people. They can all see it.");
         }
         let seen = self.chosen.circle(all.me, all.circles).people;
-        let faces = faces_of(&|id| seen.contains(&id), seen.len(), 24., style.colors.window, cx);
+        let faces = faces_of(&|id| seen.contains(&id), seen.len(), LEAST_FACE, style.colors.window, cx);
         let words = [Some(all.visible_to(&self.chosen)), all.visible_later(&self.chosen)];
         let words = words.into_iter().flatten().collect::<Vec<_>>().join(" ");
         line.child(div().flex().flex_none().items_center().children(faces)).child(div().flex_1().min_w_0().child(words))

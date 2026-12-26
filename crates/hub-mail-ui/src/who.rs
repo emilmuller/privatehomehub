@@ -16,8 +16,8 @@ use hub_client::protocol::{
     mail::{AboutAddress, Doubt, MAIL, Mail, Party},
 };
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, Close, Faces, Field, FormGroup, FormOption, Icon, Kind, Notice, Peek, Picked,
-    StyledText, Tone, close_dialog, dialog_buttons, menu, open_dialog, region, smooth,
+    ActiveStyle, Asked, Avatar, Button, Close, Faces, Field, FormGroup, FormOption, Icon, Kind, LEAST_FACE, Notice,
+    Peek, Picked, StyledText, Tone, close_dialog, dialog_buttons, menu, open_dialog, region, smooth,
 };
 use hub_views::{mail, people::your};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
@@ -98,7 +98,7 @@ fn letterhead(mail: &Letterhead, window: &mut Window, cx: &mut App) -> AnyElemen
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(avatar(party, px(26.)))
+                    .child(avatar(party, LEAST_FACE))
                     .child(
                         div()
                             .flex_1()

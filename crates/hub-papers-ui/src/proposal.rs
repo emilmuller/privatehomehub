@@ -9,7 +9,7 @@ use hub_client::protocol::{
     papers::{Proposal, ProposalState, Suggested},
     to_dos::Listed,
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Picture, Style, StyledText, high, pt, wide};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, LEAST_FACE, Picture, Style, StyledText, high, pt, wide};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -227,7 +227,7 @@ impl Suggestions {
         };
         let faces = people.into_iter().filter_map(|id| {
             let person = self.people.iter().find(|person| person.id == id)?;
-            Some(Avatar::new(person.name.clone()).of(id).size(px(22.)))
+            Some(Avatar::new(person.name.clone()).of(id).size(LEAST_FACE))
         });
         div()
             .flex()

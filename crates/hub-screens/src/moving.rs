@@ -50,7 +50,7 @@ impl Screens {
         let (_, to) = databases.iter().find(|(of, _)| *of == audience).ok_or(ScreenError::NotFound)?;
         let origin = origin(&kept).await?;
         if origin.is_included {
-            return refuse("This page is included for everyone, so you can't change who sees it");
+            return refuse("This page is included for everyone at home, so you can't change who sees it");
         }
         may_move(origin.made_by, asking.person, kept.audience, audience).map_err(told)?;
         if row.brings().replaces.is_some() {

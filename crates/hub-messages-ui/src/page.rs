@@ -19,9 +19,10 @@ use hub_client::{
     protocol::{Audience, ai::AiUse},
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Portrait, RightClickMenu, Scrolls,
-    StyledText, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row, menu,
-    motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth, wide,
+    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, LEAST_FACE, ListKey, ListKeys, Portrait, RightClickMenu,
+    Scrolls, StyledText, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row,
+    menu, motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth,
+    wide,
 };
 use hub_views::chat::{self, Friend, all_called, asked, find_words, first_name, label, last_words, others, who_reads};
 use jiff::{Timestamp, ZonedDateTime};
@@ -470,14 +471,14 @@ impl Messages {
             .flex_none()
             .items_center()
             .gap(px(10.))
-            .h(high(46.))
+            .h(high(52.))
             .px(px(9.))
             .map(|this| self.keys.row(this, is_selected, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.keys.focus(window, cx);
                 this.show_old(id, cx);
             }))
-            .child(old_face(chat, px(30.)))
+            .child(div().flex().flex_none().justify_center().w(FACE).child(old_face(chat, px(36.))))
             .child(
                 div()
                     .flex_1()
@@ -515,7 +516,7 @@ impl Messages {
             is_lively,
         };
         main_row(is_selected, cx, |cx| {
-            let row = entry.draw(ElementId::Uuid(id), face(chat, px(36.), cx), now, cx);
+            let row = entry.draw(ElementId::Uuid(id), face(chat, FACE, cx), now, cx);
             self.keys
                 .row(row, is_selected, cx)
                 .when(chat.gone, |this| this.opacity(0.55))
@@ -551,8 +552,8 @@ impl Messages {
             let rim = c.window;
             // Those behind look out from under the ones before them.
             let faces = ais.iter().take(3).enumerate().map(|(index, ai)| {
-                let face = ai_face(2_000 + index as u64, ai.home.as_deref(), px(16.), Default::default(), cx);
-                div().when(index > 0, |this| this.ml(px(-7.)).p(px(1.5)).rounded_full().bg(rim)).child(face)
+                let face = ai_face(2_000 + index as u64, ai.home.as_deref(), LEAST_FACE, Default::default(), cx);
+                div().when(index > 0, |this| this.ml(px(-9.)).p(px(2.)).rounded_full().bg(rim)).child(face)
             });
             div()
                 .id("ai-is-here")
@@ -561,9 +562,9 @@ impl Messages {
                 .flex()
                 .items_center()
                 .gap(px(7.))
-                .h(high(26.))
-                .pl(px(9.))
-                .pr(px(if has_words { 11. } else { 9. }))
+                .h(high(34.))
+                .pl(px(3.))
+                .pr(px(if has_words { 12. } else { 3. }))
                 .rounded_full()
                 .bg(c.selected)
                 .border_1()
@@ -774,6 +775,9 @@ impl Messages {
 }
 
 /// One chat in the list.
+/// How large the face of a chat is in the list. In a group there is room for two of them.
+const FACE: Pixels = px(44.);
+
 struct Entry {
     title: SharedString,
     /// What was said last, or what goes on.
@@ -826,7 +830,7 @@ impl Entry {
             .flex_none()
             .items_center()
             .gap(px(10.))
-            .h(high(54.))
+            .h(high(60.))
             .px(px(9.))
             .child(face)
             .child(
@@ -960,15 +964,13 @@ fn sign_of(chat: Uuid, cx: &mut App) -> Sign {
     let chats = Chats::of(cx);
     let Some(chat) = chats.read(cx).view().chat(chat) else { return MESSAGES.icon.into() };
     let name = chat.title.clone().into();
-    if Faces::knows(chat.id, cx) {
-        return Sign::Face { name, person: Some(chat.id) };
+    match &chat.emblem {
+        Emblem::Emoji(emoji) if !Faces::knows(chat.id, cx) => Sign::Emoji { emoji: emoji.clone().into(), name },
+        _ if chat.kind == ChatKind::Direct => {
+            Sign::Face { name, person: others(chat).next().and_then(|other| other.person) }
+        }
+        _ => Sign::Photo { name, of: chat.id },
     }
-    if let Emblem::Emoji(emoji) = &chat.emblem {
-        return Sign::Emoji { emoji: emoji.clone().into(), name };
-    }
-    let mut others = others(chat);
-    let person = others.next().filter(|_| others.next().is_none()).and_then(|other| other.person);
-    Sign::Face { name, person }
 }
 
 /// Shows a chat from anywhere in the app: in its own window if it has one.

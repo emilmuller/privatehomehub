@@ -1147,7 +1147,7 @@ impl Photos {
             ));
             toolbar.right(search)
         };
-        toolbar.right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone(), cx)))
+        toolbar.right(pick::upload_button(self.uploads.clone(), cx))
     }
 
     fn album(&self, id: Uuid) -> Option<&Album> {

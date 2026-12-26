@@ -8,7 +8,10 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Global, Pixels, SharedString, Window};
 use hub_client::protocol::{Audience, Circle};
-use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, Icon, OneOfTwo, Picked, Sign, Sure, emoji_face, together};
+use hub_ui::{
+    ActiveStyle, Avatar, Faces, GROUP, Icon, LEAST_FACE, OneOfTwo, Picked, Sign, Sure, emoji_face, group_tile,
+    has_room_for_two, together,
+};
 use uuid::Uuid;
 
 use crate::{Account, Circles, HomePeople, Reference, did_not_work, gone, online};
@@ -137,8 +140,8 @@ fn take_out(group: &Circle, person: Uuid, trouble: &'static str) -> impl Fn(&mut
 /// Deletes a group for everybody in it. They can restore it for 30 days.
 pub fn delete_group(group: &Circle, window: &mut Window, cx: &mut App) {
     let (id, name) = (group.id, group.name.clone().unwrap_or_default());
-    let title = format!("Delete “{name}” for everyone?");
-    let words = "This deletes its chat, files, photos, events and wiki pages for everyone in it. Anyone in the group \
+    let title = format!("Delete “{name}” for everyone in it?");
+    let words = "This deletes its chat, files, photos, events and wiki pages for all of you. Anyone in the group \
                  can restore it for 30 days, in People under “Groups”. What's shared with the group and others stays.";
     let delete = move |cx: &mut App| {
         let (session, name) = (Account::session(cx), name.clone());
@@ -197,9 +200,10 @@ pub fn group_sign(group: Uuid, cx: &App) -> Sign {
     let Some(group) = Circles::get(group, cx) else { return Icon::Named("group").into() };
     let name = SharedString::from(name_of(group, cx));
     match GroupPictures::of(group.id, cx) {
-        Some(GroupPicture::Photo(photo)) => Sign::Face { name, person: Some(*photo) },
+        Some(GroupPicture::Photo(photo)) => Sign::Photo { name, of: *photo },
         Some(GroupPicture::Emoji(emoji)) => Sign::Emoji { emoji: emoji.clone(), name },
-        None => two_of(&others_in(group, cx), cx).map_or_else(|| Icon::Named("group").into(), Sign::Two),
+        None => two_of(&others_in(group, cx), cx)
+            .map_or_else(|| Icon::Named("group").into(), |faces| Sign::Two { name, faces }),
     }
 }
 
@@ -214,11 +218,11 @@ fn others_in(group: &Circle, cx: &App) -> Vec<(String, Option<Uuid>)> {
     others.map(|(id, name)| (name.clone(), Some(*id))).collect()
 }
 
-/// The picture of a group, or a few of those in it.
+/// The picture of a group, or a few of those in it. With less room than a face needs, it is the emoji or an icon.
 pub fn group_face(group: &Circle, size: Pixels, cx: &App) -> AnyElement {
     let title = name_of(group, cx);
     match GroupPictures::of(group.id, cx) {
-        Some(GroupPicture::Photo(photo)) if Faces::knows(*photo, cx) => {
+        Some(GroupPicture::Photo(photo)) if size >= LEAST_FACE && Faces::knows(*photo, cx) => {
             Avatar::new(title).of(*photo).size(size).round(GROUP).into_any_element()
         }
         Some(GroupPicture::Emoji(emoji)) => emoji_face(emoji, &title, size),
@@ -226,9 +230,10 @@ pub fn group_face(group: &Circle, size: Pixels, cx: &App) -> AnyElement {
     }
 }
 
-/// A few of the people in a group called `title`.
+/// Two of the people in a group called `title`, if there is room for them.
 pub fn several_faces(people: &[(String, Option<Uuid>)], title: &str, size: Pixels, cx: &App) -> AnyElement {
-    let Some(two) = two_of(people, cx) else { return emoji_face("💬", title, size) };
+    let two = two_of(people, cx).filter(|_| has_room_for_two(size));
+    let Some(two) = two else { return group_tile(title, size) };
     let [front, behind] = two.map(|(name, person)| Avatar::new(name).of(person));
     together(front, behind, size, cx.style().colors.window).into_any_element()
 }

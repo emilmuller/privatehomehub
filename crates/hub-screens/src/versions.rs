@@ -385,7 +385,7 @@ async fn copy(
 
 /// The page of the apps that somebody wants to replace for everyone is one that the others count on.
 pub const ONLY_ADMINISTRATORS_REPLACE: &str =
-    "Only administrators can replace a page for everyone. You can replace it for yourself.";
+    "Only administrators can replace a page for everyone at home. You can replace it for yourself.";
 
 #[cfg(test)]
 mod tests {

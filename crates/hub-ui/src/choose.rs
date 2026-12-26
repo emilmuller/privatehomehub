@@ -1,7 +1,7 @@
 use std::{any::Any, cmp::Ordering, collections::HashMap, rc::Rc, time::Duration};
 
 use crate::{
-    ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, Scrolls, Sign, Style, StyledText,
+    ActiveStyle, Avatar, Button, Icon, LEAST_FACE, OnGlass, Picture, Scrolls, Sign, Style, StyledText,
     dialog::waiting_veil,
     focus::KeyboardFocus,
     form::{form_row, is_in_group, line_of_form},
@@ -12,6 +12,7 @@ use crate::{
     on_desktop::is_on_desktop,
     page_width, region, search_key,
     style::{high, wide},
+    tools::{Look, text_width},
 };
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
@@ -19,10 +20,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, BorderStyle, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId, Font,
-    FontWeight, Global, Hitbox, HitboxBehavior, Hsla, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Pose, Role, ScrollHandle, SharedString, TextRun,
-    Toggled, WeakEntity, Window, WindowId, anchored, canvas, div, outline, point, posed, px, relative, size,
+    Anchor, AnyElement, App, BorderStyle, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId, FontWeight,
+    Global, Hitbox, HitboxBehavior, Hsla, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, PlatformInput, Point, Pose, Role, ScrollHandle, SharedString, Toggled, WeakEntity, Window,
+    WindowId, anchored, canvas, div, outline, point, posed, px, relative, size,
 };
 use uuid::Uuid;
 use web_time::Instant;
@@ -35,6 +36,8 @@ const INSET: Pixels = px(5.);
 /// How high each thing in it is, and how much further it is from the one above a line.
 const ROW: f32 = 26.;
 const PARTED: f32 = 11.;
+/// With a face in front, which needs a little air above and below.
+const FACE_ROW: f32 = 36.;
 
 /// What everything small that floats is drawn on.
 pub fn floats() -> Div {
@@ -117,7 +120,7 @@ impl Picked {
 
     /// With the picture of the person whose name it is.
     pub fn person(mut self, person: impl Into<Option<Uuid>>) -> Self {
-        self.avatar = Some(Avatar::new(self.text.clone()).of(person).size(px(26.)));
+        self.avatar = Some(Avatar::new(self.text.clone()).of(person).size(LEAST_FACE));
         self
     }
 
@@ -241,7 +244,7 @@ impl RenderOnce for Choice {
         let list = Menu {
             id: self.id,
             trigger: Box::new(|open, _| shown.selected(open).into_any_element()),
-            is_quiet: false,
+            button: None,
             in_toolbar: None,
             anchor: Anchor::TopLeft,
             options: self.options,
@@ -280,14 +283,14 @@ pub fn menu(
 ) -> Menu {
     Menu {
         id: id.into(),
-        is_quiet: (&trigger as &dyn Any).downcast_ref().is_some_and(Button::is_quiet),
+        button: (&trigger as &dyn Any).downcast_ref::<Button>().cloned(),
         in_toolbar: None,
         trigger: Box::new(|open, in_toolbar| {
             let mut trigger = trigger.selected(open);
-            if let Some(in_group) = in_toolbar
+            if let Some(look) = in_toolbar
                 && let Some(button) = (&mut trigger as &mut dyn Any).downcast_mut::<Button>()
             {
-                button.put_in_toolbar(in_group);
+                button.put_in_toolbar(look);
             }
             trigger.into_any_element()
         }),
@@ -369,10 +372,10 @@ fn heading_above(index: usize, option: &Picked, style: &Style) -> Option<Div> {
 #[derive(IntoElement)]
 pub struct Menu {
     id: ElementId,
-    trigger: Box<dyn FnOnce(bool, Option<bool>) -> AnyElement>,
-    /// Opened by a button without words, see [`Button::is_quiet`].
-    is_quiet: bool,
-    in_toolbar: Option<bool>,
+    trigger: Box<dyn FnOnce(bool, Option<Look>) -> AnyElement>,
+    /// The same as what opens it, for a toolbar to know how wide that is.
+    button: Option<Button>,
+    in_toolbar: Option<Look>,
     /// The corner of the list that lies at the trigger: under it, or above it for the ones at the bottom.
     anchor: Anchor,
     options: Vec<Picked>,
@@ -389,13 +392,13 @@ impl Menu {
         &self.id
     }
 
-    pub(crate) fn is_quiet(&self) -> bool {
-        self.is_quiet
+    pub(crate) fn button(&self) -> Option<&Button> {
+        self.button.as_ref()
     }
 
     /// The same as [`Button::put_in_toolbar`] for what opens it.
-    pub(crate) fn put_in_toolbar(&mut self, in_group: bool) {
-        self.in_toolbar = Some(in_group);
+    pub(crate) fn put_in_toolbar(&mut self, look: Look) {
+        self.in_toolbar = Some(look);
     }
 }
 
@@ -594,7 +597,7 @@ fn height_of(index: usize, option: &Picked, style: &Style) -> Pixels {
         true => style.metrics.caption.line + px(if index > 0 && !option.divided { 13. } else { 8. }),
         false => px(0.),
     };
-    let least = px(if option.avatar.is_some() { 34. } else { ROW });
+    let least = px(if option.avatar.is_some() { FACE_ROW } else { ROW });
     (style.metrics.body.line + note).max(least) + parting + heading
 }
 
@@ -1136,8 +1139,7 @@ fn menu_row(
         .flex_none()
         .items_center()
         .gap(px(9.))
-        // Faces need a little air between them.
-        .min_h(px(if option.avatar.is_some() { 34. } else { ROW }))
+        .min_h(px(if option.avatar.is_some() { FACE_ROW } else { ROW }))
         .px(px(11.))
         .rounded(MENU_RADIUS - INSET)
         .text_body(style)
@@ -1265,7 +1267,7 @@ impl RenderOnce for Shown {
 }
 
 /// A few ways to look at the same thing, side by side.
-#[derive(IntoElement)]
+#[derive(IntoElement, Clone)]
 pub struct Segmented {
     id: ElementId,
     options: Vec<SharedString>,
@@ -1274,6 +1276,7 @@ pub struct Segmented {
     on_pick: OnPick,
     in_toolbar: bool,
     folds_below: Option<f32>,
+    folded: bool,
 }
 
 impl Segmented {
@@ -1294,11 +1297,11 @@ impl Segmented {
         on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     ) -> Self {
         let (id, on_pick) = (id.into(), Rc::new(on_pick));
-        Self { id, options, notes: Vec::new(), selected, on_pick, in_toolbar: false, folds_below: None }
+        Self { id, options, notes: Vec::new(), selected, on_pick, in_toolbar: false, folds_below: None, folded: false }
     }
 
     /// On a page that is narrower than `room` it is one button with the picked option on it, which opens a menu with all of
-    /// them.
+    /// them. On a [`Toolbar`](crate::Toolbar) it does so by itself.
     pub fn folds_below(mut self, room: f32) -> Self {
         self.folds_below = Some(room);
         self
@@ -1313,7 +1316,7 @@ impl Segmented {
             (self.on_pick)(index, window, cx);
         });
         if self.in_toolbar {
-            menu.put_in_toolbar(true);
+            menu.put_in_toolbar(Look { in_group: true, folded: None });
         }
         menu
     }
@@ -1323,8 +1326,11 @@ impl Segmented {
     }
 
     /// As high as everything on a [`Toolbar`](crate::Toolbar), which brings the ground for it.
-    pub(crate) fn put_in_toolbar(&mut self) {
+    pub(crate) fn put_in_toolbar(&mut self, look: Look) {
         self.in_toolbar = true;
+        if let Some(folded) = look.folded {
+            (self.folds_below, self.folded) = (None, folded);
+        }
     }
 
     /// What each option leads to, in the same order. It shows while the mouse rests on one, before anybody picks it.
@@ -1339,7 +1345,7 @@ impl RenderOnce for Segmented {
         const EVEN: f32 = 350.;
         // On a toolbar the ground goes around the light. Elsewhere that covers it up to its edge.
         let edge = if self.in_toolbar { 2. } else { 0. };
-        if self.folds_below.is_some_and(|room| page_width(window, cx) < wide(room)) {
+        if self.folded || self.folds_below.is_some_and(|room| page_width(window, cx) < wide(room)) {
             return self.folded().into_any_element();
         }
         let style = cx.style();
@@ -1349,11 +1355,9 @@ impl RenderOnce for Segmented {
         let inner = radius - px(edge);
 
         // The light under the picked one is an element of its own, so it has to know where everything is.
-        let font = Font { weight: FontWeight::MEDIUM, ..gpui_kit::font(style.text_font.clone()) };
         let widths = self.options.iter().map(|name| {
-            let run = TextRun { len: name.len(), font: font.clone(), color: c.text, ..Default::default() };
-            let text = window.text_system().shape_line(name.clone(), style.metrics.body.size, &[run], None);
-            text.width.as_f32().ceil() + 24.
+            let text = text_width(name, style.metrics.body.size, FontWeight::MEDIUM, &style, window);
+            text.as_f32().ceil() + 24.
         });
         let mut widths: Vec<f32> = widths.collect();
         // All as wide as the widest, as long as that takes no more room than most lines have.

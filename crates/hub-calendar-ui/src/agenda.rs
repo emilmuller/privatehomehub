@@ -143,7 +143,7 @@ fn row(
         .flex()
         .items_center()
         .gap(px(12.))
-        .min_h(px(32.))
+        .min_h(px(36.))
         .px(px(10.))
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
@@ -167,7 +167,7 @@ fn row(
                         .when(done(occurrence) == Some(true), |this| this.line_through().text_color(c.text_tertiary))
                         .child(occurrence.title.clone()),
                 )
-                .when(done(occurrence).is_some(), |this| this.children(faces(page, occurrence, 20.))),
+                .when(done(occurrence).is_some(), |this| this.children(faces(page, occurrence))),
         )
         .when(!occurrence.location.is_empty(), |this| {
             this.child(
