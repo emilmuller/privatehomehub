@@ -7,7 +7,10 @@ use gpui_kit::{App, Context, Entity};
 use hub_app::{About, Loaded, Nudge, Says, keep, line, nudge_all, nudges, set_badge, shown_in, take_back};
 use hub_client::{
     Topics,
-    protocol::{POSTS as CHANGED, Post, Posts},
+    protocol::{
+        POSTS as CHANGED, Post, Posts,
+        notices::{Thing, ThingKind},
+    },
 };
 use hub_talk_ui::Listener;
 use hub_views::notes::in_short;
@@ -37,7 +40,7 @@ impl News {
         let fetch = |session: hub_client::Session| async move { session.posts(NEWEST).await };
         Loaded::follow(cx, &[CHANGED], |this: &mut Self| &mut this.posts, fetch);
         cx.observe_self(Self::tell).detach();
-        let said = cx.new(|cx| Listener::new(Topics::Posts, POSTS.id, "post", open, cx));
+        let said = cx.new(|cx| Listener::new(Topics::Posts, POSTS.id, "post", ThingKind::Post, open, cx));
         let notes = Notes::of(cx);
         cx.observe(&notes, |this, _, cx| this.tell_of_notes(cx)).detach();
         Self { posts: Loaded::Loading, notes, told: HashSet::new(), hanging: HashSet::new(), _said: said }
@@ -67,6 +70,7 @@ impl News {
                 },
                 open: Rc::new(show_newest),
                 or: None,
+                thing: Some(Thing::new(ThingKind::Post, id)),
             }
         });
         let news = news.collect();
@@ -102,6 +106,7 @@ impl News {
                 },
                 open: Rc::new(move |cx| open(id, cx)),
                 or: None,
+                thing: Some(Thing::new(ThingKind::Post, id)),
             });
         }
         nudge_all(news, cx);

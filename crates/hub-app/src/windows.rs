@@ -747,7 +747,7 @@ pub fn is_on_top(window: WindowId, cx: &App) -> bool {
 /// Opens a window. `at` is where it goes.
 fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &mut App) {
     let Some(opening) = Opening::new(things, active, at, on_top, cx) else { return };
-    cx.spawn(async move |cx| drop(opening.show(cx).await)).detach();
+    cx.spawn(async move |cx| _ = opening.show(cx).await).detach();
 }
 
 /// A window on its way. It is there, but nobody sees it.
@@ -828,7 +828,7 @@ impl Opening {
 
 fn open_saved(saved: &Saved, cx: &mut App) {
     if let Some(opening) = Opening::saved(saved, cx) {
-        cx.spawn(async move |cx| drop(opening.show(cx).await)).detach();
+        cx.spawn(async move |cx| _ = opening.show(cx).await).detach();
     }
 }
 

@@ -7035,6 +7035,7 @@ dependencies = [
  "tracing",
  "uuid",
  "windows 0.62.2",
+ "windows-core 0.62.2",
  "windows-registry 0.101.0",
 ]
 
