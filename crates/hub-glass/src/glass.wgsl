@@ -185,9 +185,10 @@ fn behind(place: vec2f, halved: f32) -> vec4f {
     return mix(nearer, half_at(place, i32(less) + 1), share);
 }
 
-// From 0 to 1 for whatever is not less than 0. What is `most` becomes 1, and dark and light keep their distance.
-fn settle(light: f32, most: f32) -> f32 {
-    return light * (1.0 + light / (most * most)) / (1.0 + light);
+// Up to a half it stays as it is, and beyond that it comes closer and closer to 1.
+fn settle(light: f32) -> f32 {
+    let more = max(light - 0.5, 0.0);
+    return min(light, 0.5) + 0.5 * more / (0.5 + more);
 }
 
 // Brings the light into the range that words on the glass need, and keeps the colour. However bright or dark it is
@@ -196,12 +197,12 @@ fn calm(color: vec3f, most: f32, least: f32) -> vec3f {
     var calmed = clamp(color, vec3f(0.0), vec3f(1.0));
     let light = dot(calmed, LUMINANCE);
     if (most < 1.0) {
-        calmed *= most * settle(light / most, 1.0 / most) / max(light, 0.0001);
+        calmed *= most * settle(light / most) / max(light, 0.0001);
     }
     let now = dot(calmed, LUMINANCE);
     if (least > 0.0) {
         let room = 1.0 - least;
-        let dark = room * settle((1.0 - now) / room, 1.0 / room);
+        let dark = room * settle((1.0 - now) / room);
         calmed = 1.0 - (1.0 - calmed) * dark / max(1.0 - now, 0.0001);
     }
     return calmed;
