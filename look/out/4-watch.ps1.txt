@@ -6,3 +6,20 @@
 330 looks, worst 0.74 s
 
 --- something without a program
+  0.04 field 1556-1732, 11 buttons, the one before it ends at 1251
+575 looks, worst 0.00 s
+
+--- the assistant
+6984 1920x48 at 0,1032 [Shell_TrayWnd] 
+6984 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+7408 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+3184 1256x828 at 664,8 [GpuiFast::Window] Assistant
+3184 1196x788 at 0,244 [GpuiFast::Window] Photos
+3184 1116x748 at 0,8 [GpuiFast::Window] Files
+3184 1096x748 at 412,146 [GpuiFast::Window] Calendar
+10000 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+3184 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+3184 362x172 at 1548,564 [GpuiFast::Window] For you
+3184 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+3184 362x172 at 1548,200 [GpuiFast::Window] Weather
+6984 1920x1080 at 0,0 [Progman] Program Manager   <- in front
