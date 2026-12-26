@@ -10,7 +10,7 @@ mod lists;
 mod region;
 mod times;
 
-pub use amounts::{count, length, many, size};
+pub use amounts::{count, length, many, playback_time, size};
 pub use lists::{and, capital, listed};
 pub use region::{Region, clock};
 pub use times::{Moment, Urgency, day_name, due, planned_day};

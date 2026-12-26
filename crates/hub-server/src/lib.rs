@@ -229,6 +229,7 @@ impl Hub {
                 folder: models.clone(),
                 search: !config.no_photo_search,
                 read: !config.no_photo_reading,
+                hear: !config.no_transcription,
             },
             index.clone(),
             live.clone(),
@@ -655,9 +656,9 @@ impl Hub {
             about,
         };
         let (between_homes, about_this_hub) = app::between_homes(&app);
-        let between_homes = match config.between_homes {
-            Some(put_in_front) => put_in_front(between_homes),
-            None => between_homes,
+        let (between_homes, about_this_hub) = match config.between_homes {
+            Some(change) => change(between_homes, about_this_hub),
+            None => (between_homes, about_this_hub),
         };
         let outside = app::outside(&app).into_make_service();
         let router = app::router(&app);

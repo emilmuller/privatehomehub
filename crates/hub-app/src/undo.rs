@@ -97,7 +97,7 @@ pub fn undo(cx: &mut App) {
     let Some(back) = done.steps.pop() else { return };
     done.line = None;
     let answer = back(cx);
-    cx.refresh_windows();
+    cx.draw_changed();
     cx.spawn(async move |cx| {
         if let Err(error) = answer.await {
             cx.update(|cx| did_not_work("Couldn't undo.", &error, cx));
@@ -121,13 +121,13 @@ fn say(words: SharedString, offers: Offers, cx: &mut App) {
         cx.background_executor().timer(SHOWN).await;
         cx.update(|cx| {
             cx.global_mut::<Done>().line = None;
-            cx.refresh_windows();
+            cx.draw_changed();
         });
     });
     let done = cx.default_global::<Done>();
     done.count += 1;
     done.line = Some(Line { window, id: done.count, words, offers, _passes: passes });
-    cx.refresh_windows();
+    cx.draw_changed();
 }
 
 /// What is so far from the bottom of windows stays in view, such as the apps on Home.

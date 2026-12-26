@@ -303,6 +303,11 @@ async fn asked_before(
 }
 
 impl Agents {
+    /// What is said in a voice message. `None` if the hub does not transcribe.
+    pub async fn words_in(&self, name: &str, mime: &str, content: Bytes) -> anyhow::Result<Option<String>> {
+        Ok(self.0.shared.files.words_in(name, mime, content).await?)
+    }
+
     /// Lets the AI take part in what people say to each other. For when the hub starts.
     pub fn join(&self, chats: Arc<dyn Chats>) {
         let post = &self.0.shared.post;
