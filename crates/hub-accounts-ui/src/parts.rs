@@ -1,4 +1,4 @@
-//! What there is to say about mail and calendars where somebody signs in.
+//! What there is to say about mail, calendars and models where somebody signs in.
 
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -63,6 +63,14 @@ pub fn about(part: Part) -> &'static About {
                 example: "caldav.example.com",
                 hint: "Your provider's help pages list this as the CalDAV address.",
             }],
+        },
+        Part::Models => &About {
+            name: "Models",
+            icon: Icon::Chip,
+            does: "Your plan pays for what you ask the assistant.",
+            settings: "Settings",
+            leaving: "Its models are removed from your hub. Nothing changes in the account itself.",
+            places: &[],
         },
         Part::Unknown => &About {
             name: "Other",

@@ -10,13 +10,16 @@ use std::{
     sync::Arc,
 };
 
-use hub_protocol::ai::{AiProvider, AiSettings};
+use hub_accounts::{Account, Accounts, Proof};
+use hub_ai::{Endpoint, Error};
+use hub_protocol::ai::{AiAccount, AiProtocol, AiProvider, AiSettings};
 use hub_safe::Safe;
 use reqwest::Url;
 use uuid::Uuid;
 
 use crate::{
-    settings::{Limits, Settings},
+    plans::is_plan,
+    settings::{self, Limits, Settings},
     spending::Spending,
     standins::{Candidate, Payer},
 };
@@ -25,22 +28,25 @@ use crate::{
 pub struct Shelf {
     folder: PathBuf,
     safe: Safe,
+    /// Where they signed in to use a subscription. The keys are there.
+    accounts: Accounts,
     /// Lets people bring what runs on the hub's own computer. Only for tests.
     this_computer: bool,
 }
 
 impl Shelf {
     /// `folder` is where the settings of the home are, too.
-    pub fn new(folder: &Path, safe: Safe, this_computer: bool) -> anyhow::Result<Self> {
+    pub fn new(folder: &Path, safe: Safe, accounts: Accounts, this_computer: bool) -> anyhow::Result<Self> {
         let folder = folder.join("ai-own");
         std::fs::create_dir_all(&folder)?;
-        Ok(Self { folder, safe, this_computer })
+        Ok(Self { folder, safe, accounts, this_computer })
     }
 
     pub fn open(&self, account: Uuid, person: Uuid) -> anyhow::Result<Arc<Own>> {
         let settings = Settings::open(self.file(account, ""), self.safe.clone(), in_safe(account))?;
         let spending = Spending::open(self.file(account, "-spending"));
-        Ok(Arc::new(Own { person, settings, spending, this_computer: self.this_computer }))
+        let (accounts, this_computer) = (self.accounts.clone(), self.this_computer);
+        Ok(Arc::new(Own { user: account, person, settings, spending, accounts, this_computer }))
     }
 
     /// Forgets what this account brought, with the keys.
@@ -57,6 +63,16 @@ impl Shelf {
         Ok(())
     }
 
+    /// What the service is called where somebody signed in.
+    pub fn service_of(&self, account: &Account) -> String {
+        self.accounts.service_with(account).name
+    }
+
+    /// Where the models are that an account is good for.
+    pub fn place_of(&self, account: &Account) -> Option<String> {
+        self.accounts.place_for_models(account)
+    }
+
     fn file(&self, account: Uuid, of: &str) -> PathBuf {
         self.folder.join(format!("{account}{of}.json"))
     }
@@ -67,9 +83,12 @@ fn in_safe(account: Uuid) -> String {
 }
 
 pub struct Own {
+    /// Their account here.
+    user: Uuid,
     person: Uuid,
     pub settings: Settings,
     pub spending: Spending,
+    accounts: Accounts,
     this_computer: bool,
 }
 
@@ -96,8 +115,14 @@ impl Own {
 
     /// Takes over what somebody has changed. `taken` are the names of the home's models. The error says what a person has
     /// to correct.
-    pub fn change(&self, new: AiSettings, taken: &HashSet<String>) -> Result<(), String> {
-        new.providers.iter().try_for_each(|provider| self.check(provider))?;
+    pub fn change(&self, mut new: AiSettings, taken: &HashSet<String>) -> Result<(), String> {
+        for provider in &mut new.providers {
+            self.check(provider)?;
+            if let Some(account) = &provider.account {
+                // What somebody signed in to stays as the hub set it up, so that its key only goes there.
+                *provider = self.provider(provider.name.clone(), &self.account(account.id)?);
+            }
+        }
         let mut names: HashSet<String> = new.models.iter().map(|model| model.name.clone()).collect();
         let mut models = new.models;
         for model in &mut models {
@@ -112,6 +137,98 @@ impl Own {
         let AiSettings { providers, monthly_dollars, .. } = new;
         self.settings.change(AiSettings { providers, models, monthly_dollars, ..AiSettings::default() })
     }
+}
+
+/// What a subscription pays for, see [`crate::plans`].
+impl Own {
+    /// Sets up the provider that goes with an account. Whoever signs in again has it already.
+    pub fn connect(&self, account: &Account, service: &str) -> Result<(), String> {
+        if self.provider_with(account.id).is_some() {
+            return Ok(());
+        }
+        let mut settings = self.settings.shown();
+        let is_taken = |name: &String| settings.providers.iter().any(|one| one.name == *name);
+        let mut names = (1..).map(|number| if number == 1 { service.into() } else { format!("{service} {number}") });
+        let name = names.find(|name| !is_taken(name)).unwrap_or_default();
+        settings.providers.push(self.provider(name, account));
+        self.settings.change(settings)
+    }
+
+    /// Takes away the provider that goes with an account, and its models.
+    pub fn disconnect(&self, account: Uuid) -> Result<(), String> {
+        let Some(gone) = self.provider_with(account) else { return Ok(()) };
+        let mut settings = self.settings.shown();
+        settings.models.retain(|model| model.provider != gone.name);
+        settings.providers.retain(|provider| provider.name != gone.name);
+        self.settings.change(settings)
+    }
+
+    pub fn provider_with(&self, account: Uuid) -> Option<AiProvider> {
+        self.settings.get().providers.iter().find(|one| account_of(one) == Some(account)).cloned()
+    }
+
+    /// Signs out where nothing is used any more.
+    pub async fn sign_out_of_the_rest(&self) {
+        for account in self.accounts.of(self.user).unwrap_or_default() {
+            if is_plan(&account) && self.provider_with(account.id).is_none() {
+                self.accounts.give_back(&account).await;
+                if let Err(error) = self.accounts.remove(self.user, account.id) {
+                    tracing::error!("An account that nobody uses any more is still in the safe: {error}");
+                }
+            }
+        }
+    }
+
+    /// Where to ask this provider, with a key that works now.
+    pub async fn endpoint(&self, provider: &AiProvider) -> hub_ai::Result<Endpoint> {
+        let endpoint = settings::endpoint(provider);
+        let Some(account) = &provider.account else { return Ok(endpoint) };
+        let account = self.account(account.id).map_err(Error::NotAllowed)?;
+        let place = self.accounts.place_for_models(&account);
+        let Proof::Token(key) = self.accounts.proof(&account).await.map_err(|error| match error {
+            hub_accounts::Error::Later(message) => Error::Unavailable { message, retry_after: None },
+            error => Error::NotAllowed(error.to_string()),
+        })?
+        else {
+            return Err(Error::NotAllowed("there is no sign-in for it".into()));
+        };
+        Ok(Endpoint { base_url: place, api_key: Some(key.to_string()), ..endpoint })
+    }
+
+    /// The same for a model. The first key that is refused can be too old, so `again` gets a new one.
+    pub async fn endpoint_of(&self, who: &Candidate, again: bool) -> hub_ai::Result<Endpoint> {
+        let settings = self.settings.get();
+        let provider = settings.providers.iter().find(|provider| provider.name == who.choice.provider);
+        let provider = provider.ok_or_else(|| Error::NotAllowed("the provider was removed".into()))?;
+        if again && let Some(id) = account_of(provider) {
+            let account = self.account(id).map_err(Error::NotAllowed)?;
+            self.accounts.was_refused(&account).map_err(|error| Error::NotAllowed(error.to_string()))?;
+        }
+        self.endpoint(provider).await
+    }
+
+    fn account(&self, id: Uuid) -> Result<Account, String> {
+        self.accounts.get(self.user, id).map_err(|_| "Sign in to this account again".into())
+    }
+
+    fn provider(&self, name: String, account: &Account) -> AiProvider {
+        AiProvider {
+            name,
+            protocol: AiProtocol::OpenAi,
+            address: None,
+            key: None,
+            has_key: false,
+            account: Some(AiAccount {
+                id: account.id,
+                service: account.service.clone(),
+                username: account.username.clone(),
+            }),
+        }
+    }
+}
+
+fn account_of(provider: &AiProvider) -> Option<Uuid> {
+    provider.account.as_ref().map(|account| account.id)
 }
 
 fn own_name(name: &str, taken: &HashSet<String>) -> String {
@@ -139,6 +256,7 @@ fn is_elsewhere(provider: &AiProvider) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use hub_internet::Internet;
     use hub_protocol::ai::{AiEffort, AiModel, AiProtocol, AiUse, ChosenBy};
 
     use super::*;
@@ -151,6 +269,7 @@ mod tests {
             address: address.map(Into::into),
             key: Some("sk-secret".into()),
             has_key: true,
+            account: None,
         };
         let model = |name: &&str| AiModel {
             name: name.to_string(),
@@ -172,7 +291,8 @@ mod tests {
         let home = Settings::open(place.path().join("ai.json"), safe.clone(), OF_THE_HOME).unwrap();
         home.change(settings(&["Opus", "Haiku"], None)).unwrap();
         let (account, person) = (Uuid::now_v7(), Uuid::now_v7());
-        let shelf = Shelf::new(place.path(), safe.clone(), false).unwrap();
+        let accounts = Accounts::new(safe.clone(), Internet::new(true).unwrap(), None);
+        let shelf = Shelf::new(place.path(), safe.clone(), accounts, false).unwrap();
         let own = shelf.open(account, person).unwrap();
         let taken = ["Opus", "Haiku"].map(str::to_owned).into();
         own.change(settings(&["Opus"], None), &taken).unwrap();

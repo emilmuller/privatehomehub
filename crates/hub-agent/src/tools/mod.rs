@@ -890,9 +890,8 @@ fn reaching_homes(is_private: bool, owners: &[String], seen_by: &[String], detai
     Some(Request { keys: vec![], question, details, can_always: false, always: None })
 }
 
-/// Writing where others read needs permission, unless whoever the AI works for has asked for it, see [`consent`]. Once the
-/// conversation knows something else that not all of them may know, it needs permission in any case. The question gets to
-/// know who they are.
+/// Writing where others read needs permission, unless whoever the AI works for has asked for it, see [`consent`]. The
+/// question gets to know who they are.
 async fn sharing(
     work: &Work,
     to: &[Spot],
@@ -911,11 +910,9 @@ async fn sharing(
     }
     let who = listed(&who);
     let question = question(&who);
-    if !knows_more {
-        let plan = consent::Plan { who: &who, what: &format!("{question}\n{details}"), is_question: false };
-        if consent::is_wanted(work, to, &plan).await? {
-            return Ok(None);
-        }
+    let plan = consent::Plan { who: &who, what: &format!("{question}\n{details}"), is_question: false, knows_more };
+    if consent::is_wanted(work, to, &plan).await? {
+        return Ok(None);
     }
     let keys = others.iter().map(|spot| spot.key(account)).collect();
     Ok(Some(Request { keys, question, details, can_always: false, always: None }))

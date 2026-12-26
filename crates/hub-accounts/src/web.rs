@@ -34,21 +34,33 @@ pub struct Web {
     pub authorize: &'static str,
     pub token: &'static str,
     pub revoke: Option<&'static str>,
-    /// What the service wants the device of the person to be called when it sends them back there.
+    /// The address of the device of the person, as the service wants it, for when it sends them back there.
     pub this_device: &'static str,
     /// Lets the hub know who signed in.
     pub who: &'static str,
     /// Lets the hub see and change calendars, if there is a way.
     pub calendars: Option<Scopes>,
     /// Lets the hub read and send mail.
-    pub mail: Scopes,
-    /// Where the calendars of `{email}` are.
+    pub mail: Option<Scopes>,
+    /// Lets the hub ask the models that belong to a subscription.
+    pub models: Option<Scopes>,
+    /// What else the page wants to know.
+    pub also: &'static [(&'static str, &'static str)],
+    /// What the service wants to know with everything it is asked.
+    pub everywhere: &'static [(&'static str, &'static str)],
+    /// Where the calendars of `{email}` are, or the models.
     pub place: &'static str,
     /// What to expect on the page.
     pub notice: &'static str,
-    /// How the owner of the hub makes it known there, and where.
+    /// How the owner of the hub makes it known there. Without it the hub introduces itself when somebody signs in, and
+    /// gets a name for each account.
+    pub registration: Option<ByHand>,
+}
+
+pub struct ByHand {
     pub about: &'static str,
     pub steps: &'static [&'static str],
+    /// Where to do that.
     pub link: &'static str,
 }
 
@@ -63,7 +75,8 @@ impl Web {
     pub fn scopes(&self, part: Part) -> Option<Scopes> {
         match part {
             Part::Calendars => self.calendars,
-            Part::Mail => Some(self.mail),
+            Part::Mail => self.mail,
+            Part::Models => self.models,
             Part::Unknown => None,
         }
     }
@@ -79,6 +92,12 @@ pub(crate) struct Tokens {
     /// What the hub may do, in the words of the service. Empty if somebody signed in before the hub remembered that.
     #[serde(default)]
     scopes: Vec<String>,
+    /// What the hub is called there for this account, if it introduced itself.
+    #[serde(default)]
+    client: Option<String>,
+    /// What the service said about the person, which it wants to see when they sign in again.
+    #[serde(default)]
+    id_token: Option<String>,
 }
 
 impl Tokens {
@@ -96,6 +115,9 @@ pub(crate) struct Visit {
     /// The name of the account that they want to sign in to again.
     again: Option<String>,
     state: String,
+    nonce: String,
+    /// What the hub is called there, unless the answer says so.
+    client: Option<String>,
     verifier: Zeroizing<String>,
     redirect: String,
     since: Instant,
@@ -112,6 +134,10 @@ pub(crate) struct SignedInTo {
 
 /// Nobody needs longer to sign in.
 const PATIENCE: Duration = Duration::from_secs(20 * 60);
+
+/// What a hub calls itself where nobody knows it yet.
+/// https://developers.openai.com/siwc/token-sharing-open-source/sign-in
+const NEWCOMER: &str = "dynamic_agent_client";
 
 /// How long before its end a key is not used any more.
 const MARGIN: i64 = 90;
@@ -135,17 +161,28 @@ fn random() -> String {
     BASE64URL_NOPAD.encode(&bytes)
 }
 
-fn again() -> Error {
+pub fn again() -> Error {
     Error::SignIn("The hub needs to sign in to this account again".into())
 }
 
-/// Who signed in. The answer came from the service itself over an encrypted connection, so its signature says nothing
-/// new (OpenID Connect Core, 3.1.3.7).
-fn email_in(id_token: &str) -> Option<String> {
+/// What the service says about who signed in. The answer came from the service itself over an encrypted connection, so
+/// its signature says nothing new (OpenID Connect Core, 3.1.3.7).
+fn claims_in(id_token: &str) -> Option<Value> {
     let claims = BASE64URL_NOPAD.decode(id_token.split('.').nth(1)?.as_bytes()).ok()?;
-    let claims: Value = serde_json::from_slice(&claims).ok()?;
+    serde_json::from_slice(&claims).ok()
+}
+
+/// Who that is, if the answer is for this hub and for this visit.
+fn email_in(id_token: &str, client: &str, nonce: &str) -> Option<String> {
+    let claims = claims_in(id_token)?;
+    let is_for_us = match &claims["aud"] {
+        Value::Array(all) => all.iter().any(|one| one == client),
+        one => one == client,
+    };
+    // Not every service repeats it, but none may say something else.
+    let is_from_now = claims.get("nonce").is_none_or(|said| said == nonce);
     let name = claims.get("email").or_else(|| claims.get("preferred_username"))?.as_str()?;
-    name.contains('@').then(|| name.to_owned())
+    (is_for_us && is_from_now && name.contains('@')).then(|| name.to_owned())
 }
 
 impl Accounts {
@@ -185,6 +222,32 @@ impl Accounts {
         web.map(|web| self.really(&services::with_email(web.place, &account.username))).into_iter().collect()
     }
 
+    /// Where the models are that somebody gets into with this account.
+    pub fn place_for_models(&self, account: &Account) -> Option<String> {
+        let web = services::web(&account.service)?;
+        web.models?;
+        Some(self.really(web.place))
+    }
+
+    /// What this hub is called where services want to tell apart the computers that use an account. It says nothing about
+    /// the family.
+    fn host(&self) -> Result<String> {
+        const NAME: &str = "host";
+        let _one = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = self.safe.get(NAME)? {
+            return Ok(known.to_string());
+        }
+        let new = format!("urn:uuid:{}", Uuid::new_v4());
+        self.safe.put(NAME, &new)?;
+        Ok(new)
+    }
+
+    /// The keys of an account in which somebody has signed in before.
+    fn signed_in(&self, user: Uuid, service: &str, name: &str) -> Option<Tokens> {
+        let known = self.of(user).ok()?.into_iter().find(|one| one.service == service && one.username == name)?;
+        if let Login::Tokens(tokens) = known.login { Some(tokens) } else { None }
+    }
+
     /// Prepares the page on which somebody signs in. `parts` is all they want the account for, and `again` the name of the
     /// account that it has to be, if there is one.
     pub(crate) fn begin(
@@ -199,27 +262,41 @@ impl Accounts {
         if scopes.is_empty() {
             return Err(Error::NotFound);
         }
-        let registration = self.registration(&wanted.service)?;
         let username = again.as_ref().or(wanted.username.as_ref());
-        let (state, verifier) = (random(), Zeroizing::new(random()));
-        let redirect = format!("http://{}:{}", web.this_device, wanted.port);
+        // Whoever signs in again keeps the name that the hub got there for this account.
+        let known = username.and_then(|name| self.signed_in(user, &wanted.service, name));
+        let client = match web.registration {
+            Some(_) => Some(self.registration(&wanted.service)?.id),
+            None => known.as_ref().and_then(|tokens| tokens.client.clone()),
+        };
+        let (state, nonce, verifier) = (random(), random(), Zeroizing::new(random()));
+        let redirect = web.this_device.replace("{port}", &wanted.port.to_string());
         let challenge = BASE64URL_NOPAD.encode(digest::digest(&digest::SHA256, verifier.as_bytes()).as_ref());
         let mut address = Url::parse(&self.really(web.authorize)).expect("addresses of services are right");
-        address
-            .query_pairs_mut()
-            .append_pair("client_id", &registration.id)
+        let mut query = address.query_pairs_mut();
+        query
+            .append_pair("client_id", client.as_deref().unwrap_or(NEWCOMER))
             .append_pair("redirect_uri", &redirect)
             .append_pair("response_type", "code")
             .append_pair("scope", &format!("{} {}", web.who, scopes.join(" ")))
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256")
             .append_pair("state", &state)
-            // Many people have more than one, and the browser would pick for them.
-            .append_pair("prompt", "select_account")
+            .append_pair("nonce", &nonce)
+            .extend_pairs(web.also.iter().chain(web.everywhere))
             .extend_pairs(username.map(|name| ("login_hint", name)));
+        if web.registration.is_none() {
+            query.append_pair("ext_agent_host_id", &self.host()?);
+            if client.is_none() {
+                query.append_pair("agent_name_hint", "Private Home Hub");
+            }
+            query.extend_pairs(known.iter().filter_map(|tokens| Some(("id_token_hint", tokens.id_token.as_ref()?))));
+        }
+        drop(query);
         let (id, service) = (Uuid::now_v7(), wanted.service.clone());
         let since = Instant::now();
-        let visit = Visit { user, service, parts, again, state: state.clone(), verifier, redirect, since };
+        let visit =
+            Visit { user, service, parts, again, state: state.clone(), nonce, client, verifier, redirect, since };
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         waiting.retain(|_, visit| visit.since.elapsed() < PATIENCE);
         waiting.insert(id, visit);
@@ -242,21 +319,30 @@ impl Accounts {
             tracing::info!("Nobody was let in: {:?}", said.get("error"));
             return Err(Error::SignIn("Access was denied".into()));
         };
+        // A service that didn't know the hub says now what it is called there from now on.
+        let client = match (visit.client, said.get("client_id")) {
+            (Some(known), Some(said)) if known != *said => {
+                return Err(Error::SignIn("This response belongs to another sign-in. Please try again".into()));
+            }
+            (Some(known), _) => known,
+            (None, Some(said)) if said != NEWCOMER => said.clone(),
+            (None, _) => return Err(Error::SignIn("The provider didn't register the hub. Please try again".into())),
+        };
         let form = [
             ("grant_type", "authorization_code"),
             ("code", code),
             ("code_verifier", &visit.verifier),
             ("redirect_uri", &visit.redirect),
         ];
-        let granted = self.ask(&visit.service, &form).await?;
+        let granted = self.ask(&visit.service, &client, &form).await?;
         let web = services::web(&visit.service).ok_or(Error::NotFound)?;
         // People can untick what a program wants. A service that says nothing gave all of it.
         let scopes: Vec<String> = match &granted.scope {
             Some(scopes) => scopes.split(' ').map(str::to_owned).collect(),
             None => visit.parts.iter().filter_map(|part| Some(web.scopes(*part)?.needed.to_owned())).collect(),
         };
-        let (Some(refresh), Some(username)) = (granted.refresh_token, granted.id_token.as_deref().and_then(email_in))
-        else {
+        let username = granted.id_token.as_deref().and_then(|said| email_in(said, &client, &visit.nonce));
+        let (Some(refresh), Some(username)) = (granted.refresh_token, username) else {
             return Err(Error::SignIn("The provider didn't say who signed in. Please try again".into()));
         };
         if let Some(again) = visit.again.filter(|again| again.to_lowercase() != username.to_lowercase()) {
@@ -267,7 +353,10 @@ impl Accounts {
         }
         let until = until(granted.expires_in);
         let mut account = Account::new(user, &visit.service, &username, "");
-        account.login = Login::Tokens(Tokens { access: granted.access_token, until, refresh, scopes });
+        let introduced = web.registration.is_none();
+        let (client, id_token) = (Some(client).filter(|_| introduced), granted.id_token.filter(|_| introduced));
+        account.login =
+            Login::Tokens(Tokens { access: granted.access_token, until, refresh, scopes, client, id_token });
         Ok(SignedInTo { account, parts: visit.parts })
     }
 
@@ -288,7 +377,11 @@ impl Accounts {
             return Ok(access);
         }
         let form = [("grant_type", "refresh_token"), ("refresh_token", tokens.refresh.as_str())];
-        let granted = self.ask(&account.service, &form).await?;
+        let client = match &tokens.client {
+            Some(client) => client.clone(),
+            None => self.registration(&account.service).map_err(|_| again())?.id,
+        };
+        let granted = self.ask(&account.service, &client, &form).await?;
         let access = Zeroizing::new(granted.access_token.clone());
         let new = Tokens {
             access: granted.access_token,
@@ -296,6 +389,8 @@ impl Accounts {
             // Some give out a new one every time.
             refresh: granted.refresh_token.unwrap_or_else(|| tokens.refresh.clone()),
             scopes: tokens.scopes.clone(),
+            client: tokens.client.clone(),
+            id_token: granted.id_token.filter(|_| tokens.client.is_some()).or_else(|| tokens.id_token.clone()),
         };
         self.change(account.user, account.id, |account| account.login = Login::Tokens(new))?;
         Ok(access)
@@ -318,43 +413,58 @@ impl Accounts {
     pub async fn give_back(&self, account: &Account) {
         let Some(revoke) = services::web(&account.service).and_then(|web| web.revoke) else { return };
         let Login::Tokens(tokens) = &account.login else { return };
-        if let Err(error) = self.post(&self.really(revoke), &[("token", &tokens.refresh)]).await {
+        let mut form = vec![("token", tokens.refresh.as_str())];
+        if let Some(client) = &tokens.client {
+            form.extend([("token_type_hint", "refresh_token"), ("client_id", client)]);
+        }
+        if let Err(error) = self.post(&account.service, revoke, &form).await {
             tracing::info!("A service was not told that an account is not used any more: {error}");
         }
     }
 
-    async fn post(&self, address: &str, form: &[(&str, &str)]) -> Result<(StatusCode, Vec<u8>)> {
+    async fn post(&self, service: &str, address: &str, form: &[(&str, &str)]) -> Result<(StatusCode, Vec<u8>)> {
         let later = |problem: hub_internet::Problem| {
             tracing::debug!("A service does not answer: {problem}");
-            Error::Later("It can't be reached right now".into())
+            Error::Later(format!("{} can't be reached right now", services::name(service)))
         };
         let body = form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/x-www-form-urlencoded"));
+        let address = &self.really(address);
         let request = Request { method: Method::POST, address, headers, body: body.into(), key: None };
         let response = self.internet.send(request).await.map_err(later)?;
         let status = response.status();
         Ok((status, hub_internet::read(response, 1024 * 1024).await.map_err(later)?))
     }
 
-    async fn ask(&self, service: &str, form: &[(&str, &str)]) -> Result<Granted> {
+    async fn ask(&self, service: &str, client: &str, form: &[(&str, &str)]) -> Result<Granted> {
         let web = services::web(service).ok_or(Error::NotFound)?;
-        let registration = self.registration(service).map_err(|_| again())?;
+        let secret = match web.registration {
+            Some(_) => self.registration(service).map_err(|_| again())?.secret,
+            None => None,
+        };
         let mut form = form.to_vec();
-        form.push(("client_id", &registration.id));
-        form.extend(registration.secret.as_deref().map(|secret| ("client_secret", secret)));
-        let (status, body) = self.post(&self.really(web.token), &form).await?;
+        form.push(("client_id", client));
+        form.extend(secret.as_deref().map(|secret| ("client_secret", secret)));
+        form.extend(web.everywhere);
+        let (status, body) = self.post(service, web.token, &form).await?;
         if status.is_success() {
-            return serde_json::from_slice(&body).map_err(|_| Error::Later("It sent an invalid response".into()));
+            return serde_json::from_slice(&body)
+                .map_err(|_| Error::Later(format!("{} sent an invalid response", services::name(service))));
         }
         let error: Value = serde_json::from_slice(&body).unwrap_or_default();
-        let error = error.get("error").and_then(Value::as_str).unwrap_or_default();
+        // Usually it is only a word, and at OpenAI sometimes an object with a code.
+        let error = error.get("error").map(|error| error.get("code").unwrap_or(error));
+        let error = error.and_then(Value::as_str).unwrap_or_default();
         tracing::info!("A service gave no key ({status}): {error}");
         Err(match error {
             "invalid_client" | "unauthorized_client" => Error::SignIn(
                 "The provider doesn't recognize this hub. An administrator needs to register it again".into(),
             ),
             "invalid_grant" | "interaction_required" | "consent_required" | "login_required" => again(),
+            // What OpenAI says about a key that is too old, or was used or given back before.
+            "invalid_refresh_token" | "token_expired" => again(),
+            error if error.starts_with("refresh_token_") => again(),
             _ => Error::Later(format!("The provider has a problem right now ({status})")),
         })
     }

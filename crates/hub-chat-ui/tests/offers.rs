@@ -15,7 +15,14 @@ fn offers(names: &[&str]) -> Vec<AiOffer> {
 }
 
 fn provider(name: &str, protocol: AiProtocol, address: Option<&str>) -> AiProvider {
-    AiProvider { name: name.into(), protocol, address: address.map(Into::into), key: None, has_key: false }
+    AiProvider {
+        name: name.into(),
+        protocol,
+        address: address.map(Into::into),
+        key: None,
+        has_key: false,
+        account: None,
+    }
 }
 
 #[test]
@@ -30,7 +37,7 @@ fn openai_suggests_its_everyday_model() {
         "gpt-6.3-astra",
         "whisper-1",
     ]);
-    let models = to_talk(AiProtocol::OpenAi, &all);
+    let models = to_talk(&provider("OpenAI", AiProtocol::OpenAi, None), &all);
     let names: Vec<_> = models.iter().map(title).collect();
     assert_eq!(names, ["GPT-6.3 Astra", "GPT-6.2 Sol", "GPT-6 Luna", "GPT-5.4 Mini"]);
     let chosen = &models[best(AiProtocol::OpenAi, &models)];
@@ -59,7 +66,7 @@ fn claude_suggests_opus_and_haiku_for_small_jobs() {
 #[test]
 fn two_computers_at_home_stay_apart() {
     let all = offers(&["models/Qwen3-8B-Q4_K_M.gguf", "nomic-embed-text"]);
-    let models = to_talk(AiProtocol::OpenAiChat, &all);
+    let models = to_talk(&provider("Ollama", AiProtocol::OpenAiChat, None), &all);
     assert_eq!(models.iter().map(title).collect::<Vec<_>>(), ["Qwen3-8B-Q4_K_M"]);
     let mut settings = AiSettings::default();
     let first = provider("Ollama", AiProtocol::OpenAiChat, Some("http://127.0.0.1:11434/v1"));

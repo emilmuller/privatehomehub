@@ -1,11 +1,12 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Window, div, px};
-use hub_app::{HomeLocation, HomeThemes, Part, Section};
+use hub_app::{For, HomeLocation, HomeThemes, Part, Section, awaited, on_awaited};
 use hub_themes::{Choice, Season, Theme, When, themes};
 use hub_ui::{
-    ActiveStyle, Appearance, Button, Card, Choice as Dropdown, Icon, Notice, PAGE_WIDTH, Picked, Pictured, Place,
-    ReadingFont, Segmented, StyledText, TextSize, ThemePreview, Tick, Tone, has_scene, home_place, live::Trouble, page,
-    page_width, pt, row, smooth, switch, worn,
+    AboutEffects, ActiveStyle, Appearance, Button, Card, Choice as Dropdown, Effects, EffectsChoice, Icon, Notice,
+    PAGE_WIDTH, Picked, Pictured, Place, ReadingFont, Segmented, StyledText, TextSize, ThemePreview, Tick, Tone,
+    about_effects, effects_choice, has_scene, home_place, live::Trouble, page, page_width, pt, row, smooth, switch,
+    worn,
 };
 use jiff::ZonedDateTime;
 
@@ -40,6 +41,7 @@ impl AppearancePage {
         cx.observe_global::<HomeThemes>(|_, cx| cx.notify()).detach();
         Trouble::observe(cx, |_, cx| cx.notify()).detach();
         cx.observe_global::<ReadingFont>(|_, cx| cx.notify()).detach();
+        on_awaited(cx);
         let system = cx.text_system().clone();
         let fonts = cx.background_spawn(async move { ReadingFont::installed(&system) });
         cx.spawn(async move |this, cx| {
@@ -123,6 +125,10 @@ impl AppearancePage {
                         .child(Icon::Check.size(px(13.)).text_color(c.on_accent)),
                 )
             });
+        let about = match awaited(For::Background(theme.id), cx) {
+            Some(awaited) => div().text_caption(&style).child(awaited.short),
+            None => div().text_caption(&style).truncate().child(theme.about),
+        };
         div()
             .id(SharedString::from(format!("theme-{}", theme.id)))
             .role(Role::RadioButton)
@@ -134,7 +140,7 @@ impl AppearancePage {
             .cursor_pointer()
             .on_click(choose)
             .child(frame)
-            .child(div().px(px(6.)).child(name).child(div().text_caption(&style).truncate().child(theme.about)))
+            .child(div().px(px(6.)).child(name).child(about))
     }
 
     fn themes(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -145,7 +151,7 @@ impl AppearancePage {
         div().grid().grid_cols(columns).gap(px(GAP)).children(tiles)
     }
 
-    fn mode(&self, cx: &mut Context<Self>) -> Card {
+    fn mode(&self, window: &Window, cx: &mut Context<Self>) -> Card {
         const MODES: [Appearance; 4] = [Appearance::System, Appearance::Sky, Appearance::Light, Appearance::Dark];
         let style = cx.style();
         let current = *cx.global::<Appearance>();
@@ -172,6 +178,38 @@ impl AppearancePage {
                 cx,
             ))
             .children(self.takes_over(cx))
+            .child(self.effects(window, cx))
+    }
+
+    /// What the app leaves out on a computer that can't draw all of it, and why.
+    fn effects(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        const ALL: [EffectsChoice; 4] = [
+            EffectsChoice::Automatic,
+            EffectsChoice::Always(Effects::All),
+            EffectsChoice::Always(Effects::Reduced),
+            EffectsChoice::Always(Effects::Off),
+        ];
+        let current = effects_choice(cx);
+        let words = match current {
+            EffectsChoice::Automatic => why(about_effects(window, cx)),
+            EffectsChoice::Always(Effects::All) => "Transparency, blur and moving backgrounds.".into(),
+            EffectsChoice::Always(Effects::Reduced) => {
+                "Simpler transparency, and moving backgrounds with less detail.".into()
+            }
+            EffectsChoice::Always(Effects::Off) => "No transparency or blur, and backgrounds don't move.".into(),
+        };
+        let selected = ALL.iter().position(|choice| *choice == current).unwrap_or(0);
+        let pick = Segmented::new("effects", &["Automatic", "All", "Reduced", "Off"], selected, |index, _, cx| {
+            look::set_effects(ALL[index], cx);
+        });
+        row(
+            Icon::Named("effects").size(px(24.)).text_color(cx.style().colors.text_secondary),
+            "Visual effects",
+            words,
+            vec![pick.into_any_element()],
+            false,
+            cx,
+        )
     }
 
     fn text(&self, cx: &mut Context<Self>) -> Card {
@@ -309,7 +347,7 @@ impl AppearancePage {
     }
 
     /// Why the background stands still, or is not there. Otherwise it looks as if the theme was broken.
-    fn stands_still(&self, cx: &App) -> Option<Notice> {
+    fn stands_still(&self, window: &Window, cx: &App) -> Option<Notice> {
         if !has_scene(cx) {
             return None;
         }
@@ -317,8 +355,11 @@ impl AppearancePage {
             let words = "Animation effects are turned off in the settings of this computer.";
             return Some(Notice::new(Tone::Info, "The background isn't moving").text(words));
         }
-        let Trouble { title, text } = Trouble::now(cx)?;
-        Some(Notice::new(Tone::Caution, title).text(text))
+        if let Some(Trouble { title, text }) = Trouble::now(cx) {
+            return Some(Notice::new(Tone::Caution, title).text(text));
+        }
+        let is_off = about_effects(window, cx).now == Effects::Off;
+        is_off.then(|| Notice::new(Tone::Info, "The background isn't moving").text("Visual effects are off."))
     }
 
     /// Themes that come and go with the year. Nobody gets them without asking for it.
@@ -407,6 +448,34 @@ impl AppearancePage {
     }
 }
 
+/// Why there are this many effects. The numbers are there so that nobody has to wonder whether it is their computer.
+fn why(about: AboutEffects) -> SharedString {
+    let AboutEffects { now, card, took } = about;
+    let Some(card) = card else {
+        return match now {
+            Effects::Off => "Off, because this computer has no graphics card that the app can use.".into(),
+            _ => "All effects are on.".into(),
+        };
+    };
+    let in_ms = |time: std::time::Duration| match time.as_secs_f32() * 1000. {
+        short if short < 10. => format!("{short:.1} ms"),
+        long => format!("{long:.0} ms"),
+    };
+    match (now, took) {
+        (Effects::All, None) => "All effects are on.".into(),
+        (Effects::All, Some((took, _))) => {
+            format!("All effects are on. {card} draws a window in {}.", in_ms(took)).into()
+        }
+        (Effects::Reduced | Effects::Off, took) => {
+            let now = if now == Effects::Off { "Off" } else { "Reduced" };
+            let (took, budget) = took.unwrap_or_default();
+            let (took, budget) = (in_ms(took), in_ms(budget));
+            format!("{now}, because {card} took {took} to draw a window. Smooth animations need less than {budget}.")
+                .into()
+        }
+    }
+}
+
 /// When a theme is on the next time.
 fn next(theme: &Theme, cx: &App) -> SharedString {
     let Some(days) = HomeThemes::get(cx).days.iter().find(|days| days.theme == theme.id) else { return "".into() };
@@ -430,9 +499,9 @@ impl Render for AppearancePage {
                     smooth("trouble")
                         .in_gap(px(22.))
                         .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
-                        .children(self.stands_still(cx)),
+                        .children(self.stands_still(window, cx)),
                 )
-                .child(self.mode(cx))
+                .child(self.mode(window, cx))
                 .child(self.text(cx))
                 .child(self.themes(window, cx))
                 .child(self.year(cx)),

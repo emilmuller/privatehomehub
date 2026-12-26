@@ -44,6 +44,7 @@ async fn reader(owner: &Session, form: Value) -> Seen {
             address: Some(address),
             key: None,
             has_key: false,
+            account: None,
         }],
         models: vec![AiModel {
             name: "Fake".into(),

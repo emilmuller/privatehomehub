@@ -71,7 +71,7 @@ impl Elsewhere {
         };
         let typed = field("https://school.example/calendar.ics or you@icloud.com", window, cx);
         let name = field("Name", window, cx);
-        let services = |session: Session| async move { session.account_services().await };
+        let services = |session: Session| async move { session.account_services_for(&[Part::Calendars]).await };
         Loaded::follow(cx, &[ACCOUNTS], |this: &mut Self| &mut this.services, services);
         let accounts = |session: Session| async move { session.accounts().await };
         Loaded::follow(cx, &[ACCOUNTS], |this: &mut Self| &mut this.accounts, accounts);

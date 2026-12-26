@@ -237,7 +237,7 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
     }
     let thing = match goal {
         Goal::Section(id) => match section(id) {
-            Some(section) if section.setting => return open_settings(Some(section), cx),
+            Some(section) if section.setting => return open_setting(section, then, cx),
             // What stands in for a part of a page is not in it.
             Some(part)
                 if let Some(within) = part.within
@@ -288,19 +288,24 @@ fn go_to_program(whereabouts: Whereabouts, then: Option<Then>, cx: &mut App) {
 
 /// Opens the settings at one of them.
 pub fn open_settings(section: Option<&'static Section>, cx: &mut App) {
-    let turn = section.map(|section| -> Then {
-        Box::new(move |window, cx| {
-            keep_in(window, cx, |window, cx| Settings::new(Some(section), window, cx))
-                .update(cx, |settings, cx| settings.open(section, window, cx));
-        })
-    });
-    match turn {
-        // One window has all of them, so what is open in it already does not matter.
-        Some(turn) if own_section(sections::SETTINGS, cx) => show_and(sections::settings(None), Some(turn), cx),
-        // If one is just opening, it turns to this as soon as it is there.
-        Some(turn) => show_and(sections::settings(section), Some(turn), cx),
+    match section {
+        Some(section) => open_setting(section, None, cx),
         None => show(sections::settings(None), cx),
     }
+}
+
+fn open_setting(section: &'static Section, then: Option<Then>, cx: &mut App) {
+    let turn: Then = Box::new(move |window, cx| {
+        keep_in(window, cx, |window, cx| Settings::new(Some(section), window, cx))
+            .update(cx, |settings, cx| settings.open(section, window, cx));
+        if let Some(then) = then {
+            then(window, cx);
+        }
+    });
+    // One window has all of them, so what is open in it already does not matter. If one is just opening, it turns to this
+    // as soon as it is there.
+    let open_now = Some(section).filter(|_| !own_section(sections::SETTINGS, cx));
+    show_and(sections::settings(open_now), Some(turn), cx);
 }
 
 /// Which section a window shows, for what depends on where somebody is.

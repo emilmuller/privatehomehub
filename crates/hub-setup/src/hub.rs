@@ -126,7 +126,7 @@ async fn get(target: &str, packages: Option<&Path>, to: &Path, heard: &(impl Fn(
     if release.version != version() {
         return Err(hub_release::Error::Nothing.into());
     }
-    let package = release.package_for(Part::Hub, target)?;
+    let package = &release.package_for(Part::Hub, target)?.download;
     let (file, unpacked) = (to.join("package"), to.join("programs"));
     let size = package.size.max(1) as f32;
     let mut told = 0.;
@@ -137,7 +137,7 @@ async fn get(target: &str, packages: Option<&Path>, to: &Path, heard: &(impl Fn(
             heard(Stage::Getting(done));
         }
     };
-    source.fetch(&release, package, &file, hear).await?;
+    source.fetch(&release.version, package, &file, hear).await?;
     tokio::task::spawn_blocking({
         let (file, unpacked) = (file.clone(), unpacked.clone());
         move || hub_release::unpack(&file, &unpacked)

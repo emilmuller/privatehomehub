@@ -6,13 +6,14 @@
 
 use std::{fs, path::PathBuf, time::Instant};
 
+use hub_extras::Extra;
 use hub_sound::{FRAME, Noise, SILENCE};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let folders: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let [from, to] = &folders[..] else { return Err("two folders are needed".into()) };
     fs::create_dir_all(to)?;
-    let mut noise = Noise::new()?;
+    let mut noise = Noise::new(Extra::NOISE_CANCELLATION.files().ok_or("no filter")?.read("noise.onnx")?)?;
     let (mut spent, mut pieces) = (0., 0);
     for file in fs::read_dir(from)? {
         let file = file?;

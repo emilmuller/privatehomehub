@@ -1,10 +1,18 @@
 //! The apps that belong to this version of the hub.
 
-use std::path::PathBuf;
+use std::{io, sync::Arc};
 
-use hub_release::{Error, Part, Release, Result, Sealed, version};
+use axum::body::Bytes;
+use futures::{StreamExt, stream::BoxStream};
+use hub_release::{Download, Error, Part, Release, Result, Sealed, version};
 
 use crate::Updates;
+
+/// A file on its way to a device.
+pub struct File {
+    pub size: u64,
+    pub pieces: BoxStream<'static, io::Result<Bytes>>,
+}
 
 impl Updates {
     /// The release this hub comes from, sealed as it was published, so that apps can check it themselves. A hub that was
@@ -25,27 +33,23 @@ impl Updates {
         Ok(sealed)
     }
 
-    /// The file with the app for a system. The first device that asks waits until the hub has it.
-    pub async fn app_for(&self, target: &str) -> Result<PathBuf> {
+    /// The app for a system.
+    pub async fn app_for(&self, target: &str) -> Result<File, Arc<Error>> {
         let release = self.for_apps().await?.open()?;
-        let package = release.package_for(Part::App, target)?;
-        let packages = self.0.books.packages();
-        let file = packages.join(&package.fingerprint);
-        let _alone = self.0.apps.lock().await;
-        if !file.exists() {
-            forget_others(&packages, &release);
-            self.0.setup.source.fetch(&release, package, &file, |_| {}).await?;
-        }
-        Ok(file)
+        self.file(&release, &release.package_for(Part::App, target)?.download).await
     }
-}
 
-/// Apps of other versions are only in the way.
-fn forget_others(packages: &std::path::Path, release: &Release) {
-    let Ok(files) = std::fs::read_dir(packages) else { return };
-    for file in files.flatten() {
-        if release.packages.iter().all(|package| file.file_name() != *package.fingerprint) {
-            let _ = std::fs::remove_file(file.path());
-        }
+    /// Something that apps left out until somebody needs it, by the fingerprint that the app knows. An app of another
+    /// version may need one that this hub has never heard of.
+    pub async fn extra_for(&self, fingerprint: &str) -> Result<File, Arc<Error>> {
+        let release = self.for_apps().await?.open()?;
+        let extra = release.extras.iter().find(|extra| extra.fingerprint == fingerprint).ok_or(Error::Nothing)?;
+        self.file(&release, extra).await
+    }
+
+    async fn file(&self, release: &Release, download: &Download) -> Result<File, Arc<Error>> {
+        let (source, packages) = (&self.0.setup.source, self.0.books.packages());
+        let pieces = self.0.passing.pass(source, release, download, &packages).await?;
+        Ok(File { size: download.size, pieces: pieces.boxed() })
     }
 }

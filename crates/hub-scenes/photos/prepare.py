@@ -1,4 +1,4 @@
-"""Makes the files in this folder out of the original photographs, see LICENSES.md for where they come from.
+"""Makes the photographs in hub-extras out of the original ones, see LICENSES.md for where they come from.
 
     python3 prepare.py <folder with the originals> [name ...]
 
@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image, ImageCms
 
 WIDTH, AIR, PARTS = 3200, 1600, 800
-HERE = Path(__file__).parent
+EXTRAS = Path(__file__).parents[2] / "hub-extras" / "files"
 
 
 def developed(file):
@@ -195,7 +195,7 @@ def main(folder, names):
             photo = photo[:, ::-1].copy()
         height, width = photo.shape[:2]
         fit = lambda to: cv2.resize(photo, (to, round(to * height / width)), interpolation=cv2.INTER_AREA)
-        save = lambda end, picture, *options: cv2.imwrite(str(HERE / f"{name}{end}.jpg"), picture, options)
+        save = lambda end, picture, *options: cv2.imwrite(str(EXTRAS / name / f"{name}{end}.jpg"), picture, options)
         save("", fit(WIDTH), cv2.IMWRITE_JPEG_QUALITY, QUALITY.get(name, 86))
 
         air, gives, lamps = PHOTOS[name](fit(PARTS))

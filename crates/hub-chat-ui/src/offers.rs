@@ -11,7 +11,12 @@ const LONGEST_ANSWER: u32 = 64_000;
 const ROOM_ONLINE: u32 = 256_000;
 
 /// The models somebody can talk to, best first.
-pub fn to_talk(protocol: AiProtocol, offers: &[AiOffer]) -> Vec<AiOffer> {
+pub fn to_talk(provider: &AiProvider, offers: &[AiOffer]) -> Vec<AiOffer> {
+    // A subscription only lists what people can talk to, best first.
+    if provider.account.is_some() {
+        return offers.to_vec();
+    }
+    let protocol = provider.protocol;
     let mut models: Vec<_> = offers.iter().filter(|offer| talks(protocol, &offer.model)).cloned().collect();
     // Claude and programs at home have a good order of their own.
     if protocol == AiProtocol::OpenAi {
@@ -120,7 +125,7 @@ pub fn add(
     settings.providers.retain(|other| other.name != provider.name);
     settings.providers.push(provider.clone());
 
-    let models = to_talk(provider.protocol, offers);
+    let models = to_talk(&provider, offers);
     let model = |offer: &AiOffer| {
         let known = offer.context_window.or(room).unwrap_or(ROOM_ONLINE);
         let context_window = known.min(MOST_ROOM);

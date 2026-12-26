@@ -181,9 +181,12 @@ fn body(model: &Model, request: &Request<'_>) -> Value {
         "stream": true,
         // The hub keeps the conversation itself, OpenAI should not.
         "store": false,
-        "max_output_tokens": request.longest(model),
         "reasoning": { "effort": model.effort.name(), "summary": "auto" },
     });
+    if !model.endpoint.plan {
+        // https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations
+        body["max_output_tokens"] = json!(request.longest(model));
+    }
     if original {
         // The second one is every page that a search looked at, and not only those that the answer names.
         body["include"] = json!(["reasoning.encrypted_content", "web_search_call.action.sources"]);
