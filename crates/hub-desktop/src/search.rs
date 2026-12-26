@@ -263,6 +263,12 @@ impl Finder {
         on_badges(cx, Self::look_again);
         let today = Today::of(cx);
         cx.observe(&today, |this, _, cx| this.attend(cx)).detach();
+        if stays {
+            Offer::when_known(cx, |this, cx| {
+                this.offers = Offer::some(apps::fit, cx);
+                this.change(cx, Self::offer);
+            });
+        }
         let mut this = Self {
             words,
             stays,

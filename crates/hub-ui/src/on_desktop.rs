@@ -22,9 +22,9 @@ use futures::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, Bounds, Context, Corners, Entity, Global, Pixels, PlatformDisplay, RenderImage,
-    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, canvas, div,
-    point, px, size,
+    AnyView, AnyWindowHandle, App, Bounds, Context, Corners, Entity, Global, MouseButton, Pixels, PlatformDisplay,
+    RenderImage, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions,
+    canvas, div, point, px, size,
 };
 use uuid::Uuid;
 
@@ -50,6 +50,7 @@ mod native {
         Ok(())
     }
     pub fn put(_: isize, _: Place) {}
+    pub fn lets_drag(_: isize) {}
     pub fn seen_place(_: isize) -> Option<Place> {
         None
     }
@@ -277,6 +278,8 @@ impl OnDesktop {
                 cx.default_global::<There>().0.insert(id);
                 remove_system_shadow(window);
                 see_through(window, cx);
+                // It has the keys while somebody writes in it. Alt+F4 is for the windows in front of it.
+                window.on_window_should_close(cx, |_, _| false);
                 if let Err(error) = native::stand(window, tell) {
                     tracing::warn!(%error, "a window doesn't lie on the desktop");
                 }
@@ -556,7 +559,19 @@ impl Surface {
         let behind = canvas(|_, _, _| {}, paint).size_full();
         let behind = div().absolute().inset_0().rounded(radius).overflow_hidden().child(behind);
         let inside = div().relative().size_full().rounded(radius).overflow_hidden().child(self.inside.clone());
-        div().size_full().relative().opacity(light).child(behind).child(div().size_full().on_glass(glass).child(inside))
+        let number = self.pane.read(cx).window.map(|(_, number)| number);
+        div()
+            .size_full()
+            .relative()
+            .opacity(light)
+            // Whatever needs the mouse for itself keeps this from getting here, such as a field or the bar of a list.
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                if let Some(number) = number {
+                    native::lets_drag(number);
+                }
+            })
+            .child(behind)
+            .child(div().size_full().on_glass(glass).child(inside))
     }
 }
 

@@ -6,8 +6,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, Window};
 use hub_app::{
-    Account, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, can_undo, failure, gone, hide_shared,
-    online, open, share,
+    Account, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, can_have_widgets, can_undo, failure, gone,
+    hide_shared, online, open, share,
 };
 use hub_client::{
     Error, FilesDone, Session,
@@ -23,10 +23,7 @@ use hub_views::files::{
 use uuid::Uuid;
 
 use super::{Explorer, Renaming, keys::keys, open_document, source_of};
-use crate::{
-    on_desktop::{has_widget, show_on_desktop},
-    pictures::open_elsewhere,
-};
+use crate::{on_desktop::show_on_desktop, pictures::open_elsewhere};
 
 pub fn icon(deed: Deed) -> Icon {
     match deed {
@@ -94,7 +91,7 @@ pub fn is_cut(id: Uuid, cx: &App) -> bool {
 impl Explorer {
     pub fn deeds(&self, files: &[File], cx: &App) -> Vec<Deed> {
         let (pinned, can_paste) = (self.habits.read(cx).pinned(), || self.can_paste(cx));
-        Setting { here: &self.here, pinned, has_widget: has_widget(cx), can_paste: &can_paste }.deeds(files)
+        Setting { here: &self.here, pinned, has_widget: can_have_widgets(cx), can_paste: &can_paste }.deeds(files)
     }
 
     pub fn act(&mut self, deed: Deed, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
