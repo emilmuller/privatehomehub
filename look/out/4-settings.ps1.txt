@@ -1,0 +1,35 @@
+--- open
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+5836 876x768 at 0,264 [GpuiFast::Window] Widgets   <- in front
+5836 996x708 at 924,324 [GpuiFast::Window] Settings
+5836 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+5836 476x628 at 96,104 [GpuiFast::Window] Needs attention
+5836 1256x828 at 664,8 [GpuiFast::Window] Assistant
+5836 1096x788 at 32,40 [GpuiFast::Window] People
+5836 1096x748 at 64,72 [GpuiFast::Window] Smart home
+5836 1196x808 at 0,224 [GpuiFast::Window] Weather
+5836 1196x788 at 724,244 [GpuiFast::Window] Map
+5836 836x908 at 1084,124 [GpuiFast::Window] Posts
+5836 1196x788 at 0,244 [GpuiFast::Window] Wiki
+5836 1116x748 at 804,8 [GpuiFast::Window] Files
+5836 1196x788 at 0,8 [GpuiFast::Window] Photos
+5836 996x728 at 924,304 [GpuiFast::Window] Messages
+5836 1336x848 at 584,8 [GpuiFast::Window] Mail
+5836 1096x748 at 0,284 [GpuiFast::Window] Calendar
+7696 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+9504 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+5836 362x172 at 1548,200 [GpuiFast::Window] Weather
+5836 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5836 362x172 at 1548,564 [GpuiFast::Window] For you
+5836 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+7696 1920x1080 at 0,0 [Progman] Program Manager
+[2m2026-12-26T22:06:14.114768Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:06:14.118457Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(289v1)) has no accessibility node (it has no element id); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:06:19.505717Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:06:19.541166Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(306v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:06:30.534225Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:06:30.589813Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(316v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:06:39.808446Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:06:47.434373Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:07:28.043667Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:07:28.053107Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(416v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
