@@ -7244,6 +7244,7 @@ dependencies = [
  "hub-crypto",
  "hub-internet",
  "hub-protocol",
+ "hub-sealed",
  "hub-sites",
  "image",
  "percent-encoding",
@@ -9094,6 +9095,14 @@ dependencies = [
  "hub-elements-ui",
  "hub-ui",
  "uuid",
+]
+
+[[package]]
+name = "hub-sealed"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

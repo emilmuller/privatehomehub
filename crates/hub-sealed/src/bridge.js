@@ -1,0 +1,157 @@
+begin => {
+    // What the engine gives a page to talk to the app with. Everything here is only for the convenience of the program:
+    // the app believes nothing that it hears.
+    const out = globalThis.__say ?? (text => globalThis.chrome?.webview?.postMessage(text));
+    const say = what => {
+        try {
+            out(JSON.stringify(what));
+        } catch (error) {
+            console.warn(error);
+        }
+    };
+
+    const words = value => {
+        if (value instanceof Error) {
+            const place = /(?:program\.invalid\/|<anonymous>|about:srcdoc)[^:]*:(\d+):(\d+)/.exec(value.stack ?? '');
+            return `${value.name}: ${value.message}${place ? ` (line ${place[1]})` : ''}`;
+        }
+        if (typeof value === 'string') return value;
+        try {
+            return JSON.stringify(value) ?? String(value);
+        } catch {
+            return String(value);
+        }
+    };
+    let told = 0;
+    const broke = problem => {
+        // The same mistake in every frame is one mistake.
+        if (told++ < 12) say({ say: 'broke', problem: problem.slice(0, 1000) });
+    };
+    addEventListener('error', event => {
+        if (event.error || event.message) return broke(event.error ? words(event.error) : event.message);
+        const from = event.target?.src ?? event.target?.href;
+        if (from) broke(`Nothing was loaded from ${String(from).slice(0, 200)}. A program can't load anything from the internet`);
+    }, true);
+    addEventListener('unhandledrejection', event => broke(words(event.reason)));
+    addEventListener('securitypolicyviolation', event => {
+        broke(`${event.blockedURI || event.effectiveDirective} is not allowed (${event.effectiveDirective})`);
+    });
+    let lines = 0;
+    for (const name of ['error', 'warn', 'log', 'info']) {
+        const before = console[name].bind(console);
+        console[name] = (...all) => {
+            before(...all);
+            if (name === 'error') broke(all.map(words).join(' '));
+            else if (lines++ < 40) say({ say: 'note', text: all.map(words).join(' ').slice(0, 500) });
+        };
+    }
+
+    let { data, kept, theme } = begin;
+    const listeners = { data: [], theme: [] };
+    const tell = (name, value) => {
+        for (const listener of listeners[name]) {
+            try {
+                listener(value);
+            } catch (error) {
+                broke(words(error));
+            }
+        }
+    };
+    const waiting = new Map();
+    let number = 0;
+    const act = {};
+    for (const name of begin.acts) {
+        act[name] = (values = {}) => new Promise(done => {
+            number += 1;
+            waiting.set(number, done);
+            say({ say: 'act', number, name, values });
+        });
+    }
+
+    let keeps;
+    globalThis.hub = Object.freeze({
+        /// What the program was given. It can change while the program runs.
+        get data() { return data; },
+        /// Calls this now, and again whenever the data is different.
+        on_data(listener) {
+            listeners.data.push(listener);
+            listener(data);
+        },
+        /// `hub.act.save({ score })` does what the program was given under this name. Gives back `{ ok, said }`.
+        act: Object.freeze(act),
+        /// What `keep` got the last time, on any device.
+        get kept() { return kept; },
+        /// Remembers this for the next time.
+        keep(value) {
+            kept = value ?? null;
+            keeps ??= setTimeout(() => {
+                keeps = undefined;
+                say({ say: 'keep', value: kept });
+            }, 400);
+        },
+        get theme() { return theme; },
+        on_theme(listener) {
+            listeners.theme.push(listener);
+            listener(theme);
+        },
+        /// Whether whoever looks wants no animations.
+        get still() { return theme.still; },
+        /// Fills all of the place that the program has.
+        get box() {
+            let box = document.getElementById('box');
+            if (!box) {
+                box = document.createElement('div');
+                box.id = 'box';
+                document.body.append(box);
+            }
+            return box;
+        },
+    });
+
+    Object.defineProperty(globalThis, '__hear', {
+        value(what) {
+            if (what.tell === 'data') {
+                data = what.data;
+                tell('data', data);
+            } else if (what.tell === 'theme') {
+                theme = what.theme;
+                document.getElementById('__theme').textContent = what.css;
+                tell('theme', theme);
+            } else if (what.tell === 'done') {
+                waiting.get(what.number)?.({ ok: what.ok, said: what.said });
+                waiting.delete(what.number);
+            } else if (what.tell === 'ask') {
+                say({ say: 'here', number: what.number });
+            }
+        },
+    });
+
+    // A page that belongs to no website has nowhere to store something, and even asking is an error. Many programs do it
+    // without thinking, so they get a store that lasts as long as they run.
+    for (const name of ['localStorage', 'sessionStorage']) {
+        const all = new Map();
+        const store = {
+            getItem: key => all.get(String(key)) ?? null,
+            setItem: (key, value) => void all.set(String(key), String(value)),
+            removeItem: key => void all.delete(String(key)),
+            clear: () => all.clear(),
+            key: index => [...all.keys()][index] ?? null,
+            get length() { return all.size; },
+        };
+        Object.defineProperty(globalThis, name, { value: store });
+    }
+    // Nobody could answer these, and a page that waits for an answer stands still.
+    globalThis.alert = globalThis.confirm = globalThis.prompt = () => {
+        broke("alert, confirm and prompt don't exist here. Show it in the page");
+        return null;
+    };
+
+    addEventListener('DOMContentLoaded', () => {
+        say({ say: 'ready' });
+        const root = document.documentElement;
+        const measure = () => {
+            if (root.classList.contains('as-tall-as-needed')) say({ say: 'tall', height: document.body.offsetHeight });
+        };
+        new ResizeObserver(measure).observe(document.body);
+    });
+}

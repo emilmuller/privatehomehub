@@ -1,0 +1,11 @@
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%}
+html{background:var(--ground,transparent);-webkit-text-size-adjust:none}
+body{font-family:Inter,system-ui,sans-serif;line-height:1.45;color:var(--text);overflow:hidden;
+  -webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;user-select:none}
+#box{position:relative;width:100%;height:100%}
+.as-tall-as-needed,.as-tall-as-needed body,.as-tall-as-needed #box{height:auto}
+canvas,svg,img,video{display:block;max-width:100%}
+button,input,select,textarea{font:inherit;color:inherit}
+input[type=range],input[type=checkbox],input[type=radio],progress{accent-color:var(--accent)}
+input,textarea{user-select:text}
