@@ -230,7 +230,7 @@ impl Photos {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().heading(&style, pt(30.)).truncate().child(name.clone()))
+                    .child(div().heading(&style, pt(28.)).truncate().child(name.clone()))
                     .child(div().text_note(&style).truncate().child(text))
                     .children(recognition),
             )

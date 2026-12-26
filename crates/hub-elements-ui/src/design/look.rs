@@ -33,7 +33,7 @@ pub fn scheme(style: &Style) -> Scheme {
         text: rgba(c.text),
         quiet: rgba(c.text_secondary),
         faint: rgba(c.text_tertiary),
-        accent: rgba(c.accent),
+        accent: rgba(c.accent_ground),
         on_accent: rgba(c.on_accent),
         accent_text: rgba(c.accent_text),
         selected: rgba(c.selected),

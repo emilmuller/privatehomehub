@@ -659,7 +659,9 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/calendars",
         Shared,
-        "{ audience: \"home\" | \"private\" | names of the others, name: string, description?: string, color: \"#3F7AE0\", icon?: one emoji, content?: \
+        "{ audience: \"home\" | \"private\" | names of the others, name: string, description?: string, color: \"#0088FF\" (blue) or \
+         another of the app: #FF383C red, #FF8D28 orange, #FFCC00 yellow, #34C759 green, #00C8B3 mint, #00C3D0 teal, \
+         #00C0E8 cyan, #6155F5 indigo, #CB30E0 purple, #FF2D55 pink, #AC7F5E brown, #8E8E93 gray, icon?: one emoji, content?: \
          { type: \"events\" } | { type: \"followed\", address: string } | { type: \"combined\", calendars: id[] } | \
          { type: \"special_days\", days: id[] } | { type: \"holidays\", country?: \"NO\", region?: string } }",
         "Undo it with calendars.delete.",
@@ -1701,6 +1703,14 @@ mod tests {
             "How does the AI do this? Add a deed for it, or say in deeds/left_out.txt which tool does it or why nothing \
              does: {missing:#?}"
         );
+    }
+
+    #[test]
+    fn the_colors_of_the_app_are_known() {
+        let add = find("calendars.add").unwrap();
+        for color in hub_protocol::colors::COLORS {
+            assert!(add.input.contains(color), "{color} is missing");
+        }
     }
 
     #[test]

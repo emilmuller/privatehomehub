@@ -18,17 +18,15 @@ use hub_client::{
         screens::{Act, Button as ButtonPart, Doing, Look, Part, Shares, Subject, Touch},
     },
 };
+use hub_runner_ui::Runner;
 use hub_ui::{
     ActiveStyle, Asked, Button, Icon, Notice, OnGlass, PAGE_EDGE, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
     motion::Rise, open_dialog, page_column,
 };
-use hub_runner_ui::Runner;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{
-    design, draw::Draw, drawing::Drawing, form::FormView, links::is_safe, on_device::Told, own, own::Pressed,
-};
+use crate::{design, draw::Draw, drawing::Drawing, form::FormView, links::is_safe, on_device::Told, own, own::Pressed};
 
 type Answer = BoxFuture<'static, Result<Look, Error>>;
 
@@ -427,14 +425,7 @@ impl Live {
         }
     }
 
-    fn do_it(
-        &mut self,
-        doing: Doing,
-        undo: Option<Doing>,
-        always: Option<Uuid>,
-        told: Told,
-        cx: &mut Context<Self>,
-    ) {
+    fn do_it(&mut self, doing: Doing, undo: Option<Doing>, always: Option<Uuid>, told: Told, cx: &mut Context<Self>) {
         let answer = self.fetch(Some(doing), always, cx);
         cx.spawn(async move |this, cx| {
             let outcome = answer.await;

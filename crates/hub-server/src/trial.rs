@@ -82,6 +82,8 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-front", &["/home/page?time_zone=UTC&is_check=true"]),
     ("hub-home", &["/people", "/home/location", "/restore-points"]),
     ("hub-homes", &["/homes"]),
+    // They belong to the programs of the assistant, which ask for them by themselves.
+    ("hub-libraries", &[]),
     ("hub-mail", &["/mail/mailboxes", "/mail/counts", "/mail/drafts"]),
     ("hub-messages", &["/chats", "/chats/archive", "/chats/contacts", "/chats/calls", "/old-chats"]),
     ("hub-notice", &["/notices?time_zone=UTC"]),

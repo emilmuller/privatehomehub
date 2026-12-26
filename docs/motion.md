@@ -71,3 +71,7 @@ A curve has four numbers, as in CSS. A spring has its response in seconds and it
 | Full screen | Spring, there after 500 ms |
 
 On Windows the system itself moves the windows of the app.
+
+## What is only ours
+
+The icon of the assistant moves in its own way, because it shows what the assistant does: listen, think, speak or rest. `hub-glass/src/spark/moves.rs` has its springs and paths, and [architecture.md](architecture.md) explains it under "The assistant".
