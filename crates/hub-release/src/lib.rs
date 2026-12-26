@@ -10,10 +10,10 @@ mod release;
 mod source;
 
 pub use key::{Fingerprint, ReleaseKey};
-pub use package::{Package, Part, fingerprint, pack, unpack, unpack_from};
+pub use package::{Download, Package, Part, fingerprint, pack, unpack, unpack_from};
 pub use release::{Release, Sealed};
 pub use semver::Version;
-pub use source::{RELEASE_FILE, Source, save};
+pub use source::{RELEASE_FILE, Saving, Source, save};
 
 /// The version of this program. The computer that builds a release sets it. Every release is newer than what somebody
 /// builds from source, so its installer can replace that.

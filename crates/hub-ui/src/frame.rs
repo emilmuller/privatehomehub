@@ -11,7 +11,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Global, KeyDownEvent, MouseButton, Pixels, Point,
-    Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, point, px, relative, size,
+    Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, linear_color_stop, linear_gradient, point,
+    px, relative, size,
 };
 
 use crate::{
@@ -649,6 +650,23 @@ pub fn on_page(content: impl IntoElement) -> Div {
     let content = div().relative().size_full().overflow_hidden().child(content);
     let page = div().relative().size_full().child(page_fill(PAGE_RADIUS)).child(content);
     div().size_full().px(AROUND_PAGE).pb(AROUND_PAGE).child(page)
+}
+
+/// The same for a page that goes on behind its tools, up to the top of the window, such as a map. It fades there, so that
+/// they are easy to read.
+pub fn screen_behind(toolbar: Toolbar, body: impl IntoElement, cx: &App) -> Div {
+    let style = cx.style();
+    let pane = style.colors.pane;
+    let veil =
+        linear_gradient(180., linear_color_stop(pane.opacity(0.88), 0.), linear_color_stop(pane.opacity(0.), 1.));
+    let at_top = || div().absolute().top_0().left_0().right_0();
+    div()
+        .relative()
+        .size_full()
+        .bg(pane)
+        .child(div().flex().size_full().child(WithBeside(body.into_any_element())))
+        .child(at_top().h(style.metrics.title_bar_height * 1.6).bg(veil))
+        .child(at_top().child(toolbar))
 }
 
 /// A line at the bottom that says how much there is, or what just happened.

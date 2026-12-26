@@ -178,7 +178,9 @@ pub fn what_for(job: &str) -> AiUse {
         "idea" | "search for an idea" | "whether there is something to do" => AiUse::Suggestions,
         "tidying" | "what is worth keeping" | "whether it was said" => AiUse::Wiki,
         "part of the hub" | "few words" | "whether an email says too much" => AiUse::Reading,
-        "title" | "whether they want to share it" | "whether a step needs a yes" => AiUse::Small,
+        "title" | "whether it was done" | "whether they want to share it" | "whether a step needs a yes" => {
+            AiUse::Small
+        }
         _ => AiUse::Other,
     }
 }

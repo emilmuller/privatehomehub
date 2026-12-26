@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 cpal = "0.18.2"
+hub-extras.workspace = true
 hub-sound.workspace = true
 # For microphones that do not record 48,000 times a second.
 rubato = "5.1.1"

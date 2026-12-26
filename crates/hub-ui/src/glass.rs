@@ -4,7 +4,7 @@
 //! `hub_glass` paints the glass. Where it can't, or where somebody has turned transparency off in their system, there is
 //! paper in its place, so nothing may depend on seeing through.
 
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use hub_glass::{Behind, Edge, Light, Range, Shadow, Through};
 
-use crate::{ActiveStyle, Style, has_scene, motion::blend, system::lets_through, window::mark};
+use crate::{ActiveStyle, Effects, Style, effects, has_scene, motion::blend, system::lets_through, window::mark};
 
 /// A pane of glass, as large as what it is put in. That has to be `relative`, with the glass as its first child, or
 /// [`OnGlass::on_glass`] does both.
@@ -182,6 +182,9 @@ impl Glass {
             window.paint_quad(fill(bounds, style.colors.window).corner_radii(self.corners));
         }
         let mut material = self.material(window.scale_factor(), style);
+        if !bends(window, cx) {
+            material.edge = Edge { bends: 0., apart: 0., ..material.edge };
+        }
         if is_beyond {
             material.behind = Behind::Nothing;
         }
@@ -269,14 +272,21 @@ fn parts(color: Hsla) -> [f32; 4] {
     [color.r, color.g, color.b, color.a]
 }
 
-/// Whether glass is glass here. A computer without a graphics card has better things to do than to blur, and people can
-/// turn off transparency in their system. `HUB_GLASS` is for trying out either: `1` for glass, and `0` for paper.
+/// Whether glass is glass here, or paper: people can turn off transparency in their system and effects in the app, and a
+/// computer without a graphics card has better things to do than to blur.
 pub fn is_glass(window: &Window, cx: &App) -> bool {
-    static WANTED: OnceLock<Option<bool>> = OnceLock::new();
-    static HAS_CARD: OnceLock<bool> = OnceLock::new();
-    let wanted = WANTED.get_or_init(|| std::env::var("HUB_GLASS").ok().map(|wanted| wanted == "1"));
-    let has_card = || *HAS_CARD.get_or_init(|| window.gpu_specs().is_some_and(|card| !card.is_software_emulated));
-    hub_glass::IS_THERE && wanted.unwrap_or_else(|| lets_through(cx) && has_card())
+    hub_glass::IS_THERE && wanted().unwrap_or_else(|| lets_through(cx) && effects(window, cx) != Effects::Off)
+}
+
+/// Whether its edge bends what is behind it, and it doesn't only frost that.
+fn bends(window: &Window, cx: &App) -> bool {
+    wanted().unwrap_or_else(|| effects(window, cx) == Effects::All)
+}
+
+/// What `HUB_GLASS` says, for trying out either: `1` for all there is to glass, and `0` for paper.
+fn wanted() -> Option<bool> {
+    static WANTED: LazyLock<Option<bool>> = LazyLock::new(|| Some(std::env::var("HUB_GLASS").ok()? == "1"));
+    *WANTED
 }
 
 /// A thin pane in front of a picture, for what belongs together there. Put it in like [`glass`]. Where there

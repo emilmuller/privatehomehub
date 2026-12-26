@@ -7,8 +7,9 @@ mod heaven;
 mod photo;
 mod small;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use hub_earth::Earth;
+use hub_extras::{Extra, Files};
 use hub_gpu::{Gpu, Paper, Scene as _};
 use hub_themes::Scene;
 use jiff::Timestamp;
@@ -43,6 +44,20 @@ impl Shot {
     pub(crate) fn is_wide(&self) -> bool {
         self.size.0 as f32 > self.size.1 as f32 * 1.05
     }
+}
+
+/// The pictures that a scene is made of, unless every app has them. They have to be on this computer for a [`Stage`].
+pub fn extra(scene: &Scene) -> Option<Extra> {
+    Extra::named(match scene {
+        Scene::None | Scene::Earth => return None,
+        Scene::Moon => "moon",
+        Scene::Mars => "mars",
+        Scene::Photo(photo) => photo.name,
+    })
+}
+
+pub(crate) fn files(name: &str) -> Result<Files> {
+    Extra::named(name).and_then(Extra::files).with_context(|| format!("the pictures of {name} aren't here"))
 }
 
 /// A scene with everything that the graphics card needs for it. It takes a moment to get there, so do this and

@@ -14,8 +14,8 @@ use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Changeable, Icon, Notice, Scrolls, StyledText, Tone, Toolbar, flyout, pt, screen,
-    smooth, switch,
+    ActiveStyle, Avatar, Button, Changeable, Icon, Notice, Scrolls, StyledText, Tone, Toolbar, flyout, pt,
+    screen_about, smooth, switch,
 };
 use jiff::{Unit, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -192,14 +192,15 @@ impl Person {
         let has_account = person.account.is_some();
         let decides = decides_for(person, cx);
         let name = person.person.name.clone();
-        let avatar = Avatar::new(name.clone()).of(self.id).size(px(112.));
+        let size = px(112.);
+        let avatar = Avatar::new(name.clone()).of(self.id).size(size).travels();
         let avatar = if decides {
             let label = if is_me { "Choose your picture".to_owned() } else { format!("Choose a picture of {name}") };
             let person = person.person.clone();
             let choose = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 choose_picture(person.clone(), None, window, cx);
             };
-            Changeable::new("face", label, avatar, choose).into_any_element()
+            Changeable::around("face", label, avatar, size, choose).into_any_element()
         } else {
             avatar.into_any_element()
         };
@@ -468,15 +469,10 @@ impl Render for Person {
             true => toolbar.inner().places(HomePeople::name(self.id, cx).unwrap_or(PEOPLE.name).to_owned()),
             false => toolbar,
         };
-        let page = div()
-            .id("person")
-            .size_full()
-            .scrolls()
-            .px(px(32.))
-            .pt(px(24.))
-            .pb(px(32.))
-            .child(div().max_w(px(760.)).mx_auto().child(body));
-        screen(toolbar, page, cx)
+        let name = HomePeople::name(self.id, cx).unwrap_or_default().to_owned();
+        let body = div().max_w(px(760.)).mx_auto().child(body);
+        let body = div().id("person").size_full().scrolls().px(px(32.)).pt(px(8.)).pb(px(32.)).child(body);
+        screen_about(Some(self.id), &name, toolbar, body, cx)
     }
 }
 

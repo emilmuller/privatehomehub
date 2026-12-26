@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -8,7 +6,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
 use hub_files_ui::Fill;
-use hub_ui::{ActiveStyle, StyledText, high, pt, region, wide};
+use hub_ui::{ActiveStyle, Settling, StyledText, high, pt, region, wide};
 use jiff::civil::Date;
 
 use crate::{
@@ -71,7 +69,9 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
     items.sort_by_key(|item| {
         (done(&item.occurrence), !item.bar, item.first, std::cmp::Reverse(item.last), item.occurrence.starts_at)
     });
-    let items = Rc::new(items);
+    let shown = || items.iter().map(|item| &item.occurrence);
+    let keys = layout::keys(shown());
+    let spots = page.settling(shown(), &keys, window, cx);
     let tints = page.tints(cx);
 
     // The longest name, Wednesday, or the same three letters for all of them.
@@ -98,7 +98,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
             div().flex().flex_col().flex_1().min_h_0().overflow_hidden().relative().children(
                 weeks
                     .iter()
-                    .map(|start| week(page, *start, &items, (height, lanes), &tints, window, cx))
+                    .map(|start| week(page, *start, (&items, &keys, &spots), (height, lanes), &tints, window, cx))
                     .collect::<Vec<_>>(),
             ),
         )
@@ -124,7 +124,7 @@ impl Item {
 fn week(
     page: &CalendarPage,
     start: Date,
-    items: &[Item],
+    (items, keys, spots): (&[Item], &[u64], &Settling),
     (height, lanes): (f32, usize),
     tints: &Tints,
     window: &mut Window,
@@ -155,6 +155,8 @@ fn week(
     let mut over = div().absolute().top_0().bottom_0().left(px(week_numbers())).right_0();
     for bar in shown {
         let item = &items[bar.index];
+        // The part in the next week is another one.
+        let part = if bar.continues_before { u64::from(start.day_of_year().unsigned_abs()) << 40 } else { 0 };
         over = over.child(
             div()
                 .absolute()
@@ -164,7 +166,11 @@ fn week(
                 .w(relative((bar.to - bar.from + 1) as f32 / 7.))
                 .pl(px(if bar.continues_before { 0. } else { 4. }))
                 .pr(px(if bar.continues_after { 0. } else { 4. }))
-                .child(chip(page, &item.occurrence, item.bar, &bar, tints, start, cx)),
+                .child(spots.item(
+                    keys[bar.index] ^ part,
+                    (start, bar.lane, bar.from),
+                    chip(page, &item.occurrence, item.bar, &bar, tints, start, cx),
+                )),
         );
     }
     for (column, hidden) in more.into_iter().enumerate().filter(|(_, hidden)| !hidden.is_empty()) {
@@ -295,6 +301,7 @@ fn day_cell(
         )
         .drag_over::<Dragged>(move |this, _, _, _| this.bg(highlight))
         .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
+            this.dropped.set(Some((dragged.occurrence.clone(), Some(window.mouse_position()))));
             this.move_to(&dragged.occurrence, dragged.start_on(day, &this.zone), window, cx);
         }))
         .children(photos.map(|photos| {
@@ -368,8 +375,7 @@ fn chip(
     let (first, _) = layout::days(occurrence, &page.zone);
     let (drawn_from, width) = (words::days_after(week, bar.from as i32), day_width(page));
     let grab = move |at: Point<Pixels>| grab_in_days(first, drawn_from, at.x, width);
-    let element = event(("event", bar.index), page, occurrence, tint, grab, cx)
-        .id(SharedString::from(format!("event-{week}-{}", bar.index)))
+    let element = event("event", page, occurrence, tint, grab, cx)
         .flex()
         .items_center()
         .gap(px(5.))
@@ -382,12 +388,10 @@ fn chip(
         .when(!bar.continues_after, |this| this.rounded_r(radius));
     if let Some(done) = done(occurrence) {
         let c = &style.colors;
-        // Late is not over.
-        let tint = if done { tints.of(occurrence, cx).faded(&style) } else { tints.of(occurrence, cx) };
         return element
             .hover(|this| this.bg(c.subtle_hover))
             .text_color(if done { c.text_tertiary } else { c.text })
-            .children(circle(occurrence, 13., tint, cx))
+            .children(circle(occurrence, 13., tints.of(occurrence, cx), cx))
             .child(
                 div()
                     .flex_1()

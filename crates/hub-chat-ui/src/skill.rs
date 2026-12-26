@@ -141,6 +141,11 @@ impl Render for SkillWindow {
         let history = self.history.show(cx, |all| {
             let rows = all.iter().enumerate().map(|(index, version)| {
                 let id = version.id;
+                let origin = version.learned_in.map(|chat| {
+                    Button::icon_only(("origin", index), Icon::Comment, "Open chat")
+                        .on_click(move |_, _, cx| crate::show(chat, cx))
+                        .into_any_element()
+                });
                 let restore = (index > 0).then(|| {
                     Button::new(("back", index), "Restore")
                         .on_click(cx.listener(move |this, _, _, cx| this.restore(id, cx)))
@@ -149,7 +154,7 @@ impl Render for SkillWindow {
                 let why = if version.why.is_empty() { "Created" } else { &version.why };
                 let front = Icon::History.size(px(16.)).text_color(style.colors.text_tertiary);
                 let when = capital(&ago(version.skill.changed_at));
-                row(front, why.to_owned(), when, restore.into_iter().collect(), index == 0, cx)
+                row(front, why.to_owned(), when, origin.into_iter().chain(restore).collect(), index == 0, cx)
             });
             Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
         });

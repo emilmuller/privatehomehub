@@ -22,6 +22,7 @@ mod codes;
 mod content;
 mod digest;
 mod doubts;
+mod drafts;
 mod earlier;
 mod finding;
 mod history;
@@ -38,6 +39,7 @@ mod sort;
 mod store;
 mod sync;
 mod text;
+mod typed;
 mod who;
 mod work;
 mod write;
@@ -351,6 +353,7 @@ impl Mail {
                     signature: row.signature,
                     access,
                     loads_pictures: row.loads_pictures,
+                    syncs_drafts: row.syncs_drafts,
                 },
                 away: row.away.map(|away| away.0),
                 state: state.unwrap_or(MailboxState::Fetching { done: 0, all: 0 }),
@@ -377,6 +380,7 @@ impl Mail {
         }
         self.sort_soon(reader.user);
         self.tell(reader.user, MAIL);
+        self.drafts_changed(reader.user);
         self.mailbox(reader, id).await
     }
 

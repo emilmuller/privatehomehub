@@ -20,6 +20,10 @@ fn key_of(mailbox: Uuid) -> String {
     format!("mail:{mailbox}")
 }
 
+fn key_of_drafts(mailbox: Uuid) -> String {
+    format!("mail-drafts:{mailbox}")
+}
+
 fn key_of_draft(draft: Uuid) -> String {
     format!("mail-draft:{draft}")
 }
@@ -84,6 +88,24 @@ impl Mail {
 
     pub(crate) async fn forget_what_was_fetched(&self, user: Uuid, mailbox: Uuid) {
         self.leave_out(user, &key_of(mailbox)).await;
+        self.leave_out(user, &key_of_drafts(mailbox)).await;
+    }
+
+    /// Drafts came from the service, or went there.
+    pub(crate) fn has_synced_drafts(&self, user: Uuid, mailbox: &MailboxRow, taken: u64, given: u64) {
+        let Some(account) = self.accounts().get(user, mailbox.id).ok().filter(|_| taken + given > 0) else { return };
+        let entry = Entry::hub(key_of_drafts(mailbox.id), format!("Synced drafts for {}", mailbox.address))
+            .because("Drafts are saved in the mailbox too, so you can continue them in other apps")
+            .counting(taken + given, "draft", "drafts");
+        self.put_down(
+            user,
+            if given > 0 { entry.sent(hosts_of(&account).0, "Drafts you wrote in Mail") } else { entry },
+        );
+    }
+
+    pub(crate) async fn cannot_keep_draft(&self, user: Uuid, mailbox: &MailboxRow, problem: &str) {
+        let title = format!("Couldn't save a draft in {}", mailbox.address);
+        self.write_down(user, Entry::hub(key_of_drafts(mailbox.id), title).failed(problem)).await;
     }
 
     /// Somebody stopped an email that the hub was trying to send, or sends it anew.

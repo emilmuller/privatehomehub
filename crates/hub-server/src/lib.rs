@@ -38,7 +38,7 @@ use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
 use hands::Inside;
-use hub_accounts::{Accounts, Connections};
+use hub_accounts::{Accounts, Connections, PartOfHub};
 use hub_agent::{Agents, AskError, Occasion};
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
@@ -278,6 +278,7 @@ impl Hub {
             settings_file: secrets.ai_settings(),
             era: era.clone(),
             safe: safe.clone(),
+            accounts: outside_accounts.clone(),
             home: databases.home.clone(),
             restore_points: databases.restore_points.clone(),
             databases: databases.accounts.clone(),
@@ -444,8 +445,9 @@ impl Hub {
                 }
             }),
         });
-        let connections =
-            Connections::new(outside_accounts, vec![Arc::new(mail.clone()), Arc::new(calendars.clone())], live.clone());
+        let parts: Vec<Arc<dyn PartOfHub>> =
+            vec![Arc::new(mail.clone()), Arc::new(calendars.clone()), Arc::new(agents.clone())];
+        let connections = Connections::new(outside_accounts, parts, live.clone());
         notices.add(connections.clone());
         notices.add(days.clone());
         notices.add(screens.clone());

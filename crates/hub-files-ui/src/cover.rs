@@ -34,13 +34,14 @@ pub fn photo(
 /// The same, but all of it can be seen, which matters for a chart or a drawing.
 pub fn whole(
     photo: &WallPhoto,
+    large: bool,
     corners: impl Into<Corners<Pixels>>,
     pictures: &Entity<Pictures>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let corners = corners.into();
-    layers(photo, false, pictures, window, cx, |image| {
+    layers(photo, large, pictures, window, cx, |image| {
         framed(image, corners, |frame, size| ObjectFit::Contain.get_bounds(frame, size))
     })
 }

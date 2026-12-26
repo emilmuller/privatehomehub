@@ -41,6 +41,12 @@ use crate::single::Ask;
 
 const NAME: &str = "Private Home Hub";
 
+/// Where the app keeps what it downloads when somebody needs it. It goes with the programs when they are uninstalled.
+fn extras() -> std::path::PathBuf {
+    let programs = hub_setup::is_installed().then(|| hub_setup::programs_folder().ok()).flatten();
+    programs.or_else(hub_app::folder).unwrap_or_default().join("extras")
+}
+
 fn main() {
     // The reader of web pages warns of every text that is misplaced in a table, which is in most emails.
     let filter = EnvFilter::try_from_default_env()
@@ -87,6 +93,7 @@ fn main() {
         let Some(again) = single::only(ask.as_ref()) else { return };
         only = again;
     }
+    hub_extras::keep_in(extras());
     // Whoever has to say first who they are sees the scene of the theme meanwhile.
     if ask.is_some() && !matches!(&remember::people()[..], [person] if person.way_in == remember::WayIn::Open) {
         hub_ui::expect_scene(look::first_scene());

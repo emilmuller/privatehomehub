@@ -608,20 +608,35 @@ pub enum FieldKind {
 pub struct Choice {
     pub value: String,
     pub label: String,
+    /// The name of whoever it stands for. Tabs show their face then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// How many things are done there, and how many there are. Tabs with faces show it as a ring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<(u32, u32)>,
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum AnyChoice {
     Same(Label),
-    Both { value: Label, label: Label },
+    Both {
+        value: Label,
+        label: Label,
+        #[serde(default)]
+        person: Option<String>,
+        #[serde(default)]
+        progress: Option<(u32, u32)>,
+    },
 }
 
 impl From<AnyChoice> for Choice {
     fn from(any: AnyChoice) -> Self {
         match any {
-            AnyChoice::Same(Label(value)) => Self { label: value.clone(), value },
-            AnyChoice::Both { value, label } => Self { value: value.0, label: label.0 },
+            AnyChoice::Same(Label(value)) => Self { label: value.clone(), value, person: None, progress: None },
+            AnyChoice::Both { value, label, person, progress } => {
+                Self { value: value.0, label: label.0, person, progress }
+            }
         }
     }
 }

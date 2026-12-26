@@ -16,6 +16,7 @@ mod coding;
 mod designs;
 mod judgment;
 mod keeper;
+mod letters;
 mod library;
 mod opinion;
 mod papers;
@@ -131,6 +132,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(builds::ALL.iter().map(|task| (Place::Builds, task)))
         .chain(designs::ALL.iter().map(|task| (Place::Designs, task)))
         .chain(keeper::ALL.iter().map(|task| (Place::Keeper, task)))
+        .chain(letters::ALL.iter().map(|task| (Place::Letters, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),
             names => names.iter().any(|name| task.name.contains(name.as_str())),

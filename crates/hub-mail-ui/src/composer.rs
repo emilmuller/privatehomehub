@@ -5,6 +5,7 @@ use std::{path::PathBuf, time::Duration};
 use gpui_kit::component::{
     Selectable as _,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    tooltip::Tooltip,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -35,6 +36,7 @@ use crate::{
     ideas::ideas,
     post::Post,
     receivers::{Changed, Receivers},
+    words,
 };
 
 /// How long somebody has to stop writing until it goes to the hub.
@@ -81,6 +83,8 @@ pub struct Composer {
     is_untouched: bool,
     /// Somebody deleted it.
     is_gone: bool,
+    /// It was among the drafts of the hub, so once it is not any more, it was deleted or sent somewhere else.
+    is_known: bool,
     /// When it comes back to the inbox if nobody answers.
     remind_at: Option<Timestamp>,
     /// Replies that would fit what it answers.
@@ -190,6 +194,7 @@ impl Composer {
             saved: content,
             is_untouched: is_new,
             is_gone: false,
+            is_known: false,
             remind_at: draft.remind_at,
             ideas: Vec::new(),
             calendars: Vec::new(),
@@ -240,16 +245,36 @@ impl Composer {
         }
     }
 
-    /// Somebody may write it on another device, or the assistant does in a talk about it.
+    /// Somebody may write it on another device or in another program, or the assistant does in a talk about it.
     fn hear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let post = self.post.read(cx);
-        let Some(draft) = post.drafts.iter().find(|draft| draft.id == self.draft.id).cloned() else { return };
+        let Some(draft) = post.drafts.iter().find(|draft| draft.id == self.draft.id).cloned() else {
+            return self.is_nowhere(cx);
+        };
+        self.is_known = true;
+        if self.draft.is_synced != draft.is_synced && self.draft.changed_at == draft.changed_at {
+            self.draft.is_synced = draft.is_synced;
+            cx.notify();
+        }
         let is_newer = draft.changed_at > self.draft.changed_at;
         // What somebody writes at this moment wins.
         if !is_newer || self.saves.is_some() || self.is_writing || self.content(cx) != self.saved {
             return;
         }
         self.put(draft, window, cx);
+    }
+
+    /// It is not among the drafts any more. What somebody writes at this moment stays until they are done.
+    fn is_nowhere(&mut self, cx: &mut Context<Self>) {
+        let is_busy = self.saves.is_some() || self.is_writing || self.is_sending || self.content(cx) != self.saved;
+        if !self.is_known || self.is_gone || is_busy {
+            return;
+        }
+        let id = self.draft.id;
+        self.let_go();
+        let back = async move |session: Session| session.restore_mail_draft(id).await.map(drop);
+        gone("This draft was deleted or sent elsewhere", back, cx);
+        cx.emit(Done::Dropped(id));
     }
 
     fn put(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
@@ -545,6 +570,31 @@ impl Composer {
 
     // Drawing
 
+    /// Who has it by now: in a few words, and in a sentence for whoever points at them.
+    fn where_it_is(&self, cx: &App) -> (String, String) {
+        let post = self.post.read(cx);
+        // An answer to an invitation is nothing that another program could go on with.
+        let mailbox = post.mailbox(self.draft.content.mailbox).filter(|_| self.draft.content.answer.is_none());
+        let Some(mailbox) = mailbox else {
+            return ("Saved on your hub".into(), "This draft is only on your hub.".into());
+        };
+        let service = words::service(mailbox);
+        match (self.draft.is_synced, mailbox.details.syncs_drafts) {
+            (true, _) => (
+                "Saved and synced".into(),
+                format!("This draft is on your hub and synced with {service}. You can continue it in other apps."),
+            ),
+            (false, true) => (
+                "Saved on your hub".into(),
+                format!("Your hub syncs drafts with {service} a few seconds after you stop writing."),
+            ),
+            (false, false) => (
+                "Saved on your hub".into(),
+                "This draft is only on your hub, because Sync drafts is off for this mailbox.".into(),
+            ),
+        }
+    }
+
     fn line(content: impl IntoElement, cx: &App) -> gpui_kit::Div {
         let c = &cx.style().colors;
         div().flex().items_start().w_full().min_h(px(36.)).border_b_1().border_color(c.divider).child(content)
@@ -776,11 +826,15 @@ impl Render for Composer {
                         .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
                 )
         });
-        let state = match (self.saves.is_some(), self.is_untouched) {
-            (true, _) => "Saving…",
-            (_, true) => "",
-            _ => "Draft saved",
+        let (state, more) = match (self.saves.is_some(), self.is_untouched) {
+            (true, _) => ("Saving…".to_owned(), String::new()),
+            (_, true) => Default::default(),
+            _ => self.where_it_is(cx),
         };
+        let styled = self.draft.is_styled.then(|| {
+            Notice::new(Tone::Info, "Formatted in another app")
+                .text("Some of the formatting can't be shown here. It stays in the email unless you edit the text.")
+        });
         let bar = div()
             .flex()
             .items_center()
@@ -810,7 +864,20 @@ impl Render for Composer {
             )
             .child(self.templates_button(cx))
             .child(self.remind_button(cx))
-            .child(div().flex_1().text_caption(&style).text_color(c.text_tertiary).child(state))
+            .child(
+                div().flex().flex_1().min_w_0().child(
+                    div()
+                        .id("state")
+                        .min_w_0()
+                        .truncate()
+                        .text_caption(&style)
+                        .text_color(c.text_tertiary)
+                        .child(state)
+                        .when(!more.is_empty(), |this| {
+                            this.tooltip(move |window, cx| Tooltip::new(more.clone()).build(window, cx))
+                        }),
+                ),
+            )
             .child(
                 Button::icon_only("discard", Icon::Delete, "Delete draft")
                     .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
@@ -829,6 +896,7 @@ impl Render for Composer {
             .child(self.head(cx))
             .children(self.helper(cx))
             .child(self.with_format_keys(text, cx))
+            .child(smooth("styled").in_gap(px(12.)).children(styled))
             .child(smooth("by-ai").in_gap(px(12.)).children(by_ai))
             .children(self.answers(cx))
             .child(smooth("event").in_gap(px(12.)).children(self.event(cx)))

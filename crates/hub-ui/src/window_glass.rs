@@ -20,7 +20,7 @@ use gpui_kit::{
 use hub_glass::{Behind, Edge, Light, Range, Shadow, Through};
 use serde::{Deserialize, Serialize};
 
-use crate::{ActiveStyle, Style, colors::clear_tone, glass::paint_material, system::lets_through};
+use crate::{ActiveStyle, Effects, Style, colors::clear_tone, effects, glass::paint_material, system::lets_through};
 
 /// How much comes through windows. People can always turn it off for their whole system as well.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -69,11 +69,16 @@ impl Transparency {
 /// How round the corners of a window are, as in macOS 27.
 pub(crate) const RADIUS: f32 = 17.;
 
-/// How much comes through windows now, or `None` if nothing does.
-pub(crate) fn seen_through(cx: &App) -> Option<Transparency> {
-    let can = cfg!(any(target_os = "windows", target_os = "macos")) || behind_windows().is_some();
+/// How much may come through windows, or `None` if somebody wants nothing to. Colors have to go with that.
+pub(crate) fn wants_through(cx: &App) -> Option<Transparency> {
     let chosen = cx.try_global::<Transparency>().copied().unwrap_or_default();
-    (can && chosen != Transparency::Off && lets_through(cx)).then_some(chosen)
+    (can_see_through_windows() && chosen != Transparency::Off && lets_through(cx)).then_some(chosen)
+}
+
+/// How much comes through this window now, or `None` if nothing does, such as on a weak graphics card.
+pub(crate) fn seen_through(window: &Window, cx: &App) -> Option<Transparency> {
+    let is_strong = behind_windows().is_some() || effects(window, cx) == Effects::All;
+    wants_through(cx).filter(|_| is_strong)
 }
 
 /// Whether [`Transparency`] does something on this system.
@@ -100,8 +105,8 @@ pub(crate) fn paint_window(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let pane = cx.default_global::<Panes>().0.entry(window.window_handle().window_id()).or_default();
-    if std::mem::replace(&mut pane.by_night, by_night) != by_night {
+    let pane = pane_of(window, cx);
+    if std::mem::replace(&mut pane.by_night, by_night) != by_night || pane.much != Some(much) {
         // The system has the other half of it.
         window.defer(cx, fit);
     }
@@ -133,6 +138,14 @@ pub(crate) fn paint_window(
         light: Light::default(),
     };
     paint_material(material, bounds, window);
+}
+
+/// Paints a window that nothing comes through.
+pub(crate) fn paint_solid(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    if pane_of(window, cx).much.is_some() {
+        window.defer(cx, fit);
+    }
+    window.paint_quad(fill(bounds, cx.style().colors.window));
 }
 
 /// The style that decides what a window is made of.
@@ -229,6 +242,10 @@ struct Pane {
     glass: Option<hub_glass::screen::ScreenGlass>,
 }
 
+fn pane_of<'a>(window: &Window, cx: &'a mut App) -> &'a mut Pane {
+    cx.default_global::<Panes>().0.entry(window.window_handle().window_id()).or_default()
+}
+
 /// Forgets a window that is closed.
 pub(crate) fn forget(window: WindowId, cx: &mut App) {
     cx.default_global::<Panes>().0.remove(&window);
@@ -239,7 +256,7 @@ pub(crate) fn fit(window: &mut Window, cx: &mut App) {
     if !cfg!(any(target_os = "windows", target_os = "macos")) {
         return;
     }
-    let much = seen_through(cx);
+    let much = seen_through(window, cx);
     let id = window.window_handle().window_id();
     let mut pane = cx.default_global::<Panes>().0.remove(&id).unwrap_or_default();
     let is_new = pane.much != much;

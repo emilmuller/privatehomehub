@@ -1,6 +1,6 @@
 # What the scenes are made of
 
-`pictures/*.jpg` are made by `pictures/prepare.py` out of maps that the USGS Astrogeology Science Center publishes. All of them are in the public domain:
+The pictures of the moon and of Mars in `hub-extras/files` are made by `pictures/prepare.py` out of maps that the USGS Astrogeology Science Center publishes. All of them are in the public domain:
 
 - Mars, the ground: Viking Colorized Global Mosaic, 925 m. NASA, JPL and USGS.
 - Mars, the heights: MOLA Digital Elevation Model, 463 m. NASA, Goddard Space Flight Center and the Mars Orbiter Laser Altimeter team.
@@ -9,7 +9,7 @@
 
 NASA and the USGS neither made this app nor recommend it.
 
-`photos/*.jpg` are made by `photos/prepare.py` out of photographs from Unsplash. The [Unsplash License](https://unsplash.com/license) lets everybody use them for free, also in something that is sold, and does not ask for a name. Only selling them unchanged and building a service like Unsplash out of them is not allowed. Thank you all the same to:
+The photos in `hub-extras/files` are made by `photos/prepare.py` out of photographs from Unsplash. The [Unsplash License](https://unsplash.com/license) lets everybody use them for free, also in something that is sold, and does not ask for a name. Only selling them unchanged and building a service like Unsplash out of them is not allowed. Thank you all the same to:
 
 - Northern lights: [Jonatan Pie](https://unsplash.com/photos/snow-mountain-with-aurora-borealis-EvKBHBGgaUo), in Iceland.
 - Winter: [Oleg Demakov](https://unsplash.com/photos/a-snowy-landscape-with-trees-in-the-foreground-AKhkPXnobXw).

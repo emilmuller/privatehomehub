@@ -75,6 +75,9 @@ pub enum Set {
     /// What the wiki says after its keeper has been there.
     Keeper,
     HeldOutKeeper,
+    /// Emails that it writes for somebody.
+    Letters,
+    HeldOutLetters,
     All,
 }
 
@@ -105,6 +108,8 @@ pub enum Place {
     Designs,
     /// Nobody talks to it, and it looks after the wiki.
     Keeper,
+    /// Where somebody writes an email.
+    Letters,
 }
 
 impl Set {
@@ -136,6 +141,8 @@ impl Set {
             Self::HeldOutDesigns => place == Place::Designs && task.held_out,
             Self::Keeper => place == Place::Keeper && !task.held_out,
             Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
+            Self::Letters => place == Place::Letters && !task.held_out,
+            Self::HeldOutLetters => place == Place::Letters && task.held_out,
             Self::All => true,
         }
     }

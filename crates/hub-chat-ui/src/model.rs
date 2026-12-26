@@ -8,7 +8,7 @@ use hub_ui::{Button, Icon, Kind, Picked, menu};
 
 use crate::{
     assistant::Assistant,
-    setup::{MODELS, OWN_MODELS},
+    setup::{MODELS, OWN_COMPUTER, OWN_MODELS},
 };
 
 /// Small and quiet, for the top of any place where people talk to the assistant.
@@ -42,9 +42,10 @@ impl ModelInUse {
 fn place(choice: &AiChoice) -> (Icon, String) {
     match (choice.at_home, choice.own) {
         (true, false) => (Icon::Home, "Runs on your hub".into()),
+        (_, true) if choice.plan => (Icon::Cloud, format!("Uses your {} plan", choice.provider)),
+        _ if choice.provider == OWN_COMPUTER => (Icon::Home, "Runs on your own computer".into()),
         (true, true) => (Icon::Home, format!("Runs on {}", choice.provider)),
-        (false, false) => (Icon::Cloud, format!("Runs at {}", choice.provider)),
-        (false, true) => (Icon::Cloud, format!("Runs at {}, with your account", choice.provider)),
+        (false, _) => (Icon::Cloud, format!("Runs at {}", choice.provider)),
     }
 }
 
@@ -56,11 +57,14 @@ impl Render for ModelInUse {
             status.and_then(|status| status.models.iter().find(|one| Some(&one.name) == status.model.as_ref()));
         let (Some(status), Some(now)) = (status, choice) else { return div().into_any_element() };
         let (icon, _) = place(now);
+        let first_own = status.models.iter().position(|choice| choice.own);
         let mut options: Vec<Picked> = status
             .models
             .iter()
-            .map(|choice| {
+            .enumerate()
+            .map(|(index, choice)| {
                 let picked = Picked::from(choice.name.clone()).note(place(choice).1);
+                let picked = if first_own == Some(index) { picked.heading(OWN_MODELS).divided() } else { picked };
                 if choice.name == now.name { picked.icon(Icon::Check) } else { picked.icon(place(choice).0) }
             })
             .collect();

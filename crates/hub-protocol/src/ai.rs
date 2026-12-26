@@ -49,6 +49,9 @@ pub struct AiChoice {
     /// Somebody brought it for themselves. Only they can use it, and they pay for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own: bool,
+    /// It is part of a subscription that they have with the provider, so there is no bill for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan: bool,
 }
 
 /// Chooses a model for everything the AI does for this person. The default one when empty.
@@ -112,7 +115,11 @@ pub enum Absence {
     Unreachable,
     /// The account with the provider is empty, or has reached a limit there.
     NoCredit,
+    /// The same for a subscription, which can be used again after a while.
+    PlanUsedUp,
     KeyRefused,
+    /// Somebody has to sign in to the provider again to use their subscription.
+    SignedOut,
     /// The monthly limit that the owner has set for the hub is used up.
     LimitReached,
     /// It could not do something with this conversation.
@@ -329,6 +336,19 @@ pub struct AiProvider {
     pub key: Option<String>,
     #[serde(default)]
     pub has_key: bool,
+    /// Somebody signed in there instead, so that their subscription pays. Only for what they bring for themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<AiAccount>,
+}
+
+/// An account with a provider that has a subscription.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiAccount {
+    pub id: Uuid,
+    /// The id of the service where they signed in, such as `chatgpt`.
+    pub service: String,
+    /// Who they are there, such as their email address.
+    pub username: String,
 }
 
 impl std::fmt::Debug for AiProvider {
@@ -1292,6 +1312,9 @@ pub struct SkillVersion {
     pub removed: bool,
     /// What was changed and where it comes from.
     pub why: String,
+    /// The conversation in which the AI learned it, if whoever asks can open it.
+    #[serde(default)]
+    pub learned_in: Option<Uuid>,
     pub skill: Skill,
 }
 

@@ -102,20 +102,6 @@ fn get_dxgi_factory(debug_layer_available: bool) -> Result<IDXGIFactory6> {
     unsafe { Ok(CreateDXGIFactory2(factory_flag)?) }
 }
 
-/// The adapter whose name has `GPUI_ADAPTER` in it, such as `AMD`, to measure on a weaker one than the system picks.
-fn wanted_adapter(dxgi_factory: &IDXGIFactory6) -> Option<u32> {
-    let wanted = std::env::var("GPUI_ADAPTER").ok()?.to_lowercase();
-    let name = |index| {
-        let desc = unsafe { dxgi_factory.EnumAdapters(index).ok()?.GetDesc().ok()? };
-        Some(String::from_utf16_lossy(&desc.Description).to_lowercase())
-    };
-    let found = (0..).map_while(name).position(|name| name.contains(&wanted));
-    if found.is_none() {
-        log::warn!("no graphics adapter has {wanted:?} in its name, so the first one is used");
-    }
-    found.map(|index| index as u32)
-}
-
 #[inline]
 fn get_adapter(
     dxgi_factory: &IDXGIFactory6,
@@ -126,9 +112,7 @@ fn get_adapter(
     ID3D11DeviceContext,
     D3D_FEATURE_LEVEL,
 )> {
-    let wanted = wanted_adapter(dxgi_factory);
-    // The wanted one comes first, and all of them follow in case it does not work.
-    for adapter_index in wanted.into_iter().chain(0..) {
+    for adapter_index in crate::fast::other_card::first(dxgi_factory).. {
         let adapter: IDXGIAdapter1 = unsafe { dxgi_factory.EnumAdapters(adapter_index)?.cast()? };
         if let Ok(desc) = unsafe { adapter.GetDesc1() } {
             let gpu_name = String::from_utf16_lossy(&desc.Description)

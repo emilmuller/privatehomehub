@@ -222,6 +222,7 @@ async fn an_ai_finds_better_words_once() {
         address: Some(address),
         key: None,
         has_key: false,
+        account: None,
     };
     let model = AiModel {
         name: "Fake".into(),

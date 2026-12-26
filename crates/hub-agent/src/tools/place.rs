@@ -20,7 +20,7 @@ pub const NOTHING_YET: &str = "Nothing is shared with only these people yet, so 
 
 /// Who can see something. The model writes a plain text, because that is what all of them do best.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(from = "String")]
+#[serde(from = "Written")]
 pub enum Place {
     /// Everyone in the household can see it, also through their AI.
     Home,
@@ -28,6 +28,23 @@ pub enum Place {
     Private,
     /// The name of a group, or of the other people in it.
     Group(String),
+}
+
+/// Several names can also come as a list, because that is how many models write them.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Written {
+    Text(String),
+    Names(Vec<String>),
+}
+
+impl From<Written> for Place {
+    fn from(written: Written) -> Self {
+        match written {
+            Written::Text(text) => text.into(),
+            Written::Names(names) => names.join(", ").into(),
+        }
+    }
 }
 
 impl From<String> for Place {
@@ -233,5 +250,20 @@ impl Spot {
 impl From<Audience> for Spot {
     fn from(audience: Audience) -> Self {
         Self::There(audience)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn names_can_be_a_list() {
+        let read = |value| Place::deserialize(&value).unwrap();
+        assert_eq!(read(json!(["Anna", "Ben"])), read(json!("Anna, Ben")));
+        assert_eq!(read(json!(["home"])), Place::Home);
+        assert!(Place::deserialize(&json!(3)).is_err());
     }
 }

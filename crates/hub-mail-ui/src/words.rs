@@ -218,7 +218,7 @@ pub fn nothing(place: Place) -> (&'static str, &'static str) {
 pub fn service(mailbox: &Mailbox) -> &str {
     match mailbox.service.id.as_str() {
         GOOGLE => "Gmail",
-        OTHER => "your mail service",
+        OTHER => "your email provider",
         _ => &mailbox.service.name,
     }
 }
@@ -229,15 +229,15 @@ pub fn stays<'a>(role: FolderRole, mailboxes: impl Iterator<Item = &'a Mailbox>)
     let is_gmail = mailboxes.peek().is_some() && mailboxes.all(|mailbox| mailbox.service.id == GOOGLE);
     match (is_gmail, role) {
         (true, _) => "Gmail deletes emails after 30 days here.",
-        (false, FolderRole::Spam) => "Spam stays here until you or your mail service deletes it.",
-        (false, _) => "Emails stay here until you or your mail service deletes them.",
+        (false, FolderRole::Spam) => "Spam stays here until you or your email provider deletes it.",
+        (false, _) => "Emails stay here until you or your email provider deletes them.",
     }
 }
 
 /// What it means to delete mail permanently. `what` begins the sentence, and `from` has the services.
 pub fn erases(what: &str, from: &[String]) -> String {
     let from = match from {
-        [] => "your mail service".to_owned(),
+        [] => "your email provider".to_owned(),
         [one] => one.clone(),
         [most @ .., last] => format!("{} and {last}", most.join(", ")),
     };

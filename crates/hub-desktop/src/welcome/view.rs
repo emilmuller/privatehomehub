@@ -206,6 +206,7 @@ impl Welcome {
                 }),
             )
             .of(person.id)
+            .travels()
             .locked(!known.is_open())
             .busy(comes)
             .when(homes.len() > 1, |this| this.note(person.hub.name.clone()))
@@ -710,7 +711,7 @@ fn welcome_back(person: &Person, text: String, cx: &Context<Welcome>) -> Div {
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(Avatar::new(person.name.clone()).of(person.id).size(px(72.)))
+        .child(Avatar::new(person.name.clone()).of(person.id).size(px(72.)).travels())
         .child(heading(format!("Welcome back, {}", person.first_name()), text, cx))
 }
 

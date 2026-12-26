@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Entity, Hsla, Subscription, Task, Window, canvas, div, fill, point, px, size,
 };
-use hub_app::Section;
+use hub_app::{For, Section, awaited, on_awaited};
 use hub_calls::{Devices, SoundTest, Testing, Trouble};
 use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Link, Notice, StyledText, Tone, on_off, page, row, smooth};
 
@@ -68,6 +68,7 @@ impl CallSettings {
             cx.notify();
         })
         .detach();
+        on_awaited(cx);
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 let connected = cx.background_executor().spawn(async { Connected::now() }).await;
@@ -375,6 +376,7 @@ impl Render for CallSettings {
                     Notice::new(Tone::Critical, "This computer can't make calls").text("Restart the app to try again."),
                 )
             })
+            .child(smooth("awaited").children(awaited(For::Calls, cx).map(|it| it.notice().into_any_element())))
             .child(camera)
             .child(sound);
         page("calls", "Calls", "Choose your camera, microphone and speakers for calls on this computer.", body, cx)

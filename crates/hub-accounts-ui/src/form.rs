@@ -65,7 +65,7 @@ pub struct SignInForm {
 impl EventEmitter<Signed> for SignInForm {}
 
 impl SignInForm {
-    pub(crate) fn new(asks: Asks, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(asks: Asks, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = |example: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             let state = cx.new(|cx| InputState::new(window, cx).placeholder(example));
             cx.subscribe_in(&state, window, |this, _, event: &InputEvent, window, cx| match event {
@@ -291,14 +291,14 @@ impl SignInForm {
                     "{name} requires your hub to be registered first. An administrator can do this here, once for \
                      everyone."
                 );
-                form.child(service_head(service, title, ONLY_YOU, cx)).child(help(words, vec![], None, cx))
+                form.child(service_head(service, title, self.who_sees_it(), cx)).child(help(words, vec![], None, cx))
             }
             SignIn::Page { about } => {
                 let name = &service.name;
                 let words = format!("You'll sign in to {name} in your browser. Your hub never sees your password.");
                 let steps = about.iter().cloned().collect();
                 let is_waiting = self.busy.is_some();
-                form.child(service_head(service, title, ONLY_YOU, cx))
+                form.child(service_head(service, title, self.who_sees_it(), cx))
                     .children(self.uses(cx))
                     .child(help(words, steps, None, cx))
                     .children(self.setup_button("Edit client ID and secret".into(), cx).filter(|_| !is_waiting))
@@ -310,6 +310,13 @@ impl SignInForm {
             SignIn::Unknown => form.child(help("Update the app to use this service.".into(), vec![], None, cx)),
         }
         .into_any_element()
+    }
+
+    fn who_sees_it(&self) -> &'static str {
+        match self.asks.parts[..] {
+            [Part::Models] => "Only your requests use this plan.",
+            _ => "Only you can see this account.",
+        }
     }
 
     /// What to use the account for, as far as somebody can choose it.
@@ -421,7 +428,7 @@ impl SignInForm {
             SignIn::Password { .. } => Some("Sign in".into()),
             SignIn::Page { .. } if self.is_unknown() => None,
             SignIn::Page { .. } if is_waiting => Some("Waiting for sign-in…".into()),
-            SignIn::Page { .. } => Some(format!("Open {}", self.service().name)),
+            SignIn::Page { .. } => Some(format!("Continue with {}", self.service().name)),
             _ => None,
         };
         let back =
@@ -447,8 +454,6 @@ impl SignInForm {
         }
     }
 }
-
-const ONLY_YOU: &str = "Only you can see this account.";
 
 fn is_in_charge(cx: &App) -> bool {
     cx.global::<Account>().me.role.is_in_charge()
