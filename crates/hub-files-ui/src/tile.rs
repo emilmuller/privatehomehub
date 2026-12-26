@@ -43,7 +43,7 @@ pub fn tile(
     tile.child(choose_button(
         photo.id.into(),
         being.chosen,
-        being.choosing || is_hovered,
+        being.chosen || being.choosing || is_hovered,
         (Hsla { a: 0.9, ..white() }, Hsla { a: 0.15, ..black() }),
         move |event, window, cx| {
             cx.stop_propagation();

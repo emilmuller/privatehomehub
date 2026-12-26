@@ -702,7 +702,12 @@ struct OpenMenu {
 }
 
 impl OpenMenu {
-    fn new(place: Place, options: Vec<Picked>, on_pick: OnPick) -> Self {
+    fn new(place: Place, mut options: Vec<Picked>, on_pick: OnPick) -> Self {
+        // What keeps its icon has a group of its own, so that the words of all others begin at the same place.
+        let keeps = |option: &Picked| option.icon.is_some_and(keeps_icon);
+        for index in 1..options.len() {
+            options[index].divided |= keeps(&options[index]) || keeps(&options[index - 1]);
+        }
         let search = (options.len() > MANY).then(String::new);
         Self { place, options, on_pick, stand: Stand { search, ..Stand::default() }, from: None, turn: 0 }
     }

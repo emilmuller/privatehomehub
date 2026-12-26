@@ -271,7 +271,9 @@ impl Render for DialogWindow {
                         .px(px(48.))
                         .child(div().text_subtitle(&style).truncate().child(self.title.clone())),
                 )
-                .children(close_button(TITLE, window, cx))
+                .children(
+                    close_button(window, cx).map(|button| div().absolute().top_0().right_0().h_full().child(button)),
+                )
         });
         let content = div().relative().child(self.view.clone());
         let content = match self.look {

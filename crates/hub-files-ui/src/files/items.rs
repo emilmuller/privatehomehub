@@ -6,7 +6,7 @@ use gpui_kit::component::input::Escape;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Empty, ExternalPaths, MouseButton, MouseDownEvent,
-    Pixels, Point, Role, SharedString, Stateful, Window, div, px, size, uniform_list,
+    Pixels, Point, Role, SharedString, Stateful, StyledText, Window, div, px, size, uniform_list,
 };
 use hub_app::{
     Circles, DraggedFiles, Loaded, OtherHomes, could_not_load, edit_group, faces, is_anything_done, things_for, undo,
@@ -14,8 +14,9 @@ use hub_app::{
 };
 use hub_client::protocol::{Audience, File, FileKind, homes::FILES};
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText, begin_lasso, choose_button,
-    high, home_sign, lasso, open_menu, progress_ring, pull_edge, pulled, with_bar,
+    ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText as _, begin_lasso,
+    behind_lines, choose_button, high, home_sign, lasso, main_row, open_menu, progress_ring, pull_edge, pulled,
+    with_bar,
 };
 use uuid::Uuid;
 
@@ -177,8 +178,12 @@ impl Explorer {
             .into_any_element()
     }
 
+    fn is_renamed(&self, file: &File) -> bool {
+        self.renaming.as_ref().is_some_and(|renaming| renaming.id == file.id)
+    }
+
     /// What every file does, whatever it looks like.
-    fn item(&self, index: usize, file: &File, cx: &mut Context<Self>) -> Stateful<gpui_kit::Div> {
+    fn item(&self, index: usize, file: &File, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = cx.style().colors.clone();
         let (id, space) = (file.id, file.space);
         let trash = self.here == Where::Trash;
@@ -196,10 +201,6 @@ impl Explorer {
             .border_1()
             .border_color(gpui_kit::transparent_black())
             .rounded(px(6.))
-            .map(|this| match self.chosen.contains(&id) {
-                true => this.bg(c.accent.opacity(0.15)).border_color(c.accent.opacity(0.4)),
-                false => this.hover(|this| this.bg(c.subtle_hover)),
-            })
             .when(is_cut(id, cx), |this| this.opacity(0.5))
             .on_mouse_down(
                 MouseButton::Left,
@@ -257,8 +258,24 @@ impl Explorer {
         DraggedFiles::new(ids, icon_of(file), name)
     }
 
+    /// The name on the accent color if the file is selected, and what else there is to say about it.
+    fn title(&self, file: &File, about: String, centered: bool, cx: &mut Context<Self>) -> Div {
+        let style = cx.style();
+        let c = &style.colors;
+        let is_named = self.chosen.contains(&file.id) && !self.is_renamed(file);
+        let words = StyledText::new(file.title().to_owned());
+        let ground = is_named.then(|| behind_lines(words.layout(), centered, c.accent));
+        let name = main_row(is_named, cx, |cx| self.name(file, words, centered, cx));
+        let name = div().relative().max_w_full().min_w_0().px(px(5.)).children(ground).child(name);
+        let name = name.when(self.is_renamed(file), |this| this.w_full());
+        let about =
+            div().max_w_full().px(px(5.)).truncate().text_caption(&style).text_color(c.accent_text).child(about);
+        let title = div().flex().flex_col().min_w_0();
+        title.map(|this| if centered { this.items_center() } else { this.items_start() }).child(name).child(about)
+    }
+
     /// The name, or the field for another one.
-    fn name(&self, file: &File, centered: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn name(&self, file: &File, words: StyledText, centered: bool, cx: &mut Context<Self>) -> AnyElement {
         match &self.renaming {
             Some(renaming) if renaming.id == file.id => div()
                 .id("renaming")
@@ -272,7 +289,7 @@ impl Explorer {
                 .child(Field::new(&renaming.input, "Name").bare())
                 .into_any_element(),
             _ => {
-                let name = div().text_body(&cx.style()).child(file.title().to_owned());
+                let name = div().text_body(&cx.style()).child(words);
                 match centered {
                     // There is room for a second line under a large picture.
                     true => name.text_center().line_clamp(2).text_ellipsis().into_any_element(),
@@ -366,15 +383,31 @@ impl Explorer {
         let id = file.id;
         let hovered = window.use_keyed_state((ElementId::from(id), "hovered"), cx, |_, _| false);
         let is_hovered = *hovered.read(cx);
-        let (chosen, choosing) = (self.chosen.contains(&id), self.chosen.len() > 1);
-        let size = (picture - 14.).min(grid.width - 16.);
+        let is_chosen = self.chosen.contains(&id);
+        let size = (picture - 18.).min(grid.width - 20.);
+        let drawing = self.drawing(file, size, window, cx);
+        let choose = choose_button(
+            ElementId::from(id),
+            is_chosen,
+            is_hovered,
+            (c.text_tertiary, c.flyout),
+            cx.listener(move |this, event: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.choose(index, event.modifiers().shift, cx);
+            }),
+            cx,
+        );
         let shown = div()
+            .relative()
             .flex()
+            .flex_none()
             .items_center()
             .justify_center()
-            .h(px(picture))
-            .pt(px(4.))
-            .child(self.drawing(file, size, window, cx));
+            .size(px(picture))
+            .rounded(px(8.))
+            .when(is_chosen, |this| this.bg(c.here))
+            .child(drawing)
+            .child(choose);
         // Under a small picture there is no room for when it was changed as well.
         let about = match file.kind {
             FileKind::Folder => self.about(file),
@@ -385,6 +418,7 @@ impl Explorer {
         self.item(index, file, cx)
             .flex()
             .flex_col()
+            .items_center()
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
                     *hovered = *over;
@@ -392,35 +426,15 @@ impl Explorer {
                 })
             })
             .child(shown)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .pt(px(6.))
-                    .px(px(5.))
-                    .child(self.name(file, true, cx))
-                    .child(div().text_center().text_caption(&style).truncate().child(about)),
-            )
+            .child(self.title(file, about, true, cx).w_full().flex_1().pt(px(4.)))
             .when(is_opening, |this| {
                 this.child(div().absolute().top(px(8.)).right(px(8.)).child(progress_ring("opening", px(16.), cx)))
             })
-            .child(choose_button(
-                ElementId::from(id),
-                chosen,
-                choosing || is_hovered,
-                (c.text_tertiary, c.flyout),
-                cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.choose(index, event.modifiers().shift, cx);
-                }),
-                cx,
-            ))
             .into_any_element()
     }
 
     fn tile(&self, index: usize, file: &File, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
+        let c = cx.style().colors.clone();
         let picture = match self.opening {
             Some(id) if id == file.id => progress_ring("opening", px(18.), cx).into_any_element(),
             _ => self.drawing(file, 36., window, cx),
@@ -428,16 +442,20 @@ impl Explorer {
         self.item(index, file, cx)
             .flex()
             .items_center()
-            .gap(px(8.))
-            .px(px(6.))
-            .child(div().flex().flex_none().items_center().justify_center().size(px(40.)).child(picture))
+            .gap(px(4.))
+            .px(px(4.))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.name(file, false, cx))
-                    .child(div().text_caption(&style).truncate().child(self.about(file))),
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(44.))
+                    .rounded(px(6.))
+                    .when(self.chosen.contains(&file.id), |this| this.bg(c.here))
+                    .child(picture),
             )
+            .child(self.title(file, self.about(file), false, cx).flex_1())
             .into_any_element()
     }
 
@@ -449,6 +467,21 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let c = cx.style().colors.clone();
+        let is_renamed = self.is_renamed(file);
+        let ground = match self.chosen.contains(&file.id) {
+            true if is_renamed => Some(c.here),
+            true => Some(c.accent),
+            // Every other row is a little darker, so that a wide one can be followed to its end.
+            false => (index % 2 == 1).then_some(c.card),
+        };
+        let is_here = self.chosen.contains(&file.id) && !is_renamed;
+        let row = main_row(is_here, cx, |cx| self.cells(file, columns, window, cx));
+        self.item(index, file, cx).when_some(ground, |this, ground| this.bg(ground)).child(row).into_any_element()
+    }
+
+    /// What is in the columns.
+    fn cells(&self, file: &File, columns: &[Column], window: &mut Window, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
         let picture = match self.opening {
             Some(id) if id == file.id => progress_ring("opening", px(14.), cx).into_any_element(),
@@ -473,14 +506,19 @@ impl Explorer {
             cell.when(*column == Column::Size, |this| this.text_right()).child(words)
         });
         let cells: Vec<_> = cells.collect();
-        self.item(index, file, cx)
+        div()
             .flex()
             .items_center()
+            .size_full()
             .px(px(7.))
             .child(div().flex().flex_none().items_center().justify_center().w(px(22.)).child(picture))
-            .child(div().flex_1().min_w_0().pl(px(8.)).child(self.name(file, false, cx)))
+            .child(div().flex_1().min_w_0().pl(px(8.)).child(self.name(
+                file,
+                StyledText::new(file.title().to_owned()),
+                false,
+                cx,
+            )))
             .children(cells)
-            .into_any_element()
     }
 
     /// The columns there is room for, after the name.
