@@ -8,14 +8,16 @@ use gpui_kit::{
     Focusable, Pixels, Role, SharedString, Subscription, Window, black, div, px, white,
 };
 use hub_app::{
-    Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, online,
+    Account, DraggedFiles, ForOthers, ask_files, failure, half_written, keep_half_written, online, seen_by,
+    seen_by_icon,
     tint::{Tint, swatches},
     visible_to_others,
 };
 use hub_client::{
     Source,
     protocol::{
-        ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto, access::Reach,
+        Audience, ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto,
+        access::Reach,
     },
 };
 use hub_files_ui::{Shelf, Shot, choose_photos};
@@ -26,7 +28,7 @@ use hub_ui::{
 };
 use hub_views::{
     notes::{Ends, about_private_photos},
-    who::homes_in_words,
+    who::homes_that_see,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -581,41 +583,43 @@ impl Composer {
             .into_any_element()
     }
 
-    /// Who will see it: everyone at home or a group, and other homes if somebody ticks them.
+    /// Who will see it: everyone at home or a group, and other homes if somebody chooses them too. It is one button, however
+    /// much there is to choose from, so that the line stays one.
     fn audience(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Reach { audience, homes: chosen } = &self.reach;
+        let friends = self.friends.read(cx);
+        let (names, here) = (friends.names(chosen), seen_by(*audience, cx));
+        let (words, icon) = match names.is_empty() {
+            true => (here, seen_by_icon(*audience)),
+            false => {
+                let group = (*audience != Audience::Home).then_some(&*here);
+                (homes_that_see(group, &names).into(), Icon::Named("homes"))
+            }
+        };
+        let button = Button::new("who-sees-it", words).icon(icon).opens_menu();
+        let (ids, homes): (Vec<_>, Vec<_>) = friends
+            .connected()
+            .map(|home| {
+                let one = Picked::from(home.name.clone()).icon(Icon::Named("homes")).chosen(chosen.contains(&home.id));
+                (home.id, one.note("Everyone there can see the text and photos."))
+            })
+            .unzip();
         let this = cx.weak_entity();
-        let whom = visible_to_others("audience", self.reach.audience, cx, move |audience, _, cx| {
+        let menu = visible_to_others("audience", button, *audience, homes, cx, move |whom, _, cx| {
             let _ = this.update(cx, |this, cx| {
-                this.reach.audience = audience;
+                let homes = &mut this.reach.homes;
+                match whom {
+                    ForOthers::AtHome(audience) => this.reach.audience = audience,
+                    ForOthers::OtherHome(index) => match homes.iter().position(|home| *home == ids[index]) {
+                        Some(at) => drop(homes.remove(at)),
+                        None => homes.push(ids[index]),
+                    },
+                }
                 cx.notify();
             });
         });
-        let friends = self.friends.read(cx);
-        let homes: Vec<_> = friends.connected().map(|home| (home.id, home.name.clone())).collect();
-        let names = friends.names(&self.reach.homes);
-        let others = (!homes.is_empty()).then(|| {
-            let words = if names.is_empty() { "No other homes".into() } else { homes_in_words(&names) };
-            let button = Button::new("other-homes", words).icon(Icon::Named("homes")).opens_menu();
-            let options = homes.iter().map(|(id, name)| {
-                let home = Picked::from(name.clone()).icon(Icon::Named("homes"));
-                home.chosen(self.reach.homes.contains(id)).note("Everyone there can see the text and photos")
-            });
-            let options = options.collect();
-            let this = cx.weak_entity();
-            menu("homes", button, Anchor::TopLeft, options, move |index, _, cx| {
-                let Some((id, _)) = homes.get(index) else { return };
-                let _ = this.update(cx, |this, cx| {
-                    let chosen = &mut this.reach.homes;
-                    match chosen.iter().position(|home| home == id) {
-                        Some(at) => drop(chosen.remove(at)),
-                        None => chosen.push(*id),
-                    }
-                    cx.notify();
-                });
-            })
-        });
         let words = div().flex_none().text_caption(&cx.style()).child("Visible to");
-        div().flex().flex_wrap().items_center().gap(px(8.)).child(words).child(whom).children(others).into_any_element()
+        div().flex().items_center().gap(px(8.)).child(words).child(div().min_w_0().child(menu)).into_any_element()
     }
 
     /// When the note is removed from the wall.

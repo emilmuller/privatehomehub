@@ -139,7 +139,7 @@ pub use to_dos::{
 };
 pub use told::Told;
 pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
-pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to, visible_to_others};
+pub use visible::{ForOthers, ask_for_whom, choose_people, for_whom, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
