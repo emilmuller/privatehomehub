@@ -61,7 +61,7 @@ const LIGHTS: f32 = 110.;
 /// For the one that looks for room.
 enum Told {
     Look(FieldLook),
-    /// A window has opened, closed, or come to the front, so the taskbar may have changed.
+    /// A window has opened, closed, or come to the front, or something on the taskbar has moved.
     Changed,
     /// A window has another title.
     Renamed,
