@@ -13,3 +13,9 @@
 476 looks, worst 0.31 s
 
 --- another Explorer
+  0.03 field 1556-1732, 11 buttons, the one before it ends at 1251
+  5.56 field 1524-1700, 12 buttons, the one before it ends at 1251
+  5.56 lay over 1710-1742 Show Hidden Icons (SystemTrayIcon) for 3.85 s
+ 10.11 field 1556-1732, 11 buttons, the one before it ends at 1251
+315 looks, worst 3.85 s
+
