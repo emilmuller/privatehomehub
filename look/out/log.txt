@@ -18,3 +18,4 @@
 22:16:58 did 14-forms.ps1: 0 after 38 s
 22:17:57 did 15-ring.ps1: 0 after 23 s
 22:20:35 did 16-answer.ps1: 0 after 35 s
+22:21:15 did 17-map.ps1: 0 after 36 s

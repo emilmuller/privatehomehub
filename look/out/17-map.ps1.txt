@@ -1,3 +1,4 @@
 press Zoom in at 1886 362
 press Hillside School at 892 568
 press Map options at 1886 318
+press Search the map at 904 311
