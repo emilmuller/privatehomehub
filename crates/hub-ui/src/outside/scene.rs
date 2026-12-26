@@ -96,6 +96,7 @@ pub(crate) fn is_here(scene: Scene) -> bool {
 static EXPECTED: Mutex<Option<(Scene, oneshot::Receiver<Stage>)>> = Mutex::new(None);
 
 /// Begins to get a scene ready while there is no window yet, for when it is the first thing that somebody sees.
+#[allow(clippy::disallowed_methods, reason = "a browser shows still pictures instead of scenes")]
 pub fn expect_scene(scene: Scene) {
     if !is_here(scene) {
         return;

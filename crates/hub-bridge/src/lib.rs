@@ -27,7 +27,7 @@ use hub_protocol::{HubKey, homes::Way};
 use hub_reach::{Flows, ReachError};
 use hub_tls::HubIdentity;
 use iroh::{
-    Endpoint, TransportAddr, Watcher,
+    Endpoint, TransportAddr,
     endpoint::{
         ConnectError, ConnectingError, Connection, ConnectionError, Incoming, QuicTransportConfig, TransportErrorCode,
         VarInt,
@@ -43,7 +43,7 @@ use tokio::{
 use hello::Run;
 pub use http::Caller;
 pub use hub_protocol::Place;
-pub use hub_reach::{Flow, FlowSender, Reach, Relays};
+pub use hub_reach::{Chosen, Flow, FlowSender, Reach, Relays, is_relay};
 
 /// How a connection begins and what a request is. Everything else can grow without another number, see
 /// `docs/between-homes.md`. A hub that knows two of them offers both, for as long as there are homes that only know one.
@@ -230,7 +230,10 @@ impl Bridge {
             knocking: Semaphore::new(KNOCKING),
         }));
         tokio::spawn(bridge.clone().let_in());
-        tokio::spawn(bridge.clone().notice_moves());
+        let news = bridge.0.news.clone();
+        tokio::spawn(hub_reach::tell_moves(bridge.0.endpoint.clone(), reach.clone(), move || {
+            _ = news.send(News::Moved)
+        }));
         Ok(bridge)
     }
 
@@ -500,21 +503,6 @@ impl Bridge {
             if now.is_some() && now != last {
                 last = now;
                 _ = self.0.news.send(News::Rerouted(hub));
-            }
-        }
-    }
-
-    async fn notice_moves(self) {
-        let mut address = self.0.endpoint.watch_addr();
-        let closed = self.0.endpoint.closed();
-        tokio::pin!(closed);
-        loop {
-            tokio::select! {
-                Ok(_) = address.updated() => {
-                    _ = self.0.news.send(News::Moved);
-                }
-                _ = &mut closed => return,
-                else => return,
             }
         }
     }

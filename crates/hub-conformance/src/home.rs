@@ -72,7 +72,7 @@ impl Home {
         let name = identity.key().0;
         // Nothing goes out into the internet for a hub on this computer.
         let reach = match Reach::to(&place) {
-            Reach::Internet { .. } => Reach::Internet { relays: Relays::Public, port: 0 },
+            Reach::Internet { .. } => Reach::Internet { relays: Relays::Public.into(), port: 0 },
             here => here,
         };
         let asked = Arc::new(Asked::default());

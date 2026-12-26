@@ -14,7 +14,7 @@ use hub_ui::{
     motion::{USUAL, follow, mix},
     tools_height,
 };
-use hub_viewer_ui::{STRIP, Screen, arrows, between, room as dark_room, top_shade};
+use hub_viewer_ui::{STRIP, Screen, arrows, between, foot, room as dark_room, top_shade};
 
 use super::{ALIKE, SHEET, Viewer};
 use crate::{
@@ -36,6 +36,8 @@ struct Places {
     covered: f32,
     /// Below the toolbar.
     top: Pixels,
+    /// How much of the bottom the tools of a narrow window take.
+    foot: f32,
     /// How far the sheet is open.
     sheet: f32,
     /// How wide everything beside the sheet is.
@@ -65,7 +67,7 @@ impl Places {
 
 impl Viewer {
     pub(super) fn view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        keep_clear(px(STRIP + 10.), window, cx);
+        keep_clear(px(foot(window) + STRIP + 10.), window, cx);
         let places = self.places(window, cx);
         let pictures = self.pictures_in_view(&places, window, cx);
         self.load_next(cx);
@@ -102,16 +104,20 @@ impl Viewer {
             }))
             .children(places.has_tools().then(|| self.tools(&places, window, cx)).into_iter().flatten())
             .children(self.says(&places, cx))
-            .when(places.sheet > 0.01, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top(places.top + px(6.))
-                        .bottom(px(12.))
-                        .right(px(12. - (1. - places.sheet) * SHEET))
-                        .child(self.sheet(places.covered, cx)),
-                )
-            })
+            .children((places.sheet > 0.01).then(|| {
+                // On a phone it lies over the photo, because nothing would be left of that beside it.
+                let (wide, covered) = match places.foot > 0. {
+                    true => (places.whole.width - px(24.), 1.),
+                    false => (px(SHEET - 20.), places.covered),
+                };
+                div()
+                    .absolute()
+                    .top(places.top + px(6.))
+                    .bottom(px(places.foot + 12.))
+                    .right(px(12.) - (wide + px(20.)) * (1. - places.sheet))
+                    .w(wide)
+                    .child(self.sheet(covered, cx))
+            }))
             .children(self.face_menu(window, cx))
             .children(self.editor.clone())
             .into_any_element()
@@ -123,11 +129,13 @@ impl Viewer {
         let full = self.screen.full(window, cx);
         let sheet = self.sheet.at(window, cx) * (1. - full);
         let top = tools_height(window, cx);
-        let side = px(SHEET * sheet);
+        let foot = foot(window);
+        let beside = if foot > 0. { 0. } else { sheet };
+        let side = px(SHEET * beside);
         let alike = follow("alike", f32::from(self.outside.is_some()), USUAL, window, cx).clamp(0., 1.);
         let room = Bounds::new(
             point(px(12.), top + px(6.)),
-            size(whole.width - px(24.) - side, whole.height - top - px(STRIP + 12. + ALIKE * alike)),
+            size(whole.width - px(24.) - side, whole.height - top - px(foot + STRIP + 12. + ALIKE * alike)),
         );
         let room = between(room, screen, full);
         let current = &self.photos[self.index];
@@ -149,8 +157,9 @@ impl Viewer {
             full,
             covered: ((zoom - 1.) * 5.).clamp(0., 1.),
             top,
+            foot,
             sheet,
-            width: (whole.width - side).as_f32() + 20. * sheet,
+            width: (whole.width - side).as_f32() + 20. * beside,
             alike,
             tools: self.screen.tools(window, cx),
             fading,
@@ -282,7 +291,8 @@ impl Viewer {
 
     fn film_bar(&self, places: &Places, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let film: &Entity<Film> = self.film.as_ref().filter(|_| places.has_tools())?;
-        let above = Bounds::new(Point::default(), size(px(places.width), places.whole.height - px(STRIP)));
+        let above =
+            Bounds::new(Point::default(), size(px(places.width), places.whole.height - px(places.foot + STRIP)));
         let (at, wide) = film::place_of_bar(places.photo, above);
         let bar = film.update(cx, |film, cx| film.bar(wide, window, cx));
         Some(div().absolute().left(at.x).top(at.y).opacity(places.tools).child(bar))
@@ -301,12 +311,14 @@ impl Viewer {
         let tools = places.tools;
         let at_bottom = |bottom: f32| div().absolute().left_0().bottom(px(bottom)).w(px(places.width));
         let mut all = vec![
-            div().absolute().top_0().left_0().right_0().opacity(tools).child(self.bar(window, cx)),
-            at_bottom(0.).opacity(tools).child(self.strip(places.width, window, cx)),
+            div().absolute().inset_0().opacity(tools).child(self.bar(window, cx)),
+            at_bottom(places.foot).opacity(tools).child(self.strip(places.width, window, cx)),
         ];
         if places.alike > 0.01 && self.outside.is_some() {
             let bar = self.alike_bar(cx);
-            all.push(at_bottom(STRIP + 2.).flex().justify_center().opacity(tools * places.alike).child(bar));
+            all.push(
+                at_bottom(places.foot + STRIP + 2.).flex().justify_center().opacity(tools * places.alike).child(bar),
+            );
         }
         all
     }
@@ -320,6 +332,15 @@ impl Viewer {
         let color = if self.trouble.is_some() { style.colors.critical } else { style.colors.text };
         let words = div().px(px(14.)).py(px(8.)).rounded(px(12.)).on_glass(glass(px(12.))).child(words);
         let words = words.text_body(&style).text_color(color);
-        Some(div().absolute().bottom(px(STRIP + 14.)).left_0().right_0().flex().justify_center().child(words))
+        Some(
+            div()
+                .absolute()
+                .bottom(px(places.foot + STRIP + 14.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(words),
+        )
     }
 }

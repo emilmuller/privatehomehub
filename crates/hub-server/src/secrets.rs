@@ -5,6 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, ensure};
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use hub_blobs::Key;
 use hub_crypto::{account::AccountKey, password::PasswordServer, secret::new_secret};
 use hub_safe::Safe;
@@ -88,6 +89,11 @@ impl Secrets {
     /// What relays know this hub by when people without an account join a meeting. Links have the other half of it.
     pub fn guests(&self) -> anyhow::Result<[u8; 32]> {
         Ok(*self.key("guests")?.as_bytes())
+    }
+
+    /// What the address of the home's own relay ends in, so that only those can use it who know that.
+    pub fn relay(&self) -> anyhow::Result<String> {
+        Ok(BASE64_URL_SAFE_NO_PAD.encode(&self.key("relay")?.as_bytes()[..16]))
     }
 
     /// Who the AI is in chats. It has an account key like everybody else.
