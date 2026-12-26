@@ -12,7 +12,7 @@ use std::{
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{
-    About, Account, Nudge, Says, follow, is_home, keep, nudge, nudge_all, online, own_folder, run_with, set_badges,
+    About, Account, Nudge, Or, Says, follow, is_home, keep, nudge, nudge_all, online, own_folder, run_with, set_badges,
     shown_in, take_back, window_used_last,
 };
 use hub_calls_ui::Calls;
@@ -438,13 +438,22 @@ fn in_the_corner(chat: &ChatView, last: &Message) -> Nudge {
         _ if last.is_ai => who,
         _ => last.name.clone(),
     };
-    let id = chat.id;
+    let (id, number) = (chat.id, last.number);
+    let reply = move |words: String, cx: &mut App| {
+        let chats = Chats::of(cx);
+        let chats = chats.read(cx);
+        chats.say(id, words.as_str());
+        // Whoever answers has read it.
+        if let Some(number) = number {
+            chats.read(id, number);
+        }
+    };
     Nudge {
         id: format!("chat-{id}").into(),
         about: About::Messages,
         says: Says::from(title, in_short(last), "New message"),
         open: Rc::new(move |cx| page::show_chat(id, cx)),
-        or: None,
+        or: Some(Or::Reply(Rc::new(reply))),
     }
 }
 

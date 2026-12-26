@@ -26,7 +26,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_UI_Shell"] }
+windows = { workspace = true, features = ["Data_Xml_Dom", "UI_Notifications", "Win32_System_Com", "Win32_UI_Shell"] }
 windows-registry.workspace = true
 
 [lints]

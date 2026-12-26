@@ -6,6 +6,11 @@
 //!
 //! Other people may be looking at the screen, or find the list later. So each of them [`Says`] what it is about in three
 //! ways, and the person chooses how much of it there is to read.
+//!
+//! Each comes from the app that it belongs to, such as Messages, and not from the hub as a whole.
+
+#[cfg(windows)]
+mod toast;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,11 +20,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{App, Global, SharedString, SystemNotification, SystemNotificationAction};
-use hub_ui::{Icon, IconPainter};
+use gpui_kit::{App, Global, SharedString};
+use hub_ui::{Icon, Sign};
 use serde::{Deserialize, Serialize};
 
-use crate::{own_folder, windows::app_id};
+use crate::{app_id_of, own_folder, thing};
 
 type Then = Rc<dyn Fn(&mut App)>;
 
@@ -42,6 +47,20 @@ pub enum About {
     App,
     /// Smoke, gas, water and the alarm of the house. Always, too.
     Danger,
+}
+
+impl About {
+    /// The key of the app that it belongs to. Everything else comes from the hub itself.
+    fn app(self) -> Option<&'static str> {
+        match self {
+            Self::Messages => Some("messages"),
+            Self::Mail => Some("mail"),
+            Self::Reminders => Some("calendar"),
+            Self::Assistant => Some("assistant"),
+            Self::Posts => Some("posts"),
+            Self::Attention | Self::Homes | Self::App | Self::Danger => None,
+        }
+    }
 }
 
 /// How much of what comes in can be read on the screen, by anybody who is near it.
@@ -108,8 +127,16 @@ pub struct Nudge {
     pub says: Says,
     /// What a click on it does. Going somewhere brings a window to the front, or opens one.
     pub open: Then,
-    /// A second thing to do without opening the app, such as being told again later.
-    pub or: Option<(SharedString, Then)>,
+    /// A second thing to do without opening the app.
+    pub or: Option<Or>,
+}
+
+#[derive(Clone)]
+pub enum Or {
+    /// A button with this on it, such as for being told again later.
+    Press(SharedString, Then),
+    /// Somebody can answer right there, if the system has that and they can read what they answer to.
+    Reply(Rc<dyn Fn(String, &mut App)>),
 }
 
 /// From this many of one kind on, within a while, they become one.
@@ -120,9 +147,6 @@ const WHILE: Duration = Duration::from_secs(5 * 60);
 const BREATH: Duration = Duration::from_secs(60);
 /// Many of one of these become one that stands for all of them.
 const MERGE: [About; 4] = [About::Messages, About::Mail, About::Assistant, About::Posts];
-/// The id of the button for the second thing to do.
-const OR: &str = "or";
-
 #[derive(Default)]
 struct Nudges {
     /// Those that the system has and when each came up, the newest last.
@@ -134,6 +158,8 @@ struct Nudges {
     chosen: Chosen,
     /// Somebody else has one of these for as long as others see the screen.
     watched: Rc<()>,
+    #[cfg(windows)]
+    toasts: Option<toast::Toasts>,
 }
 
 /// What a person wants on this computer.
@@ -153,30 +179,119 @@ impl Global for Nudges {}
 
 pub(crate) fn init(cx: &mut App) {
     cx.set_global(Nudges::default());
-    cx.set_app_identity(app_id(), "Private Home Hub");
-    if cfg!(windows) {
-        let painter = IconPainter::of(cx);
-        let show = async move {
-            if let Err(error) = show_our_icon(&painter) {
-                tracing::warn!(%error, "notifications have no icon");
-            }
-        };
-        cx.background_executor().spawn(show).detach();
+    listen(cx);
+}
+
+/// What somebody did with one that is up.
+enum Did {
+    Open,
+    Press,
+    Reply(String),
+}
+
+fn answer(tag: &str, did: Did, cx: &mut App) {
+    let Some(nudge) = find(tag, cx) else { return };
+    if let Some(about) = all_of(tag) {
+        forget_kind(about, cx);
+    } else {
+        take_back(&nudge.id, cx);
     }
-    cx.on_system_notification_response(|response, cx| {
-        let Some(nudge) = find(&response.tag, cx) else { return };
-        let then = match (&response.action_id, &nudge.or) {
-            (Some(action), Some((_, then))) if action.as_ref() == OR => then.clone(),
-            _ => nudge.open.clone(),
-        };
-        if let Some(about) = all_of(&response.tag) {
-            forget_kind(about, cx);
-        } else {
-            take_back(&nudge.id, cx);
-        }
-        // Whatever it does may ask for the app, too.
-        cx.defer(move |cx| then(cx));
+    // Whatever it does may ask for the app, too.
+    cx.defer(move |cx| match (did, nudge.or) {
+        (Did::Press, Some(Or::Press(_, then))) => then(cx),
+        (Did::Reply(words), Some(Or::Reply(send))) if !words.trim().is_empty() => send(words, cx),
+        _ => (nudge.open)(cx),
     });
+}
+
+#[cfg(windows)]
+fn listen(cx: &mut App) {
+    use futures::StreamExt as _;
+
+    let (toasts, mut done) = match toast::Toasts::new() {
+        Ok(new) => new,
+        Err(error) => return tracing::warn!(%error, "there are no notifications"),
+    };
+    cx.global_mut::<Nudges>().toasts = Some(toasts);
+    cx.spawn(async move |cx| {
+        while let Some((tag, did)) = done.next().await {
+            let did = match did {
+                toast::Did::Open => Did::Open,
+                toast::Did::Press => Did::Press,
+                toast::Did::Reply(words) => Did::Reply(words),
+            };
+            cx.update(|cx| answer(&tag, did, cx));
+        }
+    })
+    .detach();
+}
+
+#[cfg(not(windows))]
+fn listen(cx: &mut App) {
+    cx.on_system_notification_response(|response, cx| {
+        let did = if response.action_id.is_some() { Did::Press } else { Did::Open };
+        answer(&response.tag, did, cx);
+    });
+}
+
+/// Has the system show it.
+#[cfg(windows)]
+fn put_up(about: About, tag: SharedString, line: Line, or: Option<&Or>, cx: &mut App) {
+    use toast::{Button, From, Manner, Toast};
+
+    let (id, name, icon) = sender(about, cx);
+    let toast = Toast {
+        from: From { id, name, icon, painter: hub_ui::IconPainter::of(cx) },
+        tag,
+        line,
+        manner: match about {
+            About::Danger => Manner::Alarm,
+            About::Messages => Manner::Message,
+            About::Mail => Manner::Mail,
+            About::Reminders => Manner::Reminder,
+            About::Assistant | About::Attention | About::Homes | About::Posts | About::App => Manner::Plain,
+        },
+        button: or.map(|or| match or {
+            Or::Press(label, _) => Button::Press(label.clone()),
+            Or::Reply(_) => Button::Reply,
+        }),
+    };
+    if let Some(toasts) = &cx.global::<Nudges>().toasts {
+        toasts.show(toast);
+    }
+}
+
+#[cfg(not(windows))]
+fn put_up(about: About, tag: SharedString, line: Line, or: Option<&Or>, cx: &mut App) {
+    use gpui_kit::{SystemNotification, SystemNotificationAction};
+
+    let (id, name, _) = sender(about, cx);
+    // It is asked for with each of them.
+    cx.set_app_identity(&id, &name);
+    let button = match or {
+        Some(Or::Press(label, _)) => Some(SystemNotificationAction { id: "press".into(), label: label.clone() }),
+        Some(Or::Reply(_)) | None => None,
+    };
+    let Line { title, words } = line;
+    cx.show_system_notification(SystemNotification { tag, title, body: words, actions: button.into_iter().collect() });
+}
+
+fn put_down(tag: &SharedString, cx: &App) {
+    #[cfg(windows)]
+    if let Some(toasts) = &cx.global::<Nudges>().toasts {
+        toasts.dismiss(tag.clone());
+    }
+    #[cfg(not(windows))]
+    cx.dismiss_system_notification(tag).detach();
+}
+
+/// What the system knows the app by that something comes from, with its name and its icon.
+fn sender(about: About, cx: &mut App) -> (String, SharedString, Icon) {
+    let app = about.app().and_then(|key| Some((key, thing(key, cx)?)));
+    match app {
+        Some((key, app)) if let Sign::Icon(icon) = app.sign => (app_id_of(Some(key)), app.title, icon),
+        _ => (app_id_of(None), "Private Home Hub".into(), Icon::Named("homehub")),
+    }
 }
 
 /// From now on, it goes by what the person who has come in wants.
@@ -186,25 +301,10 @@ pub(crate) fn enter(cx: &mut App) {
     cx.global_mut::<Nudges>().chosen = chosen;
 }
 
-/// Windows only knows the name of the app so far.
-fn show_our_icon(painter: &IconPainter) -> io::Result<()> {
-    let folder = crate::folder().ok_or_else(|| io::Error::other("this user has no folder for app data"))?.join("icons");
-    let picture = painter.png(Icon::Named("homehub"), 96);
-    let picture = picture.ok_or_else(|| io::Error::other("the icon cannot be painted"))?;
-    let path = folder.join("homehub.png");
-    fs::create_dir_all(&folder)?;
-    fs::write(&path, picture)?;
-    #[cfg(windows)]
-    windows_registry::CURRENT_USER
-        .create(format!(r"Software\Classes\AppUserModelId\{}", app_id()))
-        .and_then(|key| key.set_string("IconUri", path.to_string_lossy().as_ref()))
-        .map_err(io::Error::other)?;
-    Ok(())
-}
-
 pub fn nudge(nudge: Nudge, cx: &mut App) {
     let (about, id) = (nudge.about, nudge.id.clone());
-    let Line { title, words } = nudge.says.line(reveals(cx)).clone();
+    let reveals = reveals(cx);
+    let line = nudge.says.line(reveals).clone();
     let nudges = cx.global_mut::<Nudges>();
     if nudges.chosen.off.contains(&about) {
         return;
@@ -221,15 +321,15 @@ pub fn nudge(nudge: Nudge, cx: &mut App) {
     if merges && kind().filter(|(_, since)| since.elapsed() < WHILE).count() >= MANY {
         let alone: Vec<_> = kind().map(|(other, _)| other.id.clone()).collect();
         for id in alone {
-            cx.dismiss_system_notification(&id).detach();
+            put_down(&id, cx);
         }
         return show_together(about, cx);
     }
     if calm {
         return;
     }
-    let actions = nudge.or.iter().map(|(label, _)| SystemNotificationAction { id: OR.into(), label: label.clone() });
-    cx.show_system_notification(SystemNotification { tag: id, title, body: words, actions: actions.collect() });
+    let or = nudge.or.as_ref().filter(|or| matches!(or, Or::Press(..)) || reveals == Reveals::Everything);
+    put_up(about, id, line, or, cx);
 }
 
 /// Several of one kind that come up at the same moment, as one.
@@ -278,8 +378,8 @@ fn show_together(about: About, cx: &mut App) {
     let nudges = cx.global_mut::<Nudges>();
     nudges.together.insert(about, Instant::now());
     let all = nudges.up.iter().rev().map(|(nudge, _)| nudge).filter(|nudge| nudge.about == about);
-    let Line { title, words } = together(about, all.map(|nudge| &nudge.says), reveals);
-    cx.show_system_notification(SystemNotification { tag: tag_of(about), title, body: words, actions: Vec::new() });
+    let line = together(about, all.map(|nudge| &nudge.says), reveals);
+    put_up(about, tag_of(about), line, None, cx);
 }
 
 /// One for all of a kind, the newest first: who they are from, or what they say if all are from the same.
@@ -341,7 +441,7 @@ pub fn take_back(id: &str, cx: &mut App) {
     let Some(at) = nudges.up.iter().position(|(nudge, _)| nudge.id == id) else { return };
     let about = nudges.up.remove(at).0.about;
     if !nudges.together.contains_key(&about) {
-        cx.dismiss_system_notification(id).detach();
+        put_down(&SharedString::from(id.to_owned()), cx);
     } else if !nudges.up.iter().any(|(nudge, _)| nudge.about == about) {
         forget_kind(about, cx);
     }
@@ -351,10 +451,10 @@ fn forget_kind(about: About, cx: &mut App) {
     let nudges = cx.global_mut::<Nudges>();
     let gone: Vec<_> = nudges.up.extract_if(.., |(nudge, _)| nudge.about == about).map(|(nudge, _)| nudge.id).collect();
     if nudges.together.remove(&about).is_some() {
-        cx.dismiss_system_notification(&tag_of(about)).detach();
+        put_down(&tag_of(about), cx);
     } else {
         for id in gone {
-            cx.dismiss_system_notification(&id).detach();
+            put_down(&id, cx);
         }
     }
 }

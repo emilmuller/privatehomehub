@@ -67,7 +67,7 @@ mod windows {
     use std::{rc::Rc, sync::Arc};
 
     use gpui_kit::{App, Global};
-    use hub_app::{About, Account, Badges, Nudge, Says, nudge, take_back, when_badges, when_none_is_left};
+    use hub_app::{About, Account, Badges, Nudge, Or, Says, nudge, take_back, when_badges, when_none_is_left};
     use hub_ui::clock_icon;
     use tokio::sync::mpsc;
     use tray_icon::{
@@ -181,7 +181,7 @@ mod windows {
                             about: About::App,
                             says: Says::openly("Still running in the system tray", words),
                             open: Rc::new(desk::open_hub),
-                            or: Some(("Quit".into(), Rc::new(commands::quit))),
+                            or: Some(Or::Press("Quit".into(), Rc::new(commands::quit))),
                         },
                         cx,
                     );
