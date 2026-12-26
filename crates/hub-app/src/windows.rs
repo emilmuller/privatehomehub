@@ -55,6 +55,8 @@ fn mark() -> Option<SharedString> {
 const TAB: f32 = 28.;
 /// How many closed tabs and windows can come back.
 const CLOSED: usize = 20;
+/// How long a window has not moved when it has found its place.
+const SETTLED: Duration = Duration::from_millis(200);
 
 type Make = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 /// Says how a home has arranged the page that this is.
@@ -592,11 +594,30 @@ fn bounds_of(window: AnyWindowHandle, cx: &mut App) -> Option<Bounds<Pixels>> {
 
 /// Remembers where this window is, now and whenever it moves.
 pub fn remember_window<V: 'static>(name: SharedString, window: &mut Window, cx: &mut Context<V>) -> Subscription {
+    observe_place(window, cx, move |_, place, cx| {
+        cx.global_mut::<Places>().windows.insert(name.to_string(), place);
+        save_soon(cx);
+    })
+}
+
+/// Hears where a window is once it stays there. X11 gives a window the size of the screen a moment before it says that the
+/// window fills the screen, and that size is not one to come back to.
+fn observe_place<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    then: impl Fn(&mut V, Place, &mut Context<V>) + 'static,
+) -> Subscription {
+    let (then, mut settling) = (Rc::new(then), Task::ready(()));
     cx.observe_window_bounds(window, move |_, window, cx| {
-        if let Some(place) = Place::of(window) {
-            cx.global_mut::<Places>().windows.insert(name.to_string(), place);
-            save_soon(cx);
-        }
+        let then = then.clone();
+        settling = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(SETTLED).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Some(place) = Place::of(window) {
+                    then(this, place, cx);
+                }
+            });
+        });
     })
 }
 
@@ -892,9 +913,19 @@ fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &
     cx.spawn(async move |cx| _ = opening.show(cx).await).detach();
 }
 
+/// X11 only lets a window fill the screen once people can see it, and forgets that it was asked before.
+fn fill_screen(at: WindowBounds, window: &mut Window) {
+    match at {
+        WindowBounds::Fullscreen(_) if !window.is_fullscreen() => window.toggle_fullscreen(),
+        WindowBounds::Maximized(_) if !window.is_maximized() => window.zoom_window(),
+        _ => {}
+    }
+}
+
 /// A window on its way. It is there, but nobody sees it.
 struct Opening {
     first: Thing,
+    at: WindowBounds,
     window: Task<Option<AnyWindowHandle>>,
     arrival: Arrival,
 }
@@ -932,7 +963,7 @@ impl Opening {
                 None
             }
         });
-        Some(Self { first, window, arrival })
+        Some(Self { first, at, window, arrival })
     }
 
     /// One that somebody had open before.
@@ -947,7 +978,7 @@ impl Opening {
 
     /// Gives back its window, which may take a moment longer until it is in front.
     async fn show(self, cx: &mut gpui_kit::AsyncApp) -> Option<AnyWindowHandle> {
-        let Self { first, window, arrival } = self;
+        let Self { first, at, window, arrival } = self;
         let opened = window.await;
         hub_ui::mark("the page is drawn, and waits for what it shows");
         arrival.complete(cx).await;
@@ -957,6 +988,9 @@ impl Opening {
             if let Some(window) = opened {
                 let _ = window.update(cx, |_, window, cx| {
                     window.activate_window();
+                    if cfg!(target_os = "linux") {
+                        fill_screen(at, window);
+                    }
                     for then in then {
                         then(window, cx);
                     }
@@ -1357,7 +1391,7 @@ struct HubWindow {
     /// What the taskbar shows for it: the picture, what it belongs to, and how large everything is on this screen.
     signed: Option<(Sign, SharedString, f32, IconLook)>,
     _follows: Follows,
-    _others: [Subscription; 5],
+    _others: [Subscription; 6],
 }
 
 /// How wide a tab is if there is no room for more.
@@ -1409,16 +1443,14 @@ impl HubWindow {
             keep_on_top(true, window);
         }
         before_closing(window, cx, can_close);
-        let moved = cx.observe_window_bounds(window, |this, window, cx| {
-            if let Some(place) = Place::of(window) {
-                this.place = Some(place);
-                let name = this.shown().made.place_name(&this.shown().key);
-                cx.global_mut::<Places>().windows.insert(name, place);
-                save_soon(cx);
-            }
-            // Another screen may want it in another size.
-            this.show_sign(window, cx);
+        let moved = observe_place(window, cx, |this: &mut Self, place, cx| {
+            this.place = Some(place);
+            let name = this.shown().made.place_name(&this.shown().key);
+            cx.global_mut::<Places>().windows.insert(name, place);
+            save_soon(cx);
         });
+        // Another screen may want it in another size.
+        let signs = cx.observe_window_bounds(window, |this, window, cx| this.show_sign(window, cx));
         let lists = hub_ui::observe_lists(window, cx, |this, window, cx| {
             let Some(shown) = this.tabs.get(this.active) else { return };
             let name = shown.made.place_name(&shown.key);
@@ -1446,7 +1478,7 @@ impl HubWindow {
             place: Place::of(window),
             signed: None,
             _follows: Style::follow_system(window, cx),
-            _others: [faces, lists, moved, cx.observe_global::<HubIs>(|_, cx| cx.notify()), follow_window(window, cx)],
+            _others: [faces, lists, moved, signs, cx.observe_global::<HubIs>(|_, cx| cx.notify()), follow_window(window, cx)],
         }
     }
 
