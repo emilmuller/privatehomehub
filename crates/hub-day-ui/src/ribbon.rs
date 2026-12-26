@@ -2,10 +2,13 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, Hsla, Pixels, Size, Window, div, point, px, relative};
-use hub_calendar_ui::{Plan, Tint, board::about, day, open_event, show_family};
+use hub_calendar_ui::{Tint, board::about, day, open_event, show_family};
 use hub_client::protocol::{Person, calendar::Look};
 use hub_ui::{ActiveStyle, Avatar, HomeTile, StyledText, region, tile_name};
-use hub_views::hours::span;
+use hub_views::{
+    calendar::plans::Plan,
+    hours::{Scale, span},
+};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -22,35 +25,10 @@ const HOURS: Pixels = px(18.);
 const ROW: Pixels = px(17.);
 const ROOMY: Pixels = px(28.);
 
-/// The hours that are shown.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Hours {
-    first: f32,
-    last: f32,
-}
-
-impl Hours {
-    /// When people are awake, and more if something is on at night.
-    fn around(spans: impl Iterator<Item = (f32, f32)>) -> Self {
-        spans.fold(Self { first: 7., last: 23. }, |Self { first, last }, (from, until)| Self {
-            first: first.min(from.floor()),
-            last: last.max(until.ceil()).min(24.),
-        })
-    }
-
-    /// How far across an hour is, from 0 to 1.
-    fn across(&self, hour: f32) -> f32 {
-        ((hour - self.first) / (self.last - self.first)).clamp(0., 1.)
-    }
-
-    /// Those that are written below the line. One at its end would stick out.
-    fn written(&self) -> impl Iterator<Item = (i8, f32)> + use<> {
-        let all = *self;
-        (0..24_i8)
-            .step_by(4)
-            .map(move |hour| (hour, all.across(f32::from(hour))))
-            .filter(|(_, at)| (0.03..0.97).contains(at))
-    }
+/// The hours that are written below the line. One at its end would stick out.
+fn written(scale: Scale) -> impl Iterator<Item = (i8, f32)> {
+    let all = (0..24_i8).step_by(4).map(move |hour| (hour, scale.x(f32::from(hour))));
+    all.filter(|(_, at)| (0.03..0.97).contains(at))
 }
 
 /// Everything that is on, and when. What lasts all day says nothing about when.
@@ -77,7 +55,7 @@ pub fn schedule(today: &Today, room: Size<Pixels>, cx: &App) -> Option<AnyElemen
     let most = (height / ROW).floor().max(1.) as usize;
     let row = (height / people.len().min(most) as f32).floor().clamp(ROW, ROOMY);
     let plans = plans(today, cx);
-    let hours = Hours::around(plans.iter().map(|(_, when)| *when));
+    let hours = Scale::around(plans.iter().map(|(_, when)| *when), 1.);
     let face = row - px(3.);
     let face = face.min(px(22.));
     let gap = px(10.);
@@ -103,7 +81,7 @@ pub fn schedule(today: &Today, room: Size<Pixels>, cx: &App) -> Option<AnyElemen
 }
 
 /// The day of one person. A click on something that is on opens that.
-fn line(today: &Today, plans: &[(Plan, (f32, f32))], whose: Uuid, hours: Hours, cx: &App) -> Div {
+fn line(today: &Today, plans: &[(Plan, (f32, f32))], whose: Uuid, hours: Scale, cx: &App) -> Div {
     let style = cx.style();
     let light = style.colors.text;
     let (now, day) = (ZonedDateTime::now(), today.date());
@@ -112,7 +90,7 @@ fn line(today: &Today, plans: &[(Plan, (f32, f32))], whose: Uuid, hours: Hours, 
         let is_over = plan.occurrence.ends_at <= now.timestamp();
         let color = if is_over { light.opacity(0.42) } else { Tint::of(&plan.color, &style).plain };
         let it = plan.occurrence.clone();
-        let (from, until) = (hours.across(*from), hours.across(*until));
+        let (from, until) = (hours.x(*from), hours.x(*until));
         div()
             .id((gpui_kit::ElementId::from(gpui_kit::SharedString::from(whose.to_string())), index.to_string()))
             .group("on")
@@ -154,18 +132,18 @@ fn line(today: &Today, plans: &[(Plan, (f32, f32))], whose: Uuid, hours: Hours, 
 }
 
 /// Where it is now on the line, if it is on it.
-fn now(today: &Today, hours: Hours) -> Option<f32> {
+fn now(today: &Today, hours: Scale) -> Option<f32> {
     let now = ZonedDateTime::now();
     let at = f32::from(now.hour()) + f32::from(now.minute()) / 60.;
-    let is_there = today.date() == now.date() && (hours.first..=hours.last).contains(&at);
-    is_there.then(|| hours.across(at))
+    let is_there = today.date() == now.date() && (f32::from(hours.first)..=f32::from(hours.last)).contains(&at);
+    is_there.then(|| hours.x(at))
 }
 
 /// The hours, below where they are on the line.
-fn below(hours: Hours, cx: &App) -> Div {
+fn below(hours: Scale, cx: &App) -> Div {
     const WIDE: Pixels = px(48.);
     let style = cx.style();
-    let names = hours.written().map(|(hour, at)| {
+    let names = written(hours).map(|(hour, at)| {
         div()
             .absolute()
             .left(relative(at))
@@ -189,19 +167,4 @@ fn mark(across: f32, cx: &App) -> Div {
     let dot = div().absolute().top_0().left_0().size(DOT).rounded_full().bg(color);
     let line = div().absolute().top_0().bottom_0().left((DOT - px(2.)) / 2.).w(px(2.)).rounded_full().bg(color);
     div().absolute().left(relative(across)).top(-DOT / 2.).bottom_0().ml(-DOT / 2.).w(DOT).child(line).child(dot)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_line_has_all_that_is_on() {
-        let day = Hours::around([(9., 10.), (18., 20.)].into_iter());
-        assert_eq!(day, Hours { first: 7., last: 23. });
-        assert_eq!(day.across(15.), 0.5);
-        assert_eq!(day.written().map(|(hour, _)| hour).collect::<Vec<_>>(), [8, 12, 16, 20]);
-        let long = Hours::around([(5.5, 6.), (22., 24.)].into_iter());
-        assert_eq!(long, Hours { first: 5., last: 24. });
-    }
 }

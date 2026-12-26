@@ -698,6 +698,9 @@ impl Thread {
         if talk.shown.kind == ConversationKind::Idea {
             ideas::finished(&account, talk.shown.id, &answer).await?;
         }
+        if talk.shown.kind == ConversationKind::Task {
+            ideas::came_of(&account, talk.shown.id, &answer).await?;
+        }
         if talk.shown.task.is_some() {
             tasks::finished(&account, talk).await?;
         }
@@ -740,6 +743,9 @@ impl Thread {
         let is_idea = talk.shown.kind == ConversationKind::Idea;
         if is_idea {
             ideas::finished(&self.account, talk.shown.id, "").await?;
+        }
+        if talk.shown.kind == ConversationKind::Task {
+            ideas::came_of(&self.account, talk.shown.id, "").await?;
         }
         if talk.shown.task.is_some() {
             self.account.emit(AiEvent::SchedulesChanged);

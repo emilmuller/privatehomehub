@@ -2,9 +2,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Part, Section, go_to};
 use hub_client::protocol::front::{ChosenBy, HomeKind, HomeThing, Wish};
-use hub_day_ui::{Front, why};
+use hub_day_ui::Front;
 use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Button, Card, Icon, Segmented, StyledText, heading, on_desktop, on_off, page, row, switch};
+use hub_views::home::why;
 use hub_widgets_ui::{SHOW_WIDGETS, WIDGETS, Widgets, for_you};
 
 use uuid::Uuid;

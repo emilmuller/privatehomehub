@@ -8,7 +8,7 @@ use hub_calendar_ui::{Everybody, next_for_everybody};
 use hub_client::protocol::{
     Person,
     day::{Brief, Day},
-    notices::{Does, Notice, Press, PressNotice, TakeBack, WantNotices, Weight},
+    notices::{Does, Notice, Press, PressNotice, TakeBack, Thing, WantNotices, Weight},
     weather::Forecast,
 };
 use hub_ui::{
@@ -24,6 +24,11 @@ const TICK: Duration = Duration::from_secs(20);
 /// Some things become true because time goes by, such as that a chore is late. So many ticks until the hub is asked.
 const LOOK_AGAIN: u32 = 15;
 
+/// The kind of what the assistant suggests, which waits for a yes.
+pub const SUGGESTION: &str = "assistant:suggestion";
+/// What the hub says as well once it knows.
+const IS_AT_IT: &str = "The assistant is working on it";
+
 pub struct Today {
     day: Option<Day>,
     /// The words on the screen. They stay for as long as they are true.
@@ -35,6 +40,8 @@ pub struct Today {
     light: Days,
     /// What somebody has just settled or waved off, and from which answer on the hub knows it.
     settled: HashMap<String, Option<u64>>,
+    /// Those of them that the assistant does something about now, and what that is.
+    begun: HashMap<String, SharedString>,
     /// What went wrong with a notice.
     trouble: Option<(String, SharedString)>,
     asked: u64,
@@ -90,6 +97,7 @@ impl Today {
             forecast: Loaded::Loading,
             light: Days::default(),
             settled: HashMap::new(),
+            begun: HashMap::new(),
             trouble: None,
             asked: 0,
             answered: 0,
@@ -119,6 +127,7 @@ impl Today {
         }
         self.answered = number;
         self.settled.retain(|_, known_from| known_from.is_none_or(|from| number < from));
+        self.begun.retain(|id, _| self.settled.contains_key(id));
         if day.brief.facts != self.brief.facts || self.brief.pieces.is_empty() {
             (self.brief, self.better) = (day.brief.clone(), None);
         } else if day.brief.pieces != self.brief.pieces {
@@ -184,6 +193,21 @@ impl Today {
         all.filter(|notice| !self.settled.contains_key(&notice.id)).cloned().collect()
     }
 
+    /// The same for the place that they are about. What somebody has just said yes to stays there, and says that it is
+    /// being done.
+    pub fn notices_about(&self, thing: &Thing) -> Vec<Notice> {
+        let all = self.day.iter().flat_map(|day| &day.notices);
+        let its = all.filter(|notice| notice.about.as_ref() == Some(thing));
+        let now = |notice: &Notice| match (self.begun.get(&notice.id), self.settled.contains_key(&notice.id)) {
+            (Some(what), true) => {
+                Some(Notice { title: what.to_string(), text: IS_AT_IT.into(), presses: vec![], ..notice.clone() })
+            }
+            (None, true) => None,
+            (_, false) => Some(notice.clone()),
+        };
+        its.filter_map(now).collect()
+    }
+
     /// The same without what is private, because anybody in the room can read what is on Home.
     pub fn for_all_eyes(&self) -> Vec<Notice> {
         self.notices().into_iter().filter(|notice| !notice.private).collect()
@@ -227,6 +251,9 @@ impl Today {
             return online(cx, async move { session.press_notice(&wish).await }).detach();
         }
         let answer = online(cx, async move { session.press_notice(&wish).await });
+        if notice.kind == SUGGESTION {
+            self.begun.insert(id.clone(), press.label.clone().into());
+        }
         self.settle(id.clone(), cx);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -318,6 +345,7 @@ impl Today {
     fn failed(&mut self, id: String, error: &hub_client::Error, cx: &mut Context<Self>) {
         let words = failure(error, cx);
         self.settled.remove(&id);
+        self.begun.remove(&id);
         self.trouble = Some((id, words));
         cx.notify();
     }

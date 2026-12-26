@@ -94,10 +94,12 @@ flowchart LR
     papersui --> calendarui
     server --> posts[hub-posts]
     posts --> files
+    posts --> wiki
     files --> talk[hub-talk]
     talk --> homes
     desktop --> postsui[hub-posts-ui]
     postsui --> filesui
+    postsui --> dayui
     filesui --> talkui[hub-talk-ui]
     calendarui --> filesui
     files --> calendar
@@ -435,7 +437,7 @@ The app is a program for a computer and not a website in a window. Somebody who 
 
 - **A button says what comes.** It has words, or an icon that every program uses for the same thing, such as a magnifying glass. There is no button with an "i". What there is to know about something opens from its name, and what can be done with it opens from "More", the three dots, as a list of words.
 - **Everything has the same menu in every place.** The three dots over a chat and a right click on it in the list offer the same, and both come from one function. `right_click_menu` brings it to a row or a card, and one without it is not finished.
-- **Nothing slides over a page or dims it.** A choice opens a menu (`menu`, `flyout`). A menu with more than 25 entries gets a search by itself, so a list of everything is fine there. Anything bigger opens a small window next to the click (`open_beside`, `open_one_beside`), which people can move away, or a dialog that waits for an answer (`open_dialog`).
+- **Nothing slides over a page or dims it.** A choice opens a menu (`menu`). A menu with more than 25 entries gets a search by itself, so a list of everything is fine there. What is more than a list, such as emoji or a few fields, opens in a `flyout`, which points at its button with an arrow, and what there is to know about a name on a card (`Peek`), which does the same. Glass never lies on glass, so fields and buttons there have a plain ground (`Style::on_glass`). Anything bigger opens a small window next to the click (`open_beside`, `open_one_beside`), which people can move away, or a dialog that waits for an answer (`open_dialog`).
 - **A list is beside the page and says where somebody is.** It never appears and disappears by itself.
 - **A list stays as it is when something in it is selected.** The row is marked, and what it is about shows beside the list. `ListKeys` in `hub-ui` brings the keys to any list: arrows, Home, End, letters, Enter, F2, Delete, Escape and the menu key, and the arrows to the left and right for rows below others. `over` takes the rows as whatever the page calls them, and `from_anywhere` adds Alt with an arrow for lists of chats, where the keys are in the text. The whole list is one stop for Tab, and its selected row is blue while it has the keys. A right click is about the row under the pointer and selects nothing.
 - **There is no Back button in the middle of a window.** Something that opens from a list or from the settings has a window of its own (`open_one_beside`, `open_dialog`) or stands beside the list. A page below another says so with its path (`Toolbar::inside`), such as "Albums › Summer". Only in a window that is too narrow for both, what is selected takes the place of the list, with a way back.
@@ -1297,6 +1299,8 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **Acting first.** Now and then a small model sees what is new, the calendar of the next four weeks, the few things that are planned for the half year after that, every day ahead in the tables of the home (`hub-index/src/ahead.rs`), and what is known about the person, and names one thing that is worth getting ready, or nothing (`initiative.rs`). The AI looks into it in a conversation where it can read everything, and ends with a suggestion with one button, with a report of what it did, or silently (`ideas.rs`). The small model does that work too, and what suggestions cost for everyone at home together stops at a part of the monthly limit (`Pace::share`). It may look up a few things on the web (a page counts once, a search twice, eight in all). A suggestion comes with a plan. After a press the AI goes on with that plan alone, without everything it has read. Suggestions and reports are a `Notice`, next to everything else that the hub noticed.
 
+**Acting at once.** What somebody writes for everyone at home does not wait for the next look (`Agents::heard`). The small model gets it with the same facts and says whether something follows from it. If so, it goes on as above, and the idea says what it is `about`. This has a limit of its own for each day (`MOST_HEARD`) and pauses of its own, and doesn't count toward the pace of the rest. It is always the AI of the household that does this, so it happens once, whoever is at home, and nothing private can get into it.
+
 **Autonomy.** How much of that it does is a setting with four levels, from "Only when asked" to "Works freely". A new home begins with "Suggests", where it changes nothing before a yes. From "Helps out" on, a tool that changes something works without being asked if it says in which `Area` it does so (`Job::UNASKED`), if nobody wants to be asked there, and if the hub can undo it. Below "Works freely" it only adds things and fills in what is empty, and leaves what people entered as it is (`Work::may_replace`). Each person chooses for their own things, and the owner for what everyone shares and the highest level for anyone. The levels also set how often it looks for something, whether it does so at night, and which part of the monthly limit that may use (`Pace`). Two unwanted ideas in a row begin a pause, and five wanted ones out of six make the page offer the next level.
 
 **What comes in** (`handling.rs`). People can let the AI handle everything new at one place, such as a mailbox, and then hear only of what matters. The switch belongs to a `Topic`, the same word that says in the wiki what an instruction applies to, so what somebody has written down for all mail and for this mailbox is what the AI goes by. There is no other place for such wishes.
@@ -1756,6 +1760,10 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 - A note is removed automatically when it is of no use any more. The author chooses a time, or that it stays, or leaves that to the assistant. Then the small model reads the note and says until when it makes sense, and why, in a few words (`stays.rs`). Both are shown on the note, and the author can choose something else. What it cannot tell stays. Without an AI every note stays until somebody removes it.
 - `GET /posts` has no notes in it, `GET /wall` has nothing else. In the app there is one `Notes` for the page, the widget and Home, and `note::paper` draws a note in whatever room it gets: the fewer words, the larger they are, so that a note can be read from a few steps away.
 - The assistant can read, write, change, remove and restore notes (`wall.*` in `deeds.rs`).
+
+**What follows from a post or a note**, the assistant finds out at once: when somebody writes that the oat milk is gone, "Add oat milk" is on the note a moment later. `hub-posts` tells of every post and note that somebody at home writes and of what is over (`News`), and `Agents::heard` does the rest, see "Acting first". What other homes write is not part of it, because nobody there decides what is done here. A suggestion or a report about a post is a `Notice` whose `about` is the post, so the app shows it on the post itself (`offered_about` in `hub-day-ui`). After a yes, it says there that the assistant is working on it, and then what came of it, with Undo (`came_of`). A suggestion that nobody has answered ends with the note. What people want done with posts in general, they write down as instructions for "Posts and notes" (`topics.rs`).
+
+**Before a post goes to other homes**, the app asks the hub whether it is meant for them (`before_sharing` in `hub-app`), for a new post and for one that is edited. The outbox does that once the photos are on the hub and before anything is written. If it doesn't look right, somebody can share it only at home or make a note of it instead. If they go back, the words are in the field again.
 
 ## Backups
 

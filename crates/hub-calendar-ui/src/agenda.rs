@@ -2,6 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
 use hub_client::protocol::calendar::Occurrence;
 use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, page_column, pt, region, wide};
+use hub_views::calendar::ahead::done;
 use jiff::civil::Date;
 
 use crate::{
@@ -9,7 +10,7 @@ use crate::{
     month::event,
     page::{CalendarPage, Tints},
     photos::{share, strip},
-    tasks::{circle, done, faces},
+    tasks::{circle, faces},
     words,
 };
 

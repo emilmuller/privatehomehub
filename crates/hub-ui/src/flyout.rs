@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::component::{Selectable, popover::Popover};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Bounds, ElementId, FocusHandle, Pixels, Window, canvas, div, point, px};
+use gpui_kit::{Anchor, App, Bounds, Div, ElementId, FocusHandle, Pixels, Window, canvas, div, point, px};
 
 use crate::{
     OnGlass,
@@ -18,7 +18,12 @@ const RADIUS: Pixels = px(20.);
 /// How far what is on it is from its edge.
 const INSET: Pixels = px(16.);
 /// How far it is from the button. The arrow is there.
-const APART: Pixels = px(12.);
+pub(crate) const APART: Pixels = px(12.);
+
+/// What such a small window is drawn on, with its arrow to `button`.
+pub(crate) fn sheet(button: Option<Bounds<Pixels>>) -> Div {
+    div().rounded(RADIUS).on_glass(glass(RADIUS).thick(0.6).points_at(button))
+}
 
 /// Where the button is in the window, since it was drawn first.
 type Place = Rc<Cell<Option<Bounds<Pixels>>>>;
@@ -36,9 +41,9 @@ pub struct Flyout {
 
 /// Something small that floats next to what opened it and goes away with a click elsewhere or with Escape.
 ///
-/// It lies under the middle of `trigger` if `anchor` says so, or as close to that as the window has room, so one of
-/// [`Anchor::TopCenter`] and [`Anchor::BottomCenter`] is right. `trigger` is usually a [`Button`](crate::Button). `content` is drawn again every time, so it should not create
-/// entities.
+/// `anchor` is [`Anchor::TopCenter`], or [`Anchor::BottomCenter`] for one above its button. Where the window has no room it
+/// moves aside, and its arrow stays at the button. `trigger` is usually a [`Button`](crate::Button). `content` is drawn
+/// again every time, so it should not create entities.
 pub fn flyout<E: IntoElement>(
     id: impl Into<ElementId>,
     trigger: impl Selectable + IntoElement + 'static,
@@ -53,8 +58,7 @@ pub fn flyout<E: IntoElement>(
             Popover::new(id).trigger(trigger).anchor(anchor).offset(APART).appearance(false).content(
                 move |_, window, cx| {
                     let button = place.get();
-                    let sheet = glass(RADIUS).thick(0.6).points_at(button);
-                    let sheet = div().rounded(RADIUS).on_glass(sheet).p(INSET);
+                    let sheet = sheet(button).p(INSET);
                     let opener = button.map_or(Opener::beside(point(0.5, 0.)), Opener::at);
                     on_glass(cx, |cx| sheet.child(content(window, cx)).pops_out_of(opener, "popover"))
                 },
