@@ -22,8 +22,12 @@ use crate::{
 pub(crate) const GAP: Pixels = px(8.);
 /// Between those that share one ground.
 const IN_GROUP: Pixels = px(1.);
-/// A field to search in is no narrower than this.
-const LEAST_TO_SEARCH: Pixels = px(130.);
+/// A field to search in is no narrower than this, so that what it says can be read.
+const LEAST_TO_SEARCH: Pixels = px(196.);
+/// Not even where there is no room for anything else.
+const SHORTEST_TO_SEARCH: Pixels = px(110.);
+/// The line between the parts of a group.
+const LINE: Pixels = px(1.);
 
 /// How something is on a bar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -58,21 +62,28 @@ enum Has {
     Words(Button),
     /// The names of all views, instead of which one button says the picked one.
     Views(Segmented),
+    /// A field that is `width` wide where there is room.
+    Room,
+    /// [`Tools`] that share one ground.
+    Several(Vec<Tool>),
     Nothing,
 }
 
 impl Tool {
-    pub fn new<T: IntoElement + 'static>(tool: T) -> Self {
+    pub fn new<T: IntoElement + 'static>(mut tool: T) -> Self {
+        let it: &mut dyn Any = &mut tool;
+        let several = it.downcast_mut::<Tools>().map(|tools| std::mem::take(&mut tools.0));
         let it: &dyn Any = &tool;
         let (button, menu) = (it.downcast_ref::<Button>(), it.downcast_ref::<Menu>());
         let (views, flyout) = (it.downcast_ref::<Segmented>(), it.downcast_ref::<Flyout>());
         let opener = button.or(menu.and_then(Menu::button));
         let is_colored = opener.is_some_and(Button::is_colored);
         let id = button.map(Button::id).or(menu.map(Menu::id)).or(views.map(Segmented::id)).cloned();
-        let has = match (opener.or(flyout.and_then(Flyout::button)), views) {
-            (Some(button), _) => Has::Words(button.clone()),
-            (None, Some(views)) => Has::Views(views.clone()),
-            (None, None) => Has::Nothing,
+        let has = match (opener.or(flyout.and_then(Flyout::button)), views, several) {
+            (Some(button), ..) => Has::Words(button.clone()),
+            (_, Some(views), _) => Has::Views(views.clone()),
+            (.., Some(tools)) => Has::Several(tools),
+            _ => Has::Nothing,
         };
         let (is_quiet, is_on_ground) = (opener.is_some_and(Button::is_quiet), !is_colored && id.is_some());
         let draw = |mut tool: T, look| {
@@ -93,9 +104,15 @@ impl Tool {
     }
 
     /// It would like to be this wide, and gets narrower before anything else does.
-    pub fn makes_room(mut self, width: Pixels) -> Self {
-        self.width = Some(width);
-        self
+    pub fn makes_room(self, width: Pixels) -> Self {
+        Self { width: Some(width), has: Has::Room, ..self }
+    }
+
+    fn draw(self, look: Look) -> AnyElement {
+        match self.has {
+            Has::Several(tools) => Tools(tools).into_any_element(),
+            _ => (self.draw)(look),
+        }
     }
 
     /// What the ground of a group is called that begins with this.
@@ -110,12 +127,14 @@ impl Tool {
 
     /// Finds out how wide it is, for which it can be necessary to draw it already.
     fn measure(&mut self, window: &mut Window, cx: &mut App) {
-        if self.width.is_some() {
-            self.takes = [LEAST_TO_SEARCH; 2];
-            return;
-        }
+        self.folded = Some(false);
         let looks = [false, true].map(|folded| Look { in_group: self.is_on_ground, folded: Some(folded) });
-        self.takes = match &self.has {
+        self.takes = match &mut self.has {
+            Has::Room => [LEAST_TO_SEARCH, SHORTEST_TO_SEARCH],
+            Has::Several(tools) => {
+                tools.iter_mut().for_each(|tool| tool.measure(window, cx));
+                Default::default()
+            }
             Has::Words(button) if button.is_only_icon() => [cx.style().metrics.tool_height; 2],
             Has::Words(button) => looks.map(|look| {
                 let mut button = button.clone();
@@ -138,34 +157,51 @@ impl Tool {
     }
 
     fn takes(&self) -> Pixels {
-        self.takes[usize::from(self.folded == Some(true))]
+        match &self.has {
+            Has::Several(tools) if share_ground(tools) => {
+                let between = (LINE + IN_GROUP * 2.) * tools.len().saturating_sub(1) as f32;
+                tools.iter().map(Tool::takes).sum::<Pixels>() + between
+            }
+            Has::Several(tools) => takes(tools) - GAP,
+            _ => self.takes[usize::from(self.folded == Some(true))],
+        }
+    }
+
+    /// Folds what `goes`.
+    fn fold(&mut self, goes: fn(&Has) -> bool) {
+        if let Has::Several(tools) = &mut self.has {
+            tools.iter_mut().for_each(|tool| tool.fold(goes));
+        } else if goes(&self.has) {
+            self.folded = Some(true);
+        }
     }
 }
 
 /// Folds as many of these as it takes for all of them to be no wider than `room`. Whatever only says what an icon shows as
-/// well goes first, then the names of the views, and the main action last.
+/// well goes first, then the names of the views, then the main action, and a field to search in last.
 pub(crate) fn fit(mut parts: [&mut Vec<Tool>; 3], room: Pixels, window: &mut Window, cx: &mut App) {
-    for tool in parts.iter_mut().flat_map(|tools| tools.iter_mut()) {
-        tool.measure(window, cx);
-        tool.folded = Some(false);
-    }
-    let steps: [fn(&Has) -> bool; 3] = [
+    parts.iter_mut().flat_map(|tools| tools.iter_mut()).for_each(|tool| tool.measure(window, cx));
+    let steps: [fn(&Has) -> bool; 4] = [
         |has| matches!(has, Has::Words(button) if !button.is_colored()),
         |has| matches!(has, Has::Views(_)),
         |has| matches!(has, Has::Words(button) if button.is_colored()),
+        |has| matches!(has, Has::Room),
     ];
     for goes in steps {
         if parts.iter().map(|tools| takes(tools)).sum::<Pixels>() <= room {
             return;
         }
-        for tool in parts.iter_mut().flat_map(|tools| tools.iter_mut()).filter(|tool| goes(&tool.has)) {
-            tool.folded = Some(true);
-        }
+        parts.iter_mut().flat_map(|tools| tools.iter_mut()).for_each(|tool| tool.fold(goes));
     }
     let over = parts.iter().map(|tools| takes(tools)).sum::<Pixels>() - room; // TEMPORARY
     if over > px(0.) {
         eprintln!("BAR over {over:?} at {:?}", window.viewport_size());
     }
+}
+
+/// Whether all of these stand on the same piece of glass.
+fn share_ground(tools: &[Tool]) -> bool {
+    !tools.is_empty() && tools.iter().all(|tool| tool.is_on_ground)
 }
 
 /// How wide these are together, with the gap before each group.
@@ -187,9 +223,10 @@ fn group(tools: Vec<Tool>, is_parted: bool, style: &Style) -> Div {
     let mut drawn = Vec::new();
     for tool in tools {
         if is_parted && !drawn.is_empty() {
-            drawn.push(div().flex_none().w(px(1.)).h(px(16.)).bg(style.colors.divider).into_any_element());
+            drawn.push(div().flex_none().w(LINE).h(px(16.)).bg(style.colors.divider).into_any_element());
         }
-        drawn.push((tool.draw)(Look { in_group: true, folded: tool.folded }));
+        let look = Look { in_group: true, folded: tool.folded };
+        drawn.push(tool.draw(look));
     }
     let ground = div().relative().flex().flex_none().items_center().h(height).rounded(height / 2.);
     let tools = div().relative().flex().items_center().gap(IN_GROUP).children(drawn);
@@ -211,15 +248,18 @@ pub(crate) fn tools(tools: Vec<Tool>, cx: &App) -> Vec<Div> {
             let (id, look) = (tool.ground(), Look { in_group: false, folded: tool.folded });
             match id {
                 // A button with a color is its own piece of glass.
-                Some(id) if !tool.is_on_ground => (tool.draw)(look).swells(id).into_any_element(),
-                _ => (tool.draw)(look),
+                Some(id) if !tool.is_on_ground => tool.draw(look).swells(id).into_any_element(),
+                _ => tool.draw(look),
             }
         });
         div().flex_none().children(tools)
     };
     let draw = |tools: Vec<Tool>| match tools[0].width {
-        Some(width) => alone(tools).flex_shrink(1000.).w(width).min_w(LEAST_TO_SEARCH),
-        None if tools.iter().all(|tool| tool.is_on_ground) => group(tools, false, &style),
+        Some(width) => {
+            let least = tools[0].takes();
+            alone(tools).flex_shrink(1000.).w(width).min_w(least)
+        }
+        None if share_ground(&tools) => group(tools, false, &style),
         None => alone(tools),
     };
     groups.into_iter().map(|(_, tools)| draw(tools)).collect()
@@ -233,7 +273,7 @@ pub(crate) fn tool_in_another(tool: impl IntoElement + 'static, cx: &App) -> Div
 
 /// The same without a ground, for a tool that something else gives one.
 pub(crate) fn bare_tool(tool: impl IntoElement + 'static) -> AnyElement {
-    (Tool::new(tool).draw)(Look { in_group: true, folded: None })
+    Tool::new(tool).draw(Look { in_group: true, folded: None })
 }
 
 /// Tools that belong together and share one ground, such as those beside the title of a list, or the steps to the days
@@ -254,10 +294,13 @@ impl Tools {
 
 impl RenderOnce for Tools {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let is_group = !self.0.is_empty() && self.0.iter().all(|tool| tool.is_on_ground);
         // Nothing of what is behind them gets a press between them.
         let row = div().flex().flex_none().items_center().gap(GAP).occlude();
-        if is_group { row.child(group(self.0, true, &cx.style())) } else { row.children(tools(self.0, cx)) }
+        if share_ground(&self.0) {
+            row.child(group(self.0, true, &cx.style()))
+        } else {
+            row.children(tools(self.0, cx))
+        }
     }
 }
 

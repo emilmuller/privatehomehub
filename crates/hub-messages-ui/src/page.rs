@@ -51,7 +51,7 @@ const ROOM_FOR_WORDS: f32 = 640.;
 const ROOM_FOR_ACCESS: f32 = 780.;
 /// With more than this, there is a button for each kind of call.
 const ROOM_FOR_CALLS: f32 = 500.;
-/// With less room than this there is only the list.
+/// With less room than this there is only the list, until a chat is open.
 const NARROW: f32 = 700.;
 
 /// What is next to the list.
@@ -109,7 +109,7 @@ pub struct Messages {
     /// The one this window is for. It shows nothing else then.
     only: Option<Uuid>,
     search: Entity<InputState>,
-    /// There is only room for the list, so chats open in windows next to it.
+    /// There is no room for the list and a chat. See [`is_alone`](Self::is_alone).
     is_narrow: bool,
     keys: ListKeys,
     /// The row that is selected while there is only room for the list.
@@ -211,19 +211,25 @@ impl Messages {
         // They may be typing somewhere else by now.
         let is_free = window.focused(cx).is_none();
         match spot {
-            Spot::Chat(id) => self.put(id, is_free && !self.is_narrow, window, cx),
+            Spot::Chat(id) => self.put(id, is_free, window, cx),
             Spot::Old(id) => self.old = Some(cx.new(|cx| OldTalk::new(id, true, cx))),
         }
     }
 
+    /// Whether the list is all there is in a narrow window, so that chats open in windows next to it. Where a chat was open
+    /// already when the window got narrow, the chat stays, and its title opens the list.
+    fn is_alone(&self) -> bool {
+        self.is_narrow && self.only.is_none() && self.open.is_none() && self.old.is_none()
+    }
+
     /// The selected row of the list.
     fn selected(&self, cx: &App) -> Option<Spot> {
-        if self.is_narrow { self.picked } else { self.spot(cx) }
+        if self.is_alone() { self.picked } else { self.spot(cx) }
     }
 
     fn on_key(&mut self, key: &ListKey<Spot>, window: &mut Window, cx: &mut Context<Self>) {
         match *key {
-            ListKey::Select(spot) if self.is_narrow => self.picked = Some(spot),
+            ListKey::Select(spot) if self.is_alone() => self.picked = Some(spot),
             ListKey::Select(Spot::Chat(id)) => self.put(id, false, window, cx),
             ListKey::Select(Spot::Old(id)) | ListKey::Open(Spot::Old(id)) => self.show_old(id, cx),
             ListKey::Open(Spot::Chat(id)) => self.show(id, window, cx),
@@ -239,7 +245,7 @@ impl Messages {
     }
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_narrow && self.only.is_none() {
+        if self.is_alone() {
             self.picked = Some(Spot::Chat(id));
             cx.notify();
             return open_apart(id, cx);
@@ -248,7 +254,7 @@ impl Messages {
     }
 
     fn show_message(&mut self, id: Uuid, message: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_narrow && self.only.is_none() {
+        if self.is_alone() {
             let lead = move |window: &mut Window, cx: &mut App| {
                 Self::of(window, cx).update(cx, |page, cx| page.lead_to(message, cx));
             };
@@ -290,7 +296,7 @@ impl Messages {
     }
 
     fn show_old(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        if self.is_narrow {
+        if self.is_alone() {
             self.picked = Some(Spot::Old(id));
             cx.notify();
             if let Some(thing) = old::thing(&old::key_of(id), cx) {
@@ -346,7 +352,7 @@ impl Messages {
             .on_click(|_, window, cx| NewMeeting::ask(window, cx));
         let new_meeting = (*cx.global::<HubIs>() == HubIs::There).then_some(new_meeting);
         let tools = new_meeting.into_iter().chain([new]).fold(Tools::new(), Tools::tool);
-        let title = match self.is_narrow {
+        let title = match self.is_alone() {
             true => Toolbar::new(MESSAGES.name).right(tools).into_any_element(),
             false => side_title(MESSAGES.name, tools, window, cx).into_any_element(),
         };
@@ -375,9 +381,9 @@ impl Messages {
                     .flex()
                     .flex_col()
                     .gap(px(1.))
-                    // In a wider window it is next to the list.
+                    // Otherwise it is next to the list.
                     .children(
-                        self.chats.read(cx).closed().filter(|_| self.is_narrow).map(|why| div().p(px(8.)).child(why)),
+                        self.chats.read(cx).closed().filter(|_| self.is_alone()).map(|why| div().p(px(8.)).child(why)),
                     )
                     // The chat with the newest message goes to the top.
                     .child(in_order("in-order", px(1.), lines))
@@ -1056,7 +1062,7 @@ impl Render for Messages {
         self.is_narrow = page_width(window, cx) < wide(NARROW);
         let list = if shows_list { list_room(LIST, LIST_WIDTH, window, cx) } else { 0. };
         let room = page_width(window, cx) - px(list);
-        if self.is_narrow && shows_list {
+        if self.is_alone() {
             return div().size_full().child(self.list(window, cx).0);
         }
         // It was deleted, or somebody else signed in.

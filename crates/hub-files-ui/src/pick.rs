@@ -3,7 +3,7 @@
 use std::{path::PathBuf, pin::Pin, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
+use gpui_kit::{Anchor, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
 use hub_app::{AddWho, WhoPicked, ask_files, ask_folders, ask_for_whom, ask_hub, for_whom};
 use hub_client::{
     Session,
@@ -20,19 +20,19 @@ use crate::{
 
 /// Uploads photos, and the assistant puts them where they belong. The arrow beside it is for whoever wants to choose who may
 /// see them, which everyone has to where there is no AI.
-pub fn upload_photos(uploads: Entity<Uploads>, cx: &mut App) -> AnyElement {
+pub fn upload_photos(uploads: Entity<Uploads>, cx: &mut App) -> Tools {
     let is_organized = Organizer::of(cx).read(cx).is_usual();
-    let button = || Button::new("upload", "Upload photos").icon(Icon::Upload).folds();
+    let button = || Button::new("upload", "Upload photos").icon(Icon::Upload);
     let trigger = if is_organized { arrow() } else { button().primary() };
     let choose = {
         let uploads = uploads.clone();
         for_whom("upload-menu", trigger, cx, move |space, window, cx| photos_for(space, uploads.clone(), window, cx))
     };
     if !is_organized {
-        return choose.into_any_element();
+        return Tools::new().tool(choose);
     }
     let upload = button().on_click(move |_, window, cx| organize(uploads.clone(), PRIVATE, Wanted::Photos, window, cx));
-    Tools::new().tool(upload).tool(choose).into_any_element()
+    Tools::new().tool(upload).tool(choose)
 }
 
 fn arrow() -> Button {

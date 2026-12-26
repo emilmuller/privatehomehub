@@ -125,22 +125,39 @@ const TILE: Pixels = px(26.);
 /// An emoji that stands for a group, on a colour that belongs to the name. A small one stands alone, as large as it can
 /// be: on a colour, nobody could tell what it is.
 pub fn emoji_face(emoji: &str, name: &str, size: Pixels) -> AnyElement {
-    let place = div().flex().flex_none().items_center().justify_center().size(size);
-    if size < TILE {
-        return place.child(Picture::as_sent(emoji).size(size * 0.9)).into_any_element();
+    let picture = Picture::as_sent(emoji);
+    if size >= TILE {
+        return EmojiTile { picture, colors: colors_of(name), size }.into_any_element();
     }
-    let (light, deep) = colors_of(name);
-    place
-        .rounded(size * GROUP)
-        .bg(linear_gradient(
-            145.,
-            linear_color_stop(light.opacity(0.55), 0.),
-            linear_color_stop(deep.opacity(0.55), 1.),
-        ))
-        .border_1()
-        .border_color(light.opacity(0.4))
-        .child(Picture::as_sent(emoji).size(size * 0.56))
-        .into_any_element()
+    let place = div().flex().flex_none().items_center().justify_center().size(size);
+    place.child(picture.size(size * 0.9)).into_any_element()
+}
+
+#[derive(IntoElement)]
+struct EmojiTile {
+    picture: Picture,
+    colors: (Hsla, Hsla),
+    size: Pixels,
+}
+
+impl RenderOnce for EmojiTile {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        // It is as quiet as this on any ground, also on the blue of a selected row.
+        let page = cx.style().colors.card.alpha(1.);
+        let quiet = |color: Hsla| page.blend(color.opacity(0.6));
+        let (light, deep) = self.colors;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(self.size)
+            .rounded(self.size * GROUP)
+            .bg(linear_gradient(145., linear_color_stop(quiet(light), 0.), linear_color_stop(quiet(deep), 1.)))
+            .border_1()
+            .border_color(light.opacity(0.4))
+            .child(self.picture.size(self.size * 0.56))
+    }
 }
 
 /// A group without a picture, on a colour that belongs to its name. A small one stands alone, as an icon does.

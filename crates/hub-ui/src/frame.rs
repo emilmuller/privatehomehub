@@ -504,17 +504,14 @@ impl Toolbar {
         // In a narrow window a name that opens the list needs all of the room.
         let is_told = name.is_none() || room >= px(ROOM_FOR_ONE_LINE);
         let detail = self.detail.filter(|_| is_told).map(|detail| {
-            div()
-                .min_w_0()
-                .truncate()
-                // These quieter words make room before the title does.
-                .map(|mut this| {
-                    this.style().flex_shrink = Some(1000.);
-                    this
-                })
-                .text_caption(&style)
-                .text_color(c.text_tertiary)
-                .child(detail)
+            let words = div().text_caption(&style).text_color(c.text_tertiary).child(detail);
+            let mut words = match is_stacked {
+                true => words.min_w_0().truncate(),
+                false => whole_or_nothing(style.metrics.caption.line, Some(words)).self_center(),
+            };
+            // These quieter words make room before the title does.
+            words.style().flex_shrink = Some(1000.);
+            words
         });
         let goes_on = self.goes_on.filter(|_| name.is_none());
         // Without a title the quieter words are in the middle, not on its line.
