@@ -1770,7 +1770,7 @@ pub static DEEDS: &[Deed] = &[
         "/ai/computers/{id}/open-to",
         Final,
         "{ id: one of the person's own computers, audience: \"home\" | \"private\" | names of the others }",
-        "Who else at home can use a computer with their assistant. Each of them gets a separate space there and can't get to anybody's files. With \"private\", nobody else can, and what they run there stops.",
+        "Who else at home can use a computer with their assistant. Each of them gets a separate space there and can't get to anyone else's files. With \"private\", nobody else can, and what they run there stops.",
     )
     .says("Can be used by"),
     deed(
