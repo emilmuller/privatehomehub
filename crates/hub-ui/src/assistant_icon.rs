@@ -9,8 +9,8 @@ use std::sync::LazyLock;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, DevicePixels, DynamicTexture, ElementId, ObjectFit, Pixels, Rgba, SpringAnimation, Window, canvas, div,
-    img, px, size, svg,
+    AnimationExt, App, Bounds, DevicePixels, DynamicTexture, ElementId, ObjectFit, Pixels, Rgba, SpringAnimation, Window,
+    canvas, div, img, px, size, svg,
 };
 use hub_glass::spark::{self, Look, Mood, PICTURE, REACH, Spark};
 use hub_icons::Layer;
