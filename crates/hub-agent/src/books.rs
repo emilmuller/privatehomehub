@@ -10,7 +10,7 @@ use hub_protocol::{
     activity::Sent,
     ai::{
         AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
-        computer::{FileChange, Picture},
+        computer::{FileChange, Picture, Rules},
         record::{Kept, Record},
     },
 };
@@ -98,6 +98,10 @@ pub struct Extras {
     /// Only people see these. The AI knows what it did.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileChange>,
+    /// What a project wants for the file that it was about. They become a part of the conversation with the result, unless
+    /// they are in there already.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rules>,
     /// Where those files are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_on: Option<Computer>,

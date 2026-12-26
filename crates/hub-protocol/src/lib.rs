@@ -15,6 +15,7 @@ pub mod calendar;
 pub mod changes;
 pub mod chats;
 pub mod colors;
+pub mod connectors;
 pub mod contacts;
 pub mod customize;
 pub mod day;

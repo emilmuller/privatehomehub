@@ -217,16 +217,26 @@ pub struct Surroundings {
     pub branch: Option<String>,
     /// What the people of this project want from whoever works on it.
     pub rules: Vec<Rules>,
+    /// What they want for some of its files. The text comes with the first step at such a file, see
+    /// [`ComputerResult::rules`](super::computers::ComputerResult::rules).
+    pub later: Vec<LaterRules>,
     pub skills: Vec<Skill>,
     /// See [`ComputerResult::is_all_own`](super::computers::ComputerResult::is_all_own).
     pub is_all_own: bool,
 }
 
-/// The text of an `AGENTS.md`.
+/// The text of an `AGENTS.md`, or of another file like that.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rules {
     pub path: String,
     pub text: String,
+}
+
+/// Rules that only count for files whose path fits one of these patterns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaterRules {
+    pub path: String,
+    pub files: Vec<String>,
 }
 
 /// Instructions for a kind of work that lie in the project, see <https://agentskills.io>.
@@ -236,6 +246,9 @@ pub struct Skill {
     pub about: String,
     /// The file to read before using it.
     pub path: String,
+    /// Only when the person asks for it by its name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_only_on_request: bool,
 }
 
 /// Something the computer tells a conversation by itself.

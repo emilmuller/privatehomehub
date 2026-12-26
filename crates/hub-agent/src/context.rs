@@ -9,7 +9,10 @@ use hub_ai::{Message, Model, Part, Reply, Request, ToolDefinition};
 use hub_home::ASSISTANT_NAME;
 use hub_protocol::{
     Audience, Location,
-    ai::{Content, ConversationKind, computer::Surroundings},
+    ai::{
+        Content, ConversationKind,
+        computer::{Rules, Surroundings},
+    },
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
@@ -322,6 +325,30 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
     Ok(Body::Setup { system, tools })
 }
 
+/// Where the part begins that the AI can still read word for word.
+fn since_summary(path: &[Entry]) -> usize {
+    path.iter().rposition(|entry| matches!(entry.body, Body::Summary { .. })).unwrap_or(0)
+}
+
+/// What the AI has been told about a topic, as far as it can still read it.
+fn known<'a>(path: &'a [Entry], name: &str) -> Option<&'a String> {
+    path[since_summary(path)..].iter().rev().find_map(|entry| match &entry.body {
+        Body::Background { topics } => topics.iter().find(|(topic, _)| topic == name).map(|(_, text)| text),
+        _ => None,
+    })
+}
+
+/// The rules of a project that begin to apply with these steps. `None` if the AI has all of them in front of it.
+pub fn rules_on_the_way(path: &[Entry], rules: Vec<Rules>) -> Option<Body> {
+    let mut topics: Vec<(String, String)> = Vec::new();
+    for (name, text) in rules.iter().map(folder::rules_of_a_project) {
+        if known(path, &name) != Some(&text) && topics.iter().all(|(topic, _)| *topic != name) {
+            topics.push((name, text));
+        }
+    }
+    (!topics.is_empty()).then_some(Body::Background { topics })
+}
+
 /// Whether the conversation needs new instructions.
 pub fn differs(path: &[Entry], new: &Body) -> bool {
     let known = path.iter().rev().find(|entry| matches!(entry.body, Body::Setup { .. }));
@@ -395,13 +422,8 @@ pub async fn news(
         }
     }
 
-    let since_summary = path.iter().rposition(|entry| matches!(entry.body, Body::Summary { .. })).unwrap_or(0);
-    let known = |name: &str| {
-        path[since_summary..].iter().rev().find_map(|entry| match &entry.body {
-            Body::Background { topics } => topics.iter().find(|(topic, _)| topic == name).map(|(_, text)| text),
-            _ => None,
-        })
-    };
+    let since_summary = since_summary(path);
+    let known = |name: &str| known(path, name);
     if let Some(computer) = talk.shown.computer.as_ref().filter(|_| !talk.is_in_a_folder) {
         let mut place = workspace::topics(computer, scene.around.as_ref(), &account.known_computers().await?);
         let is_new = place.iter().any(|(name, text)| name == workspace::PLACE && known(name) != Some(text));
@@ -1076,6 +1098,19 @@ mod tests {
             entry(minutes, result),
             entry(minutes, ai(vec![Part::Text { text: long.into() }], Stop::Done)),
         ]
+    }
+
+    #[test]
+    fn rules_of_a_project_come_once_and_again_after_a_summary() {
+        let rules = |text: &str| vec![Rules { path: "app/AGENTS.md".into(), text: text.into() }];
+        let first = rules_on_the_way(&[], [rules("Tabs"), rules("Tabs")].concat()).unwrap();
+        let Body::Background { topics } = &first else { panic!() };
+        assert_eq!(topics, &[("Rules of the project, from app/AGENTS.md".to_owned(), "Tabs".to_owned())]);
+        let mut path = vec![entry(0, first)];
+        assert!(rules_on_the_way(&path, rules("Tabs")).is_none());
+        assert!(rules_on_the_way(&path, rules("Spaces")).is_some(), "somebody has changed them");
+        path.push(entry(1, Body::Summary { text: "Short".into(), keeps_from: None }));
+        assert!(rules_on_the_way(&path, rules("Tabs")).is_some());
     }
 
     fn person(text: &str) -> Body {

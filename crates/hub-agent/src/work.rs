@@ -796,14 +796,19 @@ impl Thread {
         }
         let wanted = calls.iter().find(|call| call.call.name == tools::SUGGEST && ideas::is_wanted(&call.output));
         let plan = wanted.map(|call| ideas::plan(self.path(), &call.call.input));
-        let results = calls.into_iter().map(|call| Body::Result {
-            call: call.call.id,
-            name: call.call.name,
-            output: call.output,
-            failed: call.failed,
-            extras: call.extras,
+        let mut rules = Vec::new();
+        let results = calls.into_iter().map(|mut call| {
+            rules.append(&mut call.extras.rules);
+            Body::Result {
+                call: call.call.id,
+                name: call.call.name,
+                output: call.output,
+                failed: call.failed,
+                extras: call.extras,
+            }
         });
         let mut bodies: Vec<_> = results.collect();
+        bodies.extend(context::rules_on_the_way(self.path(), rules));
         if let Some(plan) = plan {
             // Everything it has read by then would have to be read again, and what matters of it stands in the plan.
             bodies.push(Body::Summary { text: plan, keeps_from: None });
@@ -991,7 +996,7 @@ impl Thread {
 
     async fn handle_call(&self, work: &Work, call: &StoredCall, speaks_up: bool) -> Result<()> {
         let books = &self.account.books;
-        let (mut pictures, mut changes, mut deed, mut allowed) = (vec![], vec![], None, None);
+        let (mut pictures, mut changes, mut rules, mut deed, mut allowed) = (vec![], vec![], vec![], None, None);
         let mut record = Record::default();
         let result = match (call.state, &call.waits_for, &call.answer) {
             (CallState::Waiting, Some(waits_for), answer) => {
@@ -1008,7 +1013,7 @@ impl Thread {
                             if !result.is_all_own {
                                 work.mark(Secrecy::Own).await?;
                             }
-                            (pictures, changes) = (result.pictures, result.changes);
+                            (pictures, changes, rules) = (result.pictures, result.changes, result.rules);
                             let took = call.began_at.map(|began| Timestamp::now().duration_since(began).as_millis());
                             record.milliseconds = took.and_then(|took| took.try_into().ok());
                             if result.failed { Err(Failure(result.output)) } else { Ok(result.output) }
@@ -1099,7 +1104,7 @@ impl Thread {
         let pictures = [pictures, extras.pictures].concat();
         let changed_on = work.talk.shown.computer.clone().filter(|_| !changes.is_empty());
         let mut extras =
-            Extras { pictures, changes, changed_on, deed: extras.deed.or(deed), allowed, record, ..extras };
+            Extras { pictures, changes, rules, changed_on, deed: extras.deed.or(deed), allowed, record, ..extras };
         let (output, failed) = match result {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
