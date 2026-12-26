@@ -4,3 +4,4 @@
 17:29:11 built hub-test-home: 0
 17:30:16 did 1-start.ps1: 0
 17:31:04 did 2-app.ps1: 0
+17:31:07 did 3-flush.sh: 0

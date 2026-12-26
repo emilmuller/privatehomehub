@@ -1,0 +1,60 @@
+--- started
+3028 1920x48 at 0,1032 [Shell_TrayWnd] 
+2888 420x192 at 589,449 [#32770] System Properties
+3028 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10176 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+10176 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe   <- in front
+11220 656x748 at 632,117 [GpuiFast::Window] Test copy: Private Home Hub
+11220 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11220 362x172 at 1548,200 [GpuiFast::Window] Weather
+11220 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+11220 362x172 at 1548,564 [GpuiFast::Window] For you
+3028 1920x1080 at 0,0 [Progman] Program Manager
+rect 632,117,656,748
+--- calendar
+3028 1920x48 at 0,1032 [Shell_TrayWnd] 
+11220 1096x748 at 0,284 [GpuiFast::Window] Test copy: Calendar   <- in front
+11220 656x748 at 632,117 [GpuiFast::Window] Test copy: Private Home Hub
+2888 420x192 at 589,449 [#32770] System Properties
+3028 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10176 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+10176 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+11220 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11220 362x172 at 1548,200 [GpuiFast::Window] Weather
+11220 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+11220 362x172 at 1548,564 [GpuiFast::Window] For you
+3028 1920x1080 at 0,0 [Progman] Program Manager
+--- again
+3028 1920x48 at 0,1032 [Shell_TrayWnd] 
+11220 656x748 at 632,117 [GpuiFast::Window] Test copy: Private Home Hub   <- in front
+11220 1096x748 at 0,284 [GpuiFast::Window] Test copy: Calendar
+2888 420x192 at 589,449 [#32770] System Properties
+3028 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10176 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+10176 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+11220 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11220 362x172 at 1548,200 [GpuiFast::Window] Weather
+11220 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+11220 362x172 at 1548,564 [GpuiFast::Window] For you
+3028 1920x1080 at 0,0 [Progman] Program Manager
+--- messages
+3028 1920x48 at 0,1032 [Shell_TrayWnd] 
+11220 996x728 at 924,8 [GpuiFast::Window] Test copy: Messages   <- in front
+11220 656x748 at 632,117 [GpuiFast::Window] Test copy: Private Home Hub
+11220 1096x748 at 0,284 [GpuiFast::Window] Test copy: Calendar
+2888 420x192 at 589,449 [#32770] System Properties
+3028 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10176 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+10176 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+11220 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11220 362x172 at 1548,200 [GpuiFast::Window] Weather
+11220 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+11220 362x172 at 1548,564 [GpuiFast::Window] For you
+3028 1920x1080 at 0,0 [Progman] Program Manager
+[2m2026-12-26T17:30:21.281101Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
+[2m2026-12-26T17:30:21.418121Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Microsoft Basic Render Driver
+[2m2026-12-26T17:30:21.542033Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-26T17:30:21.603251Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-26T17:30:23.615875Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-26T17:30:23.681154Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-26T17:30:24.537547Z[0m [33m WARN[0m [2mhub_messenger::messenger[0m[2m:[0m A signal does not open: refused something from another time
