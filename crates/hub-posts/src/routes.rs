@@ -5,11 +5,9 @@ use axum::{
     routing::{get, put},
 };
 use hub_homes::{FromHome, Gave, Homes};
-<<<<<<< HEAD
-use hub_protocol::{ChangeNote, ChangePost, NewNote, NewPost, POSTS, Post, Posts as Page, Wall, changes::DeletedBy};
-=======
-use hub_protocol::{ChangeNote, ChangePost, List, NewNote, NewPost, POSTS, Post, Posts as Page, Wall};
->>>>>>> origin/main
+use hub_protocol::{
+    ChangeNote, ChangePost, List, NewNote, NewPost, POSTS, Post, Posts as Page, Wall, changes::DeletedBy,
+};
 use hub_talk::Me;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
