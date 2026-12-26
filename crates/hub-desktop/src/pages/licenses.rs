@@ -14,7 +14,8 @@ use hub_ui::{
     wide, with_bar,
 };
 
-const WIDTH: Pixels = px(840.);
+/// The lines of most licenses are up to 80 letters long and fit beside the list.
+const WIDTH: Pixels = px(960.);
 const HIGH: Pixels = px(520.);
 const LIST: f32 = 280.;
 const ROW: f32 = 48.;
@@ -75,6 +76,11 @@ impl OpenSource {
 
     fn row(&self, at: usize, work: &Work, is_selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
+        // Two programs can need two versions of the same work.
+        let caption = match &work.version {
+            Some(version) => format!("{version} · {}", work.license),
+            None => work.license.clone(),
+        };
         let select = cx.listener(move |this, _, window, cx| {
             this.keys.focus(window, cx);
             this.select(at, cx);
@@ -90,7 +96,7 @@ impl OpenSource {
             .px(px(10.))
             .on_click(select)
             .child(div().text_strong(&style).truncate().child(work.name.clone()))
-            .child(div().text_caption(&style).truncate().child(work.license.clone()));
+            .child(div().text_caption(&style).truncate().child(caption));
         div().w_full().child(self.keys.row(row, is_selected, cx)).into_any_element()
     }
 
