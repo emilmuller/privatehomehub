@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{App, Context, Entity};
-use hub_app::{Account, keep, online};
+use hub_app::{Account, AskHub, keep, online};
 use hub_map::{Map, Pack, Piece, Tile, Town};
 
 /// In bytes. A large city takes about fifty million.
@@ -82,21 +82,17 @@ impl Pieces {
             }
             self.towns.insert(square, None);
             let session = Account::session(cx);
-            let answer = online(cx, async move { session.map_town(square).await });
-            cx.spawn(async move |this, cx| {
-                let answer = answer.await;
-                this.update(cx, |this, cx| {
-                    match answer {
-                        Ok(Some(town)) => {
-                            this.towns.remove(&square);
-                            this.map.add_town(square, town.into());
-                            this.arrived += 1;
-                        }
-                        // Without them the map only has fewer numbers, so nobody needs to hear of it.
-                        _ => drop(this.towns.insert(square, Some(Instant::now()))),
+            cx.ask(async move { session.map_town(square).await }, move |this, answer, cx| {
+                match answer {
+                    Ok(Some(town)) => {
+                        this.towns.remove(&square);
+                        this.map.add_town(square, town.into());
+                        this.arrived += 1;
                     }
-                    cx.notify();
-                })
+                    // Without them the map only has fewer numbers, so nobody needs to hear of it.
+                    _ => drop(this.towns.insert(square, Some(Instant::now()))),
+                }
+                cx.notify();
             })
             .detach();
         }

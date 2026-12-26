@@ -4,15 +4,14 @@
 //! The answers are in a file of their own and not in a database that an AI can change. Whatever sends something to a model
 //! by itself asks here right before, see [`Agents::looks_at_photos`](crate::Agents::looks_at_photos).
 
-use std::{io, path::PathBuf, sync::Mutex};
+use std::{io, path::PathBuf};
 
 use hub_protocol::ai::{AiChoice, AiSees};
 use hub_safe::write_file;
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-
-use crate::account::lock;
 
 /// Whose something is: that of an account or a group, or without an id of everybody at home.
 pub type Whose = Option<Uuid>;
@@ -69,7 +68,7 @@ impl Consents {
 
     /// What somebody has said about this model. None if they have to be asked.
     pub fn answer(&self, what: AiSees, whose: Whose, model: &AiChoice) -> Option<bool> {
-        lock(&self.all).iter().find(|answer| answer.is_about(what, whose))?.about(model)
+        self.all.lock().iter().find(|answer| answer.is_about(what, whose))?.about(model)
     }
 
     pub fn allows(&self, what: AiSees, whose: Whose, model: &AiChoice) -> bool {
@@ -85,7 +84,7 @@ impl Consents {
     ) -> io::Result<()> {
         let provider = model.map(|model| model.provider.clone());
         let answer = Answer { what, whose, allowed, provider, person, at: Timestamp::now() };
-        let mut all = lock(&self.all);
+        let mut all = self.all.lock();
         let mut new: Vec<Answer> = all.iter().filter(|answer| !answer.is_about(what, whose)).cloned().collect();
         new.push(answer);
         write_file(&self.file, &serde_json::to_vec_pretty(&new)?)?;

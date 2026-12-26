@@ -1,5 +1,3 @@
-use std::sync::{Mutex, PoisonError};
-
 use hub_protocol::Place;
 use hub_reach::{Flow, Flows, close};
 use iroh::{
@@ -7,6 +5,7 @@ use iroh::{
     endpoint::{Connection, ConnectionError, VarInt},
 };
 use n0_future::{task, time::timeout};
+use parking_lot::Mutex;
 use tokio::sync::Notify;
 
 use crate::{AwayError, GOODBYE, NOT_KNOWN, PATIENCE, Reach, Result, Stream, transport};
@@ -49,7 +48,7 @@ impl Line {
 
     pub fn leads_to(&self, place: Place) {
         let is_news = {
-            let mut known = self.place.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut known = self.place.lock();
             std::mem::replace(&mut *known, place.clone()) != place
         };
         if is_news {
@@ -81,7 +80,7 @@ impl Line {
         }
         loop {
             let moved = self.moved.notified();
-            let place = self.place.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let place = self.place.lock().clone();
             let address = hub_reach::address(&place).ok_or(AwayError::Unreachable)?;
             let connecting = timeout(PATIENCE, self.endpoint.connect(address, self.protocol));
             tokio::select! {

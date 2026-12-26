@@ -65,7 +65,7 @@ pub fn state(connector: &Connector) -> String {
         ConnectorState::Unfinished => "Some settings are missing.".into(),
         ConnectorState::SignIn { reason: Some(reason) } => sentence(reason),
         ConnectorState::SignIn { reason: None } => format!("Sign in to {site} to use it."),
-        ConnectorState::Trouble { reason } => format!("{} Your hub tries again automatically.", sentence(reason)),
+        ConnectorState::Trouble { reason, .. } => format!("{} Your hub tries again automatically.", sentence(reason)),
         ConnectorState::Unknown => "Update the app to see how it is.".into(),
     }
 }

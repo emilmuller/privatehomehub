@@ -1,10 +1,6 @@
 //! What hubs of other homes can ask this one. Features add their own routes with [`between_homes`].
 
-use std::{
-    collections::HashMap,
-    sync::{Mutex, PoisonError},
-    time::Duration,
-};
+use std::{collections::HashMap, time::Duration};
 
 use axum::{
     Extension, Json, Router,
@@ -22,6 +18,7 @@ use hub_protocol::{
     known::{all_known, is_name, known},
 };
 use hub_web::{ApiError, Body};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -162,7 +159,7 @@ impl Paces {
     pub(crate) async fn keep(&self, hub: HubKey, cost: usize) {
         let now = Instant::now();
         let paid = {
-            let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut all = self.0.lock();
             // Whoever has paid for everything is like somebody who never came.
             all.retain(|_, paid| *paid > now);
             let paid = all.entry(hub).or_insert(now);

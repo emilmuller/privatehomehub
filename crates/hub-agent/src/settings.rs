@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
-    sync::{Arc, RwLock},
+    sync::Arc,
 };
 
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol, Usage};
@@ -10,6 +10,7 @@ use hub_protocol::ai::{
     HouseholdAutonomy, SearchEngine, WebSearch,
 };
 use hub_safe::{Safe, write_file};
+use parking_lot::RwLock;
 use uuid::Uuid;
 
 use crate::{
@@ -93,12 +94,12 @@ impl Settings {
             settings.write(&current)?;
             tracing::info!("The keys of the AI providers are in the safe now");
         }
-        *settings.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(current);
+        *settings.current.write() = Arc::new(current);
         Ok(settings)
     }
 
     pub fn get(&self) -> Arc<AiSettings> {
-        self.current.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.current.read().clone()
     }
 
     /// The settings without the keys.
@@ -171,7 +172,7 @@ impl Settings {
     fn set(&self, new: AiSettings) -> Result<(), String> {
         check(&new)?;
         self.write(&new).map_err(|error| format!("The settings couldn't be saved: {error}"))?;
-        *self.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(new);
+        *self.current.write() = Arc::new(new);
         Ok(())
     }
 
@@ -665,7 +666,7 @@ mod lines {
         let settings = settings("Haiku", &[]);
         let mut home = (*settings.get()).clone();
         home.uses = [(AiUse::Reading, "Little".into()), (AiUse::Coding, "Haiku".into())].into();
-        *settings.current.write().unwrap() = Arc::new(home);
+        *settings.current.write() = Arc::new(home);
         let first = |what, wishes: &Wishes| {
             let (line, by) = settings.line_and_why(what, wishes);
             (names(line), by)
@@ -691,7 +692,7 @@ mod lines {
         home.models.rotate_left(2);
         home.small_model = None;
         home.uses = [(AiUse::Photos, "Opus".into())].into();
-        *settings.current.write().unwrap() = Arc::new(home);
+        *settings.current.write() = Arc::new(home);
         assert_eq!(first(AiUse::Photos, &nothing), (vec!["Opus".into(), "Big".into()], ChosenBy::Home));
         assert_eq!(first(AiUse::Reading, &nothing), (vec!["Big".into()], ChosenBy::Hub));
         assert_eq!(

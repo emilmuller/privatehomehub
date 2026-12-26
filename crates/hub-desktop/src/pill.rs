@@ -11,18 +11,17 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, ExternalDragPayload, FileDragPaths, Font,
-    FontWeight, Global, MouseButton, ObjectFit, Pixels, SharedString, Task, TextRun, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, font, img, point, px, size,
+    FontWeight, Global, MouseButton, ObjectFit, Pixels, SharedString, Task, TextRun, WeakEntity, Window, div, font,
+    img, point, px, size,
 };
 use hub_app::{
     Deed, Front, Line, Live, Shown, all_live, close_live, end_live, is_test_copy, on_live, reveals, when_live,
 };
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Style, StyledText, drag_picture, floating_sheet,
-    glides, hide_from_captures, high, is_screen_taken, keep_on_top,
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Style, StyledText, drag_picture, floating_options,
+    floating_sheet, glides, hide_from_captures, high, is_screen_taken, keep_on_top,
     motion::{ALERT_GOES, Appears, Moving, USUAL, follow, mix},
     never_take_keys, progress_ring, remove_system_shadow, screen_in_use, see_through, share_ring, take_clicks_in,
-    window_options,
 };
 
 type Then = Rc<dyn Fn(&mut App)>;
@@ -98,18 +97,7 @@ fn open(cx: &mut App) {
     let screen = display.as_ref().map_or_else(Bounds::default, |display| display.visible_bounds());
     let whole = size(px(WIDTH) + FLOATING_SHADOW * 2., px(row_height() * MOST as f32) + FLOATING_SHADOW * 2.);
     let origin = point(screen.center().x - whole.width / 2., screen.bottom() - whole.height + FLOATING_SHADOW - AWAY);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
-        titlebar: None,
-        focus: false,
-        kind: WindowKind::PopUp,
-        is_movable: false,
-        is_resizable: false,
-        is_minimizable: false,
-        display_id: display.map(|display| display.id()),
-        window_background: WindowBackgroundAppearance::Transparent,
-        ..window_options()
-    };
+    let options = floating_options(Bounds { origin, size: whole }, display);
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         remove_system_shadow(window);
         never_take_keys(window);

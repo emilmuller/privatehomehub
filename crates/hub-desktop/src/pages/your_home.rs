@@ -1,7 +1,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{ClipboardItem, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Part, Section, failure, online};
+use hub_app::{Account, AskHub, HomeLocation, HomeWeather, Loaded, Part, Section, failure};
 use hub_client::{
     Error,
     protocol::{AWAY, FromAnywhere, HubKey, RemoteAccess, StartByItself, clean_name},
@@ -79,14 +79,10 @@ impl YourHome {
         let Some(name) = self.new_name(cx).filter(|_| !self.saving) else { return };
         (self.saving, self.trouble) = (true, None);
         let session = Account::session(cx);
-        let call = online(cx, async move { session.rename_hub(&name).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.saving = false;
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(async move { session.rename_hub(&name).await }, |this, answer, cx| {
+            this.saving = false;
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -251,13 +247,9 @@ impl YourHome {
 
     /// Shows what went wrong, if something does.
     fn change(&mut self, call: impl Future<Output = Result<(), Error>> + Send + 'static, cx: &mut Context<Self>) {
-        let call = online(cx, call);
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(call, |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
     }

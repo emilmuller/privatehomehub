@@ -6,8 +6,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, Window};
 use hub_app::{
-    Account, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, can_undo, failure, gone, hide_shared,
-    online, open, share,
+    Account, AskHub, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, can_undo, failure, gone,
+    hide_shared, open, share,
 };
 use hub_client::{
     Error, FilesDone, Session,
@@ -179,29 +179,25 @@ impl Explorer {
         work: impl Future<Output = FilesDone> + Send + 'static,
         then: impl FnOnce(&mut Self, &mut FilesDone) -> Option<String> + 'static,
     ) {
-        let done = online(cx, work);
-        cx.spawn(async move |this, cx| {
-            let mut done = done.await;
-            this.update(cx, |this, cx| {
-                let said = then(this, &mut done);
-                this.trouble = done.error.map(|error| failure(&error, cx));
-                if this.trouble.is_some() {
-                    this.said = None;
-                }
-                let back = done.undo.map(|undo| async move |session: Session| session.undo_in_files(undo).await);
-                match (back, said) {
-                    // What went to the trash may be wanted back.
-                    (Some(back), Some(said)) => gone(said, back, cx),
-                    (Some(back), None) => can_undo(back, cx),
-                    (None, Some(said)) => this.say(said, cx),
-                    (None, None) => {}
-                }
-                if !done.made.is_empty() {
-                    this.expected = done.made;
-                }
-                this.load(cx);
-                cx.notify();
-            })
+        cx.ask(work, |this, mut done, cx| {
+            let said = then(this, &mut done);
+            this.trouble = done.error.map(|error| failure(&error, cx));
+            if this.trouble.is_some() {
+                this.said = None;
+            }
+            let back = done.undo.map(|undo| async move |session: Session| session.undo_in_files(undo).await);
+            match (back, said) {
+                // What went to the trash may be wanted back.
+                (Some(back), Some(said)) => gone(said, back, cx),
+                (Some(back), None) => can_undo(back, cx),
+                (None, Some(said)) => this.say(said, cx),
+                (None, None) => {}
+            }
+            if !done.made.is_empty() {
+                this.expected = done.made;
+            }
+            this.load(cx);
+            cx.notify();
         })
         .detach();
     }
@@ -265,23 +261,23 @@ impl Explorer {
             return then(self, files, window, cx);
         }
         let session = Account::session(cx);
-        let answer = online(cx, async move {
-            let mut files = Vec::new();
-            for id in ids.iter() {
-                files.push(session.file(*id).await?);
-            }
-            Ok::<_, Error>(files)
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| match answer {
+        cx.ask_in(
+            window,
+            async move {
+                let mut files = Vec::new();
+                for id in ids.iter() {
+                    files.push(session.file(*id).await?);
+                }
+                Ok::<_, Error>(files)
+            },
+            |this, answer, window, cx| match answer {
                 Ok(files) => then(this, files, window, cx),
                 Err(error) => {
                     this.trouble = Some(failure(&error, cx));
                     cx.notify();
                 }
-            })
-        })
+            },
+        )
         .detach();
     }
 

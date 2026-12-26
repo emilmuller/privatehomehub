@@ -15,7 +15,7 @@ use hub_views::models::{
     sources::OWN_COMPUTER,
 };
 
-use crate::{AI_MODELS, Account, Loaded, did_not_work, go_to, go_to_part, keep, online};
+use crate::{AI_MODELS, Account, AskHub, Loaded, did_not_work, go_to, go_to_part, keep};
 
 /// What the hub says about the models of whoever is signed in. All pickers share it.
 struct Models(Loaded<AiUses>);
@@ -145,7 +145,7 @@ impl ModelPicker {
         self.picked = Some(pick.clone());
         cx.notify();
         let (ai, place, own) = (Account::session(cx).ai(), self.place, self.own.clone());
-        let answer = online(cx, async move {
+        let said = async move {
             let (model, effort) = match pick {
                 Pick::Model(name) => (Some(name), None),
                 Pick::Effort(effort) => (None, Some(effort)),
@@ -181,26 +181,23 @@ impl ModelPicker {
                 Place::Mine(what) => Said::Uses(ai.choose_for_use(&ChooseForUse { what, model }).await?),
             };
             Ok::<_, Error>(said)
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                // Somebody may have gone on to another chat meanwhile.
-                if this.place != place {
-                    return;
-                }
-                this.picked = None;
-                match answer {
-                    Ok(Said::Uses(uses)) => this.models.update(cx, |models, cx| {
-                        models.0 = Loaded::Ready(uses);
-                        cx.notify();
-                    }),
-                    Ok(Said::Chat(chat)) => this.chat = Loaded::Ready(chat),
-                    Ok(Said::Own(own)) => this.own = own,
-                    Err(error) => did_not_work("Couldn't change the model.", &error, cx),
-                }
-                cx.notify();
-            })
+        };
+        cx.ask(said, move |this, answer, cx| {
+            // Somebody may have gone on to another chat meanwhile.
+            if this.place != place {
+                return;
+            }
+            this.picked = None;
+            match answer {
+                Ok(Said::Uses(uses)) => this.models.update(cx, |models, cx| {
+                    models.0 = Loaded::Ready(uses);
+                    cx.notify();
+                }),
+                Ok(Said::Chat(chat)) => this.chat = Loaded::Ready(chat),
+                Ok(Said::Own(own)) => this.own = own,
+                Err(error) => did_not_work("Couldn't change the model.", &error, cx),
+            }
+            cx.notify();
         })
         .detach();
     }

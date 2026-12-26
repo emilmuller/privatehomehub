@@ -55,16 +55,15 @@ impl Answers {
             }
         }
         let session = Account::session(cx);
-        let answer = online(cx, async move {
-            let mut all = None;
-            for space in spaces {
-                all = Some(session.ai().let_see(LetAiSee { what, space, allowed }).await?);
-            }
-            Ok(all)
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                let mut all = None;
+                for space in spaces {
+                    all = Some(session.ai().let_see(LetAiSee { what, space, allowed }).await?);
+                }
+                Ok(all)
+            },
+            |this, answer, cx| {
                 match answer {
                     Ok(Some(all)) => place(this).all = Loaded::Ready(all),
                     Ok(None) => {}
@@ -84,8 +83,8 @@ impl Answers {
                     }
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

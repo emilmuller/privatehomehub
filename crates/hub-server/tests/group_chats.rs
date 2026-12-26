@@ -243,7 +243,7 @@ async fn the_ai_in_the_chat_of_a_group_knows_what_the_group_has() {
     anna.sees("the chat", |view| view.chat(chat).map(drop)).await;
     anna.chats.say(chat, "What is planned for the big day?").unwrap();
     emil.reads(chat, "The cake comes at noon.").await;
-    assert!(seen.lock().unwrap().iter().any(|request| request.contains("the group that this chat belongs to")));
+    assert!(seen.lock().iter().any(|request| request.contains("the group that this chat belongs to")));
 
     // Everybody in the group is here and hears it, so nobody has to allow anything.
     emil.chats.say(chat, "Add the balloons for the big day").unwrap();

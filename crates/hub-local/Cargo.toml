@@ -31,6 +31,7 @@ image.workspace = true
 imara-diff.workspace = true
 jiff.workspace = true
 mime_guess.workspace = true
+parking_lot.workspace = true
 percent-encoding.workspace = true
 redb.workspace = true
 regex.workspace = true

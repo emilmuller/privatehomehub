@@ -116,7 +116,7 @@ struct Inner {
     shared_otherwise: Notify,
     drive: drive::Shared,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
-    busy: std::sync::Mutex<HashSet<Uuid>>,
+    busy: parking_lot::Mutex<HashSet<Uuid>>,
 }
 
 /// The models that look at pictures and listen to recordings. Each is downloaded once there is something for it.

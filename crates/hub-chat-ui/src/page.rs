@@ -18,7 +18,7 @@ use gpui_kit::{
     WeakEntity, Window, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, InTab, Loaded, ModelPicker, Thing, failure, go_to_and, keep_in, online, own_window,
+    Account, AskHub, DraggedFiles, InTab, Loaded, ModelPicker, Thing, failure, go_to_and, keep_in, own_window,
     show as show_thing,
 };
 use hub_client::protocol::{
@@ -612,28 +612,24 @@ impl Page {
         let ai = Account::session(cx).ai();
         let content = words.content.clone();
         let new = NewConversation { project, ..Default::default() };
-        let answer = online(cx, async move { ai.begin(new, words).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| match answer {
-                Ok(new) => this.began(&begun, new, cx),
-                Err(error) => {
-                    let words = failure(&error, cx);
-                    if this.open() == Some(&begun) {
-                        this.shown = Shown::Start(project);
-                        this.trouble = Some(words);
-                        // The field is still that of the chat, and gets the words with the next picture.
-                        let place = this.writing_place();
-                        if let Some(composer) = &this.composer {
-                            composer.update(cx, |composer, cx| {
-                                composer.stand_at(place, window, cx);
-                                composer.give_back(content, window, cx);
-                            });
-                        }
+        cx.ask_in(window, async move { ai.begin(new, words).await }, move |this, answer, window, cx| match answer {
+            Ok(new) => this.began(&begun, new, cx),
+            Err(error) => {
+                let words = failure(&error, cx);
+                if this.open() == Some(&begun) {
+                    this.shown = Shown::Start(project);
+                    this.trouble = Some(words);
+                    // The field is still that of the chat, and gets the words with the next picture.
+                    let place = this.writing_place();
+                    if let Some(composer) = &this.composer {
+                        composer.update(cx, |composer, cx| {
+                            composer.stand_at(place, window, cx);
+                            composer.give_back(content, window, cx);
+                        });
                     }
-                    cx.notify();
                 }
-            })
+                cx.notify();
+            }
         })
         .detach();
     }
