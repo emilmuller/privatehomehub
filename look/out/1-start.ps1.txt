@@ -1,0 +1,3 @@
+--- notifications may come up
+ControlType.Button "Notifications No new notifications (Do not disturb on)" at 1880,1032 28x48 in Shell_TrayWnd
+
