@@ -27,6 +27,7 @@
 //!   [`reveals`] how much of it may be on the screen.
 //! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
 //! - [`awaited`] says that something is being downloaded that somebody needs now, such as the pictures of a background.
+//! - [`show_on_desktop`] puts something on the desktop as a widget, from the page that it is on.
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
 //! - [`Reference::way`] opens anything that the search found or the wiki names, and [`open_thing`] what a notice or a task
 //!   is about.
@@ -60,6 +61,7 @@ mod loaded;
 pub mod moments;
 mod news;
 mod nudge;
+mod on_desktop;
 mod online;
 pub mod open;
 mod own;
@@ -118,6 +120,7 @@ pub use nudge::{
     is_screen_locked, is_watched, line, nudge, nudge_all, nudges, others_watch, reveals, take_back, tell_about,
     tells_about,
 };
+pub use on_desktop::{OnDesktop, can_have_widgets, has_widgets, is_on_desktop, show_on_desktop};
 pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
 pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
@@ -138,7 +141,7 @@ pub use to_dos::{
     TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, task_line, tick_task,
 };
 pub use told::Told;
-pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
+pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, say_here, undo, went_wrong};
 pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{

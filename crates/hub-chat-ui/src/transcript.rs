@@ -944,6 +944,7 @@ impl Transcript {
             name: format!("Output of “{}”", shown.title).into(),
             room: Room::Between,
             on: None,
+            widget: None,
             is_live: shown.is_live,
             touch,
             ask,
@@ -994,6 +995,7 @@ impl Transcript {
             name: "Preview".into(),
             room: Room::Between,
             on: None,
+            widget: None,
             is_live: false,
             touch: Rc::new(move |_, _| {
                 let look = same.clone();

@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing, ToShare, WhoPicked, add_to_do,
-    add_to_do_button, failure, on_change, online, share, show, words,
+    add_to_do_button, can_have_widgets, failure, on_change, online, share, show, words,
 };
 use hub_client::{
     Error, Session, Topic,
@@ -40,7 +40,7 @@ use crate::{
     edit::{Editor, EditorEvent},
     files::{about, as_photo, habits::Habits, open_document, show_document, source_of_photo},
     film::{self, Film, FilmEvent},
-    on_desktop::{has_widget, show_on_desktop},
+    on_desktop::show_on_desktop,
     photos::out_of_the_trash,
     pick,
     pictures::{Pictures, open_elsewhere},
@@ -978,7 +978,7 @@ impl Viewer {
         if !self.photos[self.index].video && !fixed {
             let behind = Picked::from("Set as background").icon(Icon::Named("wallpaper"));
             all.push((behind, |this, _, cx| HomeBackground::choose_photo(this.current(), cx)));
-            if has_widget(cx) {
+            if can_have_widgets(cx) {
                 let show = Picked::from("Show on desktop").icon(Icon::Named("computer"));
                 all.push((show, |this, _, cx| show_on_desktop(this.current(), cx)));
             }

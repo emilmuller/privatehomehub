@@ -6,8 +6,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, Window};
 use hub_app::{
-    Account, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, can_undo, failure, gone, hide_shared,
-    online, open, share,
+    Account, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, can_have_widgets, can_undo, failure, gone,
+    hide_shared, online, open, share,
 };
 use hub_client::{
     Error, Session,
@@ -17,11 +17,7 @@ use hub_ui::{Icon, Picked, Sure, is_text};
 use uuid::Uuid;
 
 use super::{Explorer, Renaming, keys::keys, open_document, places::Where, source_of, things};
-use crate::{
-    on_desktop::{has_widget, show_on_desktop},
-    pictures::open_elsewhere,
-    uploads::Target,
-};
+use crate::{on_desktop::show_on_desktop, pictures::open_elsewhere, uploads::Target};
 
 /// What can be done with something that is chosen.
 #[derive(Clone, Copy, PartialEq)]
@@ -254,7 +250,7 @@ impl Explorer {
         match file.kind {
             FileKind::Photo => {
                 deeds.push(Deed::Background);
-                deeds.extend(has_widget(cx).then_some(Deed::OnDesktop));
+                deeds.extend(can_have_widgets(cx).then_some(Deed::OnDesktop));
             }
             FileKind::Folder => deeds.push(if file.keep_out_of_photos { Deed::IntoPhotos } else { Deed::OutOfPhotos }),
             _ => {}

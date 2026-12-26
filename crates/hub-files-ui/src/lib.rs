@@ -39,7 +39,6 @@ pub use designed::designed_photo;
 pub use element::{Shown, element, files_in, photos_in, photos_of};
 pub use files::{FILES, show_files};
 pub use mosaic::Room;
-pub use on_desktop::photo_widget;
 pub use photos::{PHOTOS, show_only};
 pub use pictures::Pictures;
 pub use portrait::{choose_photo, choose_picture};
