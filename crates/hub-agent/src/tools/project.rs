@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, is_helper, open::Opened, sharing, skill::Edit};
+use super::{Failure, Job, Output, Place, Request, Work, edits::Edit, is_helper, open::Opened, sharing};
 use crate::{
     books::Talk,
     projects::{self, ProjectError},
@@ -163,7 +163,7 @@ impl Job for SaveProject {
                 recorder::about([&*known.name]);
                 let about = match input.edits.is_empty() {
                     true => input.about,
-                    false => Some(super::skill::edited(&known.about, &input.edits)?),
+                    false => Some(super::edits::edited(&known.about, &input.edits)?),
                 };
                 let change = ProjectChange {
                     name: input.name,
@@ -181,7 +181,7 @@ impl Job for SaveProject {
                     icon: input.icon.unwrap_or_default(),
                     about: match input.edits.is_empty() {
                         true => input.about.unwrap_or_default(),
-                        false => super::skill::edited("", &input.edits)?,
+                        false => super::edits::edited("", &input.edits)?,
                     },
                     audience: audience.unwrap_or(Audience::Private),
                     ..Default::default()

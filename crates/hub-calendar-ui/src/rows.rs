@@ -1,93 +1,24 @@
-//! The next events on Home, in as much room as there is for them. Anybody in the room can read it, so of what is private
-//! it says when that is, but not what.
+//! Events and tasks as rows of a widget, and the widget with the tasks of a program.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, Pixels, Role, SharedString, Size, Stateful, Window, div, px,
 };
-use hub_app::{go_to, go_to_screen};
+use hub_app::go_to_screen;
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
     ActiveStyle, Avatar, HomeTile, StyledText, TILE_ROW, Tick, high, region, smooth, tile_more, tile_name, tile_words,
 };
-use hub_views::calendar::ahead::{Day, Found, ahead, by_day, coming, date, details, done, in_view, near, tasks_of};
+use hub_views::calendar::ahead::{Found, date, details, done, in_view, near, tasks_of};
 use jiff::{Timestamp, ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
-use crate::{CALENDAR, layout, open_event, page::show_day, person::Everybody, tint::Tint, words};
+use crate::{layout, open_event, person::Everybody, tint::Tint};
 
-/// Days beside each other: how wide one of them is at least, and how many there are.
-const DAY: Pixels = px(200.);
-const DAYS: usize = 4;
 /// Without this much room, an event says when it is below its name.
 const TIME: Pixels = px(200.);
 /// With this much, it has the faces of who is there as well.
 const FACES: Pixels = px(280.);
-
-/// The next events, in as much room as there is. None until they are known. `has_tasks` is whether what is to do is on
-/// Home as well.
-pub fn upcoming(everybody: &Entity<Everybody>, has_tasks: bool, room: Size<Pixels>, cx: &App) -> Option<AnyElement> {
-    let known = everybody.read(cx).known()?;
-    let now = ZonedDateTime::now();
-    let wide = HomeTile::inside(room).width;
-    let ahead = ahead(known, &now, has_tasks);
-    let days = by_day(known, &ahead, &now);
-    let across = ((wide / DAY).floor() as usize).min(DAYS);
-    if across > 1 && days.len() > 1 {
-        let most = HomeTile::rows(room);
-        let days = days.into_iter().take(across).map(|day| column(day, most, &now, cx));
-        let days = div().flex().gap(px(24.)).children(days.collect::<Vec<_>>());
-        return Some(tile("Upcoming events", now.date()).child(days).into_any_element());
-    }
-    let found = coming(known, &ahead, &now, HomeTile::rows(room));
-    let Some(first) = found.first().map(|found| date(&found.occurrence, &now)) else {
-        let words = div().text_note(&cx.style()).child("No events in the next two months");
-        let tile = tile("No events", now.date()).child(tile_name("Calendar", None, cx));
-        return Some(tile.child(words).into_any_element());
-    };
-    let shown = found.iter().filter(|found| date(&found.occurrence, &now) == first).count();
-    let rows = found.into_iter().enumerate().map(|(index, found)| {
-        // The name above them all is about the first one.
-        let its_day = date(&found.occurrence, &now);
-        event(index, found, wide, (its_day != first).then_some(its_day), &now, cx)
-    });
-    let rows: Vec<_> = rows.collect();
-    let is_first = |it: &&&Occurrence| date(it, &now) == first && !layout::is_bar(it);
-    let more = tile_more(ahead.iter().filter(is_first).count().saturating_sub(shown));
-    Some(
-        tile("Upcoming events", first)
-            .child(tile_name(words::day(first, now.date()), more, cx))
-            .child(div().flex().flex_col().children(rows))
-            .into_any_element(),
-    )
-}
-
-/// All of it leads to this day in the calendar.
-fn tile(name: &'static str, day: Date) -> HomeTile {
-    let go = move |_: &ClickEvent, _: &mut Window, cx: &mut App| match day == ZonedDateTime::now().date() {
-        true => go_to(CALENDAR.id, cx),
-        false => show_day(day, cx),
-    };
-    HomeTile::new("upcoming", name, go)
-}
-
-fn column(Day { date, found }: Day, most: usize, now: &ZonedDateTime, cx: &App) -> Div {
-    let name = words::day(date, now.date());
-    let head = tile_name(name.clone(), tile_more(found.len().saturating_sub(most)), cx)
-        .id(SharedString::from(format!("day-{date}")))
-        .role(Role::Button)
-        .aria_label(name)
-        .hover(|this| this.text_color(cx.style().colors.text))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            show_day(date, cx);
-        });
-    let rows = found.into_iter().take(most).enumerate().map(|(index, found)| {
-        let row = event(index, found, px(0.), None, now, cx);
-        div().id(SharedString::from(format!("of-{date}-{index}"))).child(row)
-    });
-    div().flex().flex_col().flex_1().min_w_0().child(head).children(rows.collect::<Vec<_>>())
-}
 
 /// One thing that is on, in a row that is this `wide`. It says which `day` that is, if nothing above it does.
 pub(crate) fn event(
@@ -155,12 +86,6 @@ fn faces(people: &[Person], most: usize) -> Option<Div> {
     let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(22.));
     let faces: Vec<_> = people.iter().take(most).map(face).collect();
     (!faces.is_empty()).then(|| div().flex().flex_none().gap(px(3.)).children(faces))
-}
-
-/// Whether [`to_do`] has something to show for this screen.
-pub fn has_tasks(everybody: &Entity<Everybody>, screen: Uuid, cx: &App) -> bool {
-    let known = everybody.read(cx).known();
-    known.is_some_and(|known| tasks_of(known, screen, &ZonedDateTime::now()).iter().any(|it| done(it) == Some(false)))
 }
 
 /// What is left to do of what this screen puts into the calendar, such as the chores. None if it has nothing there, and

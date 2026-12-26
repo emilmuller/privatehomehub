@@ -1,6 +1,11 @@
 //! One part of a page, to read it and to change single lines of it. What is around the parts is in [`whole`](crate::whole).
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -11,7 +16,9 @@ use gpui_kit::{
     ScrollHandle, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, Loaded, ToShare, every_minute, failure, on_any_change, on_change, online, share, words::ago,
+    AccessChip, Account, Loaded, ToShare, did_not_work, every_minute, failure, on_any_change, on_change, online, open,
+    share,
+    words::{ago, size},
 };
 use hub_client::{
     Error, Session,
@@ -19,7 +26,7 @@ use hub_client::{
         Audience,
         homes::WIKI,
         search::Named,
-        wiki::{SaveWikiPage, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource},
+        wiki::{AppliesTo, SaveWikiPage, WikiEdit, WikiLine, WikiPage, WikiSource},
         wiki_data::{Shows, live_values},
     },
 };
@@ -28,8 +35,8 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu, motion::Appears,
-    progress_ring, region, smooth,
+    ActiveStyle, Button, Choice, FileIcon, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu,
+    motion::Appears, progress_ring, region, smooth,
 };
 use hub_views::{
     wiki::{
@@ -53,6 +60,9 @@ use crate::{
 pub enum Leads {
     To(Audience, Uuid),
     Memory(Audience, Uuid),
+    Tables,
+    /// By its name in the database.
+    Table(Audience, String),
     /// To a page that somebody has yet to write.
     New(String),
     Edit(Arc<WikiPage>),
@@ -809,6 +819,70 @@ impl Reading {
         Some(section("Sources", div().mx(px(-10.)).children(rows), cx))
     }
 
+    /// What belongs to the page besides its text, such as the scripts of a skill.
+    fn files(&self, laid: &Laid, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if laid.page.files.is_empty() {
+            return None;
+        }
+        let style = cx.style();
+        let c = &style.colors;
+        let rows: Vec<AnyElement> = laid
+            .page
+            .files
+            .iter()
+            .enumerate()
+            .map(|(at, file)| {
+                let path = file.path.clone();
+                div()
+                    .id(("file", at))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(9.))
+                    .cursor_pointer()
+                    .hover(|this| this.bg(c.subtle_hover))
+                    .child(FileIcon::of(&file.path).size(px(18.)))
+                    .child(div().flex_1().min_w_0().text_body(&style).truncate().child(file.path.clone()))
+                    .child(div().flex_none().text_caption(&style).child(size(file.size.cast_signed())))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_file(path.clone(), cx)))
+                    .into_any_element()
+            })
+            .collect();
+        Some(section("Files", div().mx(px(-10.)).children(rows), cx))
+    }
+
+    /// Shows the text of a file. One that this computer would run can only be downloaded.
+    fn open_file(&self, path: String, cx: &mut Context<Self>) {
+        let Some(version) = self.laid.ready().map(|laid| laid.page.version) else { return };
+        // Every version of a file is another one.
+        let mut known = DefaultHasher::new();
+        (self.id, version, &path).hash(&mut known);
+        let id = Uuid::from_u64_pair(self.id.as_u64_pair().0, known.finish());
+        let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+        let (session, of, page) = (Account::session(cx), self.of, self.id);
+        let bring =
+            move |to: PathBuf| async move { Ok(std::fs::write(to, session.wiki_file(of, page, &path).await?)?) };
+        let opened = if open::can_open(&name) {
+            open::open(id, &name, bring, cx)
+        } else {
+            let home = std::env::home_dir().unwrap_or_default();
+            let folder = Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home);
+            let asked = cx.prompt_for_new_path(&folder, Some(&open::safe_name(&name)));
+            cx.spawn(async move |_, cx| match asked.await {
+                Ok(Ok(Some(to))) => cx.update(|cx| online(cx, bring(to))).await,
+                _ => Ok(()),
+            })
+        };
+        cx.spawn(async move |_, cx| {
+            if let Err(error) = opened.await {
+                cx.update(|cx| did_not_work("The file didn't open.", &error, cx));
+            }
+        })
+        .detach();
+    }
+
     fn linked_from(&self, laid: &Laid, cx: &mut Context<Self>) -> Option<AnyElement> {
         if laid.page.linked_from.is_empty() {
             return None;
@@ -843,7 +917,8 @@ impl Reading {
     }
 
     /// Who can see it, and who changed it last.
-    fn facts(&self, card: &WikiCard, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn facts(&self, page: &WikiPage, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let card = &page.card;
         let style = cx.style();
         let c = &style.colors;
         let quiet = |icon: Icon, words: SharedString| {
@@ -857,6 +932,18 @@ impl Reading {
         };
         let changed = edited(card.changed_by.as_deref(), card.changed_at, &ZonedDateTime::now(), region());
         let by = if card.changed_by.is_some() { Icon::Edit } else { Icon::Assistant };
+        let origin = page.origin.as_ref().map(|origin| {
+            let version = Some(&origin.version).filter(|version| !version.is_empty());
+            let words = [Some(format!("From {}", origin.from)), version.map(|version| format!("version {version}"))];
+            let license = origin.license.as_ref().map(|license| format!("license {license}"));
+            let words = words.into_iter().flatten().chain(license).collect::<Vec<_>>().join(", ");
+            let address = Some(origin.from.clone()).filter(|from| is_safe(from));
+            quiet(Icon::Globe, words.into()).id("origin").when_some(address, |this, address| {
+                this.cursor_pointer()
+                    .hover(|this| this.text_color(c.accent_text))
+                    .on_click(move |_, _, cx| cx.open_url(&address))
+            })
+        });
         div()
             .flex()
             .flex_wrap()
@@ -864,7 +951,11 @@ impl Reading {
             .gap_y(px(4.))
             .child(AccessChip::new("page-access", Named::wiki_page(card.id), card.of).plain())
             .when(self.is_current(), |this| this.child(quiet(by, changed.into())))
-            .when(card.always, |this| this.child(quiet(Icon::Named("pin"), "Used in every conversation".into())))
+            .when(card.always || card.applies_to == Some(AppliesTo::Everything), |this| {
+                this.child(quiet(Icon::Named("pin"), "Used in every conversation".into()))
+            })
+            .when(card.applies_to == Some(AppliesTo::WhenItFits), |this| this.child(quiet(Icon::Idea, "Skill".into())))
+            .children(origin)
     }
 
     fn head(&self, laid: &Laid, cx: &mut Context<Self>) -> AnyElement {
@@ -878,7 +969,7 @@ impl Reading {
                 .flex()
                 .items_start()
                 .gap(px(12.))
-                .child(div().flex_1().min_w_0().pt(px(6.)).child(self.facts(card, cx)))
+                .child(div().flex_1().min_w_0().pt(px(6.)).child(self.facts(&laid.page, cx)))
                 .child(self.actions(&laid.page, cx));
             return div().flex().flex_col().gap(px(6.)).pb(px(14.)).child(line).children(about).into_any_element();
         }
@@ -893,7 +984,7 @@ impl Reading {
             .child(div().pb(px(8.)).child(sign(card, px(56.), cx)))
             .child(div().text_title(&style).child(card.name.clone()))
             .children(about)
-            .child(div().pt(px(4.)).child(self.facts(card, cx)))
+            .child(div().pt(px(4.)).child(self.facts(&laid.page, cx)))
             .into_any_element()
     }
 
@@ -979,7 +1070,8 @@ impl Reading {
             .collect();
         let last = laid.page.lines.last().map(|line| line.number);
         let add = (self.is_current() && self.line.is_none()).then(|| {
-            let add = Button::new("add-line", "Add a fact")
+            let what = if laid.page.card.applies_to.is_some() { "Add an instruction" } else { "Add a fact" };
+            let add = Button::new("add-line", what)
                 .icon(Icon::Add)
                 .kind(Kind::Subtle)
                 .on_click(cx.listener(move |this, _, window, cx| this.write(Place::After(last), window, cx)));
@@ -993,6 +1085,7 @@ impl Reading {
             .child(self.head(laid, cx))
             .children(pieces)
             .children(add)
+            .children(self.files(laid, cx))
             .children(self.sources(laid, cx))
             .children(self.linked_from(laid, cx))
             .shown("page-text", !self.is_busy || self.line.is_some())

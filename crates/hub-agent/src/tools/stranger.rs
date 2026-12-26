@@ -16,8 +16,8 @@
 use serde_json::Value;
 
 use super::{
-    Failure, Job, Request, Tool, Work, ask, browser, consent, data, delegate, event, given::in_words, house, library,
-    loose, mail, memory, message, page, schedule, script, visit,
+    Failure, Job, Request, Tool, Work, ask, browser, consent, data, delegate, event, given::in_words, house, hub,
+    library, loose, mail, memory, message, page, schedule, script, visit,
 };
 use crate::{account::Account, chat, deeds, handling};
 
@@ -130,7 +130,11 @@ async fn goes_on(tool: &dyn Tool, work: &Work, input: &Value) -> Result<bool, Fa
     if !tool.changes() {
         return Ok(true);
     }
-    if !(GO_ON.contains(&name) || deeds::is_part(name)) || tool.cannot_undo(work, input)?.is_some() {
+    if deeds::is_part(name) {
+        let about = handling::of(&work.account, work.talk.shown.id).await?;
+        return hub::goes_on(work, input, about.as_ref().map(|about| &about.came.thing)).await;
+    }
+    if !GO_ON.contains(&name) || tool.cannot_undo(work, input)?.is_some() {
         return Ok(false);
     }
     // A mail that wants to hide another one, such as the warning of a bank, would have the hub do it.

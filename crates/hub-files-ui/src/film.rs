@@ -17,7 +17,7 @@ use hub_player::{Image, Player, Status};
 use hub_ui::{
     ActiveStyle, Icon, MovingPicture, StyledText,
     motion::{Moving, USUAL},
-    on_photo, progress_ring_on,
+    progress_ring_on,
 };
 use uuid::Uuid;
 
@@ -402,7 +402,7 @@ impl Film {
                 this.stop(cx);
                 cx.emit(FilmEvent::Elsewhere);
             }));
-        div().opacity(shown).child(on_photo(bar)).children(self.follow_pointer(cx)).into_any_element()
+        div().opacity(shown).child(bar).children(self.follow_pointer(cx)).into_any_element()
     }
 
     /// While somebody holds something, the pointer may leave it.

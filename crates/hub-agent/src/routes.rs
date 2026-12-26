@@ -23,7 +23,7 @@ use hub_protocol::{
         ChooseEffort, ChooseForUse, ChooseLevel, ChooseModel, Computer, Content, Conversation, ConversationChange,
         ConversationDetails, ConversationKind, Effects, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee,
         LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued,
-        Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Viewers, WaitsFor, Website,
+        Schedule, ScheduleChange, Undone, Viewers, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
         computers::{Ask, ComputerCall, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
@@ -57,7 +57,7 @@ use crate::{
     projects::ProjectError,
     secrecy::Secrecy,
     settings::{self, Wishes},
-    show, skills, tasks, tidy, timer, tools, watching,
+    show, tasks, tidy, timer, tools, watching,
     websites::{self as pages, WebsiteError},
 };
 
@@ -142,10 +142,6 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/notifications", get(notifications))
         .route("/notifications/read", post(read_notifications))
         .route("/in-view", put(looks_at))
-        .route("/skills", get(list_skills))
-        .route("/skills/history", post(skill_history))
-        .route("/skills/go-back", post(skill_go_back))
-        .route("/skills/remove", post(remove_skill))
         .route("/tidy", post(tidy_now))
         .route("/permissions", get(permissions))
         .route("/permissions/remove", post(take_permission))
@@ -746,7 +742,7 @@ async fn touch_piece(
     let Json(touch) = touch.map_err(ApiError::from)?;
     let shown = mine.account.books.call_and_extras(id, tools::SHOW, &call).await?;
     let (input, extras) = shown.ok_or_else(ApiError::not_found)?;
-    let look = tools::touch(&mine.account, (&call, &input), &extras.elements, touch, None).await?;
+    let look = tools::touch(&mine.account, (id, &call, &input), &extras.elements, touch, None).await?;
     Ok(Json(look.ok_or_else(ApiError::not_found)?))
 }
 
@@ -1255,25 +1251,7 @@ async fn looks_at(mine: Mine, now: Sent<InView>) -> Reply<()> {
     Ok(Json(()))
 }
 
-// Skills and permissions
-
-async fn list_skills(mine: Mine) -> Reply<Vec<Skill>> {
-    Ok(Json(skills::list(&mine.account).await?.into_iter().map(Skill::from).collect()))
-}
-
-async fn skill_history(mine: Mine, skill: Sent<SkillName>) -> Reply<Vec<SkillVersion>> {
-    Ok(Json(skills::versions(&mine.account, &skill?.0).await?))
-}
-
-async fn skill_go_back(mine: Mine, to: Sent<SkillGoBack>) -> Reply<()> {
-    let SkillGoBack { skill, version } = to?.0;
-    if skills::go_back(&mine.account, &skill, version).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
-}
-
-async fn remove_skill(mine: Mine, skill: Sent<SkillName>) -> Reply<()> {
-    let why = "Deleted by the person".to_owned();
-    if skills::remove(&mine.account, &skill?.0, why).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
-}
+// Permissions
 
 async fn tidy_now(State(agents): State<Agents>, mine: Mine) -> Reply<()> {
     tidy::tidy(&mine.account).await?;

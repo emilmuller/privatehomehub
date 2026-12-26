@@ -90,7 +90,16 @@ impl ProgramWidget {
 
     /// Keeps the form as it is on the hub, with what somebody has typed.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let form = form_of(self.live.read(cx)).filter(|form| FormView::fits_in_a_line(form)).cloned();
+        let live = self.live.read(cx);
+        let mut form = form_of(live).filter(|form| FormView::fits_in_a_line(form)).cloned();
+        if live.widget().is_some_and(OnWidget::is_narrow)
+            && let Some(Some(hint)) =
+                form.as_mut().map(|form| form.fields.first_mut().and_then(|it| it.placeholder.as_mut()))
+            && let Some(at) = hint.find(',')
+        {
+            // How somebody can add several at once has no room there.
+            hint.truncate(at);
+        }
         let Some(form) = form else {
             // It stays until the hub says that there is none.
             if !self.live.read(cx).parts().is_empty() {

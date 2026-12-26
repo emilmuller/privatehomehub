@@ -96,7 +96,7 @@ pub fn draw(
             .flex_col()
             .items_center()
             .hover(|this| this.bg(white().opacity(0.06)))
-            .when(is_over, |this| this.opacity(0.5))
+            .when(is_over, |this| this.opacity(0.6))
             .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
             .child(
                 div()

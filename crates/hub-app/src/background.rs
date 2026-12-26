@@ -1,7 +1,10 @@
-use gpui_kit::{App, Global, SharedString};
+use gpui_kit::{App, Global, SharedString, Task};
 use hub_client::{
     Session,
-    protocol::background::{Background, Scene},
+    protocol::{
+        background::{Background, Scene},
+        front::{HomeKind, HomeWish, Wish},
+    },
 };
 use hub_ui::set_scene;
 use uuid::Uuid;
@@ -55,16 +58,22 @@ impl HomeBackground {
     /// Shows it at once, and tells the hub, which tells the other devices of this person. The hub also hears about the one
     /// that they have already, because whoever chooses that again wants to see it on Home.
     pub fn choose(background: Background, cx: &mut App) {
-        Self::change(background, None, cx);
+        Self::change(background, false, None, cx).detach();
+    }
+
+    /// The same for somebody who had none. The hub shows it again, because what they said last counts, and with Undo there
+    /// is none again. Done when the hub has answered.
+    pub fn choose_after_none(background: Background, cx: &mut App) -> Task<()> {
+        Self::change(background, true, None, cx)
     }
 
     /// The same for a photo from anywhere in the app, where nobody sees the background change.
     pub fn choose_photo(photo: Uuid, cx: &mut App) {
         let words = "Background changed. Your sign-in screen shows this photo too.";
-        Self::change(Background::Photo(photo), Some(words.into()), cx);
+        Self::change(Background::Photo(photo), false, Some(words.into()), cx).detach();
     }
 
-    fn change(background: Background, words: Option<SharedString>, cx: &mut App) {
+    fn change(background: Background, had_none: bool, words: Option<SharedString>, cx: &mut App) -> Task<()> {
         let before = Self::get(cx);
         Self::learn(background, cx);
         let session = Account::session(cx);
@@ -73,10 +82,17 @@ impl HomeBackground {
             let answer = answer.await;
             cx.update(|cx| match answer {
                 Ok(()) => {
-                    let back = move |session: Session| async move { session.choose_background(before).await };
+                    let back = move |session: Session| async move {
+                        session.choose_background(before).await?;
+                        if had_none {
+                            let wish = Wish { show: Some(false), ..Wish::default() };
+                            session.want_on_home(&HomeWish { thing: HomeKind::Background.into(), wish }).await?;
+                        }
+                        Ok(())
+                    };
                     match words {
                         Some(words) => gone(words, back, cx),
-                        None if before != background => can_undo(back, cx),
+                        None if before != background || had_none => can_undo(back, cx),
                         None => {}
                     }
                 }
@@ -89,7 +105,6 @@ impl HomeBackground {
                 }
             });
         })
-        .detach();
     }
 }
 

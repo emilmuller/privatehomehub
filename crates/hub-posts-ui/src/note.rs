@@ -190,7 +190,7 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot,
     let is_free = offer.is_none();
     // With little room, the name says enough.
     let has_face = width >= wide(170.);
-    let has_talk = (more.is_none() && is_free) || !has_face || width >= wide(290.);
+    let has_talk = (more.is_none() && is_free) || width >= wide(290.);
     let sign = |icon: Icon, count: usize| {
         (count > 0 && has_talk).then(|| {
             div()
@@ -213,7 +213,7 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot,
         .gap(px(7.))
         .h(high(FOOT))
         .text_caption(&style)
-        .text_color(ink.opacity(0.86))
+        .text_color(ink)
         .when(has_face || !is_free, |this| {
             this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(px(20.)))
         })

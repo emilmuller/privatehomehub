@@ -24,8 +24,8 @@ use gpui_kit::{
     SharedString, Stateful, Task, Window, actions, div, px, size,
 };
 use hub_app::{
-    Account, Hit, OpenSearch, SEARCH_ADD_ASK, bring_back, gather, go_to_and, keep_half_written, on_arrangement,
-    on_badges, online, open_window_set, show_twice, shown_in, window_count, window_sets,
+    Account, Hit, OpenSearch, SEARCH_ADD_ASK, bring_back, gather, go_to_and, keep_half_written, on_badges, online,
+    open_window_set, show_twice, shown_in, window_count, window_sets,
 };
 use hub_calendar_ui::ToAdd;
 use hub_client::protocol::{
@@ -37,19 +37,21 @@ use hub_files_ui::Shelf;
 use hub_find_ui::{PICTURE_GAP, hit};
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Profile, Scrolls, Style, StyledText, high,
-    progress_ring, shortcut, smooth,
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Profile, Scrolls, Style, StyledText, TILE_RADIUS,
+    clear_glass, high, progress_ring, shortcut, smooth,
 };
 use hub_views::search::{FILTERS, fits, is_said_to_somebody, names_photos};
 use hub_widgets_ui::{Offer, offer_no_more, show_gallery};
 
 use crate::{
     account::account_menu,
-    assistant_panel, desk,
+    assistant_panel,
+    behind::Behind,
+    desk,
     dock::Entry,
     floating::{self, Stand},
     remember::{self, Person},
-    sections::{all_places, creates, sections},
+    sections::{all_places, creates, on_places, sections},
     single::Ask,
     window_menu,
 };
@@ -199,8 +201,8 @@ struct Results {
 
 struct Finder {
     words: Entity<InputState>,
-    /// Whether it is the start window, which stays.
-    stays: bool,
+    /// What is behind it if it is the start window, which stays.
+    behind: Option<Entity<Behind>>,
     /// Where somebody was when they began to search.
     from: Option<AnyWindowHandle>,
     /// Which of the [`FILTERS`].
@@ -238,11 +240,17 @@ struct Finder {
 impl Finder {
     /// One that is gone with the next click elsewhere.
     fn passing(from: Option<AnyWindowHandle>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::new(from, false, window, cx)
+        Self::new(from, None, window, cx)
     }
 
-    fn new(from: Option<AnyWindowHandle>, stays: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let words = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_ADD_ASK));
+    fn new(
+        from: Option<AnyWindowHandle>,
+        behind: Option<Entity<Behind>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let stays = behind.is_some();
+        let words = cx.new(|cx| InputState::new(window, cx));
         words.update(cx, |words, cx| words.focus(window, cx));
         cx.subscribe_in(&words, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
@@ -259,7 +267,7 @@ impl Finder {
             }
         })
         .detach();
-        on_arrangement(cx, Self::look_again);
+        on_places(cx, Self::look_again);
         on_badges(cx, Self::look_again);
         let today = Today::of(cx);
         cx.observe(&today, |this, _, cx| this.attend(cx)).detach();
@@ -271,7 +279,7 @@ impl Finder {
         }
         let mut this = Self {
             words,
-            stays,
+            behind,
             from,
             filter: 0,
             attention: attention(cx),
@@ -299,6 +307,11 @@ impl Finder {
             this.go_on_with_begun(window, cx);
         }
         this
+    }
+
+    /// Whether it is the start window.
+    fn stays(&self) -> bool {
+        self.behind.is_some()
     }
 
     /// Looks for what somebody typed, everywhere at once.
@@ -377,15 +390,15 @@ impl Finder {
 
     /// What Enter opens. A window that stays only shows that once somebody goes through it.
     fn marked(&self) -> Option<usize> {
-        (!self.stays || self.has_moved || self.apps.is_empty()).then_some(self.chosen)
+        (!self.stays() || self.has_moved || self.apps.is_empty()).then_some(self.chosen)
     }
 
     /// Makes room for what opens now, unless this window stays.
     fn leave(&self) -> fn(&mut Window, &mut App) {
-        if self.stays { |_, _| () } else { |window, cx| floating::close(SEARCH, window, cx) }
+        if self.stays() { |_, _| () } else { |window, cx| floating::close(SEARCH, window, cx) }
     }
 
-    /// Something is new in an app, or somebody put the apps in another order.
+    /// Something is new in an app, there is another app, or somebody put them in another order.
     fn look_again(&mut self, cx: &mut Context<Self>) {
         if !self.apps.is_empty() {
             self.change(cx, Self::offer);
@@ -499,7 +512,7 @@ impl Finder {
         let is_first = is_said_to_somebody(&words) && !is_place;
         let at = if is_first { 0 } else { groups.len() };
         let mut ask = Hit::new(Icon::Assistant, format!("Ask your assistant: {words}"), "", |_, _| {});
-        ask.color = Some(cx.style().colors.accent_text);
+        ask.is_accent = true;
         groups.insert(at, Group { question: Some(words), ..Group::new("", vec![ask]) });
         // What it adds stands right beside that. The filters are for whoever looks for something.
         if let Some((add, goes_first)) = self.to_add(cx).filter(|_| self.filter == 0) {
@@ -551,6 +564,13 @@ impl Finder {
 
     fn choose(&mut self, chosen: usize, cx: &mut Context<Self>) {
         (self.chosen, self.has_moved) = (chosen, true);
+        if self.is_in_parts(cx) {
+            let shapes = self.groups(cx).into_iter().map(|group| group.hits.len());
+            let ends = shapes.scan(0, |end, count| Some(*end += count).map(|()| *end));
+            let part = ends.take_while(|end| *end <= chosen).count();
+            self.scroll.scroll_to_item(part + usize::from(self.said.is_some()));
+            return cx.notify();
+        }
         // The words over each group are lines in the list too, and so are those under photos.
         let mut left = chosen;
         let mut line = 0;
@@ -578,13 +598,13 @@ impl Finder {
             return self.offers[at].press(cx);
         }
         let hit = hits.swap_remove(at);
-        if self.stays && !self.apps.is_empty() {
+        if self.stays() && !self.apps.is_empty() {
             // It is done with that when somebody comes back.
             (self.chosen, self.has_moved) = (0, false);
             cx.notify();
         }
         if let Some(question) = question {
-            let stand = if self.stays { Stand::Over } else { Stand::InPlaceOf(SEARCH) };
+            let stand = if self.stays() { Stand::Over } else { Stand::InPlaceOf(SEARCH) };
             return assistant_panel::answer(question, stand, cx);
         }
         let from = self.from.filter(|from| cx.windows().contains(from));
@@ -627,11 +647,13 @@ impl Finder {
             }
             Look::Photos => self.photos(group, first, cx),
             Look::Apps => {
+                let behind = self.behind.as_ref().map(|behind| behind.read(cx)).filter(|behind| behind.is_picture());
+                let backdrop = behind.map(|behind| behind.backdrop().clone());
                 let rows = self.apps.chunks(APPS).enumerate().map(|(row, entries)| {
                     let entries = entries.iter().zip(first + row * APPS..);
                     let apps: Vec<_> = entries
                         .map(|(entry, index)| {
-                            let tile = apps::tile(entry, marked == Some(index), self.leave(), cx);
+                            let tile = apps::tile(entry, marked == Some(index), backdrop.as_ref(), self.leave(), cx);
                             self.answers(tile, index, cx)
                         })
                         .collect();
@@ -666,14 +688,17 @@ impl Finder {
         let me = Profile::new("me", me.name, me.id).named();
         let widgets = Button::new("widgets", "Edit widgets").icon(Icon::Named("large-icons")).kind(Kind::Subtle);
         div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
             .justify_between()
             .h(FOOT)
             .px(px(BESIDE))
-            .border_t_1()
-            .border_color(style.colors.divider)
+            .map(|this| match style.on_photo {
+                true => this.m(px(BESIDE)).mt_0().child(clear_glass(TILE_RADIUS)),
+                false => this.border_t_1().border_color(style.colors.divider),
+            })
             .child(account_menu(&self.people, me, Anchor::BottomLeft, leave, cx))
             .child(widgets.on_click(move |_, window, cx| {
                 leave(window, cx);
@@ -770,14 +795,13 @@ fn attention(cx: &mut App) -> Option<Hit> {
     let all = today.read(cx).notices();
     let all: Vec<_> = all.into_iter().filter(|notice| notice.weight > Weight::Note).collect();
     let first = all.iter().find(|notice| !notice.private).map(|notice| notice.title.clone());
-    let color = cx.style().colors.accent_text;
     let count = match all.len() {
         0 => return None,
         1 => "1 item".to_owned(),
         count => format!("{count} items"),
     };
     let hit = Hit::apart(ATTENTION.icon, ATTENTION.name, count, |cx| hub_app::go_to(ATTENTION.id, cx));
-    Some(Hit { text: first.unwrap_or_else(|| "Private".into()).into(), color: Some(color), ..hit })
+    Some(Hit { text: first.unwrap_or_else(|| "Private".into()).into(), is_accent: true, ..hit })
 }
 
 /// Every place to go and everything that can be made, whoever looks for it. The parts of pages and what is hidden are
@@ -863,17 +887,26 @@ fn known(is_typing: bool, from: Option<AnyWindowHandle>, cx: &mut App) -> Vec<Gr
 impl Finder {
     /// Everything in the list, with the names of its groups.
     fn list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.parts(cx).into_iter().flat_map(|(_, lines)| lines).collect()
+    }
+
+    /// The same, with the lines of each group together.
+    fn parts(&self, cx: &mut Context<Self>) -> Vec<(Look, Vec<AnyElement>)> {
         let style = cx.style();
         let c = &style.colors;
-        let mut lines: Vec<AnyElement> = self.said.clone().map(|said| add::saved(said, cx)).into_iter().collect();
-        if !lines.is_empty() && !self.stays {
-            return lines;
+        let said = self.said.clone().map(|said| (Look::Add, vec![add::saved(said, cx)]));
+        let mut parts: Vec<_> = said.into_iter().collect();
+        if !parts.is_empty() && !self.stays() {
+            return parts;
         }
         let mut index = 0;
         let groups = self.groups(cx);
         let last_from_hub = groups.iter().rposition(|group| group.is_from_hub);
         for (at, group) in groups.iter().enumerate() {
-            let name = (!group.name.is_empty()).then(|| {
+            let mut lines = Vec::new();
+            // Apps that lie right on a picture speak for themselves.
+            let has_name = !group.name.is_empty() && !(group.look == Look::Apps && self.is_in_parts(cx));
+            let name = has_name.then(|| {
                 let hide = (group.look == Look::Widgets).then(|| {
                     let hide = Button::new("hide-offers", "Hide").kind(Kind::Subtle).small();
                     let hide = hide.on_click(cx.listener(|this, _, _, cx| this.hide_offers(cx)));
@@ -901,8 +934,9 @@ impl Finder {
             if last_from_hub == Some(at) && left > 0 {
                 lines.push(self.more(left, cx));
             }
+            parts.push((group.look, lines));
         }
-        lines
+        parts
     }
 
     fn has_words(&self, cx: &App) -> bool {
@@ -922,7 +956,11 @@ impl Finder {
     /// Where somebody types.
     fn field(&self, cx: &App) -> Div {
         let style = cx.style();
-        let field = Input::new(&self.words).appearance(false).bordered(false).focus_bordered(false);
+        let c = &style.colors;
+        let field = Input::new(&self.words).appearance(false).bordered(false).focus_bordered(false).text_color(c.text);
+        // The one of the field itself would be gray on a picture, too.
+        let is_empty = self.words.read(cx).value().is_empty();
+        let hint = is_empty.then(|| div().absolute().left_0().text_color(c.text_tertiary).child(SEARCH_ADD_ASK));
         div()
             .flex()
             .flex_1()
@@ -936,7 +974,17 @@ impl Finder {
                     icon.text_color(style.colors.text_secondary).into_any_element()
                 }
             })
-            .child(field.aria_label(SEARCH_ADD_ASK).px(px(0.)).letters(style.metrics.subtitle))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .letters(style.metrics.subtitle)
+                    .children(hint)
+                    .child(field.aria_label(SEARCH_ADD_ASK).px(px(0.)).letters(style.metrics.subtitle)),
+            )
     }
 
     /// What the keys do in either window.
@@ -952,7 +1000,7 @@ impl Finder {
             .on_action(cx.listener(|this, _: &Leave, window, cx| {
                 // Whoever closes it with Escape does not want the text back.
                 keep_half_written(SEARCH, "", cx);
-                match this.stays {
+                match this.stays() {
                     true => this.step_back(window, cx),
                     false => floating::close(SEARCH, window, cx),
                 }
@@ -973,8 +1021,8 @@ impl Finder {
 
 impl Render for Finder {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.stays {
-            return self.whole_window(window, cx).into_any_element();
+        if let Some(behind) = self.behind.clone() {
+            return self.whole_window(&behind, window, cx).into_any_element();
         }
         let has_words = self.has_words(cx);
         let foot = (!has_words && !desk::has_home(cx)).then(|| self.foot(cx));

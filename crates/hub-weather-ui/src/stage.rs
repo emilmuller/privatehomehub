@@ -594,7 +594,8 @@ impl Render for Stage {
                     Page::Weeks => ("weeks", Some(self.weeks(inside, cx))),
                     _ => ("table", self.table(inside, cx)),
                 };
-                let table = div().size_full().rounded(style.metrics.card_radius).overflow_hidden().children(table);
+                let radius = cx.style().metrics.card_radius;
+                let table = div().size_full().rounded(radius).overflow_hidden().children(table);
                 let table = table.with_animation(id, Animation::new(UNFOLDS), |this, t| this.opacity(t));
                 return div().size_full().pt(below_title).px(ASIDE_GLASS).pb(ASIDE_GLASS).child(table);
             }

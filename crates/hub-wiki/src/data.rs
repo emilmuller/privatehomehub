@@ -13,7 +13,8 @@ use hub_index::Audience;
 use hub_protocol::{
     self as protocol,
     screens::{Look, Touch},
-    wiki::{WikiPage, WikiValue, WikiValueNow},
+    tables::{TableCard, TableChange, TableChanged, TableRows, TableView},
+    wiki::{AppliesTo, WikiCard, WikiPage, WikiValue, WikiValueNow},
     wiki_data::{LiveBlock, live_values},
 };
 use hub_web::ApiError;
@@ -44,11 +45,12 @@ pub struct Visit {
 
 /// Runs what pages ask the databases for.
 pub trait Data: Send + Sync {
-    /// What a block shows now, after doing something if somebody has pressed something in it.
+    /// What a block shows now, after doing something if somebody has pressed something in it. `name` is that of the page.
     fn look<'a>(
         &'a self,
         viewing: &'a Viewing,
         visit: Visit,
+        name: &'a str,
         block: LiveBlock<'a>,
         touch: Touch,
     ) -> BoxFuture<'a, Result<Look, ApiError>>;
@@ -63,6 +65,25 @@ pub trait Data: Send + Sync {
 
     /// What stands between words, in the same order.
     fn values<'a>(&'a self, viewing: &'a Viewing, asks: Vec<&'a str>) -> BoxFuture<'a, Vec<Result<String, Wrong>>>;
+
+    /// All tables of the database, those that people and the AI made first.
+    fn tables<'a>(&'a self, viewing: &'a Viewing) -> BoxFuture<'a, Result<Vec<TableCard>, ApiError>>;
+
+    /// A part of one of them.
+    fn table<'a>(
+        &'a self,
+        viewing: &'a Viewing,
+        name: &'a str,
+        view: &'a TableView,
+    ) -> BoxFuture<'a, Result<TableRows, ApiError>>;
+
+    /// Changes one of them in the name of whoever is behind the request.
+    fn change_table<'a>(
+        &'a self,
+        viewing: &'a Viewing,
+        name: &'a str,
+        change: &'a TableChange,
+    ) -> BoxFuture<'a, Result<TableChanged, ApiError>>;
 }
 
 /// Why something cannot be shown.
@@ -107,6 +128,50 @@ impl Wiki {
         };
         let is_chat = owner.is_some_and(|owner| self.is_shared && !self.all.0.circles.is_there(owner));
         (!is_chat).then(|| Viewing { of: self.of(), owner, person, time_zone })
+    }
+
+    /// The tables of the database that belongs to the same people, with the page that says how to use each.
+    pub async fn tables(&self) -> Result<Vec<TableCard>, ApiError> {
+        // A chat has none.
+        let Ok((data, viewing)) = self.data(None, None) else { return Ok(Vec::new()) };
+        let mut cards = data.tables(&viewing).await?;
+        let pages = self.pages_about_tables().await?;
+        for card in &mut cards {
+            card.page = pages.iter().find(|(name, _)| *name == card.name).map(|(_, page)| *page);
+        }
+        Ok(cards)
+    }
+
+    pub async fn table(&self, name: &str, view: &TableView, zone: Option<String>) -> Result<TableRows, ApiError> {
+        let (data, viewing) = self.data(None, zone).map_err(|_| ApiError::not_found())?;
+        let mut table = data.table(&viewing, name, view).await?;
+        let pages = self.pages_about_tables().await?;
+        table.card.page = pages.into_iter().find(|(about, _)| about == name).map(|(_, page)| page);
+        Ok(table)
+    }
+
+    pub async fn change_table(
+        &self,
+        name: &str,
+        change: &TableChange,
+        zone: Option<String>,
+    ) -> Result<TableChanged, ApiError> {
+        let (data, viewing) = self.data(None, zone).map_err(|_| ApiError::not_found())?;
+        let changed = data.change_table(&viewing, name, change).await?;
+        // A row tells the apps by itself, and what it means doesn't.
+        if matches!(change, TableChange::Explain { .. }) {
+            self.all.tell(self.audience);
+        }
+        Ok(changed)
+    }
+
+    async fn pages_about_tables(&self) -> Result<Vec<(String, Uuid)>> {
+        let cards = self.cards(Sight::All).await?;
+        let about = |card: &WikiCard| match &card.applies_to {
+            Some(AppliesTo::Topic(topic)) => Some((topic.as_table()?.to_owned(), card.id)),
+            _ => None,
+        };
+        Ok(cards.iter().filter_map(about).collect())
     }
 
     /// Who runs it, and for whom.
@@ -161,7 +226,8 @@ impl Wiki {
         let (data, viewing) = self.data(Some(visit.person), touch.time_zone.clone()).map_err(wrong_for_apps)?;
         let line = self.line_ever(visit.page, line, Sight::All).await?.ok_or_else(ApiError::not_found)?;
         let block = LiveBlock::read(&line.text).ok_or_else(ApiError::not_found)?;
-        data.look(&viewing, visit, block, touch).await
+        let name = self.page_row(visit.page).await?.cover.name;
+        data.look(&viewing, visit, &name, block, touch).await
     }
 
     /// The lines of a page that show data, by their numbers, with what they say now for whoever reads the page as a text.

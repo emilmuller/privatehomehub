@@ -8,8 +8,6 @@ use hub_client::{
 };
 use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth, wide};
 
-use crate::locate;
-
 pub const YOUR_HOME: Section =
     Section::new("your-home", "Your home", Icon::Home, |window, cx| cx.new(|cx| YourHome::new(window, cx)).into())
         .setting()
@@ -114,7 +112,7 @@ impl YourHome {
         let location = HomeLocation::get(cx).map(|location| location.address.clone());
         let action = if location.is_some() { "Change" } else { "Set location" };
         let actions = is_in_charge.then(|| {
-            Button::new("locate", action).on_click(|_, window, cx| locate::ask(window, cx)).into_any_element()
+            Button::new("locate", action).on_click(|_, window, cx| hub_day_ui::locate(window, cx)).into_any_element()
         });
         let words = "Used for the calendar, weather and assistant. Stored on your hub.";
         let known = location.is_some();

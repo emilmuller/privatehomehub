@@ -27,7 +27,7 @@
 //!   [`reveals`] how much of it may be on the screen.
 //! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
 //! - [`awaited`] says that something is being downloaded that somebody needs now, such as the pictures of a background.
-//! - [`show_on_desktop`] puts something on the desktop as a widget, from the page that it is on.
+//! - [`show_on_desktop`] puts something on the desktop or on Home as a widget, from the page that it is on.
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
 //! - [`Reference::way`] opens anything that the search found or the wiki names, and [`open_thing`] what a notice or a task
 //!   is about.
@@ -123,13 +123,15 @@ pub use live::{
     when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
-pub use news::{HubIs, Turns, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
+pub use news::{
+    HubIs, Turns, every_minute, fetch_again, last_heard, on_any_change, on_change, on_change_of, on_fetch_again,
+};
 pub use nudge::{
     About, Earlier, GoesOn, Line, Nudge, Or, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal,
     is_screen_locked, is_watched, line, nudge, nudge_all, nudges, others_watch, reveals, take_back, tell_about,
     tells_about,
 };
-pub use on_desktop::{OnDesktop, can_have_widgets, has_widgets, is_on_desktop, show_on_desktop};
+pub use on_desktop::{OnDesktop, has_widgets, is_on_desktop, show_on_desktop, show_on_desktop_words};
 pub use online::{
     Online, Step, ask_hub, follow, follow_work, online, online_aside, online_at_quit, run_with, runtime, soon,
 };

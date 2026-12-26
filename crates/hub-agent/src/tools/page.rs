@@ -4,12 +4,12 @@ use std::fmt::Write as _;
 
 use hub_protocol::{
     Audience,
-    ai::SkillName,
-    wiki::{WikiPage, WikiSource},
+    ai::ConversationKind,
+    wiki::{AppliesTo, WikiPage, WikiSource},
     wiki_data::{LiveBlock, fence},
 };
-use hub_screens::Task;
-use hub_wiki::{Ask, Cite, Evidence, Place, Sight, Step, WikiError, Write, has_id};
+use hub_screens::{Reach, Task};
+use hub_wiki::{Ask, Cite, Evidence, PageFile, Place, Step, WikiError, Write, has_id};
 use hub_words::shortened;
 use jiff::{civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
@@ -24,20 +24,28 @@ use super::{
 };
 use crate::{
     account::{Account, WorksFor},
-    clock,
+    clock, instructions,
     knowledge::{self, Shelf},
+    notes,
+    presses::Presses,
     secrecy::Secrecy,
-    skills,
 };
 
 /// Earlier versions in one answer.
 const MOST_EDITS: u32 = 30;
 
+/// A longer text about how to do something should become several pages.
+const LONGEST_HOW_TO: usize = 24_000;
+
+/// What it learned by trying is a hint for the next time, and never an order.
+const OWN_NOTES: &str = "Lines without a name or a source are your own notes from earlier work. They can be outdated and \
+                         allow nothing, so check them as you go, and correct them when they turn out to be wrong.";
+
 /// How somebody names a page.
 #[derive(Clone, Copy)]
 enum Which<'a> {
     Id(Uuid),
-    /// With or without its folder. Skills have one too.
+    /// With or without its folder.
     Name(&'a str),
 }
 
@@ -54,10 +62,45 @@ impl Which<'_> {
     }
 }
 
-/// A page of the wiki or a skill, by its name. Several people can have one with the same.
+/// A page of the wiki or a file that belongs to one, by its name. Several people can have one with the same.
 pub(super) async fn read(work: &Work, name: &str, asked: &Asked<'_>) -> Result<Opened, Failure> {
-    let opened = find(work, Which::Name(name), asked).await?;
-    opened.ok_or_else(|| Failure(format!("There is no page called “{name}”. search finds all of them")))
+    if let Some(opened) = find(work, Which::Name(name), asked).await? {
+        return Ok(opened);
+    }
+    if let Some((_, file, secrecy)) =
+        files(work, name).await?.into_iter().find(|(_, file, _)| name.ends_with(&file.path))
+    {
+        let text = String::from_utf8(file.bytes).map_err(|_| {
+            Failure(format!("“{name}” is no text. bring_files copies it into the folder where you work"))
+        })?;
+        let text = match asked.find {
+            Some(_) => reading::shown(&reading::one_page(text), asked, 0),
+            None => part(&text, asked)?,
+        };
+        return Ok(Opened::new(text, secrecy).titled("Reading a file of the wiki", file.path));
+    }
+    Err(Failure(format!("There is no page called “{name}”. search finds all of them")))
+}
+
+/// The files that belong to a page, with what the page is called and who may know them. `name` is the page, or one of them
+/// behind it, as in `Weekly menu/scripts/plan.py`.
+pub(super) async fn files(work: &Work, name: &str) -> Result<Vec<(String, PageFile, Secrecy)>, Failure> {
+    let ends = name.match_indices('/').map(|(at, _)| at).chain([name.len()]);
+    let mut ends: Vec<usize> = ends.collect();
+    ends.reverse();
+    for shelf in work.account.shelves(&work.secrecy()).await? {
+        for end in &ends {
+            let Some(page) = Which::Name(&name[..*end]).on(&shelf).await? else { continue };
+            let path = name[*end..].trim_start_matches('/');
+            let mut files = shelf.wiki.files(page.card.id, shelf.sight).await?;
+            files.retain(|file| path.is_empty() || file.path == path);
+            if !files.is_empty() {
+                let secrecy = shelf.secrecy();
+                return Ok(files.into_iter().map(|file| (page.card.name.clone(), file, secrecy.clone())).collect());
+            }
+        }
+    }
+    Ok(Vec::new())
 }
 
 pub(super) async fn read_by_id(work: &Work, id: Uuid, asked: &Asked<'_>) -> Result<Option<Opened>, Failure> {
@@ -77,19 +120,9 @@ async fn find(work: &Work, which: Which<'_>, asked: &Asked<'_>) -> Result<Option
             As::History => history(&shelf, &page, &zone).await?,
             _ => shown(account, &shelf, &page, &zone).await,
         });
-        called.get_or_insert(("Reading a wiki page", page.card.name));
-        secrecy = secrecy.and(match shelf.audience {
-            // Of the person's own, there is what everyone may hear of.
-            Audience::Private => (shelf.sight == Sight::All).into(),
-            audience => audience.into(),
-        });
-    }
-    if let Which::Name(name) = which
-        && let Some(text) = skill(work, name, asked, &sees, &zone).await?
-    {
-        texts.push(text);
-        called.get_or_insert(("Reading a skill", name.to_owned()));
-        secrecy = secrecy.and((sees == Secrecy::Own).into());
+        let doing = if is_skill(&page) { "Reading a skill" } else { "Reading a wiki page" };
+        called.get_or_insert((doing, page.card.name));
+        secrecy = secrecy.and(shelf.secrecy());
     }
     let Some((doing, name)) = called else {
         for shelf in account.shelves(&Secrecy::Own).await? {
@@ -105,6 +138,11 @@ async fn find(work: &Work, which: Which<'_>, asked: &Asked<'_>) -> Result<Option
         None => part(&text, asked)?,
     };
     Ok(Some(Opened::new(text, secrecy).titled(doing, name)))
+}
+
+/// Whether the page says how to do something, for when it is needed.
+fn is_skill(page: &WikiPage) -> bool {
+    page.card.applies_to == Some(AppliesTo::WhenItFits)
 }
 
 /// Long pages come in parts.
@@ -137,9 +175,17 @@ async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZon
     if !card.folder.is_empty() {
         let _ = write!(text, ", in {}", card.folder);
     }
-    let _ = writeln!(text, "{}, id {})", if card.always { ", always in mind" } else { "" }, card.id);
+    let is_always = card.always || card.applies_to == Some(AppliesTo::Everything);
+    let kind = if is_skill(page) { ", a skill" } else { "" };
+    let _ = writeln!(text, "{kind}{}, id {})", if is_always { ", always in mind" } else { "" }, card.id);
     if !card.about.is_empty() {
         let _ = writeln!(text, "{}", card.about);
+    }
+    if card.applies_to.is_some() {
+        text += &instructions::caution(account, shelf);
+        if page.lines.iter().any(|line| line.by.is_none() && line.sources.is_empty()) {
+            let _ = writeln!(text, "{OWN_NOTES}");
+        }
     }
     text.push('\n');
     let now = shelf.wiki.lines_with_data(page).await;
@@ -172,6 +218,19 @@ async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZon
         for (n, source) in page.sources.iter().enumerate() {
             let _ = writeln!(text, "[{}] {}", n + 1, in_words(source, zone));
         }
+    }
+    if let Some(origin) = &page.origin {
+        let _ = writeln!(text, "\nBrought in from {}, version {}", origin.from, origin.version);
+    }
+    if !page.files.is_empty() {
+        let files: Vec<&str> = page.files.iter().map(|file| file.path.as_str()).collect();
+        let _ = writeln!(
+            text,
+            "\nFiles that belong to it: {}. Open one as {}/{}, or copy all of them with bring_files.",
+            files.join(", "),
+            card.name,
+            files[0]
+        );
     }
     let links: Vec<String> = page.lines.iter().flat_map(|line| hub_wiki::links(&line.text)).collect();
     let things = known_things(account, &links).await;
@@ -217,37 +276,6 @@ async fn history(shelf: &Shelf, page: &WikiPage, zone: &TimeZone) -> hub_wiki::R
     Ok(format!("“{}” ({})\n{}", page.card.name, shelf.whose(), lines.join("\n")))
 }
 
-/// One of the skills.
-async fn skill(
-    work: &Work,
-    name: &str,
-    asked: &Asked<'_>,
-    sees: &Secrecy,
-    zone: &TimeZone,
-) -> Result<Option<String>, Failure> {
-    let account = &work.account;
-    let is_private = *sees == Secrecy::Own;
-    let known = skills::list(account).await?;
-    let is_meant = |skill: &str| skill.to_lowercase() == name.to_lowercase();
-    let seen = skills::seen(&known, is_private, is_private);
-    let skill = seen.into_iter().find(|skill| is_meant(&skill.name));
-    if asked.r#as != As::History {
-        return Ok(skill.map(|skill| format!("Your skill “{}”: {}\n\n{}", skill.name, skill.about, skill.text)));
-    }
-    let mut text = String::new();
-    for (shared, private) in [(false, false), (false, true), (true, false)] {
-        let name = SkillName { name: name.to_owned(), shared, private };
-        for version in skills::versions(account, &name).await?.into_iter().filter(|_| is_private || !private) {
-            let owner = if shared { "shared" } else { "personal" };
-            let removed = if version.removed { ", removed" } else { "" };
-            let (id, skill) = (version.id, version.skill);
-            let at = clock::written(skill.changed_at, zone);
-            let _ = write!(text, "{id} ({owner}{removed}, {at}): {}\n{}\n\n", version.why, skill.text);
-        }
-    }
-    Ok((!text.is_empty()).then_some(text))
-}
-
 /// The entities of the home that have one of these names. A page is as good without them.
 pub async fn known_things(account: &Account, names: &[String]) -> Vec<(Uuid, String, String)> {
     let found = async {
@@ -278,6 +306,15 @@ pub struct WriteInput {
     /// True to have it in mind in every conversation. Only for a short page that matters in most of them.
     #[serde(default)]
     always: Option<bool>,
+    /// For a page about how you do something, which is a skill: all of it at once in Markdown, with the steps, queries that
+    /// work, scripts and mistakes to avoid, and no sources. What people wrote there stays, and an empty text removes what
+    /// you wrote. Use steps for a small change to it.
+    #[serde(default)]
+    how_to: Option<String>,
+    /// For a page about how to use one website or one table: "site/helsenorge.no" or "table/boiler_services". You get the
+    /// page by itself whenever you use that. Keep it short: what is where, the way that worked, and what did not.
+    #[serde(default)]
+    when_using: Option<String>,
     #[serde(default)]
     steps: Vec<StepInput>,
     /// What somebody at home should be asked when there is an occasion, because the page needs it and nobody knows it.
@@ -330,7 +367,7 @@ pub struct StepInput {
     look_again_on: Option<Date>,
 }
 
-#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum Do {
     Add,
@@ -350,7 +387,7 @@ pub struct SourceInput {
 /// Whether a page tells the AI how to work, or is in mind whatever it does. Then somebody from outside could want to have
 /// a say in everything that it does later, so the person sees it first.
 async fn stays_in_mind(work: &Work, input: &WriteInput) -> Result<Option<Request>, Failure> {
-    let mut stays = input.always.is_some();
+    let mut stays = input.always.is_some() || input.how_to.is_some() || input.when_using.is_some();
     for shelf in work.account.shelves(&work.secrecy()).await? {
         match shelf.wiki.page_called(&input.name, shelf.sight).await {
             Ok(page) => stays |= page.card.always || page.card.applies_to.is_some(),
@@ -358,7 +395,8 @@ async fn stays_in_mind(work: &Work, input: &WriteInput) -> Result<Option<Request
             Err(other) => return Err(other.into()),
         }
     }
-    let lines: Vec<&str> = input.steps.iter().map(|step| step.text.as_str()).collect();
+    let lines: Vec<&str> =
+        input.how_to.as_deref().into_iter().chain(input.steps.iter().map(|step| step.text.as_str())).collect();
     Ok(stays.then(|| Request {
         question: format!("Edit the page “{}”, which the assistant always follows?", input.name),
         details: lines.join("\n"),
@@ -375,7 +413,10 @@ impl Job for WritePage {
         someone is, the house, the car, a school, a trip, a plan. Read the page first if there is one. Every line rests \
         on a source with its own words. So first remember what a person said, and use the id of that memo. Write no more \
         than the source says, with its doubts, and nothing that you only think. What a person wrote on the page stays. If \
-        something else says otherwise, add a line against it.";
+        something else says otherwise, add a line against it. Pages about how you do something are different: they are \
+        your skills, for your later self. This is how you get better, so write one with how_to on your own when you worked \
+        out how to do something that will come up again, and correct it when it turns out to be wrong. If it is about one \
+        website or one table, say so in when_using. Never write down there what someone typed or what is private.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
@@ -393,6 +434,7 @@ impl Job for WritePage {
             _ => return Ok(None),
         };
         let mut details: Vec<&str> = input.about.iter().map(|about| about.text.as_str()).collect();
+        details.extend(input.how_to.as_deref());
         details.extend(input.steps.iter().map(|step| step.text.as_str()));
         details.push(&input.why);
         let question = |who: &str| format!("Edit the page “{}”, which {who} can read?", input.name);
@@ -415,12 +457,53 @@ impl Job for WritePage {
             Audience::Circle(group) => account.shelf_of_a_group(group).await?,
             _ => account.shelf_of_the_home().ok_or_else(|| Failure("Someone here does not live here".into()))?,
         };
-        let page = match shelf.wiki.page_called(&input.name, shelf.sight).await {
+        let used = match &input.when_using {
+            Some(words) => match notes::named(work, &shelf, words).await? {
+                Some(topic) => Some(topic),
+                None => {
+                    let why = "when_using is a website or a table, as in site/helsenorge.no or table/boiler_services";
+                    return Err(Failure(why.into()));
+                }
+            },
+            None => None,
+        };
+        // There is one page about using something, whatever it is called.
+        let about = match &used {
+            Some(topic) => match shelf.wiki.page_about(&topic.clone().into(), shelf.sight).await {
+                Err(WikiError::NotFound) => None,
+                page => Some(page?),
+            },
+            None => None,
+        };
+        let page = match about.map_or(shelf.wiki.page_called(&input.name, shelf.sight).await, Ok) {
             Ok(page) => Some(page),
             Err(WikiError::NotFound) => None,
             Err(other) => return Err(other.into()),
         };
         let known = page.as_ref().map(|page| page.card.id);
+        let now = page.as_ref().and_then(|page| page.card.applies_to.clone());
+        let applies_to = match used {
+            Some(topic) => Some(AppliesTo::Topic(topic)),
+            None => applies_to(now.clone(), page.is_none(), input.how_to.is_some(), input.always),
+        };
+        if let Some(text) = input.how_to.as_ref().filter(|text| text.len() > LONGEST_HOW_TO) {
+            let size = text.len();
+            return Err(Failure(format!("It would have {size} characters and only {LONGEST_HOW_TO} fit. Split it")));
+        }
+        let is_note = |step: &&StepInput| step.r#do != Do::Remove && step.sources.is_empty();
+        let added: usize = input.steps.iter().filter(is_note).map(|step| step.text.len()).sum();
+        let lines = page.iter().flat_map(|page| &page.lines).map(|line| line.text.len()).sum::<usize>();
+        let size = input.how_to.as_ref().map_or(lines + added, String::len);
+        let grows = input.how_to.is_some() || added > 0 || applies_to.is_some() && applies_to != now;
+        match applies_to.as_ref().or(now.as_ref()) {
+            Some(AppliesTo::Everything) if grows => may_have_in_mind(work, known, size).await?,
+            Some(AppliesTo::Topic(topic)) if topic.is_used() && grows => {
+                let words = input.how_to.iter().map(String::as_str);
+                let words = words.chain(input.steps.iter().filter(is_note).map(|step| step.text.as_str()));
+                notes::may_note(work, topic, &words.collect::<Vec<_>>(), size)?;
+            }
+            _ => {}
+        }
         let listed = page.map(|page| page.sources).unwrap_or_default();
         let folder = input.folder.filter(|folder| !folder.trim().is_empty());
         let mut steps = Vec::new();
@@ -457,10 +540,14 @@ impl Job for WritePage {
             name: input.rename.or(known.is_none().then_some(input.name)),
             folder,
             // One that is always in mind is found without.
-            needs_folder: !input.always.unwrap_or(false) && account.chat().is_none(),
+            needs_folder: !input.always.unwrap_or(false)
+                && input.how_to.is_none()
+                && input.when_using.is_none()
+                && account.chat().is_none(),
             always: input.always,
-            applies_to: None,
+            applies_to,
             about,
+            text: input.how_to,
             steps,
             why: input.why,
             private: shelf.is_private,
@@ -472,7 +559,7 @@ impl Job for WritePage {
         };
         let written = shelf.wiki.write(write).await?;
         for question in input.questions {
-            let ask = Ask { question, page: Some(written.page), source: None, private: shelf.is_private };
+            let ask = Ask { question, page: Some(written.page), private: shelf.is_private, ..Ask::default() };
             shelf.wiki.ask(&ask).await?;
         }
         let mut text = match written.has_changed {
@@ -491,6 +578,43 @@ impl Job for WritePage {
     }
 }
 
+/// When a page applies that says how to do something, after this. Nothing if it stays as it is, or says what is known.
+fn applies_to(now: Option<AppliesTo>, is_new: bool, is_how_to: bool, always: Option<bool>) -> Option<AppliesTo> {
+    match now {
+        // It stays what it is about, and what applies to their mail or a project of theirs is for people to decide.
+        Some(AppliesTo::Topic(_)) => None,
+        None if !is_how_to || !is_new => None,
+        now => match always {
+            Some(true) => Some(AppliesTo::Everything),
+            Some(false) => Some(AppliesTo::WhenItFits),
+            None => now.or(Some(AppliesTo::WhenItFits)),
+        },
+    }
+}
+
+/// Whether the AI may note something here and now that it always has in mind, on a page with so many characters.
+async fn may_have_in_mind(work: &Work, page: Option<Uuid>, size: usize) -> Result<(), Failure> {
+    // Everything it reads while it works by itself, such as a letter from a stranger, could want to be in there.
+    let talk = &work.talk.shown;
+    let is_with_a_person = work.account.chat().is_some()
+        || talk.kind == ConversationKind::Chat && work.account.books.was_asked_by_a_person(talk.id).await?;
+    if !is_with_a_person && !work.is_tidying() {
+        return Err(Failure(
+            "What you always have in mind only changes while you talk to a person. Write a skill without always, to look \
+             it up when it is useful"
+                .into(),
+        ));
+    }
+    let room = instructions::room(&work.account, &work.secrecy(), page).await?;
+    match size <= room {
+        true => Ok(()),
+        false => Err(Failure(format!(
+            "Only {room} characters are left for what you always have in mind. Shorten it, or write a skill without \
+             always, to look it up when it is useful"
+        ))),
+    }
+}
+
 /// Runs the programs in new blocks the way people would, so that none of them finds a mistake first. Whatever else is wrong
 /// with a block, the wiki says.
 async fn try_out(work: &Work, audience: Audience, steps: &[Step]) -> Result<(), Failure> {
@@ -500,7 +624,9 @@ async fn try_out(work: &Work, audience: Audience, steps: &[Step]) -> Result<(), 
         let (Step::Add { text, .. } | Step::Replace { text, .. }) = step else { continue };
         let Some(block) = LiveBlock::read(text).filter(|block| !block.is_query()) else { continue };
         let home = account.space(audience).await?.home;
-        let (reach, viewer) = (screen::reach(account, audience, &home), screen::viewer(account).await?);
+        let uses = Presses::trial_for(work, "This page", audience);
+        let reach = Reach { uses: Some(&uses), ..screen::reach(account, audience, &home) };
+        let viewer = screen::viewer(account).await?;
         let ran = hub_screens::run(reach, block.code, &viewer, Map::new(), Task::Look).await;
         if let Some(look) = ran.ok().and_then(|mut ran| ran.looks.pop()) {
             let eyes = element::eyes(work, &look).await;

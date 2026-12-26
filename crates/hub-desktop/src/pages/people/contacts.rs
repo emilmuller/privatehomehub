@@ -319,7 +319,7 @@ impl ContactsPage {
             .rounded_full()
             .border_2()
             .border_color(c.accent)
-            .bg(if is_chosen { c.accent } else { c.flyout })
+            .bg(if is_chosen { c.accent_ground } else { c.flyout })
             .child(Icon::Check.size(px(16.)).text_color(if is_chosen { c.on_accent } else { c.accent_text }))
             .when(!is_chosen, |this| this.opacity(0.).group_hover("face", |this| this.opacity(1.)));
         div()

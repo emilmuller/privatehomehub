@@ -29,7 +29,10 @@ pub fn line(id: impl Into<ElementId>, hit: &Hit, is_chosen: bool, shelf: &Shelf,
     let picture = match hit.picture {
         Some(picture) => shelf.square(picture, px(28.), hit.icon, cx),
         None if hit.is_place => AppIcon::new(hit.icon, px(24.)).into_any_element(),
-        None => hit.icon.size(px(16.)).text_color(hit.color.unwrap_or(c.text_secondary)).into_any_element(),
+        None => {
+            let color = if hit.is_accent { c.accent_text } else { c.text_secondary };
+            hit.icon.size(px(16.)).text_color(color).into_any_element()
+        }
     };
     div()
         .id(id)
