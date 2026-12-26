@@ -4,7 +4,7 @@ use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Task, Window, anchored,
-    deferred, div, px, relative, transparent_black,
+    deferred, div, point, px, relative, transparent_black,
 };
 
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
     focus::KeyboardFocus,
     frame::{page_width, tool_in_another},
     in_front::MARGIN,
-    motion::{Late, Lights, Opens, Surface},
+    motion::{Appears, Late, Lights, Opener, Surface},
     parts::{fold_arrow, progress_ring_on},
     style::wide,
 };
@@ -153,6 +153,10 @@ impl Button {
 
     /// A little larger, as everything on a [`Toolbar`](crate::Toolbar) is. An icon keeps its size, because it has the
     /// ground of its group around it, and so do words in a group.
+    pub(crate) fn id(&self) -> &ElementId {
+        &self.id
+    }
+
     pub(crate) fn put_in_toolbar(&mut self, in_group: bool) {
         self.in_toolbar = !in_group || self.label.is_none();
         if in_group && self.kind == Kind::Standard {
@@ -358,7 +362,6 @@ impl RenderOnce for Button {
     }
 }
 
-/// What a button is made of while nobody touches it, and with the pointer over it.
 /// How long a button says what it needs.
 const SAYS_FOR: Duration = Duration::from_secs(4);
 
@@ -367,7 +370,9 @@ fn asks(button: Stateful<Div>, id: ElementId, what: SharedString, window: &mut W
     let says = window.use_keyed_state(ElementId::from((id, "needs")), cx, |_, _| None::<Task<()>>);
     let words = says.read(cx).is_some().then(|| {
         let words = floats().px(px(12.)).py(px(7.)).max_w(px(280.)).text_body(&cx.style()).child(what.clone());
-        let words = anchored().anchor(Anchor::BottomCenter).snap_to_window_with_margin(MARGIN).child(words.opens(true));
+        // It grows out of the button.
+        let words = words.pops_out_of(Opener::beside(point(0.5, 1.)), "says");
+        let words = anchored().anchor(Anchor::BottomCenter).snap_to_window_with_margin(MARGIN).child(words);
         // The button can be in something that floats itself.
         let words = deferred(words).with_priority(gpui_kit::base::TOP_PRIORITY + 1);
         div().absolute().top(px(-8.)).left(relative(0.5)).child(words)
@@ -396,7 +401,7 @@ fn surfaces(kind: Kind, is_disabled: bool, c: &Colors) -> [Surface; 2] {
         return [(if kind == Kind::Subtle { none } else { c.control_disabled }, none); 2];
     }
     match kind {
-        Kind::Primary => [(c.accent, none), (c.accent_hover, none)],
+        Kind::Primary => [(c.accent_ground, none), (c.accent_hover, none)],
         Kind::Standard => [(c.control, none), (c.control_hover, none)],
         Kind::Subtle => [(none, none), (c.subtle_hover, none)],
         Kind::Danger => [(c.control, none), (c.critical_background, none)],

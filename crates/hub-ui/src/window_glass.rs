@@ -165,7 +165,7 @@ pub fn page_fill() -> impl IntoElement {
 static NOTE: OnceLock<PathBuf> = OnceLock::new();
 
 /// The glass rests on something that Windows has for itself and tells nobody about. Should an update ever make it fail so
-/// badly that the app ends, it finds this note the next time and does without.
+/// badly that the app ends twice in a row, it finds that in this note and does without.
 pub fn remember_glass_in(file: PathBuf) {
     let _ = NOTE.set(file);
 }
@@ -276,18 +276,24 @@ mod windows_11 {
         fs::metadata(Path::new(&folder).join("System32/dwmapi.dll")).ok()?.modified().ok()
     }
 
-    /// Whether the glass did not end the app the last time. The note is there from right before the first window has it until
-    /// a few seconds later, and says for which version of the app and of Windows that is: the next one may work.
+    /// How often in a row the app has to end right after its first window became glass, before it does without. Once can also
+    /// be somebody who closed it, or a PC that was turned off.
+    const ENOUGH: usize = 2;
+
+    /// Whether the glass doesn't seem to end the app. There is a line in the note from right before the first window has it
+    /// until a few seconds later, with the version of the app and of Windows: the next one may work.
     fn works() -> bool {
         static WORKS: OnceLock<bool> = OnceLock::new();
         *WORKS.get_or_init(|| {
             let Some(note) = NOTE.get() else { return true };
             let version = format!("{} {:?}", env!("CARGO_PKG_VERSION"), windows_changed());
-            if fs::read_to_string(note).is_ok_and(|before| before == version) {
-                tracing::warn!("the app ended the last time when windows became glass, so they are only blurred");
+            let before = fs::read_to_string(note).unwrap_or_default();
+            let ended = before.lines().filter(|line| *line == version).count();
+            if ended >= ENOUGH {
+                tracing::warn!("the app ended {ended} times when windows became glass, so they are only blurred");
                 return false;
             }
-            if let Err(error) = fs::write(note, version) {
+            if let Err(error) = fs::write(note, format!("{version}\n").repeat(ended + 1)) {
                 tracing::warn!(%error, "nobody would know if the glass of windows ended the app");
             }
             thread::spawn(move || {

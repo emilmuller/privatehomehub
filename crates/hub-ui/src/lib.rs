@@ -8,7 +8,7 @@
 //! - Things that belong together go in a [`Card`], or on [`glass`] in front of a picture. A [`Tile`] leads somewhere.
 //! - The light of a day, from night to night, is in [`daylight`].
 //! - What the graphics card draws and what moves by itself is a [`live::Live`].
-//! - What appears uses [`motion::Rise`]. Controls bring their own movement.
+//! - What appears uses [`motion::Appears`]. Controls bring their own movement.
 //! - One page takes the place of another with [`turns`], which waits until the next one is there.
 //! - A page about somebody has the colors of their picture behind its top, see [`screen_about`].
 //! - What is longer than its place uses [`Scrolls`], which brings a bar that shows where you are.
@@ -56,6 +56,7 @@ mod icon;
 mod icon_choice;
 mod in_front;
 mod in_view;
+mod knob;
 #[cfg(target_os = "windows")]
 mod known_folder;
 mod lasso;
@@ -88,6 +89,7 @@ mod slider;
 mod smooth;
 mod spring;
 mod style;
+mod swatches;
 mod system;
 mod taskbar;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only Windows has such a taskbar"))]
@@ -118,7 +120,7 @@ pub use choose::{
 pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
-pub use colors::{Colors, contrast, legible};
+pub use colors::{Colors, contrast, hue, legible};
 pub use copyable::Copyable;
 pub use details::{DetailRows, Details};
 pub use dialog::{
@@ -162,7 +164,7 @@ pub use hub_glass::spark::Mood;
 pub use hub_icons::Look as IconLook;
 pub use icon::{Assets, Icon, SizedIcon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
-pub use in_front::in_front;
+pub use in_front::{in_front, over_window};
 pub use in_view::InView;
 #[cfg(target_os = "windows")]
 pub use known_folder::screenshots_folder;
@@ -199,7 +201,8 @@ pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TEXT_FONTS,
     TextSize, font_for_pictures, high, home_place, outlook, pt, set_night, set_place, set_weather, small_letters, wide,
 };
-pub use system::lets_through;
+pub use swatches::{Swatch, Swatches};
+pub use system::{AccentColor, lets_through};
 pub use taskbar::{
     Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
     set_taskbar_marks, set_taskbar_tasks,
@@ -223,6 +226,7 @@ use gpui_kit::App;
 /// Call once, right after the app has started with [`Assets`].
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    cx.set_tooltip_times(motion::TOOLTIPS);
     style::init(cx);
     on_photo::init(cx);
     dialog::init(cx);

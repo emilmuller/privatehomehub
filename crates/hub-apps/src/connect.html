@@ -5,15 +5,15 @@
 <meta name="color-scheme" content="light dark">
 <title>Connect {{name}}</title>
 <style nonce="{{nonce}}">
-  /* Like the app: the font, the greys and the accent color of the system. */
+  /* Like the app: the font of the system, and the greys and the blue of macOS, see `hub-colors`. */
   :root {
-    --text: #1b1b1b; --quiet: #5f5f5f; --page: #f3f3f3; --card: #fff; --edge: #0000001a; --line: #00000014;
-    --accent: #0067c0; --selected: #0067c014;
+    --text: #262626; --quiet: #616161; --page: #ededee; --card: #fff; --edge: #0000001a; --line: #0000001a;
+    --accent: #0068da; --selected: #007aff1a;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --text: #fff; --quiet: #c8c8c8; --page: #202020; --card: #2b2b2b; --edge: #ffffff1a; --line: #ffffff14;
-      --accent: #4cc2ff; --selected: #4cc2ff1f;
+      --text: #dddddd; --quiet: #a5a5a7; --page: #1e1e1e; --card: #323234; --edge: #ffffff1a; --line: #ffffff1a;
+      --accent: #5cb8ff; --selected: #007aff2e;
     }
   }
   * { box-sizing: border-box; margin: 0; }

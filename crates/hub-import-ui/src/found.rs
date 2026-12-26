@@ -6,7 +6,8 @@ use hub_app::words;
 use hub_client::protocol::Audience;
 use hub_import::{Chat, Choices, Data, Found, Unreadable};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, motion::Rise, row, smooth, switch,
+    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, motion::Appears, row, smooth,
+    switch,
 };
 
 use crate::importer::{Importer, ask};
@@ -73,7 +74,7 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
         .flex_col()
         .gap(px(16.))
         .children(missing(&found.missing_parts))
-        .child(div().child(Card::new().flush().children(rows)).rise("found", 0))
+        .child(div().child(Card::new().flush().children(rows)).appears("found"))
         .children(unreadable(&things.unreadable))
         .children(left_out(&things.left_out))
         .child(

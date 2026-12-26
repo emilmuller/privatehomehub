@@ -42,6 +42,7 @@ hub-posts-ui = { path = "crates/hub-posts-ui" }
 hub-places = { path = "crates/hub-places" }
 hub-projects = { path = "crates/hub-projects" }
 hub-postgres = { path = "crates/hub-postgres" }
+hub-colors = { path = "crates/hub-colors" }
 hub-contacts = { path = "crates/hub-contacts" }
 hub-facts = { path = "crates/hub-facts" }
 hub-mail = { path = "crates/hub-mail" }

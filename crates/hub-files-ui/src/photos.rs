@@ -34,8 +34,8 @@ use hub_talk_ui::Listener;
 use hub_ui::{
     ActiveStyle, AfterClick, AskName, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
     Notice, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, apart, begin_lasso, chosen_bar, give_up_lasso, high,
-    is_searching, lasso, list_room, motion::Rise, on_scrolled, open_menu, page_width, progress_ring, pt, screen, side,
-    side_icon, side_item, side_title, smooth, switch, wide, with_list,
+    is_searching, lasso, list_room, motion::Appears, on_scrolled, open_menu, page_width, progress_ring, pt, screen,
+    side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -1404,7 +1404,7 @@ impl Photos {
                         .items_center()
                         .rounded_full()
                         .shadow_lg()
-                        .bg(style.colors.accent)
+                        .bg(style.colors.accent_ground)
                         .text_strong(&style)
                         .text_color(style.colors.on_accent)
                         .whitespace_nowrap()
@@ -1569,7 +1569,7 @@ impl Photos {
                 if self.albums.ready().is_none_or(Vec::is_empty) {
                     return self.missing(&self.albums, "Couldn't load your albums", cx);
                 }
-                return self.all_albums(width, window, cx);
+                return self.all_albums(width, cx);
             }
             Showing::People if self.people.ready().is_none_or(|all| all.people.is_empty()) => {
                 return self.missing(&self.people, "Couldn't load people", cx);
@@ -1609,12 +1609,12 @@ impl Photos {
                 .into_iter()
                 .take((inner / MEMORY) as usize)
                 .enumerate()
-                .map(|(n, card)| self.card(n, card, px(MEMORIES - 12.), window, cx))
+                .map(|(n, card)| self.card(n, card, px(MEMORIES - 12.), cx))
                 .collect();
             div().h(px(MEMORIES)).pl(px(EDGE)).pr(px(self.rail)).flex().gap(px(12.)).pt(px(12.)).children(cards)
         });
         let strips = self.strips(&shown, window, cx);
-        let wall = div().relative().h(px(self.layout.height + 60.)).children(strips).rise(("visit", self.visit), 0);
+        let wall = div().relative().h(px(self.layout.height + 60.)).children(strips).appears(("visit", self.visit));
         div().children(memories.map(IntoElement::into_any_element).or(front)).child(wall).into_any_element()
     }
 
@@ -1766,7 +1766,7 @@ impl Photos {
                         )
                         .child(
                             answer("yes", Icon::Check, format!("This is {}", person.name))
-                                .bg(c.accent)
+                                .bg(c.accent_ground)
                                 .text_color(c.on_accent)
                                 .hover(|this| this.opacity(0.88))
                                 .on_click(cx.listener(move |this, _, _, cx| this.answer(&yes, true, cx))),

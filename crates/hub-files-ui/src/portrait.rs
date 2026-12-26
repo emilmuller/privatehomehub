@@ -621,7 +621,7 @@ impl Choosing {
                     .rounded(radius)
                     .hover(|this| this.opacity(0.88))
                     .on_click(cx.listener(move |this, _, window, cx| this.open(source.clone(), window, cx)))
-                    .child(photo(it, false, radius, 1., &self.pictures, window, cx))
+                    .child(photo(it, false, radius, &self.pictures, window, cx))
                     .when(is_current, |this| {
                         let ring = div().absolute().inset(px(-3.)).rounded(radius + px(3.)).border_2();
                         this.child(ring.border_color(c.accent))

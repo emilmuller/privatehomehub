@@ -23,8 +23,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Nearby, OnGlass, Picked, Scrolls, Side,
-    StyledText, Sure, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading, side_item,
-    side_title, smooth,
+    Style, StyledText, Sure, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading,
+    side_item, side_title, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -78,6 +78,11 @@ pub struct List {
     /// How many chats are listed. None as long as nobody asked for more.
     shows: Option<usize>,
     shows_archive: bool,
+}
+
+/// Stands on a chat that waits for an answer. It is a sign and not another dot, because a dot says that something is new.
+pub fn waits(style: &Style) -> impl IntoElement + use<> {
+    Icon::Named("reply").size(px(14.)).flex_none().text_color(style.colors.accent_text)
 }
 
 impl List {
@@ -362,7 +367,7 @@ impl Page {
         let first = |state| (!is_unfolded).then(|| chats.iter().find(|chat| chat.state == state)).flatten();
         let is_new = !is_unfolded && chats.iter().any(|chat| self.assistant.read(cx).is_new(chat));
         let mark = match (first(ConversationState::Waiting), first(ConversationState::Working)) {
-            (Some(_), _) => Some(div().size(px(8.)).rounded_full().bg(c.waiting).into_any_element()),
+            (Some(_), _) => Some(waits(&style).into_any_element()),
             (_, Some(_)) => {
                 Some(AssistantIcon::new(("project-light", number), px(14.)).working(true).into_any_element())
             }
@@ -483,7 +488,7 @@ impl Page {
             ConversationState::Working => {
                 Some(AssistantIcon::new(("light", number), px(14.)).working(true).into_any_element())
             }
-            ConversationState::Waiting => dot(c.waiting),
+            ConversationState::Waiting => Some(waits(&style).into_any_element()),
             ConversationState::Failed => {
                 Some(Icon::Warning.size(px(12.)).text_color(c.waiting_text).into_any_element())
             }

@@ -11,7 +11,7 @@ use crate::{
     choose::{floats, is_menu_open},
     focus::KeyboardFocus,
     in_front::in_front,
-    motion::Opens,
+    motion::{Appears, Opener},
 };
 
 /// How long the pointer rests on something before the card comes. Whoever only passes by should not see it.
@@ -180,7 +180,7 @@ impl RenderOnce for Peek {
                 // What is under the card has nothing to do with clicks on it.
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child((self.card)(&close, window, cx))
-                .opens(false);
+                .pops_out_of(Opener::at(trigger), "card-opens");
             let place = anchored()
                 .attach(trigger, Anchor::BottomLeft)
                 .anchor(Anchor::TopLeft)
