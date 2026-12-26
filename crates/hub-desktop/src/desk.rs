@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowOptions, px, size};
 use hub_app::{
-    Account, Destination, Goal, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows,
+    Account, Destination, Goal, Openers, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows,
     follow_arrangement, keep_in, keep_windows_for_later, online, open::ShowText, own_section, reopen_windows, show,
     show_and, show_window, shown_in, usual_place, window_used_last,
 };
@@ -56,6 +56,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(Desk::default());
     cx.set_global(Things(sections::thing));
     cx.set_global(Ways(sections::way));
+    cx.set_global(Openers(handing::opener));
     cx.set_global(ShowText(hub_files_ui::show_sent));
     cx.observe_global::<Destination>(|cx| {
         // Taking it is a change too, which leads here once more.

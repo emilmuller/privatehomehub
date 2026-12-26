@@ -1,6 +1,7 @@
 //! Links in mail. Whoever wants to trick somebody lets them read one address and opens another.
 
 use gpui_kit::{App, Window};
+use hub_app::open_address;
 use hub_chat_ui::links::is_safe;
 use hub_client::protocol::mail::{Doubt, Mail, Party};
 use hub_ui::Sure;
@@ -61,10 +62,10 @@ pub fn follow(words: &str, address: &str, sender: &Sender, window: &mut Window, 
         return;
     }
     match sender.question(words, address) {
-        None => cx.open_url(address),
+        None => open_address(address, cx),
         Some((title, why)) => {
             let to = address.to_owned();
-            Sure::warn(title, why, "Open link", "Cancel", move |cx| cx.open_url(&to), window, cx);
+            Sure::warn(title, why, "Open link", "Cancel", move |cx| open_address(&to, cx), window, cx);
         }
     }
 }
