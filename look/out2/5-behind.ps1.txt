@@ -1,0 +1,39 @@
+--- explorer
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+828 346x267 at 104,73 [#32770] Performance Options   <- in front
+3956 1139x641 at 400,205 [CabinetWClass] Temp (D:) - File Explorer
+9932 326x267 at 1307,54 [GpuiFast::PopupInput] 
+9932 326x267 at 1307,54 [GpuiFast::Popup] 
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+9932 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+9932 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+9932 362x172 at 1184,18 [GpuiFast::Window] Weather
+4712 1920x1080 at 0,0 [Progman] Program Manager
+--- show desktop
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+9932 362x172 at 1184,18 [GpuiFast::Window] Weather
+9932 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+9932 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+4712 1920x1080 at 0,0 [Progman] Program Manager   <- in front
+828 346x267 at 104,73 [#32770] Performance Options
+3956 160x28 at -32000,-32000 [CabinetWClass] Temp (D:) - File Explorer
+9932 326x267 at 1307,54 [GpuiFast::PopupInput] 
+9932 326x267 at 1307,54 [GpuiFast::Popup] 
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+--- back
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+828 346x267 at 104,73 [#32770] Performance Options
+3956 1139x641 at 400,205 [CabinetWClass] Temp (D:) - File Explorer   <- in front
+9932 326x267 at 1307,54 [GpuiFast::PopupInput] 
+9932 326x267 at 1307,54 [GpuiFast::Popup] 
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+9932 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+9932 362x172 at 1184,18 [GpuiFast::Window] Weather
+9932 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+4712 1920x1080 at 0,0 [Progman] Program Manager
