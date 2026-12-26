@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, failure, online, show as show_thing};
+use hub_app::{Account, failure, online, show as show_thing, words::short_time};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -32,7 +32,6 @@ use uuid::Uuid;
 use crate::{
     ASSISTANT,
     assistant::Assistant,
-    days::short_time,
     hands, jobs,
     page::{self, Page, Place, Shown, thing_of},
     project,

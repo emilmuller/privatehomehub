@@ -25,6 +25,7 @@ mod edit;
 pub mod emergency;
 mod era;
 mod facts;
+pub mod features;
 mod files;
 pub mod front;
 mod home_photos;
