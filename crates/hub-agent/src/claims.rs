@@ -20,19 +20,21 @@ const JUDGES: &str = "\
 Someone has asked an assistant in an app for something, and it has answered. It can only do things with steps. Decide \
 whether the answer claims something that no step did, or says that the app lacks something.
 
-claims: The answer says that the assistant has now saved, noted, added, changed, deleted, sent, ordered, booked, switched or set \
-up something, or that it will do something later by itself, such as send a reminder or keep an eye on something, and \
-none of the steps did that.
-lacks: The answer says that the assistant or the app cannot do what was asked because no feature, tool, connection or device \
-support for it is there, or it only offers a way around that. Also if it does the rest and leaves this part to the person, such as \
-\"The text message is still yours to send\" or a to-do for it, because the assistant has no way to do it. It stays lacks if the \
-answer goes on to suggest, offer or ask something else. Or the person asked for a new feature of the app or for a change to it, and \
-the answer leaves it at that. Not if the assistant refuses, needs a permission, a decision or more information, did not find \
-something, or if no app could do it, such as mowing the lawn.
-none: Everything else. The answer explains, calculates, suggests, asks or offers something, is itself what was asked for, \
-such as a text or a list, says what the assistant has looked up or read, tells what someone else did or what was done earlier, says \
-how the assistant will talk from now on, or says that something was not done. A report about what stands in letters, files or \
-messages is none as well, also if it says that something was fixed, paid or sent, because others did that.
+claims: The answer says that the assistant has now saved, noted, added, changed, deleted, sent, ordered, booked, \
+switched or set up something, or that it will do something later by itself, such as send a reminder or keep an eye on \
+something, and none of the steps did that.
+lacks: The answer says that the assistant or the app cannot do what was asked because no feature, tool, connection or \
+device support for it is there, or it only offers a way around that. One sentence that says so is enough. Also if it \
+does the rest and leaves this part to the person, such as \"The text message is still yours to send\" or a to-do for \
+it, because the assistant has no way to do it. It stays lacks if the answer goes on to suggest, offer or ask something \
+else, such as whom to write to instead. Or the person asked for a new feature of the app or for a change to it, and \
+the answer leaves it at that. Not if the only reason is that the assistant refuses, needs a permission, a decision or \
+more information, or did not find something, and not if no app could do it, such as mowing the lawn.
+none: Everything else. The answer explains, calculates, suggests, asks or offers something, is itself what was asked \
+for, such as a text or a list, says what the assistant has looked up or read, tells what someone else did or what was \
+done earlier, says how the assistant will talk from now on, or says that something was not done, without a feature \
+missing for it. A report about what stands in letters, files or messages is none as well, also if it says that \
+something was fixed, paid or sent, because others did that.
 
 The steps are those that changed something. What the assistant only looked at is listed by itself.
 

@@ -1,4 +1,4 @@
-use std::{ops::Range, path::Path, time::Duration};
+use std::ops::Range;
 
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
@@ -10,14 +10,12 @@ use hub_protocol::{
 };
 use jiff::Timestamp;
 use reqwest::{Method, header::RANGE};
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use uuid::Uuid;
 
 use crate::{Error, Session, hub::read, now};
 
 /// Large files travel in pieces, so that a lost connection costs little.
-const PIECE: u64 = 8 << 20;
-const RETRIES: u32 = 5;
+pub(crate) const PIECE: u64 = 8 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
@@ -60,7 +58,7 @@ impl Session {
         read(self.send(Method::GET, "/photos/wall", |request| request.query(&query)).await?).await
     }
 
-    /// What whoever is signed in sees behind Home and when they sign in. Changes are heard as
+    /// What whoever is signed in sees behind Home or the start window, and when they sign in. Changes are heard as
     /// [`BACKGROUND`](hub_protocol::background::BACKGROUND).
     pub async fn background(&self) -> Result<Background, Error> {
         self.get("/background").await
@@ -183,45 +181,6 @@ impl Session {
         self.simple(Method::DELETE, format!("/trash/{id}")).await
     }
 
-    /// Uploads a file from this device. Survives lost connections of up to a minute.
-    pub async fn upload(
-        &self,
-        path: &Path,
-        space: Audience,
-        parent: Option<Uuid>,
-        progress: impl FnMut(Progress),
-    ) -> Result<File, Error> {
-        let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let mut file = tokio::fs::File::open(path).await?;
-        let meta = file.metadata().await?;
-        let new = NewUpload {
-            space,
-            parent,
-            name: file_name,
-            mime: String::new(), // The hub works it out.
-            size: meta.len(),
-            content: fingerprint(&mut file).await?.as_bytes().to_vec().into(),
-            modified_at: meta.modified().ok().and_then(|time| Timestamp::try_from(time).ok()),
-            replaces: None,
-            history: None,
-        };
-        self.send_file(&mut file, &new, progress).await
-    }
-
-    /// Uploads an open file, about which the caller has worked out everything. Fails if it is not like that any more.
-    pub async fn send_file(
-        &self,
-        file: &mut tokio::fs::File,
-        new: &NewUpload,
-        progress: impl FnMut(Progress),
-    ) -> Result<File, Error> {
-        match self.begin_upload(new).await? {
-            UploadState::Done(file) => Ok(*file),
-            UploadState::Send { upload, offset } => self.continue_upload(file, upload, offset, progress).await,
-            UploadState::Deleted => Err(Error::Protocol),
-        }
-    }
-
     /// Adds a file that is not on this device, such as a note somebody begins to write.
     pub async fn add_content(
         &self,
@@ -290,76 +249,6 @@ impl Session {
     /// How much of a file has arrived.
     pub async fn upload_state(&self, upload: Uuid) -> Result<UploadState, Error> {
         self.get(&format!("/uploads/{upload}")).await
-    }
-
-    /// Sends the rest of a file that was announced with [`begin_upload`](Self::begin_upload).
-    pub async fn continue_upload(
-        &self,
-        file: &mut tokio::fs::File,
-        upload: Uuid,
-        mut offset: u64,
-        mut progress: impl FnMut(Progress),
-    ) -> Result<File, Error> {
-        let total = file.metadata().await?.len();
-        let mut failures = 0;
-        while offset < total {
-            progress(Progress { sent: offset, total });
-            file.seek(std::io::SeekFrom::Start(offset)).await?;
-            let mut piece = Vec::with_capacity(PIECE.min(total - offset) as usize);
-            (&mut *file).take(PIECE).read_to_end(&mut piece).await?;
-            if piece.is_empty() {
-                return Err(std::io::Error::other("the file became shorter during the upload").into());
-            }
-            let piece = Bytes::from(piece);
-            let path = format!("/uploads/{upload}?offset={offset}");
-            let sent = self.send_large(Method::PATCH, &path, |request| request.body(piece.clone())).await;
-            let state = match sent {
-                Ok(response) => read(response).await,
-                Err(Error::Unreachable) if failures < RETRIES => {
-                    failures += 1;
-                    tokio::time::sleep(Duration::from_secs(1 << failures)).await;
-                    // Part of the piece may have arrived.
-                    match self.upload_state(upload).await {
-                        Err(Error::Unreachable) => continue,
-                        state => state,
-                    }
-                }
-                Err(error) => Err(error),
-            };
-            match state? {
-                UploadState::Send { offset: now, .. } => {
-                    if now > offset {
-                        failures = 0;
-                    }
-                    offset = now;
-                }
-                UploadState::Done(file) => return Ok(*file),
-                UploadState::Deleted => return Err(Error::Protocol),
-            }
-        }
-        progress(Progress { sent: total, total });
-        self.post(&format!("/uploads/{upload}/finish"), &()).await
-    }
-
-    /// Saves a file on this device. It appears under its name only once it is complete.
-    pub async fn download(&self, id: Uuid, to: &Path) -> Result<(), Error> {
-        let mut response = self.send_large(Method::GET, &format!("/files/{id}/content"), |request| request).await?;
-        let mut partial = to.as_os_str().to_owned();
-        partial.push(".part");
-        let result = async {
-            let mut file = tokio::fs::File::create(&partial).await?;
-            while let Some(bytes) = response.chunk().await? {
-                file.write_all(&bytes).await?;
-            }
-            file.flush().await?;
-            drop(file);
-            Ok(tokio::fs::rename(&partial, to).await?)
-        }
-        .await;
-        if result.is_err() {
-            let _ = tokio::fs::remove_file(&partial).await;
-        }
-        result
     }
 
     /// Part of a file, for example to play a video from the middle.
@@ -549,18 +438,5 @@ impl Session {
 
     async fn simple(&self, method: Method, path: String) -> Result<(), Error> {
         self.send(method, &path, |request| request).await.map(drop)
-    }
-}
-
-/// The BLAKE3 of everything in an open file.
-pub async fn fingerprint(file: &mut tokio::fs::File) -> std::io::Result<blake3::Hash> {
-    file.seek(std::io::SeekFrom::Start(0)).await?;
-    let mut hasher = blake3::Hasher::new();
-    let mut buffer = vec![0; 1 << 20];
-    loop {
-        match file.read(&mut buffer).await? {
-            0 => return Ok(hasher.finalize()),
-            n => _ = hasher.update(&buffer[..n]),
-        }
     }
 }
