@@ -6,7 +6,7 @@ use std::{
 
 use hub_client::protocol::ai::{
     computer::{ChangeKind, CommandState, Surroundings},
-    computers::{Ask, ComputerCall, Step, Undone},
+    computers::{AllowedFolder, Ask, ComputerCall, Step, Undone},
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::{
-    commands::{Commands, Happened},
+    commands::{Commands, Happened, Turns},
     tools::Tools,
     *,
 };
@@ -44,7 +44,7 @@ fn computer() -> Computer {
     let tools = Tools {
         folders: Arc::new(folders),
         history: Some(Arc::new(history)),
-        commands: Commands::new(tell, None, 1),
+        commands: Commands::new(tell, None, Arc::new(Turns::new(1))),
         pages: Pages::new(place.path().join("browser")),
         python: Arc::new(Python::new(place.path().join("python"))),
         runner: runner(place.path()),
@@ -129,6 +129,58 @@ impl Computer {
     }
 }
 
+/// Whatever the hub says that somebody has allowed: the computer itself keeps those who borrow it to their own place.
+#[tokio::test]
+async fn whoever_borrows_a_computer_gets_nowhere_else_with_a_yes() {
+    let mut here = computer();
+    here.put("a.md", "one\n");
+    let space = here.place.path().join("people/anna/files");
+    let theirs = space.join("Poster");
+    std::fs::create_dir_all(&theirs).unwrap();
+    let file = here.place.path().join("people/anna/folders.json");
+    let folders = Folders::of_somebody_else(file, Uuid::now_v7(), space);
+    folders.choose(&theirs).unwrap();
+    here.tools.folders = Arc::new(folders);
+    let owners = std::mem::replace(&mut here.folder, theirs);
+
+    let written = json!({ "path": "b.md", "text": "two\n" });
+    here.does("write_file", written).await.unwrap();
+    let path = owners.join("a.md");
+    for (name, input) in [
+        ("read_file", json!({ "path": path })),
+        ("list_files", json!({ "path": owners })),
+        ("write_file", json!({ "path": path, "text": "three\n" })),
+    ] {
+        let refused = here.does_elsewhere("1", &owners, name, input).await.unwrap_err();
+        assert!(refused.contains("belongs to someone else"), "{refused}");
+    }
+    let folder = here.folder.to_string_lossy().into_owned();
+    let call = ComputerCall {
+        id: Uuid::now_v7(),
+        conversation: Uuid::nil(),
+        call: String::new(),
+        answer: Uuid::nil(),
+        folder,
+        in_sandbox: false,
+        elsewhere: None,
+        others: vec![],
+        heavy: None,
+        name: "run_command".into(),
+        input: json!({ "command": "echo hello", "description": "Say hello" }),
+    };
+    let others = vec![AllowedFolder { folder: owners.to_string_lossy().into_owned(), can_change: false }];
+    let with_others = ComputerCall { in_sandbox: true, others, ..call.clone() };
+    let refused = here.tools.perform(with_others).await.unwrap_err();
+    assert!(refused.contains("your own folder"), "{refused}");
+    let refused = here.tools.perform(call).await.unwrap_err();
+    assert!(refused.contains("only run in the sandbox"), "{refused}");
+    let step = Step { conversation: Uuid::nil(), call: "1".into() };
+    let folder = owners.to_string_lossy().into_owned();
+    let undo = Ask::Undo { folder, steps: vec![step], again: false, anyway: false };
+    assert!(here.tools.answer(undo, true).await.is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "one\n");
+}
+
 /// One change, with `first` and `last` as the file says it.
 fn lines(from: usize, to: usize, first: &str, last: &str, text: &str) -> Value {
     json!({ "from": from, "to": to, "first": first, "last": last, "text": text })
@@ -148,7 +200,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
     let other = Tools {
         folders: Arc::new(other),
         history: None,
-        commands: Commands::new(tell, None, 1),
+        commands: Commands::new(tell, None, Arc::new(Turns::new(1))),
         pages: Pages::new(here.place.path().join("other")),
         python: Arc::new(Python::new(here.place.path().join("python"))),
         runner: runner(here.place.path()),
@@ -657,7 +709,9 @@ fn what_a_command_changes_in_several_folders_is_undone_together() {
     let step = |call: &str| Step { conversation: Uuid::nil(), call: call.into() };
     let folders = [shop.clone(), lib.clone()];
     let run = |call: &str, work: &dyn Fn()| {
-        folders.iter().for_each(|folder| drop(history.look(folder)));
+        folders.iter().for_each(|folder| {
+            history.look(folder);
+        });
         work();
         history.look_again(&folders, &step(call))
     };
@@ -679,21 +733,32 @@ fn what_a_command_changes_in_several_folders_is_undone_together() {
 #[tokio::test]
 async fn heavy_commands_wait_for_their_turn() {
     let mut here = computer();
-    let run = |conversation: Uuid, call: &str, command: &str, heavy: Option<&str>| {
-        here.tools.perform(ComputerCall {
-            id: Uuid::now_v7(),
-            conversation,
-            call: call.into(),
-            answer: Uuid::nil(),
-            folder: here.folder.to_string_lossy().into_owned(),
-            in_sandbox: false,
-            elsewhere: None,
-            others: vec![],
-            heavy: heavy.map(str::to_owned),
-            name: "run_command".into(),
-            input: json!({ "command": command, "seconds": 2 }),
-        })
+    // Somebody else on the same computer.
+    let (tell, mut told) = mpsc::unbounded_channel();
+    let Tools { folders, commands, python, runner, .. } = &here.tools;
+    let others = Tools {
+        folders: folders.clone(),
+        history: None,
+        commands: Commands::new(tell, None, commands.turns.clone()),
+        pages: Pages::new(here.place.path().join("other")),
+        python: python.clone(),
+        runner: runner.clone(),
+        desks: Mutex::default(),
     };
+    let call = |conversation: Uuid, call: &str, command: &str, heavy: Option<&str>| ComputerCall {
+        id: Uuid::now_v7(),
+        conversation,
+        call: call.into(),
+        answer: Uuid::nil(),
+        folder: here.folder.to_string_lossy().into_owned(),
+        in_sandbox: false,
+        elsewhere: None,
+        others: vec![],
+        heavy: heavy.map(str::to_owned),
+        name: "run_command".into(),
+        input: json!({ "command": command, "seconds": 2 }),
+    };
+    let run = |conversation, id, command, heavy| here.tools.perform(call(conversation, id, command, heavy));
     let [one, other] = [Uuid::from_u128(1), Uuid::from_u128(2)];
     let began = std::time::Instant::now();
     let light = async {
@@ -701,20 +766,26 @@ async fn heavy_commands_wait_for_their_turn() {
         began.elapsed()
     };
     // The wait doesn't count for how long somebody wants to wait for the command itself.
-    let (first, light, second) = tokio::join!(
+    let (first, light, second, third) = tokio::join!(
         run(one, "first", "sleep 3; echo first >> order.txt", Some("cargo test")),
         light,
         run(other, "second", "echo second >> order.txt; cat order.txt", Some("npm test")),
+        others.perform(call(Uuid::from_u128(3), "third", "echo third >> order.txt; cat order.txt", Some("make"))),
     );
     assert!(first.unwrap().output.contains("Still running"));
     assert!(light < std::time::Duration::from_secs(2), "{light:?}");
     let second = second.unwrap().output;
     assert!(second.starts_with("first\nsecond\n"), "{second}");
-    let mut waits = false;
-    while let Ok(told) = here.told.try_recv() {
-        if let Happened::Now(command, _) = told {
-            waits |= command.printed.contains("Waiting for “cargo test” in another chat");
-        }
-    }
-    assert!(waits);
+    let third = third.unwrap().output;
+    assert!(third.starts_with("first\nsecond\nthird\n"), "{third}");
+    let printed = |told: &mut mpsc::UnboundedReceiver<Happened>| {
+        let all = std::iter::from_fn(|| told.try_recv().ok());
+        let all =
+            all.filter_map(|told| if let Happened::Now(command, _) = told { Some(command.printed) } else { None });
+        all.collect::<String>()
+    };
+    assert!(printed(&mut here.told).contains("Waiting for “cargo test” in another chat"));
+    // Nobody hears what somebody else does.
+    let theirs = printed(&mut told);
+    assert!(theirs.contains("Waiting for a command that someone else runs") && !theirs.contains("cargo test"));
 }

@@ -176,7 +176,7 @@ impl Session {
 impl Worker {
     /// Sends the file that the hub has asked for.
     pub async fn send(&self, parcel: Uuid, file: &Path) -> Result<(), Error> {
-        let path = format!("/ai/computer/parcels/{parcel}");
+        let path = self.path(&format!("/parcels/{parcel}"));
         // It may have to be sent a second time, from the beginning.
         let open = || std::fs::File::open(file).map(tokio::fs::File::from_std);
         open()?;
@@ -184,7 +184,7 @@ impl Worker {
             Ok(file) => request.body(file),
             Err(_) => request,
         };
-        self.0.send(true, Method::PUT, &path, build).await.map(drop)
+        self.line.send(true, Method::PUT, &path, build).await.map(drop)
     }
 }
 

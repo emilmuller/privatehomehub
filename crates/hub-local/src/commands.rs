@@ -74,11 +74,19 @@ pub enum Happened {
 pub struct Commands {
     /// In the order in which they came.
     all: Arc<Mutex<Vec<Arc<Job>>>>,
-    /// How many of the heavy ones run at the same time. The others wait for their turn.
-    heavy_at_once: usize,
+    pub turns: Arc<Turns>,
     tell: UnboundedSender<Happened>,
     /// Remembers what still runs and keeps what it prints, for when this app is closed in the middle of it.
     book: Option<Arc<Calls>>,
+}
+
+/// The turns of the heavy commands on a computer. Whoever builds several things at once is not sooner done with any of them,
+/// and may run out of memory.
+pub struct Turns {
+    /// How many of them run at the same time.
+    at_once: usize,
+    /// In the order in which they came.
+    heavy: Mutex<Vec<Arc<Job>>>,
 }
 
 struct Job {
@@ -113,8 +121,8 @@ struct Job {
 }
 
 impl Commands {
-    pub fn new(tell: UnboundedSender<Happened>, book: Option<Arc<Calls>>, heavy_at_once: usize) -> Self {
-        Self { all: Arc::default(), heavy_at_once, tell, book }
+    pub fn new(tell: UnboundedSender<Happened>, book: Option<Arc<Calls>>, turns: Arc<Turns>) -> Self {
+        Self { all: Arc::default(), turns, tell, book }
     }
 
     /// Runs a command in the shell, see [`run`](Self::run). In a sandbox if it only gets these `others`.
@@ -124,11 +132,11 @@ impl Commands {
         folder: &Path,
         step: &Step,
         input: &Program,
-        others: Option<Others>,
+        others: Option<Elsewhere>,
         heavy: Option<String>,
     ) -> Result<String, String> {
         let in_sandbox = others.is_some();
-        let Others { reads, writes } = others.unwrap_or_default();
+        let Elsewhere { reads, writes } = others.unwrap_or_default();
         let order = Order {
             folder: folder.to_owned(),
             text: input.command.clone(),
@@ -176,11 +184,11 @@ impl Commands {
         let job = self.add(step, input, heavy);
         tokio::spawn(show(job.clone(), self.tell.clone()));
         let book = self.book.as_ref().map(Arc::downgrade);
-        let (all, begin) = (self.all.clone(), begin(Tell(job.clone())));
+        let begin = begin(Tell(job.clone()));
         let in_turn = {
-            let (job, at_once) = (job.clone(), self.heavy_at_once);
+            let (job, turns, all) = (job.clone(), self.turns.clone(), self.all.clone());
             async move {
-                take_turn(&all, &job, at_once).await;
+                turns.wait(&job, |other| all.lock().iter().any(|own| Arc::ptr_eq(own, other))).await;
                 begin.await
             }
         };
@@ -263,6 +271,9 @@ impl Commands {
             again: Arc::default(),
         });
         all.push(job.clone());
+        if job.heavy.is_some() {
+            self.turns.add(&job);
+        }
         job
     }
 
@@ -370,6 +381,14 @@ impl Commands {
         let _ = self.tell.send(what);
     }
 
+    /// Nobody hears of them any more.
+    pub fn stop_all(&self) {
+        for job in self.all.lock().drain(..) {
+            job.end_is_known.store(true, Relaxed);
+            job.stop.notify_one();
+        }
+    }
+
     pub fn forget(&self, conversation: Uuid) {
         self.all.lock().retain(|job| {
             let is_other = job.step.conversation != conversation;
@@ -390,12 +409,12 @@ impl Drop for Commands {
 
 /// What a command reaches in a sandbox besides its folder.
 #[derive(Debug, Default)]
-pub struct Others {
+pub struct Elsewhere {
     pub reads: Vec<PathBuf>,
     pub writes: Vec<PathBuf>,
 }
 
-impl Others {
+impl Elsewhere {
     pub fn among(allowed: Vec<AllowedFolder>) -> Result<Self, String> {
         let mut others = Self::default();
         for AllowedFolder { folder, can_change } in allowed {
@@ -411,37 +430,51 @@ impl Others {
     }
 }
 
-/// A computer that builds several things at once isn't sooner done with any of them, and may run out of memory.
-pub fn heavy_at_once(strength: &Strength) -> usize {
-    const GB: u64 = 1024 * 1024 * 1024;
-    let by_memory = usize::try_from(strength.memory / (16 * GB)).unwrap_or(1);
-    (strength.cores / 8).min(by_memory).clamp(1, 4)
-}
-
-/// Waits until few enough of the heavy commands that came before this one still run.
-async fn take_turn(all: &Mutex<Vec<Arc<Job>>>, job: &Arc<Job>, at_once: usize) {
-    let mut has_told = false;
-    loop {
-        let Some(first) = in_the_way(&all.lock(), job, at_once) else { return };
-        if !has_told {
-            let what = first.heavy.as_deref().unwrap_or(&first.command);
-            let place = if first.step.conversation == job.step.conversation { "" } else { " in another chat" };
-            Tell(job.clone()).tell(&format!("Waiting for “{what}”{place}"));
-            has_told = true;
-        }
-        // Another one can end sooner, or turn out to be a server.
-        let _ = timeout(LOOKS_AGAIN, first.end()).await;
+impl Turns {
+    pub fn new(at_once: usize) -> Self {
+        Self { at_once, heavy: Mutex::default() }
     }
-}
 
-/// The first of those that this one has to wait for.
-fn in_the_way(all: &[Arc<Job>], job: &Arc<Job>, at_once: usize) -> Option<Arc<Job>> {
-    job.heavy.as_ref()?;
-    let is_at_work = |other: &Job| !*other.has_begun.borrow() || other.last.lock().elapsed() < SILENCE;
-    let earlier = all.iter().take_while(|other| !Arc::ptr_eq(other, job));
-    let mut ahead = earlier.filter(|other| other.heavy.is_some() && other.is_running() && is_at_work(other));
-    let first = ahead.next()?;
-    (1 + ahead.count() >= at_once).then(|| first.clone())
+    pub fn for_all(strength: &Strength) -> Self {
+        const GB: u64 = 1024 * 1024 * 1024;
+        let by_memory = usize::try_from(strength.memory / (16 * GB)).unwrap_or(1);
+        Self::new((strength.cores / 8).min(by_memory).clamp(1, 4))
+    }
+
+    fn add(&self, job: &Arc<Job>) {
+        let mut heavy = self.heavy.lock();
+        heavy.retain(|other| other.is_running());
+        heavy.push(job.clone());
+    }
+
+    /// Waits until few enough of those that came before this one still run. Nobody hears what somebody else runs.
+    async fn wait(&self, job: &Arc<Job>, is_theirs: impl Fn(&Arc<Job>) -> bool) {
+        let mut has_told = false;
+        while let Some(first) = self.in_the_way(job) {
+            if !has_told {
+                let what = first.heavy.as_deref().unwrap_or(&first.command);
+                let told = match is_theirs(&first) {
+                    true if first.step.conversation == job.step.conversation => format!("Waiting for “{what}”"),
+                    true => format!("Waiting for “{what}” in another chat"),
+                    false => "Waiting for a command that someone else runs on this computer".into(),
+                };
+                Tell(job.clone()).tell(&told);
+                has_told = true;
+            }
+            // Another one can end sooner, or turn out to be a server.
+            let _ = timeout(LOOKS_AGAIN, first.end()).await;
+        }
+    }
+
+    /// The first of those that this one has to wait for.
+    fn in_the_way(&self, job: &Arc<Job>) -> Option<Arc<Job>> {
+        let heavy = self.heavy.lock();
+        let place = heavy.iter().position(|other| Arc::ptr_eq(other, job))?;
+        let is_at_work = |other: &Job| !*other.has_begun.borrow() || other.last.lock().elapsed() < SILENCE;
+        let mut ahead = heavy[..place].iter().filter(|other| other.is_running() && is_at_work(other));
+        let first = ahead.next()?;
+        (1 + ahead.count() >= self.at_once).then(|| first.clone())
+    }
 }
 
 struct StopOnDrop(Option<Arc<Job>>);

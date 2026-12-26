@@ -44,7 +44,9 @@ pub fn compare(
     paths: &[String],
 ) -> Result<FilesThere, String> {
     let folder = chosen(folders, folder)?;
-    if folders.is_all_own(&folder) && !history.is_some_and(|history| history.look(&folder)) {
+    // Where somebody only borrows this computer, nothing that others put there is private to them.
+    let is_lent = folders.space().is_some();
+    if !is_lent && folders.is_all_own(&folder) && !history.is_some_and(|history| history.look(&folder)) {
         folders.has_others(&folder);
     }
     let root = inside(&folder, "")?;

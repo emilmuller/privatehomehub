@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, AskHub, Loaded, failure, go_to};
+use hub_app::{Account, AskHub, Loaded, ask_to_sign_out, failure, go_to};
 use hub_client::{
     Error,
     protocol::{Device, InviteCreated, PersonSummary, Role},
@@ -13,7 +13,7 @@ use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Sure, Tone, row, smo
 use uuid::Uuid;
 
 use super::first_name;
-use crate::pages::security::{ask_to_sign_out, device_row};
+use crate::pages::security::device_row;
 
 const GAP: gpui_kit::Pixels = px(10.);
 

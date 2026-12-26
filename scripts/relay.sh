@@ -21,7 +21,7 @@ fail() {
 }
 
 download() {
-    if command -v curl > /dev/null; then curl -fsSL "$1"; else wget -qO- "$1"; fi
+    if command -v curl > /dev/null; then curl -fsSL --retry 5 "$1"; else wget -qO- "$1"; fi
 }
 
 [ "$(uname -s)" = Linux ] || fail "The relay is for Linux servers."

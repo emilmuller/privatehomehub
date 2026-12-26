@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::{
     CALL, Failure, Job, Output, Request, Work,
-    computer::{There, place_called, place_of, to_change, works_with_files},
+    computer::{There, on_lent, place_called, place_of, to_change, works_with_files},
 };
 use crate::{
     books::Talk,
@@ -66,7 +66,9 @@ impl Job for CopyFiles {
         let question = format!("Copy files from {} to this folder on {}?", from.name, to.name);
         // Those are asked for by name.
         let risky = select.paths.iter().find(|path| sets_off(path));
-        to_change(to, &risky.map(|path| format!("{path}/")).unwrap_or_default(), question, details)
+        let asked = to_change(to, &risky.map(|path| format!("{path}/")).unwrap_or_default(), question, details)?;
+        // What the AI has made in a folder of its own is only as private as the conversation.
+        on_lent(work, to, asked, (!from.is_own).into()).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
