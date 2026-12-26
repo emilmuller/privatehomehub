@@ -4,7 +4,7 @@ use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Task, Window, anchored,
-    deferred, div, point, px, relative, transparent_black,
+    div, point, px, relative, transparent_black,
 };
 
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
     dialog::is_in_dialog,
     focus::KeyboardFocus,
     frame::{page_width, tool_in_another},
-    in_front::MARGIN,
+    in_front::{MARGIN, foremost},
     motion::{Appears, Late, Lights, Opener, Surface},
     parts::{fold_arrow, progress_ring_on},
     style::wide,
@@ -379,7 +379,7 @@ fn asks(button: Stateful<Div>, id: ElementId, what: SharedString, window: &mut W
         let words = words.pops_out_of(Opener::beside(point(0.5, 1.)), "says");
         let words = anchored().anchor(Anchor::BottomCenter).snap_to_window_with_margin(MARGIN).child(words);
         // The button can be in something that floats itself.
-        let words = deferred(words).with_priority(gpui_kit::base::TOP_PRIORITY + 1);
+        let words = foremost(words, gpui_kit::base::TOP_PRIORITY + 1);
         div().absolute().top(px(-8.)).left(relative(0.5)).child(words)
     });
     button

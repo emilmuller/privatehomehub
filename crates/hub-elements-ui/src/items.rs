@@ -158,7 +158,8 @@ impl Draw<'_, '_, '_> {
         let loud = item.tags.iter().filter_map(|tag| tag.color).find(|color| *color != Color::Gray);
         // Where a tag has no room, the box says that there is one.
         let edge = loud.filter(|_| is_narrow).map_or(c.text.opacity(0.7), |color| ink(color, &style));
-        let tick = self.tick(item, checked, key).map(|tick| tick.size(LINE_TICK).colors(edge, c.accent, c.on_accent));
+        let tick =
+            self.tick(item, checked, key).map(|tick| tick.size(LINE_TICK).colors(edge, c.accent_ground, c.on_accent));
         let icon = item.icon.as_deref().filter(|_| tick.is_none()).map(|name| {
             icon(name).size(px(16.)).text_color(item.color.map_or(c.accent_text, |color| ink(color, &style)))
         });

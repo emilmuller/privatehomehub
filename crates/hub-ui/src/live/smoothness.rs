@@ -1,6 +1,7 @@
 //! How smooth a scene is. For the example `smooth`, and for the app when it runs with `HUB_WATCH=1`.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// What happened since somebody asked the last time.
 #[derive(Debug, Clone, Copy, Default)]

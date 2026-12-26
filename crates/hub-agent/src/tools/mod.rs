@@ -63,7 +63,9 @@ pub use calendar::coming_up;
 pub use computer::{got as got_place, place_of, wanted as wanted_computer};
 pub use data::{look, shape, tables};
 pub use element::{known as known_elements, tag_of as element_tag};
+pub use given::in_words;
 pub use house::{USE_DEVICES, known as known_devices};
+pub use hub::{answer as answer_of_deed, described as described_deed};
 pub use message::is_person;
 pub use needs_yes::Counts;
 pub use open::{addresses as opened_addresses, places};
@@ -78,6 +80,8 @@ pub use toolbox::{
 };
 pub use visit::VisitSite;
 pub use words::Words;
+
+pub use served::{says_nothing, title as connector_title};
 
 use served::Kit;
 
@@ -109,7 +113,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor, lock},
     books::{Extras, Origin, Talk},
-    context, deeds, hidden,
+    context, deeds, hidden, presses,
     previews::Planned,
     saved::{self, Told},
     secrecy::Secrecy,
@@ -139,6 +143,18 @@ pub struct Work {
     told: Mutex<Told>,
     /// Done for an app that somebody else made and that may not see anything private.
     pub is_outside: bool,
+    /// Set if somebody has pressed something for it, see [`crate::presses`]. They are there and can say themselves what
+    /// they want, so nobody guesses it.
+    pub press: Option<Press>,
+}
+
+/// What a press does with something that others see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    /// It only says which one of the things that they see already, and whether it is on. The press is all it takes.
+    Plain,
+    /// It tells them something, which whoever presses reads first.
+    Tells,
 }
 
 impl Work {
@@ -157,6 +173,7 @@ impl Work {
             extras: Mutex::default(),
             told: Mutex::default(),
             is_outside: false,
+            press: None,
             talk,
         }
     }
@@ -935,7 +952,7 @@ pub fn about_permission(key: &str) -> String {
     if let Some(key) = stranger::permission_for(key) {
         return format!("Automatic handling: {}", about_permission(key));
     }
-    if let Some(words) = hub_screens::about_permission(key) {
+    if let Some(words) = hub_screens::about_permission(key).or_else(|| presses::about_permission(key)) {
         return words.into();
     }
     if let Some((_, action)) = key.strip_prefix("plugin:").and_then(|rest| rest.split_once(':')) {
@@ -981,6 +998,11 @@ const TO_PEOPLE: &[&str] = &[
     <mail_guests::InviteGuests as Job>::NAME,
     <message::SendMessage as Job>::NAME,
 ];
+
+/// Whether this tool writes to people, who can't forget what they have read.
+pub fn tells_people(name: &str) -> bool {
+    TO_PEOPLE.contains(&name)
+}
 
 /// The permission that this call needs, whether anybody has given it or not.
 pub async fn permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {

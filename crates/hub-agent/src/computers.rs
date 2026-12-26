@@ -8,7 +8,7 @@ use std::{
 };
 
 use hub_protocol::{
-    Device,
+    Device, DeviceKind,
     ai::{
         AiEvent, Computer, Freedom, WaitsFor,
         computer::Surroundings,
@@ -308,7 +308,7 @@ impl Account {
     pub async fn why_away(&self, computer: Uuid) -> anyhow::Result<String> {
         let device = self.devices().await?.into_iter().find(|device| device.id == computer);
         Ok(match device {
-            Some(Device { name, is_helper: true, .. }) => {
+            Some(Device { name, kind: DeviceKind::Helper, .. }) => {
                 format!("“{name}” is off or not connected. This continues when it's back")
             }
             Some(Device { name, .. }) => {
@@ -325,7 +325,8 @@ impl Account {
         let mut known: HashMap<_, _> = known.into_iter().map(|(id, about)| (id, about.0)).collect();
         // One that is not signed in any more is not theirs.
         let computers = self.devices().await?.into_iter().filter_map(|device| {
-            let Device { id, name, platform, is_helper, last_seen_at, .. } = device;
+            let Device { id, name, platform, kind, last_seen_at, .. } = device;
+            let is_helper = kind == DeviceKind::Helper;
             let (about, is_on) = (known.remove(&id)?, self.is_connected(id));
             Some(KnownComputer { id, name, platform, is_helper, is_on, last_seen_at, about })
         });

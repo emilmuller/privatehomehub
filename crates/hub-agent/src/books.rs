@@ -222,6 +222,45 @@ pub struct Talk {
 }
 
 impl Talk {
+    /// One that is not written down here, because what is done happens somewhere else: in the app of somebody else, or with
+    /// a press on a page. Tools expect a conversation.
+    pub fn elsewhere(secrecy: Secrecy) -> Self {
+        let now = Timestamp::now();
+        let shown = Conversation {
+            id: Uuid::nil(),
+            title: String::new(),
+            kind: ConversationKind::Chat,
+            parent: None,
+            state: ConversationState::Working,
+            problem: None,
+            asks: None,
+            model: None,
+            effort: None,
+            project: None,
+            computer: None,
+            also_on: vec![],
+            calls: vec![],
+            task: None,
+            archived: false,
+            created_at: now,
+            updated_at: now,
+        };
+        Self {
+            source: None,
+            from_outside: false,
+            shown,
+            head: None,
+            secrecy,
+            asks_first: false,
+            for_task: None,
+            about: vec![],
+            used: vec![],
+            is_in_a_folder: false,
+            has_choice: false,
+            written_on: None,
+        }
+    }
+
     /// Whether this is one time that a task does its work.
     pub fn is_run(&self) -> bool {
         self.shown.task.is_some() && self.shown.parent.is_some()

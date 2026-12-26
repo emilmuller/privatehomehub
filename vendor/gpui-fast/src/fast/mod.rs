@@ -59,6 +59,7 @@ pub(crate) mod stats;
 pub(crate) mod surroundings;
 pub(crate) mod text;
 pub(crate) mod text_style;
+pub(crate) mod texts;
 pub(crate) mod tooltip;
 pub(crate) mod tracked_entities;
 pub(crate) mod truncation;

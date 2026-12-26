@@ -47,6 +47,7 @@ const IS_DUE: &str = "” is due.\n";
 
 const ARRIVED: &str = "This has arrived: “";
 
+const PRESSED: &str = "A button was used in “";
 const GIVEN: &str = "They have given you a task, in their own words: “";
 const REWORDED: &str = "They have changed the words of your task to: “";
 const END_OF_WORDS: &str = "”\n\n";
@@ -117,6 +118,11 @@ pub fn given(words: &str, orders: &str) -> String {
     format!("{GIVEN}{words}{END_OF_WORDS}{orders}")
 }
 
+/// Somebody has pressed something of the AI, and this is what it did with the app.
+pub fn pressed(name: &str, what: &str) -> String {
+    format!("{PRESSED}{name}{END_OF_WORDS}{what}")
+}
+
 /// The same for a task that it has already.
 pub fn reworded(words: &str, orders: &str) -> String {
     format!("{REWORDED}{words}{END_OF_WORDS}{orders}")
@@ -141,6 +147,9 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
     }
     if let Some((what, about)) = text.strip_prefix(ARRIVED).and_then(|text| text.split_once(END_OF_WORDS)) {
         return folded(what.into(), about);
+    }
+    if let Some((name, what)) = text.strip_prefix(PRESSED).and_then(|text| text.split_once(END_OF_WORDS)) {
+        return folded(format!("{PRESSED}{name}”"), what);
     }
     if let Some(helper) = text.strip_prefix(HELPER)
         && let Some((headline, report)) = helper.split_once(".\n\n")
