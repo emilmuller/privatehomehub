@@ -65,6 +65,9 @@ pub fn ways() -> Vec<Way> {
                 continue;
             };
             let path = path.replace("{{", "{").replace("}}", "}");
+            if !path.starts_with(['/', '{']) {
+                continue;
+            }
             let handlers = until_closed(rest);
             let methods =
                 [("GET", "get("), ("POST", "post("), ("PUT", "put("), ("PATCH", "patch("), ("DELETE", "delete(")];

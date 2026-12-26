@@ -180,6 +180,9 @@ impl Messages {
         if new.id != NewChat::id_of(new.keeper, &new.seed.0) {
             return Err(MessagesError::bad("This chat has the id of another one"));
         }
+        if new.two().is_some_and(|two| !two.contains(&me.address)) {
+            return Err(MessagesError::bad("This is a chat between two other people"));
+        }
         if let Some(keeper) = self.home_with(new.keeper)? {
             return self.start_there(keeper, me, new).await;
         }

@@ -21,11 +21,13 @@ use common::{
     friends::{until, upload},
     model::model,
     owner,
+    people::Person,
     ways::{Way, ways},
 };
 use futures::StreamExt;
 use hub_client::{
-    Error, Hub as FoundHub, Session,
+    Error, Hub as FoundHub, SentFile, Session,
+    messenger::ChatKind,
     protocol::{
         Audience, HubLink,
         accounts::NewAccount,
@@ -176,11 +178,8 @@ async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
     let label = id(&who.does("POST", "/mail/labels", json!({ "name": format!("Label {word}") })).await);
     let template = json!({ "name": format!("Template {word}"), "subject": word, "text": format!("Always {word}") });
     who.does("POST", "/mail/templates", template).await;
-    let rule = json!({ "fits": { "words": [word] }, "changes": [{ "label": label }], "is_on": true });
-    let rules = who.ask("POST", "/mail/rules", Some(&json!({ "details": rule }))).await;
-    if let Err(error) = rules {
-        println!("no rule: {error}");
-    }
+    let rule = json!({ "fits": { "words": [word] }, "changes": [{ "do": "label", "to": { "label": label, "on": true } }], "is_on": true });
+    who.does("POST", "/mail/rules", json!({ "details": rule })).await;
 
     let project = json!({ "name": format!("Project {word}"), "about": format!("Plans for {word}"), "private": true });
     who.does("POST", "/ai/projects", project).await;
@@ -190,11 +189,59 @@ async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
     who.does("POST", "/ai/schedules", json!({ "words": format!("Every Monday, think of {word}"), "time_zone": ZONE }))
         .await;
     let app = json!({ "name": format!("App {word}"), "allowed": { "areas": { "files": "read" }, "private": true } });
-    if let Err(error) = who.ask("POST", "/apps", Some(&app)).await {
-        println!("no app: {error}");
-    }
+    who.does("POST", "/apps", app).await;
     let page = json!({ "pages": { "calendar": { "name": format!("My {word}") } } });
     who.does("POST", "/customizations", page).await;
+}
+
+/// Emil and Anna talk where Leo is not: in a chat with only the two of them, and in one that the assistant is in as well.
+/// Leo talks with Emil.
+struct Talks {
+    emil: Person,
+    anna: Person,
+    leo: Person,
+    /// The chats that Leo is not in, and a file in each of them.
+    without_leo: [(Uuid, SentFile); 2],
+}
+
+impl Talks {
+    async fn begin([emil, anna, leo]: &[Somebody; 3], folder: &Path) -> Self {
+        let emil = Person::open(&emil.session, folder).await;
+        let anna = Person::open(&anna.session, folder).await;
+        let leo = Person::open(&leo.session, folder).await;
+        emil.knows(2).await;
+        emil.sees("the assistant", |view| {
+            view.contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some()).then_some(())
+        })
+        .await;
+        let theirs = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], false).unwrap();
+        let assisted = emil.chats.start(ChatKind::Group, "Surprise", "", &[anna.address], true).unwrap();
+        let with_leo = emil.chats.start(ChatKind::Direct, "", "", &[leo.address], false).unwrap();
+        emil.chats.say(with_leo, "Hello").unwrap();
+        leo.reads(with_leo, "Hello").await;
+        leo.session.send_chat_bytes(with_leo, "a dinosaur".into()).await.unwrap();
+        let mut without_leo = Vec::new();
+        for chat in [theirs, assisted] {
+            emil.chats.say(chat, format!("About {SHARED}")).unwrap();
+            anna.reads(chat, &format!("About {SHARED}")).await;
+            let file = emil.session.send_chat_bytes(chat, format!("A file about {SHARED}").into()).await.unwrap();
+            without_leo.push((chat, file));
+        }
+        Self { emil, anna, leo, without_leo: without_leo.try_into().ok().unwrap() }
+    }
+
+    /// What Emil and Anna wrote is still there for both of them, and Leo gets nothing even with the key.
+    async fn are_as_before(&self) {
+        for (chat, file) in &self.without_leo {
+            for who in [&self.emil, &self.anna] {
+                who.reads(*chat, &format!("About {SHARED}")).await;
+                let content = who.session.chat_file(*chat, file).await.unwrap();
+                assert_eq!(content, format!("A file about {SHARED}").into_bytes());
+            }
+            self.leo.session.chat_file(*chat, file).await.unwrap_err();
+            assert!(self.leo.chats.view().borrow().chat(*chat).is_none());
+        }
+    }
 }
 
 /// What a request asks for besides the path. One address takes what it knows of these and ignores the rest.
@@ -202,8 +249,8 @@ fn queries(who: &Somebody, child: &str) -> Vec<String> {
     let today = Timestamp::now().strftime("%Y-%m-%d");
     let all = |space: &str, word: &str| {
         format!(
-            "time_zone={ZONE}&today={today}&space={space}&of={space}&person={child}&text={word}&q={word}&words={word}\
-             &search={word}&south=-90&north=90&west=-180&east=180&latitude=59.9&longitude=10.7&is_check=true&show=all"
+            "space={space}&of={space}&time_zone={ZONE}&today={today}&person={child}&text={word}&q={word}&words={word}\
+             &search={word}&south=-90&north=90&west=-180&east=180&latitude=59.9&longitude=10.7&is_check=true&applies_to=everything&address={word}@friends.example"
         )
     };
     let words = who.words.iter().copied().chain(["a"]);
@@ -217,6 +264,22 @@ struct Seen {
     answers: BTreeMap<String, Vec<u8>>,
     /// The ids in each area, such as `files`.
     ids: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// What people ask for without changing anything, although it looks as if they did.
+fn questions(who: &Somebody) -> Vec<(&'static str, Value)> {
+    let mut all = vec![
+        ("/mail/threads/find", json!({})),
+        ("/calendar/agenda", json!({ "from": "2020-01-01", "to": "2040-01-01", "time_zone": ZONE })),
+        ("/calendar/find", json!({ "text": "Calendar" })),
+        ("/search", json!({ "text": "", "most": 100 })),
+        ("/ai/skills/history", json!({ "name": "any", "shared": true })),
+    ];
+    for word in who.words.iter().copied().chain(["diary", "letter", "appointment"]) {
+        all.push(("/search", json!({ "text": word, "most": 100, "is_long": true })));
+        all.push(("/mail/threads/find", json!({ "words": word })));
+    }
+    all
 }
 
 /// How often the same person asks at the same time.
@@ -235,6 +298,29 @@ fn ids_in(answer: &[u8]) -> BTreeSet<String> {
     pieces.filter(|piece| piece.len() == 36 && Uuid::parse_str(piece).is_ok()).map(str::to_owned).collect()
 }
 
+/// The blanks that are not for an id.
+const IS_SMALL: &[&str] = &[
+    "of",
+    "audience",
+    "space",
+    "index",
+    "number",
+    "page",
+    "version",
+    "line",
+    "size",
+    "sort",
+    "area",
+    "part",
+    "x",
+    "y",
+    "level",
+    "fingerprint",
+    "target",
+    "path",
+    "*path",
+];
+
 /// What can stand in a blank that is not for an id.
 fn small_words(who: &Somebody, blank: &str) -> Option<Vec<String>> {
     let words: Vec<&str> = match blank {
@@ -242,9 +328,9 @@ fn small_words(who: &Somebody, blank: &str) -> Option<Vec<String>> {
         "index" | "number" | "page" | "version" | "line" => vec!["0", "1"],
         "size" => vec!["small", "large"],
         "sort" => vec!["screenshot", "document", "receipt"],
-        "area" => vec!["calendars", "files", "albums", "screens", "things", "posts", "wiki"],
+        "area" => vec!["calendars", "files", "albums", "screens", "things", "contacts", "wiki"],
         "part" => vec!["mail", "calendar"],
-        "x" | "y" | "level" | "fingerprint" | "target" | "path" | "*path" => vec![],
+        blank if IS_SMALL.contains(&blank) => vec![],
         _ => return None,
     };
     Some(words.into_iter().map(str::to_owned).collect())
@@ -255,10 +341,17 @@ async fn looks_at_everything(who: &Somebody, ways: &[Way], child: &str) -> Seen 
     let mut seen = Seen::default();
     let queries = queries(who, child);
     let looks: Vec<&Way> = ways.iter().filter(|way| is_worth_a_look(way)).collect();
+    for (path, body) in questions(who) {
+        let answer = serde_json::to_vec(&who.does("POST", path, body.clone()).await).unwrap();
+        seen.ids.entry(area_of(path)).or_default().extend(ids_in(&answer));
+        seen.answers.insert(format!("{path} {body}"), answer);
+    }
     for blanks in 0..=3 {
         let mut asks = BTreeSet::new();
         for way in looks.iter().filter(|way| way.blanks().len() == blanks) {
-            let ids = seen.ids.get(&way.area()).cloned().unwrap_or_default();
+            // Nobody said which ids there are, so it could be any of them.
+            let all = || seen.ids.values().flatten().cloned().collect();
+            let ids = seen.ids.get(&way.area()).cloned().unwrap_or_else(all);
             let mut paths = vec![Vec::<String>::new()];
             for blank in way.blanks() {
                 let words = small_words(who, blank).unwrap_or_else(|| ids.iter().cloned().collect());
@@ -275,8 +368,10 @@ async fn looks_at_everything(who: &Somebody, ways: &[Way], child: &str) -> Seen 
         }
         let asks = asks.into_iter().flat_map(|path| {
             // Whose space it is matters only where nothing else says so.
-            let queries = if blanks == 0 { &queries[..] } else { &queries[..1] };
-            queries.iter().map(move |query| (path.clone(), query.clone())).collect::<Vec<_>>()
+            match blanks {
+                0 => queries.iter().map(|query| (path.clone(), query.clone())).collect::<Vec<_>>(),
+                _ => vec![(path, format!("time_zone={ZONE}"))],
+            }
         });
         let answers: Vec<_> = futures::stream::iter(asks)
             .map(async |(path, query)| {
@@ -287,10 +382,17 @@ async fn looks_at_everything(who: &Somebody, ways: &[Way], child: &str) -> Seen 
             .collect()
             .await;
         for (path, query, answer) in answers {
-            let Ok(answer) = answer else { continue };
-            let area = Way { path: path.clone(), method: "GET" }.area();
-            seen.ids.entry(area).or_default().extend(ids_in(&answer));
-            let space = query.split('&').find(|part| part.starts_with("space=")).unwrap();
+            let answer = match answer {
+                Ok(answer) => answer,
+                Err(error) => {
+                    if blanks == 0 {
+                        println!("{} {path}: {error:.200}", who.name);
+                    }
+                    continue;
+                }
+            };
+            seen.ids.entry(area_of(&path)).or_default().extend(ids_in(&answer));
+            let space = query.split('&').next().unwrap();
             let name = if blanks == 0 { format!("{path}?{space}") } else { path };
             seen.answers.insert(name, answer);
         }
@@ -298,7 +400,29 @@ async fn looks_at_everything(who: &Somebody, ways: &[Way], child: &str) -> Seen 
     seen
 }
 
+/// Which kind of thing an address is about.
+fn area_of(path: &str) -> String {
+    let parts = path.split('/').map(|part| if part.len() == 36 { "{id}" } else { part });
+    Way { path: parts.collect::<Vec<_>>().join("/"), method: "GET" }.area()
+}
+
 impl Seen {
+    /// What can stand in the first blank for an id of an address, because the hub answered for it.
+    fn opens(&self, way: &Way) -> BTreeSet<String> {
+        let parts: Vec<_> = way.path.split('/').collect();
+        let Some(at) =
+            parts.iter().position(|part| part.starts_with('{') && !IS_SMALL.contains(&&part[1..part.len() - 1]))
+        else {
+            return BTreeSet::new();
+        };
+        let ids = self.answers.keys().filter_map(|path| {
+            let path: Vec<_> = path.split(['/', '?']).collect();
+            let fits = path.iter().zip(&parts[..at]).all(|(a, b)| a == b || b.starts_with('{'));
+            path.get(at).filter(|id| fits && id.len() == 36).map(|id| id.to_string())
+        });
+        ids.collect()
+    }
+
     fn goes_with(&self, of: &str, id: &str) -> bool {
         self.answers.iter().any(|(path, answer)| path.contains(of) && ids_in(answer).contains(id))
     }
@@ -416,7 +540,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/mail/drafts", &["mail/mailboxes"], r#"{"mailbox":"$id"}"#),
     ("POST", "/mail/threads/find", &["mail/mailboxes"], r#"{"mailbox":"$id"}"#),
     ("POST", "/mail/threads/find", &["mail/labels"], r#"{"place":{"in":"label","which":"$id"}}"#),
-    ("POST", "/mail/threads/change", &["mail/threads"], r#"{"threads":["$id"],"change":"trash"}"#),
+    ("POST", "/mail/threads/change", &["mail/threads"], r#"{"threads":["$id"],"change":{"do":"move","to":"trash"}}"#),
     ("POST", "/mail/threads/erase", &["mail/threads"], r#"["$id"]"#),
     ("PUT", "/mail/labels/{id}", &[], r#"{"name":"mine"}"#),
     ("PUT", "/mail/templates/{id}", &[], r#"{"name":"mine","subject":"mine","text":"mine"}"#),
@@ -454,22 +578,33 @@ fn is_about_people(way: &Way) -> bool {
 
 /// Somebody tries everything that there is with the ids of what somebody else keeps. Whatever they get back has to be
 /// what they get for something that does not exist, so that they do not even learn that it is there.
-async fn tries_everything(who: &Somebody, ways: &[Way], mine: &Seen, theirs: &Seen, child: &str) -> Vec<String> {
+///
+/// Some things get their id from whoever makes them. With those, an id that is taken is one that is taken, and `making`
+/// tries them after everything else, because from then on there is something with that id.
+async fn tries_everything(
+    who: &Somebody,
+    ways: &[Way],
+    mine: &Seen,
+    theirs: &Seen,
+    child: &str,
+    making: bool,
+) -> Vec<String> {
     let known: HashSet<&String> = mine.ids.values().flatten().collect();
     let hidden = |area: &str| -> Vec<String> {
         let ids = theirs.ids.get(area).into_iter().flatten();
         ids.filter(|id| !known.contains(id)).cloned().collect()
     };
     let everything: BTreeSet<String> = theirs.ids.keys().flat_map(|area| hidden(area)).collect();
-    // The method, the path and the body, with `$id` where the id goes.
-    let mut tries: BTreeMap<(String, String, Option<String>), Vec<String>> = BTreeMap::new();
+    // The method, the path and the body, with `$id` where an id of somebody else goes, and `$2` for another one.
+    let mut tries: BTreeMap<(String, String, Option<String>), Vec<(String, String)>> = BTreeMap::new();
     for way in ways.iter().filter(|way| !is_about_people(way) && !way.path.contains("/map/")) {
         let with_body = TRIES
             .iter()
             .filter(|(method, path, ..)| *method == way.method && path.split('?').next() == Some(way.path.as_str()));
         let mut bodies: Vec<(&str, &[&str], Option<&str>)> =
             with_body.map(|(_, path, areas, body)| (*path, *areas, Some(*body))).collect();
-        if bodies.is_empty() && way.blanks().iter().any(|blank| small_words(who, blank).is_none()) {
+        let for_ids = way.blanks().iter().filter(|blank| small_words(who, blank).is_none()).count();
+        if bodies.is_empty() && for_ids > 0 {
             bodies = vec![(&way.path, &[], None)];
             if way.method != "GET" && way.method != "DELETE" {
                 bodies.push((&way.path, &[], Some("{}")));
@@ -484,41 +619,87 @@ async fn tries_everything(who: &Somebody, ways: &[Way], mine: &Seen, theirs: &Se
             if ids.is_empty() {
                 ids = everything.iter().cloned().collect();
             }
-            let mut paths = vec![path.to_owned()];
-            for blank in way.blanks() {
-                let words = small_words(who, blank).unwrap_or_else(|| vec!["$id".into()]);
-                let fill = |path: &String| -> Vec<String> {
-                    words.iter().map(|word| path.replacen(&format!("{{{blank}}}"), word, 1)).collect()
-                };
-                paths = paths.iter().flat_map(fill).collect();
+            let alone = || ids.iter().map(|id| (id.clone(), String::new())).collect::<Vec<_>>();
+            // What goes into the blanks for ids, and the ids of somebody else for that.
+            let mut fills: Vec<(Vec<String>, Vec<(String, String)>)> = Vec::new();
+            if for_ids < 2 {
+                fills.push((vec!["$id".into()], alone()));
+            } else {
+                let opens = theirs.opens(way).into_iter().filter(|id| !known.contains(id)).collect::<Vec<_>>();
+                let pairs = opens.iter().flat_map(|first| {
+                    let goes = everything.iter().filter(|second| *second != first && theirs.goes_with(first, second));
+                    goes.map(|second| (first.clone(), second.clone()))
+                });
+                fills.push((vec!["$id".into(), "$2".into()], pairs.collect()));
+                // Something of theirs in something of one's own, and the other way round.
+                for own in mine.opens(way).iter().take(5) {
+                    let all = everything.iter().map(|id| (id.clone(), String::new()));
+                    fills.push((vec![own.clone(), "$id".into()], all.collect()));
+                    let opens = opens.iter().map(|id| (id.clone(), String::new()));
+                    fills.push((vec!["$id".into(), own.clone()], opens.collect()));
+                }
             }
-            for path in paths {
-                let body = body.map(|body| body.replace("$child", child));
-                tries.entry((way.method.into(), path, body)).or_default().extend(ids.iter().cloned());
+            for (fill, ids) in fills {
+                let mut fill = fill.into_iter();
+                let mut paths = vec![path.to_owned()];
+                for blank in way.blanks() {
+                    let words = small_words(who, blank)
+                        .unwrap_or_else(|| vec![fill.next().unwrap_or_else(|| Uuid::now_v7().to_string())]);
+                    let filled = |path: &String| -> Vec<String> {
+                        words.iter().map(|word| path.replacen(&format!("{{{blank}}}"), word, 1)).collect()
+                    };
+                    paths = paths.iter().flat_map(filled).collect();
+                }
+                for path in paths {
+                    let body = body.map(|body| body.replace("$child", child));
+                    tries.entry((way.method.into(), path, body)).or_default().extend(ids.iter().cloned());
+                }
             }
         }
     }
     let count: usize = tries.values().map(Vec::len).sum();
     println!("{} tries {count} requests, {} of them different", who.name, tries.len());
     let queries = &queries(who, child)[0];
-    let ask = async |method: &str, path: &str, body: &Option<String>, id: &str| {
-        let path = path.replace("$id", id);
+    let ask = async |method: &str, path: &str, body: &Option<String>, (id, second): &(String, String)| {
+        let path = path.replace("$id", id).replace("$2", second);
         let path = if method == "GET" { format!("{path}?{queries}") } else { path };
         let body = body.as_ref().map(|body| serde_json::from_str::<Value>(&body.replace("$id", id)).unwrap());
         let answer = who.ask(method, &path, body.as_ref()).await;
-        answer.map(|answer| String::from_utf8_lossy(&answer).replace(id, "ID")).map_err(|error| error.replace(id, "ID"))
+        let same = |text: &str| match second.as_str() {
+            "" => text.replace(id, "ID"),
+            second => text.replace(id, "ID").replace(second, "ID"),
+        };
+        answer.map(|answer| same(&String::from_utf8_lossy(&answer))).map_err(|error| same(&error))
     };
+    let everything = &everything;
     let found = futures::stream::iter(tries)
         .map(async |((method, path, body), ids)| {
-            let nothing = ask(&method, &path, &body, &Uuid::now_v7().to_string()).await;
+            let new = || Uuid::now_v7().to_string();
+            let nothing = ask(&method, &path, &body, &(new(), new())).await;
             let mut found = Vec::new();
+            let makes_something = method != "GET" && nothing.is_ok();
+            if makes_something != making {
+                return found;
+            }
             for id in BTreeSet::from_iter(ids) {
                 let answer = ask(&method, &path, &body, &id).await;
-                if answer != nothing {
+                let is_same = match (&answer, &nothing) {
+                    (Ok(answer), Ok(nothing)) => {
+                        let new = |answer: &str| {
+                            ids_in(answer.as_bytes()).iter().fold(answer.to_owned(), |answer, id| {
+                                if everything.contains(id) { answer } else { answer.replace(id, "NEW") }
+                            })
+                        };
+                        new(answer) == new(nothing)
+                    }
+                    (Err(_), Ok(_)) if making => true,
+                    (answer, nothing) => answer == nothing,
+                };
+                if !is_same {
                     let short =
                         |answer: &Result<String, String>| format!("{answer:?}").chars().take(300).collect::<String>();
                     found.push(format!(
-                        "{} {method} {path} {} with {id}\n   got {}\n   but {} for nothing",
+                        "{} {method} {path} {} with {id:?}\n   got {}\n   but {} for nothing",
                         who.name,
                         body.as_deref().unwrap_or_default(),
                         short(&answer),
@@ -545,7 +726,7 @@ struct TheirApp<'a> {
 
 impl<'a> TheirApp<'a> {
     async fn new(hub: &TestHub, who: &'a Somebody) -> Self {
-        let areas = ["ai", "files", "calendars"].map(|area| (area.to_owned(), Access::Write));
+        let areas = ["ai", "files", "calendar"].map(|area| (area.to_owned(), Access::Write));
         let allowed = Allowed { areas: areas.into(), private: true };
         let made = who.session.connect_app("Another app", allowed).await.unwrap();
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -677,6 +858,7 @@ fn plain_in(folder: &Path, word: &str, not_in: &str) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_gets_at_what_is_private_to_somebody_else() {
+    started();
     let mail = PretendMail::start(Skills::ALL).await.unwrap();
     let service = mail.address().to_owned();
     let hub = TestHub::start_with(|config| config.mail_service = Some(service)).await;
@@ -689,6 +871,8 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
         keeps_for_themselves(who, who.words[0], &mail).await;
     }
     keeps(anna, &anna.audiences[2], SHARED, &child).await;
+    let devices = tempfile::tempdir().unwrap();
+    let talks = Talks::begin(&people, devices.path()).await;
     println!("kept after {:?}", started().elapsed());
     tokio::time::sleep(Duration::from_secs(3)).await;
 
@@ -703,6 +887,13 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
         }
         all.push(seen);
     }
+    // Only their messages say which files are in a chat, and the hub cannot read those.
+    for seen in &mut all[..2] {
+        for (chat, file) in &talks.without_leo {
+            seen.answers.insert(format!("/chats/{chat}/files/{}", file.id), format!("{chat} {}", file.id).into());
+            seen.ids.entry("chats".into()).or_default().extend([chat.to_string(), file.id.to_string()]);
+        }
+    }
     let reached: BTreeSet<_> = all.iter().flat_map(|seen| seen.answers.keys()).collect();
     for way in ways.iter().filter(|way| is_worth_a_look(way)) {
         let parts: Vec<_> = way.path.split('/').collect();
@@ -715,10 +906,31 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
         }
     }
     let mut found = Vec::new();
-    for (who, theirs) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
-        found.extend(tries_everything(&people[who], &ways, &all[who], &all[theirs], &child).await);
+    for round in 0..3 {
+        for (who, theirs) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
+            let (who, mine, theirs) = (&people[who], &all[who], &all[theirs]);
+            let more = tries_everything(who, &ways, mine, theirs, &child, round == 1).await;
+            // By then they have something with the same id themselves, so of course they get an answer.
+            if round < 2 {
+                found.extend(more);
+            }
+        }
         println!("tried after {:?}", started().elapsed());
     }
+    talks.are_as_before().await;
+    // Whatever they made or took on the way, they did not get at anything with it, and nothing is different for others.
+    for (who, before) in people.iter().zip(&all) {
+        let seen = looks_at_everything(who, &ways, &child).await;
+        for word in WORDS.iter().filter(|word| !who.words.contains(word)) {
+            found.extend(seen.mentions(word).into_iter().map(|path| format!("{} sees {word} at {path}", who.name)));
+        }
+        for word in &who.words {
+            let (then, now) = (before.mentions(word), seen.mentions(word));
+            let gone = then.iter().filter(|path| !now.contains(path));
+            found.extend(gone.map(|path| format!("{} does not see {word} at {path} any more", who.name)));
+        }
+    }
+    println!("looked again after {:?}", started().elapsed());
     println!("{}", found.join("\n"));
 
     let mut found = Vec::new();
@@ -758,6 +970,7 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
     println!("{}", found.join("\n"));
     for word in WORDS {
         println!("in files of the hub, {word}: {:#?}", plain_in(hub.folder.path(), word, "postgres"));
+        println!("in files of the apps, {word}: {:#?}", plain_in(devices.path(), word, ""));
     }
     // Whoever the assistant works for, a model never gets to see what is private to two people at once.
     for request in asked.lock().unwrap().iter() {
