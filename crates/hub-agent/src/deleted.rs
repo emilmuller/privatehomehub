@@ -47,6 +47,7 @@ impl Account {
         self.nudge(id);
         self.forget_commands(id);
         self.changed(CONVERSATIONS, id);
+        self.question_is(id, None);
         self.emit(AiEvent::ConversationDeleted { conversation: id });
         self.schedules_changed();
         Ok(Some(by.deed))

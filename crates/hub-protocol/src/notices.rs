@@ -84,6 +84,8 @@ pub enum ThingKind {
     Paper,
     /// A conversation by mail.
     Mail,
+    /// Several conversations by mail. The id is the name of a [`Place`](crate::mail::Place), such as `to_answer`.
+    MailList,
     /// An email that somebody writes, or that could not be sent.
     Draft,
     /// A file or a photo.

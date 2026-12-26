@@ -966,15 +966,7 @@ impl Thread {
                 WaitsFor::Computer { device_id } if !account.is_connected(*device_id) => {
                     problem = Some(account.why_away(*device_id).await?);
                 }
-                WaitsFor::Computer { .. } => {}
-                WaitsFor::Approval { question: text, .. }
-                | WaitsFor::Question { question: text, .. }
-                | WaitsFor::WhoSees { question: text, .. }
-                | WaitsFor::Folder { question: text, .. }
-                | WaitsFor::Preview { summary: text, .. }
-                | WaitsFor::TakeOver { what: text, .. } => {
-                    question.get_or_insert(text);
-                }
+                waits_for => question = question.or(waits_for.asks()),
             }
         }
         // As long as the computer is busy, nobody has to do anything.
@@ -988,7 +980,7 @@ impl Thread {
         }
         books.set_run_state(run.id, RunState::Waiting).await?;
         account.show(books.set_state(talk.shown.id, state, problem.as_deref()).await?.shown);
-        if let Some(what_for) = problem.as_deref().or(question.map(String::as_str)) {
+        if let Some(what_for) = problem.as_deref().or(question) {
             account.note(account.work_in(&talk.shown).waiting(what_for)).await;
         }
         if talk.shown.task.is_some() {

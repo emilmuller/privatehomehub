@@ -43,6 +43,7 @@ mod post;
 mod previews;
 mod programs;
 mod projects;
+mod questions;
 mod recorder;
 mod routes;
 mod saved;
@@ -458,6 +459,7 @@ impl Agents {
         }));
         finds::add_to(&agents.0.shared.index, &agents);
         ideas::add_to(&agents);
+        questions::add_to(&agents);
         Ok(agents)
     }
 

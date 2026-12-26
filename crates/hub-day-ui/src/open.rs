@@ -7,7 +7,7 @@ use hub_calendar_ui::{open_event_of, show_day};
 use hub_client::protocol::notices::{Thing, ThingKind};
 use hub_features_ui::open_by_id;
 use hub_files_ui::BACKUPS;
-use hub_mail_ui::{open_draft, show_thread};
+use hub_mail_ui::{open_draft, show_place, show_thread};
 use hub_weather_ui::WEATHER;
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -48,6 +48,11 @@ fn open_window(thing: &Thing, cx: &mut App) {
     match (thing.kind, id.parse().ok()) {
         (ThingKind::Paper, Some(paper)) => open_paper(paper, cx),
         (ThingKind::Mail, Some(thread)) => show_thread(thread, cx),
+        (ThingKind::MailList, _) => {
+            if let Ok(place) = serde_json::from_value(id.into()) {
+                show_place(place, cx);
+            }
+        }
         (ThingKind::Draft, Some(draft)) => open_draft(draft, cx),
         (ThingKind::Screen, Some(screen)) => go_to_screen(screen, cx),
         (ThingKind::Day, _) => {

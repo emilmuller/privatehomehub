@@ -1090,6 +1090,21 @@ pub enum WaitsFor {
     Computer { device_id: Uuid },
 }
 
+impl WaitsFor {
+    /// What it asks somebody. Nothing if it only waits for a computer.
+    pub fn asks(&self) -> Option<&str> {
+        match self {
+            Self::Approval { question: asks, .. }
+            | Self::Question { question: asks, .. }
+            | Self::WhoSees { question: asks, .. }
+            | Self::Preview { summary: asks, .. }
+            | Self::Folder { question: asks, .. }
+            | Self::TakeOver { what: asks, .. } => Some(asks),
+            Self::Computer { .. } => None,
+        }
+    }
+}
+
 /// People at home who may see something.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

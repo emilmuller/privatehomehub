@@ -24,8 +24,13 @@ use crate::{
     account::{Account, WorksFor},
     backs,
     books::{Books, NewLetter, Origin, from_word},
-    chat, clock, handling, ideas, knowledge, tasks, timer, tools,
+    chat, clock, handling, ideas, knowledge,
+    questions::QUESTIONS,
+    tasks, timer, tools,
 };
+
+/// So many of the things that the hub noticed, the most important first.
+const MOST_NOTICED: usize = 12;
 
 /// How often it is asked whether the moment is right, which only takes a look into the books.
 const TICK: Duration = Duration::from_secs(10 * 60);
@@ -437,7 +442,9 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
             Vec::new()
         });
     }
-    let noticed = noticed.iter().map(|notice| format!("- {} {}\n", notice.title, notice.text));
+    // It is the one that asked these.
+    let noticed = noticed.iter().filter(|notice| !notice.id.starts_with(QUESTIONS)).take(MOST_NOTICED);
+    let noticed = noticed.map(|notice| format!("- {} {}\n", notice.title, notice.text));
 
     let planned = timer::list(account).await?;
     let planned = planned.iter().map(|(schedule, _)| schedule).filter(|schedule| schedule.enabled);

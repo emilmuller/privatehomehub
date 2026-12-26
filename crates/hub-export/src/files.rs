@@ -55,7 +55,8 @@ impl Export<'_> {
         let session = self.session;
         let mut copies = futures::stream::iter(files)
             .map(|(path, place)| async move { (copy(session, &place.item, &path).await, place) })
-            .buffer_unordered(AT_ONCE);
+            .buffer_unordered(AT_ONCE)
+            .boxed();
         while let Some((copied, place)) = copies.next().await {
             match copied {
                 Ok(()) => {
@@ -80,7 +81,8 @@ impl Export<'_> {
         let session = self.session;
         let known = futures::stream::iter(&files)
             .map(|place| async move { (place, session.details(place.item.id).await) })
-            .buffered(AT_ONCE * 2);
+            .buffered(AT_ONCE * 2)
+            .boxed();
         let known: Vec<_> = known.collect().await;
 
         let tops = self.tops().await?;

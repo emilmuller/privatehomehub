@@ -187,9 +187,8 @@ mod tests {
     use crate::books::Extras;
 
     fn asks(calls: &[&str]) -> Body {
-        let parts = calls.iter().map(|id| {
-            Part::Call(ToolCall { id: (*id).into(), name: "sql".into(), input: json!({}) })
-        });
+        let parts =
+            calls.iter().map(|id| Part::Call(ToolCall { id: (*id).into(), name: "sql".into(), input: json!({}) }));
         let reply = Reply { parts: parts.collect(), stop: Stop::Calls, usage: Usage::default(), original: None };
         Body::Ai { reply, made: None }
     }
@@ -217,7 +216,10 @@ mod tests {
         let whole = vec![notice("a"), asks(&["1", "2"]), result("2"), result("1"), notice("b")];
         assert_eq!(kept(whole), ["a", "asks", "2", "1", "b"]);
         assert_eq!(kept(vec![notice("a"), asks(&["1", "2"]), result("2")]), ["a"]);
-        assert_eq!(kept(vec![asks(&["1", "2"]), result("2"), notice("a"), asks(&["3"]), result("3")]), ["a", "asks", "3"]);
+        assert_eq!(
+            kept(vec![asks(&["1", "2"]), result("2"), notice("a"), asks(&["3"]), result("3")]),
+            ["a", "asks", "3"]
+        );
         assert_eq!(kept(vec![result("1"), notice("a"), asks(&["1"])]), ["a"]);
     }
 }
