@@ -153,6 +153,8 @@ impl LentPhoto {
             moves: self.moves,
             motion: None,
             within: None,
+            about: String::new(),
+            unsorted: false,
             uploaded_by: Uuid::nil(),
             added_at: self.added_at,
             trashed_at: None,
@@ -876,6 +878,7 @@ impl Files {
                 modified_at: Some(about.taken_at),
                 replaces: None,
                 history: None,
+                unsorted: false,
             };
             let kept = self.take_in(viewer, upload, answer.into_body().into_data_stream()).await?;
             self.file(viewer, kept).await

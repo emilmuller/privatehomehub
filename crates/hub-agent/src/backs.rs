@@ -84,6 +84,11 @@ pub enum Back {
         #[serde(default)]
         now: Option<String>,
     },
+    DescribeFile {
+        id: Uuid,
+        about: String,
+        now: String,
+    },
     MoveFile {
         id: Uuid,
         to: Destination,
@@ -132,7 +137,8 @@ impl Back {
             Self::Rows { recorded, .. } => recorded.things().collect(),
             Self::Draft { id } | Self::Schedule { id } => vec![*id],
             Self::MailRule { id } | Self::MailRuleWas { id, .. } => vec![*id],
-            Self::RenameFile { id, .. } | Self::MoveFile { id, .. } | Self::RemoveFolder { id } => vec![*id],
+            Self::RenameFile { id, .. } | Self::MoveFile { id, .. } => vec![*id],
+            Self::DescribeFile { id, .. } | Self::RemoveFolder { id } => vec![*id],
             Self::ToTrash { id } | Self::FromTrash { id } | Self::Device { id, .. } => vec![*id],
             Self::RemoveAlbum { id } | Self::RenameAlbum { id, .. } => vec![*id],
             Self::AddToAlbum { album, .. } | Self::RemoveFromAlbum { album, .. } => vec![*album],
@@ -336,6 +342,14 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             }
             files.change(&viewer, id, ChangeFile { name: Some(name.clone()), ..ChangeFile::default() }).await?;
             Some(Back::RenameFile { id, name: current, now: Some(name) })
+        }
+        Back::DescribeFile { id, about, now } => {
+            let current = files.file(&viewer, id).await?.about;
+            if now != current {
+                return Ok((1, None));
+            }
+            files.change(&viewer, id, ChangeFile { about: Some(about.clone()), ..ChangeFile::default() }).await?;
+            Some(Back::DescribeFile { id, about: current, now: about })
         }
         Back::MoveFile { id, to, now } => {
             let file = files.file(&viewer, id).await?;

@@ -13,7 +13,7 @@
 //! The mark is on the conversation ([`Talk::from_outside`](crate::books::Talk)), and its helpers and everything that it
 //! plans for later get it as well.
 
-use hub_protocol::ai::computers::THE_HUB;
+use hub_protocol::{ai::computers::THE_HUB, wiki::Topic};
 use serde_json::Value;
 
 use super::{
@@ -97,6 +97,8 @@ pub async fn permission(
     asks: Option<Request>,
 ) -> Result<Option<Request>, Failure> {
     let request = match asks {
+        // They have written down which of their files others get.
+        Some(_) if is_filing(work, tool) && do_they_want_it(tool, work, input).await? => return Ok(None),
         Some(request) => request,
         None if goes_on(tool, work, input).await? => return Ok(None),
         None if IF_THEY_WANT_IT.contains(&tool.name()) && do_they_want_it(tool, work, input).await? => return Ok(None),
@@ -110,12 +112,14 @@ pub async fn permission(
         },
     };
     let why = match handling::of(&work.account, work.talk.shown.id).await? {
+        // They know which files they have uploaded.
+        _ if is_filing(work, tool) => String::new(),
         Some(about) => format!("The assistant asks because of {}.", about.in_words()),
         None => "The assistant asks because of something that someone else sent.".into(),
     };
     Ok(Some(Request {
         keys: keys(work, request.keys),
-        details: [request.details.trim_end(), &why]
+        details: [request.details.trim_end(), &*why]
             .iter()
             .filter(|part| !part.is_empty())
             .copied()
@@ -124,6 +128,11 @@ pub async fn permission(
         always: request.always.map(|always| format!("{always}, also when new items are handled automatically")),
         ..request
     }))
+}
+
+/// Whether it puts away what they have uploaded themselves.
+fn is_filing(work: &Work, tool: &dyn Tool) -> bool {
+    work.talk.source == Some(Topic::files()) && tool.name() == <library::ChangeFiles as Job>::NAME
 }
 
 async fn goes_on(tool: &dyn Tool, work: &Work, input: &Value) -> Result<bool, Failure> {
@@ -170,7 +179,11 @@ async fn do_they_want_it(tool: &dyn Tool, work: &Work, input: &Value) -> Result<
          Do their words ask for it?",
         consent::plain(&words),
         // With the address, because anybody can call themselves Kari.
-        consent::plain(if about.written_by.is_empty() { &about.came.from } else { &about.written_by }),
+        match (&*about.written_by, &*about.came.from) {
+            _ if about.topic == Topic::files() => "Nobody. The person has uploaded files themselves.".into(),
+            ("", from) => consent::plain(from),
+            (written_by, _) => consent::plain(written_by),
+        },
         consent::plain(&tool.title(input)),
         consent::plain(&super::cut(&in_words(work, input).await?, 2000)),
     );
