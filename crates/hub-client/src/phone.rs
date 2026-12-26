@@ -5,8 +5,8 @@ use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
 use crate::nearby::Sighting;
 
-/// What only the app itself can find out on a phone. On a computer this crate asks the system, and nobody has to say
-/// anything.
+/// What only the app itself can find out on a phone or in a browser. On a computer this crate asks the system, and nobody
+/// has to say anything.
 #[derive(Clone)]
 pub struct Phone {
     /// What people call it, such as `Alice's iPhone`. The list of devices shows it.
@@ -34,8 +34,11 @@ impl Phone {
 
 /// What this device is called.
 pub(crate) fn device_name() -> String {
-    let name = || gethostname::gethostname().into_string().ok().filter(|name| !name.is_empty());
-    Phone::this().map(|phone| phone.name.clone()).or_else(name).unwrap_or("Computer".into())
+    #[cfg(not(target_family = "wasm"))]
+    let name = gethostname::gethostname().into_string().ok().filter(|name| !name.is_empty());
+    #[cfg(target_family = "wasm")]
+    let name = None;
+    Phone::this().map(|phone| phone.name.clone()).or(name).unwrap_or("Computer".into())
 }
 
 /// The name of the time zone that this device is in, such as `Europe/Copenhagen`.

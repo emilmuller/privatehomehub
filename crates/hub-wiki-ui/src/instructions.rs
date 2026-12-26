@@ -18,7 +18,7 @@ use hub_client::{
 use hub_elements_ui::links::safe_links;
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Field, Icon, Kind, LineAbove, Notice, PAGE_EDGE, Scrolls, StyledText, Tone,
-    Toolbar, in_order, intro, page_column, screen, section, short_row, smooth,
+    Toolbar, in_order, intro, page_column, screen, section, section_with, short_row, smooth,
 };
 use hub_views::wiki::{
     heading, mark,
@@ -389,7 +389,7 @@ impl Render for AllInstructions {
         let about = "How your assistant does something. It reads a skill when it needs it.";
         let add = Button::new("add-skill", "Add skill").icon(Icon::Add);
         let add = add.on_click(|_, window, cx| hub_connectors_ui::add_skill(window, cx));
-        parts.push(section("Skills", about, cx).child(skills).child(div().flex().child(add)));
+        parts.push(section_with("Skills", about, Some(add), cx).child(skills));
         let is_used = |about: &AppliesTo| matches!(about, AppliesTo::Topic(topic) if topic.is_used());
         if let Some(used) = self.read_when_needed("open-used", &cards, is_used, cx) {
             let about = "How to use them. Your assistant adds what it learns.";

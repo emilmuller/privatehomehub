@@ -4,13 +4,14 @@
 //! pressed where nothing is, which `on_background_mouse_down` tells it, and puts [`lasso`] on top of what scrolls. Shift adds to what was chosen, Ctrl (or Cmd)
 //! turns around what the frame touches, and at the top or the bottom the page scrolls along.
 
-use std::{collections::HashSet, hash::Hash, time::Instant};
+use std::{collections::HashSet, hash::Hash};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Bounds, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     ScrollHandle, Window, canvas, div, point, px,
 };
+use web_time::Instant;
 
 use crate::ActiveStyle;
 

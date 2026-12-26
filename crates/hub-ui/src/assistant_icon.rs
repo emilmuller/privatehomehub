@@ -5,7 +5,7 @@
 //! `hub_glass::spark` moves and draws them. The page around them is not built again for that, so the icon runs smoothly
 //! next to a long chat and doesn't slow it down, and at rest it costs nothing.
 
-use std::{sync::LazyLock, time::Instant};
+use std::sync::LazyLock;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -15,6 +15,7 @@ use gpui_kit::{
 use hub_glass::spark::{self, Look, Mood, PICTURE, REACH, Spark};
 use hub_icons::Layer;
 use uuid::Uuid;
+use web_time::Instant;
 
 use crate::{
     ActiveStyle, Colors,

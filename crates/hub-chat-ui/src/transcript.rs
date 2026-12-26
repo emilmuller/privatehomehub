@@ -26,9 +26,9 @@ use hub_client::{
     protocol::{
         access::Saved,
         ai::{
-            AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, SignIn, TheirPart, Viewers, WaitsFor,
-            is_signed_out_of,
+            AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Content, Conversation, ConversationChange,
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, RunsOn, SignIn, TheirPart, Viewers,
+            WaitsFor, is_signed_out_of,
         },
         connectors::Form,
         projects::Project,
@@ -49,7 +49,7 @@ use hub_views::conversation::{
     acts::{self as did, Headline},
     awaited,
     code::{Code, Given},
-    is_browsing,
+    computers_of, is_browsing,
     made::{in_full, in_short, read_elsewhere, sent_in_full},
 };
 use jiff::Timestamp;
@@ -158,7 +158,7 @@ pub struct Transcript {
     /// How the answers came about that somebody looked into.
     hows: HashMap<usize, Entity<How>>,
     /// What the AI did to files, by the number of its row.
-    changes: HashMap<usize, (Arc<Changed>, Entity<Card>)>,
+    changes: HashMap<CardKey, (Arc<Changed>, Entity<Card>)>,
     /// What it saved in the hub, by the number of its row.
     saved: HashMap<usize, Entity<SavedCard>>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
@@ -663,7 +663,7 @@ impl Transcript {
                     }
                 }
                 Row::Changed { number, changed } => {
-                    if let (Some((known, card)), Some(id)) = (self.changes.get_mut(number), self.id)
+                    if let (Some((known, card)), Some(id)) = (self.changes.get_mut(&card_of(*number, changed)), self.id)
                         && known != changed
                     {
                         *known = changed.clone();
@@ -1068,14 +1068,22 @@ impl Transcript {
     /// What the AI did to files, with the way back.
     fn changed(&mut self, number: usize, changed: &Arc<Changed>, cx: &mut Context<Self>) -> AnyElement {
         let Some(id) = self.id else { return div().into_any_element() };
-        let now = self.conversation().and_then(|conversation| conversation.computer.clone());
-        // Whoever signs in again is another device, with the same folder.
-        let is_elsewhere = |on: &&Computer| now.as_ref().is_none_or(|now| now.folder != on.folder);
-        let computer = changed.on.as_ref().filter(is_elsewhere).cloned().or(now.clone());
-        let (_, card) = self.changes.entry(number).or_insert_with(|| {
+        let places: Vec<_> = self.conversation().into_iter().flat_map(Conversation::places).cloned().collect();
+        let computer = match &changed.on {
+            // Whoever signs in again is another device, with the same folder.
+            Some(on) => {
+                let same = places.iter().find(|place| place.device_id == on.device_id);
+                same.or(places.iter().find(|place| place.folder == on.folder)).or(Some(on)).cloned()
+            }
+            None => places.first().cloned(),
+        };
+        let has_choice = places.len() > 1;
+        let key = card_of(number, changed);
+        let (_, card) = self.changes.entry(key).or_insert_with(|| {
             let card = cx.new(|cx| Card::new(id, computer, changed, cx));
             cx.subscribe(&card, move |this, _, Resizes(since), cx| {
-                let is_it = |row: &Row| matches!(row, Row::Changed { number: other, .. } if *other == number);
+                let is_it =
+                    |row: &Row| matches!(row, Row::Changed { number, changed } if card_of(*number, changed) == key);
                 if let Some(row) = this.rows.iter().position(is_it) {
                     cx.emit(Moved::Hold);
                     this.folding = Some((row, *since));
@@ -1085,6 +1093,9 @@ impl Transcript {
             .detach();
             (changed.clone(), card)
         });
+        if card.read(cx).says_where != has_choice {
+            card.update(cx, |card, _| card.says_where = has_choice);
+        }
         div().w_full().max_w(px(WIDTH)).py(px(4.)).child(card.clone()).into_any_element()
     }
 
@@ -1307,6 +1318,14 @@ impl Transcript {
         how
     }
 
+    /// Where these steps ran, unless that is clear anyway: on the only computer that the chat uses, which is this one.
+    fn where_it_ran(&self, steps: &[Step], cx: &App) -> Option<Div> {
+        let all = computers_of(steps);
+        let has_choice = self.conversation().is_some_and(|chat| chat.places().count() > 1);
+        let is_elsewhere = all.iter().any(|on| on.device_id != hands::here(cx));
+        hands::where_it_ran(all, cx).filter(|_| has_choice || is_elsewhere)
+    }
+
     /// What the AI did, in one line that opens up.
     fn work(
         &mut self,
@@ -1392,6 +1411,7 @@ impl Transcript {
             .children(
                 facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts)),
             )
+            .children(self.where_it_ran(steps, cx))
             .children(changes::counts(added, removed, cx))
             .children(failed)
             .child(
@@ -1566,6 +1586,11 @@ impl Transcript {
         let mut sent = step.sent.to_vec();
         sent.extend(read_elsewhere(&made));
         let rows = DetailRows::new().model(in_full(&made));
+        let ran_on = step.runs_on.as_ref().map(|on| match on.in_sandbox {
+            true => format!("{}, in a sandbox", hands::name_of_step(on, cx)),
+            false => hands::name_of_step(on, cx).to_string(),
+        });
+        let rows = rows.lines("Ran on", ran_on);
         let rows = rows.lines("Duration", step.record.milliseconds.map(did::time));
         let rows = if sent.is_empty() { rows } else { rows.sent(sent_in_full(&sent)) };
         let whole = step.record.whole.as_ref().map(|whole| {
@@ -1651,6 +1676,7 @@ impl Transcript {
             .text_body(&style)
             .text_color(if step.state == StepState::Running { c.text } else { c.text_secondary })
             .child(div().min_w_0().child(SharedString::from(step.words())))
+            .children(self.where_it_ran(std::slice::from_ref(step), cx))
             .children(facts)
             .children(changes::counts(added, removed, cx))
             .children(step.state.problem().map(|words| failure_note(words.into(), step.has_failed(), cx)))
@@ -1746,7 +1772,17 @@ impl Transcript {
                     let code = code::draw(&Code::asked(&call.name, &code), ("exactly", id.as_u128() as u64), cx);
                     look::exact(&style).id("exactly").max_h(px(220.)).child(code).scrolls()
                 });
-                card.child(head(Icon::Shield, question))
+                // They should know before they say yes. The question often says it already.
+                let question = call.runs_on.as_ref().map_or(question.clone(), |on| {
+                    let now = hands::name_in_words(on, cx);
+                    question.replacen(&format!("on {}?", on.name), &format!("on {now}?"), 1)
+                });
+                let is_said = |on: &&RunsOn| question.contains(&*hands::name_in_words(on, cx));
+                let runs_on = call.runs_on.as_ref().filter(|on| !is_said(on));
+                let place =
+                    hands::where_it_ran(runs_on, cx).map(|place| div().flex().pl(px(28.)).mt(px(-8.)).child(place));
+                card.child(head(Icon::Shield, question.clone()))
+                    .children(place)
                     .children(things)
                     .children(sample.map(|sample| {
                         div()
@@ -2072,6 +2108,13 @@ pub(crate) fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Di
         .bg(c.control)
         .hover(|this| this.bg(c.control_hover).border_color(c.accent_text.opacity(0.5)))
         .active(|this| this.bg(c.control_pressed))
+}
+
+/// Of which files a card is: those of one turn on one computer.
+type CardKey = (usize, Option<Uuid>);
+
+fn card_of(turn: usize, changed: &Changed) -> CardKey {
+    (turn, changed.on.as_ref().map(|on| on.device_id))
 }
 
 /// What somebody is asked about, in sentences and lists.
