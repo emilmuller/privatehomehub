@@ -1,0 +1,20 @@
+closed: Assistant; 
+field: 1556 1040 1732 1072
+590-635 Start (StartButton)
+637-857 Search (SearchButton)
+859-903 Task View (TaskViewButton)
+903-947 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+947-991 Microsoft Edge pinned (Appid: MSEdge)
+991-1035 Messages pinned (Appid: PrivateHomeHub.Test.messages)
+1035-1215 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 1 running window (Window: 0x20176)
+1215-1330 Pick an app - 1 running window (Window: 0x150340)
+1742-1774 Show Hidden Icons (SystemTrayIcon)
+1774-1802 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1802-1830 Volume No audio device is installed (SystemTrayIcon)
+1830-1908 Clock 5:14 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)

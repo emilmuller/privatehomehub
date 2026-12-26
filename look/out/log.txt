@@ -24,3 +24,4 @@
 17:05:43 did 20-start-pin.ps1: 0 after 13 s
 17:05:59 did 21-ask.ps1: 0 after 13 s
 17:14:17 did 22-build.sh: 0 after 492 s
+17:14:31 did 23-install.ps1: 0 after 12 s
