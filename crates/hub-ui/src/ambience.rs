@@ -1,14 +1,12 @@
 //! The colors of a picture behind the top of a page that is about it, such as the page of a person. It's their picture
 //! again, so blurred that only its light is left, and it fades into the page. It belongs to the page and scrolls with it.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, ContentMask, Corners, Div, Global, Pixels, RenderImage, Rgba, Window, point, px, size};
 use image::{Frame, RgbaImage, imageops::FilterType};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::{
@@ -75,7 +73,7 @@ fn light_of(of: Option<Uuid>, name: &str, cx: &mut App) -> Arc<RenderImage> {
     let of = (of.map_or_else(|| name.to_owned(), |of| of.to_string()), dark);
     let much = if dark { DARK } else { LIGHT };
     let known = cx.default_global::<Known>();
-    let mut known = known.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut known = known.0.lock();
     if let Some((_, picture)) = known.get(&of).filter(|(known, _)| *known == which) {
         return picture.clone();
     }

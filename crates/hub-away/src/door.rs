@@ -1,8 +1,4 @@
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use futures::future::BoxFuture;
 use hub_protocol::Place;
@@ -11,6 +7,7 @@ use iroh::{
     Endpoint, Watcher,
     endpoint::{Connection, Incoming, VarInt},
 };
+use parking_lot::Mutex;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 
 use crate::{AwayError, DeviceName, GOODBYE, NOT_KNOWN, PATIENCE, PROTOCOL, Reach, Result, SIGN_IN, Stream, transport};
@@ -56,8 +53,8 @@ struct Guests {
 }
 
 impl Guests {
-    fn lines(&self) -> std::sync::MutexGuard<'_, HashMap<DeviceName, Vec<Connection>>> {
-        self.lines.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lines(&self) -> parking_lot::MutexGuard<'_, HashMap<DeviceName, Vec<Connection>>> {
+        self.lines.lock()
     }
 
     fn flows_with(&self, device: DeviceName) -> FlowsWith {

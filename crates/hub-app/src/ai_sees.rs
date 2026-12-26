@@ -12,7 +12,8 @@ use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, offer, on_off, row, smooth};
 use hub_views::ai_sees::{MaySee, about, asked, names, place, question};
 
 use crate::{
-    AI_MODELS, Account, Loaded, MODELS_BY_TASK, OWN_MODELS_BY_TASK, did_not_work, go_to_part, online, seen_by_icon,
+    AI_MODELS, Account, AskHub, Loaded, MODELS_BY_TASK, OWN_MODELS_BY_TASK, did_not_work, go_to_part, online,
+    seen_by_icon,
 };
 
 /// What the AI may look at, as the hub says.
@@ -54,16 +55,15 @@ impl Answers {
             }
         }
         let session = Account::session(cx);
-        let answer = online(cx, async move {
-            let mut all = None;
-            for space in spaces {
-                all = Some(session.ai().let_see(LetAiSee { what, space, allowed }).await?);
-            }
-            Ok(all)
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                let mut all = None;
+                for space in spaces {
+                    all = Some(session.ai().let_see(LetAiSee { what, space, allowed }).await?);
+                }
+                Ok(all)
+            },
+            |this, answer, cx| {
                 match answer {
                     Ok(Some(all)) => place(this).all = Loaded::Ready(all),
                     Ok(None) => {}
@@ -83,8 +83,8 @@ impl Answers {
                     }
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

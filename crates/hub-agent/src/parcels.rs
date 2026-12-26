@@ -2,12 +2,7 @@
 //! or to send one, and names a parcel. Only that computer can open it, and only until the file has arrived. So a computer
 //! never gets to see more of the hub than what somebody has given it.
 
-use std::{
-    collections::HashMap,
-    io,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, io, sync::Arc, time::Duration};
 
 use axum::body::{Body, Bytes};
 use futures::StreamExt;
@@ -19,13 +14,14 @@ use hub_protocol::{
         computers::{Ask, FileKnown, FileToTake, FilesTaken, Step},
     },
 };
+use parking_lot::Mutex;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 
 use crate::{
-    account::{Account, lock},
+    account::Account,
     computers::{NotDone, understood},
 };
 
@@ -76,7 +72,7 @@ impl Passage {
 
     /// Passes on what comes in. If that breaks off, the other side hears it, and does not take it for the end.
     async fn pass(&self, body: Body) -> Option<Result<(), FilesError>> {
-        let (begins, pieces) = lock(&self.way_in).take()?;
+        let (begins, pieces) = self.way_in.lock().take()?;
         let _ = begins.send(());
         let mut body = body.into_data_stream();
         while let Some(piece) = body.next().await {
@@ -94,24 +90,24 @@ struct OnTheWay<'a>(&'a Parcels, Uuid);
 
 impl Drop for OnTheWay<'_> {
     fn drop(&mut self) {
-        lock(&self.0.0).remove(&self.1);
+        self.0.0.lock().remove(&self.1);
     }
 }
 
 impl Parcels {
     fn pack(&self, device: Uuid, size: u64, load: Load) -> OnTheWay<'_> {
         let id = Uuid::new_v4();
-        lock(&self.0).insert(id, Parcel { device, size, load });
+        self.0.lock().insert(id, Parcel { device, size, load });
         OnTheWay(self, id)
     }
 
     /// How long it may take at most.
     pub fn takes(&self, id: Uuid) -> Duration {
-        Duration::from_secs(lock(&self.0).get(&id).map_or(0, |parcel| parcel.size / SLOWEST))
+        Duration::from_secs(self.0.lock().get(&id).map_or(0, |parcel| parcel.size / SLOWEST))
     }
 
     fn open(&self, id: Uuid, device: Uuid) -> Option<Parcel> {
-        lock(&self.0).get(&id).filter(|parcel| parcel.device == device).cloned()
+        self.0.lock().get(&id).filter(|parcel| parcel.device == device).cloned()
     }
 }
 
@@ -119,7 +115,7 @@ impl Account {
     /// Puts a file into a folder on a computer, or into one below that, such as `Weekly menu/scripts`. Returns the way to it
     /// from there.
     pub async fn bring(
-        &self,
+        self: &Arc<Self>,
         computer: &Computer,
         within: &str,
         name: &str,
@@ -134,7 +130,7 @@ impl Account {
 
     /// Takes a file from a folder on a computer and puts it among the files of the hub.
     pub async fn keep_from(
-        &self,
+        self: &Arc<Self>,
         device: Uuid,
         folder: &str,
         path: &str,
@@ -179,7 +175,7 @@ impl Account {
                 Some(self.hub.files.content(&viewer, file, 0..size, None).await.map(Body::from_stream))
             }
             Load::Passage(passage) => {
-                let way_out = lock(&passage.way_out).take()?;
+                let way_out = passage.way_out.lock().take()?;
                 Some(Ok(Body::from_stream(ReceiverStream::new(way_out))))
             }
             Load::Upload(..) => None,

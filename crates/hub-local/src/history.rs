@@ -8,7 +8,6 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
@@ -17,12 +16,13 @@ use hub_client::protocol::ai::{
     computers::{Step, Undone},
 };
 use jiff::{SignedDuration, Timestamp};
+use parking_lot::Mutex;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     diff::{self, Changes},
-    files, lock,
+    files,
     place::{inside, name, to_change, walk},
 };
 
@@ -152,7 +152,7 @@ impl History {
 
     /// The same for several files, each with how it was before and how it is now.
     pub fn keep_all(&self, step: &Step, folder: &Path, files: &[(&str, Option<Content>, Option<Content>)]) {
-        let _turn = lock(&self.turn);
+        let _turn = self.turn.lock();
         let keep = || -> Result<()> {
             let write = self.book.begin_write()?;
             let hash = |content: Option<Content>| match content {
@@ -176,7 +176,7 @@ impl History {
 
     /// Before a command. What has changed since the last time was somebody else. Returns whether nothing has.
     pub fn look(&self, folder: &Path) -> bool {
-        let _turn = lock(&self.turn);
+        let _turn = self.turn.lock();
         match self.differences(folder) {
             Ok(differences) => differences.is_some_and(|differences| differences.is_empty()),
             Err(error) => {
@@ -188,7 +188,7 @@ impl History {
 
     /// After a command. Returns what it has changed.
     pub fn look_again(&self, folder: &Path, step: &Step) -> Vec<FileChange> {
-        let _turn = lock(&self.turn);
+        let _turn = self.turn.lock();
         let look = || -> Result<Vec<FileChange>> {
             let Some(differences) = self.differences(folder)? else { return Ok(Vec::new()) };
             if differences.is_empty() {
@@ -334,7 +334,7 @@ impl History {
     /// Puts files back to how they were before these steps, or with `again` to how they were after them. Either all of
     /// it happens or nothing. `anyway` is for somebody who has seen what they would lose.
     pub fn undo(&self, folder: &Path, steps: &[Step], again: bool, anyway: bool) -> Result<Undone> {
-        let _turn = lock(&self.turn);
+        let _turn = self.turn.lock();
         let mut all = Vec::new();
         for step in steps {
             if let Some(kept) = self.kept(step)?.filter(|kept| kept.undone == again) {

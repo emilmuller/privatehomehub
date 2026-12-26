@@ -3,7 +3,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError, RwLock},
+    sync::Arc,
 };
 
 use hub_browser::{Browsers, Internet, Reach, Size, Tab, View, is_this_computer};
@@ -12,12 +12,13 @@ use hub_client::protocol::ai::{
     computers::ComputerResult,
     page::{Device, PageUse},
 };
+use parking_lot::{Mutex, RwLock};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use tokio::sync::broadcast;
 use url::Url;
 use uuid::Uuid;
 
-use crate::{Outcome, diff::differences, lock, pictures, place, site::Sites};
+use crate::{Outcome, diff::differences, pictures, place, site::Sites};
 
 const PART: usize = 20_000;
 /// Texts up to this length are repeated when something in them has changed.
@@ -76,12 +77,12 @@ impl Pages {
 
     /// How many pixels of the screen show one of a page.
     pub fn sharp(&self, scale: f32) {
-        let mut browsers = self.browsers.write().unwrap_or_else(PoisonError::into_inner);
+        let mut browsers = self.browsers.write();
         *browsers = browsers.clone().sharp(scale);
     }
 
     fn browsers(&self) -> Browsers {
-        self.browsers.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.browsers.read().clone()
     }
 
     pub fn opened(&self) -> broadcast::Receiver<Uuid> {
@@ -90,7 +91,7 @@ impl Pages {
 
     /// The page of a conversation, if somebody has opened one.
     pub fn view(&self, conversation: Uuid) -> Option<View> {
-        lock(&self.views).get(&conversation).cloned()
+        self.views.lock().get(&conversation).cloned()
     }
 
     async fn tab(&self, conversation: Uuid) -> Result<Arc<tokio::sync::Mutex<Tab>>, String> {
@@ -100,7 +101,7 @@ impl Pages {
         }
         let tab = browsers.tab(conversation).await.map_err(|error| error.to_string())?;
         let view = tab.lock().await.view();
-        lock(&self.views).insert(conversation, view);
+        self.views.lock().insert(conversation, view);
         Ok(tab)
     }
 
@@ -126,9 +127,9 @@ impl Pages {
     }
 
     pub async fn close(&self, conversation: Uuid) {
-        lock(&self.allowed).remove(&conversation);
-        lock(&self.views).remove(&conversation);
-        lock(&self.texts).remove(&conversation);
+        self.allowed.lock().remove(&conversation);
+        self.views.lock().remove(&conversation);
+        self.texts.lock().remove(&conversation);
         self.browsers().close(conversation).await;
     }
 
@@ -178,7 +179,7 @@ impl Pages {
         let problem = tab.act(&input.steps).await.err().map(|error| error.to_string());
         if input.part.is_some() {
             // It wants to have all of it.
-            lock(&self.texts).remove(&conversation);
+            self.texts.lock().remove(&conversation);
         }
         self.see(conversation, &mut tab, input.part, problem).await
     }
@@ -200,7 +201,7 @@ impl Pages {
         if !seen.console.is_empty() {
             lines.push(format!("\nIn the console since you last looked:\n{}", seen.console.join("\n")));
         }
-        let before = lock(&self.texts).insert(conversation, seen.text.clone());
+        let before = self.texts.lock().insert(conversation, seen.text.clone());
         let news = before.and_then(|before| news(&before, &seen.text));
         lines.push(if parts > 1 && news.is_none() { format!("\n[Part {number} of {parts}]") } else { String::new() });
         lines.push(news.unwrap_or_else(|| if text.is_empty() { "The page has no text.".into() } else { text }));
@@ -247,14 +248,14 @@ impl Pages {
     }
 
     fn allow(&self, conversation: Uuid, host: Option<String>) {
-        lock(&self.allowed).entry(conversation).or_default().extend(host);
+        self.allowed.lock().entry(conversation).or_default().extend(host);
     }
 
     fn reach(&self, conversation: Uuid, freedom: Freedom) -> Reach {
         let internet = match freedom {
             Freedom::Everything => Internet::Everywhere,
             _ => {
-                let allowed = lock(&self.allowed).get(&conversation).cloned().unwrap_or_default();
+                let allowed = self.allowed.lock().get(&conversation).cloned().unwrap_or_default();
                 Internet::Only(WELL_KNOWN.iter().map(|&host| host.to_owned()).chain(allowed).collect())
             }
         };

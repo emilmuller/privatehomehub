@@ -3,18 +3,20 @@
 
 use std::{ffi::OsStr, fs, io, path::Path};
 
-use hub_client::{Worker, protocol::ai::computers::FileKnown};
+use hub_client::protocol::ai::computers::FileKnown;
 use uuid::Uuid;
 
 use crate::{
     asks::{chosen, in_words, tame},
     folders::Folders,
+    line::Line,
     place::{free_name, inside},
+    room,
 };
 
 /// Puts a file from the hub into a folder, or into one that is `within` it. Returns the way to it from there.
 pub async fn fetch(
-    worker: &Worker,
+    worker: &dyn Line,
     folders: &Folders,
     folder: &str,
     within: &str,
@@ -25,7 +27,7 @@ pub async fn fetch(
     // Whatever is only half there must not look like a file that somebody can use.
     let coming = tempfile::Builder::new().prefix(".coming-").tempfile_in(&*folder).map_err(|error| in_words(&error))?;
     let mut file = tokio::fs::File::from_std(coming.reopen().map_err(|error| in_words(&error))?);
-    worker.fetch(parcel, &mut file).await.map_err(|error| error.to_string())?;
+    receive(worker, folders, &folder, parcel, &mut file).await?;
     drop(file);
     let steps: Vec<String> = within.split('/').map(tame).filter(|step| !step.is_empty()).collect();
     let within = steps.join("/");
@@ -35,6 +37,27 @@ pub async fn fetch(
     folders.has_others(&folder);
     Ok(if within.is_empty() { called } else { format!("{within}/{called}") })
 }
+
+/// Writes down what is in a parcel, for something in this folder.
+pub async fn receive(
+    worker: &dyn Line,
+    folders: &Folders,
+    folder: &Path,
+    parcel: Uuid,
+    file: &mut tokio::fs::File,
+) -> Result<(), String> {
+    let fetched = worker.fetch(parcel, file);
+    let fetched = match folders.is_the_hub() {
+        true => tokio::select! {
+            fetched = fetched => fetched,
+            () = room::is_gone(folder) => return Err(NO_ROOM.into()),
+        },
+        false => fetched.await,
+    };
+    fetched.map_err(|error| error.to_string())
+}
+
+pub const NO_ROOM: &str = "The hub doesn't have enough storage for this";
 
 fn name_it(coming: tempfile::NamedTempFile, folder: &Path, name: &str) -> io::Result<String> {
     let name = Some(tame(name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "file".into());
@@ -72,7 +95,7 @@ pub fn measure(folders: &Folders, folder: &str, path: &str) -> Result<FileKnown,
     Ok(FileKnown { name, size, content: content.as_bytes().to_vec().into() })
 }
 
-pub async fn send(worker: &Worker, folders: &Folders, folder: &str, path: &str, parcel: Uuid) -> Result<(), String> {
+pub async fn send(worker: &dyn Line, folders: &Folders, folder: &str, path: &str, parcel: Uuid) -> Result<(), String> {
     let place = inside(&chosen(folders, folder)?, path)?;
     worker.send(parcel, &place).await.map_err(|error| error.to_string())
 }

@@ -9,12 +9,9 @@ use std::{
     sync::Arc,
 };
 
-use hub_client::{
-    Worker,
-    protocol::{
-        Bytes,
-        ai::computers::{FileInFolder, FileLeft, FileToTake, FilesTaken, FilesThere, Step},
-    },
+use hub_client::protocol::{
+    Bytes,
+    ai::computers::{FileInFolder, FileLeft, FileToTake, FilesTaken, FilesThere, Step},
 };
 use tar::{Archive, Builder, EntryType, Header};
 use tempfile::NamedTempFile;
@@ -26,11 +23,16 @@ use crate::{
     files::{is_text, put},
     folders::Folders,
     history::{self, History, LARGEST_FILE},
+    line::Line,
+    parcels::{NO_ROOM, receive},
     place::{inside, name, to_change, walk},
+    room,
 };
 
 /// Whoever wants to copy more than this has not looked at what lies there.
 const MOST_FILES: usize = 20_000;
+/// How much comes to the hub before it looks again whether there is room for more, in bytes.
+const LOOKS_AFTER: u64 = 64 * 1024 * 1024;
 /// How much is written down for undoing at once, in bytes.
 const TOGETHER: usize = 32 * 1024 * 1024;
 
@@ -131,7 +133,7 @@ fn as_usual_here(new: Vec<u8>, old: Option<&[u8]>) -> Vec<u8> {
 }
 
 pub async fn send_files(
-    worker: &Worker,
+    worker: &dyn Line,
     folders: &Arc<Folders>,
     folder: String,
     paths: Vec<String>,
@@ -199,7 +201,7 @@ pub struct Wanted {
 }
 
 pub async fn take_files(
-    worker: &Worker,
+    worker: &dyn Line,
     folders: &Arc<Folders>,
     history: Option<Arc<History>>,
     wanted: Wanted,
@@ -210,7 +212,7 @@ pub async fn take_files(
         Some(parcel) => {
             let coming = NamedTempFile::new().map_err(|error| in_words(&error))?;
             let mut file = tokio::fs::File::from_std(coming.reopen().map_err(|error| in_words(&error))?);
-            worker.fetch(parcel, &mut file).await.map_err(|error| error.to_string())?;
+            receive(worker, folders, Path::new(&wanted.folder), parcel, &mut file).await?;
             Some(coming)
         }
         None => None,
@@ -221,21 +223,24 @@ pub async fn take_files(
         if !wanted.is_all_own {
             folders.has_others(&folder);
         }
-        unpack(&folder, history.as_deref(), coming.as_ref().map(NamedTempFile::path), &wanted.files, &wanted.step)
+        let room = folders.is_the_hub().then_some(0);
+        let packed = coming.as_ref().map(NamedTempFile::path);
+        unpack(&folder, history.as_deref(), room, packed, &wanted.files, &wanted.step)
     })
     .await
 }
 
-/// Either a file becomes exactly what it should be, or it stays as it is.
+/// `room` is there where the disk must not become full. Either a file becomes exactly what it should be, or it stays as it is.
 fn unpack(
     folder: &Path,
     history: Option<&History>,
+    room: Option<u64>,
     packed: Option<&Path>,
     files: &[FileToTake],
     step: &Step,
 ) -> Result<FilesTaken, String> {
     let (root, changes) = (inside(folder, "")?, Changes::none());
-    let mut taking = Taking { folder, root, history, step, done: vec![], size: 0, changes };
+    let mut taking = Taking { folder, root, history, step, room, done: vec![], size: 0, changes };
     let mut left = Vec::new();
     let mut stays = |path: &str, why: String| left.push(FileLeft { path: path.into(), why });
     let mut open: HashMap<&str, &FileToTake> = HashMap::new();
@@ -305,6 +310,8 @@ struct Taking<'a> {
     root: PathBuf,
     history: Option<&'a History>,
     step: &'a Step,
+    /// How much can still come before somebody has to look whether there is room for more. None if nobody has to.
+    room: Option<u64>,
     /// How files were before and how they are now, until it is written down.
     done: Vec<(String, Was, Was)>,
     /// How large that has become, in bytes.
@@ -343,6 +350,12 @@ impl Taking<'_> {
     fn take(&mut self, file: &FileToTake, new: &mut impl Read, size: u64, is_program: bool) -> Result<(), String> {
         let wrong = |error: io::Error| in_words(&error);
         let changed = || Err("It was changed while it was copied".into());
+        if let Some(room) = self.room {
+            if room < size && room::is_full(&self.root, size) {
+                return Err(NO_ROOM.into());
+            }
+            self.room = Some(room.checked_sub(size).unwrap_or(LOOKS_AFTER));
+        }
         let Some(place) = self.place(file)? else { return Ok(()) };
         let old = Content::of(&place).map_err(wrong)?;
         let new = if size > LARGEST_FILE {
@@ -457,7 +470,7 @@ mod tests {
         fn take(&mut self, packed: Option<&Path>, files: &[FileToTake]) -> (FilesTaken, Step) {
             self.steps += 1;
             let step = Step { conversation: Uuid::nil(), call: self.steps.to_string() };
-            (unpack(&self.at("other"), Some(&self.history), packed, files, &step).unwrap(), step)
+            (unpack(&self.at("other"), Some(&self.history), None, packed, files, &step).unwrap(), step)
         }
     }
 

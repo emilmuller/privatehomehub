@@ -3,7 +3,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::{App, Context, Entity, SharedString, Window};
-use hub_app::{Account, Loaded, failure, keep, online};
+use hub_app::{Account, AskHub, Loaded, failure, keep, online};
 use hub_client::protocol::house::{ChangeDevice, Command, Device, HOUSE};
 use hub_ui::Sure;
 use hub_views::house::{SETTLES, ToSend, Wishes, names_of_rooms, question};
@@ -107,16 +107,12 @@ impl House {
     /// For everybody at home.
     pub fn change(&mut self, id: Uuid, change: ChangeDevice, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.change_device(id, &change).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if let Err(error) = answer {
-                    let words = failure(&error, cx);
-                    this.trouble.insert(id, words);
-                    cx.notify();
-                }
-            })
+        cx.ask(async move { session.change_device(id, &change).await }, move |this, answer, cx| {
+            if let Err(error) = answer {
+                let words = failure(&error, cx);
+                this.trouble.insert(id, words);
+                cx.notify();
+            }
         })
         .detach();
     }

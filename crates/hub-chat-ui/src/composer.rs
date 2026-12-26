@@ -17,11 +17,15 @@ use gpui_kit::{
     ExternalPaths, Focusable, Pixels, Role, SharedString, Subscription, Task, Window, div, img, px, white,
 };
 use hub_app::{
-    Account, DraggedFiles, HomeAssistant, ask_files, failure, half_written, keep_half_written, online, seen_by_icon,
+    Account, AskHub, DraggedFiles, HomeAssistant, ask_files, failure, half_written, keep_half_written, online,
+    seen_by_icon,
 };
 use hub_client::protocol::{
     Audience, FileKind,
-    ai::{Computer, Content, Freedom, computers::Ask},
+    ai::{
+        Computer, Content, Freedom,
+        computers::{Ask, THE_HUB},
+    },
 };
 use hub_ui::{
     ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, SendButton, Sends, StyledText, go_on_with, halo, high,
@@ -416,33 +420,29 @@ impl Composer {
         let (key, name) = (file.key, file.name.clone());
         self.attached.push(Attached::File(file));
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.attach_file(&path).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                match (answer, this.on_its_way(key)) {
-                    (Ok(id), Some((all, place))) => {
-                        if let Attached::File(file) = &mut all[place] {
-                            file.id = Some(id);
-                        }
-                        if this.sends_when_ready {
-                            this.send(window, cx);
-                        }
+        cx.ask_in(window, async move { session.attach_file(&path).await }, move |this, answer, window, cx| {
+            match (answer, this.on_its_way(key)) {
+                (Ok(id), Some((all, place))) => {
+                    if let Attached::File(file) = &mut all[place] {
+                        file.id = Some(id);
                     }
-                    // Taken out while it was on its way.
-                    (Ok(id), None) => throw_away(id, cx),
-                    (Err(error), place) => {
-                        if let Some((all, place)) = place {
-                            all.remove(place);
-                        }
-                        // Nothing goes out without what was meant to go along.
-                        this.sends_when_ready = false;
-                        let why = failure(&error, cx);
-                        this.trouble = Some(format!("Couldn't upload {name}. {why}").into());
+                    if this.sends_when_ready {
+                        this.send(window, cx);
                     }
                 }
-                cx.notify();
-            })
+                // Taken out while it was on its way.
+                (Ok(id), None) => throw_away(id, cx),
+                (Err(error), place) => {
+                    if let Some((all, place)) = place {
+                        all.remove(place);
+                    }
+                    // Nothing goes out without what was meant to go along.
+                    this.sends_when_ready = false;
+                    let why = failure(&error, cx);
+                    this.trouble = Some(format!("Couldn't upload {name}. {why}").into());
+                }
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -695,15 +695,21 @@ impl Composer {
         let c = &style.colors;
         let is_here = hands::is_here(computer, cx);
         // Nobody has chosen the folder of a chat, so what counts is the computer.
+        let is_the_hub = computer.device_id == THE_HUB;
         let (icon, words, note) = match computer.is_own {
-            true => (Icon::Laptop, hands::name_of(computer, cx), None),
+            true => (if is_the_hub { Icon::Home } else { Icon::Laptop }, hands::name_of(computer, cx), None),
             false => (Icon::Folder, name(&computer.folder), Some(hands::on_which(computer, cx))),
         };
-        let place = if computer.is_own { "Files from this chat are in" } else { "The assistant works in" };
+        let place = match computer.is_own {
+            // Where exactly is nothing that anybody could open.
+            true if is_the_hub => "Files from this chat are on the hub".to_owned(),
+            true => format!("Files from this chat are in {}", computer.folder),
+            false => format!("The assistant works in {}", computer.folder),
+        };
         let is_off = !hands::is_on(computer.device_id, cx);
         let hint = match is_off {
             true => hands::what_helps(computer.device_id, cx).into(),
-            false => SharedString::from(format!("{place} {}", computer.folder)),
+            false => SharedString::from(place),
         };
         let off = is_off.then(|| div().flex_none().text_color(c.waiting_text).child(hands::OFF));
         let shown = computer.clone();
@@ -876,7 +882,9 @@ impl Render for Composer {
         });
         let places = self.places().enumerate().map(|(at, computer)| {
             let both = div().flex().items_center().max_w_full().gap(px(4.));
-            both.child(self.place(at, computer, cx)).child(self.freedom(at, computer, cx))
+            // On the hub there is nothing to choose, because nothing there gets out of its sandbox.
+            let freedom = (computer.device_id != THE_HUB).then(|| self.freedom(at, computer, cx));
+            both.child(self.place(at, computer, cx)).children(freedom)
         });
         let places: Vec<_> = places.collect();
         let places = (!places.is_empty())

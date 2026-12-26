@@ -340,14 +340,11 @@ impl<'a> Presses<'a> {
             }
         }
         let can_always = requests.iter().all(|(.., can_always)| *can_always);
-        let (title, what) = match &requests[..] {
-            [] => return Ok(None),
-            [(_, request, _)] => (request.question.clone(), request.details.clone()),
-            all => {
-                let each = all.iter().map(|(_, request, _)| format!("{}\n{}", request.question, request.details));
-                (format!("Do these {} things?", all.len()), each.collect::<Vec<_>>().join("\n\n"))
-            }
-        };
+        if requests.is_empty() {
+            return Ok(None);
+        }
+        let (title, what) =
+            together(requests.iter().map(|(_, request, _)| (request.question.as_str(), request.details.as_str())));
         let mut mark = blake3::Hasher::new();
         mark.update(json!([title, what]).to_string().as_bytes());
         for (asked, ..) in &requests {
@@ -442,5 +439,86 @@ impl Uses for Presses<'_> {
 
     fn go<'a>(&'a self, asked: &'a AskedOfApp) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(self.does(asked))
+    }
+}
+
+/// Several questions as one, with what goes for all of them only once. Each is what is asked and lines about it.
+fn together<'a>(all: impl Iterator<Item = (&'a str, &'a str)>) -> (String, String) {
+    let mut asked: Vec<(&str, Vec<Vec<String>>)> = Vec::new();
+    let mut many = 0;
+    for (question, details) in all {
+        many += 1;
+        let lines = lines_of(details);
+        match asked.iter_mut().find(|(known, _)| *known == question) {
+            Some((_, each)) => each.push(lines),
+            None => asked.push((question, vec![lines])),
+        }
+    }
+    if let [(question, each)] = &asked[..] {
+        return ((*question).into(), in_one(each));
+    }
+    let each = asked.iter().map(|(question, each)| format!("{question}\n{}", in_one(each)).trim_end().to_owned());
+    (format!("Do these {many} things?"), each.collect::<Vec<_>>().join("\n\n"))
+}
+
+/// A longer text belongs to the line that it begins on.
+fn lines_of(details: &str) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for line in details.lines() {
+        match lines.last_mut() {
+            Some(last) if line.starts_with(tools::INSIDE) => *last += &format!("\n{line}"),
+            _ => lines.push(line.into()),
+        }
+    }
+    lines
+}
+
+/// First what is different about each, then what they have in common.
+fn in_one(each: &[Vec<String>]) -> String {
+    let [first, others @ ..] = each else { return String::new() };
+    if others.is_empty() {
+        return first.join("\n");
+    }
+    let is_common = |line: &String| others.iter().all(|lines| lines.contains(line));
+    let common: Vec<&str> = first.iter().filter(|line| is_common(line)).map(String::as_str).collect();
+    let own = |lines: &Vec<String>| -> Vec<String> {
+        lines.iter().filter(|line| !common.contains(&line.as_str())).cloned().collect()
+    };
+    let own: Vec<Vec<String>> = each.iter().map(own).collect();
+    let label = |line: &str| line.split_once(": ").map(|(label, _)| label.to_owned());
+    let one_each = own.iter().map(|lines| if let [line] = &lines[..] { label(line) } else { None });
+    let one_each: Option<Vec<String>> = one_each.collect();
+    // The names of five things need no “Name:” in front of each.
+    let is_list = one_each.is_some_and(|labels| labels.iter().all(|label| *label == labels[0]));
+    let own = if own.iter().all(Vec::is_empty) {
+        format!("{} times", each.len())
+    } else if is_list {
+        let words = own.iter().map(|lines| lines[0].split_once(": ").map_or("", |(_, words)| words));
+        words.map(|words| format!("• {words}")).collect::<Vec<_>>().join("\n")
+    } else {
+        own.iter().map(|lines| lines.join("\n")).collect::<Vec<_>>().join("\n\n")
+    };
+    format!("{own}\n\n{}", common.join("\n")).trim_end().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::together;
+
+    #[test]
+    fn what_several_have_in_common_is_there_once() {
+        let add = |name: &str| format!("List: “Shopping”\nName: {name}\nVisible to: everyone at home");
+        let (flour, milk) = (add("Flour"), add("Milk"));
+        let two = [("Add this?", flour.as_str()), ("Add this?", milk.as_str())];
+        let words = "• Flour\n• Milk\n\nList: “Shopping”\nVisible to: everyone at home";
+        assert_eq!(together(two.into_iter()), ("Add this?".into(), words.into()));
+        assert_eq!(together([two[0]].into_iter()), ("Add this?".into(), flour.clone()));
+        let (title, words) = together([two[0], ("Tell Anna?", "Text: Hi\n    Visible to: nobody")].into_iter());
+        assert_eq!(title, "Do these 2 things?");
+        assert_eq!(words, format!("Add this?\n{flour}\n\nTell Anna?\nText: Hi\n    Visible to: nobody"));
+        let letters = [("Send?", "To: A\nText: Hi\n    there"), ("Send?", "To: B\nText: Hi\n    you")];
+        let (_, words) = together(letters.into_iter());
+        assert_eq!(words, "To: A\nText: Hi\n    there\n\nTo: B\nText: Hi\n    you");
+        assert_eq!(together([two[0], two[0]].into_iter()).1, format!("2 times\n\n{flour}"));
     }
 }

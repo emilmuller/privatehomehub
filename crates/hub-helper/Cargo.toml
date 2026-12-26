@@ -35,6 +35,7 @@ hub-conformance.workspace = true
 hub-postgres.workspace = true
 hub-server.workspace = true
 image.workspace = true
+parking_lot.workspace = true
 sqlx.workspace = true
 
 [lints]

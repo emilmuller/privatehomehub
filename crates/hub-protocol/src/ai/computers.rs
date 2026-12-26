@@ -15,6 +15,10 @@ use super::{
 };
 use crate::Bytes;
 
+/// Stands for the hub itself where a device is meant. The AI can work there as on a computer, only with less, because the
+/// data of everybody is on it.
+pub const THE_HUB: Uuid = Uuid::from_u128(0x636c80c9_f966_4b7e_a664_30b92734513d);
+
 /// What one computer has to do.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]

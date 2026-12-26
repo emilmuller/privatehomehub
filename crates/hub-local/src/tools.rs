@@ -3,7 +3,8 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
+    time::Duration,
 };
 
 use hub_client::protocol::ai::{
@@ -12,20 +13,20 @@ use hub_client::protocol::ai::{
 };
 use hub_python::{Python, Script};
 use hub_shell::{Process, Runner};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::{
     Outcome,
     asks::in_words,
-    commands::{Commands, Tell, cannot_start},
+    commands::{self, Commands, Tell, cannot_start},
     desk::Desk,
     files::{self, Place},
     folder::rules_at,
     folders::Folders,
     history::{self, History},
-    lock,
     pages::Pages,
-    pictures, place, read, said,
+    pictures, place, read, room, said,
 };
 
 pub struct Tools {
@@ -40,7 +41,7 @@ pub struct Tools {
 
 impl Tools {
     pub fn desk(&self, conversation: Uuid) -> Arc<Desk> {
-        lock(&self.desks).entry(conversation).or_default().clone()
+        self.desks.lock().entry(conversation).or_default().clone()
     }
 
     pub async fn perform(&self, call: ComputerCall) -> Outcome {
@@ -79,6 +80,14 @@ impl Tools {
         let desk = self.desk(call.conversation);
         let (step, answer) = (Step { conversation: call.conversation, call: call.call }, call.answer);
         let (input, in_sandbox) = (call.input, call.in_sandbox);
+        // Whoever asks for that has got it wrong, because the data of everybody is there.
+        let gets_out = !in_sandbox && call.name == "run_python" || ["run_command", "use_page"].contains(&&*call.name);
+        if self.folders.is_the_hub() && gets_out {
+            return Err(format!("The hub itself doesn't support {}. A computer does", call.name));
+        }
+        if self.folders.is_the_hub() && call.elsewhere.is_some() {
+            return Err("On the hub, only the folder of the conversation can be used".into());
+        }
         // These are about one file, and the project may want something for that one.
         let about = matches!(call.name.as_str(), "read_file" | "write_file" | "edit_file")
             .then(|| input["path"].as_str().map(str::to_owned))
@@ -178,9 +187,10 @@ impl Tools {
         in_sandbox: bool,
     ) -> Result<String, String> {
         let PythonScript { purpose, code, packages, seconds } = input;
+        let is_the_hub = self.folders.is_the_hub();
         let command = "python script.py".into();
         let shown = computer::Program { command, purpose, seconds, ..computer::Program::default() };
-        let (python, folder) = (self.python.clone(), folder.to_owned());
+        let (python, folder, folder_too) = (self.python.clone(), folder.to_owned(), folder);
         let begin = async move |tell: Tell| {
             let ready = python.prepare(&packages, |text| tell.tell(text)).await.map_err(|error| error.to_string())?;
             let name = blake3::hash(folder.as_os_str().as_encoded_bytes()).to_hex();
@@ -189,7 +199,9 @@ impl Tools {
             if !in_sandbox {
                 return Process::start(without_sandbox(&program), false, Some(Box::new(home))).map_err(cannot_start);
             }
-            if hub_shell::has_sandbox() {
+            if is_the_hub {
+                program.most_memory = room::memory();
+            } else if hub_shell::has_sandbox() {
                 program.keeps = hub_shell::kept_in(&folder);
             }
             let mut process = Process::start_in_sandbox(&program, Some(Box::new(home))).map_err(cannot_start)?;
@@ -198,7 +210,19 @@ impl Tools {
             }
             Ok(process)
         };
-        self.commands.run(step, &shown, begin).await
+        if !is_the_hub {
+            return self.commands.run(step, &shown, begin).await;
+        }
+        // It has other things to do, and nothing goes on there that nobody waits for.
+        let seconds = seconds.unwrap_or(commands::USUAL).clamp(1, commands::LONGEST);
+        let shown = computer::Program { seconds: Some(commands::LONGEST), ..shown };
+        tokio::select! {
+            result = self.commands.run(step, &shown, begin) => result,
+            () = tokio::time::sleep(Duration::from_secs(seconds)) => Err(format!(
+                "[Stopped after {seconds} seconds. Give it more `seconds`, 1800 at most, or make it faster]"
+            )),
+            () = room::is_gone(folder_too) => Err("[Stopped, because the hub is running out of storage]".into()),
+        }
     }
 }
 

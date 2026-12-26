@@ -3,6 +3,7 @@
 //! - [`between`] finds what is worth looking up for: eclipses, meteor showers, planets that meet, a big moon, and the
 //!   days when the sun turns around or stays away.
 //! - [`View`] knows where everything stands at a moment, so that apps can draw it.
+//! - [`Room`] finds a place for the names in such a picture.
 //! - [`aurora`] knows how far south the northern lights come, and how far north the southern ones.
 
 mod aurora;
@@ -11,6 +12,7 @@ mod eclipses;
 mod lens;
 mod meetings;
 mod meteors;
+mod names;
 mod night;
 mod seasons;
 mod stars;
@@ -21,6 +23,7 @@ pub use bodies::*;
 use hub_protocol::sky::{SkyScene, SkyTarget};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 pub use lens::Lens;
+pub use names::{Named, Room};
 pub use stars::*;
 pub use words::{compass, where_to_look};
 

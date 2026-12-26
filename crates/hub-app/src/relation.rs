@@ -11,7 +11,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::{Account, failure, online, words::capital};
+use crate::{Account, AskHub, failure, words::capital};
 
 /// For whoever does not want to type. Any other word is as good.
 const USUAL: [&str; 12] = [
@@ -116,17 +116,13 @@ impl Form {
         let relation = Some(self.relation.read(cx).value(cx));
         let said = Introduce { address: None, who: Some(Whom::Known(self.id)), relation };
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.introduce(&said).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(_) => close_dialog(window, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask_in(window, async move { session.introduce(&said).await }, |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(_) => close_dialog(window, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
