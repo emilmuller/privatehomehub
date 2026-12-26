@@ -252,7 +252,7 @@ pub(crate) async fn listen(said: impl AsyncBufRead + Unpin, heard: &impl Fn(Stag
             Err(_) => {}
         }
     }
-    Err(Error::Hub("the hub stopped without an error message".into()))
+    Err(Error::Silent)
 }
 
 #[cfg(test)]
@@ -268,6 +268,6 @@ mod tests {
         assert_eq!(*heard.lock().unwrap(), [Stage::Doing("Getting the programs".into())]);
         let failed = listen(&b"{\"failed\":\"no room\"}\n"[..], &hear).await;
         assert!(matches!(failed, Err(Error::Hub(why)) if why == "no room"));
-        assert!(matches!(listen(&b""[..], &hear).await, Err(Error::Hub(_))));
+        assert!(matches!(listen(&b""[..], &hear).await, Err(Error::Silent)));
     }
 }
