@@ -37,6 +37,7 @@ use hub_ui::{
     is_searching, lasso, list_room, motion::Appears, on_scrolled, open_menu, page_width, progress_ring, pt, screen,
     side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
 };
+use hub_views::wall::{GAP, Wall, What};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -53,7 +54,6 @@ use crate::{
     tile::{Being, tile},
     uploads::{Uploads, drop_zone},
     viewer::{self, Viewer, ViewerEvent},
-    wall::{GAP, Wall, What},
     when_where,
 };
 

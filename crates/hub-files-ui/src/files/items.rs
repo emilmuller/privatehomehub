@@ -18,6 +18,7 @@ use hub_ui::{
     behind_lines, choose_button, high, home_sign, lasso, main_row, open_menu, progress_ring, pull_edge, pulled,
     with_bar,
 };
+use hub_views::file_order::{self, Column};
 use uuid::Uuid;
 
 use super::{
@@ -27,7 +28,6 @@ use super::{
     habits::{Look, View},
     icon_of,
     keys::keys,
-    order::{self, Column},
     picture_of,
     places::Where,
     things,
@@ -493,7 +493,7 @@ impl Explorer {
                     None => self.folders.read(cx).name(&Where::around(file)),
                 },
                 Column::Added => words::ago(file.trashed_at.unwrap_or(file.added_at)).into(),
-                Column::Kind => order::kind(file).into(),
+                Column::Kind => file_order::kind(file).into(),
                 Column::Size if file.kind == FileKind::Folder => {
                     things(file.inside.unwrap_or_default() as usize).into()
                 }

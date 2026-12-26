@@ -7319,6 +7319,7 @@ dependencies = [
  "hub-protocol",
  "hub-repeat-ui",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "serde_json",
  "tokio",
@@ -7639,6 +7640,7 @@ dependencies = [
  "hub-mail-ui",
  "hub-messages-ui",
  "hub-ui",
+ "hub-views",
  "hub-weather-ui",
  "jiff 1.1.1",
  "tracing",
@@ -7981,6 +7983,7 @@ dependencies = [
  "hub-soundtrack",
  "hub-talk-ui",
  "hub-ui",
+ "hub-views",
  "image",
  "imara-diff",
  "jiff 1.1.1",
@@ -9528,6 +9531,7 @@ dependencies = [
  "hub-client",
  "hub-elements-ui",
  "hub-ui",
+ "hub-views",
  "hub-written",
  "jiff 1.1.1",
  "tracing",
@@ -9677,6 +9681,16 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "hub-views"
+version = "0.1.0"
+dependencies = [
+ "hub-protocol",
+ "jiff 1.1.1",
+ "serde",
+ "uuid",
 ]
 
 [[package]]

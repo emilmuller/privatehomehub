@@ -1,0 +1,16 @@
+[package]
+name = "hub-views"
+description = "What a page shows, worked out without drawing it, so that every app shows the same"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-protocol.workspace = true
+jiff.workspace = true
+serde.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
