@@ -1,0 +1,11 @@
+nothing is called Settings
+nothing is called Customize
+--- settings
+8172 1920x48 at 0,1032 [Shell_TrayWnd] 
+10364 1256x828 at 332,106 [GpuiFast::Window] Private Home Hub   <- in front
+8172 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+7632 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+7632 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+8172 1920x1080 at 0,0 [Progman] Program Manager
+--- what Settings says
+

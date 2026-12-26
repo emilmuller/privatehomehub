@@ -3,3 +3,4 @@
 20:08:39 the desktop
 20:12:13 did 1-start.ps1: 0 after 209 s
 20:12:39 did 2-app.ps1: 0 after 24 s
+20:12:50 did 3-settings.ps1: 0 after 9 s
