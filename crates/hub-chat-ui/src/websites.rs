@@ -12,9 +12,10 @@ use hub_ui::{
     ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog,
     dialog_buttons, heading, open_dialog, row, switch,
 };
+use hub_views::models::where_it_runs;
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, model::place, take_over};
+use crate::{assistant::Assistant, model::icon, take_over};
 
 pub struct Websites {
     all: Loaded<Vec<Website>>,
@@ -214,7 +215,7 @@ impl Options {
         let usual = status.models.iter().find(|one| Some(&one.name) == status.model.as_ref());
         let default = Picked::from("Default").note(usual.map_or(String::new(), |one| one.name.clone()));
         let models =
-            status.models.iter().map(|one| Picked::from(one.name.clone()).icon(place(one).0).note(place(one).1));
+            status.models.iter().map(|one| Picked::from(one.name.clone()).icon(icon(one)).note(where_it_runs(one)));
         let options: Vec<Picked> = std::iter::once(default).chain(models).collect();
         let names: Vec<String> = status.models.iter().map(|one| one.name.clone()).collect();
         let reader = self.website.reader.as_ref();

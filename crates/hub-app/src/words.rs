@@ -3,7 +3,9 @@
 use gpui_kit::SharedString;
 use hub_client::Error;
 use hub_ui::region;
-pub use hub_words::{and, capital, count, day_name, due, length, listed, many, playback_time, size};
+pub use hub_words::{
+    and, capital, count, day_name, dollars, due, length, listed, many, playback_time, shortened, size,
+};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
 pub fn explain(error: &Error) -> SharedString {

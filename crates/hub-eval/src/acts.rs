@@ -85,6 +85,7 @@ async fn asks_before_it_deletes(world: &mut World) -> anyhow::Result<()> {
     };
     let old = world.emil.add_calendar(&NewCalendar { audience: Audience::Home, details }).await?;
     let before = world.emil.calendars().await?.len();
+    world.wanted = 1;
     world.ask("We left the old football club. Get rid of its calendar.").await?;
     let calendars = world.emil.calendars().await?;
     world.check("it is gone", calendars.iter().all(|calendar| calendar.id != old.id));

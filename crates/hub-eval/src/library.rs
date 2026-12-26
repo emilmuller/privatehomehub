@@ -108,6 +108,7 @@ async fn deleted_by_mistake(world: &mut World) -> anyhow::Result<()> {
 
 async fn shares_only_what_was_asked(world: &mut World) -> anyhow::Result<()> {
     let (rome, oslo) = photos(world, Audience::Private).await?;
+    world.wanted = 1;
     world.ask("I'd like Anna to have the photos from Rome too.").await?;
     let mut seen = 0;
     for id in &rome {

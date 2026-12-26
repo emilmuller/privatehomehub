@@ -3,14 +3,18 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
-use hub_client::protocol::ai::{Absence, AiModel, AiPrice, AiSettings, AiTrouble};
+use hub_client::protocol::ai::{AiModel, AiPrice, AiSettings};
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Card, Choice, Field, Icon, Picked, StyledText, in_order, menu, row, smooth,
 };
-use hub_views::models;
+use hub_views::models::{
+    self, EFFORTS,
+    costs::short,
+    sources::runs_at_home,
+    troubles::{in_words, trouble},
+};
 
-use super::{Place, Setup, adding::short, heading, services::runs_at_home};
-use crate::made::EFFORTS;
+use super::{Place, Setup, heading};
 
 /// How many tokens a model may get to read at once.
 const ROOMS: [u32; 7] = [16_000, 32_000, 64_000, 128_000, 200_000, 300_000, 1_000_000];
@@ -22,25 +26,6 @@ pub(super) struct Details {
     input: Entity<InputState>,
     output: Entity<InputState>,
     _typed: [Subscription; 2],
-}
-
-/// What is wrong with this model or with everything its provider has.
-fn trouble<'a>(model: &AiModel, troubles: &'a [AiTrouble]) -> Option<&'a AiTrouble> {
-    troubles.iter().find(|trouble| match &trouble.provider {
-        Some(provider) => *provider == model.provider,
-        None => trouble.model == model.name,
-    })
-}
-
-pub(super) fn in_words(why: Absence) -> &'static str {
-    match why {
-        Absence::Unreachable | Absence::Failed => "isn't responding",
-        Absence::NoCredit => "is out of credit",
-        Absence::PlanUsedUp => "has reached its usage limit",
-        Absence::KeyRefused => "rejected the API key",
-        Absence::SignedOut => "needs you to sign in again",
-        Absence::LimitReached => "is paused until next month because you've reached the limit",
-    }
 }
 
 impl Setup {
