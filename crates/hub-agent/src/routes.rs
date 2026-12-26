@@ -620,6 +620,10 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
         let computer = usable(&mine, computer).await?;
         mine.account.work_there(id, Some(&computer).filter(|computer| !computer.folder.is_empty())).await?;
     }
+    if let Some(place) = change.also_on {
+        let place = usable(&mine, place).await?;
+        mine.account.also_work_there(&mine.talk(id).await?, &place).await?;
+    }
     sqlx::query(
         "update conversations set title = coalesce($2, title), title_by_person = title_by_person or $2 is not null,
              model = case when $3 is null then model else nullif($3, '') end, archived = coalesce($4, archived),
@@ -803,7 +807,7 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::WhoSees { .. }), _) => return Err(ApiError::bad_request("Choose who can see it")),
         (Some(WaitsFor::Folder { .. }), Answer::Folder { computer }) => {
             let computer = usable(&mine, computer.clone()).await?;
-            mine.account.work_there(call.conversation, Some(&computer)).await?;
+            mine.account.also_work_there(&mine.talk(call.conversation).await?, &computer).await?;
             let answer = Answer::Folder { computer };
             return save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await;
         }
@@ -947,6 +951,9 @@ fn is_for(call: &StoredCall, device: Uuid) -> bool {
 
 async fn computer_result(mine: Mine, Path(id): Path<Uuid>, result: Sent<ComputerResult>) -> Reply<()> {
     let result = result?.0;
+    if mine.account.came_late(mine.who.device_id, id, &result).await.map_err(ApiError::internal)? {
+        return Ok(Json(()));
+    }
     let call = mine.account.books.call(id).await?;
     if !call.is_some_and(|call| is_for(&call, mine.who.device_id)) {
         return Err(ApiError::not_found());
@@ -954,11 +961,10 @@ async fn computer_result(mine: Mine, Path(id): Path<Uuid>, result: Sent<Computer
     save_answer(&mine, id, &serde_json::to_value(result).map_err(ApiError::internal)?).await
 }
 
-/// Only the computer whose folder a conversation is about can say something about it.
+/// Only a computer where a conversation works can say something about it.
 async fn here(mine: &Mine, conversation: Uuid) -> Result<Talk, ApiError> {
     let talk = mine.talk(conversation).await?;
-    let is_here = talk.shown.computer.as_ref().is_some_and(|computer| computer.device_id == mine.who.device_id);
-    if is_here { Ok(talk) } else { Err(ApiError::not_found()) }
+    if talk.shown.place_on(mine.who.device_id).is_some() { Ok(talk) } else { Err(ApiError::not_found()) }
 }
 
 /// How a command is getting on. Only kept in memory, because what matters of it stands in the result.
@@ -974,12 +980,13 @@ async fn computer_command(mine: Mine, command: Sent<RunningCommand>) -> Reply<()
 
 /// Something happened on a computer that the AI should know.
 async fn computer_news(mine: Mine, Path(id): Path<Uuid>, news: Sent<ComputerNews>) -> Reply<()> {
-    let ComputerNews { text, now } = news?.0;
-    here(&mine, id).await?;
-    // Files on somebody's own computer are as private as it gets.
-    let letter = NewLetter { quiet: !now, ..NewLetter::notice(Origin::Person, show::from_the_computer(&text), true) };
-    Books::post(&mut *mine.account.books.pool.acquire().await?, id, &letter).await?;
-    mine.account.nudge(id);
+    let ComputerNews { mut text, now } = news?.0;
+    let talk = here(&mine, id).await?.shown;
+    let is_main = talk.computer.as_ref().is_some_and(|main| main.device_id == mine.who.device_id);
+    if let Some(place) = talk.place_on(mine.who.device_id).filter(|_| !is_main) {
+        text = format!("On “{}”: {text}", place.name);
+    }
+    mine.account.tell_about_a_computer(id, &text, now).await.map_err(ApiError::internal)?;
     Ok(Json(()))
 }
 
@@ -1087,6 +1094,9 @@ async fn change_project(mine: Mine, Path(id): Path<Uuid>, change: Sent<ProjectCh
     let mut change = change?.0;
     if let Some(computer) = change.computer {
         change.computer = Some(usable(&mine, computer).await?);
+    }
+    if let Some(place) = change.also_on {
+        change.also_on = Some(usable(&mine, place).await?);
     }
     Ok(Json(mine.account.change_project(id, change, true).await?))
 }

@@ -10,12 +10,15 @@ use std::{
 use hub_protocol::{
     Device, DeviceKind,
     ai::{
-        AiEvent, Computer, Conversation, Freedom, WaitsFor,
+        AiEvent, Computer, Freedom, WaitsFor,
         computer::Surroundings,
-        computers::{AboutComputer, Ask, ComputerCall, ComputerEvent, ComputerReady, KnownComputer, Told},
+        computers::{
+            AboutComputer, Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KnownComputer, Told,
+        },
     },
     projects::ProjectChange,
 };
+use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sqlx::types::Json;
@@ -24,8 +27,9 @@ use uuid::Uuid;
 
 use crate::{
     account::{Account, WorksFor, lock},
+    books::{Books, NewLetter, Origin},
     parcels::Parcels,
-    work,
+    show, tools, work,
 };
 
 /// A computer that is away for so long is off, or the app there is closed.
@@ -34,15 +38,34 @@ const GONE_AFTER: Duration = Duration::from_secs(15);
 /// Large files and slow networks included.
 const LONGEST: Duration = Duration::from_secs(30);
 
+/// Characters of a result that comes when nobody waits for it any more.
+const LONGEST_NEWS: usize = 20_000;
+
 /// The lines to the computers that are on, and what they have not answered yet.
-#[derive(Default)]
 pub struct Computers {
+    /// Whatever was before is not known.
+    began: Timestamp,
     /// One that comes back after a moment has two lines until the hub notices that the first one is dead.
     lines: Mutex<HashMap<Uuid, Vec<Line>>>,
+    /// When the others were on for the last time.
+    left: Mutex<HashMap<Uuid, Timestamp>>,
     asked: Mutex<HashMap<Uuid, (Uuid, oneshot::Sender<Told>)>>,
     /// Held while a conversation gets a folder.
     pub giving: tokio::sync::Mutex<()>,
     pub parcels: Parcels,
+}
+
+impl Default for Computers {
+    fn default() -> Self {
+        Self {
+            began: Timestamp::now(),
+            lines: Mutex::default(),
+            left: Mutex::default(),
+            asked: Mutex::default(),
+            giving: tokio::sync::Mutex::default(),
+            parcels: Parcels::default(),
+        }
+    }
 }
 
 struct Line {
@@ -83,6 +106,17 @@ impl Account {
 
     pub fn is_connected(&self, device: Uuid) -> bool {
         lock(&self.computers.lines).contains_key(&device)
+    }
+
+    /// Since when a computer is off, for all that anybody can tell. Connections break and come back all the time, so it is
+    /// an error for a moment, with how long to wait before asking again.
+    pub fn is_off_since(&self, device: Uuid) -> Result<Timestamp, Duration> {
+        let since = lock(&self.computers.left).get(&device).copied().unwrap_or(self.computers.began);
+        let is_off_for = Timestamp::now().duration_since(since).unsigned_abs();
+        match GONE_AFTER.checked_sub(is_off_for) {
+            Some(rest) if !rest.is_zero() => Err(rest),
+            _ => Ok(since),
+        }
     }
 
     /// Does nothing for a computer that is off. What matters waits in the books until it is back.
@@ -133,7 +167,9 @@ impl Account {
         .execute(pool)
         .await?;
         self.commands_that_run(device, &ready.commands);
-        self.come_back(device, &ready.folders).await?;
+        self.come_back(device, &ready.about.machine, &ready.folders).await?;
+        self.names_of_computers().await?;
+        self.tell_that_it_is_back(device, &ready.running).await?;
         self.emit(AiEvent::ComputersChanged);
         let waiting: Vec<Uuid> = sqlx::query_scalar(
             "select id from calls where state = 'waiting' and answer is null and waits_for->>'device_id' = $1
@@ -147,32 +183,115 @@ impl Account {
             let Some(call) = self.books.call(id).await? else { continue };
             let Some(talk) = self.books.talk(call.conversation).await? else { continue };
             let in_sandbox = matches!(call.waits_for, Some(WaitsFor::Computer { in_sandbox: true, .. }));
-            let here = talk.shown.computer;
+            let here = talk.shown.place_on(device);
             calls.extend(here.map(|here| work::computer_call(&call, talk.head, &here.folder, in_sandbox)));
         }
         Ok(calls)
     }
 
+    /// Conversations that went on without this computer hear that they can use it again. What it is still working on comes
+    /// by itself, see [`Self::came_late`].
+    async fn tell_that_it_is_back(self: &Arc<Self>, device: Uuid, running: &[Uuid]) -> anyhow::Result<()> {
+        let undone = self.books.not_done_by(device, running).await?;
+        for (conversation, titles) in undone {
+            let Some(talk) = self.books.talk(conversation).await? else { continue };
+            let Some(place) = talk.shown.place_on(device) else { continue };
+            let titles = titles.iter().map(|title| format!("- {title}")).collect::<Vec<_>>().join("\n");
+            let text = format!(
+                "“{}” is connected again. This was not done there, or it ended with the app:\n{titles}\nDo it now if it's \
+                 still needed.",
+                place.name
+            );
+            self.tell_about_a_computer(conversation, &text, true).await?;
+        }
+        Ok(())
+    }
+
+    /// Takes the result of something that a conversation went on without. False if it is not one of those.
+    pub async fn came_late(
+        self: &Arc<Self>,
+        device: Uuid,
+        call: Uuid,
+        result: &ComputerResult,
+    ) -> anyhow::Result<bool> {
+        let Some((conversation, title)) = self.books.done_late(call, device).await? else { return Ok(false) };
+        let talk = self.books.talk(conversation).await?;
+        let name = talk.as_ref().and_then(|talk| talk.shown.place_on(device)).map_or("", |place| &place.name);
+        let how = if result.failed { "It failed" } else { "It's done" };
+        let text = format!("“{name}” is connected again, with the result of “{title}”. {how}:\n{}", result.output);
+        self.tell_about_a_computer(conversation, &tools::cut(&text, LONGEST_NEWS), true).await?;
+        Ok(true)
+    }
+
+    /// Something happened on a computer that the AI should know, right away or when it works the next time.
+    pub async fn tell_about_a_computer(self: &Arc<Self>, talk: Uuid, news: &str, now: bool) -> anyhow::Result<()> {
+        // Files on somebody's own computer are as private as it gets.
+        let letter =
+            NewLetter { quiet: !now, ..NewLetter::notice(Origin::Person, show::from_the_computer(news), true) };
+        Books::post(&mut *self.books.pool.acquire().await?, talk, &letter).await?;
+        self.nudge(talk);
+        Ok(())
+    }
+
     /// Whoever signs in again is somebody new to the hub, on a computer that it knows. The same goes for somebody who has
     /// the app and the helper on one computer. The projects and conversations with a folder there come along.
-    async fn come_back(self: &Arc<Self>, device: Uuid, folders: &[String]) -> anyhow::Result<()> {
+    async fn come_back(self: &Arc<Self>, device: Uuid, machine: &str, folders: &[String]) -> anyhow::Result<()> {
         if folders.is_empty() {
             return Ok(());
         }
         let Some(here) = self.devices().await?.into_iter().find(|one| one.id == device) else { return Ok(()) };
+        let machines: Vec<(Uuid, Option<String>)> =
+            sqlx::query_as("select device_id, about->>'machine' from computers").fetch_all(&self.books.pool).await?;
+        let machines: HashMap<_, _> = machines
+            .into_iter()
+            .filter_map(|(id, machine)| Some((id, machine.filter(|one| !one.is_empty())?)))
+            .collect();
         let moved = |was: Computer| {
-            let is_here = was.name == here.name && was.platform == here.platform && folders.contains(&was.folder);
-            let moves = is_here && was.device_id != device && !self.is_connected(was.device_id);
+            let is_here = match machines.get(&was.device_id).filter(|_| !machine.is_empty()) {
+                Some(known) => known == machine,
+                None => was.name == here.name && was.platform == here.platform,
+            };
+            let moves = is_here
+                && folders.contains(&was.folder)
+                && was.device_id != device
+                && !self.is_connected(was.device_id);
             moves.then_some(Computer { device_id: device, ..was })
         };
         for project in self.projects().await? {
-            let Some(computer) = project.computer.and_then(moved) else { continue };
-            let change = ProjectChange { computer: Some(computer), ..Default::default() };
-            self.change_project(project.id, change, true).await?;
+            if let Some(computer) = project.computer.and_then(moved) {
+                let change = ProjectChange { computer: Some(computer), ..Default::default() };
+                self.change_project(project.id, change, true).await?;
+            }
+            for was in project.also_on {
+                let Some(place) = moved(was.clone()) else { continue };
+                self.books.move_work(project.id, was.device_id, device).await?;
+                for place in [Computer { folder: String::new(), ..was }, place] {
+                    let change = ProjectChange { also_on: Some(place), ..Default::default() };
+                    self.change_project(project.id, change, true).await?;
+                }
+            }
         }
-        for (conversation, computer) in self.books.workspaces().await? {
-            if let Some(computer) = moved(computer) {
-                self.work_there(conversation, Some(&computer)).await?;
+        for (conversation, main, also_on) in self.books.workspaces().await? {
+            let places = std::iter::once(&main).chain(&also_on);
+            let left: Vec<_> = places.filter(|was| moved((*was).clone()).is_some()).map(|was| was.device_id).collect();
+            if left.is_empty() {
+                continue;
+            }
+            for was in left {
+                self.books.move_work(conversation, was, device).await?;
+            }
+            let now = |was: Computer| moved(was.clone()).unwrap_or(was);
+            let also_on: Vec<_> = also_on.into_iter().map(now).collect();
+            self.places_are(conversation, Some(&now(main)), &also_on).await?;
+        }
+        Ok(())
+    }
+
+    /// Everybody calls a computer by the name that it has now, the AI as well.
+    pub async fn names_of_computers(self: &Arc<Self>) -> anyhow::Result<()> {
+        for Device { id, name, .. } in self.devices().await? {
+            if self.books.call_computer(id, &name).await? {
+                self.emit(AiEvent::Reload);
             }
         }
         Ok(())
@@ -263,12 +382,14 @@ impl Account {
         Ok(Computer { device_id, name, folder, platform, freedom, is_own })
     }
 
-    /// What lies in the folder of a conversation. None when the computer does not answer.
-    pub async fn look_around(&self, talk: &Conversation) -> Option<Surroundings> {
+    /// What lies in a folder where a conversation works. None when the computer does not answer.
+    pub async fn look_around(&self, conversation: Uuid, computer: &Computer) -> Option<Surroundings> {
         /// The person waits for the AI.
         const LONGEST: Duration = Duration::from_secs(5);
-        let computer = talk.computer.as_ref().filter(|computer| self.is_connected(computer.device_id))?;
-        let ask = Ask::LookAround { conversation: talk.id, folder: computer.folder.clone() };
+        if !self.is_connected(computer.device_id) {
+            return None;
+        }
+        let ask = Ask::LookAround { conversation, folder: computer.folder.clone() };
         match self.answer_of(computer.device_id, ask, LONGEST).await? {
             Told::Well { answer } => serde_json::from_value(answer).ok(),
             Told::Wrong { why } => {
@@ -297,6 +418,7 @@ impl Drop for Connected {
         mine.retain(|line| line.id != self.line);
         if mine.is_empty() {
             lines.remove(&self.device);
+            lock(&self.account.computers.left).insert(self.device, Timestamp::now());
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                 runtime.spawn(self.account.clone().computer_left(self.device));
             }

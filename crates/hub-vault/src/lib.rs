@@ -528,6 +528,17 @@ impl Vault {
             .collect())
     }
 
+    /// Gives one of the devices of this person another name.
+    pub async fn rename_device(&self, user_id: Uuid, device_id: Uuid, name: &str) -> Result<()> {
+        let renamed = sqlx::query("update devices set name = $3, is_named = true where id = $1 and user_id = $2")
+            .bind(device_id)
+            .bind(user_id)
+            .bind(name)
+            .execute(&self.pool)
+            .await?;
+        if renamed.rows_affected() == 0 { Err(VaultError::NotFound) } else { Ok(()) }
+    }
+
     /// Signs out one of the devices of whoever uses `by`.
     ///
     /// Another one than that may be lost or stolen, so it does not get to the door from outside any more either, and a
@@ -567,8 +578,8 @@ async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewD
     let token = new_secret();
     // A device that signs in again stays the one it was, also in its chats, and the last time it signed in is over.
     let known = sqlx::query(
-        "update devices set name = $3, platform = $4, token_hash = $5, kind = $6, signed_in_at = now(),
-                last_seen_at = now()
+        "update devices set name = case when is_named then name else $3 end, platform = $4, token_hash = $5, kind = $6,
+                signed_in_at = now(), last_seen_at = now()
          where user_id = $1 and key_thumbprint = $2",
     )
     .bind(user_id)

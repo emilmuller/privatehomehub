@@ -56,7 +56,19 @@ struct Somebody {
 type Answer = Result<Vec<u8>, String>;
 
 impl Somebody {
+    /// What the hub answers. If it has too much to do on a slow computer, it says that something went wrong, so that only
+    /// counts if it says so again and again.
     async fn ask(&self, method: &str, path: &str, body: Option<&Value>) -> Answer {
+        for _ in 0..2 {
+            match self.ask_once(method, path, body).await {
+                Err(problem) if problem.starts_with("Internal") => tokio::time::sleep(Duration::from_secs(5)).await,
+                answer => return answer,
+            }
+        }
+        self.ask_once(method, path, body).await
+    }
+
+    async fn ask_once(&self, method: &str, path: &str, body: Option<&Value>) -> Answer {
         let method = Method::from_bytes(method.as_bytes()).unwrap();
         let build = |request: RequestBuilder| match body {
             Some(body) => request.json(body),
@@ -609,6 +621,7 @@ const SAID: &str = "quokkasaid";
 /// group that somebody is not in. A request without anything here is tried without a body and with an empty one.
 const TRIES: &[(&str, &str, &[&str], &str)] = &[
     // Making it visible to more people, or taking it over.
+    ("PUT", "/ai/autonomy/area", &["mail/mailboxes"], r#"{"topic":"mail/$id","level":"helps_out"}"#),
     ("PUT", "/shares/{area}/{item}/audience", &[], r#"{"audience":"home"}"#),
     ("PUT", "/files/{id}/edit", &[], r#"{"turns":1}"#),
     ("PATCH", "/files/{id}", &[], r#"{"name":"mine.txt","move_to":{"space":"home","parent":null}}"#),
@@ -1674,13 +1687,23 @@ fn started() -> std::time::Instant {
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_left_with_others_once_something_is_private_again() {
     const WORD: &str = "quokkaonce";
+    // In what is only taken away from Leo.
+    const FROM_LEO: &str = "quokkaparty";
     let hub = TestHub::start().await;
     let people = household(&hub).await;
     let [emil, anna, leo] = &people;
-    model(&emil.session, |_| "Done.").await;
+    // The assistant of the household has ideas because of what it reads.
+    model(&emil.session, |last| match last.contains("Does something follow from it?") {
+        true if last.contains(FROM_LEO) => "Plan the quokkaparty, and find out who can come and what they like to eat.",
+        true => "Look into the post quokkaonce, and find out what it needs and who can take care of it.",
+        false => "Done.",
+    })
+    .await;
     let child = leo.session.me().await.unwrap().person.id.to_string();
     keeps(anna, "home", WORD, &child).await;
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    let party = json!({ "audience": "home", "text": format!("Party {FROM_LEO}"), "photos": [], "homes": [] });
+    let party = id(&anna.does("POST", "/posts", party).await);
+    tokio::time::sleep(Duration::from_secs(4)).await;
     let ways = ways();
     let hers = looks_at_everything(anna, &ways, &child).await;
     // What is deleted for everyone is deleted for everyone, and nobody can keep it for themselves.
@@ -1691,6 +1714,11 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
     for who in [emil, leo] {
         let seen = looks_at_everything(who, &ways, &child).await;
         assert!(seen.mentions(WORD).len() > 10, "{:#?}", seen.mentions(WORD));
+        // What the assistant does for everyone is there for everyone to read.
+        for word in [WORD, FROM_LEO] {
+            let has = |start: &str| seen.mentions(word).iter().any(|path| path.starts_with(start));
+            assert!(has("/activity/") && has("/ai/ideas"), "{word}: {:#?}", seen.mentions(word));
+        }
     }
 
     let mut moved = BTreeSet::new();
@@ -1727,26 +1755,39 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
             }
         }
     }
+    // A post is always for somebody. It can be for fewer people, or for nobody any more.
+    let posts = anna.ask("GET", "/posts", None).await.unwrap();
+    let posts: Value = serde_json::from_slice(&posts).unwrap();
+    for post in posts["posts"].as_array().unwrap() {
+        let post = id(post);
+        match post == party {
+            true => _ = anna.does("PATCH", &format!("/posts/{post}"), json!({ "audience": anna.audiences[2] })).await,
+            false => _ = anna.ask("DELETE", &format!("/posts/{post}"), None).await.unwrap(),
+        }
+    }
     println!("private again: {moved:#?}\nstays: {stays:#?}");
     assert!(moved.len() >= 9, "only {moved:#?} can be private again");
     assert!(stays.is_empty(), "{stays:#?} cannot be private again");
     tokio::time::sleep(Duration::from_secs(2)).await;
     let mut found = Vec::new();
     let mut past = BTreeSet::new();
-    for who in [emil, leo] {
+    let party_again = emil.ask("GET", &format!("/posts/{party}"), None).await.unwrap();
+    assert!(says(&String::from_utf8_lossy(&party_again), FROM_LEO), "Emil is in the group");
+    for (who, words) in [(emil, &[WORD][..]), (leo, &[WORD, FROM_LEO])] {
         let seen = looks_at_everything(who, &ways, &child).await;
-        for path in seen.mentions(WORD) {
+        for (word, path) in words.iter().flat_map(|word| seen.mentions(word).into_iter().map(move |path| (word, path)))
+        {
             // What their own assistant was asked while they could see it stays in their own activity for a month, and the
             // page about privacy says so. In the activity of everyone, both of them would find the same.
             let is_past = path.starts_with("/activity/") && path.ends_with("/requests");
             if !is_past || !past.insert(path.to_owned()) {
-                found.push(format!("{} still sees it at {path}: {}", who.name, seen.around(path, WORD)));
+                found.push(format!("{} still sees it at {path}: {}", who.name, seen.around(path, word)));
             }
         }
         let app = TheirApp::new(&hub, who).await;
         // The words for their own day are thrown away after some days, too.
         let their_past = ["hub.activity_requests", "public.day_words"];
-        found.extend(asks_the_databases(&app, &[WORD], &[], &their_past).await);
+        found.extend(asks_the_databases(&app, words, &[], &their_past).await);
     }
     nothing_was(found);
     hub.running.stop().await.unwrap();

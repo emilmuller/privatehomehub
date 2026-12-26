@@ -43,6 +43,7 @@ mod audience;
 mod background;
 mod before_sharing;
 mod changed;
+mod devices;
 mod doing;
 mod dragged;
 mod each;
@@ -67,6 +68,7 @@ mod place_search;
 mod reference;
 mod relation;
 mod saved_places;
+mod search_field;
 mod section;
 mod share;
 mod takes;
@@ -91,6 +93,7 @@ pub use audience::{
 pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
 pub use changed::{change_details, changed_things, turn_back};
+pub use devices::rename_device_button;
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use each::{each, each_of};
@@ -126,6 +129,7 @@ pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_nothing};
+pub use search_field::{OpenSearch, SEARCH_ADD_ASK, search_field};
 pub use section::{
     AI_MODELS, ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
     OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,

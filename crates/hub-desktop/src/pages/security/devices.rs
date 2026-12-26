@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, words::ago};
+use hub_app::{Account, Loaded, failure, online, rename_device_button, words::ago};
 use hub_client::protocol::{AWAY, Device, RemoteAccess};
 use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, section_with, smooth};
 use uuid::Uuid;
@@ -53,7 +53,8 @@ impl Devices {
 
     fn device(&self, device: &Device, first: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (id, name) = (device.id, device.name.clone());
-        let button = (!device.current).then(|| {
+        let rename = rename_device_button(id, name.clone()).into_any_element();
+        let sign_out = (!device.current).then(|| {
             Button::new(SharedString::from(id.to_string()), "Sign out")
                 .kind(Kind::Danger)
                 .busy(self.leaving == Some(id))
@@ -63,7 +64,7 @@ impl Devices {
                 }))
                 .into_any_element()
         });
-        device_row(device, button.into_iter().collect(), first, cx)
+        device_row(device, std::iter::once(rename).chain(sign_out).collect(), first, cx)
     }
 
     /// What all these devices are connected to.

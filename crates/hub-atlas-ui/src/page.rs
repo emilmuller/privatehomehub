@@ -21,6 +21,7 @@ use hub_client::{
         SavedPlace, ShownIn, calendar::Occurrence, colors::BLUE,
     },
 };
+use hub_colors::Hue;
 use hub_files_ui::{Pictures, show_photos};
 use hub_map::{Palette, Sight, Spot};
 use hub_map_ui::{MapEvent, MapView, Marker, Symbol, Wish, on_wish, show_on_map, symbol, take_wish};
@@ -411,7 +412,8 @@ impl MapPage {
             // The icons of the map would say the same twice, but people know their own places by them.
             let icon = if shown.saved.is_some() { shown.icon.clone() } else { Icon::Place.into() };
             let (at, name) = (shown.spot(), shown.place.name.clone());
-            markers.push(Marker::chosen(chosen_mark(at), at, icon, c.critical, name));
+            let red = Tint::of(Hue::Red.hex(), &cx.style()).plain;
+            markers.push(Marker::chosen(chosen_mark(at), at, icon, red, name));
         }
         self.map.update(cx, |map, cx| map.set_markers(markers, cx));
         cx.notify();
