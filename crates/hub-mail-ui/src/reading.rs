@@ -67,7 +67,6 @@ use crate::{
     links::{self, Sender},
     looks::Looks,
     post::Post,
-    signs,
     viewer::Viewer,
     who::{self, Act, Subject},
 };

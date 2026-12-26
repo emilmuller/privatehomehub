@@ -5,7 +5,9 @@ use axum::{
     routing::{get, put},
 };
 use hub_homes::{FromHome, Gave, Homes};
-use hub_protocol::{ChangeNote, ChangePost, List, NewNote, NewPost, POSTS, Post, Posts as Page, Wall};
+use hub_protocol::{
+    ChangeNote, ChangePost, List, NewNote, NewPost, POSTS, Post, Posts as Page, Wall, changes::DeletedBy,
+};
 use hub_talk::Me;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
@@ -49,11 +51,13 @@ pub fn router(gate: Gate, posts: Posts) -> Router {
 #[derive(Deserialize)]
 struct Asked {
     count: Option<u32>,
+    /// The last post of the page before.
+    before: Option<Uuid>,
 }
 
 async fn newest(State(posts): State<Posts>, me: SignedIn, Query(q): Query<Asked>) -> Reply<Page> {
     const COUNT: u32 = 20;
-    Ok(Json(posts.newest(&Me::from(&me), q.count.unwrap_or(COUNT)).await?))
+    Ok(Json(posts.newest(&Me::from(&me), q.count.unwrap_or(COUNT), q.before).await?))
 }
 
 async fn write(State(posts): State<Posts>, me: SignedIn, Body(new): Body<NewPost>) -> Reply<Post> {
@@ -78,9 +82,8 @@ async fn change(
     Ok(Json(posts.change(&Me::from(&me), id, change).await?))
 }
 
-async fn remove(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    posts.remove(&Me::from(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn remove(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: posts.remove(&Me::from(&me), id).await? }))
 }
 
 async fn wall(State(posts): State<Posts>, me: SignedIn) -> Reply<Wall> {

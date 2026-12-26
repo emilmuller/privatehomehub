@@ -229,7 +229,7 @@ impl Job for SendMessage {
             question: format!("Send this to {name}?"),
             details: input.text.clone(),
             can_always: !work.is_private(),
-            always: None,
+            ..Request::default()
         }))
     }
 

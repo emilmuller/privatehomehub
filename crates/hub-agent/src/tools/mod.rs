@@ -19,6 +19,7 @@ mod elsewhere;
 mod event;
 mod feature;
 mod find;
+mod given;
 mod house;
 mod hub;
 mod left_out;
@@ -262,17 +263,38 @@ impl<E: std::fmt::Display> From<E> for Failure {
 }
 
 /// Something a person has to allow first.
+#[derive(Default)]
 pub struct Request {
     /// They remember the permission, and all of them are needed. Each covers more than the single call, such as
     /// everything on one website. Without any, it is asked for every time.
     pub keys: Vec<String>,
     pub question: String,
+    /// What would happen, in words that everybody understands.
     pub details: String,
+    /// What would be different in the databases.
+    pub preview: Option<Box<hub_protocol::ai::Preview>>,
+    /// Exactly what would run, for those who want to know.
+    pub code: String,
     /// Never for what could tell others something private. Whoever says yes sees what goes out this time, and nobody can
     /// know what a later conversation has read by then.
     pub can_always: bool,
     /// What that would allow, when it is not obvious.
     pub always: Option<String>,
+}
+
+/// What somebody can read before they allow something.
+#[derive(Default)]
+pub struct Exactly {
+    /// In words that everybody understands.
+    pub details: String,
+    /// Exactly what would run, for those who want to know.
+    pub code: String,
+}
+
+impl From<String> for Exactly {
+    fn from(details: String) -> Self {
+        Self { details, ..Self::default() }
+    }
 }
 
 /// A change that somebody sees before it happens.
@@ -934,14 +956,20 @@ async fn note(tool: &dyn Tool, work: &Work, input: &Value) {
 
 /// What belongs to another home, or is seen by one, needs a yes that names the home. If it is theirs, always, and if it
 /// is ours, once something private is involved. That everybody at home knows it anyway is no reason here.
-fn reaching_homes(is_private: bool, owners: &[String], seen_by: &[String], details: String) -> Option<Request> {
+fn reaching_homes(
+    is_private: bool,
+    owners: &[String],
+    seen_by: &[String],
+    exactly: impl Into<Exactly>,
+) -> Option<Request> {
     let question = match (owners, seen_by) {
         ([], []) => return None,
         ([], _) if !is_private => return None,
         ([], homes) => format!("Change something that {} can see?", listed(homes)),
         (homes, _) => format!("Send this to {}?", listed(homes)),
     };
-    Some(Request { keys: vec![], question, details, can_always: false, always: None })
+    let Exactly { details, code } = exactly.into();
+    Some(Request { question, details, code, ..Request::default() })
 }
 
 /// Writing where others read needs permission, unless whoever the AI works for has asked for it, see [`consent`]. The
@@ -950,8 +978,9 @@ async fn sharing(
     work: &Work,
     to: &[Spot],
     question: impl FnOnce(&str) -> String,
-    details: String,
+    exactly: impl Into<Exactly>,
 ) -> Result<Option<Request>, Failure> {
+    let Exactly { details, code } = exactly.into();
     let account = &work.account;
     let (knows_more, others) = news(work, to);
     // Whoever may tell everyone at home here may also tell some of them.
@@ -964,12 +993,13 @@ async fn sharing(
     }
     let who = listed(&who);
     let question = question(&who);
-    let plan = consent::Plan { who: &who, what: &format!("{question}\n{details}"), is_question: false, knows_more };
+    let plan =
+        consent::Plan { who: &who, what: &format!("{question}\n{details}\n{code}"), is_question: false, knows_more };
     if consent::is_wanted(work, to, &plan).await? {
         return Ok(None);
     }
     let keys = others.iter().map(|spot| spot.key(account)).collect();
-    Ok(Some(Request { keys, question, details, can_always: false, always: None }))
+    Ok(Some(Request { keys, question, details, code, ..Request::default() }))
 }
 
 /// Those of these places where something from this conversation would be news to somebody. True if it knows more that they

@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Global, MouseButton, Pixels, SharedString, Task, Window, WindowId, div, px, rgb};
 use hub_client::{Error, Session};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText, motion::Appears, passing, shortcut};
+use uuid::Uuid;
 
 use crate::{Account, failure, online, windows::last_window};
 
@@ -71,6 +72,12 @@ where
 {
     can_undo(back, cx);
     say(words.into(), Offers::Undo, cx);
+}
+
+/// The same for something that somebody deleted and that Activity keeps for a while. `change` is the one that deleted it.
+pub fn can_restore(words: &str, change: Uuid, cx: &mut App) {
+    let restore = move |session: Session| async move { session.undo_change(change).await.map(drop) };
+    gone(format!("{words}. You can restore it in Activity for 30 days"), restore, cx);
 }
 
 /// Says that something did not work, for what has no place of its own to say it. `what` is a sentence.

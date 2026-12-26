@@ -4,11 +4,12 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{
-    Account, Loaded, Offer, OtherHomes, ToShare, access_words, ask_file, failure, online, share, visible_to, who,
+    Account, Loaded, Offer, OtherHomes, ToShare, access_words, ask_file, can_restore, failure, online, share,
+    visible_to, who,
 };
 use hub_client::{
     Session,
-    protocol::{Audience, calendar::*, colors, homes::CALENDARS},
+    protocol::{Audience, calendar::*, changes::DeletedBy, colors, homes::CALENDARS},
 };
 use hub_repeat_ui::special;
 use hub_ui::{
@@ -266,7 +267,19 @@ impl CalendarEditor {
         let Some(id) = self.existing.as_ref().map(|calendar| calendar.id) else { return };
         let session = Account::session(cx);
         let call = async move { session.delete_calendar(id).await };
-        self.run(call, |_, (), window, cx| close_dialog(window, cx), window, cx);
+        let comes_back = !self.is_from_elsewhere();
+        let done = move |_: &mut Self, DeletedBy { change }: DeletedBy, window: &mut Window, cx: &mut Context<Self>| {
+            close_dialog(window, cx);
+            if comes_back {
+                can_restore("Calendar deleted", change, cx);
+            }
+        };
+        self.run(call, done, window, cx);
+    }
+
+    /// The hub only shows it, and can't restore the connection to it.
+    fn is_from_elsewhere(&self) -> bool {
+        matches!(self.content, CalendarContent::Shared { .. } | CalendarContent::Connected { .. })
     }
 
     /// What was picked has an icon of its own, such as the moon.
@@ -669,15 +682,9 @@ impl CalendarEditor {
         let style = cx.style();
         let is_theirs = matches!(self.content, CalendarContent::Shared { .. });
         if self.deleting {
-            let words = match self.content {
-                CalendarContent::Events => "This deletes the calendar and all its events for everyone.",
-                CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => {
-                    "This removes the calendar from the hub. The original isn't affected."
-                }
-                CalendarContent::Shared { .. } => {
-                    "This hides the calendar for everyone at home. The original isn't affected."
-                }
-                _ => "This removes the calendar. The events in it aren't deleted.",
+            let words = match is_theirs {
+                true => "This hides the calendar for everyone at home. The original isn't affected.",
+                false => "This removes the calendar from the hub. The original isn't affected.",
             };
             let yes = Button::new("really", if is_theirs { "Hide" } else { "Delete" })
                 .kind(Kind::Danger)
@@ -698,9 +705,14 @@ impl CalendarEditor {
         let delete = self.existing.is_some().then(|| {
             Button::new("delete", if is_theirs { "Hide" } else { "Delete" })
                 .kind(Kind::Danger)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.deleting = true;
-                    cx.notify();
+                .busy(self.busy)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.is_from_elsewhere() {
+                        this.deleting = true;
+                        cx.notify();
+                    } else {
+                        this.delete(window, cx);
+                    }
                 }))
                 .into_any_element()
         });

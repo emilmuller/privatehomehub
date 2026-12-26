@@ -78,7 +78,7 @@ const DRAFTS_AGAIN: Duration = Duration::from_secs(12);
 
 /// What is beside the places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Here {
+pub enum Here {
     /// What the assistant does with the mail.
     Assistant,
     In(Place),
@@ -362,7 +362,7 @@ impl MailPage {
     }
 
     /// Shows the conversations of a place, and the keys go to them.
-    fn go_to(&mut self, here: Here, mailbox: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn go_to(&mut self, here: Here, mailbox: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         self.look_at(here, mailbox, window, cx);
         self.keys.focus(window, cx);
     }

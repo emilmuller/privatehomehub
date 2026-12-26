@@ -298,7 +298,7 @@ seccompiler = "0.5.0"
 self-replace = "1.5.1"
 semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
 sonora = "0.3.0"
 # Only while building, to collect the licenses of everything that others made.
