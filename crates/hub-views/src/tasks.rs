@@ -1,7 +1,7 @@
 //! When a task of the assistant does its work and what that costs, in words.
 
 use hub_protocol::ai::{AnswerWatch, Passing, PersonWatch, Schedule, TaskRun, Watch, When};
-use hub_words::{Region, capital, listed};
+use hub_words::{Region, capital, dollars, listed};
 use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
 
 /// When it works, such as `Weekdays at 07:00 · Next on Thursday at 07:00`.
@@ -53,10 +53,8 @@ pub fn when(schedule: &Schedule, now: &ZonedDateTime, region: &Region) -> String
 /// Who works on it, since when, and what that costs, such as `Last worked on it an hour ago · Haiku · $0.12 in 30 days`.
 pub fn worked(schedule: &Schedule, now: &ZonedDateTime, region: &Region) -> String {
     let last = schedule.last_at.map(|at| format!("Last run {}", region.ago(at, now)));
-    let cost = schedule.dollars.filter(|dollars| *dollars > 0.).map(|dollars| match dollars {
-        ..0.01 => "less than $0.01 in the last 30 days".into(),
-        _ => format!("${dollars:.2} in the last 30 days"),
-    });
+    let cost =
+        schedule.dollars.filter(|dollars| *dollars > 0.).map(|spent| format!("{} in the last 30 days", dollars(spent)));
     [last, schedule.model.clone(), cost].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 

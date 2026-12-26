@@ -89,7 +89,7 @@ pub use audience::{
 };
 pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
-pub use changed::{change_details, changed_things, told, turn_back};
+pub use changed::{change_details, changed_things, turn_back};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use each::{each, each_of};

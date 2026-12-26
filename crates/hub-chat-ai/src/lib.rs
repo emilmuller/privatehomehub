@@ -79,6 +79,8 @@ struct Inner {
     rooms: Slow<HashMap<Uuid, AiRoom>>,
     /// What each chat showed of what is kept from it, the last time that was compared with what is.
     shown: Slow<HashMap<Uuid, Shown>>,
+    /// Voice messages that it is listening to right now.
+    ears: Mutex<HashSet<Uuid>>,
 }
 
 impl ChatAi {
@@ -102,7 +104,9 @@ impl ChatAi {
             Messenger::open(post, &file, address, device, &key).context("the AI's chats cannot be opened")?;
         let rooms = messages.ai_rooms().await?.into_iter().map(|room| (room.chat, room)).collect();
         let (busy, turns, rooms, shown) = (Mutex::default(), Mutex::default(), Slow::new(rooms), Slow::default());
-        let this = Self(Arc::new(Inner { messenger, messages, me, agents, vault, live, busy, turns, rooms, shown }));
+        let ears = Mutex::default();
+        let inner = Inner { messenger, messages, me, agents, vault, live, busy, turns, rooms, shown, ears };
+        let this = Self(Arc::new(inner));
         this.0.agents.join(Arc::new(shared::SharedChats::new(&this)));
         Ok(this)
     }
@@ -111,7 +115,8 @@ impl ChatAi {
     pub async fn work(self) {
         let (spoken, kept) = (self.0.agents.spoken(), self.0.agents.hear_what_is_kept());
         self.resume().await;
-        tokio::join!(self.0.messenger.run(), self.keep_up(), self.listen(), self.pass_on(spoken), self.minutes(kept));
+        let (letters, spoken, kept) = (self.0.messenger.run(), self.pass_on(spoken), self.minutes(kept));
+        tokio::join!(letters, self.keep_up(), self.listen(), spoken, kept, self.catch_up());
     }
 
     async fn keep_up(&self) {
