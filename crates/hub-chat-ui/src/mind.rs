@@ -17,14 +17,14 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Notice, Picked, Reachable, RightClickMenu, Segmented, StyledText, Tone,
-    heading, page, row,
+    edges, heading, page, row,
 };
 use uuid::Uuid;
 
 use crate::{
     assistant::Assistant,
     autonomy::HowMuch,
-    jobs::{edges, nothing},
+    jobs::nothing,
     naming::Naming,
     setup::{self, OWN_MODELS, Setup},
     skill,

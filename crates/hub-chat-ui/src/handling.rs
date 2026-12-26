@@ -25,12 +25,12 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Card, DetailRows, Icon, Kind, StyledText, go_on_with, on_off, progress_ring,
-    row, smooth,
+    ActiveStyle, AssistantIcon, Button, Card, DetailRows, Icon, Kind, StyledText, edges, go_on_with, on_off,
+    progress_ring, row, smooth,
 };
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, jobs::edges, made::name_of, model_input, page, tasks::words::changes};
+use crate::{assistant::Assistant, made::name_of, model_input, page, tasks::words::changes};
 
 /// More of it only shows on request.
 const AT_FIRST: usize = 6;

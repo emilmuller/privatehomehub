@@ -190,6 +190,14 @@ pub fn plate(picture: impl IntoElement, color: Hsla) -> gpui_kit::Div {
     front(picture).rounded(FRONT * 0.26).bg(color)
 }
 
+/// The light under the pointer has the corners of the card, where the row touches them.
+pub fn edges<E: Styled>(row: E, is_first: bool, is_last: bool, style: &Style) -> E {
+    let round = |row: E, is_there: bool, with: fn(E, Pixels) -> E| {
+        if is_there { with(row, style.metrics.card_radius) } else { row }
+    };
+    round(round(row, is_first, |row, radius| row.rounded_t(radius)), is_last, |row, radius| row.rounded_b(radius))
+}
+
 /// Something that somebody else made, such as an app or a service, as a rounded tile with its first letter. The same name
 /// always gets the same colour. The hub draws no logos of others.
 pub fn letter_tile(name: &str, size: Pixels, cx: &App) -> impl IntoElement + use<> {
