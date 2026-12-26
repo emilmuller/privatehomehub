@@ -21,7 +21,7 @@ use hub_client::{
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
     StyledText, Tone, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row, menu,
-    motion::Rise, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth, wide,
+    motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth, wide,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -718,7 +718,7 @@ impl Messages {
                     true => portrait,
                     false => portrait.note(contact.home.clone()),
                 };
-                div().child(portrait).rise(("portrait", turn), turn + 1)
+                div().child(portrait).appears(("portrait", turn))
             });
         let people: Vec<_> = people.collect();
         div()

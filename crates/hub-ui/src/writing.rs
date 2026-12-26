@@ -1,19 +1,23 @@
 //! Where people write a message. As in macOS it is not one box: a round button for what goes along, the field, and a round
 //! button that sends it float beside each other, each on a glass of its own.
 
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 
-use gpui_kit::base::motion::{Transition, transition};
+use gpui_kit::base::motion::transition;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Div, Pixels, Role, SharedString, Window, div, px};
+use gpui_kit::{App, ClickEvent, Div, Pixels, Posed, Role, SharedString, Window, div, px};
 
-use crate::{ActiveStyle, Icon, Style, frame::bare_tool, glass::capsule, progress_ring_on};
+use crate::{
+    ActiveStyle, Icon, Style,
+    frame::bare_tool,
+    glass::capsule,
+    motion::{Appears, Moves as _, TINT},
+    progress_ring_on,
+};
 
 /// Between the buttons and the field.
 const GAP: Pixels = px(8.);
-/// How long the button takes to light up.
-const LIGHTS_UP: Duration = Duration::from_millis(140);
 
 /// How high one line is, with the buttons beside it.
 pub fn writing_height(style: &Style) -> Pixels {
@@ -40,10 +44,11 @@ pub fn writing_line(text: impl IntoElement, style: &Style) -> Div {
 
 /// A round button beside the field, on the same glass. `tool` is a [`Button`](crate::Button) with only an icon, or a menu
 /// that opens from one.
-pub fn writing_tool(tool: impl IntoElement + 'static, there: f32, cx: &App) -> Div {
+pub fn writing_tool(tool: impl IntoElement + 'static, there: f32, cx: &App) -> Posed {
     let height = writing_height(&cx.style());
     let ground = div().absolute().inset_0().opacity(there).child(capsule(height / 2.));
-    div().relative().flex_none().size(height).occlude().child(ground).child(div().relative().child(bare_tool(tool)))
+    let whole = div().relative().flex_none().size(height).occlude().child(ground);
+    whole.child(div().relative().child(bare_tool(tool))).swells("writing-tool")
 }
 
 /// What the round button after the field does right now.
@@ -103,8 +108,7 @@ impl RenderOnce for SendButton {
         let style = cx.style();
         let c = &style.colors;
         let height = writing_height(&style);
-        let mut glides =
-            |id, is_on| transition(id, if is_on { 1.0_f32 } else { 0. }, Transition::new(LIGHTS_UP), window, cx);
+        let mut glides = |id, is_on| transition(id, if is_on { 1.0_f32 } else { 0. }, TINT.transition(), window, cx);
         let (lit, stops) = (glides("send-lit", sends.is_lit()), glides("send-stops", sends == Sends::Stop));
         let color = match sends {
             Sends::Nothing => c.text_disabled,
@@ -135,9 +139,13 @@ impl RenderOnce for SendButton {
             .child(whole().opacity(there).child(capsule(height / 2.)))
             .child(whole().opacity(lit).bg(c.accent))
             .when(!matches!(sends, Sends::Nothing | Sends::Soon), |this| {
-                let over = if sends.is_lit() { gpui_kit::white().opacity(0.12) } else { c.subtle_hover };
+                let (over, pressed) = match sends.is_lit() {
+                    true => (gpui_kit::white().opacity(0.12), gpui_kit::black().opacity(0.14)),
+                    false => (c.subtle_hover, c.subtle_pressed),
+                };
+                let light = whole().opacity(0.).bg(over).group_hover("send", |this| this.opacity(1.));
                 this.group("send")
-                    .child(whole().opacity(0.).bg(over).group_hover("send", |this| this.opacity(1.)))
+                    .child(light.id("light").group_active("send", |this| this.opacity(1.).bg(pressed)))
                     .on_click(move |event, window, cx| {
                         cx.stop_propagation();
                         on_click(event, window, cx);
@@ -145,5 +153,6 @@ impl RenderOnce for SendButton {
             })
             .child(middle().opacity(1. - stops).child(sign))
             .child(middle().opacity(stops).child(div().size(px(11.)).rounded(px(3.)).bg(c.on_accent)))
+            .swells("send-glass")
     }
 }

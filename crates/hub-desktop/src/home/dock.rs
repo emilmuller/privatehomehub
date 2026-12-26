@@ -12,7 +12,9 @@ use gpui_kit::{
     SharedString, SpringConfig, Window, WindowId, canvas, div, point, px, size,
 };
 use hub_app::{arrange, is_arranged, on_arrangement};
-use hub_ui::{ActiveStyle, AppIcon, Launcher, Pose, Spring, Springs, StyledText, motion::GLIDE, open_menu, over_photo};
+use hub_ui::{
+    ActiveStyle, AppIcon, Launcher, Pose, Spring, Springs, StyledText, motion::USUAL_SPRING, open_menu, over_photo,
+};
 
 use super::ground;
 use crate::{
@@ -162,7 +164,7 @@ impl Dock {
                 moves.lift.push(HOP);
             }
             // An icon between two pixels is not sharp.
-            let left = springs.send(&mut moves.left, to.round(), GLIDE, 0.2);
+            let left = springs.send(&mut moves.left, to.round(), USUAL_SPRING, 0.2);
             let lift = springs.send(&mut moves.lift, 0., HOPS, 0.3);
             moves.waits = if springs.is_still() { 0. } else { (moves.waits - springs.since()).max(0.) };
             let light = if moves.waits > 0. {

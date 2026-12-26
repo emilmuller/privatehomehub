@@ -78,6 +78,8 @@ pub enum Set {
     /// Emails that it writes for somebody.
     Letters,
     HeldOutLetters,
+    /// Big jobs, to compare models and see when helpers pay off. There are none to hold out.
+    Teams,
     All,
 }
 
@@ -110,6 +112,8 @@ pub enum Place {
     Keeper,
     /// Where somebody writes an email.
     Letters,
+    /// The assistant, with a job that is big enough for several.
+    Teams,
 }
 
 impl Set {
@@ -143,6 +147,7 @@ impl Set {
             Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
             Self::Letters => place == Place::Letters && !task.held_out,
             Self::HeldOutLetters => place == Place::Letters && task.held_out,
+            Self::Teams => place == Place::Teams,
             Self::All => true,
         }
     }
@@ -697,8 +702,7 @@ pub fn press(act: &Act, values: Value, state: &serde_json::Map<String, Value>) -
         act: serde_json::from_value(act).ok(),
         state: state.clone(),
         time_zone: Some(TIME_ZONE.into()),
-        on: None,
-        always: None,
+        ..Touch::default()
     })
 }
 

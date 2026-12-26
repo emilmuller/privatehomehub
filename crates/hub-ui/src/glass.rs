@@ -36,7 +36,9 @@ pub struct Glass {
 }
 
 /// The edge of all glass, which gets narrower where that is small. Measured on a widget of macOS 27.
-const EDGE: Edge = Edge { width: 16., bends: 20., apart: 0.06, shine: 1. };
+const EDGE: Edge = Edge { width: 16., most: 0.4, bends: 20., apart: 0.06, shine: 1. };
+/// A lens is hollow, so that what is behind it looks smaller. Measured on the switch of macOS 27 while it's pressed.
+const LENS: Edge = Edge { width: 12., most: 0.75, bends: -8.5, apart: 0., shine: 1. };
 
 /// Where somebody touches the glass, from its upper left corner, and how much, from 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,8 +90,8 @@ impl Glass {
         self
     }
 
-    /// A lens without any blur, for something small that lies over what it is about, such as the light on the picked one
-    /// of a few. Words behind it stay as they are, so it has none on it.
+    /// A lens without any blur, for something small that lies over what it is about, such as the knob of a switch while
+    /// somebody holds it. It has no words on it.
     pub fn clear(mut self) -> Self {
         self.is_clear = true;
         self
@@ -153,7 +155,7 @@ impl Glass {
             ground: parts(ground),
             range,
             through,
-            edge: EDGE.times(unit),
+            edge: if self.is_clear { LENS } else { EDGE }.times(unit),
             outline: if style.dark { 0.3 } else { 0.08 },
             sides: 0.6 * clear,
             shadow: self.shadow(unit, style.dark),

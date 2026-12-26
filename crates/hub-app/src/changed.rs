@@ -2,17 +2,19 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, HighlightStyle, Pixels, SharedString, StrikethroughStyle, StyledText as Marked,
-    Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, HighlightStyle, ListAlignment, ListState, Pixels, SharedString,
+    StrikethroughStyle, StyledText as Marked, Window, div, list, px,
 };
 use hub_client::{
     Error, Session,
-    protocol::changes::{Change, ChangedThing, Field, How, Said},
+    protocol::changes::{CHANGES, Change, ChangedThing, Field, How, Said},
 };
-use hub_ui::{ActiveStyle, Button, Colors, Icon, Kind, Region, StyledText, pt, region};
+use hub_ui::{
+    ActiveStyle, Button, Colors, Icon, Kind, Region, StyledText, dialog_room, open_beside, pt, region, with_bar,
+};
 use uuid::Uuid;
 
-use crate::{Account, icon_of_kind, words::capital};
+use crate::{Account, Loaded, icon_of_kind, words::capital};
 
 /// Wide enough for the names that most fields have, so that what they say begins at the same place.
 fn names_wide() -> Pixels {
@@ -25,47 +27,77 @@ const FADED: f32 = 0.4;
 /// Every thing with all that is different about it. `more` is how many there are besides those.
 pub fn changed_things(things: &[ChangedThing], more: usize, cx: &App) -> Div {
     let style = cx.style();
+    let more = (more > 0).then(|| {
+        let words = format!("And {more} more");
+        div().pl(px(26.)).text_caption(&style).text_color(style.colors.text_secondary).child(words)
+    });
+    div().flex().flex_col().gap(px(10.)).children(things.iter().map(|thing| changed_thing(thing, cx))).children(more)
+}
+
+fn changed_thing(thing: &ChangedThing, cx: &App) -> Div {
+    let style = cx.style();
     let c = &style.colors;
-    let things = things.iter().map(|thing| {
-        let how = match thing.how {
-            How::Added => "Added",
-            How::Changed => "Changed",
-            How::Deleted => "Deleted",
-        };
-        let name = if thing.name.is_empty() { capital(&thing.kind) } else { thing.name.clone() };
-        let fields = thing.fields.iter().map(|field| {
-            div()
-                .flex()
-                .gap(px(10.))
-                .text_caption(&style)
-                .child(div().flex_none().min_w(names_wide()).text_color(c.text_tertiary).child(field.name.clone()))
-                .child(div().flex_1().min_w_0().text_color(c.text).child(marked(field, region(), c)))
-        });
+    let how = match thing.how {
+        How::Added => "Added",
+        How::Changed => "Changed",
+        How::Deleted => "Deleted",
+    };
+    let name = if thing.name.is_empty() { capital(&thing.kind) } else { thing.name.clone() };
+    let fields = thing.fields.iter().map(|field| {
         div()
             .flex()
             .gap(px(10.))
-            .child(icon_of_kind(&thing.kind).size(px(16.)).mt(px(2.)).text_color(c.text_secondary))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(8.))
-                            .child(div().min_w_0().text_body(&style).child(name))
-                            .child(div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(how)),
-                    )
-                    .children(fields),
-            )
+            .text_caption(&style)
+            .child(div().flex_none().min_w(names_wide()).text_color(c.text_tertiary).child(field.name.clone()))
+            .child(div().flex_1().min_w_0().text_color(c.text).child(marked(field, region(), c)))
     });
-    let more = (more > 0)
-        .then(|| div().pl(px(26.)).text_caption(&style).text_color(c.text_secondary).child(format!("And {more} more")));
-    div().flex().flex_col().gap(px(10.)).children(things.collect::<Vec<_>>()).children(more)
+    let head = div()
+        .flex()
+        .items_baseline()
+        .gap(px(8.))
+        .child(div().min_w_0().text_body(&style).child(name))
+        .child(div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(how));
+    div()
+        .flex()
+        .gap(px(10.))
+        .child(icon_of_kind(&thing.kind).size(px(16.)).mt(px(2.)).text_color(c.text_secondary))
+        .child(div().flex().flex_col().flex_1().min_w_0().gap(px(2.)).child(head).children(fields))
+}
+
+/// One change with everything that it changed, which can be hundreds of files.
+struct WholeChange {
+    change: Loaded<Change>,
+    list: ListState,
+}
+
+impl WholeChange {
+    fn new(id: Uuid, cx: &mut Context<Self>) -> Self {
+        Loaded::follow(
+            cx,
+            &[CHANGES],
+            |this: &mut Self| &mut this.change,
+            move |session| async move { session.change(id).await },
+        );
+        Self { change: Loaded::Loading, list: ListState::new(0, ListAlignment::Top, px(400.)) }
+    }
+}
+
+impl Render for WholeChange {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let height = dialog_room(window, cx).height.min(px(560.));
+        let Some(change) = self.change.ready() else {
+            return div().h(height).child(self.change.show(cx, |_| div().into_any_element()));
+        };
+        let count = change.things.len();
+        if self.list.item_count() != count {
+            self.list.reset(count);
+        }
+        let row = cx.processor(|this: &mut Self, at: usize, _, cx| {
+            let thing = this.change.ready().and_then(|change| change.things.get(at));
+            div().pb(px(12.)).pr(px(14.)).children(thing.map(|thing| changed_thing(thing, cx))).into_any_element()
+        });
+        div().h(height).child(with_bar(list(self.list.clone(), row).size_full(), &self.list))
+    }
 }
 
 /// All that is different after a change, with the way back for whoever may go it. `turn` undoes it, or does it again.
@@ -88,12 +120,22 @@ pub fn change_details(
         };
         div().pl(px(26.)).text_caption(&style).text_color(style.colors.text_secondary).child(words)
     });
-    let things = changed_things(&change.things, change.more, cx);
+    let things = changed_things(&change.things, 0, cx);
+    let all = (change.more > 0).then(|| {
+        let id = change.id;
+        let words = format!("Show all {}", change.things.len() + change.more);
+        let all = Button::new(SharedString::from(format!("all-{id}")), words).kind(Kind::Subtle).on_click(
+            move |_, window, cx| {
+                open_beside("Changes", px(620.), move |_, cx| cx.new(|cx| WholeChange::new(id, cx)), window, cx);
+            },
+        );
+        div().flex().pl(px(14.)).child(all)
+    });
     div()
         .flex()
         .items_start()
         .gap(px(12.))
-        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(things).children(undone))
+        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(things).children(all).children(undone))
         .children(button)
         .into_any_element()
 }

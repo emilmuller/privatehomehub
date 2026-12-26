@@ -25,7 +25,7 @@ use crate::{
     high,
     icon::SizedIcon,
     logo,
-    motion::{GLIDE, mix},
+    motion::{Appears, USUAL_SPRING, mix},
     page::PAGE_EDGE,
     pull::{pull_edge, stop_pulling},
     spring::{Spring, Springs},
@@ -131,7 +131,7 @@ pub fn set_tabs(
 fn tab_row(window: &mut Window, cx: &mut App) -> Option<Div> {
     let (draw, open) = tab_row_of(window, cx)?.draw(cx, |row, cx| {
         row.springs.begin(cx);
-        let open = row.springs.send(&mut row.height, f32::from(row.is_open), GLIDE, 0.004).clamp(0., 1.);
+        let open = row.springs.send(&mut row.height, f32::from(row.is_open), USUAL_SPRING, 0.004).clamp(0., 1.);
         row.springs.end(window);
         (row.draw.clone(), open)
     });
@@ -255,6 +255,7 @@ struct Tool {
     is_quiet: bool,
     /// How wide it would like to be, for one that makes room for the title.
     width: Option<Pixels>,
+    id: Option<ElementId>,
 }
 
 impl Tool {
@@ -263,7 +264,9 @@ impl Tool {
         let (button, menu) = (it.downcast_ref::<Button>(), it.downcast_ref::<Menu>());
         let is_quiet = button.is_some_and(Button::is_quiet) || menu.is_some_and(Menu::is_quiet);
         let is_colored = button.is_some_and(Button::is_colored);
-        let is_on_ground = !is_colored && (button.is_some() || menu.is_some() || it.is::<Segmented>());
+        let views = it.downcast_ref::<Segmented>();
+        let id = button.map(Button::id).or(menu.map(Menu::id)).or(views.map(Segmented::id)).cloned();
+        let is_on_ground = !is_colored && (button.is_some() || menu.is_some() || views.is_some());
         let draw = |mut tool: T, in_group| {
             let it: &mut dyn Any = &mut tool;
             if let Some(button) = it.downcast_mut::<Button>() {
@@ -275,7 +278,12 @@ impl Tool {
             }
             tool.into_any_element()
         };
-        Self { draw: Box::new(move |in_group| draw(tool, in_group)), is_on_ground, is_quiet, width: None }
+        Self { draw: Box::new(move |in_group| draw(tool, in_group)), is_on_ground, is_quiet, width: None, id }
+    }
+
+    /// What the ground of a group is called that begins with this.
+    fn ground(&self) -> Option<ElementId> {
+        self.id.clone().map(|id| (id, "ground").into())
     }
 }
 
@@ -283,6 +291,7 @@ impl Tool {
 /// steps back and forward.
 fn group(tools: Vec<Tool>, is_parted: bool, style: &Style) -> Div {
     let height = style.metrics.tool_height;
+    let id = tools[0].ground().unwrap_or_else(|| "ground".into());
     let mut drawn = Vec::new();
     for tool in tools {
         if is_parted && !drawn.is_empty() {
@@ -291,7 +300,8 @@ fn group(tools: Vec<Tool>, is_parted: bool, style: &Style) -> Div {
         drawn.push((tool.draw)(true));
     }
     let ground = div().relative().flex().flex_none().items_center().h(height).rounded(height / 2.);
-    ground.on_glass(capsule(height / 2.)).child(div().relative().flex().items_center().gap(px(1.)).children(drawn))
+    let tools = div().relative().flex().items_center().gap(px(1.)).children(drawn);
+    div().flex_none().child(ground.on_glass(capsule(height / 2.)).child(tools).swells(id))
 }
 
 /// Tools in their order. Icons next to each other are a group, and everything else has a ground of its own.
@@ -304,7 +314,14 @@ fn tools(tools: Vec<Tool>, cx: &App) -> Vec<Div> {
             _ => groups.push((tool.is_quiet, vec![tool])),
         }
     }
-    let alone = |tools: Vec<Tool>| div().flex_none().children(tools.into_iter().map(|tool| (tool.draw)(false)));
+    let alone = |tools: Vec<Tool>| {
+        let tools = tools.into_iter().map(|tool| match tool.ground() {
+            // A button with a color is its own piece of glass.
+            Some(id) if !tool.is_on_ground => (tool.draw)(false).swells(id).into_any_element(),
+            _ => (tool.draw)(false),
+        });
+        div().flex_none().children(tools)
+    };
     let draw = |tools: Vec<Tool>| match tools[0].width {
         Some(width) => alone(tools).flex_shrink(1000.).w(width).min_w(LEAST_TO_SEARCH),
         None if tools.iter().all(|tool| tool.is_on_ground) => group(tools, false, &style),
