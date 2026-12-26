@@ -4,14 +4,12 @@
 mod common;
 
 use std::{
-    net::SocketAddr,
     path::Path,
-    process::Stdio,
     sync::Mutex,
     time::{Duration, Instant},
 };
 
-use common::{TestHub, family, form, people::Person};
+use common::{TestHub, family, form, people::Person, program::Program};
 use futures::StreamExt;
 use hub_calls::{CallView, Caller, Ending, Setup, Stage};
 use hub_client::{
@@ -19,13 +17,7 @@ use hub_client::{
     messenger::{ChatKind, Wish},
     protocol::{HubLink, chats::GoingCall},
 };
-use tempfile::TempDir;
-use tokio::{
-    io::{AsyncBufReadExt, BufReader},
-    process::{Child, Command},
-    runtime::Handle,
-    sync::mpsc::UnboundedReceiver,
-};
+use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
 use uuid::Uuid;
 
 struct Phone {
@@ -286,71 +278,6 @@ async fn somebody_calls_home_from_elsewhere() {
     }
     drop((at_emil, at_anna, at_kari, emil, anna, kari));
     tokio::join!(async { hub.running.stop().await.unwrap() }, async { other.running.stop().await.unwrap() });
-}
-
-/// A hub as people run it, which can go off at any moment.
-struct Program {
-    data: TempDir,
-    listen: SocketAddr,
-    running: Child,
-}
-
-impl Program {
-    fn command(data: &Path) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_homehub-server"));
-        command.arg("--data").arg(data).env("HOMEHUB_LOG", "info,sqlx=warn");
-        command
-    }
-
-    /// Answers when the hub is ready.
-    async fn run(data: &Path, listen: SocketAddr) -> Child {
-        let mut command = Self::command(data);
-        command.args([
-            "--homes-only-here",
-            "--guests-only-here",
-            "--unlisted",
-            "--no-photo-search",
-            "--no-photo-reading",
-        ]);
-        command.args(["--apps-listen", "127.0.0.1:0", "--listen", &listen.to_string()]);
-        command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-        let mut running = command.spawn().unwrap();
-        let mut log = BufReader::new(running.stderr.take().unwrap()).lines();
-        let mut last = String::new();
-        while !last.contains("The hub is running") {
-            last = log.next_line().await.unwrap().unwrap_or_else(|| panic!("the hub did not start: {last}"));
-        }
-        // It has to be able to say more.
-        tokio::spawn(async move { while let Ok(Some(_)) = log.next_line().await {} });
-        running
-    }
-
-    async fn start() -> (Self, HubLink) {
-        let data = tempfile::tempdir().unwrap();
-        let mut running = Self::run(data.path(), "127.0.0.1:0".parse().unwrap()).await;
-        let mut says = BufReader::new(running.stdout.take().unwrap()).lines();
-        let link: HubLink = loop {
-            if let Ok(link) = says.next_line().await.unwrap().unwrap().parse() {
-                break link;
-            }
-        };
-        let listen = link.addresses[0].parse().unwrap();
-        (Self { data, listen, running }, link)
-    }
-
-    /// Nobody hears a goodbye.
-    async fn goes_off(&mut self) {
-        self.running.kill().await.unwrap();
-    }
-
-    async fn is_back(&mut self) {
-        self.running = Self::run(self.data.path(), self.listen).await;
-    }
-
-    async fn stop(mut self) {
-        assert!(Self::command(self.data.path()).arg("stop").status().await.unwrap().success());
-        self.running.wait().await.unwrap();
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

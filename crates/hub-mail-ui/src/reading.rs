@@ -141,6 +141,8 @@ pub enum Wants {
     Change(Change),
     /// Its mails have been seen.
     Seen,
+    /// The assistant had marked this mail in it as read, but they would rather read it themselves.
+    Unread(Uuid),
     Sent(Uuid),
     /// Something that waits for its time should not leave after all, because somebody wants to change it.
     Edit(Uuid),
@@ -154,6 +156,11 @@ pub enum Wants {
 }
 
 impl EventEmitter<Wants> for Reading {}
+
+/// Whether the person has not seen all of it yet, also if the assistant has marked it as read for them.
+fn is_unseen(line: &ThreadLine) -> bool {
+    line.unread || line.read_by_assistant
+}
 
 /// The one to answer: the last that somebody else wrote.
 fn last_of(thread: &Thread) -> Option<Uuid> {
@@ -233,7 +240,7 @@ impl Reading {
         self.is_ahead = false;
         self.show_handled(cx);
         match &self.thread {
-            Loaded::Ready(thread) if thread.line.unread => cx.emit(Wants::Seen),
+            Loaded::Ready(thread) if is_unseen(&thread.line) => cx.emit(Wants::Seen),
             Loaded::Ready(_) => {}
             Loaded::Loading => self.coming = Some(Coming::new(cx)),
             // It may work now.
@@ -259,7 +266,15 @@ impl Reading {
         let thing = Thing::new(ThingKind::Mail, self.id);
         let assistant = Assistant::listening(cx);
         assistant.update(cx, |assistant, cx| assistant.read_about_thing(&thing, cx));
-        self.handled.get_or_insert_with(|| cx.new(|cx| Arrivals::about(thing, EMAIL, cx)));
+        let this = cx.weak_entity();
+        self.handled.get_or_insert_with(|| {
+            cx.new(|cx| {
+                Arrivals::about(thing, EMAIL, cx).marks_unread(move |mail, cx| {
+                    let _ = this.update(cx, |_, cx| cx.emit(Wants::Unread(mail)));
+                    Task::ready(Ok(()))
+                })
+            })
+        });
     }
 
     /// Asks for it, one time after the other. What is there already stays until the answer comes.
@@ -279,7 +294,7 @@ impl Reading {
                     Ok(thread) => {
                         let new = thread.mails.iter().filter(|mail| mail.unread).map(|mail| mail.id);
                         this.were_new.extend(new);
-                        if thread.line.unread && !this.is_ahead {
+                        if is_unseen(&thread.line) && !this.is_ahead {
                             cx.emit(Wants::Seen);
                         }
                         // Whoever came here from a search may have named one of its mails.

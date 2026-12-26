@@ -112,6 +112,7 @@ hub-export.workspace = true
 hub-import.workspace = true
 hub-line.workspace = true
 hub-local.workspace = true
+hub-conformance.workspace = true
 hub-passkey = { workspace = true, features = ["pretend"] }
 hub-pretend-mail.workspace = true
 hub-pretend-storage.workspace = true

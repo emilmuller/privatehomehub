@@ -70,7 +70,9 @@ impl Posts {
             // Nothing can be read from a photo alone.
             let answer = match text.is_empty() {
                 true => None,
-                false => self.ask(author, facts(&name, &text, &at.to_jiff().to_zoned_datetime(zone.clone()), &now)).await,
+                false => {
+                    self.ask(author, facts(&name, &text, &at.to_jiff().to_zoned_datetime(zone.clone()), &now)).await
+                }
             };
             let (until, why, by) = match answer.as_deref().map(|answer| read(answer, &now)) {
                 Some(Some((until, why))) => (Some(until.to_sqlx()), why, "assistant"),
