@@ -28,7 +28,7 @@ use windows::{
     core::{HRESULT, PCSTR, s, w},
 };
 
-use crate::Program;
+use crate::{Network, Program};
 
 type Create = unsafe extern "system" fn(*const c_void, u32, u32, *mut HANDLE) -> HRESULT;
 type Close = unsafe extern "system" fn(HANDLE);
@@ -142,7 +142,7 @@ const fn slot(number: u16) -> u16 {
 /// What Windows calls the specification, see `ProcessSecurityEnvironment.fbs`. The numbers are those of the fields there.
 fn rules(program: &Program) -> Vec<u8> {
     let rules = &mut FlatBufferBuilder::new();
-    let capabilities = match program.reaches_computer {
+    let capabilities = match program.network.is_some() {
         true => "registryRead,internetClient,networkLoopback",
         false => "registryRead",
     };
@@ -151,7 +151,7 @@ fn rules(program: &Program) -> Vec<u8> {
     let lists = paths(rules, on_the_way(&[&reads[..], &writes].concat()));
     let reads = paths(rules, reads.into_iter().filter(|place| !lies_in_one_of(place, &writes)).chain(&program.keeps));
     let writes = paths(rules, writes);
-    let network = network(rules, program.reaches_computer);
+    let network = network(rules, program.network.as_ref());
     let limits = JOB_OBJECT_UILIMIT_DESKTOP
         | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS
         | JOB_OBJECT_UILIMIT_EXITWINDOWS
@@ -181,13 +181,15 @@ fn paths<'a>(
     rules: &mut FlatBufferBuilder<'a>,
     places: impl IntoIterator<Item = impl AsRef<Path>>,
 ) -> Option<List<'a, &'a str>> {
-    let places: Vec<_> = places.into_iter().map(|place| rules.create_string(&place.as_ref().to_string_lossy())).collect();
+    let places: Vec<_> =
+        places.into_iter().map(|place| rules.create_string(&place.as_ref().to_string_lossy())).collect();
     (!places.is_empty()).then(|| rules.create_vector(&places))
 }
 
 /// Nothing, or only this computer.
-fn network(rules: &mut FlatBufferBuilder, reaches_computer: bool) -> Table {
-    let here = reaches_computer.then(|| {
+fn network(rules: &mut FlatBufferBuilder, network: Option<&Network>) -> Table {
+    let ports = network.map(|network| &network.ports[..]).filter(|ports| !ports.is_empty());
+    let here = ports.map(|ports| {
         let places = [("127.0.0.0", 8_u8), ("::1", 128)].map(|(address, length)| {
             let address = rules.create_string(address);
             let subnet = table(rules, |rules| {
@@ -197,7 +199,13 @@ fn network(rules: &mut FlatBufferBuilder, reaches_computer: bool) -> Table {
             table(rules, |rules| rules.push_slot_always(slot(0), subnet))
         });
         let places = rules.create_vector(&places);
-        let rule = table(rules, |rules| rules.push_slot_always(slot(0), places));
+        let ports: Vec<_> =
+            ports.iter().map(|port| table(rules, |rules| rules.push_slot_always(slot(1), *port))).collect();
+        let ports = rules.create_vector(&ports);
+        let rule = table(rules, |rules| {
+            rules.push_slot_always(slot(0), places);
+            rules.push_slot_always(slot(1), ports);
+        });
         rules.create_vector(&[rule])
     });
     let out = table(rules, |rules| {
@@ -206,7 +214,7 @@ fn network(rules: &mut FlatBufferBuilder, reaches_computer: bool) -> Table {
         }
     });
     // Together with the capability, this lets the two find each other on this computer, whoever of them has the server.
-    let peer = reaches_computer.then(|| rules.create_string("PrivateHomeHub"));
+    let peer = network.map(|_| rules.create_string("PrivateHomeHub"));
     table(rules, |rules| {
         rules.push_slot_always(slot(1), out);
         if let Some(peer) = peer {

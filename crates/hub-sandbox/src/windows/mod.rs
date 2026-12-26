@@ -10,7 +10,7 @@ use std::{
     fs::{File, OpenOptions},
     io,
     os::windows::{
-        ffi::OsStrExt,
+        ffi::{OsStrExt, OsStringExt},
         fs::OpenOptionsExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
@@ -124,7 +124,9 @@ pub fn start(program: &Program) -> io::Result<Running> {
     let walls = match environment::is_possible() {
         true => Walls::Environment(Environment::new(program)?),
         // It could not keep what it has to keep.
-        false if program.reaches_computer || !program.keeps.is_empty() => return Err(io::ErrorKind::Unsupported.into()),
+        false if program.network.is_some() || !program.keeps.is_empty() => {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         false => Walls::Container(Container::new(program)?),
     };
     let held = program.keeps.iter().map(|place| hold(place)).collect::<io::Result<_>>()?;
@@ -153,7 +155,7 @@ fn raw(handle: &OwnedHandle) -> HANDLE {
 /// `ProcThreadAttributeSecurityEnvironment`, as something that is given to Windows.
 const PROC_THREAD_ATTRIBUTE_SECURITY_ENVIRONMENT: u32 = 35 | 0x0002_0000;
 
-fn create(program: &Program, walls: &Walls, job: &OwnedHandle, its: &[OwnedHandle; 3]) -> Result<OwnedHandle> {
+fn create(program: &Program, walls: &Walls, job: &OwnedHandle, its: &[OwnedHandle; 3]) -> io::Result<OwnedHandle> {
     let its = its.each_ref().map(raw);
     let mut capabilities = SECURITY_CAPABILITIES::default();
     let mut capability;
@@ -169,10 +171,17 @@ fn create(program: &Program, walls: &Walls, job: &OwnedHandle, its: &[OwnedHandl
         }
     };
     let jobs = [raw(job)];
-    let file = HSTRING::from(program.file.as_os_str());
-    let folder = HSTRING::from(program.folder.as_os_str());
+    let mut variables = variables(&program.envs);
     let mut line = command_line(&program.file, &program.args);
-    let variables = variables(&program.envs);
+    let file = match walls {
+        Walls::Environment(_) => {
+            line = through_cmd(&line, &mut variables)?;
+            Path::new(&root()).join(r"System32\cmd.exe")
+        }
+        Walls::Container(_) => program.file.clone(),
+    };
+    let (file, folder) = (HSTRING::from(file.as_os_str()), HSTRING::from(program.folder.as_os_str()));
+    let variables = written(&variables);
     let mut size = 0;
     let mut made = PROCESS_INFORMATION::default();
     // SAFETY: Everything that is pointed to lives until the end of this function, and has the size that is given.
@@ -256,9 +265,37 @@ fn job(walls: &Walls) -> Result<OwnedHandle> {
     Ok(job)
 }
 
-/// What every program of Windows expects, and what this one was given. Each as `name=value`, in order, with nothing at
-/// the end.
-fn variables(own: &[(OsString, OsString)]) -> Vec<u16> {
+/// Windows gives a program in an environment other folders for temporary files, which nobody makes. So the right ones are
+/// set again from the inside, and only then does the program begin.
+fn through_cmd(line: &[u16], variables: &mut Variables) -> io::Result<Vec<u16>> {
+    /// cmd cuts what is longer.
+    const LONGEST: usize = 8000;
+    if line.len() > LONGEST {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "The command line is too long"));
+    }
+    // What stands between these marks is put in last, so nothing in it means anything to cmd.
+    let mut all = String::from("cmd.exe /v:on /d /c ");
+    for name in ["TEMP", "TMP", "LOCALAPPDATA"] {
+        let Some((_, value)) = variables.get(OsStr::new(name)).cloned() else { continue };
+        let again = format!("SANDBOX_{name}");
+        all.push_str(&format!("set {name}=!{again}!&&"));
+        variables.insert(OsString::from(&again), (again.into(), value));
+    }
+    all.push_str("!SANDBOX_START!");
+    let start = OsString::from_wide(line.strip_suffix(&[0]).unwrap_or(line));
+    variables.insert("SANDBOX_START".into(), ("SANDBOX_START".into(), start));
+    Ok(all.encode_utf16().chain([0]).collect())
+}
+
+/// By their names in capitals, because Windows does not care, but some programs do.
+type Variables = BTreeMap<OsString, (OsString, OsString)>;
+
+fn root() -> OsString {
+    std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())
+}
+
+/// What every program of Windows expects, and what this one was given.
+fn variables(own: &[(OsString, OsString)]) -> Variables {
     // Windows starts nothing in a container without the last ones, and then puts folders of the container there.
     const USUAL: [&str; 12] = [
         "SystemRoot",
@@ -274,17 +311,18 @@ fn variables(own: &[(OsString, OsString)]) -> Vec<u16> {
         "TEMP",
         "TMP",
     ];
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let mut path = root.clone();
+    let mut path = root();
     path.push(r"\System32;");
-    path.push(root);
+    path.push(root());
     let usual = USUAL.into_iter().filter_map(|name| Some((name.into(), std::env::var_os(name)?)));
     let all = usual.chain([("PATH".into(), path)]).chain(own.iter().cloned());
-    // Windows does not care whether a name is written in capitals, but some programs do.
-    let mut all: BTreeMap<OsString, _> = all.map(|(name, value)| (name.to_ascii_uppercase(), (name, value))).collect();
-    all.retain(|_, (_, value)| !value.is_empty());
+    all.map(|(name, value)| (name.to_ascii_uppercase(), (name, value))).collect()
+}
+
+/// Each as `name=value`, in order, with nothing at the end.
+fn written(variables: &Variables) -> Vec<u16> {
     let mut block = Vec::new();
-    for (name, value) in all.into_values() {
+    for (name, value) in variables.values() {
         block.extend(name.encode_wide().chain([u16::from(b'=')]).chain(value.encode_wide()).chain([0]));
     }
     block.push(0);

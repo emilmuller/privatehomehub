@@ -5,38 +5,22 @@ on:
 permissions:
   contents: read
 jobs:
-  trial:
+  sandbox:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm]
+        os: [windows-11-arm, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: trial
-        shell: pwsh
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: none
     steps:
       - uses: actions/checkout@v7
-      - run: |
-          cmd /c ver
-          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion') | Select-Object ProductName, DisplayVersion, CurrentBuild, UBR, EditionID | Format-List
-          Test-Path C:\Windows\System32\processmodel.dll
-          cargo --version
-      - run: cargo build
-        env:
-          RUSTUP_TOOLCHAIN: stable
-      - run: |
-          $tools = 'C:\homehub-trial\tools'
-          New-Item -ItemType Directory -Force $tools | Out-Null
-          $new = gh release list --repo git-for-windows/git-snapshots --limit 1 --json tagName --jq '.[0].tagName'
-          gh release view $new --repo git-for-windows/git-snapshots --json assets --jq '.assets[].name'
-          gh release download $new --repo git-for-windows/git-snapshots --pattern 'PortableGit-*arm64.7z.exe' --output $tools\portable.exe
-          & $tools\portable.exe -y "-o$tools\git" | Out-Null
-          Start-Sleep 20
-          & $tools\git\bin\bash.exe -c 'echo $BASH_VERSION; uname -a; git --version'
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - run: .\target\debug\trial.exe
-        env:
-          TRIAL_NEW_BASH: C:\homehub-trial\tools\git\bin\bash.exe
+      - run: cargo test --no-run -p hub-sandbox -p hub-shell -p hub-python
+      - run: cargo test -p hub-sandbox --no-fail-fast -- --nocapture --test-threads 1
+        if: ${{ !cancelled() }}
+      - run: cargo test -p hub-shell --no-fail-fast -- --nocapture --test-threads 1 --include-ignored
+        if: ${{ !cancelled() }}
+      - run: cargo test -p hub-python --no-fail-fast -- --nocapture --test-threads 1
+        if: ${{ !cancelled() }}

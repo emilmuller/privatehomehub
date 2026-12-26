@@ -45,6 +45,8 @@ hub-postgres = { path = "crates/hub-postgres" }
 hub-colors = { path = "crates/hub-colors" }
 hub-contacts = { path = "crates/hub-contacts" }
 hub-facts = { path = "crates/hub-facts" }
+hub-features = { path = "crates/hub-features" }
+hub-features-ui = { path = "crates/hub-features-ui" }
 hub-mail = { path = "crates/hub-mail" }
 hub-mail-ui = { path = "crates/hub-mail-ui" }
 hub-pretend-mail = { path = "crates/hub-pretend-mail" }
@@ -123,6 +125,7 @@ hub-runner-ui = { path = "crates/hub-runner-ui" }
 hub-astronomy = { path = "crates/hub-astronomy" }
 hub-astronomy-ui = { path = "crates/hub-astronomy-ui" }
 hub-sync = { path = "crates/hub-sync" }
+hub-shell = { path = "crates/hub-shell" }
 hub-sites = { path = "crates/hub-sites" }
 hub-sound = { path = "crates/hub-sound" }
 hub-sources = { path = "crates/hub-sources" }

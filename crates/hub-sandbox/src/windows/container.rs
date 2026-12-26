@@ -214,4 +214,3 @@ unsafe fn is_open(acl: *const ACL, to: &Sid, rights: u32) -> bool {
         is_there
     }
 }
-

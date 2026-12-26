@@ -41,10 +41,18 @@ pub struct Program {
     pub writes: Vec<PathBuf>,
     /// What is in those folders and stays as it is, where it is.
     pub keeps: Vec<PathBuf>,
-    /// Whether it reaches servers on this computer, and they reach it. It never reaches any other computer.
-    pub reaches_computer: bool,
+    /// It reaches nothing without it.
+    pub network: Option<Network>,
     /// Whether somebody writes something to it.
     pub has_stdin: bool,
+}
+
+/// Servers on this computer, because no other one can ever be reached. Everybody on this computer reaches the servers of
+/// the program itself.
+#[derive(Debug, Clone, Default)]
+pub struct Network {
+    /// Those outside of a sandbox that it reaches, such as a proxy.
+    pub ports: Vec<u16>,
 }
 
 pub type Input = Box<dyn AsyncWrite + Send + Unpin>;
