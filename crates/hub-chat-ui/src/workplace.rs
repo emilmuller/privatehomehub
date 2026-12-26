@@ -12,7 +12,7 @@ use hub_app::keep;
 use hub_client::protocol::ai::{Computer, computers::Ask};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, hands};
+use crate::{assistant::Assistant, hands, this_computer};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Workplace {
@@ -145,7 +145,7 @@ impl Workplace {
     /// The files and folders in it, those that were changed last first. Takes a moment on this computer.
     pub fn names(&self) -> Arc<Vec<String>> {
         match self.here("") {
-            Some(folder) => Arc::new(hub_local::names(&folder)),
+            Some(folder) => Arc::new(this_computer::names(&folder)),
             None => self.names.as_ref().map(|names| names.all.clone()).unwrap_or_default(),
         }
     }

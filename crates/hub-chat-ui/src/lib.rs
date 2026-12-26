@@ -19,8 +19,8 @@
 //! - `saved` is what it saved in the hub for an answer, and who can see that.
 //! - `folder` is the work in a folder, and `background` the commands that go on meanwhile. `changes` shows what is different
 //!   there afterwards, and `terminal` the commands.
-//! - `hands` is how the AI works on this computer, and how everything here asks for something on it or on another one that
-//!   the person has. `workplace` knows what is in such a folder, `browse` picks one, and `computers` is where people add
+//! - `hands` is how everything here asks for something on this computer or on another one that the person has.
+//!   `this_computer` is how the AI works on this one, with the page that it makes there beside the chat. `workplace` knows what is in such a folder, `browse` picks one, and `computers` is where people add
 //!   and remove their computers.
 //! - `setup` is where the owner chooses the models of the home, and who steps in when one does not answer.
 //! - [`bubble`] and [`days`] are what all chats look like, also those between people.
@@ -61,7 +61,6 @@ mod own_hands;
 mod page;
 mod places;
 mod planned;
-mod preview;
 mod project;
 mod saved;
 mod setup;
@@ -70,6 +69,8 @@ mod start;
 mod take_over;
 pub mod tasks;
 mod terminal;
+#[cfg_attr(target_family = "wasm", path = "this_computer_in_browser.rs")]
+mod this_computer;
 mod timeline;
 mod transcript;
 mod uses;
@@ -81,7 +82,7 @@ mod workplace;
 use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::App;
-use hub_app::{Create, Section, Taker, kept, offer_standing};
+use hub_app::{Create, Section, Seen, Taker, kept, offer_standing};
 use hub_ui::Icon;
 
 pub use assistant::Assistant;
@@ -100,6 +101,7 @@ pub use websites::Websites;
 /// Chats with the assistant, and the projects they belong to.
 pub const ASSISTANT: Section =
     Section::new("assistant", "Assistant", Icon::Assistant, |window, cx| Page::of(window, cx).into())
+        .seen(Seen::Each)
         .about("Ask questions and get things done")
         .size(1240., 820.)
         .comes_back()

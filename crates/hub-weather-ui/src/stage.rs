@@ -16,7 +16,8 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
     every_minute, front,
-    living::{ASIDE_GLASS, LivingSky, Look, UNFOLDS},
+    living::LivingSky,
+    look::{ASIDE_GLASS, Look, UNFOLDS},
     notes, strip, table,
     time::Time,
     week, weeks, words,
@@ -48,7 +49,7 @@ struct Held {
     is_drag: bool,
     /// How fast it goes, in pixels a second.
     speed: f32,
-    last: std::time::Instant,
+    last: hub_tasks::Instant,
 }
 
 pub struct Stage {
@@ -273,7 +274,7 @@ impl Stage {
             return;
         }
         let at = event.position.x;
-        self.held = Some(Held { began: at, at, is_drag: false, speed: 0., last: std::time::Instant::now() });
+        self.held = Some(Held { began: at, at, is_drag: false, speed: 0., last: hub_tasks::Instant::now() });
         cx.notify();
     }
 
@@ -286,7 +287,7 @@ impl Stage {
         let by = (at.x - held.at).as_f32();
         let passed = held.last.elapsed().as_secs_f32().max(0.004);
         held.speed += (by / passed - held.speed) * (passed / 0.05).min(1.);
-        (held.at, held.last) = (at.x, std::time::Instant::now());
+        (held.at, held.last) = (at.x, hub_tasks::Instant::now());
         self.slide(by);
         cx.notify();
     }

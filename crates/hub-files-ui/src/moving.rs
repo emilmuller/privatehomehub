@@ -1,14 +1,12 @@
 //! Photos that move. Only one of them does at a time.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{Context, RenderImage, Task};
 use hub_app::{Account, online};
 use hub_media::{Clip, MediaError};
 use hub_soundtrack::Soundtrack;
+use hub_tasks::Instant;
 use hub_ui::blue_first;
 use image::RgbaImage;
 use uuid::Uuid;
@@ -72,7 +70,7 @@ impl Pictures {
                 Some(film) => Ok::<_, MediaError>(film),
                 None => {
                     let video = Arc::new(session.motion(photo).await?.to_vec());
-                    let opened = tokio::task::spawn_blocking(move || {
+                    let opened = hub_tasks::spawn_blocking(move || {
                         Clip::open(video.to_vec(), most).map(|clip| Film { clip: Arc::new(clip), video })
                     });
                     opened.await.expect("opening does not panic")
@@ -81,7 +79,7 @@ impl Pictures {
             let sound = match &film {
                 Ok(film) if aloud => {
                     let video = film.video.clone();
-                    tokio::task::spawn_blocking(move || Soundtrack::of(video.to_vec())).await.ok().flatten()
+                    hub_tasks::spawn_blocking(move || Soundtrack::of(video.to_vec())).await.ok().flatten()
                 }
                 _ => None,
             };

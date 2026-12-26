@@ -10,12 +10,10 @@ use gpui_kit::{Context, Entity, Pixels, RenderImage, ScrollHandle, Size, Window,
 use hub_app::{Account, AskHub};
 use hub_client::protocol::{File, WallPhoto};
 use hub_ui::{ActiveStyle, Scrolls, for_screen};
+use hub_viewer_ui::filling;
 
 use super::picture_of;
-use crate::{
-    cover::{filling, photo},
-    pictures::Pictures,
-};
+use crate::{cover::photo, pictures::Pictures};
 
 const BETWEEN: f32 = 10.;
 /// So many around the ones in view are kept. A page takes about ten megabytes.
@@ -86,7 +84,7 @@ impl Pages {
         cx.ask(
             async move {
                 let jpeg = session.file_page(id, page).await?;
-                let decoded = tokio::task::spawn_blocking(move || {
+                let decoded = hub_tasks::spawn_blocking(move || {
                     image::load_from_memory(&jpeg).map(|picture| for_screen(picture.into_rgba8()))
                 });
                 Ok::<_, hub_client::Error>(decoded.await.expect("decoding does not panic"))

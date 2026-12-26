@@ -17,9 +17,7 @@ use hub_protocol::projects::ProjectChange;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use crate::{
-    account::Account, books::Talk, computers::NotDone, finds::CONVERSATIONS, folder, on_the_hub::ABOUT_IT,
-};
+use crate::{account::Account, books::Talk, computers::NotDone, finds::CONVERSATIONS, folder, on_the_hub::ABOUT_IT};
 
 /// The topic that says where a conversation works.
 pub const PLACE: &str = "Where you work";
@@ -217,8 +215,7 @@ fn is_from_here(computer: &KnownComputer, talk: &Talk) -> bool {
 fn is_allowed(computer: &KnownComputer, talk: &Talk) -> bool {
     let about = &computer.about;
     // Nothing of the person is within reach there.
-    computer.id == THE_HUB
-        || about.is_for_every_chat && (is_from_here(computer, talk) || about.is_shared)
+    computer.id == THE_HUB || about.is_for_every_chat && (is_from_here(computer, talk) || about.is_shared)
 }
 
 /// The computers where a conversation can get a folder of its own right now, the best one first.

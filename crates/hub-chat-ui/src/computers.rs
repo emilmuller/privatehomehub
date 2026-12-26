@@ -1,13 +1,13 @@
 //! The computers that the assistant can work on, in the settings: this one, the others of this person, and how another
 //! one is added. On a computer without the app, a small helper stands in for it.
 
-use std::{io, time::Duration};
+use std::time::Duration;
 
 use gpui_kit::component::input::{OtpEvent, OtpState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, AnyView, App, Context, Entity, SharedString, Task, Window, div, px};
 use hub_app::{
-    Account, AskHub, Loaded, Section, failure, keep_in, on_change, online, rename_device_button, words::ago,
+    Account, AskHub, Loaded, Section, Seen, failure, keep_in, on_change, online, rename_device_button, words::ago,
 };
 use hub_client::{
     Choosing,
@@ -16,24 +16,22 @@ use hub_client::{
         arrival::{ARRIVING, ArrivingComputer},
     },
 };
-use hub_local::Folders;
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, CodeField, Copyable, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog,
-    on_off, open_dialog, page, row, section, smooth,
+    open_dialog, page, row, section, smooth,
 };
 use hub_views::conversations::{programs_in_short, system_name};
 use uuid::Uuid;
 
-use crate::{
-    assistant::Assistant,
-    hands::{self, Hands},
-};
+use crate::{assistant::Assistant, hands, this_computer};
 
 pub const COMPUTERS: Section =
-    Section::new("ai-computers", "Computers", Icon::Laptop, |window, cx| Computers::of(window, cx).into()).setting();
+    Section::new("ai-computers", "Computers", Icon::Laptop, |window, cx| Computers::of(window, cx).into())
+        .seen(Seen::App)
+        .setting();
 
-const EVERY_CHAT: &str = "Use in every chat";
-const SHARE: &str = "Use from my other devices";
+/// What somebody turns on at a computer before they can use it from elsewhere.
+pub(crate) const SHARE: &str = "Use from my other devices";
 
 /// A helper that was closed again leaves without a word.
 const LOOKS_AGAIN: Duration = Duration::from_secs(20);
@@ -42,6 +40,7 @@ struct Computers {
     assistant: Entity<Assistant>,
     arriving: Loaded<Vec<ArrivingComputer>>,
     trouble: Option<SharedString>,
+    this_one: Option<AnyView>,
     _looks: Task<()>,
 }
 
@@ -63,20 +62,14 @@ impl Computers {
                 cx.background_executor().timer(LOOKS_AGAIN).await;
             }
         });
-        Self { assistant, arriving: Loaded::Loading, trouble: None, _looks: looks }
+        let this_one = this_computer::settings(cx);
+        Self { assistant, arriving: Loaded::Loading, trouble: None, this_one, _looks: looks }
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
         let arriving = async move { session.arriving_computers().await };
         Loaded::fetch(cx, |this: &mut Self| &mut this.arriving, arriving);
-    }
-
-    fn change(&mut self, act: impl FnOnce(&Folders) -> io::Result<()>, cx: &mut Context<Self>) {
-        let folders = Hands::of_the_ai(cx).read(cx).folders.clone();
-        let trouble = act(&folders).err();
-        self.trouble = trouble.map(|error| format!("Couldn't save this setting: {error}").into());
-        cx.notify();
     }
 
     fn sign_out(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -96,28 +89,6 @@ impl Computers {
         let words = "The assistant can no longer work there. Files and folders on that computer stay as they are.";
         let act = move |cx: &mut App| drop(this.update(cx, |this, cx| this.sign_out(id, cx)));
         Sure::lose(title, words, "Remove", act, window, cx);
-    }
-
-    fn this_one(&self, cx: &mut Context<Self>) -> Card {
-        let color = cx.style().colors.text_secondary;
-        let folders = Hands::of_the_ai(cx).read(cx).folders.clone();
-        let this = cx.weak_entity();
-        let every_chat = on_off("every-chat", EVERY_CHAT, folders.is_for_every_chat(), cx, move |is_on, _, cx| {
-            let _ = this.update(cx, |this, cx| this.change(|folders| folders.let_every_chat(is_on), cx));
-        });
-        let this = cx.weak_entity();
-        let share = on_off("share", SHARE, folders.is_shared(), cx, move |is_on, _, cx| {
-            let _ = this.update(cx, |this, cx| this.change(|folders| folders.share(is_on), cx));
-        });
-        let every_chat_words = "Create files and run Python in any chat, in a separate folder for each. The assistant \
-                                asks before it runs a command that changes something.";
-        let share_words = "Choose folders on this computer from any device you're signed in to, and let the assistant \
-                           work in them.";
-        let front = |icon: Icon| icon.size(px(24.)).text_color(color);
-        let every_chat =
-            row(front(Icon::Assistant), EVERY_CHAT, every_chat_words, vec![every_chat.into_any_element()], true, cx);
-        let share = row(front(Icon::Laptop), SHARE, share_words, vec![share.into_any_element()], false, cx);
-        Card::new().flush().child(every_chat).child(share)
     }
 
     fn others(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -209,7 +180,7 @@ impl Render for Computers {
             .flex_col()
             .gap(px(10.))
             .child(smooth("trouble").in_gap(px(10.)).children(trouble))
-            .child(section("This computer", here, cx).child(self.this_one(cx)))
+            .children(self.this_one.clone().map(|this_one| section("This computer", here, cx).child(this_one)))
             .child(smooth("others").in_gap(px(10.)).children(self.others(cx)))
             .child(smooth("arriving").in_gap(px(10.)).children(self.arriving(cx)));
         page("computers", "Computers", "Where the assistant can create files and run programs for you.", body, cx)

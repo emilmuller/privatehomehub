@@ -21,7 +21,7 @@ use self::{
     record::Record,
 };
 use crate::{
-    Audience,
+    Audience, Chosen,
     access::Saved,
     activity::Sent,
     changes::ChangedThing,
@@ -1500,8 +1500,8 @@ impl WaitsFor {
 #[serde(rename_all = "snake_case")]
 pub enum Viewers {
     Audience(Audience),
-    /// Whoever is asked and these people. Nothing is shared with only them yet, so there is no group for them.
-    People(Vec<Uuid>),
+    /// Whoever is asked and these. Nothing is shared with only them yet, so there is no circle for them.
+    Chosen(Chosen),
 }
 
 /// A website that the person has signed in to for the AI. It belongs to them alone.

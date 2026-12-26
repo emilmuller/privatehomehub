@@ -7,7 +7,7 @@ use gpui_kit::{
     linear_gradient, px,
 };
 use gpui_kit::{App, Focusable};
-use hub_app::{Account, AskHub, Loaded, Part, Section, failure, on_change, online};
+use hub_app::{Account, AskHub, Loaded, Part, Section, Seen, failure, on_change, online};
 use hub_client::{
     Error, Session,
     protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig, Role},
@@ -28,6 +28,7 @@ use crate::restore_points::RestorePoints;
 pub const BACKUPS: Section = Section::new("backups", "Storage and backup", Icon::Server, |window, cx| {
     cx.new(|cx| BackupsPage::new(window, cx)).into()
 })
+.seen(Seen::App)
 .parts(&[
     Part::of("Restore points", Icon::History),
     Part::of("Recovery key", Icon::Key),
@@ -929,7 +930,7 @@ impl Render for ServiceForm {
                     .primary()
                     .busy(self.busy)
                     .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
-                Button::new("back", "Back").on_click(cx.listener(|this, _, _, cx| {
+                Button::new("back", "Back").leads_back().on_click(cx.listener(|this, _, _, cx| {
                     this.chosen = None;
                     this.trouble = None;
                     cx.notify();

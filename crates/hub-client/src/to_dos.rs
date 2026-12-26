@@ -1,5 +1,5 @@
 use hub_protocol::{
-    notices::Thing,
+    notices::{Thing, ThingKind},
     to_dos::{JudgeTask, Listed, NewTask, TaskList, TickTask},
 };
 use reqwest::Method;
@@ -16,6 +16,11 @@ impl Session {
     /// What is on any list because of this.
     pub async fn tasks_of(&self, thing: &Thing) -> Result<Vec<Listed>, Error> {
         read(self.send(Method::GET, "/to-dos", |request| request.query(thing)).await?).await
+    }
+
+    /// What is on any list because of anything of this kind.
+    pub async fn tasks_of_any(&self, kind: ThingKind) -> Result<Vec<Listed>, Error> {
+        read(self.send(Method::GET, "/to-dos", |request| request.query(&[("kind", kind)])).await?).await
     }
 
     pub async fn add_task(&self, new: &NewTask) -> Result<Uuid, Error> {

@@ -136,7 +136,7 @@ A friend may have a page that does it already. To ask them, select **Send to ano
 
 ### Groups
 
-A group shares files, photos, calendars, contacts and a wiki, and has its own chat. If the assistant is in that chat, it can use what's shared with the group. To create a group, open **People** and select **New group**. You also find it in **Messages**, in **Files** and wherever you choose who something is visible to. To share something with a group, select **Share** and then the group, or drop files on the group's page. People who aren't in a group can't see that it exists. You can add friends from other homes to a group's chat, but they don't see its files or calendars. A deleted group can be restored for 30 days.
+A group shares files, photos, calendars, contacts and a wiki, and has its own chat. If the assistant is in that chat, it can use what's shared with the group. To create a group, open **People** and select **New group**. You also find it in **Messages**, in **Files** and wherever you choose who something is visible to. To share something with a group, select **Share** and then the group, or drop files on the group's page. To share with several groups, or with a group and other people, select **People and groups**. You see by name who can see it in the end. People who join one of the groups later can see it too, and people who leave it can't any more. People who aren't in a group can't see that it exists. You can add friends from other homes to a group's chat, but they don't see its files or calendars. A deleted group can be restored for 30 days.
 
 ### Meeting links
 
@@ -147,6 +147,14 @@ Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`
 ### Remote access
 
 To use the app away from home, open **Settings**, then **Your home**, and turn on **Remote access**. It works without changes to the router and without another account. Devices that are signed in can then connect from anywhere, and people in other places can join with an invitation. Remote access is off by default.
+
+### Browser access
+
+To use the hub on a phone or a computer without the app, turn on **Remote access** in **Settings**, then **Your home**, and **Browser access** below it. Open `https://emilmuller.github.io/privatehomehub/` in a browser and sign in with a passkey. Without a passkey, select **Approve on another device** and enter the code in the app under **Settings**, then **Sign-in and security**, then **Sign in on a browser**.
+
+The browser is signed out automatically after 15 minutes without activity, and nothing is stored on the device. Chats, calls and folders on the computer aren't available in a browser yet.
+
+`.github/workflows/pages.yml` publishes the page from `crates/hub-in-browser`. The page is the same for every home and contains no names.
 
 ### Connected homes
 

@@ -2,8 +2,9 @@
 
 use anyhow::Context;
 use futures::future::BoxFuture;
-use hub_agent::{Agents, Arrival, AskError, Heard, Occasion};
+use hub_agent::{Agents, Arrival, AskError, Heard, Occasion, Wrote};
 use hub_calendar::Viewer;
+use hub_posts::{News, Written};
 use hub_protocol::{
     Audience,
     ai::{Absence, Autonomy},
@@ -19,6 +20,12 @@ use uuid::Uuid;
 pub fn has_ai(agents: &Agents) -> Box<dyn Fn() -> bool + Send + Sync> {
     let agents = agents.clone();
     Box::new(move || agents.is_ready())
+}
+
+/// Whether it reads what people write for everyone at home, without being asked.
+pub fn reads_along(agents: &Agents) -> Box<dyn Fn() -> bool + Send + Sync> {
+    let agents = agents.clone();
+    Box::new(move || agents.reads_along())
 }
 
 /// The account with this id, and whose it is.
@@ -174,24 +181,41 @@ impl hub_mail::Handler for MailHandler {
     }
 }
 
-/// Lets the AI of the household read what somebody writes for everyone at home.
-pub fn tell_the_assistant(agents: Agents) -> Box<dyn Fn(hub_posts::News) + Send + Sync> {
-    Box::new(move |news| {
-        let agents = agents.clone();
-        tokio::spawn(async move {
-            let heard = match news {
-                hub_posts::News::Written { id, is_note, by, text } => {
-                    let thing = Thing::new(ThingKind::Post, id);
-                    let kind = if is_note { "note" } else { "post" };
-                    agents.heard(&Heard { thing, kind, topic: Topic::posts(), by, text }).await
-                }
-                hub_posts::News::Over(id) => agents.is_over(&Thing::new(ThingKind::Post, id)).await,
-            };
-            if let Err(error) = heard {
+/// Lets the AI of the household read what somebody writes for everyone at home, one after the other.
+pub fn tell_the_assistant(agents: Agents) -> Box<dyn Fn(News) + Send + Sync> {
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(news) = told.recv().await {
+            if let Err(error) = read_by_the_assistant(&agents, news).await {
                 tracing::warn!("The AI could not read what somebody has written: {error:#}");
             }
-        });
+        }
+    });
+    Box::new(move |news| {
+        // Nobody reads it any more while the hub is being switched off.
+        let _ = tell.send(news);
     })
+}
+
+async fn read_by_the_assistant(agents: &Agents, news: News) -> anyhow::Result<()> {
+    let thing = |id| Thing::new(ThingKind::Post, id);
+    match news {
+        News::Written(Written { post, is_note, comment, is_back }) => {
+            let wrote = |hub_posts::Wrote { id, person, name, text, at }| Wrote { id, person, by: name, text, at };
+            let heard = Heard {
+                thing: thing(post.id),
+                kind: if is_note { "note" } else { "post" },
+                topic: Topic::posts(),
+                post: wrote(post),
+                comment: comment.map(wrote),
+                is_back,
+            };
+            agents.heard(heard).await
+        }
+        News::Over(id) => agents.is_over(&thing(id)).await,
+        News::TakenBack(id) => agents.is_taken_back(&thing(id), id).await,
+        News::CommentTakenBack(id) => agents.comment_is_taken_back(id).await,
+    }
 }
 
 /// Finds out from a note on the wall when it is over.

@@ -69,7 +69,6 @@ use crate::{
     labels, leaving, links,
     looks::Looks,
     post::Post,
-    viewer::Viewer,
     who::{self, Act, Subject},
 };
 
@@ -126,8 +125,6 @@ pub struct Reading {
     handled: Option<Entity<Arrivals>>,
     /// What came with the mails, in small.
     looks: Entity<Looks>,
-    /// One of the files, over the whole window.
-    viewer: Option<(Entity<Viewer>, Subscription)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,17 +220,8 @@ impl Reading {
             letter: None,
             handled: None,
             looks: Looks::of(cx),
-            viewer: None,
         };
         cx.observe(&this.looks, |_, _, cx| cx.notify()).detach();
-        // Nobody sees the page behind the viewer.
-        cx.observe_self(|this, cx| {
-            if let Some((viewer, _)) = &this.viewer {
-                let (is_busy, said) = (this.busy == Some(Busy::Opening), this.said.clone());
-                viewer.update(cx, |viewer, cx| viewer.say(is_busy, said, cx));
-            }
-        })
-        .detach();
         this.load(cx);
         this.find_letter(cx);
         this
@@ -604,7 +592,7 @@ impl Reading {
         let session = Account::session(cx);
         let fetch = async move |path: std::path::PathBuf| {
             let page = whole(&session, mail).await?;
-            tokio::fs::write(path, page).await.map_err(|error| Error::Disk(error.into()))
+            hub_disk::write(path, page).await.map_err(|error| Error::Disk(error.into()))
         };
         let opened = open::open_elsewhere(mail, "Mail.html", fetch, cx);
         self.wait_for(opened, cx);
@@ -912,7 +900,7 @@ impl Reading {
         });
         let about = div()
             // Below the words, which are beside the box.
-            .pl(px(35.))
+            .pl(px(32.))
             .max_w(style.metrics.measure)
             .flex()
             .flex_col()
@@ -1438,6 +1426,6 @@ impl Render for Reading {
                         .child(div().pt(px(8.)).child(below)),
                 ),
         );
-        whole.children(leads_to).children(self.viewer.as_ref().map(|(viewer, _)| viewer.clone()))
+        whole.children(leads_to)
     }
 }

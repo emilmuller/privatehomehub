@@ -77,7 +77,7 @@ impl Editor {
         cx.ask(
             async move {
                 let jpeg = session.preview(from, PreviewSize::Large).await?;
-                let decoded = tokio::task::spawn_blocking(move || {
+                let decoded = hub_tasks::spawn_blocking(move || {
                     let picture = image::load_from_memory(&jpeg).ok()?;
                     Some(if picture.width().max(picture.height()) > SIDE {
                         picture.thumbnail(SIDE, SIDE)
@@ -204,6 +204,15 @@ impl Editor {
             None => return,
         }
         cx.notify();
+    }
+
+    /// Whether somebody has done something to it that isn't saved.
+    pub fn is_changed(&self) -> bool {
+        self.edit != self.before.unwrap_or_default()
+    }
+
+    pub fn save_it(&mut self, cx: &mut Context<Self>) {
+        self.save(self.edit, cx);
     }
 
     fn save(&mut self, edit: Edit, cx: &mut Context<Self>) {
@@ -433,12 +442,12 @@ async fn now(session: &Session, photo: Uuid, size: PreviewSize) -> Result<Arc<Re
         match session.preview(photo, size).await {
             Err(_) if tries < 20 => {
                 tries += 1;
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                hub_tasks::sleep(Duration::from_millis(100)).await;
             }
             answer => break answer?,
         }
     };
-    let decoded = tokio::task::spawn_blocking(move || {
+    let decoded = hub_tasks::spawn_blocking(move || {
         image::load_from_memory(&jpeg)
             .map(|picture| for_screen(picture.into_rgba8()))
             .unwrap_or_else(|_| for_screen(image::RgbaImage::new(1, 1)))

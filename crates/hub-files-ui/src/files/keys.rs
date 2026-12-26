@@ -1,11 +1,9 @@
 //! What the keys do.
 
-use std::{
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::{Action, App, Context, KeyBinding, KeyBindingContextPredicate, KeyDownEvent, Window, actions};
+use hub_tasks::Instant;
 use hub_ui::give_up_lasso;
 use hub_views::files::{deeds::Deed, places::Where};
 
@@ -58,8 +56,8 @@ pub fn keys(windows: &str) -> String {
 
 impl Explorer {
     pub(super) fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Somebody writes something, or looks at a photo.
-        if self.viewer.is_some() || self.is_renaming(window, cx) || self.typing.is_some() {
+        // Somebody writes something.
+        if self.is_renaming(window, cx) || self.typing.is_some() {
             return;
         }
         let keys = event.keystroke.modifiers;

@@ -1,4 +1,9 @@
-use std::{collections::HashSet, rc::Rc, sync::OnceLock, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::OnceLock,
+    time::Duration,
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -7,7 +12,7 @@ use gpui_kit::{
     WindowDecorations, WindowId, WindowKind, WindowOptions, div, point, px, rgb, white,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText};
+use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::tab_row};
 
 /// Takes away the shadow that Windows puts around the whole of a window, also where nothing is drawn. For small ones that
 /// float on the screen and draw a shadow of their own.
@@ -58,7 +63,7 @@ pub fn take_clicks_in(bounds: Bounds<Pixels>, window: &Window) {
         tracing::warn!(%error, "a window takes the clicks around it");
     }
     // Clicks on a Mac go through whatever is empty in any case.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_family = "wasm"))]
     let _ = (bounds, window);
 }
 
@@ -344,8 +349,8 @@ pub fn app_window_options(
         }),
         app_owns_titlebar_drag: true,
         app_id: Some(app_id.to_owned()),
-        // Windows and macOS put glass behind it, see `window_glass.rs`.
-        window_background: if cfg!(any(target_os = "windows", target_os = "macos")) {
+        // Windows and macOS put glass behind it, see `window_glass.rs`. In a browser there is nothing behind it.
+        window_background: if cfg!(any(target_os = "windows", target_os = "macos", target_family = "wasm")) {
             WindowBackgroundAppearance::Opaque
         } else {
             WindowBackgroundAppearance::Transparent
@@ -399,8 +404,8 @@ impl ParentElement for TitleBar {
 impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        let buttons = window_buttons(window, cx);
-        div()
+        let (buttons, tabs) = (window_buttons(window, cx), tab_row(window, cx));
+        let bar = div()
             .id("title-bar")
             .relative()
             .flex()
@@ -433,7 +438,8 @@ impl RenderOnce for TitleBar {
                     .children(self.children),
             )
             // They have to be read on what is dark as well.
-            .children(buttons)
+            .children(buttons);
+        div().flex().flex_col().flex_none().w_full().child(bar).children(tabs)
     }
 }
 
@@ -531,17 +537,36 @@ impl Control {
         matches!(self, Self::Maximize | Self::Restore)
     }
 
-    fn act(self, window: &mut Window) {
+    fn act(self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Minimize => window.minimize_window(),
             Self::Maximize | Self::Restore => window.zoom_window(),
-            Self::Close => close(window),
+            Self::Close => close(window, cx),
         }
     }
 }
 
+type BeforeClosing = fn(&mut Window, &mut App) -> bool;
+
+/// What to ask before a window closes, see [`before_closing`].
+#[derive(Default)]
+struct Asked(HashMap<WindowId, BeforeClosing>);
+
+impl Global for Asked {}
+
+/// Calls this whenever somebody closes this window, with our button or with what their system has for it. It stays open if
+/// that says no.
+pub fn before_closing(window: &mut Window, cx: &mut App, can_close: BeforeClosing) {
+    cx.default_global::<Asked>().0.insert(window.window_handle().window_id(), can_close);
+    window.on_window_should_close(cx, can_close);
+}
+
+pub(crate) fn forget(window: WindowId, cx: &mut App) {
+    cx.default_global::<Asked>().0.remove(&window);
+}
+
 /// Closes a window as its system does, so that it hears of it before, as a call does that hangs up.
-fn close(window: &mut Window) {
+fn close(window: &mut Window, cx: &mut App) {
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::{
@@ -557,7 +582,10 @@ fn close(window: &mut Window) {
             }
         }
     }
-    window.remove_window();
+    let asked = cx.try_global::<Asked>().and_then(|asked| asked.0.get(&window.window_handle().window_id())).copied();
+    if asked.is_none_or(|can_close| can_close(window, cx)) {
+        window.remove_window();
+    }
 }
 
 /// What the buttons of a window take in its upper left corner, before anything else begins. Only a Mac has them there.
@@ -585,13 +613,20 @@ pub(crate) fn close_button(window: &Window, cx: &App) -> Option<impl IntoElement
 /// As Windows draws them, and as high as the row that they are in.
 fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     let style = cx.style();
-    // A tab in a browser has none of these.
-    if style.platform == Platform::MacOs || cfg!(target_family = "wasm") {
+    let offers = window.window_controls();
+    // A tab in a browser has none of these, but the windows in it do. On a phone, those fill the page.
+    let is_tab = cfg!(target_family = "wasm") && !offers.maximize && !window.is_maximized();
+    if style.platform == Platform::MacOs || is_tab {
         return None;
     }
+    let controls = controls.iter().filter(|control| match control {
+        Control::Minimize => offers.minimize,
+        Control::Maximize | Control::Restore => offers.maximize,
+        Control::Close => true,
+    });
     let c = &style.colors;
     let color = if window.is_window_active() { c.text } else { c.text_tertiary };
-    let buttons = controls.iter().map(|&control| {
+    let buttons = controls.map(|&control| {
         let (hover, pressed, over) = match control {
             Control::Close => (rgb(0xc42b1c).into(), Hsla { a: 0.9, ..rgb(0xc42b1c).into() }, white()),
             _ => (c.subtle_hover, c.subtle_pressed, color),
@@ -613,7 +648,7 @@ fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl Into
             })
             .when(!cfg!(target_os = "windows") || !control.has_snap_layouts(), |this| {
                 this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, window, _| control.act(window))
+                    .on_click(move |_, window, cx| control.act(window, cx))
             })
             .map(|this| match &style.window_font {
                 Some(font) => this

@@ -2,7 +2,7 @@
 //! the hub, and then which part of it others see. A contact can also be somebody from a connected home, who has a picture
 //! already, and the assistant can look for one online.
 
-use std::{fs, io, path::PathBuf, rc::Rc, sync::Arc, time::Instant};
+use std::{fs, io, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::prelude::*;
@@ -20,19 +20,17 @@ use hub_client::{
         homes::{HOMES, PersonElsewhere},
     },
 };
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Faces, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons,
     for_screen, open_dialog, progress_ring_on, smooth,
 };
+use hub_viewer_ui::framed;
 use hub_views::photos::portrait::Cut;
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use uuid::Uuid;
 
-use crate::{
-    cover::{framed, photo},
-    files::as_photo,
-    pictures::Pictures,
-};
+use crate::{cover::photo, files::as_photo, pictures::Pictures};
 
 const WIDTH: Pixels = px(640.);
 /// The square that a picture lies in, and how far the frame stays away from its edges.
@@ -332,7 +330,7 @@ impl Choosing {
                     let cut = Cut::start(picture.width(), picture.height(), face);
                     Ok((Arc::new(picture), shown, haze, cut))
                 };
-                tokio::task::spawn_blocking(open).await.expect("opening a picture does not panic")
+                hub_tasks::spawn_blocking(open).await.expect("opening a picture does not panic")
             },
             |this, answer, window, cx| {
                 // Somebody may have picked another one already.
@@ -445,7 +443,7 @@ impl Choosing {
             {
                 picture = Arc::new(original);
             }
-            let jpeg = tokio::task::spawn_blocking(move || out_of(cut, &picture)).await;
+            let jpeg = hub_tasks::spawn_blocking(move || out_of(cut, &picture)).await;
             Ok::<_, Error>(jpeg.expect("cutting a picture does not panic").map_err(io::Error::other)?)
         });
         let call = cx.spawn(async move |_, cx| {
@@ -789,7 +787,7 @@ async fn read(file: PathBuf) -> Result<Vec<u8>, Option<Error>> {
         }
         fs::read(file)
     };
-    tokio::task::spawn_blocking(read).await.expect("reading a file does not panic").map_err(|_| None)
+    hub_tasks::spawn_blocking(read).await.expect("reading a file does not panic").map_err(|_| None)
 }
 
 /// Where this person is in a photo, or the only one who is in it. A photo of something else starts whole.
@@ -810,7 +808,7 @@ async fn original(session: &Session, photo: Uuid) -> Option<DynamicImage> {
         return None;
     }
     let content = session.content(photo, 0..file.size).await.ok()?;
-    tokio::task::spawn_blocking(move || hub_media::open(&content).ok()).await.ok()?
+    hub_tasks::spawn_blocking(move || hub_media::open(&content).ok()).await.ok()?
 }
 
 #[cfg(test)]

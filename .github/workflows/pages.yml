@@ -17,6 +17,9 @@ on:
       - .github/workflows/pages.yml
   release:
     types: [published]
+  # The app is made of most of the crates here, so once a day it gets whatever is new in them.
+  schedule:
+    - cron: "23 3 * * *"
   workflow_dispatch:
 
 permissions:

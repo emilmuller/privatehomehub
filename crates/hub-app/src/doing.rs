@@ -1,12 +1,10 @@
 //! What goes on for a long time while people do other things, such as bringing a whole library of photos home. Home
 //! shows it as one small ring, only for as long as there is something.
 
-use std::{
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::{App, Context, Global, SharedString};
+use hub_tasks::Instant;
 
 use crate::{About, Nudge, Says, nudge};
 

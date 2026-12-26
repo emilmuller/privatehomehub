@@ -5,7 +5,7 @@ use std::{
     fs, io,
     path::PathBuf,
     rc::Rc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::{App, Context, Entity, Global, SharedString, Task, WeakEntity};
@@ -17,6 +17,7 @@ use hub_client::{
         notices::{Thing, ThingKind},
     },
 };
+use hub_tasks::Instant;
 use hub_written::in_short;
 use jiff::Timestamp;
 use uuid::Uuid;

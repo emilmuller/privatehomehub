@@ -1,19 +1,18 @@
-//! What somebody sees who is signed in.
+//! What somebody sees who is signed in: Home, with everything else in windows above it.
 
 use std::{pin::pin, time::Duration};
 
 use futures::StreamExt;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, SharedString, Task, Window, div, px};
-use hub_client::{
-    Error, Session,
-    protocol::{Device, Me},
-};
+use gpui_kit::{App, Context, Entity, Global, SharedString, Subscription, Task, WeakEntity, Window, div, px};
+use hub_app::{Account, begin_to_use, follow_window, frame};
+use hub_client::Session;
+use hub_pages_ui::{behind::framed, home::Home, leads::start_sections, look};
 use hub_tasks::{Instant, sleep, timeout};
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Notice, Tone, progress_ring, row, section, smooth};
+use hub_ui::{Backdrop, Button, Notice, Tone, progress_ring, smooth};
 use hub_words::playback_time;
 
-use crate::idle::Idle;
+use crate::{back, device::Page, idle::Idle};
 
 /// If nobody does anything for this long, somebody else may sit there soon.
 const LEAVES_AFTER: Duration = Duration::from_secs(15 * 60);
@@ -27,58 +26,83 @@ const GOODBYE: Duration = Duration::from_secs(3);
 
 pub struct Inside {
     session: Session,
-    shows: Option<Known>,
+    backdrop: Entity<Backdrop>,
+    /// There as soon as the hub has said who this is.
+    home: Option<Entity<Home>>,
     trouble: Option<SharedString>,
     is_leaving: bool,
     /// Until this browser is signed out, if nobody does anything.
     soon: Option<Duration>,
     _follows: [Task<()>; 2],
+    _is_used: Subscription,
 }
 
-/// What the hub has said.
-struct Known {
-    me: Me,
-    devices: Vec<Device>,
-}
+/// The one there is, for whatever wants to end it.
+struct Now(WeakEntity<Inside>);
 
-impl Known {
-    async fn load(session: Session) -> Result<Self, Error> {
-        let (me, devices) = futures::try_join!(session.me(), session.devices())?;
-        Ok(Self { me, devices })
-    }
+impl Global for Now {}
+
+/// Signs this browser out, and forgets everything.
+pub fn sign_out(cx: &mut App) {
+    let inside = cx.global::<Now>().0.clone();
+    _ = inside.update(cx, |inside, cx| inside.sign_out(cx));
 }
 
 impl Inside {
-    pub fn new(session: Session, cx: &mut Context<Self>) -> Self {
+    pub fn new(session: Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.set_global(Now(cx.weak_entity()));
+        cx.set_global(Page(window.window_handle()));
+        back::watch(window.window_handle(), cx);
+        let backdrop = cx.new(|cx| Backdrop::new(window, cx));
+        if !look::is_scene_on_home(cx) {
+            backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx));
+        }
         Self {
-            _follows: [Self::follow(&session, cx), Self::watch(session.clone(), cx)],
+            _follows: [Self::follow(&session, window, cx), Self::watch(session.clone(), cx)],
+            _is_used: follow_window(window, cx),
             session,
-            shows: None,
+            backdrop,
+            home: None,
             trouble: None,
             is_leaving: false,
             soon: None,
         }
     }
 
-    /// Shows what the hub knows now, and whenever that changes.
-    fn follow(session: &Session, cx: &mut Context<Self>) -> Task<()> {
+    /// Asks the hub who this is, now and whenever that changes. Home begins with the first answer.
+    fn follow(session: &Session, window: &Window, cx: &mut Context<Self>) -> Task<()> {
         let news = session.news();
-        cx.spawn(async move |this, cx| {
-            let mut answers = pin!(news.follow(&["accounts", "devices"], Known::load));
+        cx.spawn_in(window, async move |this, cx| {
+            let mut answers = pin!(news.follow(&["accounts"], |session| async move { session.me().await }));
             while let Some(answer) = answers.next().await {
-                let shown = this.update(cx, |this, cx| {
+                let shown = this.update_in(cx, |this, window, cx| {
+                    this.trouble = None;
                     match answer {
-                        Ok(known) => (this.shows, this.trouble) = (Some(known), None),
+                        Ok(me) if this.home.is_none() => {
+                            Account { session: this.session.clone(), me }.enter(cx);
+                            this.come_in(window, cx);
+                        }
+                        // From here on, everybody hears from the account itself.
+                        Ok(_) => {}
                         Err(error) if error.is_signed_out() => start_again(),
                         Err(error) => this.trouble = Some(error.explain().into()),
                     }
                     cx.notify();
+                    this.home.is_none()
                 });
-                if shown.is_err() {
+                if !shown.unwrap_or_default() {
                     return;
                 }
             }
         })
+    }
+
+    fn come_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        begin_to_use(cx);
+        start_sections(cx);
+        self.backdrop.update(cx, |backdrop, cx| backdrop.come_down(cx));
+        let backdrop = self.backdrop.clone();
+        self.home = Some(cx.new(|cx| Home::new(backdrop, window, cx)));
     }
 
     /// Says to the hub that this page is still open, and signs out when nobody uses it any more.
@@ -124,17 +148,14 @@ impl Inside {
 }
 
 /// Loads the page anew, which leaves nothing in its memory.
-fn start_again() {
+pub fn start_again() {
     if let Some(window) = web_sys::window() {
         _ = window.location().reload();
     }
 }
 
 impl Render for Inside {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sign_out = Button::new("sign-out", "Sign out")
-            .busy(self.is_leaving)
-            .on_click(cx.listener(|this, _, _, cx| this.sign_out(cx)));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let soon = self.soon.map(|soon| {
             let left = playback_time(soon.as_secs_f32());
             // Whatever somebody does counts, see `Idle`.
@@ -142,32 +163,20 @@ impl Render for Inside {
             Notice::new(Tone::Caution, format!("You'll be signed out in {left} due to inactivity.")).child(stay)
         });
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
-        let known = match &self.shows {
-            None => div().flex().justify_center().child(progress_ring("loading", px(28.), cx)),
-            Some(Known { me, devices }) => {
-                let face = Avatar::new(me.person.name.clone()).of(me.person.id).size(px(40.));
-                let me =
-                    row(face, me.person.name.clone(), me.hub.name.clone(), vec![sign_out.into_any_element()], true, cx);
-                let color = cx.style().colors.text_secondary;
-                let devices = devices.iter().enumerate().map(|(at, device)| {
-                    let icon = if device.platform == "browser" { Icon::Globe } else { Icon::Devices };
-                    let words = if device.current { "This browser" } else { "Signed in" };
-                    row(icon.size(px(24.)).text_color(color), device.name.clone(), words, vec![], at == 0, cx)
-                });
-                div().flex().flex_col().gap(px(16.)).child(Card::new().flush().child(me)).child(
-                    section("Your devices", "Where you're signed in.", cx)
-                        .child(Card::new().flush().children(devices.collect::<Vec<_>>())),
-                )
+        let notices = smooth("notices").children(soon).children(trouble);
+        let notices = div().w_full().max_w(px(560.)).px(px(16.)).pt(px(48.)).child(notices);
+        let notices = div().absolute().top_0().left_0().right_0().flex().justify_center().child(notices);
+        let whole = div().relative().size_full();
+        match &self.home {
+            None => {
+                let waits = div().size_full().flex().items_center().justify_center();
+                frame(whole.child(waits.child(progress_ring("loading", px(28.), cx))).child(notices), window, cx)
             }
-        };
-        let column = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .w_full()
-            .max_w(px(560.))
-            .child(smooth("notices").children(soon).children(trouble))
-            .child(known);
-        div().size_full().flex().justify_center().px(px(16.)).pt(px(48.)).child(column)
+            Some(home) => {
+                let is_on_picture = home.read(cx).is_on_picture(cx);
+                let home = div().absolute().inset_0().child(home.clone());
+                framed(is_on_picture, whole.child(self.backdrop.clone()).child(home).child(notices), window, cx)
+            }
+        }
     }
 }

@@ -5,7 +5,6 @@ use hub_app::{
     thing, words::listed,
 };
 use hub_astronomy_ui::SkyPicture;
-use hub_calls_ui::MeetingLink;
 use hub_client::{
     Session,
     protocol::{calendar::*, mail::TellGuests, search::Named},
@@ -25,6 +24,7 @@ use crate::{
     editor::Editor,
     guests,
     inviting::{self, Inviting},
+    meetings::MeetingLink,
     page::{self, Known, show_day},
     tasks,
     tint::Tint,
@@ -335,7 +335,7 @@ impl Details {
                     let from = format!("Shared by {}", OtherHomes::name(*home, cx));
                     div().text_caption(&style).child(from).into_any_element()
                 }
-                _ => AccessChip::new("event-access", which, o.audience.unwrap_or(calendar.audience)).into_any_element(),
+                _ => AccessChip::new("event-access", which, o.seen_by(Some(calendar))).into_any_element(),
             };
             let content = div()
                 .flex()
