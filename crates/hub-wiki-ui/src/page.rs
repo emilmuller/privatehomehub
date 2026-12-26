@@ -333,7 +333,7 @@ impl WikiPages {
         let in_each = |of| folders(subjects.iter().filter(|subject| subject.parts().any(|card| card.of == of)));
         let of_each = audiences(cx).into_iter().map(|of| (of, in_each(of)));
         let folders: HashMap<Audience, Vec<String>> = of_each.collect();
-        let (of, folder) = beside.unwrap_or((Audience::Private, String::new()));
+        let (of, folder) = beside.unwrap_or((Audience::OF_NEW, String::new()));
         let editor = cx.new(|cx| match page {
             Some(page) => Editor::of(&page, folders, window, cx),
             None => Editor::blank(of, folder, name, folders, window, cx),

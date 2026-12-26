@@ -123,14 +123,15 @@ pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_t
 pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use section::{
-    ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,
-    go_to_part, go_to_screen, go_to_screen_called, offer_access, on_badges, set_badge, set_badges, when_badges,
+    AI_MODELS, ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
+    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, access_rows, app_settings, go_to, go_to_and, go_to_part, go_to_screen,
+    go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
 pub use share::{ToShare, access_words, hide_shared, share};
 pub use takes::Taker;
 pub use taskbar::{OPEN, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
 pub use to_dos::{
-    TaskEntered, TaskForm, TasksOf, Urgency, add_to_do, add_to_do_button, due, go_to_to_do, task_line, tick_task,
+    TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, task_line, tick_task,
 };
 pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
 pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to};

@@ -1,12 +1,11 @@
 //! What the hub does with mail when nobody is looking: it gets what is new, sends what somebody scheduled, answers for
 //! whoever is away. Each of these is on the page Activity, with the reason, whom the hub spoke to, and what went wrong.
 //!
-//! Only the person whose mail it is sees any of it. What happened to one conversation is in its [`history`](crate::history).
+//! Only the person whose mail it is sees any of it. What was done to conversations is in [`activity`](crate::activity).
 
 use hub_accounts::Account;
 use hub_home::Entry;
 use hub_internet::reqwest::Url;
-use hub_protocol::mail::Rule;
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -16,7 +15,7 @@ use crate::{
 };
 
 /// What everything about one mailbox is under. It is forgotten together with it.
-fn key_of(mailbox: Uuid) -> String {
+pub(crate) fn key_of(mailbox: Uuid) -> String {
     format!("mail:{mailbox}")
 }
 
@@ -164,16 +163,6 @@ impl Mail {
             }
         };
         self.put_down(account.user, entry.because("Automatic replies are on"));
-    }
-
-    /// Which rule did what to a conversation is in its history.
-    pub(crate) fn has_applied(&self, user: Uuid, rule: &Rule) {
-        let why = match rule.by_ai {
-            true => "The assistant created rules for new email",
-            false => "You created rules for new email",
-        };
-        let entry = Entry::hub("mail-rules", "Applied rules to new email").because(why);
-        self.put_down(user, entry.counting(1, "time", "times"));
     }
 
     /// `from` are the addresses of the pictures.

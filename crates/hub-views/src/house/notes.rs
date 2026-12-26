@@ -1,13 +1,11 @@
 //! What is worth knowing about the house without looking at every device: that something is wrong, that a door is open,
 //! that lamps are on.
 
-use gpui_kit::Context;
-use hub_app::words::many;
-use hub_client::protocol::house::{Command, Danger, Device, DeviceKind};
-use hub_ui::Icon;
+use hub_protocol::house::{Command, Danger, Device, DeviceKind};
+use hub_words::{Region, many};
 use uuid::Uuid;
 
-use crate::{state::House, words};
+use super::words;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Weight {
@@ -22,7 +20,8 @@ pub enum Weight {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {
     pub weight: Weight,
-    pub icon: Icon,
+    /// The name of an icon in `hub-icons`.
+    pub icon: &'static str,
     pub words: String,
     /// What it is about.
     pub devices: Vec<Uuid>,
@@ -48,20 +47,15 @@ fn in_its_room(device: &Device) -> String {
 const LOW: f64 = 15.;
 
 /// Most important first. Hidden devices count only when there is danger.
-pub fn notes(all: &[Device]) -> Vec<Note> {
+pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
     let is = |device: &Device, whats: &[&str]| device.what.as_deref().is_some_and(|what| whats.contains(&what));
     let find = |wanted: &dyn Fn(&Device) -> bool| -> Vec<&Device> {
         all.iter().filter(|device| device.reachable && !device.hidden && wanted(device)).collect()
     };
     let is_on = |device: &Device| device.is_on == Some(true);
     let ids = |devices: &[&Device]| devices.iter().map(|device| device.id).collect();
-    let note = |weight, icon, words, devices: &[&Device]| Note {
-        weight,
-        icon: Icon::Named(icon),
-        words,
-        devices: ids(devices),
-        act: None,
-    };
+    let note =
+        |weight, icon, words, devices: &[&Device]| Note { weight, icon, words, devices: ids(devices), act: None };
     let mut notes = Vec::new();
 
     for device in all {
@@ -118,7 +112,7 @@ pub fn notes(all: &[Device]) -> Vec<Note> {
     let playing = find(&|device| device.kind == DeviceKind::Media && device.state.as_deref() == Some("playing"));
     if !playing.is_empty() {
         let words = match playing.as_slice() {
-            [one] => words::how(one),
+            [one] => words::how(one, region),
             all => format!("Playing in {} rooms", all.len()),
         };
         let act = playing.iter().all(|device| device.can("pause")).then(|| ("Pause", Command::new("pause")));
@@ -128,7 +122,7 @@ pub fn notes(all: &[Device]) -> Vec<Note> {
         device.kind == DeviceKind::Alarm && device.state.as_deref().is_some_and(|state| state.starts_with("armed"))
     });
     if let [guard, ..] = guards.as_slice() {
-        notes.push(note(Weight::Fine, "shield", words::how(guard), &[guard]));
+        notes.push(note(Weight::Fine, "shield", words::how(guard, region), &[guard]));
     }
     notes
 }
@@ -156,7 +150,7 @@ pub fn warmth(devices: &[&Device]) -> Option<(f64, String)> {
 }
 
 /// How warm it is inside: every room counts once, however many thermometers it has. What is in no room may be outside.
-fn warmth_inside(all: &[Device]) -> Option<(f64, String)> {
+pub fn warmth_inside(all: &[Device]) -> Option<(f64, String)> {
     let mut rooms: Vec<&str> = all.iter().filter_map(|device| device.room.as_deref()).collect();
     rooms.sort_unstable();
     rooms.dedup();
@@ -172,7 +166,8 @@ fn warmth_inside(all: &[Device]) -> Option<(f64, String)> {
 
 /// The house in a few words, for Home.
 pub struct AtHome {
-    pub icon: Icon,
+    /// The name of an icon in `hub-icons`.
+    pub icon: &'static str,
     /// How warm it is inside, such as `21.5°`.
     pub warmth: Option<String>,
     /// The one or two things to know, each on a line.
@@ -180,19 +175,13 @@ pub struct AtHome {
     pub is_danger: bool,
 }
 
-/// Draws a view again whenever something in the house changes.
-pub fn follow_house<V: 'static>(cx: &mut Context<V>) {
-    let house = House::of(cx);
-    cx.observe(&house, |_, _, cx| cx.notify()).detach();
-}
-
-pub fn at_home(all: &[Device]) -> AtHome {
-    let notes = notes(all);
+pub fn at_home(all: &[Device], region: &Region) -> AtHome {
+    let notes = notes(all, region);
     let first = notes.first();
     let said: Vec<&str> = notes.iter().take(2).map(|note| note.words.as_str()).collect();
     AtHome {
-        icon: first.map_or(Icon::Named("smart-home"), |note| note.icon),
-        warmth: warmth_inside(all).map(|(value, unit)| words::measure(value, Some(&unit))),
+        icon: first.map_or("smart-home", |note| note.icon),
+        warmth: warmth_inside(all).map(|(value, unit)| words::measure(value, Some(&unit), region)),
         words: if said.is_empty() { "Everything is off and closed".into() } else { said.join("\n") },
         is_danger: first.is_some_and(|note| note.weight == Weight::Danger),
     }
@@ -200,11 +189,10 @@ pub fn at_home(all: &[Device]) -> AtHome {
 
 #[cfg(test)]
 mod tests {
-    use hub_ui::region;
     use serde_json::json;
 
+    use super::super::tests::device;
     use super::*;
-    use crate::state::tests::device;
 
     #[test]
     fn what_matters_comes_first() {
@@ -219,19 +207,20 @@ mod tests {
             device(json!({ "kind": "sensor", "what": "temperature", "room": "Hall", "value": 22, "unit": "°C" })),
             device(json!({ "kind": "sensor", "what": "temperature", "room": "Kitchen", "value": -18, "unit": "°C" })),
         ];
-        let notes = notes(&all);
+        let region = Region::from_locale("nb-NO");
+        let notes = notes(&all, &region);
         let said: Vec<&str> = notes.iter().map(|note| note.words.as_str()).collect();
         assert_eq!(said, ["Water: Bathroom", "Front door is unlocked", "2 lights on"]);
         assert_eq!(notes[2].act.as_ref().map(|(words, _)| *words), Some("Turn off"));
-        let AtHome { warmth, words, is_danger, .. } = at_home(&all);
-        let inside = if region().counts_in_fahrenheit() { "70.7°" } else { "21.5°" };
-        assert_eq!(warmth.as_deref(), Some(inside));
+        let AtHome { warmth, words, is_danger, .. } = at_home(&all, &region);
+        assert_eq!(warmth.as_deref(), Some("21.5°"));
+        assert_eq!(at_home(&all, &Region::from_locale("en-US")).warmth.as_deref(), Some("70.7°"));
         assert_eq!((words.as_str(), is_danger), ("Water: Bathroom\nFront door is unlocked", true));
     }
 
     #[test]
     fn a_quiet_house_says_so() {
-        let AtHome { warmth, words, .. } = at_home(&[device(json!({ "is_on": false }))]);
+        let AtHome { warmth, words, .. } = at_home(&[device(json!({ "is_on": false }))], &Region::from_locale("nb-NO"));
         assert_eq!((warmth, words.as_str()), (None, "Everything is off and closed"));
     }
 }

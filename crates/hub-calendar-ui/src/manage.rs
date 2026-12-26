@@ -25,7 +25,6 @@ use crate::{
     elsewhere::Elsewhere,
     holidays::{HolidayPicker, HolidaysPicked, Picked, home_country},
     page::Known,
-    person::set_birthday,
     provided::{Choices, Chosen},
     ticks::Ticks,
     tint::{Tint, color_dots},
@@ -98,7 +97,7 @@ impl CalendarEditor {
 
     /// Goes on with the steps for a calendar that is somewhere else.
     fn look_elsewhere(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Elsewhere> {
-        let elsewhere = cx.new(|cx| Elsewhere::new(self.known.clone(), window, cx));
+        let elsewhere = cx.new(|cx| Elsewhere::new(&self.known, window, cx));
         // It decides whether there is still a choice of something else.
         cx.observe(&elsewhere, |_, _, cx| cx.notify()).detach();
         elsewhere.read(cx).focus_handle(cx).focus(window, cx);
@@ -160,7 +159,7 @@ impl CalendarEditor {
         let free = colors::free(known.calendars.iter().map(|calendar| calendar.details.color.as_str()));
         Self {
             name_is_ours: existing.is_none(),
-            audience: existing.as_ref().map_or(Audience::Home, |calendar| calendar.audience),
+            audience: existing.as_ref().map_or(Audience::OF_NEW, |calendar| calendar.audience),
             color: details.as_ref().map_or(free.to_owned(), |details| details.color.clone()),
             icon,
             people: details.as_ref().map(|details| details.people.clone()).unwrap_or_default(),
@@ -348,7 +347,8 @@ impl CalendarEditor {
             cx.notify();
             return;
         };
-        let call = set_birthday(Account::session(cx), person.id, text);
+        let (session, person) = (Account::session(cx), person.id);
+        let call = async move { session.write_birthday(person, text).await };
         let done = |this: &mut Self, day: Option<Date>, window: &mut Window, cx: &mut Context<Self>| {
             if day.is_none() {
                 this.trouble = Some("Enter the full date, such as 3 May 2014.".into());
@@ -818,20 +818,5 @@ impl Render for CalendarEditor {
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
             )
             .child(self.buttons(cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use jiff::civil::date;
-
-    use crate::person::born;
-
-    #[test]
-    fn nobody_was_born_in_the_future() {
-        let today = date(2026, 12, 23);
-        assert_eq!(born(date(2085, 3, 12), today), Some(date(1985, 3, 12)));
-        assert_eq!(born(date(2014, 5, 3), today), Some(date(2014, 5, 3)));
-        assert_eq!(born(date(2027, 5, 3), today), None);
     }
 }

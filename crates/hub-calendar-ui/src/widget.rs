@@ -7,16 +7,10 @@ use hub_app::go_to;
 use hub_ui::{
     ActiveStyle, HomeTile, StyledText, TILE_ROW, high, large_number, tile_more, tile_name, tile_number, wide,
 };
+use hub_views::calendar::ahead::{Day, Known, ahead, by_day, coming, date};
 use jiff::{ZonedDateTime, civil::Date};
 
-use crate::{
-    CALENDAR, layout,
-    next::Known,
-    on_home::{Day, ahead, by_day, coming, date, event},
-    page::show_day,
-    person::Everybody,
-    words,
-};
+use crate::{CALENDAR, layout, on_home::event, page::show_day, person::Everybody, words};
 
 /// With this much room, the date has a column of its own beside the events.
 const BESIDE: Pixels = px(240.);

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use hub_client::protocol::mail::{DraftContent, Party};
+use hub_protocol::mail::{DraftContent, Party};
 use url::Url;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -38,12 +38,12 @@ impl Email {
     }
 
     /// Whether there is nothing to write into it. Files come later.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         *self == Self { files: self.files.clone(), ..Self::default() }
     }
 
     /// Writes it into a new draft. What stands there already, such as a signature, comes after the text.
-    pub(crate) fn into_content(self, content: DraftContent) -> DraftContent {
+    pub fn into_content(self, content: DraftContent) -> DraftContent {
         let text = match (self.text.is_empty(), content.text.is_empty()) {
             (true, _) => content.text,
             (false, true) => self.text,

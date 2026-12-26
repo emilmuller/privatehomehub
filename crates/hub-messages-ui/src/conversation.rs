@@ -17,9 +17,7 @@ use gpui_kit::{
     MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Window, anchored,
     deferred, div, point, px,
 };
-use hub_app::{
-    Account, DraggedFiles, TasksOf, add_to_do, did_not_work, failure, gone, online, words::listed,
-};
+use hub_app::{Account, DraggedFiles, TasksOf, add_to_do, did_not_work, failure, gone, online, words::listed};
 use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
@@ -47,9 +45,10 @@ use hub_ui::{
     pt, region, smooth,
 };
 use hub_views::chat::{
-    self, QUICK, Row, Said, Writer, call_in_words, cut_off, first_name, in_short, is_only_emoji, others, readers, rows,
-    same_memos, silence, writer_of,
+    self, QUICK, Row, Said, Writer, call_in_words, cut_off, first_name, in_short, others, readers, rows, same_memos,
+    silence, writer_of,
 };
+use hub_views::emoji::only_emoji;
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -816,7 +815,7 @@ impl Conversation {
                     .into_any_element();
             }
         };
-        if files.is_empty() && answers.is_none() && is_only_emoji(text) {
+        if files.is_empty() && answers.is_none() && only_emoji(text).is_some() {
             return frame
                 .text_emoji(pt(46.))
                 .px(px(4.))

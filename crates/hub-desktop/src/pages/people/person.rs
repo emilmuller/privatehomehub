@@ -8,7 +8,8 @@ use hub_app::{
     Account, HomePeople, InTab, Loaded, Sign, Thing, failure, online,
     words::{capital, until},
 };
-use hub_calendar_ui::{Birthday, With, birthdays, next_with};
+use hub_calendar_ui::{With, next_with};
+use hub_client::Birthday;
 use hub_client::protocol::{InviteCreated, PersonSummary, Role, about::Fact, contacts::Contacts, wiki::WikiCard};
 use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
@@ -76,7 +77,12 @@ pub struct Person {
 impl Person {
     pub fn new(id: Uuid, is_inner: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
-        Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
+        Loaded::follow(
+            cx,
+            &["people", "calendars"],
+            |this: &mut Self| &mut this.birthdays,
+            async |session| session.birthdays().await,
+        );
         ways::follow(cx, |this: &mut Self| &mut this.contacts);
         facts::follow(id, cx, |this: &mut Self| &mut this.facts);
         Loaded::follow(cx, &["wiki"], |this: &mut Self| &mut this.wiki, |session| async move { session.wiki().await });
@@ -298,7 +304,7 @@ impl Person {
             .icon(Icon::Named("birthday"));
         let sheet = self.birthday.clone();
         let content = move |_: &mut Window, _: &mut App| div().w(px(320.)).child(sheet.clone());
-        flyout("ask-birthday", trigger, Anchor::TopLeft, content, cx).open(self.asks_birthday).on_open_change(
+        flyout("ask-birthday", trigger, Anchor::TopCenter, content).open(self.asks_birthday).on_open_change(
             move |open, window, cx| {
                 this.update(cx, |this, cx| {
                     this.asks_birthday = *open;
@@ -384,7 +390,7 @@ impl Person {
                     )
             }
         };
-        flyout("ask-invite", trigger, Anchor::TopLeft, content, cx).open(self.asks_invite).on_open_change(
+        flyout("ask-invite", trigger, Anchor::TopCenter, content).open(self.asks_invite).on_open_change(
             move |open, _, cx| {
                 this.update(cx, |this, cx| {
                     (this.asks_invite, this.trouble) = (*open, None);

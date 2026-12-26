@@ -44,6 +44,7 @@ mod faces;
 mod field;
 mod file_icon;
 mod file_kind;
+mod flyout;
 mod focus;
 mod frame;
 mod glass;
@@ -80,7 +81,6 @@ mod pull;
 mod region;
 mod scene_preview;
 mod scroll;
-mod search;
 mod settle;
 mod shelf;
 mod shortcuts;
@@ -114,8 +114,8 @@ pub use cancel::cancel;
 pub use chat::{floats_below, messages, stays_above};
 pub use cheer::{Cheer, cheer};
 pub use choose::{
-    Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
-    menu_at, menu_layer, on_off, open_menu, options, switch,
+    Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, menu, menu_at,
+    menu_layer, on_off, open_menu, options, switch,
 };
 pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
@@ -142,6 +142,7 @@ pub use faces::{Face, Faces};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
+pub use flyout::{Flyout, flyout};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, Tools, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,
@@ -162,6 +163,7 @@ pub use home_tile::{
 };
 pub use hub_glass::spark::Mood;
 pub use hub_icons::Look as IconLook;
+pub use hub_words::search_key;
 pub use icon::{Assets, Icon, SizedIcon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_front::{in_front, over_window};
@@ -190,7 +192,6 @@ pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene_preview::ScenePreview;
 pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
-pub use search::search_key;
 pub use settle::{Settles, Settling, settling};
 pub use shelf::{Shelf, Wide, shelf, stand};
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};

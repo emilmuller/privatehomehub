@@ -11,6 +11,7 @@ data-encoding.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 hub-accounts-ui.workspace = true
+hub-activity-ui.workspace = true
 hub-app.workspace = true
 hub-calendar-ui.workspace = true
 hub-chat-ui.workspace = true
@@ -21,13 +22,12 @@ hub-page.workspace = true
 hub-papers-ui.workspace = true
 hub-sites.workspace = true
 hub-ui.workspace = true
+hub-views.workspace = true
 hub-wiki-ui.workspace = true
 image.workspace = true
 jiff.workspace = true
-percent-encoding.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

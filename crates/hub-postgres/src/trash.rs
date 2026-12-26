@@ -225,8 +225,10 @@ pub async fn restore(db: &mut PgConnection, thing: Uuid, by: Uuid) -> sqlx::Resu
             continue;
         }
         let same = key.iter().map(|column| format!("t.{column} = it.{column}")).collect::<Vec<_>>().join(" and ");
-        let set = tie.from_columns.iter().map(|column| format!("{column} = it.{column}")).collect::<Vec<_>>().join(", ");
-        let empty = tie.from_columns.iter().map(|column| format!("t.{column} is null")).collect::<Vec<_>>().join(" and ");
+        let set =
+            tie.from_columns.iter().map(|column| format!("{column} = it.{column}")).collect::<Vec<_>>().join(", ");
+        let empty =
+            tie.from_columns.iter().map(|column| format!("t.{column} is null")).collect::<Vec<_>>().join(" and ");
         for source in ["trash_rows", "trash_ties"] {
             let query = format!(
                 "update {place} t set {set} from {source} k, json_populate_record(null::{place}, k.row) it
@@ -250,26 +252,20 @@ pub async fn restore(db: &mut PgConnection, thing: Uuid, by: Uuid) -> sqlx::Resu
 }
 
 /// Puts the rows of one table back, all at once, because they can refer to each other.
-async fn put_back(
-    db: &mut PgConnection,
-    thing: Uuid,
-    place: &str,
-    known: &[String],
-    ties: &[Tie],
-) -> sqlx::Result<()> {
+async fn put_back(db: &mut PgConnection, thing: Uuid, place: &str, known: &[String], ties: &[Tie]) -> sqlx::Result<()> {
     let written = "select quote_ident(attname) from pg_attribute
         where attrelid = $1::regclass and attnum > 0 and not attisdropped and attgenerated = ''";
-    let written: HashSet<String> = sqlx::query_scalar(written).bind(place).fetch_all(&mut *db).await?.into_iter().collect();
+    let written: HashSet<String> =
+        sqlx::query_scalar(written).bind(place).fetch_all(&mut *db).await?.into_iter().collect();
     let columns: Vec<&String> = known.iter().filter(|column| written.contains(*column)).collect();
     if columns.is_empty() {
         return Ok(());
     }
     let own: Vec<&Tie> = ties.iter().filter(|tie| tie.from_table == place).collect();
-    let is_later = |column: &str| own.iter().any(|tie| !tie.goes_too && tie.from_columns.iter().any(|one| one == column));
-    let values: Vec<String> = columns
-        .iter()
-        .map(|column| if is_later(column) { "null".into() } else { format!("it.{column}") })
-        .collect();
+    let is_later =
+        |column: &str| own.iter().any(|tie| !tie.goes_too && tie.from_columns.iter().any(|one| one == column));
+    let values: Vec<String> =
+        columns.iter().map(|column| if is_later(column) { "null".into() } else { format!("it.{column}") }).collect();
     let belongs = own.iter().filter(|tie| tie.goes_too).map(|tie| match tie.to_table == place {
         false => tie.is_fulfilled("it"),
         true => format!(

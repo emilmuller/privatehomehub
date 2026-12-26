@@ -3,13 +3,14 @@
 
 use futures::future::BoxFuture;
 use hub_changes::{Trash, Viewer, who_deletes};
+use hub_index::{Audience as Shelf, Touch, gone};
 use hub_postgres::trash::{self, Thrown, Unwanted};
 use hub_talk::{COMMENT, Me, say_again, unsay_again};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{POSTS, Posts, PostsError, Result, title};
+use crate::{News, POSTS, Posts, PostsError, Result, title, touched};
 
 /// What is known about a post besides its row.
 #[derive(Default, Serialize, Deserialize)]
@@ -39,6 +40,8 @@ impl Posts {
         }
         self.0.homes.stop_sharing_everywhere(POSTS, &item).await?;
         tx.commit().await?;
+        (self.0.tell)(News::Over(id));
+        gone(POSTS, id, (kind, &name), Some(Shelf::Home));
         self.0.entities_behind.notify_one();
         Ok(by.deed)
     }
@@ -49,6 +52,7 @@ impl Posts {
             return Ok(false);
         }
         tx.commit().await?;
+        touched(post.id, Touch::Added);
         let About { shared } = serde_json::from_value(post.about.0.clone()).unwrap_or_default();
         for (home, by) in shared {
             // Those that are not connected any more do not get it back.

@@ -20,6 +20,48 @@ pub fn day_name(day: Date, today: Date) -> String {
     }
 }
 
+/// Such as `Today`, `Tomorrow`, `Friday 25 December` or `Friday 25 December 2028`, for what people plan. The day is always
+/// there, because a weekday alone does not say which week.
+pub fn planned_day(day: Date, today: Date) -> String {
+    match (day - today).get_days() {
+        0 => "Today".into(),
+        1 => "Tomorrow".into(),
+        -1 => "Yesterday".into(),
+        _ if day.year() == today.year() || (day - today).get_days().abs() < 120 => {
+            day.strftime("%A %-d %B").to_string()
+        }
+        _ => day.strftime("%A %-d %B %Y").to_string(),
+    }
+}
+
+/// How much something that has a last day presses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Urgency {
+    Late,
+    Soon,
+    Later,
+}
+
+/// By when somebody has to do something.
+pub fn due(due: Date, today: Date) -> (String, Urgency) {
+    match (due - today).get_days() {
+        ..=-1 => ("Overdue".into(), Urgency::Late),
+        0 => ("Due today".into(), Urgency::Soon),
+        1 => ("Due tomorrow".into(), Urgency::Soon),
+        days => {
+            let urgency = if days < 4 { Urgency::Soon } else { Urgency::Later };
+            (format!("Due {}", planned_day(due, today)), urgency)
+        }
+    }
+}
+
+/// A moment that people often mean, such as this weekend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moment {
+    pub name: &'static str,
+    pub at: DateTime,
+}
+
 /// `now` says what time it is for whoever reads it, and in which time zone they are.
 impl Region {
     /// When something happened, the way people say it.
@@ -66,6 +108,29 @@ impl Region {
         } else {
             day.strftime("%-d %b %Y").to_string()
         }
+    }
+
+    /// When something will be, as short as it can be: `Today 18:00`, `Tomorrow 08:00`, `Sat 09:00` or `3 Mar 08:00`.
+    pub fn ahead(&self, at: DateTime, now: DateTime) -> String {
+        let (day, today) = (at.date(), now.date());
+        let time = self.time(at.time());
+        if day == today {
+            format!("Today {time}")
+        } else if day == today.saturating_add(1.day()) {
+            format!("Tomorrow {time}")
+        } else if day > today && day < today.saturating_add(7.days()) {
+            format!("{} {time}", day.strftime("%a"))
+        } else if day.year() == today.year() {
+            format!("{} {time}", day.strftime("%-d %b"))
+        } else {
+            format!("{} {time}", day.strftime("%-d %b %Y"))
+        }
+    }
+
+    /// The same in the middle of a sentence, such as `tomorrow 08:00`.
+    pub fn until(&self, moment: Timestamp, now: &ZonedDateTime) -> String {
+        let at = moment.to_zoned_datetime(now.time_zone().clone()).datetime();
+        self.ahead(at, now.datetime()).replacen("Today", "today", 1).replacen("Tomorrow", "tomorrow", 1)
     }
 
     /// Such as `Friday 25 December at 14:05`. Always a day and a time, because people plan with it.
@@ -122,6 +187,28 @@ mod tests {
         let party = date(2026, 12, 25).at(14, 5, 0, 0);
         assert_eq!(america.planned(party), "Friday 25 December at 2:05 pm");
         assert_eq!(Region::from_locale("da-DK").exactly(party), "25 December 2026, 14:05");
+    }
+
+    #[test]
+    fn what_is_still_to_come_says_when_in_a_few_words() {
+        let (region, now) = (Region::from_locale("nb-NO"), now());
+        let ahead = |day: Date| region.ahead(day.at(8, 0, 0, 0), now.datetime());
+        let days = [date(2026, 12, 23), date(2026, 12, 26), date(2026, 12, 30), date(2027, 3, 3)];
+        assert_eq!(days.map(ahead), ["Tomorrow 08:00", "Sat 08:00", "30 Dec 08:00", "3 Mar 2027 08:00"]);
+        assert_eq!(region.until(moment("2026-12-22T23:00"), &now), "today 23:00");
+        assert_eq!(planned_day(date(2027, 1, 4), now.date()), "Monday 4 January");
+        assert_eq!(planned_day(date(2028, 1, 4), now.date()), "Tuesday 4 January 2028");
+    }
+
+    #[test]
+    fn what_is_due_soon_stands_out() {
+        let today = date(2027, 1, 12);
+        let said = |days: i32| due(today.checked_add(jiff::Span::new().days(days)).unwrap(), today);
+        assert_eq!(said(-3), ("Overdue".into(), Urgency::Late));
+        assert_eq!(said(0), ("Due today".into(), Urgency::Soon));
+        assert_eq!(said(1), ("Due tomorrow".into(), Urgency::Soon));
+        assert_eq!(said(2), ("Due Thursday 14 January".into(), Urgency::Soon));
+        assert_eq!(said(9), ("Due Thursday 21 January".into(), Urgency::Later));
     }
 
     #[test]
