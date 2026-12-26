@@ -1,6 +1,6 @@
 use std::{
     path::PathBuf,
-    sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{LazyLock, OnceLock},
     time::Duration,
 };
 
@@ -9,6 +9,7 @@ use futures::{
     future::{AbortHandle, AbortRegistration, Abortable, BoxFuture, Shared, select},
 };
 use hub_release::{Download, unpack};
+use parking_lot::{Mutex, MutexGuard};
 use tokio::{runtime::Handle, sync::watch};
 
 use crate::{Extra, FOLDER, Files};
@@ -72,7 +73,7 @@ pub fn coming() -> watch::Receiver<Vec<Coming>> {
 }
 
 fn running() -> MutexGuard<'static, Vec<(Extra, Running)>> {
-    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+    RUNNING.lock()
 }
 
 impl Extra {

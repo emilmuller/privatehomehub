@@ -14,7 +14,7 @@ use hub_words::shortened;
 use hub_protocol::ai::WebsiteRight;
 
 use super::{Work, consent::plain};
-use crate::{account::lock, chat};
+use crate::chat;
 
 const DOES_IT_COUNT: &str = "\
 An assistant uses websites for a person. Before it does something there that counts, the person has to say yes. It is \
@@ -81,7 +81,7 @@ pub async fn opening_needs_yes(work: &Work, address: &str) -> bool {
 
 async fn judged(work: &Work, question: String) -> Counts {
     let known = &work.account.judged_steps;
-    if let Some(counts) = lock(known).get(&question) {
+    if let Some(counts) = known.lock().get(&question) {
         return *counts;
     }
     let (job, title) = ("whether a step needs a yes", "Checked whether a step needs approval");
@@ -99,7 +99,7 @@ async fn judged(work: &Work, question: String) -> Counts {
             return Counts::Always;
         }
     };
-    let mut known = lock(known);
+    let mut known = known.lock();
     if known.len() >= MOST_KNOWN {
         known.clear();
     }

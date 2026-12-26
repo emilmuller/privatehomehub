@@ -12,17 +12,14 @@ mod order;
 mod routes;
 mod store;
 
-use std::{
-    pin::Pin,
-    sync::{Arc, PoisonError, RwLock},
-    time::Duration,
-};
+use std::{pin::Pin, sync::Arc, time::Duration};
 
 use futures::future::join_all;
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_live::{Live, To};
 use hub_protocol::notices::{Does, NOTICES, Notice, NoticeKind, PressNotice, Pressed, TakeBack, WantNotices};
 use jiff::civil::Date;
+use parking_lot::RwLock;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -120,11 +117,11 @@ impl Notices {
     }
 
     pub fn add(&self, lookout: impl Lookout) {
-        self.lookouts.write().unwrap_or_else(PoisonError::into_inner).push(Arc::new(lookout));
+        self.lookouts.write().push(Arc::new(lookout));
     }
 
     fn lookouts(&self) -> Vec<Arc<dyn Lookout>> {
-        self.lookouts.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.lookouts.read().clone()
     }
 
     /// Tells the apps to look again, for what is not in a table that speaks for itself.

@@ -1,31 +1,31 @@
 //! The tasks in one database, and where they came from.
 
-use hub_home::{Home, HomeConnection, Part};
+use hub_home::{Home, HomeConnection, Tables};
 use hub_protocol::{
     notices::{Thing, ThingKind},
     to_dos::{ListKind, NewTask, Task},
 };
 use jiff::civil::Date;
 use jiff_sqlx::{Date as SqlDate, ToSqlx};
-use sqlx::{AssertSqlSafe, Connection, PgConnection, migrate::Migrator};
+use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use uuid::Uuid;
 
 use crate::{Found, Result, State};
 
-const NEEDED: &[Part] = &[
-    ("to_do_sources", "id", "uuid"),
-    ("to_do_sources", "kind", "text"),
-    ("to_do_sources", "source", "text"),
-    ("to_do_sources", "title", "text"),
-    ("to_do_sources", "name", "text"),
-    ("to_do_sources", "due", "date"),
-    ("to_do_sources", "is_wrong", "boolean"),
-    ("to_do_sources", "found_at", "timestamp with time zone"),
-];
-
-static MIGRATIONS: Migrator = sqlx::migrate!();
-/// Which of them this database has had.
-const DONE: &str = "_to_do_source_migrations";
+static TABLES: Tables = Tables::new(
+    || sqlx::migrate!(),
+    "_to_do_source_migrations",
+    &[
+        ("to_do_sources", "id", "uuid"),
+        ("to_do_sources", "kind", "text"),
+        ("to_do_sources", "source", "text"),
+        ("to_do_sources", "title", "text"),
+        ("to_do_sources", "name", "text"),
+        ("to_do_sources", "due", "date"),
+        ("to_do_sources", "is_wrong", "boolean"),
+        ("to_do_sources", "found_at", "timestamp with time zone"),
+    ],
+);
 
 /// How many mistakes a model gets to read. People change, so the old ones do not matter.
 const MISTAKES: i64 = 12;
@@ -94,29 +94,8 @@ impl Store {
     /// Gets the database ready. Cheap after the first time, so it is done for every request: going back to an old
     /// restore point can take the tables away while the hub runs.
     pub async fn open(home: Home) -> Result<Self> {
-        /// Only one at a time, so that nobody sees half of it.
-        static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        home.needs(NEEDED);
-        let store = Self(home);
-        if !store.is_ready().await? {
-            let _one = PREPARING.lock().await;
-            if !store.is_ready().await? {
-                store.0.update(sqlx::migrate!(), DONE).await?;
-            }
-        }
-        Ok(store)
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        let mut connection = self.connection().await?;
-        let there: bool =
-            sqlx::query_scalar("select to_regclass($1) is not null").bind(DONE).fetch_one(&mut *connection).await?;
-        if !there {
-            return Ok(false);
-        }
-        let newest = format!("select max(version) from {DONE} where success");
-        let done: Option<i64> = sqlx::query_scalar(AssertSqlSafe(newest)).fetch_one(&mut *connection).await?;
-        Ok(done >= MIGRATIONS.iter().map(|migration| migration.version).max())
+        TABLES.furnish(&home).await?;
+        Ok(Self(home))
     }
 
     async fn connection(&self) -> Result<HomeConnection> {

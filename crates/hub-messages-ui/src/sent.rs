@@ -8,7 +8,7 @@ use gpui_kit::{
     fill, point, px, size,
 };
 use hub_app::{
-    Account, failure, online, open,
+    Account, AskHub, failure, open,
     words::{length, playback_time},
 };
 use hub_client::messenger::Attachment;
@@ -56,21 +56,20 @@ impl Files {
         let (session, chat, id, sent) = (Account::session(cx), self.chat, file.id, file.into());
         let folder = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir);
         let path = open::free_path(&folder, &file.name);
-        let answer = online(cx, async move {
-            session.save_chat_file(chat, &sent, &path).await?;
-            Ok::<_, hub_client::Error>(path)
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                session.save_chat_file(chat, &sent, &path).await?;
+                Ok::<_, hub_client::Error>(path)
+            },
+            move |this, answer, cx| {
                 this.saving.remove(&id);
                 match answer {
                     Ok(path) => cx.reveal_path(&path),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

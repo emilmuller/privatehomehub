@@ -7,7 +7,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, Loaded, audiences, can_undo, failure, on_change, online, seen_by, seen_by_icon, visible_to};
+use hub_app::{Account, AskHub, Loaded, audiences, can_undo, failure, on_change, seen_by, seen_by_icon, visible_to};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -18,7 +18,7 @@ use hub_client::{
 use hub_elements_ui::links::safe_links;
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Field, Icon, Kind, LineAbove, Notice, PAGE_EDGE, Scrolls, StyledText, Tone,
-    Toolbar, in_order, intro, page_column, row, screen, section, smooth,
+    Toolbar, in_order, intro, page_column, screen, section, section_with, short_row, smooth,
 };
 use hub_views::wiki::{
     heading, mark,
@@ -117,20 +117,16 @@ impl Instructions {
         cx: &mut Context<Self>,
     ) {
         (self.is_busy, self.trouble) = (true, None);
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok(value) => {
-                        this.writing = None;
-                        then(value, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok(value) => {
+                    this.writing = None;
+                    then(value, cx);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -355,7 +351,7 @@ impl AllInstructions {
                 let open = Button::new((id, at), "Open")
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::To(of, page))));
                 let about = if card.about.is_empty() { seen_by(of, cx) } else { card.about.clone().into() };
-                row(sign(card, px(20.), cx), card.name.clone(), about, vec![open.into_any_element()], at == 0, cx)
+                short_row(sign(card, px(20.), cx), card.name.clone(), about, vec![open.into_any_element()], at == 0, cx)
                     .into_any_element()
             })
             .collect();
@@ -366,20 +362,30 @@ impl AllInstructions {
 impl Render for AllInstructions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let topics = self.topics.ready().cloned().unwrap_or_default();
+        let cards = self.pages.read(cx).cards().to_vec();
         let general = self.about(AppliesTo::Everything, window, cx);
-        let mut parts = vec![section("Every conversation", "Your assistant always follows these.", cx).child(general)];
+        // Pages that somebody else has written, such as a CLAUDE.md, stand for themselves.
+        let shown =
+            general.read(cx).pages.ready().map(|pages| pages.iter().map(|page| page.card.id).collect::<Vec<_>>());
+        let others = shown.and_then(|shown| {
+            let others: Vec<WikiCard> = cards.iter().filter(|card| !shown.contains(&card.id)).cloned().collect();
+            self.read_when_needed("open-general", &others, |about| *about == AppliesTo::Everything, cx)
+        });
+        let every = section("Every conversation", "Your assistant always follows these.", cx);
+        let mut parts = vec![every.child(general).children(others)];
         for topic in topics {
             let about = self.about(topic.applies_to, window, cx);
             parts.push(section(topic.name, "", cx).child(about));
         }
-        let cards = self.pages.read(cx).cards().to_vec();
         let is_skill = |about: &AppliesTo| *about == AppliesTo::WhenItFits;
         let skills = self.read_when_needed("open-skill", &cards, is_skill, cx).unwrap_or_else(|| {
             let nothing = div().px(CARD_EDGE).py(px(12.)).text_note(&cx.style()).child("No skills yet");
             Card::new().flush().child(nothing).into_any_element()
         });
         let about = "How your assistant does something. It reads a skill when it needs it.";
-        parts.push(section("Skills", about, cx).child(skills));
+        let add = Button::new("add-skill", "Add skill").icon(Icon::Add);
+        let add = add.on_click(|_, window, cx| hub_connectors_ui::add_skill(window, cx));
+        parts.push(section_with("Skills", about, Some(add), cx).child(skills));
         let is_used = |about: &AppliesTo| matches!(about, AppliesTo::Topic(topic) if topic.is_used());
         if let Some(used) = self.read_when_needed("open-used", &cards, is_used, cx) {
             let about = "How to use them. Your assistant adds what it learns.";

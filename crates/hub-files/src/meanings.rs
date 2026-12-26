@@ -2,12 +2,12 @@
 
 use std::{
     collections::HashMap,
-    sync::Mutex,
     time::{Duration, Instant},
 };
 
 use futures::TryStreamExt;
 use hub_vision::Vector;
+use parking_lot::Mutex;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -39,7 +39,7 @@ impl Meanings {
 
     /// Called now and then.
     pub fn rest(&self) {
-        let quiet = *self.quiet.lock().unwrap_or_else(|e| e.into_inner());
+        let quiet = *self.quiet.lock();
         if quiet.is_some_and(|since| since.elapsed() > REST)
             && let Ok(mut known) = self.known.try_write()
         {
@@ -58,7 +58,7 @@ impl Files {
         least: f32,
     ) -> Result<HashMap<[u8; 32], f32>> {
         let meanings = &self.0.eyes.meanings.known;
-        *self.0.eyes.meanings.quiet.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        *self.0.eyes.meanings.quiet.lock() = Some(Instant::now());
         if meanings.read().await.is_none() {
             let mut known = meanings.write().await;
             if known.is_none() {

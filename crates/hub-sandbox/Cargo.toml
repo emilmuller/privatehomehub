@@ -18,6 +18,7 @@ seccompiler.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 flatbuffers.workspace = true
+parking_lot.workspace = true
 windows = { workspace = true, features = [
     "Win32_Security_Authorization", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_LibraryLoader",
     "Win32_System_Memory", "Win32_System_SystemServices", "Win32_System_Threading",

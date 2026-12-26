@@ -58,7 +58,9 @@ use crate::{
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
-    circles, data, emergency, live, manage, passkeys, place,
+    circles, data, emergency,
+    jobs::Crashes,
+    live, manage, passkeys, place,
     restore::{self, Restore},
     start_by_itself::{self, StartByItself},
 };
@@ -115,6 +117,7 @@ pub struct App {
     pub restore: Arc<Restore>,
     pub passkeys: Arc<passkeys::Passkeys>,
     pub about: Arc<About>,
+    pub crashes: Crashes,
 }
 
 /// Facts about this hub that do not change while it runs.
@@ -229,7 +232,7 @@ pub fn router(app: &App) -> Router {
         .merge(hub_screens::router(gate.clone(), app.screens.clone()))
         .merge(hub_plugins::router(gate.clone(), app.plugins.clone()))
         .merge(hub_connectors::router(gate.clone(), app.connectors.clone()))
-        .merge(hub_skills::router(gate.clone(), app.skills.clone()))
+        .merge(hub_skills::router(gate.clone(), app.skills.clone(), app.wikis.clone(), app.home.clone()))
         .merge(hub_messages::router(gate.clone(), app.messages.clone()))
         .merge(hub_posts::router(gate.clone(), app.posts.clone()))
         .merge(hub_chat_ai::router(gate.clone(), app.chat_ai.clone()))

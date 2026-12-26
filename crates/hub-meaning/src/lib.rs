@@ -9,7 +9,7 @@ mod divide;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -18,6 +18,7 @@ use std::{
 use divide::Divider;
 use hub_models::{Download, Loaded, ModelError};
 use hub_search::SearchError;
+use parking_lot::{Condvar, Mutex};
 use rten::{Model, ModelOptions, NodeId, RunOptions, ThreadPool};
 use rten_tensor::{NdTensor, prelude::*};
 
@@ -235,7 +236,7 @@ impl Inner {
             Ok(read)
         };
         // Held until everything is read, so that never more threads read than there should be.
-        let readers = lock(&self.readers);
+        let readers = self.readers.lock();
         let read: Result<Vec<_>> = std::thread::scope(|scope| {
             let readers: Vec<_> = readers.iter().take(texts.len()).map(|reader| scope.spawn(|| work(reader))).collect();
             readers
@@ -260,24 +261,20 @@ struct Asking<'a>(&'a Questions);
 
 impl Questions {
     fn ask(&self) -> Asking<'_> {
-        *lock(&self.asked) += 1;
+        *self.asked.lock() += 1;
         Asking(self)
     }
 
     fn wait(&self) {
-        let _none = self.answered.wait_while(lock(&self.asked), |asked| *asked > 0);
+        self.answered.wait_while(&mut self.asked.lock(), |asked| *asked > 0);
     }
 }
 
 impl Drop for Asking<'_> {
     fn drop(&mut self) {
-        *lock(&self.0.asked) -= 1;
+        *self.0.asked.lock() -= 1;
         self.0.answered.notify_all();
     }
-}
-
-fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
-    what.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn failed(error: impl std::fmt::Display) -> MeaningError {

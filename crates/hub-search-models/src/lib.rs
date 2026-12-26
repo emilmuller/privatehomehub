@@ -12,11 +12,7 @@ mod server;
 mod store;
 mod trial;
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use hub_ai::Client;
 use hub_index::Index;
@@ -24,6 +20,7 @@ use hub_meaning::{Kind, Local, MeaningError};
 use hub_protocol::search::{EmbeddingModel, ModelServer, SearchModels, SearchStage, SearchStatus};
 use hub_safe::Safe;
 use hub_search::{Center, Centered, Model};
+use parking_lot::{Mutex, MutexGuard};
 use tokio::sync::Notify;
 use url::Url;
 
@@ -110,7 +107,7 @@ impl Models {
     }
 
     fn now(&self) -> MutexGuard<'_, Now> {
-        self.0.now.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.now.lock()
     }
 
     /// Gives the search what the owner has chosen, for as long as the hub runs.
