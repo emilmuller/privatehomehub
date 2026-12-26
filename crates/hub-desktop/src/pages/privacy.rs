@@ -157,7 +157,8 @@ impl Privacy {
                 Icon::People,
                 "People at home",
                 "They lose access right away: in the app, in search and for their assistant. Copies they saved stay \
-                 with them, and so does what their assistant already told them in a chat.",
+                 with them. What their assistant already used stays in their chats, and in their own Activity for 30 \
+                 days.",
             ),
             (
                 Icon::Named("homes"),

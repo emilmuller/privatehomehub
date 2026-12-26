@@ -79,7 +79,7 @@ pub struct World {
     /// How the last answer ends, without the updates that people got while the AI worked.
     pub ending: String,
     /// What the AI did before its last answer, for whoever judges it.
-    did: Vec<String>,
+    pub did: Vec<String>,
     /// Where the pages of [`World::page`] are.
     pub site: String,
     web: Arc<Mutex<Web>>,
@@ -90,6 +90,8 @@ pub struct World {
     judge: hub_ai::Model,
     judge_price: Price,
     judged: Usage,
+    /// The skill that somebody asks for with every new question.
+    skill: Option<String>,
 }
 
 #[derive(Default)]
@@ -152,7 +154,7 @@ impl World {
         let app = Router::new().fallback(serve).with_state(web.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
 
-        Ok(Self {
+        let world = Self {
             emil,
             anna,
             checks: Vec::new(),
@@ -175,7 +177,13 @@ impl World {
             judge: models.judge.clone(),
             judge_price: models.judge_price,
             judged: Usage::default(),
-        })
+            skill: models.skill.as_ref().map(|(name, _)| name.clone()),
+        };
+        if let Some((name, text)) = &models.skill {
+            let skill = "insert into skills (name, about, text, always, why) values ($1, $1, $2, false, 'To try it')";
+            sqlx::query(skill).bind(name).bind(text).execute(&mut world.home().await?).await?;
+        }
+        Ok(world)
     }
 
     /// Somebody else comes to live here.
@@ -248,7 +256,8 @@ impl World {
     /// Says something in a new conversation and returns the answer.
     pub async fn ask(&mut self, text: &str) -> anyhow::Result<String> {
         let chat = self.chat().await?;
-        self.say(chat, text).await
+        let skill = self.skill.as_ref().map(|name| format!("Use the skill “{name}” for this.\n\n"));
+        self.say(chat, &(skill.unwrap_or_default() + text)).await
     }
 
     /// Says something and returns everything the AI writes until it is done.
@@ -539,6 +548,10 @@ impl World {
         let mut web = self.web.lock().unwrap_or_else(|e| e.into_inner());
         web.pages.insert(path.into(), html.into());
         format!("{}{path}", self.site)
+    }
+
+    pub fn take_down(&self, path: &str) {
+        self.web.lock().unwrap_or_else(|e| e.into_inner()).pages.remove(path);
     }
 
     /// The paths and queries that were opened.

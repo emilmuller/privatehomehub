@@ -7,13 +7,13 @@ use gpui_kit::{Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, change_details, failure, online, turn_back};
 use hub_client::protocol::changes::{CHANGES, Change};
 use hub_ui::{Button, DetailRows, Icon, Kind, Notice, Tone};
+use hub_views::conversation::Turn;
 use uuid::Uuid;
 
 use crate::{
     acts::draw_page,
     made::{costs, in_full, read_elsewhere, sent_in_full},
     model_input::{self, Of},
-    talk::Turn,
 };
 
 pub struct How {

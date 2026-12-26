@@ -18,6 +18,7 @@ use hub_ui::{
     ActiveStyle, AssistantLight, Notice, StyledText, Tone, floats_below, high, messages,
     motion::{Moves as _, USUAL},
 };
+use hub_views::conversation::{Row, listening};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -27,7 +28,7 @@ use crate::{
     days::between,
     look,
     motion::Held,
-    talk::{Row, listening},
+    signs::mood,
     transcript::{self, Moved, Shape, Transcript, under},
 };
 
@@ -273,7 +274,7 @@ impl Timeline {
         let transcript = self.transcript.read(cx);
         let begins = transcript.rows().contains(&Row::Beginning);
         let light = self.light.as_ref();
-        let (mood, letters) = listening(transcript.doing(), self.written);
+        let (mood, letters) = mood(listening(transcript.doing(), self.written));
         let words = transition("begins", if begins { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
         div()
             .flex()

@@ -165,6 +165,9 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
     });
     who.does("POST", "/wiki/pages", page).await;
     who.does("POST", "/papers", json!({ "files": [diary.id] })).await;
+    let source = json!({ "thing": { "kind": "file", "id": diary.id }, "title": diary.name, "audience": of });
+    let task = json!({ "name": format!("Do {word}"), "notes": format!("Because of {word}"), "source": source });
+    who.does("POST", "/to-dos", task).await;
     Shareable { calendar, album, folder }
 }
 
@@ -211,6 +214,14 @@ async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
     who.does("POST", "/apps", app).await;
     let page = json!({ "pages": { "calendar": { "name": format!("My {word}") } } });
     who.does("POST", "/customizations", page).await;
+}
+
+/// Everybody at home sees this task, and nobody else that it comes from an email, or from whom.
+async fn hands_out_a_task(who: &Somebody, word: &str) {
+    let lists: Vec<Value> = serde_json::from_slice(&who.ask("GET", "/to-dos/lists", None).await.unwrap()).unwrap();
+    let list = lists.iter().find(|list| list["audience"] == "home").map(id).expect("a list for the family");
+    let source = json!({ "thing": { "kind": "mail", "id": Uuid::now_v7() }, "title": word, "audience": "private" });
+    who.does("POST", "/to-dos", json!({ "name": "Water the plants", "list": list, "source": source })).await;
 }
 
 /// Emil and Anna talk where Leo is not: in a chat with only the two of them, and in one that the assistant is in as well.
@@ -507,6 +518,9 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/posts", &["files"], r#"{"text":"look","photos":["$id"]}"#),
     ("PUT", "/calendars/{id}", &[], r##"{"version":1,"name":"mine","color":"#000000"}"##),
     ("POST", "/calendars/{id}/share", &[], r#"{"audience":"home"}"#),
+    ("POST", "/to-dos", &["to-dos"], r#"{"name":"in yours","list":"$id"}"#),
+    ("POST", "/to-dos/{id}/tick", &[], r#"{"is_done":true}"#),
+    ("POST", "/to-dos/{id}/judge", &[], r#"{"is_wrong":true}"#),
     ("POST", "/calendars/{id}/import?time_zone=UTC", &[], r#""BEGIN:VCALENDAR""#),
     (
         "POST",
@@ -935,6 +949,7 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
             }
             listening.abort();
         }
+        hands_out_a_task(who, who.words[0]).await;
     }
     nothing_was(found);
     keeps(anna, &anna.audiences[2], SHARED, &child).await;

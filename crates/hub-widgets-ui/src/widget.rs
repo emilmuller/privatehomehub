@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Context, Entity, SharedString, WeakEntity, Window, div, px};
-use hub_app::is_watched;
+use hub_app::{desktop_frame, is_watched};
 use hub_ui::{
-    ActiveStyle, HomeTile, Icon, Picked, RightClickMenu, StyledText, TILE_RADIUS, menu_layer,
+    ActiveStyle, HomeTile, Icon, Picked, RightClickMenu, StyledText, TILE_RADIUS,
     on_desktop::{Drag, OnDesktop, Spot},
     tile_name,
 };
@@ -195,31 +195,28 @@ impl Render for Inside {
                 (Err(unlock), covered(name, Icon::Lock, "Locked", open, cx).into_any_element())
             }
         };
-        div()
-            .id("widget")
-            .size_full()
-            .child(inside)
-            .right_click_menu(move |_, cx| {
-                let widgets = there.as_ref().ok().and_then(|(id, widgets)| Some((*id, widgets.upgrade()?)));
-                let (options, choices) = match (&there, &widgets) {
-                    (Err(unlock), _) => (vec![Picked::from("Unlock").icon(Icon::Lock)], vec![Choice::Unlock(*unlock)]),
-                    (_, Some((id, widgets))) => choices(*id, widgets, cx).unwrap_or_default(),
-                    _ => Default::default(),
-                };
-                let run = move |index: usize, _: &mut Window, cx: &mut App| {
-                    if let Choice::Unlock(unlock) = &choices[index] {
-                        return unlock(cx);
-                    }
-                    let Some((id, widgets)) = &widgets else { return };
-                    match choices[index].clone() {
-                        Choice::Offer(act, index) => act(index, cx),
-                        Choice::Resize(extent) => widgets.update(cx, |all, cx| all.resize(*id, extent, cx)),
-                        Choice::Remove => widgets.update(cx, |all, cx| all.remove(*id, cx)),
-                        Choice::Edit | Choice::Unlock(_) => show_gallery(cx),
-                    }
-                };
-                (options, run)
-            })
-            .children(menu_layer(window, cx))
+        let whole = div().id("widget").size_full().child(inside);
+        let whole = whole.right_click_menu(move |_, cx| {
+            let widgets = there.as_ref().ok().and_then(|(id, widgets)| Some((*id, widgets.upgrade()?)));
+            let (options, choices) = match (&there, &widgets) {
+                (Err(unlock), _) => (vec![Picked::from("Unlock").icon(Icon::Lock)], vec![Choice::Unlock(*unlock)]),
+                (_, Some((id, widgets))) => choices(*id, widgets, cx).unwrap_or_default(),
+                _ => Default::default(),
+            };
+            let run = move |index: usize, _: &mut Window, cx: &mut App| {
+                if let Choice::Unlock(unlock) = &choices[index] {
+                    return unlock(cx);
+                }
+                let Some((id, widgets)) = &widgets else { return };
+                match choices[index].clone() {
+                    Choice::Offer(act, index) => act(index, cx),
+                    Choice::Resize(extent) => widgets.update(cx, |all, cx| all.resize(*id, extent, cx)),
+                    Choice::Remove => widgets.update(cx, |all, cx| all.remove(*id, cx)),
+                    Choice::Edit | Choice::Unlock(_) => show_gallery(cx),
+                }
+            };
+            (options, run)
+        });
+        desktop_frame(whole, window, cx)
     }
 }

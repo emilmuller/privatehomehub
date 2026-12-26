@@ -63,6 +63,7 @@ pub const HOUSE: &str = "house";
 pub const PLUGINS: &str = "plugins";
 pub const WIKI: &str = "wiki";
 pub const BROWSER: &str = "browser";
+pub const HELPERS: &str = "helpers";
 pub const FEATURES: &str = "feature_requests";
 const EVENTS: &str = "events";
 const FILES: &str = "files";
@@ -309,8 +310,15 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "scripts",
-        about: "calculations, many similar steps or hundreds of texts in one go, and helpers for big independent parts",
-        tools: &[<script::RunScript as Job>::NAME, <delegate::Delegate as Job>::NAME],
+        about: "calculations, many similar steps or hundreds of texts in one go",
+        tools: &[<script::RunScript as Job>::NAME],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: HELPERS,
+        about: "helpers that do big independent parts of the work at the same time, also with another model",
+        tools: &[<delegate::Delegate as Job>::NAME],
         guides: &[],
         kinds: &[],
     },

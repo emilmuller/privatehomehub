@@ -67,7 +67,9 @@ pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words}
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
-pub use toolbox::{BROWSER, DATA, DESIGN, FEATURES, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
+pub use toolbox::{
+    BROWSER, DATA, DESIGN, FEATURES, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by,
+};
 pub use words::Words;
 
 use std::{
@@ -584,6 +586,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<hub::Use<{ deeds::APP }>>(),
         hidden::<hub::Use<{ deeds::HUB }>>(),
         hidden::<hub::Use<{ deeds::ASSISTANT }>>(),
+        hidden::<hub::Use<{ deeds::TO_DOS }>>(),
         hidden::<mail::ChangeMail>(),
         hidden::<mail::WriteMail>(),
         hidden::<mail::SendMail>(),
@@ -1060,6 +1063,7 @@ mod tests {
         "use_app",
         "use_hub",
         "use_assistant",
+        "use_to_dos",
         "send_mail",
         "answer_invitation",
         "invite_guests",

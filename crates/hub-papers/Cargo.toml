@@ -21,6 +21,7 @@ hub-home.workspace = true
 hub-media.workspace = true
 hub-notice.workspace = true
 hub-protocol.workspace = true
+hub-to-dos.workspace = true
 hub-web.workspace = true
 image.workspace = true
 jiff.workspace = true

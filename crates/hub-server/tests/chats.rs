@@ -27,6 +27,7 @@ use hub_client::{
             SealedPosition, SealedSignal,
         },
         meet::{Decision, NewGuestLink},
+        notices::{Thing, ThingKind},
         screens::Touch,
     },
 };
@@ -602,6 +603,114 @@ async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
     is_gone().await;
     assert!(emil.chats.view().borrow().unread() == 0);
 
+    drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_somebody_has_to_do_because_of_a_chat_is_only_on_their_list() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let seen = model(&emil, |last| match () {
+        () if last.contains("Should the AI speak?") => "quiet",
+        () if last.contains("Does Anna have to do that?") && last.contains("Fly to the moon") => "No, that is a joke.",
+        () if last.contains("Does Anna have to do that?") => "Yes.",
+        // What is on the lists comes first, then what was said before, and then what is new.
+        () if last.contains("have to do because of the new messages?") => {
+            let (lists, new) = (last.split("<before>").next().unwrap(), last.split("<new>").nth(1).unwrap());
+            match () {
+                () if new.contains("I have the milk") => {
+                    assert!(lists.contains("A | Anna | 2027-01-14 | Pick up milk"), "{lists}");
+                    "done | A"
+                }
+                () if new.contains("the plumber") => "4 | Anna | - | Call the plumber\n4 | Rose | - | Clean the attic",
+                () if new.contains("milk") => "1 | Anna | 2027-01-14 | Pick up milk\n1 | Anna | - | Fly to the moon",
+                () => "none",
+            }
+        }
+        () => "[quiet]",
+    })
+    .await;
+    let emil = Person::open(&emil, folder.path()).await;
+    let anna = Person::open(&anna, folder.path()).await;
+    emil.knows(2).await;
+    emil.sees("the AI", |view| {
+        view.contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some()).then_some(())
+    })
+    .await;
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], true).unwrap();
+    let listens = async |message: Uuid| {
+        emil.sees("that the AI listened", |view| {
+            let chat = view.chat(chat)?;
+            let number = chat.messages.iter().find(|other| other.id == message)?.number?;
+            let ai = chat.members.iter().find(|member| member.role == MemberRole::Ai)?.read;
+            (ai >= number).then_some(())
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        hub.running.chat_ai().look_over(chat).await.unwrap();
+    };
+    let of_chat = Thing::new(ThingKind::Conversation, chat);
+    let tasks = async |who: &Person| {
+        let tasks = who.session.tasks_of(&of_chat).await.unwrap().into_iter();
+        tasks.map(|one| (one.task.name.clone(), one.task.is_done, one)).collect::<Vec<_>>()
+    };
+    let names = async |who: &Person| tasks(who).await.into_iter().map(|(name, ..)| name).collect::<Vec<_>>();
+
+    // It is at the message, only for whoever has to do it. A second look sorts out the joke.
+    let milk = emil.chats.say(chat, "Can you get milk on Thursday, or fly to the moon?").unwrap();
+    listens(milk).await;
+    let [(name, is_done, listed)] = &tasks(&anna).await[..] else { panic!("{:?}", tasks(&anna).await) };
+    assert_eq!((name.as_str(), *is_done, listed.is_found), ("Pick up milk", false, true));
+    assert_eq!(listed.about, Some(Thing::new(ThingKind::Conversation, format!("{chat}@{milk}"))));
+    assert_eq!((listed.audience, listed.task.due), (Audience::Private, Some(jiff::civil::date(2027, 1, 14))));
+    assert_eq!(names(&emil).await, Vec::<String>::new(), "Emil hears nothing of Anna's list");
+    let id = listed.id;
+    assert!(emil.session.tick_task(id, true).await.is_err());
+
+    // The hub learns that it was wrong, and that it was not after all.
+    anna.session.judge_task(id, true).await.unwrap();
+    assert_eq!(names(&anna).await, Vec::<String>::new());
+    assert!(emil.session.judge_task(id, false).await.is_err());
+    anna.session.judge_task(id, false).await.unwrap();
+    assert_eq!(names(&anna).await, ["Pick up milk"]);
+
+    // The chat can say that it is done.
+    let done = anna.chats.say(chat, "I have the milk").unwrap();
+    listens(done).await;
+    assert!(tasks(&anna).await[0].1);
+
+    // Whoever is not in the chat gets nothing, and a message that says something else by now takes its task away.
+    let talk = emil.chats.say(chat, "Great").unwrap();
+    listens(talk).await;
+    let plumber = emil.chats.say(chat, "Anna, please call the plumber").unwrap();
+    listens(plumber).await;
+    assert_eq!(names(&anna).await, ["Call the plumber", "Pick up milk"]);
+    emil.chats.say(chat, Content::Edit { message: plumber, text: "It has stopped dripping".into() }).unwrap();
+    for _ in 0..50 {
+        hub.running.chat_ai().look_over(chat).await.unwrap();
+        if names(&anna).await.len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(names(&anna).await, ["Pick up milk"]);
+
+    // So does one that somebody deletes, but what is done stays.
+    let again = emil.chats.say(chat, "Call the plumber after all").unwrap();
+    listens(again).await;
+    let asked = seen.lock().unwrap().iter().rfind(|seen| seen.contains("because of the new messages")).cloned();
+    assert_eq!(names(&anna).await, ["Pick up milk"], "it named an older message: {asked:?}");
+    emil.chats.say(chat, Content::TakeBack { message: milk }).unwrap();
+    for _ in 0..100 {
+        if tasks(&anna).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(tasks(&anna).await.is_empty(), "there is nothing left to go back to");
+    anna.session.tick_task(id, false).await.expect("she has done it, so it is still on her list");
     drop((emil, anna));
     hub.running.stop().await.unwrap();
 }

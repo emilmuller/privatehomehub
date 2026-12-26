@@ -1,7 +1,5 @@
 //! What the AI keeps doing for whoever is signed in: a field to write it down in their own words, and what came of it.
 
-pub(crate) mod words;
-
 use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -15,9 +13,10 @@ use hub_client::{
     protocol::ai::{AiEvent, ConversationState, NewTask, Schedule, ScheduleChange, TaskRun, Undone},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Kind, StyledText, badge, go_on_with, progress_ring, row, smooth, switch,
+    ActiveStyle, Button, Card, Icon, Kind, StyledText, badge, go_on_with, progress_ring, region, row, smooth, switch,
 };
-use jiff::{SignedDuration, Timestamp, tz::TimeZone};
+use hub_views::tasks as words;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{assistant::Assistant, jobs::edges, saved::SavedList};
@@ -394,7 +393,7 @@ impl Tasks {
             Some(problem) => problem.clone(),
             None if is_busy => "Setting up…".into(),
             None if is_done => format!("Done {}", task.last_at.map(ago).unwrap_or_default()),
-            None => words::when(task, Timestamp::now()),
+            None => words::when(task, &ZonedDateTime::now(), region()),
         };
         let this = cx.weak_entity();
         // It is on as soon as it is set up, and there is nothing to turn off when it is done.
@@ -544,7 +543,7 @@ impl Tasks {
                     .items_center()
                     .gap(px(8.))
                     .children(buttons)
-                    .child(costs.child(words::worked(task))),
+                    .child(costs.child(words::worked(task, &ZonedDateTime::now(), region()))),
             )
             .into_any_element()
     }

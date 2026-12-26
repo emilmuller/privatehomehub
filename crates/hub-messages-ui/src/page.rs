@@ -24,21 +24,21 @@ use hub_ui::{
     StyledText, Tone, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row, menu,
     motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth, wide,
 };
+use hub_views::chat::{all_called, asked, first_name, in_short, label, last_words, others, writer_of};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
     MESSAGES,
-    assistants::{self, ai_face, all_called, label},
+    assistants::ai_face,
     chats::Chats,
     composer::Composer,
     conversation::Conversation,
     deeds::{deeds, describe, leave},
     details::Details,
-    faces::{face, others},
+    faces::face,
     group::new_group,
     old::{self, OldChats, OldTalk, old_face},
-    rows::{first_name, in_short, last_words, writer_of},
     start::{NewChat, NewMeeting},
 };
 
@@ -493,7 +493,7 @@ impl Messages {
     ) -> AnyElement {
         let id = chat.id;
         let writers = self.chats.read(cx).writers(chat);
-        let asked = assistants::asked(chat).next().filter(|_| !chat.gone).map(|(_, words)| words);
+        let asked = asked(chat).next().filter(|_| !chat.gone).map(|(_, words)| words);
         let is_lively = !writers.is_empty() || asked.is_some();
         let words = match (writers.as_slice(), found.or(asked)) {
             (_, Some(found)) => found,
@@ -1021,7 +1021,7 @@ pub fn show_chat(chat: Uuid, cx: &mut App) {
 }
 
 /// The same, and leads to one message in it.
-fn show_message(chat: Uuid, message: Option<Uuid>, cx: &mut App) {
+pub fn show_message(chat: Uuid, message: Option<Uuid>, cx: &mut App) {
     let show = move |window: &mut Window, cx: &mut App| {
         Messages::of(window, cx).update(cx, |page, cx| page.show_message(chat, message, window, cx));
     };
