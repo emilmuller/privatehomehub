@@ -301,12 +301,6 @@ impl ContactsPage {
         }
     }
 
-    /// Where the page of a contact takes the place of the list, their picture goes along.
-    fn picture(&self, contact: &Contact, size: f32) -> AnyElement {
-        let avatar = Avatar::new(contact.name.clone()).of(contact.id).size(px(size));
-        if self.has_both { avatar.into_any_element() } else { avatar.travels().into_any_element() }
-    }
-
     /// The picture, which a click puts a check on.
     fn face(&self, contact: &Contact, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
@@ -337,7 +331,7 @@ impl ContactsPage {
                 cx.stop_propagation();
                 this.choose(id, event.modifiers().shift, cx);
             }))
-            .child(self.picture(contact, 34.))
+            .child(picture(contact, 34.))
             .child(check)
     }
 
@@ -540,18 +534,17 @@ impl ContactsPage {
         let style = cx.style();
         let c = &style.colors;
         let about = (!contact.about.is_empty()).then(|| div().text_note(&style).child(contact.about.clone()));
-        let head =
-            div().flex().items_center().gap(px(18.)).px(px(8.)).pb(px(16.)).child(self.picture(contact, 76.)).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(div().text_title(&style).child(contact.name.clone()))
-                    .children(self.relation(contact.id).map(|words| div().text_note(&style).child(words)))
-                    .children(about),
-            );
+        let head = div().flex().items_center().gap(px(18.)).px(px(8.)).pb(px(16.)).child(picture(contact, 76.)).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().text_title(&style).child(contact.name.clone()))
+                .children(self.relation(contact.id).map(|words| div().text_note(&style).child(words)))
+                .children(about),
+        );
         let born = contact.birthday.map(|day| {
             div()
                 .flex()
@@ -616,6 +609,10 @@ impl ContactsPage {
             ))
             .child(div().flex().gap(px(8.)).child(add_button()).child(import))
     }
+}
+
+fn picture(contact: &Contact, size: f32) -> Avatar {
+    Avatar::new(contact.name.clone()).of(contact.id).size(px(size))
 }
 
 fn what_came(ImportedContacts { added, updated, known }: ImportedContacts) -> String {
