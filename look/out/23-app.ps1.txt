@@ -1,2 +1,50 @@
 press Settings at 1114 488
 press Customize at 122 622
+press Options for Plants at 937 873
+--- options
+8172 1920x48 at 0,1032 [Shell_TrayWnd] 
+10864 996x708 at 0,324 [GpuiFast::Window] Settings   <- in front
+10864 656x748 at 632,117 [GpuiFast::Window] Private Home Hub
+8172 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+7632 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+10864 1096x788 at 824,8 [GpuiFast::Window] People
+10864 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+10864 362x172 at 1548,200 [GpuiFast::Window] Weather
+10864 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+10864 362x172 at 1548,564 [GpuiFast::Window] For you
+8172 1920x1080 at 0,0 [Progman] Program Manager
+--- what it says
+[Settings]
+Button "Plants" at 256,846 712x54
+Button "Options for Plants" at 922,858 30x30
+Button "Show Plants" at 866,1354 50x22
+Button "Options for Plants" at 928,1350 30x30
+[Private Home Hub]
+Button "Plants" at 854,352 104x91
+[People]
+Hyperlink "Water the plants. Tuesday" at 1074,350 400x36
+[Upcoming events]
+[Weather]
+[Needs attention]
+[For you]
+
+[Settings]
+MenuItem "Delete" at 801,934 146x48
+[Private Home Hub]
+[People]
+[Upcoming events]
+[Weather]
+[Needs attention]
+[For you]
+
+[Settings]
+Button "Show Lent out" at 866,1308 50x22
+Button "Options for Lent out" at 928,1304 30x30
+[Private Home Hub]
+Button "Lent out" at 750,352 104x91
+[People]
+[Upcoming events]
+[Weather]
+[Needs attention]
+[For you]
+
