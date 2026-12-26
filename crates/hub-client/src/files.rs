@@ -58,7 +58,7 @@ impl Session {
         read(self.send(Method::GET, "/photos/wall", |request| request.query(&query)).await?).await
     }
 
-    /// What whoever is signed in sees behind Home and when they sign in. Changes are heard as
+    /// What whoever is signed in sees behind Home or the start window, and when they sign in. Changes are heard as
     /// [`BACKGROUND`](hub_protocol::background::BACKGROUND).
     pub async fn background(&self) -> Result<Background, Error> {
         self.get("/background").await

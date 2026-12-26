@@ -96,7 +96,7 @@ enum Shows {
 
 impl Inside {
     fn new(Placed { id, kind, extent, .. }: Placed, widgets: WeakEntity<Widgets>, cx: &mut Context<Self>) -> Self {
-        let face = cx.new(|cx| Face::new(kind.clone(), extent, cx));
+        let face = cx.new(|cx| Face::new(kind.clone(), extent.room(), cx));
         cx.observe(&face, |_, _, cx| cx.notify()).detach();
         Self { kind, title: "".into(), shows: Shows::Face { id, face, widgets }, shows_others: false }
     }
