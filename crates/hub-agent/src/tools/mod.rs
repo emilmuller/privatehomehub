@@ -63,7 +63,7 @@ pub use calendar::coming_up;
 pub use computer::{got as got_place, place_of, wanted as wanted_computer};
 pub use data::{look, shape, tables};
 pub use element::{known as known_elements, tag_of as element_tag};
-pub use given::in_words;
+pub use given::{INSIDE, in_words};
 pub use house::{USE_DEVICES, known as known_devices};
 pub use hub::{answer as answer_of_deed, described as described_deed};
 pub use message::is_person;

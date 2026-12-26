@@ -686,7 +686,14 @@ impl Render for Sure {
             .gap(px(8.))
             // The words begin where the round ends of the buttons are full.
             .child(div().px(px(7.)).text_strong(&style).child(self.title.clone()))
-            .child(div().px(px(7.)).text_body(&style).child(self.words.clone()))
+            // A long list scrolls, so that the buttons stay in sight.
+            .child(
+                div()
+                    .id("words")
+                    .max_h(px(360.))
+                    .scrolls()
+                    .child(div().px(px(7.)).text_body(&style).child(self.words.clone())),
+            )
             .children(never_again.map(|is_on| {
                 let turn = Rc::new(cx.listener(|this, is_on: &bool, _, cx| {
                     this.never_again = Some(*is_on);
