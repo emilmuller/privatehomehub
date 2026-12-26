@@ -32,8 +32,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, fold_arrow, motion::Appears,
-    place, progress_ring, row, smooth, wide,
+    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, Icon, Notice, Scrolls, StyledText, Tone, fold_arrow,
+    motion::Appears, note_width, progress_ring, row, section, smooth,
 };
 use hub_views::models::{sources::Source, uses::Pays};
 
@@ -107,16 +107,6 @@ fn explain(error: &Error, cx: &mut App) -> SharedString {
 
 const WHAT_A_PROVIDER_GETS: &str = "A provider gets each question, together with what the assistant looks up to answer \
                                     it, such as events or emails. With local AI, everything stays at home.";
-
-fn heading(title: &'static str, text: &'static str, cx: &App) -> impl IntoElement + use<> {
-    let style = cx.style();
-    div()
-        .relative()
-        .pt(px(12.))
-        .child(place(title.into()))
-        .child(div().text_subtitle(&style).child(title))
-        .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text))
-}
 
 impl Setup {
     /// As the hub has it now.
@@ -324,69 +314,31 @@ impl Setup {
             on_pick: Rc::new(on_pick),
         };
         let words = "Anyone at home can choose a different model for themselves.";
-        Some(div().flex().flex_col().gap(px(10.)).child(heading(MODELS_BY_TASK, words, cx)).child(list(shown, cx)))
+        Some(section(MODELS_BY_TASK, words, cx).child(list(shown, cx)))
     }
 
-    /// The places an AI can come from.
-    fn sources(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// The places an AI can come from. `before` stands at the top of the same list.
+    fn sources(&self, before: Vec<AnyElement>, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
-        let c = &style.colors;
-        const GAP: f32 = 16.;
-        const WIDTH: f32 = 200.;
-        // As wide as it likes if there is room, and otherwise under the others.
-        let part = |width: f32| div().flex().flex_grow_1().flex_shrink_1().flex_basis(wide(width)).min_w_0();
-        let tiles = Source::ALL.into_iter().enumerate().map(|(index, source)| {
-            let found = match (source, self.at_home.as_slice()) {
-                (Source::Home, [first, ..]) => Some(format!("{} is running on your hub's computer", first.name)),
-                _ => None,
+        let count = before.len();
+        let rows = Source::ALL.into_iter().enumerate().map(|(index, source)| {
+            let about = match (source, self.at_home.as_slice()) {
+                (Source::Home, [first, ..]) => format!("{} is running on your hub's computer.", first.name).into(),
+                _ => SharedString::from(source.about()),
             };
-            let open = cx.listener(move |this, _, window, cx| this.add(source, window, cx));
-            part(WIDTH)
-                .child(
-                    Tile::new(source.name(), format!("Use {}", source.name()), open)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(40.))
-                                .mb(px(16.))
-                                .rounded(px(13.))
-                                .bg(c.selected)
-                                .border_1()
-                                .border_color(c.selected_border)
-                                .child(icon_of(source).size(px(20.)).text_color(c.accent_text)),
-                        )
-                        .child(div().pb(px(6.)).text_subtitle(&style).child(source.name()))
-                        .child(div().text_body(&style).text_color(c.text_secondary).child(source.about()))
-                        .children(found.map(|found| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(7.))
-                                .pt(px(12.))
-                                .text_caption(&style)
-                                .text_color(c.text_secondary)
-                                .child(Icon::Success.size(px(14.)))
-                                .child(found)
-                        })),
-                )
-                .appears(("source", index))
+            let connect = Button::new(("source", index), "Connect")
+                .on_click(cx.listener(move |this, _, window, cx| this.add(source, window, cx)));
+            let icon = icon_of(source).size(px(20.)).text_color(style.colors.accent_text);
+            row(icon, source.name(), about, vec![connect.into_any_element()], count + index == 0, cx)
         });
-        // Two and two, so that no one is left alone in a row.
-        let mut tiles = tiles.peekable();
-        let mut pairs = Vec::new();
-        while tiles.peek().is_some() {
-            let pair: Vec<_> = tiles.by_ref().take(2).collect();
-            pairs.push(part(2. * WIDTH + GAP).flex_wrap().gap(px(GAP)).children(pair));
-        }
+        let gets = div().px(CARD_EDGE).text_caption(&style).max_w(note_width(&style)).child(WHAT_A_PROVIDER_GETS);
         div()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(div().flex().flex_wrap().gap(px(GAP)).children(pairs))
-            .child(div().text_caption(&style).text_color(c.text_secondary).child(WHAT_A_PROVIDER_GETS))
+            .child(Card::new().flush().children(before).children(rows))
+            .child(gets)
     }
 
     fn trouble(&self) -> impl IntoElement + use<> {
@@ -405,19 +357,25 @@ impl Setup {
         let body = div().flex().flex_col().gap(px(16.)).child(self.trouble());
         match self.settings.ready() {
             None => body.child(self.waiting(cx)),
-            Some(settings) if settings.models.is_empty() => body.child(self.sources(cx)).child(self.advanced(cx)),
+            Some(settings) if settings.models.is_empty() => {
+                body.child(self.sources(Vec::new(), cx)).child(self.advanced(cx))
+            }
             Some(settings) => body
                 .child(self.models(settings, cx))
                 .children(self.tasks(settings, cx))
                 .child(self.standins(settings, cx))
                 .child(self.services(settings, cx))
                 .child(self.web(settings, cx))
-                .child(heading("Add a model", "From a provider or your own computer.", cx))
-                .child(self.sources(cx))
-                .child(heading(LIMITS, "Costs this month, and limits for everyone at home.", cx))
-                .children(self.limit(settings, cx))
-                .children(self.people_limits(settings, cx))
-                .child(self.allowance(settings, cx))
+                .child(
+                    section("Add a model", "From a provider or your own computer.", cx)
+                        .child(self.sources(Vec::new(), cx)),
+                )
+                .child(
+                    section(LIMITS, "Costs this month, and limits for everyone at home.", cx)
+                        .children(self.limit(settings, cx))
+                        .children(self.people_limits(settings, cx))
+                        .child(self.allowance(settings, cx)),
+                )
                 .child(self.advanced(cx)),
         }
         .into_any_element()
@@ -446,7 +404,10 @@ impl Setup {
                     .into_any_element(),
             ),
             None if self.settings.ready().is_none() => Some(self.waiting(cx)),
-            None => Some(div().w_full().max_w(px(920.)).child(self.sources(cx)).into_any_element()),
+            None => {
+                let sources = div().w_full().max_w(px(620.)).child(self.sources(Vec::new(), cx));
+                Some(sources.appears("sources").into_any_element())
+            }
         };
         let is_asking = self.adding.as_ref().is_some_and(Adding::is_asking) || self.is_saving;
         div()

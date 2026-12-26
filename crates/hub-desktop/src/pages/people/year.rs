@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, FontWeight, Role, SharedString, Window, div, px, relative};
 use hub_app::{HomePeople, words::capital};
 use hub_client::Birthday;
-use hub_ui::{ActiveStyle, Avatar, Card, StyledText};
+use hub_ui::{ActiveStyle, Avatar, CARD_EDGE, Card, StyledText, heading};
 use jiff::civil::{Date, date};
 use uuid::Uuid;
 
@@ -107,17 +107,11 @@ pub fn draw<Open: Fn(Uuid, &mut App) + Clone + 'static>(
             div().absolute().top(px(3.)).left_0().w(relative(gone)).h(px(3.)).rounded_full().bg(c.accent.opacity(0.35)),
         )
         .child(div().absolute().top_0().left(relative(gone)).ml(px(-4.)).size(px(9.)).rounded_full().bg(c.accent));
-    Card::new()
-        .child(
-            div()
-                .flex()
-                .items_baseline()
-                .justify_between()
-                .gap(px(12.))
-                .child(div().text_strong(&style).child("Birthdays"))
-                .children(next.and_then(|next| soon(next, today, cx)).map(|words| {
-                    div().min_w_0().truncate().text_caption(&style).text_color(c.text_secondary).child(capital(&words))
-                })),
-        )
-        .child(div().relative().flex().w_full().min_h(px(96.)).child(line).children(months))
+    let coming = next.and_then(|next| soon(next, today, cx)).map(|words| {
+        let words = div().min_w_0().pr(CARD_EDGE).truncate().child(capital(&words));
+        words.text_caption(&style).text_color(c.text_secondary)
+    });
+    let head = div().flex().items_baseline().justify_between().gap(px(12.)).child(heading("Birthdays", "", cx));
+    let year = div().relative().flex().w_full().min_h(px(96.)).child(line).children(months);
+    div().flex().flex_col().gap(px(10.)).child(head.children(coming)).child(Card::new().child(year))
 }

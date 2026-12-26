@@ -13,7 +13,7 @@ use hub_client::{
         mail::{DRAFTS, GuestList, MAIL, Mailbox, TellGuests},
     },
 };
-use hub_ui::{ActiveStyle, Choice, LongField, StyledText, Sure, smooth, switch};
+use hub_ui::{ActiveStyle, Choice, FormGroup, LongField, StyledText, Sure, form_block, smooth, switch};
 use hub_views::calendar::guests::{self, Offer, Shape, on_their_way, what_they_miss};
 use jiff::civil::Date;
 use uuid::Uuid;
@@ -135,37 +135,32 @@ impl Inviting {
 impl Render for Inviting {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let line = |words: String| div().text_caption(&style).child(words);
         let content = match self.now().offer() {
             Offer::Nothing => None,
-            Offer::Only(words) => Some(div().child(line(words))),
+            Offer::Only(words) => Some(FormGroup::new().child(form_block().text_caption(&style).child(words))),
             Offer::Switch { label, is_on, chooses_mailbox, lines } => {
+                let from = if chooses_mailbox { Some(self.mailbox_choice(cx)) } else { None };
                 let change = cx.listener(|this, on: &bool, _, cx| {
                     this.is_on = Some(*on);
                     cx.notify();
                 });
                 let choice = (!self.is_decided).then(|| {
                     let change = move |on, window: &mut Window, cx: &mut App| change(&on, window, cx);
-                    switch("invite", label, is_on, cx, change).into_any_element()
+                    switch("invite", label, is_on, cx, change)
                 });
-                let from = if chooses_mailbox { Some(self.mailbox_choice(cx)) } else { None };
                 // Not only once something is different, or the fields below it would move while somebody types in them.
                 let message = is_on.then(|| LongField::new(&self.words, "Message").height(px(56.)));
-                let lines = div().flex().flex_col().gap(px(6.)).children(lines.into_iter().map(line));
-                let more = smooth("invite-more").children(from.map(|from| div().pt(px(10.)).child(from)));
-                let more = more.children(message.map(|message| div().pt(px(10.)).child(message)));
-                Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .children(choice)
-                        .child(div().when(!self.is_decided, |this| this.pt(px(6.))).child(lines))
-                        .child(more),
-                )
+                let lines: Vec<_> = lines.into_iter().map(|words| div().child(words)).collect();
+                let lines = (!lines.is_empty()).then(|| {
+                    let lines = form_block().flex().flex_col().gap(px(6.)).text_caption(&style).children(lines);
+                    if self.is_decided { lines } else { lines.pt(px(0.)) }
+                });
+                let more = FormGroup::new().children(from).children(message);
+                let choice = div().w_full().children(choice).children(lines);
+                Some(FormGroup::new().child(choice).child(smooth("invite-more").children(is_on.then_some(more))))
             }
         };
-        let begins = if self.is_decided { px(0.) } else { px(12.) };
-        smooth("inviting").children(content.map(|content| content.pt(begins)))
+        smooth("inviting").children(content)
     }
 }
 

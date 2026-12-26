@@ -267,7 +267,8 @@ fn both_call_at_once() {
     let calls = two.each_ref().map(|caller| sees(caller, "that they talk", is_talking)[0].id);
     assert_eq!(calls[0], calls[1]);
     two[1].hang_up(calls[1]);
-    sees(&two[0], "the end", <[_]>::is_empty);
+    // Either of them may be the one who says that it is over.
+    two.iter().for_each(|caller| _ = sees(caller, "the end", <[_]>::is_empty));
     assert_eq!(room.over.lock().unwrap().len(), 1);
 }
 

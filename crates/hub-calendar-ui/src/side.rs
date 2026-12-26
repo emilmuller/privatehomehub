@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, px, transparent_black};
 use hub_app::{
     OtherHomes, ToShare, app_settings, audiences, faces, group_deeds, hide_shared, named_group, seen_by,
     seen_by_picture, share,
@@ -216,6 +216,21 @@ fn small_day(page: &CalendarPage, day: Date, inside: bool, circle: f32, cx: &mut
         .into_any_element()
 }
 
+/// The mark before the name of a calendar, in its color. Of round ones only one can be on.
+pub fn check(on: bool, is_round: bool, tint: Tint) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(16.))
+        .rounded(px(if is_round { 8. } else { 4. }))
+        .border_2()
+        .border_color(tint.plain)
+        .bg(if on { tint.plain } else { transparent_black() })
+        .when(on, |this| this.child(Icon::Check.size(px(12.)).text_color(tint.on_plain)))
+}
+
 fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
@@ -225,17 +240,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
     let is_theirs = matches!(calendar.details.content, CalendarContent::Shared { .. });
     let on = if combined { page.only == Some(id) } else { page.shown().contains(&id) };
     let group = SharedString::from(format!("calendar-{id}"));
-    let mark = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(16.))
-        .rounded(px(if combined { 8. } else { 4. }))
-        .border_2()
-        .border_color(tint.plain)
-        .bg(if on { tint.plain } else { transparent_black() })
-        .when(on, |this| this.child(Icon::Check.size(px(12.)).text_color(tint.on_plain)));
+    let mark = check(on, combined, tint);
     let (this, edited) = (cx.weak_entity(), calendar.clone());
     let deeds = Rc::new(move |index: usize, window: &mut Window, cx: &mut App| {
         let _ = this.update(cx, |this, cx| match index {

@@ -94,8 +94,8 @@ impl Page {
         let (chat, height) = match &self.shown {
             Shown::Chat(open) => {
                 // It has no name of its own before the hub has made it.
-                let Some(id) = open.transcript.read(cx).id else { return };
-                (Some((id, open.transcript.clone())), open.timeline.read(cx).height())
+                let Some(id) = open.shows.id else { return };
+                (Some((id, open.transcript.clone())), open.height)
             }
             _ => (None, None),
         };
@@ -121,12 +121,9 @@ impl Page {
         }
         let composer = self.composer(window, cx);
         let waiting = matches!(self.shown, Shown::Start(_)).then(|| self.waiting(cx)).flatten();
-        let is_bare = matches!(self.shown, Shown::Start(_)) && waiting.is_none();
-        composer.update(cx, |composer, _| composer.is_bare = is_bare);
         let chat = match &self.shown {
             Shown::Chat(open) => {
-                let known = open.timeline.read(cx).height();
-                let height = known.or_else(|| keep(cx, |_| Last::default()).read(cx).height).unwrap_or(LEAST);
+                let height = open.height.or_else(|| keep(cx, |_| Last::default()).read(cx).height).unwrap_or(LEAST);
                 // The chat always has all the room, so nothing in it moves while there is more and more to see of it.
                 let whole = div().h(MOST).child(open.timeline.clone());
                 Some(div().h(height.clamp(LEAST, MOST)).overflow_hidden().child(whole))
@@ -181,7 +178,7 @@ impl Page {
     /// What the chat is called, and where else it can go on.
     fn panel_head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
-        let id = self.open_id(cx);
+        let id = self.open_id();
         let title: SharedString = match id.and_then(|id| self.assistant.read(cx).title_of(id)) {
             Some(title) => title,
             None => "New chat".into(),

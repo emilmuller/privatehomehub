@@ -5,14 +5,14 @@ use std::sync::Arc;
 use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, BoxShadow, Context, Div, FontWeight, Hsla, SharedString, SpringAnimation, Window, div,
-    linear_color_stop, linear_gradient, px, relative,
+    AnimationExt, AnyElement, Context, Div, FontWeight, Hsla, Pixels, SharedString, SpringAnimation, Window, div, px,
+    relative,
 };
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Button as ButtonPart, Choice, Color, Part, Size, TableColumn, TableRow};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, FaceTab, FaceTabs, Field, Icon, Kind, Notice, Scrolls, Segmented, Slider, Style,
-    StyledText, Tile, Tone, code_colors,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Card, FaceTab, FaceTabs, Field, Icon, Kind, LineAbove, Notice, Scrolls,
+    Segmented, Slider, Style, StyledText, Tile, Tone, code_colors, empty_page,
     motion::{Appears, USUAL_SPRING},
     paper, pt,
 };
@@ -48,7 +48,16 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
     /// Everything there is.
     pub fn all(&mut self, parts: &[Part]) -> AnyElement {
         let gap = if self.page.room() == Room::Page { 18. } else { 12. };
-        div().flex().flex_col().w_full().gap(px(gap)).children(self.parts(parts, "")).into_any_element()
+        let drawn = self.parts(parts, "").into_iter().enumerate().map(|(at, drawn)| {
+            // Small words below a group belong to it: they begin where its rows do, and closer to it than the next part.
+            let is_note = matches!(parts[at], Part::Text { size: Size::Small, .. });
+            match is_note && at > 0 && matches!(parts[at - 1], Part::List { .. } | Part::Table { .. } | Part::Form(_)) {
+                true => div().mt(px(8. - gap)).px(CARD_EDGE).child(drawn).into_any_element(),
+                false => drawn,
+            }
+        });
+        let drawn: Vec<_> = drawn.collect();
+        div().flex().flex_col().w_full().gap(px(gap)).children(drawn).into_any_element()
     }
 
     fn parts(&mut self, parts: &[Part], path: &str) -> Vec<AnyElement> {
@@ -206,7 +215,9 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             }
             Part::Empty { title, icon: name, text, button } => {
                 let button = button.as_ref().map(|button| self.button(button, path));
-                empty(title, name.as_deref(), text.as_deref(), &style)
+                let icon = icon(name.as_deref().unwrap_or("layout-grid"));
+                empty_page(icon, title.clone(), text.clone().unwrap_or_default(), self.cx)
+                    .py(px(44.))
                     .children(button.map(|button| div().pt(px(10.)).child(button)))
                     .into_any_element()
             }
@@ -300,7 +311,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 let press = press.clone();
                 let go = self.cx.listener(move |page, _, window, cx| page.press(&press, Map::new(), window, cx));
                 let id = SharedString::from(path.to_owned());
-                Tile::new(id, title.unwrap_or("Open").to_owned(), go).child(content).into_any_element()
+                let tile = Tile::new(id, title.unwrap_or("Open").to_owned(), go).whole().child(content);
+                Card::new().flush().child(tile).into_any_element()
             }
             _ => self.surface(content, path),
         }
@@ -335,10 +347,9 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         let style = self.style.clone();
         let c = &style.colors;
         const GAP: f32 = 18.;
-        const EDGE: f32 = 20.;
         let widths = widths(columns, rows);
         let least: Vec<f32> = widths.iter().map(|width| least_width(*width)).collect();
-        let whole = least.iter().sum::<f32>() + GAP * least.len().saturating_sub(1) as f32 + 2. * EDGE;
+        let whole = least.iter().sum::<f32>() + GAP * least.len().saturating_sub(1) as f32 + 2. * f32::from(CARD_EDGE);
         let cell = |index: usize| {
             let number = columns.get(index).is_some_and(|column| column.number);
             div()
@@ -354,9 +365,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         let head = div()
             .flex()
             .gap(px(GAP))
-            .px(px(EDGE))
-            .pt(px(15.))
-            .pb(px(10.))
+            .px(CARD_EDGE)
+            .py(px(8.))
             .text_caption(&style)
             .font_weight(FontWeight::MEDIUM)
             .children(columns.iter().enumerate().map(|(index, column)| cell(index).child(column.title.clone())));
@@ -364,26 +374,22 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         for (number, row) in rows.iter().enumerate() {
             let cells = row.cells.iter().enumerate().map(|(index, words)| {
                 let quiet = index > 0 && !columns.get(index).is_some_and(|column| column.number);
-                cell(index)
-                    .when(index == 0, |this| this.font_weight(FontWeight::MEDIUM))
-                    .when(quiet, |this| this.text_color(c.text_secondary))
-                    .child(words.0.clone())
+                cell(index).when(quiet, |this| this.text_color(c.text_secondary)).child(words.0.clone())
             });
             let line = div()
                 .id((SharedString::from(path.to_owned()), number))
                 .flex()
                 .items_center()
                 .gap(px(GAP))
-                .min_h(px(46.))
-                .px(px(EDGE))
-                .border_t_1()
-                .border_color(c.divider)
+                .min_h(px(40.))
+                .px(CARD_EDGE)
+                .line_above(&style)
                 .text_body(&style)
                 .children(cells.collect::<Vec<_>>());
             let name = row.cells.first().map_or("", |cell| &cell.0);
             lines.push(self.pressable(line, name, row.press.as_ref()).into_any_element());
         }
-        let table = div().flex().flex_col().w_full().min_w(px(whole)).pb(px(4.)).child(head).children(lines);
+        let table = div().flex().flex_col().w_full().min_w(px(whole)).child(head).children(lines);
         // In a narrow window, somebody moves it sideways to see the rest. The wheel still moves the page.
         let id = SharedString::from(format!("{path} sideways"));
         let room = div().id(id).w_full().restrict_scroll_to_axis().scrolls_sideways();
@@ -395,7 +401,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         let radius = self.style.metrics.card_radius;
         if self.on_card {
             // The edges of the card are the edges of the list, too.
-            return div().mx(px(-20.)).child(inside).into_any_element();
+            return div().mx(-CARD_EDGE).child(inside).into_any_element();
         }
         div()
             .relative()
@@ -497,53 +503,18 @@ fn progress(path: &str, value: f32, color: Option<Hsla>, style: &Style) -> impl 
     let c = &style.colors;
     let color = color.unwrap_or(c.accent);
     let filled = SpringAnimation::new(USUAL_SPRING).to(value.clamp(0., 1.));
-    div().relative().w_full().h(px(10.)).rounded_full().bg(c.field).border_1().border_color(c.field_edge).child(
-        div()
-            .absolute()
-            .left(px(-1.))
-            .top(px(-1.))
-            .h(px(10.))
-            .rounded_full()
-            .bg(linear_gradient(90., linear_color_stop(color.opacity(0.72), 0.), linear_color_stop(color, 1.)))
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(2.), color.opacity(0.45)).blur_radius(px(9.)).spread_radius(px(-2.)),
-            ])
-            .with_spring(SharedString::from(format!("{path} fills")), filled, |this, value: f32| {
+    const HIGH: Pixels = px(6.);
+    div().relative().w_full().h(HIGH).rounded_full().bg(c.control).child(
+        div().absolute().left_0().top_0().h(HIGH).rounded_full().bg(color).with_spring(
+            SharedString::from(format!("{path} fills")),
+            filled,
+            |this, value: f32| {
                 let value = value.clamp(0., 1.);
                 // Even a little has to look like something.
-                this.when(value > 0., |this| this.w(relative(value)).min_w(px(10.)))
-            }),
+                this.when(value > 0., |this| this.w(relative(value)).min_w(HIGH))
+            },
+        ),
     )
-}
-
-/// For when there is nothing yet: an invitation instead of a hole.
-fn empty(title: &str, name: Option<&str>, text: Option<&str>, style: &Style) -> Div {
-    let c = &style.colors;
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .w_full()
-        .gap(px(6.))
-        .py(px(44.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(76.))
-                .mb(px(14.))
-                .rounded_full()
-                .bg(c.selected)
-                .border_1()
-                .border_color(c.selected_border)
-                .shadow(vec![BoxShadow::new(px(0.), px(0.), c.selected).blur_radius(px(38.))])
-                .child(icon(name.unwrap_or("layout-grid")).size(px(32.)).text_color(c.accent_text)),
-        )
-        .child(div().text_subtitle(style).text_center().child(title.to_owned()))
-        .children(text.map(|text| {
-            div().max_w(px(400.)).text_center().text_body(style).text_color(c.text_secondary).child(text.to_owned())
-        }))
 }
 
 #[cfg(test)]

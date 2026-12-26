@@ -224,7 +224,7 @@ impl Render for Browse {
                     .overflow_hidden()
                     .child(folders),
             )
-            .child(smooth("trouble").children(trouble))
+            .child(smooth("trouble").in_gap(px(12.)).children(trouble))
             .child(dialog_buttons(choose, cancel, None, cx))
     }
 }

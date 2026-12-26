@@ -250,7 +250,7 @@ impl Act {
                 let remove = move |cx: &mut App| chats.read(cx).change(chat, Wish::Remove(who));
                 let words = "They keep the messages they've already received, but won't get new ones.";
                 let title = format!("Remove {name} from this chat?");
-                Sure::ask(title, words, "Remove", "Cancel", remove, window, cx);
+                Sure::lose(title, words, "Remove", remove, window, cx);
             }
         }
     }

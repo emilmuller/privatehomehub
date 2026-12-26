@@ -2,13 +2,13 @@
 
 use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, ElementId, Entity, EventEmitter, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, ElementId, Entity, EventEmitter, SharedString, Window, div};
 use hub_app::{PlacePicked, PlaceSearch};
 use hub_client::protocol::{
     Location,
     calendar::{OptionKind, ProviderAbout, ProviderOption},
 };
-use hub_ui::{ActiveStyle, Choice, DateField, StyledText, date_state, switch};
+use hub_ui::{Choice, DateField, FormGroup, date_state, form_words, switch};
 use jiff::civil::Date;
 use serde_json::{Map, Value};
 
@@ -129,28 +129,13 @@ impl Choices {
 
 impl Render for Choices {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let options = self.about.options.clone();
-        let mut rows: Vec<AnyElement> = vec![];
-        let mut days: Vec<AnyElement> = vec![];
-        // Days stand side by side, because they mostly come in pairs.
-        let beside = |days: &mut Vec<AnyElement>| {
-            let days = std::mem::take(days);
-            (!days.is_empty()).then(|| div().flex().gap(px(12.)).children(days).into_any_element())
-        };
-        for option in &options {
-            let Some(field) = self.field(option, cx) else { continue };
+        let rows = options.iter().filter_map(|option| {
             let words = option.about.clone();
-            let about = (!words.is_empty()).then(|| div().text_caption(&style).child(words));
-            let row = div().flex().flex_col().flex_1().min_w_0().gap(px(5.)).child(field).children(about);
-            if option.kind == OptionKind::Day {
-                days.push(row.into_any_element());
-            } else {
-                rows.extend(beside(&mut days));
-                rows.push(row.into_any_element());
-            }
-        }
-        rows.extend(beside(&mut days));
-        div().flex().flex_col().gap(px(14.)).children(rows)
+            let about = (!words.is_empty()).then(|| form_words(words, cx));
+            Some(div().w_full().child(self.field(option, cx)?).children(about))
+        });
+        let rows: Vec<_> = rows.collect();
+        FormGroup::new().children(rows)
     }
 }

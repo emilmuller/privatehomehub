@@ -336,7 +336,7 @@ impl Render for Whole {
 impl Page {
     /// The helpers of the open chat, for as long as one of them works.
     pub(crate) fn helpers_now(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let chat = self.open_id(cx)?;
+        let chat = self.open_id()?;
         if self.helpers.as_ref().is_none_or(|helpers| helpers.read(cx).of != chat) {
             let helpers = cx.new(|cx| Helpers::new(chat, cx));
             cx.observe(&helpers, |_, _, cx| cx.notify()).detach();

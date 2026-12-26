@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, ElementId, SharedString, Window, div, px};
 
-use crate::{ActiveStyle, Button, Icon, StyledText};
+use crate::{ActiveStyle, Button, CARD_EDGE, Icon, StyledText};
 
 /// Something to type or paste into another program, with a button to copy it.
 #[derive(IntoElement)]
@@ -49,7 +49,7 @@ impl RenderOnce for Copyable {
             .flex()
             .items_center()
             .gap(px(12.))
-            .pl(px(14.))
+            .pl(CARD_EDGE)
             .pr(px(6.))
             .min_h(px(52.))
             .child(
