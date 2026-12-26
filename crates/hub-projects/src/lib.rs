@@ -71,7 +71,8 @@ pub struct Projects {
 }
 
 impl Projects {
-    /// `places` are the databases that this person gets to, and for whom each of them is.
+    /// `places` are the databases that this person gets to, and for whom each of them is. A project is looked for in the
+    /// first one first, so the one that the fewest people see has to be there.
     pub async fn open(places: Vec<(Audience, Home)>) -> Result<Self> {
         for (_, home) in &places {
             TABLES.furnish(home).await?;
@@ -162,13 +163,23 @@ impl Projects {
         }
         // It is there twice for a moment, which is better than nowhere.
         self.move_things(project).await?;
-        self.forget(project.id, before).await
+        self.give_away(project.id, before).await
+    }
+
+    /// Others have it from now on. Whoever doesn't any more finds it in the version history neither.
+    async fn give_away(&self, id: Uuid, before: Audience) -> Result<()> {
+        let mut connection = self.connection(before).await?;
+        let mut tx = connection.begin().await?;
+        forget(&mut tx, id).await?;
+        hub_home::forget_about(&mut tx, &[id]).await?;
+        Ok(tx.commit().await?)
     }
 
     /// Those who have the project now hear of everything in it that they can see. The rest stays with whoever sees it.
     async fn move_things(&self, project: &Project) -> Result<()> {
         for (audience, home) in &self.places {
             let known = things_of(&mut *home.connection().await?, project.id).await?;
+            let known: Vec<Uuid> = known.into_iter().map(|(_, id)| id).collect();
             if *audience == project.audience || known.is_empty() {
                 continue;
             }
@@ -195,7 +206,7 @@ impl Projects {
 
     /// Whatever belonged to it stays where it is.
     pub async fn remove(&self, project: &Project) -> Result<()> {
-        self.forget(project.id, project.audience).await?;
+        forget(&mut *self.connection(project.audience).await?, project.id).await?;
         for (_, home) in &self.places {
             sqlx::query("delete from project_things where project = $1")
                 .bind(project.id)
@@ -205,27 +216,19 @@ impl Projects {
         Ok(())
     }
 
-    async fn forget(&self, id: Uuid, audience: Audience) -> Result<()> {
-        let query = sqlx::query("delete from entities where id = $1 and kind = $2").bind(id).bind(KIND);
-        query.execute(&mut *self.connection(audience).await?).await?;
-        Ok(())
-    }
-
     // What belongs to it
 
     /// What this person knows to belong to it, the newest last.
     pub async fn things(&self, project: Uuid) -> Result<Vec<ProjectThing>> {
-        let mut ids: Vec<Uuid> = vec![];
+        let mut ids = vec![];
         for (_, home) in &self.places {
-            for thing in things_of(&mut *home.connection().await?, project).await? {
-                if !ids.contains(&thing) {
-                    ids.push(thing);
-                }
-            }
+            ids.extend(things_of(&mut *home.connection().await?, project).await?);
         }
         if ids.is_empty() {
             return Ok(vec![]);
         }
+        ids.sort();
+        let ids: Vec<Uuid> = ids.into_iter().map(|(_, id)| id).collect();
         let mut things = vec![];
         for (audience, home) in &self.places {
             let known = known_as(&mut *home.connection().await?, &ids).await?;
@@ -245,15 +248,19 @@ impl Projects {
     /// Returns those that are nowhere to be found.
     pub async fn add(&self, project: &Project, things: &[Uuid]) -> Result<Vec<Uuid>> {
         let mut left = things.to_vec();
+        let mut for_all = vec![];
         for (audience, home) in &self.places {
             let known = known_as(&mut *home.connection().await?, &left).await?;
             let known: Vec<Uuid> = known.into_iter().map(|(id, ..)| id).collect();
             left.retain(|id| !known.contains(id));
             // Whoever has the project hears of what everybody at home can see, and of what is in the same place.
-            let is_for_all = matches!(audience, Audience::Home) || project.audience == Audience::Private;
-            let place = if is_for_all { project.audience } else { *audience };
-            add_to(&mut *self.connection(place).await?, project.id, &known).await?;
+            if *audience == Audience::Home || project.audience == Audience::Private {
+                for_all.extend(known);
+            } else {
+                add_to(&mut *home.connection().await?, project.id, &known).await?;
+            }
         }
+        add_to(&mut *self.connection(project.audience).await?, project.id, &for_all).await?;
         Ok(left)
     }
 
@@ -279,9 +286,11 @@ async fn known_as(connection: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Kno
     Ok(sqlx::query_as(query).bind(ids).fetch_all(connection).await?)
 }
 
-async fn things_of(connection: &mut PgConnection, project: Uuid) -> Result<Vec<Uuid>> {
-    let query = "select thing from project_things where project = $1 order by added_at, thing";
-    Ok(sqlx::query_scalar(query).bind(project).fetch_all(connection).await?)
+/// With the time at which each was added.
+async fn things_of(connection: &mut PgConnection, project: Uuid) -> Result<Vec<(Timestamp, Uuid)>> {
+    let query = "select added_at, thing from project_things where project = $1 order by added_at, thing";
+    let things: Vec<(SqlTimestamp, Uuid)> = sqlx::query_as(query).bind(project).fetch_all(connection).await?;
+    Ok(things.into_iter().map(|(at, thing)| (at.to_jiff(), thing)).collect())
 }
 
 async fn add_to(connection: &mut PgConnection, project: Uuid, things: &[Uuid]) -> Result<()> {
@@ -289,5 +298,12 @@ async fn add_to(connection: &mut PgConnection, project: Uuid, things: &[Uuid]) -
         let query = "insert into project_things (project, thing) select $1, unnest($2::uuid[]) on conflict do nothing";
         sqlx::query(query).bind(project).bind(things).execute(connection).await?;
     }
+    Ok(())
+}
+
+/// What belonged to it stays where it is.
+async fn forget(connection: &mut PgConnection, id: Uuid) -> Result<()> {
+    let query = sqlx::query("delete from entities where id = $1 and kind = $2").bind(id).bind(KIND);
+    query.execute(connection).await?;
     Ok(())
 }

@@ -1029,8 +1029,8 @@ impl From<ProjectError> for ApiError {
         match error {
             ProjectError::NotFound => Self::not_found(),
             ProjectError::NotYours => Self::refused(error.to_string()),
-            ProjectError::Home(error) => Self::internal(error),
-            ProjectError::Database(error) => Self::internal(error),
+            ProjectError::Home(error) => error.into(),
+            ProjectError::Database(error) => error.into(),
             other => Self::bad_request(other.to_string()),
         }
     }
