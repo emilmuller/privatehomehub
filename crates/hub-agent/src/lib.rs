@@ -55,6 +55,7 @@ mod show;
 mod skills;
 mod spending;
 mod standins;
+mod taken_back;
 mod tasks;
 mod tidy;
 mod timer;
@@ -775,6 +776,15 @@ impl Agents {
         let works_for = || WorksFor::Group(Group::new(group, circles.clone()));
         let cell = lock(&self.0.accounts).entry(group).or_default().clone();
         Ok(cell.get_or_try_init(|| self.open(group, works_for())).await?.clone())
+    }
+
+    /// Whoever looks after what a group shares, or after what everybody at home does. None if there is nothing yet.
+    async fn who_looks_after(&self, group: Option<Uuid>) -> anyhow::Result<Option<Arc<Account>>> {
+        match group {
+            Some(group) => self.keeper_if_needed(group).await,
+            None if self.0.books.is_there(FAMILY).await? => Ok(Some(self.keeper().await?)),
+            None => Ok(None),
+        }
     }
 
     /// The same, as long as there is something to look after. Most groups only share a photo or an event.

@@ -10,12 +10,12 @@ use hub_ui::{Effects, FieldDeed, FieldLook, TaskbarField, effects_anywhere, when
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-use crate::{assistant_panel, floating::Stand, quick_add};
+use crate::{assistant_panel, floating::Stand, search};
 
 /// What a click with the right button offers, and what it does.
 const MENU: [(&str, fn(&mut App)); 3] = [
     ("Open assistant", |cx| hub_chat_ui::begin(None, cx)),
-    ("Quick add", quick_add::open),
+    ("Search", search::open),
     ("Hide from taskbar", |cx| turn(false, cx)),
 ];
 

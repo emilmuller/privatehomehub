@@ -16,7 +16,9 @@ use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection};
 use uuid::Uuid;
 
 use crate::{
-    Home, HomeError, Result, announce,
+    Home, HomeError, Result,
+    activity::forget_requests,
+    announce,
     changes::CHANGES,
     reads::{Named, named_in},
 };
@@ -631,14 +633,15 @@ async fn forget(here: &mut PgConnection, what: &Moving<'_>, tables: &[String]) -
 }
 
 /// Leaves nothing about these among the last changes or in Activity, for whoever takes something away in their own way.
+/// What models were asked meanwhile goes as well, see [`forget_requests`].
 /// This belongs into the transaction that does so, at the end of it. Otherwise it would be a change itself.
 pub async fn forget_about(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
-    let ids: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+    let names: Vec<String> = ids.iter().map(Uuid::to_string).collect();
     sqlx::query(
         "delete from hub.changes c
          where exists (select from jsonb_each_text(coalesce(c.became, c.was)) field where field.value = any($1))",
     )
-    .bind(&ids)
+    .bind(&names)
     .execute(&mut *here)
     .await?;
     // An entry says in its key what it is about.
@@ -646,9 +649,10 @@ pub async fn forget_about(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
         "delete from hub.activity a
          where exists (select from regexp_matches(a.key, '[0-9a-f-]{36}', 'g') found where found[1] = any($1))",
     )
-    .bind(&ids)
+    .bind(&names)
     .execute(&mut *here)
     .await?;
+    forget_requests(here, ids).await?;
     for topic in [CHANGES, ACTIVITY] {
         sqlx::query("select pg_notify('hub', $1)").bind(topic).execute(&mut *here).await?;
     }
