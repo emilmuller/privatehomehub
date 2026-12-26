@@ -1,0 +1,85 @@
+Another question - Assistant; 
+press People at 1010 397
+--- people
+8172 1920x48 at 0,1032 [Shell_TrayWnd] 
+12800 1096x788 at 824,8 [GpuiFast::Window] People   <- in front
+12800 656x748 at 632,117 [GpuiFast::Window] Private Home Hub
+12800 996x708 at 0,324 [GpuiFast::Window] Settings
+8172 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+7632 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+12800 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+12800 362x172 at 1548,200 [GpuiFast::Window] Weather
+12800 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+12800 362x172 at 1548,564 [GpuiFast::Window] For you
+8172 1920x1080 at 0,0 [Progman] Program Manager
+--- what it says
+[People]
+ListItem "The Hansens" at 840,629 204x32
+Hyperlink "Message Kari Hansen" at 1078,1140 392x48
+Hyperlink "Message Nils Hansen" at 1494,1140 392x48
+[Private Home Hub]
+[Settings]
+[Upcoming events]
+[Weather]
+[Needs attention]
+[For you]
+
+[People]
+TitleBar "People" at 832,16 1080x23
+MenuBar "System Menu Bar" at 832,16 22x22
+MenuItem "System" at 832,16 22x22
+Button "Menu" at 845,19 30x30
+Button "Hide sidebar" at 1008,16 36x36
+ListItem "Everyone" at 840,60 204x32
+ListItem "Alice Berg" at 840,93 204x32
+ListItem "Bob Berg" at 840,126 204x32
+ListItem "Emma Berg" at 840,159 204x32
+ListItem "Leo Berg" at 840,192 204x32
+ListItem "Rose Hill" at 840,225 204x32
+ListItem "Contacts" at 840,258 204x32
+ListItem "Family" at 840,328 204x32
+ListItem "New Year's Eve" at 840,361 204x32
+ListItem "Parents" at 840,394 204x32
+ListItem "Rose's birthday" at 840,427 204x32
+ListItem "Summer house" at 840,460 204x32
+ListItem "Weekend at the cabin" at 840,493 204x32
+ListItem "New group" at 840,526 204x32
+ListItem "All homes" at 840,596 204x32
+ListItem "The Hansens" at 840,629 204x32
+Hyperlink "Alice Berg" at 1074,86 358x64
+Button "Message Alice" at 1438,103 30x30
+Hyperlink "Wrap the presents. Tomorrow" at 1074,152 400x36
+Hyperlink "Call with Boston. Tomorrow 4:30 pm" at 1074,188 400x36
+Hyperlink "Bob Berg" at 1490,86 400x64
+Hyperlink "Get the sledges from the cellar. Today" at 1490,152 400x36
+Hyperlink "Tell Kari if you're coming to the cabin. Tomorrow" at 1490,188 400x36
+Hyperlink "Emma Berg" at 1074,248 358x64
+Button "Message Emma" at 1438,265 30x30
+Hyperlink "Piano lesson with Emma. Monday 4 pm" at 1074,314 400x36
+Hyperlink "Water the plants. Tuesday" at 1074,350 400x36
+Hyperlink "Leo Berg" at 1490,248 400x64
+Hyperlink "Take out the bins. Today" at 1490,314 400x36
+Hyperlink "Playdate with Leo. Tomorrow 2 pm" at 1490,350 400x36
+Hyperlink "Rose Hill" at 1074,410 358x64
+Button "Message Rose" at 1438,427 30x30
+Hyperlink "Coffee with Bob. Monday 3 pm" at 1074,476 400x36
+Hyperlink "Lunch. 3 January" at 1074,512 400x36
+Button "New group" at 1767,608 125x30
+Hyperlink "Open Family" at 1072,648 404x76
+Hyperlink "Open New Year's Eve" at 1488,648 404x76
+Hyperlink "Open Parents" at 1072,736 404x76
+Hyperlink "Open Rose's birthday" at 1488,736 404x76
+Hyperlink "Open Summer house" at 1072,824 404x76
+Hyperlink "Open Weekend at the cabin" at 1488,824 404x76
+Hyperlink "Emma turns 15 on Saturday 9 January" at 1095,1007 42x61
+Hyperlink "Bob turns 41 on Sunday 14 March" at 1228,1007 42x61
+Hyperlink "Leo turns 9 on Sunday 30 May" at 1361,1007 42x61
+Hyperlink "Alice turns 39 on Monday 2 August" at 1561,1007 42x61
+Hyperlink "Rose turns 70 on Tuesday 23 November" at 1760,1007 42x61
+Hyperlink "Message Kari Hansen" at 1078,1140 392x48
+Hyperlink "Message Nils Hansen" at 1494,1140 392x48
+Button "Add" at 1679,16 85x36
+Button "Minimize" at 1774,8 46x52
+Button "Maximize" at 1820,8 46x52
+Button "Close" at 1866,8 46x52
+
