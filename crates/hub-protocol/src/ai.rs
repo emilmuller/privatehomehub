@@ -772,8 +772,8 @@ impl Computer {
 /// What the AI may do in a folder without a question. It is written down on that computer, which only lets the person's
 /// other devices change it if they may [use it](computers::AboutComputer::is_shared).
 ///
-/// Whatever it is, commands that only look never need a question, and those that reach further than the folder or
-/// cannot be taken back always do.
+/// Whatever it is, commands that only look never need a question, and those that need more than the folder or cannot be
+/// undone always do.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Freedom {
@@ -782,9 +782,9 @@ pub enum Freedom {
     /// Ask before every change and every command.
     #[default]
     Ask,
-    /// Change files, but ask before running commands.
+    /// Change files, and run commands in a sandbox. Ask before commands that don't run in one.
     Files,
-    /// Change files and run commands.
+    /// Change files and run commands, without a sandbox.
     Everything,
 }
 
@@ -1192,7 +1192,12 @@ pub enum WaitsFor {
     /// [`BeginSignIn`] opens, and as soon as they are in, the hub answers this for everybody who waits for that website.
     SignIn(Box<SignIn>),
     /// That computer has to do it.
-    Computer { device_id: Uuid },
+    Computer {
+        device_id: Uuid,
+        /// See [`ComputerCall::in_sandbox`](computers::ComputerCall::in_sandbox).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        in_sandbox: bool,
+    },
 }
 
 /// Why somebody is asked to sign in, and what they have to do for it.

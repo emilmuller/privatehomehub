@@ -3962,7 +3962,8 @@ fn hands_in(
 ) -> Arc<hub_local::Hands> {
     let (pages, python) = (hub_local::Pages::new(place.join("browser")), hub_local::Python::new(place.join("python")));
     let calls = hub_local::Calls::open(&place.join("calls.redb")).ok();
-    hub_local::Hands::new(worker, folders, history, calls, pages, python)
+    let runner = hub_local::Runner::new(place.join("tools"), place.join("commands"));
+    hub_local::Hands::new(worker, folders, history, calls, pages, python, runner)
 }
 
 /// A shop where Kari has an account. Returns its address and how often somebody has ordered or deleted something there.
@@ -4772,8 +4773,16 @@ async fn nothing_on_a_computer_runs_twice_or_gets_lost() {
         EntryBody::Notice { text, .. } => text.contains("the app was closed"),
         _ => false,
     };
-    ai.say(id, "What about it?").await.unwrap();
-    until(&ai, id, "the news", |details| details.entries.iter().any(is_told)).await;
+    // It's no reason to begin to work, so the AI hears it with the next message after the hub has it.
+    let hears_it = async {
+        loop {
+            ai.say(id, "What about it?").await.unwrap();
+            if until_idle(&ai, id).await.entries.iter().any(is_told) {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), hears_it).await.expect("the news reaches the AI");
     app.abort();
     assert!(app.await.unwrap_err().is_cancelled());
     until_idle(&ai, id).await;

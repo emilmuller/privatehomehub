@@ -132,6 +132,7 @@ hub-runner-ui = { path = "crates/hub-runner-ui" }
 hub-astronomy = { path = "crates/hub-astronomy" }
 hub-astronomy-ui = { path = "crates/hub-astronomy-ui" }
 hub-sync = { path = "crates/hub-sync" }
+hub-shell = { path = "crates/hub-shell" }
 hub-sites = { path = "crates/hub-sites" }
 hub-sound = { path = "crates/hub-sound" }
 hub-sources = { path = "crates/hub-sources" }
@@ -194,6 +195,7 @@ css-inline = { version = "1.0.2", default-features = false }
 croner = { version = "5.1.1", default-features = false, features = ["std", "jiff"] }
 data-encoding = "2.11.1"
 dirs = "7.0.0"
+flatbuffers = "26.12.11"
 flate2 = "1.1.11"
 embed-resource = "3"
 emojis = "0.9.1"

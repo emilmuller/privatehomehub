@@ -1,5 +1,4 @@
-//! What is beside the map: the search, and below it what it found, or else everything that the map can show. It
-//! stays as it is when somebody selects a row: the card on the map tells more, see [`crate::card`].
+//! What is beside the map: the search, and below it what it found, or else people and saved places. It stays as it is when somebody selects a row: the card on the map tells more, see [`crate::card`].
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, MouseButton, MouseDownEvent, Window, div, px};
@@ -8,12 +7,12 @@ use hub_client::protocol::{Audience, MapPlace};
 use hub_map::Spot;
 use hub_ui::{
     ActiveStyle, Edge, Field, Icon, Notice, Picture, Rows, Scrolls, Side, StyledText, Tone, Tools, in_order,
-    progress_ring, region, side, side_heading, side_icon, side_title, switch, wide,
+    progress_ring, region, side, side_heading, side_icon, side_title, wide,
 };
 
 use crate::{
     page::{AROUND, MapPage, Row, WIDTH, home_spot},
-    settings::{MAP_SETTINGS, Settings},
+    settings::MAP_SETTINGS,
 };
 
 /// The list, for [`hub_ui::side_width`].
@@ -117,7 +116,7 @@ impl MapPage {
         div().flex().flex_col().gap(px(1.)).children(lines).into_any_element()
     }
 
-    /// People, saved places, and what else can be on the map.
+    /// People and saved places.
     fn everything(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let nobody = self.sharers.read(cx).is_empty();
@@ -143,15 +142,6 @@ impl MapPage {
             (saved.id, line)
         });
         let items: Vec<_> = items.collect();
-        let settings = self.settings;
-        let layer = |id: &'static str, name: &'static str, on: bool, set: fn(&mut Settings, bool)| {
-            let this = cx.entity().downgrade();
-            let change = move |on: bool, _: &mut Window, cx: &mut App| {
-                let settings = Settings::change(|settings| set(settings, on), cx);
-                let _ = this.update(cx, |this, cx| this.set_settings(settings, cx));
-            };
-            div().px(px(10.)).py(px(4.)).child(switch(id, name, on, cx, change))
-        };
         div()
             .flex()
             .flex_col()
@@ -163,10 +153,6 @@ impl MapPage {
             .child(side_heading("Saved places", cx))
             .when(items.is_empty(), |this| this.child(quiet("Click on a place to save it")))
             .child(in_order("saved", px(0.), items))
-            .child(side_heading("Show on map", cx))
-            .child(layer("layer-saved", "Saved places", settings.saved, |settings, on| settings.saved = on))
-            .child(layer("layer-events", "Upcoming events", settings.events, |settings, on| settings.events = on))
-            .child(layer("layer-photos", "Photos", settings.photos, |settings, on| settings.photos = on))
             .into_any_element()
     }
 }

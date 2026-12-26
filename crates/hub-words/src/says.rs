@@ -24,6 +24,20 @@ pub enum About {
     Danger,
 }
 
+impl About {
+    /// The key of the app that it belongs to. Everything else comes from the hub itself.
+    pub fn app(self) -> Option<&'static str> {
+        match self {
+            Self::Messages => Some("messages"),
+            Self::Mail => Some("mail"),
+            Self::Reminders => Some("calendar"),
+            Self::Assistant => Some("assistant"),
+            Self::Posts => Some("posts"),
+            Self::Attention | Self::Homes | Self::App | Self::Danger => None,
+        }
+    }
+}
+
 /// How much of what comes in can be read on the screen, by anybody who is near it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

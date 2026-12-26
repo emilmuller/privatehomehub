@@ -89,7 +89,7 @@ fn main() {
         [hub_setup::HANDLE, handed, ..] => Some(hub_app::Handed::from_words(handed).map_or(Ask::Hub, Ask::Open)),
         [menus::WALL, ..] => Some(Ask::Wall),
         // Only to be there, without a window.
-        [start_by_itself::QUIET, ..] => None,
+        [hub_app::QUIET, ..] => None,
         _ => Some(Ask::Hub),
     };
     let Some(mut only) = single::only(ask.as_ref()) else { return };

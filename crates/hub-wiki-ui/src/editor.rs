@@ -17,8 +17,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, StyledText, Tone,
-    Toolbar, page_column, screen, smooth, switch,
+    ActiveStyle, AskName, Button, CARD_EDGE, Choice, Field, FormGroup, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls,
+    StyledText, Tone, Toolbar, form_row, form_words, page_column, screen, smooth, switch,
 };
 use hub_views::wiki_sources::{again, title};
 use uuid::Uuid;
@@ -103,7 +103,7 @@ impl Editor {
     ) -> Self {
         // What the sources are stands beside the text, and the hub writes it anew every time.
         page.text = without_definitions(&page.text);
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Page name").default_value(page.name.clone()));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Add name").default_value(page.name.clone()));
         let about = cx.new(|cx| {
             InputState::new(window, cx).placeholder("One sentence about this page").default_value(page.about.clone())
         });
@@ -309,26 +309,16 @@ impl Editor {
 
     /// Who sees what somebody writes here. For a new page they choose that, and it stays so while they change one.
     fn whose(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
         if let Some(id) = self.before.id {
-            return div()
-                .flex()
-                .child(AccessChip::new("editor-access", Named::wiki_page(id), self.of))
-                .into_any_element();
+            let whose = AccessChip::new("editor-access", Named::wiki_page(id), self.of).plain();
+            return form_row("Visible to", whose, cx).into_any_element();
         }
         let this = cx.weak_entity();
         let pick = move |of: Audience, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.show_to(of, cx));
         };
-        let choice = visible_to("whose-page", self.of, cx, pick).width(px(240.));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(div().flex().child(choice))
-            .child(div().text_caption(&style).text_color(c.text_secondary).child(seen_by_means(self.of, cx)))
-            .into_any_element()
+        let choice = visible_to("whose-page", self.of, cx, pick);
+        div().w_full().child(choice).child(form_words(seen_by_means(self.of, cx), cx)).into_any_element()
     }
 
     fn sources(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -368,8 +358,8 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(div().text_label(&style).child("Sources"))
-            .child(div().text_caption(&style).child(hint))
+            .child(div().px(CARD_EDGE).text_label(&style).child("Sources"))
+            .child(div().px(CARD_EDGE).text_caption(&style).child(hint))
             .child(div().mx(px(-10.)).children(rows))
             .child(div().flex().pt(px(4.)).child(add))
             .into_any_element()
@@ -425,7 +415,7 @@ impl Render for Editor {
                 .flex()
                 .flex_col()
                 .gap(px(5.))
-                .child(div().text_label(&style).child("Text"))
+                .child(div().px(CARD_EDGE).text_label(&style).child("Text"))
                 .child(
                     div()
                         .rounded(style.metrics.control_radius)
@@ -434,15 +424,15 @@ impl Render for Editor {
                         .bg(if is_writing { c.field_focused } else { c.field })
                         .child(Textarea::new(&self.text).appearance(false).text_reading(&style).aria_label("Text")),
                 )
-                .child(div().text_caption(&style).child(
+                .child(div().px(CARD_EDGE).text_caption(&style).child(
                     "Markdown works: ## for a heading, - for a list, [[Page name]] for a link to another page.",
                 ));
         let (whose, place, sources) = (self.whose(cx), self.place(cx), self.sources(cx));
         let private = (self.of == Audience::Private).then(|| {
             let this = cx.weak_entity();
-            switch("keep-private", "Don't use new facts in shared chats", self.is_private, cx, move |on, _, cx| {
+            switch("tell", "Use new facts in shared chats", !self.is_private, cx, move |on, _, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    this.is_private = on;
+                    this.is_private = !on;
                     cx.notify();
                 });
             })
@@ -450,19 +440,16 @@ impl Render for Editor {
         let content = div().id("wiki-editor").size_full().scrolls().px(PAGE_EDGE).pt(px(20.)).pb(px(48.)).child(
             page_column()
                 .gap(px(16.))
-                .child(smooth("trouble").children(trouble))
-                .child(whose)
+                .child(smooth("trouble").in_gap(px(16.)).children(trouble))
                 .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(12.))
-                        .child(div().flex_1().min_w(px(240.)).child(Field::new(&self.name, "Name")))
-                        .child(div().w(px(240.)).child(place)),
+                    FormGroup::new()
+                        .child(Field::new(&self.name, "Name").bare().large())
+                        .child(Field::new(&self.about, "Summary"))
+                        .child(place)
+                        .child(whose)
+                        .children(private),
                 )
-                .child(Field::new(&self.about, "Summary"))
                 .child(text)
-                .children(private)
                 .child(sources),
         );
         screen(toolbar, content, cx)

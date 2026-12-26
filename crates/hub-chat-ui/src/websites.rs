@@ -9,8 +9,8 @@ use hub_app::{
 };
 use hub_client::protocol::ai::{AiEvent, ChangeWebsite, Website, WebsiteRight};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog,
-    dialog_buttons, heading, open_dialog, row, switch,
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, FormGroup, Icon, Kind, LineAbove, Notice, Picked, Tone,
+    close_dialog, dialog_buttons, form_row, open_dialog, row, section, switch,
 };
 use hub_views::models::where_it_runs;
 use uuid::Uuid;
@@ -88,9 +88,8 @@ impl Websites {
             .flex()
             .items_center()
             .gap(px(12.))
-            .pl(px(20.))
-            .pr(px(12.))
-            .py(px(12.))
+            .px(CARD_EDGE)
+            .py(px(10.))
             .child(div().flex_1().min_w_0().child(Field::new(&self.new, "Website address").bare()))
             .child(
                 Button::new("add-website", "Sign in")
@@ -121,7 +120,7 @@ impl Websites {
             Card::new()
                 .flush()
                 .children(rows)
-                .child(div().when(has_some, |this| this.border_t_1().border_color(c.divider)).child(field))
+                .child(div().when(has_some, |this| this.line_above(&style)).child(field))
                 .into_any_element()
         })
     }
@@ -134,13 +133,7 @@ impl Render for Websites {
                      Nobody else at home can use your sign-ins. If a website signs you out, your assistant asks before it \
                      goes there again.";
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Couldn't sign out").text(words));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(heading("Signed-in websites", about, cx))
-            .children(trouble)
-            .child(self.list(cx))
+        section("Signed-in websites", about, cx).children(trouble).child(self.list(cx))
     }
 }
 
@@ -184,15 +177,15 @@ impl Options {
         self.change(ChangeWebsite { may, ..ChangeWebsite::default() }, cx);
     }
 
-    fn rights(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
+    fn rights(&self, cx: &Context<Self>) -> FormGroup {
         let right = |id: &'static str, name: &'static str, right: WebsiteRight| {
             let this = cx.weak_entity();
             switch(id, name, self.website.may.contains(&right), cx, move |is_on, _, cx| {
                 let _ = this.update(cx, |this, cx| this.turn(right, is_on, cx));
             })
         };
-        part("Allowed without asking", cx)
+        FormGroup::new()
+            .title("Allowed without asking")
             .child(right(
                 "may-visit",
                 "Open this website when something arrives, such as an email",
@@ -200,17 +193,12 @@ impl Options {
             ))
             .child(right("may-book", "Book, change and cancel appointments", WebsiteRight::Book))
             .child(right("may-send", "Send messages and forms", WebsiteRight::Send))
-            .child(
-                div().text_caption(&style).text_color(style.colors.text_secondary).child(
-                    "It always asks before it pays, orders, deletes, agrees to something or changes your account.",
-                ),
-            )
+            .note("It always asks before it pays, orders, deletes, agrees to something or changes your account.")
     }
 
     /// Which AI reads the pages. None while there is no list yet.
-    fn reader(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn reader(&self, cx: &mut Context<Self>) -> Option<FormGroup> {
         let listening = Assistant::listening(cx);
-        let style = cx.style();
         let status = listening.read(cx).status()?;
         let usual = status.models.iter().find(|one| Some(&one.name) == status.model.as_ref());
         let default = Picked::from("Default").note(usual.map_or(String::new(), |one| one.name.clone()));
@@ -221,50 +209,25 @@ impl Options {
         let reader = self.website.reader.as_ref();
         let now = reader.and_then(|name| names.iter().position(|one| one == name)).map_or(0, |at| at + 1);
         let this = cx.weak_entity();
-        let choice = Choice::new("reads", options, Some(now)).on_pick(move |picked, _, cx| {
+        let choice = Choice::new("reads", options, Some(now)).label("AI model").on_pick(move |picked, _, cx| {
             let reader = Some(picked.checked_sub(1).map(|at| names[at].clone()).unwrap_or_default());
             let _ = this.update(cx, |this, cx| this.change(ChangeWebsite { reader, ..ChangeWebsite::default() }, cx));
         });
         let about = "Reads the pages on this website, and answers in every chat where it has. Events and notes that it saves \
                      are read by your other AI models too.";
-        Some(
-            part("AI model", cx)
-                .child(choice)
-                .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(about)),
-        )
+        Some(FormGroup::new().child(choice).note(about))
     }
 
-    fn way_in(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let style = cx.style();
+    fn way_in(&self, cx: &Context<Self>) -> Option<FormGroup> {
         let forget = Button::new("forget-way", "Clear").small().on_click(cx.listener(|this, _, _, cx| {
             this.website.knows_way = false;
             this.change(ChangeWebsite { forget_way: true, ..ChangeWebsite::default() }, cx);
         }));
         let about = "Your hub repeats what you entered and selected when you signed in, such as your username. It never saves \
                      your password or codes. The steps are encrypted, and no AI can see them.";
-        self.website.knows_way.then(|| {
-            part("Saved sign-in steps", cx).child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_caption(&style)
-                            .text_color(style.colors.text_secondary)
-                            .child(about),
-                    )
-                    .child(forget),
-            )
-        })
+        let row = || form_row("Saved sign-in steps", forget, cx);
+        self.website.knows_way.then(|| FormGroup::new().child(row()).note(about))
     }
-}
-
-fn part(name: &'static str, cx: &App) -> gpui_kit::Div {
-    let style = cx.style();
-    div().flex().flex_col().gap(px(10.)).child(div().text_strong(&style).child(name))
 }
 
 impl Render for Options {
