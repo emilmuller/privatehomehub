@@ -535,7 +535,8 @@ impl Homes {
         Ok(people.map(resident).collect())
     }
 
-    pub(crate) async fn picture(&self, person: Uuid) -> Result<Option<Vec<u8>>> {
+    /// The picture that somebody of another home has there.
+    pub async fn picture(&self, person: Uuid) -> Result<Option<Vec<u8>>> {
         self.0.store.picture(person).await
     }
 

@@ -4,30 +4,32 @@ use std::{cell::Cell, collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, ClickEvent, Context, Entity, FontWeight, Hsla, Pixels, Role, SharedString, Window, canvas, div,
-    fill, point, px, size,
+    AnyElement, Bounds, ClickEvent, Context, Entity, FontWeight, Hsla, Pixels, Role, SharedString, WeakEntity, Window,
+    canvas, div, fill, point, px, size,
 };
 use hub_app::{
-    Account, AskHub, failure, open,
+    Account, AskHub, failure, open, show,
     words::{length, playback_time},
 };
 use hub_client::messenger::Attachment;
-use hub_ui::{
-    ActiveStyle, Button, Icon, Style, StyledText, high,
-    motion::{Appears, Opener},
-    over_window, progress_ring, progress_ring_on,
-};
+use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText, high, motion::Appears, progress_ring, progress_ring_on};
 use hub_words::cut;
 use uuid::Uuid;
 
-use crate::{photo, pictures::Pictures, voices::Voices};
+use crate::{
+    album::{Place, picture_of},
+    old::OldTalk,
+    photo,
+    pictures::Pictures,
+    voices::Voices,
+};
 
 pub struct Files {
     chat: Uuid,
+    /// Set for a chat from another app.
+    old: Option<WeakEntity<OldTalk>>,
     pictures: Entity<Pictures>,
     voices: Entity<Voices>,
-    /// With where it came from.
-    viewing: Option<(Attachment, Opener)>,
     saving: HashSet<Uuid>,
     /// Long voice messages of which somebody wants to read everything.
     unfolded: HashSet<Uuid>,
@@ -40,12 +42,12 @@ pub fn number(id: Uuid) -> u64 {
 }
 
 impl Files {
-    pub fn new(chat: Uuid, cx: &mut Context<Self>) -> Self {
+    pub fn new(chat: Uuid, old: Option<WeakEntity<OldTalk>>, cx: &mut Context<Self>) -> Self {
         let pictures = Pictures::of(cx);
         cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
         let voices = Voices::of(cx);
         cx.observe(&voices, |_, _, cx| cx.notify()).detach();
-        Self { chat, pictures, voices, viewing: None, saving: HashSet::new(), unfolded: HashSet::new(), trouble: None }
+        Self { chat, old, pictures, voices, saving: HashSet::new(), unfolded: HashSet::new(), trouble: None }
     }
 
     /// Saves a file among the downloads and shows it there.
@@ -96,6 +98,21 @@ impl Files {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Shows a picture in a window of its own, with all the others of the chat next to it.
+    fn look_at(&self, file: &Attachment, cx: &mut Context<Self>) {
+        let place = match &self.old {
+            Some(talk) => talk.upgrade().map(Place::Old),
+            None => Some(Place::Chat(self.chat)),
+        };
+        let file = file.id;
+        // The chat is being drawn while somebody clicks in it, and the window reads it.
+        cx.defer(move |cx| {
+            if let Some(place) = place {
+                show(picture_of(place, file, cx), cx);
+            }
+        });
     }
 
     /// The files of one message, pictures first. `heard` is what is said in some of them, `id` stands for the message, and
@@ -291,7 +308,7 @@ impl Files {
         let chat = self.chat;
         let round = px(16.);
         let one = |index: usize, file: &Attachment, width: f32, height: f32, cx: &mut Context<Self>| {
-            let picture = photo::photo(chat, file, false, round, &self.pictures, window, cx);
+            let picture = photo::photo(chat, file, round, &self.pictures, window, cx);
             let play = file.is_video().then(|| self.play_mark(file, height, &cx.style()));
             let file = file.clone();
             div()
@@ -305,14 +322,13 @@ impl Files {
                 .rounded(round)
                 .overflow_hidden()
                 .hover(|this| this.opacity(0.92))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if file.is_video() {
                         this.open(&file, cx);
                     } else {
-                        this.viewing = Some((file.clone(), Opener::clicked(window)));
+                        this.look_at(&file, cx);
                     }
-                    cx.notify();
                 }))
                 .child(picture)
                 .children(play)
@@ -448,69 +464,6 @@ impl Files {
             }))
             .child(words);
         Some(trouble.into_any_element())
-    }
-
-    /// The picture that somebody looks at, over everything else.
-    pub fn viewer(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (file, opener) = self.viewing.clone()?;
-        let id = ("viewer", number(file.id));
-        Some(over_window(id, opener, window, cx, |window, cx| self.viewed(&file, window, cx)).into_any_element())
-    }
-
-    fn viewed(&self, file: &Attachment, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let size = window.viewport_size();
-        let (width, height) = file.shape.unwrap_or((4, 3));
-        let (width, height) = (width.max(1) as f32, height.max(1) as f32);
-        let room = (size.width / px(1.) - 120., size.height / px(1.) - 150.);
-        let scale = (room.0 / width).min(room.1 / height).min(1.5);
-        let picture = photo::photo(self.chat, file, true, px(14.), &self.pictures, window, cx);
-        let close = cx.listener(|this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-            this.viewing = None;
-            cx.notify();
-        });
-        let again = cx.listener(|this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-            this.viewing = None;
-            cx.notify();
-        });
-        let style = cx.style();
-        let saved = file.clone();
-        div()
-            .id("viewer")
-            .occlude()
-            .w(size.width)
-            .h(size.height)
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(18.))
-            .on_click(close)
-            .child(
-                div()
-                    .id("viewed")
-                    .relative()
-                    .w(px(width * scale))
-                    .h(px(height * scale))
-                    .rounded(px(14.))
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(picture),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .text_body(&style)
-                    .text_color(style.colors.text_secondary)
-                    .child(file.name.clone())
-                    .child(Button::new("save-viewed", "Download").icon(Icon::Download).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.save(&saved, cx);
-                        },
-                    )))
-                    .child(Button::new("close-viewer", "Close").on_click(again)),
-            )
     }
 }
 

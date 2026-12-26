@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Hsla, SharedString, Window, div, linear_color_stop, linear_gradient, px, relative, rgb,
 };
-use hub_app::{Part, Section};
+use hub_app::{Part, Section, Seen};
 use hub_colors::{Accent, Greys};
 use hub_ui::{
     AboutEffects, AccentColor, ActiveStyle, AppIcon, Appearance, Card, Choice as Dropdown, Effects, EffectsChoice,
@@ -16,6 +16,7 @@ use crate::look;
 pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::Named("art"), |window, cx| {
     cx.new(|cx| AppearancePage::new(window, cx)).into()
 })
+.seen(Seen::App)
 .setting()
 .parts(&[
     Part::of("Dark mode", Icon::Named("art")).titled("Mode"),

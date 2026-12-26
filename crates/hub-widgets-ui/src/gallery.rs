@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{OnDesktop, Part, Section, has_widgets, keep_in};
+use hub_app::{OnDesktop, Part, Section, Seen, has_widgets, keep_in};
 use hub_client::protocol::front::Wish;
 use hub_day_ui::Front;
 use hub_screens_ui::{Brought, Screens};
@@ -31,6 +31,7 @@ pub const SHOW_WIDGETS: &str = "Show widgets";
 
 pub const WIDGETS: Section =
     Section::new("widgets", "Widgets", Icon::Named("large-icons"), |window, cx| Gallery::of(window, cx).into())
+        .seen(Seen::App)
         .about("Your calendar, the weather and more at a glance")
         .unlisted()
         .size(860., 760.)

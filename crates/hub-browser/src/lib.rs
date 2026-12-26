@@ -11,6 +11,7 @@
 //! - `kept` is what a profile remembers, encrypted while nobody uses it.
 //! - [`Sealed`] is a program of the AI in a page that reaches nothing, for games, 3D and whatever else moves by itself.
 //! - [`WayIn`] is how somebody signs in on a website, so that the hub does the same steps the next time.
+//! - `passkeys` lets pages ask for the passkeys of whoever signs in.
 //! - `gate` decides how far its pages may reach, which is never to other devices at home.
 //! - `page.js` reads pages.
 
@@ -19,6 +20,7 @@ mod deed;
 mod gate;
 mod kept;
 mod keys;
+mod passkeys;
 mod program;
 mod sealed;
 mod tab;
@@ -38,7 +40,10 @@ use uuid::Uuid;
 
 pub use deed::{Alone, Along, Deed, Plan, Target, may_act};
 pub use gate::{Internet, Reach, is_this_computer};
-pub use hub_protocol::ai::page::{Step, Way};
+pub use hub_protocol::ai::{
+    browser::{PasskeyAnswer, PasskeyAsk, Verifies},
+    page::{Step, Way},
+};
 pub use kept::{Keep, Profile};
 pub use keys::{Held, Key, in_browsers};
 use program::{Program, Seals, Start};
@@ -46,12 +51,14 @@ pub use sealed::{Files, Sealed};
 use tab::Home;
 pub use tab::{Seen, Tab};
 pub use view::{MouseButton, Press, Sight, Size, View};
-pub use way_in::{Does, Progress, Turn, WayIn};
+pub use way_in::{Does, Helps, Progress, Turn, WayIn};
 
 /// Nobody comes back to a page after this, and a browser takes up a lot of memory.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 /// Unless somebody is asked about it. People do not look at their phones all the time.
 const ASKED: Duration = Duration::from_secs(12 * 60 * 60);
+/// A page that takes longer to get ready for a sign-in never will.
+const LONGEST_START: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum BrowserError {
@@ -237,11 +244,13 @@ impl Browsers {
         self.open(conversation, Some(profile)).await
     }
 
-    /// Somebody signs in on the page of this conversation now. If it `goes`, the hub does the steps that it knows. See
+    /// Somebody signs in on the page of this conversation now, and can begin as soon as this returns. See
     /// [`View::sign_in`] for how far that is, and [`Tab::way_in`] for the end of it.
-    pub async fn lead_in(&self, conversation: Uuid, known: Option<WayIn>, goes: bool) -> Result<()> {
+    pub async fn lead_in(&self, conversation: Uuid, known: Option<WayIn>, helps: Helps) -> Result<()> {
         let tab = self.current(conversation).await.ok_or(BrowserError::Gone)?;
-        tab.lock().await.lead_in(Arc::downgrade(&tab), known, goes);
+        let is_listening = tab.lock().await.lead_in(Arc::downgrade(&tab), known, helps);
+        // A page that can't be listened to is still there to sign in.
+        let _ = tokio::time::timeout(LONGEST_START, is_listening).await;
         Ok(())
     }
 

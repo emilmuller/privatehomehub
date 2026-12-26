@@ -207,7 +207,7 @@ impl Preview {
                 self.is_phone = size.is_phone;
                 self.is_screen = !size.is_phone && self.given.is_some_and(|given| given != size);
             }
-            Sight::Frame(_) | Sight::SignIn(_) | Sight::Gone => {}
+            Sight::Frame(_) | Sight::SignIn(_) | Sight::Passkey(_) | Sight::Gone => {}
         }
         cx.notify();
     }

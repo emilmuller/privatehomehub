@@ -2,13 +2,12 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, words::explain};
+use hub_app::{Account, passkeys, words::explain};
 use hub_client::Session;
 use hub_ui::{ActiveStyle, Button, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog, smooth};
 
 use crate::{
     code::ChooseCode,
-    passkeys,
     remember::{self, WayIn, about_way_in, choose_way_in},
 };
 

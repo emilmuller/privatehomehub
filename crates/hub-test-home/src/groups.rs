@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 use hub_client::{
     Session,
-    protocol::{Audience, calendar::CalendarContent},
+    protocol::{Audience, Chosen, calendar::CalendarContent},
 };
 use hub_colors::Hue;
 use uuid::Uuid;
@@ -43,5 +43,19 @@ pub async fn plan_a_party(family: &Family, data: &Path) -> anyhow::Result<()> {
     for photo in PHOTOS.map(|name| data.join("samples").join(name)).iter().filter(|path| path.is_file()) {
         bob.upload(photo, of, None, |_| {}).await?;
     }
-    chats::about_the_party(family, &group, data).await
+    chats::about_the_party(family, &group, data).await?;
+    plan_a_trip(family, data).await
+}
+
+/// The parents and Emma together, who are no group of their own.
+async fn plan_a_trip(Family { alice, emma, .. }: &Family, data: &Path) -> anyhow::Result<()> {
+    let all = alice.circles().await?;
+    let Some(parents) = all.iter().find(|circle| circle.name.as_deref() == Some("Parents")) else { return Ok(()) };
+    let chosen = Chosen { groups: [parents.id].into(), people: [emma.me().await?.person.id].into() };
+    let of = Audience::Circle(alice.choose(chosen).await?.id);
+    let list = data.join("Packing list.md");
+    fs::write(&list, "# Packing list\n\n- [x] Skis for Emma\n- [ ] Head torches\n- [ ] Cards for the evenings\n")?;
+    alice.upload(&list, of, None, |_| {}).await?;
+    fs::remove_file(&list)?;
+    Ok(())
 }

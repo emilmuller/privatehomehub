@@ -100,6 +100,7 @@ impl Account {
 
     /// Lets the parts of the hub know that do something at some levels, such as reading new mail.
     pub fn levels_changed(&self) {
+        self.instructions_changed.notify_one();
         if let WorksFor::Person { user, .. } = self.works_for {
             (self.hub.on_levels)(user);
         }

@@ -54,9 +54,20 @@ pub fn can_undo<F>(back: impl FnOnce(Session) -> F + 'static, cx: &mut App)
 where
     F: Future<Output = Result<(), Error>> + Send + 'static,
 {
+    can_undo_and(back, |_| {}, cx);
+}
+
+fn can_undo_and<F>(back: impl FnOnce(Session) -> F + 'static, then: impl FnOnce(&mut App) + 'static, cx: &mut App)
+where
+    F: Future<Output = Result<(), Error>> + Send + 'static,
+{
     let back = |cx: &mut App| {
         let answer = online(cx, back(Account::session(cx)));
-        cx.spawn(async move |_| answer.await)
+        cx.spawn(async move |cx| {
+            answer.await?;
+            cx.update(then);
+            Ok(())
+        })
     };
     let steps = &mut cx.default_global::<Done>().steps;
     steps.push(Box::new(back));
@@ -70,7 +81,19 @@ pub fn gone<F>(words: impl Into<SharedString>, back: impl FnOnce(Session) -> F +
 where
     F: Future<Output = Result<(), Error>> + Send + 'static,
 {
-    can_undo(back, cx);
+    gone_and(words, back, |_| {}, cx);
+}
+
+/// The same for whoever shows it again as soon as it is back, because nobody else tells them.
+pub fn gone_and<F>(
+    words: impl Into<SharedString>,
+    back: impl FnOnce(Session) -> F + 'static,
+    then: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) where
+    F: Future<Output = Result<(), Error>> + Send + 'static,
+{
+    can_undo_and(back, then, cx);
     say(words.into(), Offers::Undo, cx);
 }
 
@@ -133,6 +156,20 @@ fn say(words: SharedString, offers: Offers, cx: &mut App) {
     done.count += 1;
     done.line = Some(Line { window, id: done.count, words, offers, _passes: passes });
     cx.draw_changed();
+}
+
+/// What was said there goes on where somebody is now, because they can only see it there. A photo that somebody deletes, for
+/// example, may take its window along.
+pub(crate) fn window_closed(closed: WindowId, cx: &mut App) {
+    cx.default_global::<Clear>().0.remove(&closed);
+    let is_there =
+        cx.try_global::<Done>().and_then(|done| done.line.as_ref()).is_some_and(|line| line.window == closed);
+    if let Some(window) = last_window(cx).filter(|_| is_there) {
+        if let Some(line) = &mut cx.global_mut::<Done>().line {
+            line.window = window;
+        }
+        cx.draw_changed();
+    }
 }
 
 /// What is so far from the bottom of windows stays in view, such as the apps on Home.
