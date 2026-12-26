@@ -11,7 +11,7 @@ use gpui_kit::{
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Button as ButtonPart, Choice, Color, Part, Size, TableColumn, TableRow};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, FaceTab, FaceTabs, Field, Icon, Kind, Notice, Segmented, Slider, Style,
+    ActiveStyle, Avatar, Button, Card, FaceTab, FaceTabs, Field, Icon, Kind, Notice, Scrolls, Segmented, Slider, Style,
     StyledText, Tile, Tone, code_colors,
     motion::{Appears, USUAL_SPRING},
     paper, pt,
@@ -334,7 +334,11 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
     fn table(&mut self, columns: &[TableColumn], rows: &[TableRow], path: &str) -> AnyElement {
         let style = self.style.clone();
         let c = &style.colors;
+        const GAP: f32 = 18.;
+        const EDGE: f32 = 20.;
         let widths = widths(columns, rows);
+        let least: Vec<f32> = widths.iter().map(|width| least_width(*width)).collect();
+        let whole = least.iter().sum::<f32>() + GAP * least.len().saturating_sub(1) as f32 + 2. * EDGE;
         let cell = |index: usize| {
             let number = columns.get(index).is_some_and(|column| column.number);
             div()
@@ -343,14 +347,14 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                     this.style().flex_grow = widths.get(index).copied();
                     this
                 })
-                .min_w_0()
+                .min_w(px(least.get(index).copied().unwrap_or_default()))
                 .truncate()
                 .when(number, |this| this.text_right())
         };
         let head = div()
             .flex()
-            .gap(px(18.))
-            .px(px(20.))
+            .gap(px(GAP))
+            .px(px(EDGE))
             .pt(px(15.))
             .pb(px(10.))
             .text_caption(&style)
@@ -369,9 +373,9 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 .id((SharedString::from(path.to_owned()), number))
                 .flex()
                 .items_center()
-                .gap(px(18.))
+                .gap(px(GAP))
                 .min_h(px(46.))
-                .px(px(20.))
+                .px(px(EDGE))
                 .border_t_1()
                 .border_color(c.divider)
                 .text_body(&style)
@@ -379,7 +383,11 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             let name = row.cells.first().map_or("", |cell| &cell.0);
             lines.push(self.pressable(line, name, row.press.as_ref()).into_any_element());
         }
-        self.sheet(div().flex().flex_col().w_full().pb(px(4.)).child(head).children(lines), path)
+        let table = div().flex().flex_col().w_full().min_w(px(whole)).pb(px(4.)).child(head).children(lines);
+        // In a narrow window, somebody moves it sideways to see the rest. The wheel still moves the page.
+        let id = SharedString::from(format!("{path} sideways"));
+        let room = div().id(id).w_full().restrict_scroll_to_axis().scrolls_sideways();
+        self.sheet(div().child(room.child(table)), path)
     }
 
     /// Glass without padding, for rows that reach the edges.
@@ -409,6 +417,13 @@ fn widths(columns: &[TableColumn], rows: &[TableRow]) -> Vec<f32> {
         cells.chain([column.title.chars().count()]).max().unwrap_or_default().clamp(LEAST, MOST) as f32
     };
     columns.iter().enumerate().map(longest).collect()
+}
+
+/// A column never gets narrower than this. A day or a name says nothing without its end, and a sentence does.
+fn least_width(letters: f32) -> f32 {
+    const LETTER: f32 = 7.6;
+    const ENOUGH: f32 = 17.;
+    letters.min(ENOUGH) * LETTER
 }
 
 /// How far a slider goes at once if nobody says it: about a hundredth, and something people would count in.

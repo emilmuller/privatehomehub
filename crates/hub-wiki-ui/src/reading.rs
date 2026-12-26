@@ -630,7 +630,9 @@ impl Reading {
         });
         // What is written in the corner of a table can be read all the same.
         let above = if block.data.is_some() { -20. } else { -4. };
+        // Buttons with the same name take the clicks from each other, unless each is part of something else.
         div()
+            .id(name.clone())
             .absolute()
             .top(px(above))
             .right(px(0.))
