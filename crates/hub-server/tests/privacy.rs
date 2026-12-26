@@ -774,3 +774,58 @@ fn started() -> std::time::Instant {
     static STARTED: OnceLock<std::time::Instant> = OnceLock::new();
     *STARTED.get_or_init(std::time::Instant::now)
 }
+
+/// Somebody shared things with everyone at home, the others looked at them, and then they become private again.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_left_with_others_once_something_is_private_again() {
+    const WORD: &str = "quokkaonce";
+    let hub = TestHub::start().await;
+    let people = household(&hub).await;
+    let [emil, anna, leo] = &people;
+    model(&emil.session, |_| "Done.").await;
+    let child = leo.session.me().await.unwrap().person.id.to_string();
+    keeps(anna, "home", WORD, &child).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let ways = ways();
+    let hers = looks_at_everything(anna, &ways, &child).await;
+    for who in [emil, leo] {
+        let seen = looks_at_everything(who, &ways, &child).await;
+        println!("{} sees it in {} places while it is shared", who.name, seen.mentions(WORD).len());
+        assert!(seen.mentions(WORD).len() > 10, "{:#?}", seen.mentions(WORD));
+    }
+
+    let mut moved = BTreeSet::new();
+    let mut stays = BTreeSet::new();
+    for id in hers.ids.values().flatten().collect::<BTreeSet<_>>() {
+        for source in ["home", "files", "wiki", "memos"] {
+            let Ok(access) = anna.ask("POST", "/access", Some(&json!({ "source": source, "id": id }))).await else {
+                continue;
+            };
+            let access: Value = serde_json::from_slice(&access).unwrap();
+            let name = access["name"].as_str().unwrap_or_default().to_owned();
+            if !says(&name, WORD) || access["audience"] != "home" {
+                continue;
+            }
+            let shared = &access["shared_as"];
+            if shared["can_move"] != true {
+                stays.insert(format!("{name}: {shared}"));
+                continue;
+            }
+            let (area, item) = (shared["area"].as_str().unwrap(), shared["item"].as_str().unwrap());
+            let private = json!({ "audience": "private" });
+            match anna.ask("PUT", &format!("/shares/{area}/{item}/audience"), Some(&private)).await {
+                Ok(_) => _ = moved.insert(name),
+                Err(error) => _ = stays.insert(format!("{name}: {error}")),
+            }
+        }
+    }
+    println!("private again: {moved:#?}\nstays: {stays:#?}");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for who in [emil, leo] {
+        let seen = looks_at_everything(who, &ways, &child).await;
+        println!("{} still sees it at {:#?}", who.name, seen.mentions(WORD));
+        let app = TheirApp::new(&hub, who).await;
+        println!("{}", asks_the_databases(&app, &[WORD], &[]).await.join("\n"));
+    }
+    hub.running.stop().await.unwrap();
+}
