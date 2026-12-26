@@ -5,7 +5,9 @@ use axum::{
     routing::{get, put},
 };
 use hub_homes::{FromHome, Gave, Homes};
-use hub_protocol::{ChangePost, NewPost, POSTS, Post, Posts as Page};
+use hub_protocol::{
+    ChangeNote, ChangePost, List, NewNote, NewPost, POSTS, Post, Posts as Page, Wall, changes::DeletedBy,
+};
 use hub_talk::Me;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
@@ -38,6 +40,9 @@ pub fn router(gate: Gate, posts: Posts) -> Router {
         .route("/posts/looked", put(look))
         .route("/posts/{id}", get(post).patch(change).delete(remove))
         .merge(hub_talk::router::<Posts, RouterState>("/posts"))
+        .route("/wall", get(wall).post(write_note))
+        .route("/wall/removed", get(removed_notes))
+        .route("/wall/{id}", put(put_on_wall).patch(change_note).delete(remove_note))
         // A long post in a language with large letters.
         .layer(DefaultBodyLimit::max(256 * 1024))
         .with_state(RouterState { gate, posts })
@@ -46,11 +51,13 @@ pub fn router(gate: Gate, posts: Posts) -> Router {
 #[derive(Deserialize)]
 struct Asked {
     count: Option<u32>,
+    /// The last post of the page before.
+    before: Option<Uuid>,
 }
 
 async fn newest(State(posts): State<Posts>, me: SignedIn, Query(q): Query<Asked>) -> Reply<Page> {
     const COUNT: u32 = 20;
-    Ok(Json(posts.newest(&Me::from(&me), q.count.unwrap_or(COUNT)).await?))
+    Ok(Json(posts.newest(&Me::from(&me), q.count.unwrap_or(COUNT), q.before).await?))
 }
 
 async fn write(State(posts): State<Posts>, me: SignedIn, Body(new): Body<NewPost>) -> Reply<Post> {
@@ -75,8 +82,37 @@ async fn change(
     Ok(Json(posts.change(&Me::from(&me), id, change).await?))
 }
 
-async fn remove(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    posts.remove(&Me::from(&me), id).await?;
+async fn remove(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: posts.remove(&Me::from(&me), id).await? }))
+}
+
+async fn wall(State(posts): State<Posts>, me: SignedIn) -> Reply<Wall> {
+    Ok(Json(posts.wall(&Me::from(&me)).await?))
+}
+
+async fn write_note(State(posts): State<Posts>, me: SignedIn, Body(new): Body<NewNote>) -> Reply<Post> {
+    Ok(Json(posts.write_note(&Me::from(&me), new).await?))
+}
+
+async fn removed_notes(State(posts): State<Posts>, me: SignedIn) -> Reply<Vec<Post>> {
+    Ok(Json(posts.removed_notes(&Me::from(&me)).await?))
+}
+
+async fn put_on_wall(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Post> {
+    Ok(Json(posts.put_on_wall(&Me::from(&me), id).await?))
+}
+
+async fn change_note(
+    State(posts): State<Posts>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(change): Body<ChangeNote>,
+) -> Reply<Post> {
+    Ok(Json(posts.change_note(&Me::from(&me), id, change).await?))
+}
+
+async fn remove_note(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    posts.remove_note(&Me::from(&me), id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -89,19 +125,19 @@ pub fn between_homes(posts: Posts, homes: Homes) -> Router {
         .with_state(BetweenHomesState { posts, homes })
 }
 
-async fn outlines(State(posts): State<Posts>, home: FromHome) -> Reply<Vec<Outline>> {
-    Ok(Json(posts.outlines(home.id).await?))
+async fn outlines(State(posts): State<Posts>, home: FromHome) -> Reply<List<Outline>> {
+    Ok(Json(List::whole(posts.outlines(home.id).await?)))
 }
 
 async fn lent(
     State(posts): State<Posts>,
     State(homes): State<Homes>,
     home: FromHome,
-    Body(wanted): Body<Vec<Uuid>>,
-) -> Reply<Vec<LentPost>> {
+    Body(List { items: wanted, .. }): Body<List<Uuid>>,
+) -> Reply<List<LentPost>> {
     let lent = posts.lent(home.id, Some(&wanted[..wanted.len().min(BATCH)])).await?;
     for post in &lent {
         homes.gave(home.id, POSTS, &post.id.to_string(), Gave::ItsState);
     }
-    Ok(Json(lent))
+    Ok(Json(List::whole(lent)))
 }

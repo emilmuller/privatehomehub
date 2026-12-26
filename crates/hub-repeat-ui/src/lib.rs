@@ -5,7 +5,6 @@
 //! - [`special`] lists the feasts, moon phases and other days that move around.
 
 mod custom;
-mod rule;
 pub mod special;
 
 use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState};
@@ -14,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, EventEmitter, Focusable, SharedString, WeakEntity, Window, div, px};
 use hub_app::{Account, Loaded};
 use hub_client::protocol::calendar::{Repeat, Shift, SpecialDay, TaskRepeat, When};
-use hub_dates::{common_repeats, describe_task, end_on, move_rule, tidy_rule, without_end};
+use hub_dates::{common_repeats, describe_task, end_on, move_rule, rule, tidy_rule, without_end};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, DateField, Field, Icon, Kind, Picked, Style, StyledText, close_dialog,
     date_state, dialog_buttons, high, open_dialog, switch,

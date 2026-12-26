@@ -1,18 +1,26 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Role, SharedString, WeakEntity, Window, div, px};
-use hub_app::{AccessChip, Account, Loaded, OtherHomes, failure, go_to_screen, on_change, online, show, thing};
+use hub_app::{
+    AccessChip, Account, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to_screen, on_change, online, show,
+    thing, words::listed,
+};
 use hub_astronomy_ui::SkyPicture;
 use hub_calls_ui::MeetingLink;
 use hub_client::{
     Session,
-    protocol::{calendar::*, mail::TellGuests, search::Named},
+    protocol::{
+        calendar::*,
+        mail::TellGuests,
+        notices::{Thing, ThingKind},
+        search::Named,
+        to_dos::Source,
+    },
 };
 use hub_elements_ui::{Additions, additions};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons,
     open_beside, open_dialog, region, smooth,
 };
-use jiff::ZonedDateTime;
 
 use crate::{
     editor::{Editor, reminder},
@@ -39,6 +47,8 @@ pub struct Details {
     invites: bool,
     /// What programs of this home add to every event. Only for one that is in a calendar here.
     additions: Option<Entity<Additions>>,
+    /// What people have to do because of it.
+    tasks: Option<Entity<TasksOf>>,
     known: Known,
     editable: bool,
     /// The calendar is not what it was opened from.
@@ -102,11 +112,13 @@ impl Details {
             if let Some(additions) = &additions {
                 cx.observe(additions, |_, _, cx| cx.notify()).detach();
             }
+            let tasks = source_of(&occurrence, &known).map(|source| TasksOf::new(source.thing, cx));
             Self {
                 occurrence,
                 now: Loaded::Loading,
                 sky,
                 additions,
+                tasks,
                 event: Loaded::Loading,
                 inviting,
                 invites: false,
@@ -213,7 +225,7 @@ impl Details {
             let send = Button::new("send-update", send).small().primary().on_click(tell(false));
             let leave = Button::new("leave-guests", "Don't send").small().on_click(tell(true));
             let buttons = div().flex().gap(px(8.)).pt(px(8.)).child(send).child(leave);
-            let words = format!("{} {miss} yet.", guests::listed(&names));
+            let words = format!("{} {miss} yet.", listed(&names));
             div().pt(px(6.)).child(Notice::new(Tone::Caution, words).child(buttons))
         });
         let can_invite = self.inviting.as_ref().is_some_and(|inviting| inviting.read(cx).can_invite());
@@ -267,7 +279,7 @@ impl Details {
         };
         let text = |text: String| div().child(text).into_any_element();
         let o = self.shown();
-        let mut lines = vec![line(Icon::Clock, text(words::when(&o.when, self.known.today)))];
+        let mut lines = vec![line(Icon::Clock, text(words::when(&o.when)))];
         if let Some(moment) = o.moment {
             let shown = self.known.zone.to_datetime(moment);
             lines.push(line(Icon::Moon, text(format!("At {}", region().time(shown.time())))));
@@ -326,6 +338,14 @@ impl Details {
         let notes = self.event.ready().map_or(&o.notes, |event| &event.details.notes);
         if !notes.is_empty() {
             lines.push(line(Icon::Notes, text(notes.clone())));
+        }
+        if let Some((tasks, source)) = self.tasks.as_ref().zip(source_of(o, &self.known)) {
+            let tasks = TasksOf::lines(tasks, |_| true, cx);
+            // Its words begin where those of the others do.
+            let add = div().flex().ml(px(-10.)).child(add_to_do_button(source, o.title.clone()));
+            let begins = if tasks.is_empty() { px(-7.) } else { px(0.) };
+            let content = div().flex().flex_col().gap(px(6.)).mt(begins).children(tasks).child(add);
+            lines.push(line(Icon::Named("chores"), content.into_any_element()));
         }
         if let Some(calendar) = self.known.calendars.iter().find(|calendar| calendar.id == o.calendar) {
             let dot = div().size(px(10.)).rounded_full().bg(Tint::of(&calendar.details.color, &style).plain);
@@ -437,6 +457,22 @@ impl Render for Details {
     }
 }
 
+/// The event, or one of its days, for a task that is about it. `None` for what isn't an event of this home, such as the
+/// moon, or what is something to do already.
+pub fn source_of(occurrence: &Occurrence, known: &Known) -> Option<Source> {
+    if tasks::done(occurrence).is_some() {
+        return None;
+    }
+    let event = occurrence.event?;
+    let calendar = known.calendars.iter().find(|calendar| calendar.id == occurrence.calendar)?;
+    let day = occurrence.original.map(|original| format!("@{}", original.date())).unwrap_or_default();
+    Some(Source {
+        thing: Thing::new(ThingKind::Event, format!("{event}{day}")),
+        title: occurrence.title.clone(),
+        audience: occurrence.audience.unwrap_or(calendar.audience),
+    })
+}
+
 /// Asks which occurrences of a repeating event a change is for.
 pub fn which<V: 'static>(
     question: &'static str,
@@ -493,11 +529,7 @@ impl Render for Move {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(
-                div()
-                    .text_body(&style)
-                    .child(format!("New time: {}", words::when(&self.when, ZonedDateTime::now().date()))),
-            )
+            .child(div().text_body(&style).child(format!("New time: {}", words::when(&self.when))))
             .child(which("Edit repeating event", labels, Kind::Standard, false, cx, |this, scope, window, cx| {
                 let (moved, when) = (this.moved.clone(), this.when.clone());
                 let _ = this.page.update(cx, |page, cx| page.save_move(moved, when, scope, cx));

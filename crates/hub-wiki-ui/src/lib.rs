@@ -3,15 +3,15 @@
 //! [`page`] has the list of all pages, and beside it one of these: the [`overview`], the [`memories`], the
 //! [`instructions`], a page to read
 //! ([`whole`]) or a page to write ([`editor`]). What several audiences have written about the same is one page here, as
-//! [`subject`] says, and [`reading`] is one of its parts. [`blocks`] makes something to draw of the lines of a page,
+//! [`subject`] says, and [`reading`] is one of its parts. `hub_views::wiki` makes something to draw of the lines of a page,
 //! [`source`] opens what they are known from, and [`sign`] is the picture that a page is known by. What can be done with a
 //! page is in [`deeds`].
 
-mod blocks;
 mod change;
 mod deeds;
 mod editor;
 mod instructions;
+mod live;
 mod memories;
 mod overview;
 mod page;

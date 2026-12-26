@@ -3,7 +3,7 @@
 //! It is made like the desktop of a Mac: a whole and sharp picture, with panes of clear glass on it. From top to bottom there
 //! are the greeting with the day in a sentence, one row of panes, and the [`dock`] with every page.
 //!
-//! [`front`] knows what the hub chose, and keeps it still while somebody looks. [`tiles`] says which panes that makes,
+//! [`front`] knows what the hub chose, and keeps it still while somebody looks. [`tiles`] how wide its panes are,
 //! [`things`] draws them, and [`by_hand`] is what somebody can do with them. [`bar`] is the top of the window. A photo is
 //! one of the things too: it can be behind all the others, on a pane, or not there.
 //!
@@ -22,12 +22,16 @@ use gpui_kit::{
     AnyElement, App, BoxShadow, Context, Entity, FocusHandle, KeyDownEvent, Pixels, Pose, ScrollHandle, Size, Task,
     Window, black, div, posed, px, size,
 };
-use hub_app::{Account, Badges, keep_clear, on_arrangement, on_doing, on_windows_change};
+use hub_app::{Account, Badges, HomeBackground, keep_clear, on_arrangement, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
-use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize};
+use hub_client::protocol::{
+    background::Background,
+    front::{HomeKind, HomePlaced, HomeSize},
+};
 use hub_day_ui::{Closed, Columns, Today, Whole};
 use hub_files_ui::PhotoOfTheDay;
 use hub_messages_ui::SharingPill;
+use hub_posts_ui::WallWidget;
 use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, clear_glass, high, mark,
@@ -42,7 +46,7 @@ use crate::{
 };
 use dock::{Dock, Stands};
 use hub_day_ui::Front;
-use tiles::Pane;
+use hub_views::home::{Pane, panes};
 
 /// Between the panes and the edges, in a narrow window that has no room to give away, and in a wide one with plenty.
 const EDGE: Pixels = px(24.);
@@ -71,9 +75,12 @@ const TOGETHER: Duration = Duration::from_millis(2500);
 pub struct Home {
     backdrop: Entity<Backdrop>,
     front: Entity<Front>,
+    /// The one on a pane, and the one behind everything.
     photo: Entity<PhotoOfTheDay>,
+    behind: Entity<PhotoOfTheDay>,
     today: Entity<Today>,
     screens: Entity<Screens>,
+    wall: WallWidget,
     at_hand: Entity<AtHand>,
     /// That others see where this person is right now, which should never be a surprise.
     sharing: Entity<SharingPill>,
@@ -113,7 +120,10 @@ impl Home {
         let front = Front::of(cx);
         cx.observe_in(&front, window, |this, _, window, cx| this.set_the_scene(window, cx)).detach();
         let photo = cx.new(PhotoOfTheDay::new);
-        cx.observe_in(&photo, window, |this, _, window, cx| this.set_the_scene(window, cx)).detach();
+        cx.observe(&photo, |_, _, cx| cx.notify()).detach();
+        let behind = PhotoOfTheDay::background(cx);
+        cx.observe_in(&behind, window, |this, _, window, cx| this.set_the_scene(window, cx)).detach();
+        cx.observe_global_in::<HomeBackground>(window, Self::set_the_scene).detach();
         // A larger window can show more of it.
         cx.observe_window_bounds(window, Self::set_the_scene).detach();
         let today = Today::of(cx);
@@ -139,8 +149,10 @@ impl Home {
             backdrop,
             front,
             photo,
+            behind,
             today,
             screens,
+            wall: WallWidget::new(cx),
             at_hand: cx.new(AtHand::new),
             sharing: cx.new(SharingPill::new),
             whole,
@@ -160,8 +172,7 @@ impl Home {
         home
     }
 
-    /// Puts behind the page what belongs there: a photo, the earth, or nothing. Until that is known, what is
-    /// there stays.
+    /// Puts behind the page what belongs there: a photo, a scene, or nothing. Until that is known, what is there stays.
     fn set_the_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if self.front.read(cx).page().is_none() {
@@ -175,30 +186,34 @@ impl Home {
             })
             .detach();
         }
-        let things = self.front.read(cx).things();
-        let behind = things.iter().find(|placed| placed.size == HomeSize::Background).map(|placed| placed.thing.kind);
-        let behind = match behind {
-            // The last photo is gone, and the hub has not said yet what takes its place.
-            Some(HomeKind::Photo) if self.photo.read(cx).is_empty() => Some(HomeKind::Earth),
-            behind => behind,
-        };
-        look::set_earth_on_home(behind == Some(HomeKind::Earth), cx);
+        let is_on_picture = self.has_background(cx);
+        let shows_photo = is_on_picture && self.shows_photo(cx);
+        look::set_scene_on_home(is_on_picture && !shows_photo, cx);
         let pixels = window.viewport_size().width.as_f32() * window.scale_factor();
-        let photo = match behind {
-            Some(HomeKind::Photo) => match self.photo.update(cx, |photo, cx| photo.scene(pixels, cx)) {
-                Some(scene) => Some(scene),
+        let photo = match shows_photo {
+            true => match self.behind.update(cx, |photo, cx| photo.scene(pixels, cx)) {
+                Some(photo) => Some(photo),
                 // It is on its way.
                 None => return self.backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx)),
             },
-            _ => None,
+            false => None,
         };
         self.is_set = true;
-        self.is_on_picture = photo.is_some() || (behind == Some(HomeKind::Earth));
-        let is_on_picture = self.is_on_picture;
+        self.is_on_picture = is_on_picture;
         self.backdrop.update(cx, |backdrop, cx| match is_on_picture {
             true => backdrop.show(photo, window, cx),
             false => backdrop.clear(cx),
         });
+    }
+
+    /// Whether anything is behind the page. What that is, somebody chose for all places that have a background.
+    fn has_background(&self, cx: &App) -> bool {
+        self.front.read(cx).things().iter().any(|placed| placed.size == HomeSize::Background)
+    }
+
+    /// Whether the background is a photo. It is a scene if there are no photos.
+    fn shows_photo(&self, cx: &App) -> bool {
+        !matches!(HomeBackground::get(cx), Background::Scene(_)) && !self.behind.read(cx).is_empty()
     }
 
     /// Opens or closes everything that needs somebody, over the page.
@@ -243,8 +258,8 @@ impl Home {
             let content = self.by_hand(placed, content).h_auto();
             div().pb(GAP).child(content).appears("danger")
         });
-        let panes = Pane::of(there.into_iter().filter(|placed| !self.is_dangerous(placed, cx)).collect());
-        let wide: Vec<_> = panes.iter().map(|pane| pane.wide(self.is_list(pane, cx))).collect();
+        let panes = panes(there.into_iter().filter(|placed| !self.is_dangerous(placed, cx)).collect());
+        let wide: Vec<_> = panes.iter().map(|pane| tiles::width(pane, self.is_list(pane, cx))).collect();
         let mut places = stand(&wide, room.width, high(PANE), GAP);
         if room.width >= NARROW {
             // A row that would only be there after scrolling is left out. The most important things come first.
@@ -254,7 +269,7 @@ impl Home {
         let mut row = shelf("things").from_bottom(self.is_on_picture).leaves(|cx| ground(TILE_RADIUS, false, cx));
         for (pane, place) in panes.iter().zip(places) {
             let content = self.pane(pane, place.size, window, cx);
-            row = row.pane(pane.key(), place, ground(TILE_RADIUS, false, cx), content);
+            row = row.pane(tiles::key(pane), place, ground(TILE_RADIUS, false, cx), content);
         }
         let headline = headline.first().map(|placed| {
             let content = self.headline(placed.size, window.viewport_size().width, cx);

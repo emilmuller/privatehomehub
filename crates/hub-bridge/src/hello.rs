@@ -47,11 +47,17 @@ enum Side {
     Answers,
 }
 
+/// Ways to agree on a key that quantum computers cannot follow. This version only offers the first one. The others are here
+/// for a newer one that prefers them.
+const SEALED_WELL: [NamedGroup; 3] =
+    [NamedGroup::X25519MLKEM768, NamedGroup::secp256r1MLKEM768, NamedGroup::secp384r1MLKEM1024];
+
 fn words(connection: &Connection, side: Side) -> Result<Vec<u8>> {
     let is_sealed_well = connection
         .handshake_data()
         .and_then(|data| data.downcast::<HandshakeData>().ok())
-        .is_some_and(|data| data.negotiated_key_exchange_group == Some(NamedGroup::X25519MLKEM768));
+        .and_then(|data| data.negotiated_key_exchange_group)
+        .is_some_and(|group| SEALED_WELL.contains(&group));
     if !is_sealed_well {
         return Err(BridgeError::Hello("the connection is not safe from quantum computers"));
     }
@@ -85,7 +91,7 @@ async fn write(stream: &mut SendStream, message: &impl Serialize) -> Result<()> 
 
 async fn read<T: DeserializeOwned>(stream: &mut RecvStream) -> Result<T> {
     let message = stream.read_to_end(LARGEST).await.map_err(BridgeError::lost)?;
-    serde_json::from_slice(&message).map_err(|_| BridgeError::Hello("the other hub speaks another language"))
+    serde_json::from_slice(&message).map_err(|_| BridgeError::OtherVersion)
 }
 
 /// The hub that called finds out whether it reached `expected`, and how welcome it is there.

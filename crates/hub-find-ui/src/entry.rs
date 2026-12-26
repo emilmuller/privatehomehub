@@ -5,12 +5,14 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{
-    AccessChip, Account, Go, Loaded, Reference, go_to_screen, kind_in_words, online, places_in_words, words::ago,
-};
+use hub_app::{AccessChip, Account, Go, Loaded, Reference, go_to_screen, online, words::ago};
 use hub_client::protocol::search::{Entry, EntryPart, Find, Found, Named};
 use hub_elements_ui::Screens;
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, close_dialog, dialog_buttons, dialog_content, open_one_beside};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Region, StyledText, close_dialog, dialog_buttons, dialog_content, open_one_beside,
+    region,
+};
+use hub_views::kinds::{kind_in_words, places_in_words};
 use jiff::civil::{Date, DateTime};
 use uuid::Uuid;
 
@@ -111,7 +113,7 @@ impl Shown {
     fn part(EntryPart { name, text }: &EntryPart, is_first: bool, cx: &App) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let text = SharedString::from(for_people(text));
+        let text = SharedString::from(for_people(text, region()));
         let name = name.as_deref().map(|name| SharedString::from(kind_in_words(name)));
         let line = div().py(px(9.)).when(!is_first, |this| this.border_t_1().border_color(c.divider));
         let is_short = text.chars().count() <= SHORT && !text.contains('\n');
@@ -207,12 +209,12 @@ impl Render for Shown {
 }
 
 /// The database writes days and times the way computers read them.
-fn for_people(value: &str) -> String {
+fn for_people(value: &str, region: &Region) -> String {
     if let Ok(day) = Date::strptime("%Y-%m-%d", value) {
         return day.strftime("%-d %B %Y").to_string();
     }
     match DateTime::strptime("%Y-%m-%d %H:%M", value) {
-        Ok(time) => time.strftime("%-d %B %Y, %H:%M").to_string(),
+        Ok(time) => region.exactly(time),
         Err(_) if matches!(value, "yes" | "no") => kind_in_words(value),
         Err(_) => value.to_owned(),
     }
@@ -231,7 +233,7 @@ mod tests {
             ("12", "12"),
             ("2026-12-25 and later", "2026-12-25 and later"),
         ] {
-            assert_eq!(for_people(value), words);
+            assert_eq!(for_people(value, &Region::from_locale("nb-NO")), words);
         }
     }
 }

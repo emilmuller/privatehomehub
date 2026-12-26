@@ -13,14 +13,13 @@ use crate::{
     glass::glass,
     in_front::{MARGIN, leaves},
     knob::{Holds as _, held, knob},
-    motion::{Appears, Opener, TINT},
+    motion::{Appears, TINT},
     on_desktop::is_on_desktop,
-    on_photo::off_photo,
+    on_photo::as_made,
     page_width, region,
     style::{high, wide},
 };
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
-use gpui_kit::component::popover::Popover;
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Selectable, Sizable};
@@ -41,31 +40,6 @@ const INSET: Pixels = px(5.);
 /// How high each thing in it is, and how much further it is from the one above a line.
 const ROW: f32 = 26.;
 const PARTED: f32 = 11.;
-
-/// Something small that floats next to what opened it and goes away with a click elsewhere or with Escape.
-///
-/// `trigger` is usually a [`Button`](crate::Button). `content` is drawn again every time, so it should not create
-/// entities.
-pub fn flyout<E: IntoElement>(
-    id: impl Into<ElementId>,
-    trigger: impl Selectable + IntoElement + 'static,
-    anchor: Anchor,
-    content: impl Fn(&mut Window, &mut App) -> E + 'static,
-    _: &App,
-) -> Popover {
-    Popover::new(id).trigger(trigger).anchor(anchor).appearance(false).content(move |_, window, cx| {
-        let opener = *window.use_keyed_state("opener", cx, |window, _| Opener::clicked(window)).read(cx);
-        let across = match anchor {
-            Anchor::TopLeft | Anchor::LeftCenter | Anchor::BottomLeft => 0.,
-            Anchor::TopRight | Anchor::RightCenter | Anchor::BottomRight => 1.,
-            _ => 0.5,
-        };
-        off_photo(cx, |cx| {
-            let opener = opener.or_beside(point(across, if goes_up(anchor) { 1. } else { 0. }));
-            floats().p(px(14.)).child(content(window, cx)).pops_out_of(opener, "popover")
-        })
-    })
-}
 
 /// What everything small that floats is drawn on.
 pub fn floats() -> Div {
@@ -493,7 +467,7 @@ pub(crate) fn right_click(on: Bounds<Pixels>, window: &mut Window, cx: &mut App)
             && let Some(menu) = cx.global_mut::<OpenMenus>().open.get_mut(&id)
         {
             menu.stand.at = Some(0);
-            window.refresh();
+            window.draw_changed();
         }
     });
 }
@@ -589,7 +563,7 @@ fn point_at(index: usize, is_over: bool, window: &mut Window, cx: &mut App) {
     let at = &mut menu.stand.at;
     if is_over || *at == Some(index) {
         *at = is_over.then_some(index);
-        window.refresh();
+        window.draw_changed();
     }
 }
 
@@ -696,7 +670,7 @@ fn list_at(
         Stage::Picked => list,
     };
     // Each one leaves by itself, also when another one opens right after it.
-    let list = list.fades_out(("menu", turn));
+    let list = as_made(list.fades_out(("menu", turn)), cx);
     let at = match *place {
         Place::At(place) => anchored().position(place),
         Place::By { target, anchor, .. } => {
@@ -789,11 +763,16 @@ fn pick(index: usize, window: &mut Window, cx: &mut App) {
     menu.stand.at = Some(index);
     let turn = menu.turn;
     if !is_still {
-        menus.picked.insert(id, (menu, Instant::now()));
+        let since = Instant::now();
+        menus.picked.insert(id, (menu, since));
         let blinks = window.spawn(cx, async move |cx| {
-            for wait in [GOES_OUT, COMES_ON - GOES_OUT, GOES - COMES_ON] {
-                cx.background_executor().timer(wait).await;
-                let _ = cx.update(|window, _| window.refresh());
+            for at in [GOES_OUT, COMES_ON, GOES] {
+                cx.background_executor().timer(at.saturating_sub(since.elapsed())).await;
+                let _ = cx.update(|window, cx| {
+                    // What is seen of it goes by the time.
+                    cx.default_global::<OpenMenus>();
+                    window.draw_changed();
+                });
             }
             let _ = cx.update(|_, cx| {
                 let picked = &mut cx.default_global::<OpenMenus>().picked;
@@ -804,7 +783,7 @@ fn pick(index: usize, window: &mut Window, cx: &mut App) {
         });
         blinks.detach();
     }
-    window.refresh();
+    window.draw_changed();
     on_pick(index, window, cx);
 }
 
@@ -865,7 +844,7 @@ fn put_up(menu: OpenMenu, window: &mut Window, cx: &mut App) {
         // The one before it leaves at the same time.
         menus.close(id);
         menus.open.insert(id, OpenMenu { turn: menus.turns, ..menu });
-        window.refresh();
+        window.draw_changed();
     }
 }
 
@@ -924,7 +903,7 @@ pub(crate) fn init(cx: &mut App) {
                 }
             }
         }
-        window.refresh();
+        window.draw_changed();
         cx.stop_propagation();
     })
     .detach();
@@ -945,7 +924,7 @@ fn let_go(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
         None if when.elapsed() > HOLDS => menus.close(id),
         None => return,
     }
-    window.refresh();
+    window.draw_changed();
 }
 
 /// Hears where the button is let go, see [`let_go`].
@@ -982,7 +961,7 @@ pub fn menu_layer(window: &Window, cx: &App) -> Vec<AnyElement> {
             let menus = cx.default_global::<OpenMenus>();
             menus.close(id);
             menus.closed = from.map(|from| (from, Instant::now()));
-            window.refresh();
+            window.draw_changed();
         };
         list_at(&menu.place, &menu.options, &menu.stand, menu.turn, Stage::Open, pick, close, window, cx)
     });

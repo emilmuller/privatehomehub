@@ -1,5 +1,6 @@
 //! Works out which day a letter means.
 
+use hub_dates::weekday_name;
 use jiff::{
     ToSpan,
     civil::{Date, ISOWeekDate, Time, Weekday},
@@ -46,7 +47,7 @@ pub fn settle(day: &Day, anchor: Date) -> Option<Settled> {
         if let Some(date) = found {
             let wrong = weekday.filter(|weekday| *weekday != date.weekday());
             let doubt = wrong.map(|weekday| {
-                let (said, is) = (name(weekday), name(date.weekday()));
+                let (said, is) = (weekday_name(weekday), weekday_name(date.weekday()));
                 format!("The document says {said}, but {} is a {is}", date.strftime("%-d %B %Y"))
             });
             return Some(Settled { doubt, ..sure(date) });
@@ -104,18 +105,6 @@ pub fn weekday(day: form::Weekday) -> Weekday {
         form::Weekday::Friday => Weekday::Friday,
         form::Weekday::Saturday => Weekday::Saturday,
         form::Weekday::Sunday => Weekday::Sunday,
-    }
-}
-
-fn name(day: Weekday) -> &'static str {
-    match day {
-        Weekday::Monday => "Monday",
-        Weekday::Tuesday => "Tuesday",
-        Weekday::Wednesday => "Wednesday",
-        Weekday::Thursday => "Thursday",
-        Weekday::Friday => "Friday",
-        Weekday::Saturday => "Saturday",
-        Weekday::Sunday => "Sunday",
     }
 }
 

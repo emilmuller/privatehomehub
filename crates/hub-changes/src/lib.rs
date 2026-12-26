@@ -6,6 +6,7 @@
 
 mod activity;
 mod routes;
+mod trash;
 mod words;
 
 use std::{
@@ -25,6 +26,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 pub use routes::router;
+pub use trash::{Deleted, Trash, who_deletes};
 use words::{Names, Row};
 
 /// How many people get at once.
@@ -399,7 +401,10 @@ fn joined(mut changes: Vec<Change>, elsewhere: Vec<Change>, most: usize) -> Vec<
             known.audience = other.audience;
         }
         known.more += other.more;
-        known.things.extend(other.things);
+        // One part of something can be in the home and another one elsewhere.
+        let is_known = |thing: &ChangedThing| thing.id.is_some() && known.things.iter().any(|one| one.id == thing.id);
+        let others: Vec<ChangedThing> = other.things.into_iter().filter(|thing| !is_known(thing)).collect();
+        known.things.extend(others);
         known.more += known.things.len().saturating_sub(most);
         known.things.truncate(most);
     }

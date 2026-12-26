@@ -16,7 +16,10 @@ use jiff::{SignedDuration, Timestamp};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::family::{Family, sign_in, sign_in_again};
+use crate::{
+    family::{Family, sign_in, sign_in_again},
+    fork,
+};
 
 /// Somebody with an open app.
 struct Phone {
@@ -120,7 +123,7 @@ impl Phone {
             let prepared = Prepared::new(&source)?;
             files.push(self.session.attach(chat, source, prepared, |_| ()).await?);
         }
-        self.say(chat, Content::Text(Text { text: text.into(), files, answers: None })).await
+        self.say(chat, Content::Text(Text { text: text.into(), files, ..Text::default() })).await
     }
 
     fn read(&self, chat: Uuid) -> anyhow::Result<()> {
@@ -131,7 +134,13 @@ impl Phone {
 }
 
 /// What the friends next door talk about with this home. Their hub is another one.
-pub async fn with_friends(bob: &Session, kari: &Session, nils: &Session, data: &Path) -> anyhow::Result<()> {
+pub async fn with_friends(
+    bob: &Session,
+    kari: &Session,
+    nils: &Session,
+    data: &Path,
+    is_fork: bool,
+) -> anyhow::Result<()> {
     let samples = data.join("samples");
     let bob = &Phone::of(bob, data).await?;
     let kari = &Phone::of(kari, data).await?;
@@ -148,6 +157,9 @@ pub async fn with_friends(bob: &Session, kari: &Session, nils: &Session, data: &
     bob.say(chat, "Yes! Come to us, there is a good view of the fireworks").await?;
     nils.say(chat, "Then I bring the fondue 🫕").await?;
     kari.show(chat, pictures(&samples, &["IMG_4214.jpg"]), "And we stay until this happens again 😄").await?;
+    if is_fork {
+        fork::write(&kari.chats, chat)?;
+    }
 
     at_the_cabin(bob, kari, nils).await?;
 
@@ -191,7 +203,7 @@ fn is_there(chat: &ChatView, message: Uuid) -> bool {
 }
 
 fn answer(message: Uuid, text: &str) -> Content {
-    Content::Text(Text { text: text.into(), answers: Some(message), files: Vec::new() })
+    Content::Text(Text { text: text.into(), answers: Some(message), ..Text::default() })
 }
 
 pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {

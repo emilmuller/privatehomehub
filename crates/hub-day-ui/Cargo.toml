@@ -13,12 +13,15 @@ hub-app.workspace = true
 hub-calendar-ui.workspace = true
 hub-chat-ui.workspace = true
 hub-client.workspace = true
+hub-features-ui.workspace = true
 hub-files-ui.workspace = true
 hub-mail-ui.workspace = true
 hub-messages-ui.workspace = true
 hub-ui.workspace = true
+hub-views.workspace = true
 hub-weather-ui.workspace = true
 jiff.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 

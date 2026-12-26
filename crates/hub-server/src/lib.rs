@@ -10,6 +10,7 @@ mod away;
 mod circles;
 mod config;
 mod control;
+mod data;
 mod databases;
 mod diary;
 mod emergency;
@@ -33,6 +34,7 @@ mod space;
 mod start_by_itself;
 mod throttle;
 mod trial;
+mod wiki_data;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -41,22 +43,24 @@ use axum_server::{Handle, tls_rustls::RustlsConfig};
 use futures::future::BoxFuture;
 use hands::Inside;
 use hub_accounts::{Accounts, Connections, PartOfHub};
-use hub_agent::{Agents, Arrival, AskError, Occasion};
+use hub_agent::{Agents, Arrival, AskError, Heard, Occasion};
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_calendar::{Calendars, Viewer};
-use hub_changes::History;
+use hub_changes::{Deleted, History};
 use hub_chat_ai::ChatAi;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
 use hub_facts::Facts;
+use hub_features::Features;
 use hub_files::{Files, SharedAlbums, SharedFiles};
 use hub_front::Fronts;
-use hub_home::{Entry, Journal, PrivateHome, PrivateHomes};
+use hub_home::{Asking, Entry, Journal, PrivateHome, PrivateHomes};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
+use hub_libraries::Libraries;
 use hub_live::Live;
 use hub_mail::Mail;
 use hub_messages::Messages;
@@ -85,7 +89,9 @@ use uuid::Uuid;
 
 pub use config::Config;
 pub use control::stop;
-pub use install::{Installed, install, stop_kept};
+#[cfg(windows)]
+pub use install::wake;
+pub use install::{Installed, Wishes, ensure_administrator, install, stop_kept, uninstall};
 pub use program::{LOG, program};
 pub use restore::restore_here;
 pub use run::{End, run};
@@ -184,7 +190,9 @@ impl Hub {
             setup_link_file: data.join(SETUP_LINK_FILE),
         });
         let setup_link = prepare_setup(&databases, &about).await?;
-        tokio::fs::write(data.join(KEY_FILE), about.key.to_string()).await?;
+        let key = about.key.to_string();
+        tokio::fs::write(data.join(KEY_FILE), &key).await?;
+        hub_service::tell_all(KEY_FILE, &key)?;
 
         let era = hub_backup::era(&data)?;
         let store = hub_backup::open_store(&data).await?;
@@ -221,6 +229,7 @@ impl Hub {
                 folder: models.clone(),
                 search: !config.no_photo_search,
                 read: !config.no_photo_reading,
+                hear: !config.no_transcription,
             },
             index.clone(),
             live.clone(),
@@ -253,12 +262,14 @@ impl Hub {
             !config.allow_local_web,
         )
         .await?;
+        let libraries = Libraries::open(databases.libraries.clone(), data.join("libraries")).await?;
         let screens = Screens::new(
             databases.home.clone(),
             databases.private_homes.clone(),
             plugins.clone(),
             homes.clone(),
             live.clone(),
+            libraries.clone(),
         );
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
@@ -282,6 +293,7 @@ impl Hub {
         hub_wiki::add_to(&index, &wikis);
         // The parts that notice something are added below, once they are there.
         let notices = Notices::new(databases.private_homes.clone(), live.clone());
+        let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             era: era.clone(),
@@ -319,8 +331,10 @@ impl Hub {
             plugins: plugins.clone(),
             homes: homes.clone(),
             screens: screens.clone(),
+            libraries,
             index: index.clone(),
             wikis: wikis.clone(),
+            to_dos: to_dos.clone(),
             notices: notices.clone(),
         })?;
         files.set_diary(Arc::new(HomeDiary {
@@ -387,15 +401,15 @@ impl Hub {
             databases.private_homes.clone(),
             files.clone(),
             calendars.clone(),
+            to_dos.clone(),
             letter_reader(agents.clone()),
         );
         let facts = Facts::new(databases.home.clone(), databases.private_homes.clone());
-        let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
         let mail = Mail::new(hub_mail::Setup {
             era,
             databases: databases.accounts.clone(),
             accounts: outside_accounts.clone(),
-            internet,
+            internet: internet.clone(),
             home: databases.home.clone(),
             files: files.clone(),
             papers: papers.clone(),
@@ -417,15 +431,34 @@ impl Hub {
             pretend: config.mail_service.clone(),
         })?;
         wikis.add_topics(Arc::new(mail.clone()));
-        let posts = Posts::open(
-            databases.posts.clone(),
-            databases.home.clone(),
-            homes.clone(),
-            files.clone(),
-            index.clone(),
-            live.clone(),
-        )
+        wikis.show_data(Arc::new(wiki_data::OnPages(screens.clone())));
+        let posts = Posts::open(hub_posts::Setup {
+            pool: databases.posts.clone(),
+            home: databases.home.clone(),
+            homes: homes.clone(),
+            files: files.clone(),
+            index: index.clone(),
+            live: live.clone(),
+            has_ai: Box::new({
+                let agents = agents.clone();
+                move || agents.is_ready()
+            }),
+            ask: Box::new({
+                let (agents, vault) = (agents.clone(), databases.vault.clone());
+                move |person, system, facts| {
+                    let (agents, vault) = (agents.clone(), vault.clone());
+                    Box::pin(async move {
+                        let owner = vault.owners().await.ok()?.into_iter().find(|(_, known)| *known == person)?;
+                        let occasion = Occasion::new(Some(owner.0), "wall", "Read a note on the wall")
+                            .because("To remove it automatically when it's over");
+                        agents.ask_briefly_for(owner, &occasion, system, facts).await
+                    })
+                }
+            }),
+            tell: tell_the_assistant(agents.clone()),
+        })
         .await?;
+        wikis.add_topics(Arc::new(posts.clone()));
         index.add(Arc::new(files.clone()));
         index.add(Arc::new(posts.clone()));
         let calls = messages.clone();
@@ -476,6 +509,7 @@ impl Hub {
         notices.add(papers.clone());
         notices.add(mail.clone());
         notices.add(contacts.clone());
+        notices.add(wikis.clone());
         notices.add(plugins.clone());
         notices.add(weather.clone());
         notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
@@ -507,13 +541,44 @@ impl Hub {
                 }
             }),
         });
+        let features = Features::new(hub_features::Setup {
+            home: databases.home.clone(),
+            private: databases.private_homes.clone(),
+            internet: internet.clone(),
+            journal: journal.clone(),
+            repository: match config.updates_from()? {
+                hub_release::Source::GitHub(project) => {
+                    Some(hub_features::Repository::new(project, config.issue_service.as_deref()))
+                }
+                _ => None,
+            },
+            version: this_version(&updates),
+            accounts: Box::new({
+                let vault = databases.vault.clone();
+                move || {
+                    let vault = vault.clone();
+                    Box::pin(async move { by_charge(&vault).await })
+                }
+            }),
+            ask: Box::new({
+                let agents = agents.clone();
+                move |who, system, question| {
+                    let agents = agents.clone();
+                    let occasion = Occasion::new(Some(who.user), "feature requests", "Compared feature requests");
+                    Box::pin(async move {
+                        agents.ask_briefly_for((who.user, who.person), &occasion, system, question).await
+                    })
+                }
+            }),
+        });
+        notices.add(features.clone());
         fronts.add(days.clone());
         fronts.add(notices.clone());
         fronts.add(weather.clone());
         fronts.add(plugins.clone());
         fronts.add(screens.clone());
         fronts.add(files.clone());
-        fronts.add(for_home::Earth);
+        fronts.add(posts.clone());
         fronts.add(for_home::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         resting.iter().for_each(|(user, _)| sources.set_resting(*user, true));
@@ -549,16 +614,23 @@ impl Hub {
             connections,
             contacts: contacts.clone(),
             facts,
+            features: features.clone(),
             history: History::new(
                 databases.home.clone(),
                 databases.private_homes.clone(),
-                vec![Arc::new(agents.clone())],
+                vec![
+                    Arc::new(agents.clone()),
+                    Arc::new(Deleted { trash: agents.clone(), family: databases.home.clone() }),
+                    Arc::new(Deleted { trash: posts.clone(), family: databases.home.clone() }),
+                    Arc::new(Deleted { trash: files.clone(), family: databases.home.clone() }),
+                ],
             ),
             screens: screens.clone(),
             agents: agents.clone(),
             messages: messages.clone(),
             chat_ai: chat_ai.clone(),
             papers: papers.clone(),
+            to_dos: to_dos.clone(),
             mail: mail.clone(),
             posts: posts.clone(),
             notices,
@@ -585,7 +657,11 @@ impl Hub {
             passkeys: Arc::new(passkeys),
             about,
         };
-        let between_homes = app::between_homes(&app);
+        let (between_homes, about_this_hub) = app::between_homes(&app);
+        let (between_homes, about_this_hub) = match config.between_homes {
+            Some(change) => change(between_homes, about_this_hub),
+            None => (between_homes, about_this_hub),
+        };
         let outside = app::outside(&app).into_make_service();
         let router = app::router(&app);
         let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });
@@ -603,7 +679,7 @@ impl Hub {
         }
         restore::is_proven(&data)?;
         index.take_away_others(&audiences).await;
-        homes.opens(between_homes);
+        homes.opens(between_homes, about_this_hub);
         homes.offers(vec![
             Arc::new(calendars.clone()),
             Arc::new(SharedAlbums(files.clone())),
@@ -666,6 +742,7 @@ impl Hub {
         jobs.keep("Posts", posts, Posts::work);
         jobs.keep("Photos", sources, Sources::work);
         jobs.keep("Updates", updates.clone(), Updates::work);
+        jobs.keep("Customize", features, Features::work);
         jobs.keep("Other homes", homes.clone(), Homes::work);
         jobs.keep("Search", (index.clone(), audiences, live.clone()), |(index, audiences, live)| {
             index.work(audiences, live)
@@ -751,6 +828,26 @@ impl Hub {
         self.databases.close().await?;
         served.context("the web server stopped with an error")
     }
+}
+
+/// What this program can do is in the release notes. Who builds it from source has none, but the program has an age.
+fn this_version(updates: &Updates) -> hub_features::Version {
+    let name = hub_release::VERSION.into();
+    let release = updates.this();
+    let built = || std::env::current_exe()?.metadata()?.modified();
+    let made = match &release {
+        Some(release) => Some(release.made),
+        None => built().ok().and_then(|at| at.try_into().ok()),
+    };
+    hub_features::Version { name, made, news: release.map(|release| release.news).unwrap_or_default() }
+}
+
+/// Everybody with an account, those who take care of the hub first.
+async fn by_charge(vault: &Vault) -> anyhow::Result<Vec<Asking>> {
+    let in_charge = vault.in_charge().await?;
+    let mut all = vault.owners().await?;
+    all.sort_by_key(|one| !in_charge.contains(one));
+    Ok(all.into_iter().map(|(user, person)| Asking { user, person }).collect())
 }
 
 /// The model that reads letters is the one of the AI chat, but it gets none of its tools.
@@ -846,6 +943,13 @@ impl hub_mail::Handler for MailHandler {
         })
     }
 
+    fn marked(&self, user: Uuid, mails: Vec<Uuid>, is_read: bool) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            self.agents.marked(user, person, &mails, is_read).await
+        })
+    }
+
     fn forget(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
             let (user, person) = self.owner(user).await?;
@@ -854,6 +958,26 @@ impl hub_mail::Handler for MailHandler {
             Ok(self.wikis.of(Audience::Private, user, person).await?.drop_topic(&topic).await?)
         })
     }
+}
+
+/// Lets the AI of the household read what somebody writes for everyone at home.
+fn tell_the_assistant(agents: Agents) -> Box<dyn Fn(hub_posts::News) + Send + Sync> {
+    Box::new(move |news| {
+        let agents = agents.clone();
+        tokio::spawn(async move {
+            let heard = match news {
+                hub_posts::News::Written { id, is_note, by, text } => {
+                    let thing = Thing::new(ThingKind::Post, id);
+                    let kind = if is_note { "note" } else { "post" };
+                    agents.heard(&Heard { thing, kind, topic: Topic::posts(), by, text }).await
+                }
+                hub_posts::News::Over(id) => agents.is_over(&Thing::new(ThingKind::Post, id)).await,
+            };
+            if let Err(error) = heard {
+                tracing::warn!("The AI could not read what somebody has written: {error:#}");
+            }
+        });
+    })
 }
 
 fn person(vault: Vault) -> Box<hub_mail::AskPerson> {

@@ -151,7 +151,7 @@ pub struct Result {
 }
 
 /// A program that runs into the limits may be fine, and only the computer was busy.
-fn trouble(problem: String) -> ScreenError {
+pub(crate) fn trouble(problem: String) -> ScreenError {
     let is_slow = problem == TOO_LONG || problem.contains("statement timeout");
     if is_slow { ScreenError::Slow(problem) } else { ScreenError::Broken(problem) }
 }
@@ -799,7 +799,7 @@ fn referred_to(shown: &Value, found: &mut Vec<Uuid>) {
     }
 }
 
-async fn open(home: &Home, zone: &str) -> std::result::Result<HomeConnection, Trouble> {
+pub(crate) async fn open(home: &Home, zone: &str) -> std::result::Result<HomeConnection, Trouble> {
     let mut connection = sql::connect(home, LONGEST_STATEMENT, zone).await?;
     // The values below are written the way this setting has it.
     sqlx::raw_sql("set standard_conforming_strings = on").execute(&mut *connection).await?;
@@ -1351,7 +1351,8 @@ mod tests {
             match all_parts(&std::fs::read_to_string(&file).unwrap()) {
                 Ok((_, parts, doubts)) => {
                     println!("{}: {doubts:#?}", file.display());
-                    let png = hub_snapshot::picture(&parts, &|_| "a ready-made part".into()).unwrap();
+                    let png =
+                        hub_snapshot::picture(&parts, &|_| "a ready-made part".into(), &Default::default()).unwrap();
                     std::fs::write(file.with_extension("png"), png).unwrap();
                 }
                 Err(problem) => println!("{}: {problem}", file.display()),

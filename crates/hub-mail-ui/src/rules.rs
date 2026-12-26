@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Focusable, SharedString, Task, Window, div, px};
 use hub_app::{
     Account, HomeAssistant, Loaded, did_not_work, failure, gone, on_change, online,
-    words::{ago, many},
+    words::{ago, capital, many},
 };
 use hub_client::{
     Session,
@@ -17,9 +17,10 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Card, Choice, Field, Icon, Notice, Picked, StyledText, Tone, close_dialog,
     dialog_buttons, dialog_content, menu, on_off, open_dialog, row, side_heading, smooth, switch,
 };
+use hub_views::mail;
 use uuid::Uuid;
 
-use crate::{labels, post::Post, words};
+use crate::{labels, post::Post};
 
 /// How long somebody has to stop typing until the hub looks for what fits.
 const PAUSE: Duration = Duration::from_millis(350);
@@ -101,8 +102,10 @@ impl Rules {
         if let Some(mailbox) = rule.details.mailbox.and_then(|id| post.mailbox(id)) {
             about += &format!(". Only {}", mailbox.address);
         }
-        let does: Vec<String> = rule.details.changes.iter().map(|change| does(change, post)).collect();
-        let title = capital(&words::fitting(&rule.details.fits));
+        let mailboxes = post.mailboxes.ready().map(Vec::as_slice).unwrap_or_default();
+        let does: Vec<String> =
+            rule.details.changes.iter().map(|change| mail::does(*change, mailboxes, &post.labels)).collect();
+        let title = capital(&mail::fitting(&rule.details.fits));
         let icon = if rule.details.fits.about.is_empty() { Icon::Named("filter") } else { Icon::Assistant };
         let c = cx.style().colors.clone();
         let front = icon.size(px(20.)).text_color(if rule.details.is_on { c.accent_text } else { c.text_disabled });
@@ -152,42 +155,6 @@ impl Rules {
             .child(side_heading("Blocked senders", cx))
             .child(Card::new().child(div().flex().flex_wrap().gap(px(6.)).children(chips)))
             .into_any_element()
-    }
-}
-
-fn capital(text: &str) -> String {
-    hub_app::words::capital(text)
-}
-
-/// What a rule does, in a few words.
-fn does(change: &Change, post: &Post) -> String {
-    let folder = |id: Uuid| {
-        let all = post.mailboxes.ready().into_iter().flatten().flat_map(|mailbox| &mailbox.folders);
-        all.into_iter().find(|folder| folder.id == id).map_or("a folder", |folder| folder.name.as_str()).to_owned()
-    };
-    match *change {
-        Change::Read(true) => "mark as read".into(),
-        Change::Read(false) => "keep unread".into(),
-        Change::Flag(true) => "flag".into(),
-        Change::Flag(false) => "remove the flag".into(),
-        Change::Move(FolderRole::Archive) => "archive".into(),
-        Change::Move(FolderRole::Trash) => "move to trash".into(),
-        Change::Move(FolderRole::Spam) => "move to spam".into(),
-        Change::Move(_) => "keep in the inbox".into(),
-        Change::MoveTo(id) => format!("move to “{}”", folder(id)),
-        Change::Sort(kind) => format!("show in “{}”", kind.name()),
-        Change::ToAnswer(true) => "mark as needs reply".into(),
-        Change::ToAnswer(false) => "never ask for a reply".into(),
-        Change::Done(_) => "mark as done".into(),
-        Change::NoToDo(_) => "remove the to-do".into(),
-        Change::Label { label, on } => {
-            let name = post.label(label).map_or("a label", |label| label.name.as_str());
-            if on { format!("label “{name}”") } else { format!("remove “{name}”") }
-        }
-        Change::Mute(_) => "mute".into(),
-        Change::Snooze(_) => "snooze".into(),
-        Change::Remind(_) => "set a reminder".into(),
-        Change::Vouch(_) => "mark as safe".into(),
     }
 }
 
@@ -447,7 +414,7 @@ impl RuleForm {
             (Picked::from("Move to trash").icon(Icon::Delete), Goes::To(FolderRole::Trash)),
             (Picked::from("Move to spam").icon(Icon::Named("not-allowed")), Goes::To(FolderRole::Spam)),
         ];
-        for (index, kind) in words::KINDS.into_iter().enumerate() {
+        for (index, kind) in mail::KINDS.into_iter().enumerate() {
             let picked = Picked::from(kind.name());
             let picked = if index == 0 { picked.divided().heading("Show in") } else { picked };
             ways.push((picked, Goes::Shown(kind)));
@@ -500,7 +467,7 @@ impl RuleForm {
                 .gap(px(8.))
                 .text_caption(&style)
                 .child(div().flex_none().max_w(px(150.)).truncate().text_color(c.text).child(who))
-                .child(div().flex_1().min_w_0().truncate().child(words::subject(&line.subject)))
+                .child(div().flex_1().min_w_0().truncate().child(mail::subject(&line.subject)))
         });
         let newest: Vec<_> = newest.collect();
         let this = cx.weak_entity();

@@ -97,7 +97,7 @@ fn ask(
 fn homes(reach: &Reach, cx: &App) -> Option<String> {
     match reach.homes.len() {
         0 => None,
-        1..=2 => and(&reach.homes.iter().map(|home| OtherHomes::name(*home, cx)).collect::<Vec<_>>()),
+        1..=2 => and(reach.homes.iter().map(|home| OtherHomes::name(*home, cx))),
         many => Some(format!("{many} other homes")),
     }
 }

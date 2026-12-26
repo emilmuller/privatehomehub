@@ -69,7 +69,7 @@ fn show(is_shown: bool, window: &mut Window, cx: &mut App) {
     let mut shown = cx.default_global::<Shown>().0.get(&id).copied().unwrap_or(Moving::at_rest(1.));
     shown.send(if is_shown { 1. } else { 0. }, SIDEBAR, cx);
     cx.default_global::<Shown>().0.insert(id, shown);
-    window.refresh();
+    window.draw_changed();
 }
 
 pub(crate) fn hide_list(window: &mut Window, cx: &mut App) {
@@ -134,7 +134,7 @@ fn open_under(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
 
 fn open(under: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     cx.default_global::<Open>().0.insert(window.window_handle().window_id(), under);
-    window.refresh();
+    window.draw_changed();
 }
 
 /// Opens the list under its name, for what somebody chose on the page and the list tells more about. Where the list is
@@ -151,7 +151,7 @@ pub fn open_list(window: &mut Window, cx: &mut App) {
 pub fn close_list(window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     if cx.default_global::<Open>().0.remove(&id).is_some() {
-        window.refresh();
+        window.draw_changed();
     }
 }
 

@@ -18,7 +18,7 @@ use crate::{Files, FilesError, Loose, Result, Viewer, items::blob_id};
 
 /// Anything larger is no document that people read.
 const LARGEST: i64 = 100 << 20;
-const TRIES: i32 = 3;
+pub(crate) const TRIES: i32 = 3;
 /// Characters in a part.
 const PART: usize = 6_000;
 /// Of one word, as many parts are looked at.
@@ -53,13 +53,14 @@ pub struct LooseText {
 
 /// Something to read.
 #[derive(sqlx::FromRow)]
-struct Job {
-    source: Vec<u8>,
-    audience: Uuid,
-    name: String,
+pub(crate) struct Job {
+    pub source: Vec<u8>,
+    pub audience: Uuid,
+    pub name: String,
     mime: String,
     is_picture: bool,
-    len: i64,
+    is_sound: bool,
+    pub len: i64,
     /// What to read instead of a picture: it is large enough and always in a format that can be read.
     preview: Option<Vec<u8>>,
     /// What is written in it, if the document it is in knows.
@@ -70,13 +71,14 @@ struct Job {
 macro_rules! jobs {
     ($rest:literal) => {
         concat!(
-            "select b.id as source, b.audience, i.name, i.mime, i.is_picture, b.len, p.blob as preview, i.words
+            "select b.id as source, b.audience, i.name, i.mime, i.is_picture, i.is_sound, b.len, p.blob as preview, i.words
              from blobs b
              join lateral (
                  select i.name, i.mime, i.kind, e.words,
-                        i.kind = 'photo' or i.kind = 'enclosed' and i.mime like 'image/%' as is_picture
+                        i.kind = 'photo' or i.kind = 'enclosed' and i.mime like 'image/%' as is_picture,
+                        i.kind = 'video' or i.mime like any(array['audio/%', 'video/%', 'application/ogg']) as is_sound
                  from items i left join enclosed e on e.item = i.id
-                 where i.blob = b.id and i.kind in ('photo', 'file', 'enclosed')
+                 where i.blob = b.id and i.kind in ('photo', 'video', 'file', 'enclosed')
                  order by e.words is null, i.added_at desc limit 1
              ) i on true
              left join previews p on p.source = b.id and p.size = 'large'
@@ -85,6 +87,8 @@ macro_rules! jobs {
         )
     };
 }
+
+pub(crate) use jobs;
 
 impl Files {
     // Reading
@@ -96,7 +100,7 @@ impl Files {
         loop {
             let job: Option<Job> = sqlx::query_as(jobs!(
                 "where (t.source is null or t.tries < $1 and (t.version < $2 or t.unseen and $3))
-                   and (not i.is_picture or i.words is not null or p.blob is not null and $3)
+                   and not i.is_sound and (not i.is_picture or i.words is not null or p.blob is not null and $3)
                  order by i.is_picture, i.kind = 'photo', coalesce(t.tries, 0), b.added_at desc limit 1"
             ))
             .bind(TRIES)
@@ -114,7 +118,7 @@ impl Files {
         }
     }
 
-    async fn read_text_of(&self, job: &Job, words: &OnceCell<Words>) -> Result<()> {
+    pub(crate) async fn read_text_of(&self, job: &Job, words: &OnceCell<Words>) -> Result<()> {
         // Counted before trying, so that a file that crashes the hub is not tried forever.
         let known = sqlx::query(
             "insert into texts (source, tries) select id, 1 from blobs where id = $1
@@ -133,6 +137,11 @@ impl Files {
                 tracing::debug!("A file has no text: {error}");
                 Reading::default()
             }
+            Err(error) if error.is_without_model() => {
+                let again = sqlx::query("update texts set tries = tries - 1 where source = $1").bind(&job.source);
+                again.execute(&self.0.pool).await?;
+                return Err(error);
+            }
             Err(error) => {
                 if !error.is_missing() {
                     tracing::warn!("Reading a file failed: {error}");
@@ -143,7 +152,8 @@ impl Files {
         let has_text = reading.pages.iter().any(|page| !page.text.trim().is_empty());
         self.save_text(&job.source, reading).await?;
         if has_text {
-            let said = Entry::hub("texts", "Read the text in files").because("To find them by what they say");
+            let what = if job.is_sound { "Transcribed recordings" } else { "Read the text in files" };
+            let said = Entry::hub("texts", what).because("To find them by what they say");
             self.say(job.audience, said.counting(1, "file", "files")).await?;
         }
         Ok(())
@@ -153,6 +163,9 @@ impl Files {
         if let Some(words) = &job.words {
             let page = Page { name: None, text: words.clone(), seen: false };
             return Ok(Reading { pages: vec![page], ..Reading::default() });
+        }
+        if job.is_sound {
+            return self.listen_to_job(job).await;
         }
         let (blob, name, mime) = match (&job.preview, job.is_picture) {
             (Some(preview), true) => (preview, String::new(), "image/jpeg".to_owned()),
@@ -248,8 +261,10 @@ impl Files {
             None => {
                 let job: Option<Job> =
                     sqlx::query_as(jobs!("where b.id = $1")).bind(&source).fetch_optional(&self.0.pool).await?;
-                let job = job.ok_or_else(|| FilesError::BadRequest("A video has no text".into()))?;
-                self.read_text_of(&job, &OnceCell::new()).await?;
+                match job.ok_or(FilesError::NotFound)? {
+                    job if job.is_sound => self.listen_now(job).await?,
+                    job => self.read_text_of(&job, &OnceCell::new()).await?,
+                }
                 state().await?.ok_or_else(|| FilesError::BadRequest("The file can't be read right now".into()))?
             }
         };
@@ -265,7 +280,9 @@ impl Files {
 
     /// Everything that is written in something that is not stored among the files, such as what came with an email.
     pub async fn text_of_loose(&self, loose: &Loose) -> Result<LooseText> {
+        let heard = self.listen_to_loose(&loose.name, &loose.mime, loose.content.clone()).await?;
         let reading = match hub_reader::Kind::of(&loose.name, &loose.mime) {
+            _ if let Some(heard) = heard => heard,
             Some(_) if loose.content.len() as i64 <= LARGEST => {
                 let (name, mime, content) = (loose.name.clone(), loose.mime.clone(), loose.content.clone());
                 match self.read_content(name, mime, content, &OnceCell::new()).await {
@@ -306,11 +323,13 @@ impl Files {
     pub async fn count_unread(&self, viewer: &Viewer) -> Result<u64> {
         let count: i64 = sqlx::query_scalar(
             "select count(*) from items i left join texts t on t.source = i.blob
-             where i.audience = any($1) and i.trashed_at is null and i.kind in ('photo', 'file', 'enclosed')
+             where i.audience = any($1) and i.trashed_at is null
+               and (i.kind in ('photo', 'file', 'enclosed') or i.kind = 'video' and $3)
                and coalesce(t.version, 0) = 0 and coalesce(t.tries, 0) < $2",
         )
         .bind(viewer.audiences())
         .bind(TRIES)
+        .bind(self.0.ears.folder.is_some())
         .fetch_one(&self.0.pool)
         .await?;
         Ok(count as u64)

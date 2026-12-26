@@ -7,10 +7,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, ElementId, SharedString, Window, div, px};
 use hub_app::{
     Account, HomeAssistant, Loaded, Section, change_details, failure, on_change, online, seen_by, told, turn_back,
-    words::many,
+    words::{day_name, many},
 };
 use hub_chat_ui::{
-    days::day_name,
     made::{in_full, sent_in_full},
     model_input,
 };

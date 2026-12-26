@@ -5,6 +5,7 @@ use hub_protocol::{
     calendar::Event,
     mail::{Changed, EventGuest, GuestList, MailAccess, Mailbox, News, TellGuests},
 };
+use hub_words::listed;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -14,7 +15,7 @@ use super::{
     mail::{get, may_send, post},
     mail_invitation::told,
 };
-use crate::{books::Talk, groups::listed, secrecy::Secrecy};
+use crate::{books::Talk, secrecy::Secrecy};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct InviteGuestsInput {
@@ -149,7 +150,7 @@ impl Job for InviteGuests {
         // Nothing in a title or a name can look like another line.
         let lines: Vec<_> = lines.iter().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
         let details = format!("{}\n\n{}", lines.join("\n"), input.note.trim());
-        Ok(Some(Request { question, details, keys: vec![], can_always: false, always: None }))
+        Ok(Some(Request { question, details, ..Request::default() }))
     }
 
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {

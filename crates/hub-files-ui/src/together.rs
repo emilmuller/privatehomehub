@@ -7,15 +7,10 @@ use gpui_kit::{App, Bounds, Context, Entity, ScrollHandle, SharedString, Window,
 use hub_app::{Loaded, on_change, words::many};
 use hub_client::{Error, Session, protocol::WallPhoto};
 use hub_ui::{ActiveStyle, Button, Icon, Scrolls, StyledText, close_dialog, dialog_room, open_one_beside};
+use hub_views::wall::{GAP, Wall, What};
 use jiff::tz::TimeZone;
 
-use crate::{
-    photos::show_only,
-    pictures::Pictures,
-    shelf::show_photos,
-    tile::plain_tile,
-    wall::{GAP, Wall, What},
-};
+use crate::{photos::show_only, pictures::Pictures, shelf::show_photos, tile::plain_tile};
 
 const WIDTH: f32 = 660.;
 /// Rows are about this high.

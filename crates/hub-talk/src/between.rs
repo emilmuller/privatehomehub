@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use hub_homes::{FromHome, HomeNews, HomesError};
 use hub_live::To;
-use hub_protocol::{TALK, clean_name};
+use hub_protocol::{LONGEST_COMMENT, List, TALK, clean_name, known::all_known};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
@@ -52,7 +52,9 @@ pub(crate) struct Outline {
 pub(crate) struct LentTalk {
     #[serde(flatten)]
     pub outline: Outline,
+    #[serde(default, deserialize_with = "all_known")]
     pub hearts: Vec<Speaker>,
+    #[serde(default, deserialize_with = "all_known")]
     pub comments: Vec<LentComment>,
 }
 
@@ -230,6 +232,9 @@ pub(crate) async fn hear<S: Subject>(subject: &S, from: &FromHome, thing: Uuid, 
 /// Writes down what somebody says about a thing of another home, and brings it there as soon as that is possible.
 pub(crate) async fn send<S: Subject>(subject: &S, home: Uuid, theirs: Uuid, word: Word) -> Result<()> {
     let books = &subject.books().0;
+    if !books.homes.knows(home, TALK) {
+        return Err(HomesError::NotSupported.into());
+    }
     sqlx::query("insert into talk_sent (home, item, word) values ($1, $2, $3)")
         .bind(home)
         .bind(theirs)
@@ -263,17 +268,19 @@ async fn deliver<S: Subject>(subject: &S, home: Uuid) -> Result<()> {
                 .fetch_optional(&books.pool)
                 .await?;
         let Some((number, item, Json(word))) = first else { return Ok(()) };
-        let heard = match books.homes.post(home, &subject.books().path(&format!("/{item}")), &word).await {
+        let heard = books.homes.post(home, &subject.books().path(&format!("/{item}")), &word).await;
+        let heard: Option<LentTalk> = match heard {
             Ok(talk) => Some(talk),
-            // They understood and do not want it, because the thing is gone or not shared any more.
-            Err(HomesError::Answered(problem)) if (400..500).contains(&problem.status) && problem.status != 429 => {
-                tracing::debug!(%problem, "another home did not take what was said");
+            // Such as when the thing is gone or not shared any more.
+            Err(error) if error.is_final() => {
+                tracing::debug!(%error, "another home did not take what was said");
                 None
             }
             Err(error) => return Err(error.into()),
         };
         let mut tx = books.pool.begin().await?;
-        if let Some(talk) = heard {
+        if let Some(mut talk) = heard {
+            talk.outline.version = books.homes.as_read_here(&talk.outline.version);
             keep(&mut tx, home, item, talk).await?;
         }
         sqlx::query("delete from talk_sent where number = $1").bind(number).execute(&mut *tx).await?;
@@ -284,8 +291,10 @@ async fn deliver<S: Subject>(subject: &S, home: Uuid) -> Result<()> {
 
 async fn compare<S: Subject>(subject: &S, home: Uuid) -> Result<()> {
     let books = &subject.books().0;
-    let mut theirs: Vec<Outline> = books.homes.get(home, &subject.books().path("")).await?;
-    theirs.truncate(MOST_THINGS);
+    let mut theirs: Vec<Outline> = books.homes.list(home, &subject.books().path(""), MOST_THINGS).await?;
+    for outline in &mut theirs {
+        outline.version = books.homes.as_read_here(&outline.version);
+    }
     let known: Vec<Outline> = sqlx::query_as("select item, version from talk_elsewhere where home = $1")
         .bind(home)
         .fetch_all(&books.pool)
@@ -304,9 +313,11 @@ async fn compare<S: Subject>(subject: &S, home: Uuid) -> Result<()> {
     let is_new = |outline: &Outline| known.get(&outline.item) != Some(&outline.version);
     let new: Vec<Uuid> = theirs.iter().filter(|outline| is_new(outline)).map(|outline| outline.item).collect();
     for some in new.chunks(BATCH) {
-        let talks: Vec<LentTalk> = books.homes.post(home, &subject.books().path(""), &some).await?;
+        let wanted: List<Uuid> = some.iter().copied().collect();
+        let talks: List<LentTalk> = books.homes.post(home, &subject.books().path(""), &wanted).await?;
         let mut tx = books.pool.begin().await?;
-        for talk in talks.into_iter().filter(|talk| some.contains(&talk.outline.item)) {
+        for mut talk in talks.items.into_iter().filter(|talk| some.contains(&talk.outline.item)) {
+            talk.outline.version = books.homes.as_read_here(&talk.outline.version);
             keep(&mut tx, home, talk.outline.item, talk).await?;
         }
         tx.commit().await?;
@@ -316,23 +327,23 @@ async fn compare<S: Subject>(subject: &S, home: Uuid) -> Result<()> {
 }
 
 /// Nothing from another home is believed without a look at it.
-fn checked_speaker(mut speaker: Speaker) -> Option<Speaker> {
-    speaker.name = clean_name(&speaker.name).ok()?;
+fn checked_speaker(mut speaker: Speaker) -> Speaker {
+    speaker.name = clean_name(&speaker.name).unwrap_or_else(|_| "Someone".into());
     speaker.home_name = speaker.home_name.and_then(|name| clean_name(&name).ok());
-    Some(speaker)
+    speaker
 }
 
 async fn keep(tx: &mut sqlx::PgConnection, home: Uuid, item: Uuid, talk: LentTalk) -> Result<()> {
-    let hearts: Vec<Speaker> =
-        talk.hearts.into_iter().take(MOST_COMMENTS as usize).filter_map(checked_speaker).collect();
+    let hearts: Vec<Speaker> = talk.hearts.into_iter().take(MOST_COMMENTS as usize).map(checked_speaker).collect();
     let comments: Vec<LentComment> = talk
         .comments
         .into_iter()
         .take(MOST_COMMENTS as usize)
         .filter_map(|comment| {
-            let text = checked(&comment.text).ok()?.to_owned();
+            // Another version may allow longer ones.
+            let text: String = comment.text.trim().chars().take(LONGEST_COMMENT).collect();
             let at = comment.at.min(Timestamp::now());
-            Some(LentComment { who: checked_speaker(comment.who)?, text, at, ..comment })
+            (!text.is_empty()).then(|| LentComment { who: checked_speaker(comment.who), text, at, ..comment })
         })
         .collect();
     sqlx::query(

@@ -17,7 +17,9 @@ mod detail;
 mod element;
 mod elsewhere;
 mod event;
+mod feature;
 mod find;
+mod given;
 mod house;
 mod hub;
 mod left_out;
@@ -66,7 +68,9 @@ pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words}
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
-pub use toolbox::{BROWSER, DATA, DESIGN, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
+pub use toolbox::{
+    BROWSER, DATA, DESIGN, FEATURES, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by,
+};
 pub use words::Words;
 
 use std::{
@@ -85,6 +89,7 @@ use hub_protocol::{
     ai::{Area, Autonomy, ConversationKind, WaitsFor},
     screens::Look,
 };
+use hub_words::{capital, listed};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -93,9 +98,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor, lock},
     books::{Extras, Origin, Talk},
-    deeds,
-    groups::listed,
-    hidden,
+    context, deeds, hidden,
     previews::Planned,
     saved::{self, Told},
     secrecy::Secrecy,
@@ -145,6 +148,14 @@ impl Work {
 
     pub fn secrecy(&self) -> Secrecy {
         lock(&self.secrecy).clone()
+    }
+
+    /// How many characters of a result there is room for, if it may have `longest`. Whoever steps in for the model has to be
+    /// able to read it as well.
+    pub async fn room(&self, longest: usize) -> sqlx::Result<usize> {
+        let line = self.account.line(&self.talk.shown).await?;
+        let room = line.iter().map(|one| context::room(&one.model) * 3 / 4).min();
+        Ok(room.map_or(longest, |room| longest.min(room)))
     }
 
     /// Whether it contains something that not everyone at home may know.
@@ -252,17 +263,38 @@ impl<E: std::fmt::Display> From<E> for Failure {
 }
 
 /// Something a person has to allow first.
+#[derive(Default)]
 pub struct Request {
     /// They remember the permission, and all of them are needed. Each covers more than the single call, such as
     /// everything on one website. Without any, it is asked for every time.
     pub keys: Vec<String>,
     pub question: String,
+    /// What would happen, in words that everybody understands.
     pub details: String,
+    /// What would be different in the databases.
+    pub preview: Option<Box<hub_protocol::ai::Preview>>,
+    /// Exactly what would run, for those who want to know.
+    pub code: String,
     /// Never for what could tell others something private. Whoever says yes sees what goes out this time, and nobody can
     /// know what a later conversation has read by then.
     pub can_always: bool,
     /// What that would allow, when it is not obvious.
     pub always: Option<String>,
+}
+
+/// What somebody can read before they allow something.
+#[derive(Default)]
+pub struct Exactly {
+    /// In words that everybody understands.
+    pub details: String,
+    /// Exactly what would run, for those who want to know.
+    pub code: String,
+}
+
+impl From<String> for Exactly {
+    fn from(details: String) -> Self {
+        Self { details, ..Self::default() }
+    }
 }
 
 /// A change that somebody sees before it happens.
@@ -281,6 +313,9 @@ trait Job: Send + Sync + 'static {
     const CHANGES: bool = false;
     /// The app on the person's computer does it, one after another when something changes there.
     const IS_ON_THE_COMPUTER: bool = false;
+    /// So many characters of the result reach the AI. The rest is cut off, so a tool that can say more says itself what is
+    /// missing, see [`Work::room`].
+    const LONGEST: usize = 30_000;
 
     /// What the AI reads about it.
     fn about() -> String {
@@ -337,6 +372,7 @@ pub trait Tool: Send + Sync {
     fn name(&self) -> &'static str;
     fn changes(&self) -> bool;
     fn is_on_the_computer(&self) -> bool;
+    fn longest(&self) -> usize;
     fn is_offered(&self, talk: &Talk) -> bool;
     fn definition(&self) -> ToolDefinition;
     /// Empty when the input makes no sense.
@@ -458,6 +494,10 @@ impl<J: Job> Tool for Hidden<J> {
         J::IS_ON_THE_COMPUTER
     }
 
+    fn longest(&self) -> usize {
+        J::LONGEST
+    }
+
     fn is_offered(&self, talk: &Talk) -> bool {
         J::is_offered(talk)
     }
@@ -532,6 +572,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<page::WritePage>(),
         hidden::<detail::SaveDetail>(),
         hidden::<left_out::LeaveOut>(),
+        hidden::<feature::RequestFeature>(),
         hidden::<skill::SaveSkill>(),
         hidden::<skill::RemoveSkill>(),
         hidden::<piece::Show>(),
@@ -567,6 +608,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<hub::Use<{ deeds::APP }>>(),
         hidden::<hub::Use<{ deeds::HUB }>>(),
         hidden::<hub::Use<{ deeds::ASSISTANT }>>(),
+        hidden::<hub::Use<{ deeds::TO_DOS }>>(),
         hidden::<mail::ChangeMail>(),
         hidden::<mail::WriteMail>(),
         hidden::<mail::SendMail>(),
@@ -652,6 +694,7 @@ const IN_A_FOLDER: &[&str] = &[
     <page::WritePage as Job>::NAME,
     <project::SaveProject as Job>::NAME,
     <skill::SaveSkill as Job>::NAME,
+    <feature::RequestFeature as Job>::NAME,
     <ask::Notify as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
@@ -660,12 +703,14 @@ const IN_A_FOLDER: &[&str] = &[
 
 /// What the AI may always do for an idea of its own besides reading. Nobody has asked for it, so everything else is up to
 /// [`Job::UNASKED`], and to how much of that people want.
-const FOR_IDEAS: &[&str] = &[SUGGEST, REPORT, <memory::Remember as Job>::NAME, <script::RunScript as Job>::NAME];
+const FOR_IDEAS: &[&str] =
+    &[SUGGEST, REPORT, REQUEST_FEATURE, <memory::Remember as Job>::NAME, <script::RunScript as Job>::NAME];
 
 /// What is no change that people want to read about afterwards.
 const NO_DEEDS: &[&str] = &[
     SUGGEST,
     REPORT,
+    REQUEST_FEATURE,
     <memory::Remember as Job>::NAME,
     <script::RunScript as Job>::NAME,
     <ask::Notify as Job>::NAME,
@@ -708,6 +753,7 @@ pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
 
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
 pub const REPORT: &str = <suggest::Report as Job>::NAME;
+pub const REQUEST_FEATURE: &str = <feature::RequestFeature as Job>::NAME;
 
 /// The permission to write where everybody at home can read.
 pub const WRITE_HOME: &str = "home:write";
@@ -846,12 +892,6 @@ pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> 
     still_asks(work, request).await
 }
 
-/// Starts a text with a capital, for where it stands on its own.
-fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
-}
-
 /// The same request, unless everything that it asks for was allowed before.
 async fn still_asks(work: &Work, request: Request) -> Result<Option<Request>, Failure> {
     for key in &request.keys {
@@ -916,14 +956,20 @@ async fn note(tool: &dyn Tool, work: &Work, input: &Value) {
 
 /// What belongs to another home, or is seen by one, needs a yes that names the home. If it is theirs, always, and if it
 /// is ours, once something private is involved. That everybody at home knows it anyway is no reason here.
-fn reaching_homes(is_private: bool, owners: &[String], seen_by: &[String], details: String) -> Option<Request> {
+fn reaching_homes(
+    is_private: bool,
+    owners: &[String],
+    seen_by: &[String],
+    exactly: impl Into<Exactly>,
+) -> Option<Request> {
     let question = match (owners, seen_by) {
         ([], []) => return None,
         ([], _) if !is_private => return None,
         ([], homes) => format!("Change something that {} can see?", listed(homes)),
         (homes, _) => format!("Send this to {}?", listed(homes)),
     };
-    Some(Request { keys: vec![], question, details, can_always: false, always: None })
+    let Exactly { details, code } = exactly.into();
+    Some(Request { question, details, code, ..Request::default() })
 }
 
 /// Writing where others read needs permission, unless whoever the AI works for has asked for it, see [`consent`]. The
@@ -932,8 +978,9 @@ async fn sharing(
     work: &Work,
     to: &[Spot],
     question: impl FnOnce(&str) -> String,
-    details: String,
+    exactly: impl Into<Exactly>,
 ) -> Result<Option<Request>, Failure> {
+    let Exactly { details, code } = exactly.into();
     let account = &work.account;
     let (knows_more, others) = news(work, to);
     // Whoever may tell everyone at home here may also tell some of them.
@@ -946,12 +993,13 @@ async fn sharing(
     }
     let who = listed(&who);
     let question = question(&who);
-    let plan = consent::Plan { who: &who, what: &format!("{question}\n{details}"), is_question: false, knows_more };
+    let plan =
+        consent::Plan { who: &who, what: &format!("{question}\n{details}\n{code}"), is_question: false, knows_more };
     if consent::is_wanted(work, to, &plan).await? {
         return Ok(None);
     }
     let keys = others.iter().map(|spot| spot.key(account)).collect();
-    Ok(Some(Request { keys, question, details, can_always: false, always: None }))
+    Ok(Some(Request { keys, question, details, code, ..Request::default() }))
 }
 
 /// Those of these places where something from this conversation would be news to somebody. True if it knows more that they
@@ -1012,6 +1060,7 @@ mod tests {
         "change_files",
         "arrange_photos",
         "remember",
+        "request_feature",
         "write_page",
         "save_skill",
         "show",
@@ -1044,6 +1093,7 @@ mod tests {
         "use_app",
         "use_hub",
         "use_assistant",
+        "use_to_dos",
         "send_mail",
         "answer_invitation",
         "invite_guests",

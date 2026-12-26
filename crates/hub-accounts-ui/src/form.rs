@@ -355,14 +355,7 @@ impl SignInForm {
         });
         let rows: Vec<_> = rows.collect();
         let label = if self.asks.choices.len() > 1 { "Use this account for" } else { "Also use this account for" };
-        let card = div()
-            .flex()
-            .flex_col()
-            .rounded(style.metrics.card_radius)
-            .bg(style.colors.card)
-            .border_1()
-            .border_color(style.colors.card_border)
-            .children(rows);
+        let card = div().flex().flex_col().rounded(style.metrics.card_radius).bg(style.colors.card).children(rows);
         Some(
             div()
                 .flex()

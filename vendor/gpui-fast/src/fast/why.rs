@@ -24,6 +24,8 @@ struct Log {
     notified: FxHashMap<EntityId, &'static Location<'static>>,
     /// The type of each entity that was updated.
     types: FxHashMap<EntityId, &'static str>,
+    /// The names of the globals that were written.
+    globals: FxHashMap<TypeId, &'static str>,
     /// Where a whole window was refreshed last.
     refreshed: Option<&'static Location<'static>>,
     built: Vec<Built>,
@@ -49,6 +51,16 @@ pub(crate) fn note_notified(entity: EntityId, from: &'static Location<'static>) 
 pub(crate) fn note_refreshed(from: &'static Location<'static>) {
     if trace_enabled() {
         LOG.with_borrow_mut(|log| log.refreshed = Some(from));
+    }
+}
+
+#[inline(always)]
+pub(crate) fn note_global<G: 'static>() {
+    if trace_enabled() {
+        LOG.with_borrow_mut(|log| {
+            log.globals
+                .insert(TypeId::of::<G>(), std::any::type_name::<G>())
+        });
     }
 }
 
@@ -101,7 +113,10 @@ fn reason(entity: EntityId, id: &GlobalElementId, window: &Window, cx: &App) -> 
     let is_other = |(hitbox, was): &&(crate::HitboxId, bool)| hitbox.hovered_now(window) != *was;
     if let Some((hitbox, was)) = record.hover_dependencies.iter().find(is_other) {
         let hitboxes = &window.rendered_frame.hitboxes;
-        let bounds = hitboxes.iter().find(|there| there.id == *hitbox).map(|there| there.bounds);
+        let bounds = hitboxes
+            .iter()
+            .find(|there| there.id == *hitbox)
+            .map(|there| there.bounds);
         let what = if *was { "left" } else { "came to" };
         return match bounds {
             Some(at) => format!("the pointer {what} something of {:.0?}", at.size),
@@ -119,13 +134,16 @@ fn reason(entity: EntityId, id: &GlobalElementId, window: &Window, cx: &App) -> 
 
 /// What a kind of state that views read is called.
 pub(crate) fn name_of(global: TypeId) -> &'static str {
-    use crate::fast::dependencies::ambient::{Keys, Pointer};
+    use crate::fast::dependencies::ambient::{Hovered, Keys, Pointer};
     if global == TypeId::of::<Pointer>() {
         "where the pointer is"
     } else if global == TypeId::of::<Keys>() {
         "the keys that are held"
+    } else if global == TypeId::of::<Hovered>() {
+        "whether the pointer is in the window"
     } else {
-        "a global"
+        LOG.with_borrow(|log| log.globals.get(&global).copied())
+            .unwrap_or("a global")
     }
 }
 

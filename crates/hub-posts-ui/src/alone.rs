@@ -3,16 +3,33 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Window, div, px};
 use hub_app::{Loaded, Thing, on_change, show};
-use hub_client::protocol::Post;
+use hub_client::protocol::{Post, notices};
 use hub_ui::{ActiveStyle, Scrolls, StyledText, Toolbar, screen};
 use uuid::Uuid;
 
-use crate::{POSTS, SIGN, TOPICS, card::PostCard, feed::WIDTH};
+use crate::{
+    POSTS, SIGN, TOPICS,
+    card::PostCard,
+    feed::WIDTH,
+    notes::Notes,
+    widget::{self, NEW_NOTE},
+};
 
-pub fn thing(post: &str, _: &mut App) -> Option<Thing> {
+pub fn thing(post: &str, cx: &mut App) -> Option<Thing> {
+    if post == NEW_NOTE {
+        return Some(widget::new_note_window());
+    }
     let post: Uuid = post.parse().ok()?;
     let key = format!("{}:{post}", POSTS.id);
-    Some(Thing::new(key, "Post", SIGN, (720., 760.), move |_, cx| cx.new(|cx| Alone::new(post, cx))))
+    // There is less to a note.
+    let is_note = Notes::of(cx).read(cx).all().iter().any(|note| note.id == post);
+    let (name, size) = if is_note { ("Note", (600., 480.)) } else { ("Post", (720., 760.)) };
+    Some(Thing::new(key, name, SIGN, size, move |_, cx| cx.new(|cx| Alone::new(post, cx))))
+}
+
+/// How the hub speaks of a post or a note.
+pub fn thing_of(post: Uuid) -> notices::Thing {
+    notices::Thing::new(notices::ThingKind::Post, post)
 }
 
 /// Opens a post of which only the id is known.
@@ -54,7 +71,11 @@ impl Render for Alone {
             let card = self.card.get_or_insert_with(|| cx.new(|cx| PostCard::alone(post.clone(), window, cx)));
             card.update(cx, |card, cx| card.show(post, cx));
         }
-        let title = post.as_ref().map_or("Post".into(), |post| format!("From {}", post.author.name));
+        let title = match &post {
+            Some(post) if post.note.is_some() => format!("Note from {}", post.author.first_name()),
+            Some(post) => format!("From {}", post.author.name),
+            None => "Post".into(),
+        };
         let card = self.card.clone();
         let inside = self.post.show(cx, |post| -> AnyElement {
             match (post, card) {
@@ -64,7 +85,7 @@ impl Render for Alone {
                     .text_center()
                     .text_body(&style)
                     .text_color(style.colors.text_secondary)
-                    .child("This post was deleted or is no longer shared with you.")
+                    .child("This was deleted or is no longer shared with you.")
                     .into_any_element(),
             }
         });

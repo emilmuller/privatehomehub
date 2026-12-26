@@ -4,8 +4,8 @@
 //! There are few of them. They are only for what somebody would be sorry to miss, and never for what is in front of
 //! them or what they just did themselves.
 //!
-//! Other people may be looking at the screen, or find the list later. So each of them [`Says`] what it is about in three
-//! ways, and the person chooses how much of it there is to read.
+//! Other people may be looking at the screen, or find the list later, so the person chooses how much of it there is to
+//! read, see [`Says`].
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,87 +17,13 @@ use std::{
 
 use gpui_kit::{App, Global, SharedString, SystemNotification, SystemNotificationAction};
 use hub_ui::{Icon, IconPainter};
+use hub_words::together;
+pub use hub_words::{About, Line, Reveals, Says, line};
 use serde::{Deserialize, Serialize};
 
 use crate::{own_folder, windows::app_id};
 
 type Then = Rc<dyn Fn(&mut App)>;
-
-/// What a nudge is about. People can turn each of them off on a computer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum About {
-    Messages,
-    /// Mail that somebody wrote to them, or that asks something of them.
-    Mail,
-    Reminders,
-    Assistant,
-    /// What needs somebody today, or soon stops the hub from working.
-    Attention,
-    /// Another home connected with this one, or ended that.
-    Homes,
-    /// What somebody wants to tell everybody, and what people say about that or about a photo.
-    Posts,
-    /// The app itself. Hardly ever, and always.
-    App,
-    /// Smoke, gas, water and the alarm of the house. Always, too.
-    Danger,
-}
-
-/// How much of what comes in can be read on the screen, by anybody who is near it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Reveals {
-    /// That there is something.
-    Nothing,
-    /// Also who it is from.
-    #[default]
-    Name,
-    Everything,
-}
-
-/// What a nudge says, for each way to choose.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Says {
-    pub everything: Line,
-    /// Without anything that somebody wrote, and without what is only for this person.
-    pub name: Line,
-    /// Also without who it is from.
-    pub nothing: Line,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Line {
-    pub title: SharedString,
-    /// They may be read much later, so they say when something is and not how long that takes.
-    pub words: SharedString,
-}
-
-pub fn line(title: impl Into<SharedString>, words: impl Into<SharedString>) -> Line {
-    Line { title: title.into(), words: words.into() }
-}
-
-impl Says {
-    /// Something that somebody wrote. `what` is the kind of thing it is, such as "New message".
-    pub fn from(name: impl Into<SharedString>, words: impl Into<SharedString>, what: &'static str) -> Self {
-        let name = name.into();
-        Self { everything: line(name.clone(), words), name: line(name, what), nothing: line(what, "") }
-    }
-
-    /// Nothing that other people should not read, such as what the app says about itself.
-    pub fn openly(title: impl Into<SharedString>, words: impl Into<SharedString>) -> Self {
-        let line = line(title, words);
-        Self { everything: line.clone(), name: line.clone(), nothing: line }
-    }
-
-    pub fn line(&self, reveals: Reveals) -> &Line {
-        match reveals {
-            Reveals::Everything => &self.everything,
-            Reveals::Name => &self.name,
-            Reveals::Nothing => &self.nothing,
-        }
-    }
-}
 
 /// Something worth looking up for.
 #[derive(Clone)]
@@ -229,7 +155,12 @@ pub fn nudge(nudge: Nudge, cx: &mut App) {
         return;
     }
     let actions = nudge.or.iter().map(|(label, _)| SystemNotificationAction { id: OR.into(), label: label.clone() });
-    cx.show_system_notification(SystemNotification { tag: id, title, body: words, actions: actions.collect() });
+    cx.show_system_notification(SystemNotification {
+        tag: id,
+        title: title.into(),
+        body: words.into(),
+        actions: actions.collect(),
+    });
 }
 
 /// Several of one kind that come up at the same moment, as one.
@@ -279,43 +210,12 @@ fn show_together(about: About, cx: &mut App) {
     nudges.together.insert(about, Instant::now());
     let all = nudges.up.iter().rev().map(|(nudge, _)| nudge).filter(|nudge| nudge.about == about);
     let Line { title, words } = together(about, all.map(|nudge| &nudge.says), reveals);
-    cx.show_system_notification(SystemNotification { tag: tag_of(about), title, body: words, actions: Vec::new() });
-}
-
-/// One for all of a kind, the newest first: who they are from, or what they say if all are from the same.
-fn together<'a>(about: About, all: impl Iterator<Item = &'a Says>, reveals: Reveals) -> Line {
-    if reveals == Reveals::Nothing {
-        let title = match about {
-            About::Mail => "New mail",
-            About::Posts => "New posts and comments",
-            _ => "New messages",
-        };
-        return line(title, "");
-    }
-    let (mut from, mut words): (Vec<&str>, Vec<&str>) = Default::default();
-    for says in all {
-        let line = says.line(reveals);
-        if !from.contains(&line.title.as_ref()) {
-            from.push(&line.title);
-        }
-        if !words.contains(&line.words.as_ref()) {
-            words.push(&line.words);
-        }
-    }
-    let title = match (about, from.as_slice()) {
-        (_, [one]) => (*one).to_owned(),
-        (About::Messages, from) => format!("New messages in {} chats", from.len()),
-        (About::Mail, from) => format!("New mail from {} people", from.len()),
-        (About::Posts, _) => "New from family and friends".into(),
-        (_, from) => format!("{} updates from your assistant", from.len()),
-    };
-    let body = match from.as_slice() {
-        [_] => words.join("\n"),
-        // Those say what happened, and do not only name a chat.
-        from if about == About::Posts => from.join("\n"),
-        from => from.join(", "),
-    };
-    line(title, body)
+    cx.show_system_notification(SystemNotification {
+        tag: tag_of(about),
+        title: title.into(),
+        body: words.into(),
+        actions: Vec::new(),
+    });
 }
 
 fn tag_of(about: About) -> SharedString {
@@ -384,9 +284,8 @@ pub(crate) fn hush(cx: &mut App) {
 
 /// How much of what comes in may be on the screen right now. Anything that comes up by itself has to ask.
 pub fn reveals(cx: &App) -> Reveals {
-    let nudges = cx.global::<Nudges>();
-    match nudges.chosen.reveals {
-        _ if Rc::strong_count(&nudges.watched) > 1 => Reveals::Nothing,
+    match cx.global::<Nudges>().chosen.reveals {
+        _ if is_watched(cx) => Reveals::Nothing,
         chosen if is_screen_locked() => chosen.min(Reveals::Name),
         chosen => chosen,
     }
@@ -406,7 +305,13 @@ pub fn choose_to_reveal(reveals: Reveals, cx: &mut App) {
     save(cx);
 }
 
-/// Somebody lets others see the screen, such as in a call.
+/// Whether others see the screen right now.
+pub fn is_watched(cx: &App) -> bool {
+    Rc::strong_count(&cx.global::<Nudges>().watched) > 1
+}
+
+/// Somebody lets others see the screen, such as in a call. Whoever does that draws all windows again when it begins and
+/// when it ends, because what they show can depend on it.
 pub fn others_watch(cx: &App) -> Watched {
     Watched { _watched: cx.global::<Nudges>().watched.clone() }
 }
@@ -459,24 +364,6 @@ fn file(cx: &App) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn nobody_near_the_screen_reads_more_than_was_chosen() {
-        let kari = Says::from("Kari", "Do not tell Bob", "New message");
-        let emma = Says::from("Emma", "The surprise is on Friday", "New message");
-        assert_eq!(*kari.line(Reveals::default()), line("Kari", "New message"));
-        assert_eq!(*kari.line(Reveals::Nothing), line("New message", ""));
-
-        let both = |reveals| together(About::Messages, [&emma, &kari].into_iter(), reveals);
-        assert_eq!(both(Reveals::Everything), line("New messages in 2 chats", "Emma, Kari"));
-        assert_eq!(both(Reveals::Name), line("New messages in 2 chats", "Emma, Kari"));
-        assert_eq!(both(Reveals::Nothing), line("New messages", ""));
-
-        let mails = [Says::from("Emma", "One", "New mail"), Says::from("Emma", "Two", "New mail")];
-        let mails = |reveals| together(About::Mail, mails.iter(), reveals);
-        assert_eq!(mails(Reveals::Everything), line("Emma", "One\nTwo"));
-        assert_eq!(mails(Reveals::Name), line("Emma", "New mail"));
-    }
 
     #[test]
     fn what_was_not_chosen_yet_hides_the_words() {

@@ -16,15 +16,17 @@ use gpui_kit::{
     div, point, px, size,
 };
 use hub_app::{
-    AccessChip, Account, AddWho, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo,
-    could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in,
-    offer_access, on_change, online, seen_by, seen_by_icon, share, show, soon, who_can_see, words,
+    AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
+    ToShare, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and,
+    gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show, soon,
+    who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
     protocol::{
         Album, Audience, ContactInPhotos, Destination, FaceIn, File, Guess, HomeOf, InPhotos, NewAlbum, NewTag, Person,
         PersonSummary, PhotoSort, PhotosApart, Tagged, WallPhoto,
+        ai::AiSees,
         contacts::CONTACTS,
         homes::{ALBUMS, FILES},
         search::Named,
@@ -34,17 +36,18 @@ use hub_talk_ui::Listener;
 use hub_ui::{
     ActiveStyle, AfterClick, AskName, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
     Notice, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, apart, begin_lasso, chosen_bar, give_up_lasso, high,
-    is_searching, lasso, list_room, motion::Appears, on_scrolled, open_menu, page_width, progress_ring, pt, screen,
-    side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
+    is_searching, lasso, list_room, motion::Appears, offer, on_scrolled, open_menu, page_width, progress_ring, pt,
+    screen, side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
 };
+use hub_views::wall::{GAP, Wall, What};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
     cover::{portrait, with_missing},
-    files::as_photo,
+    files::{as_photo, source_of_photo},
     library::Library,
-    on_home::{self, show_on_home},
+    on_desktop::{has_widget, show_on_desktop},
     order::{Order, OrderEvent, OrderRow},
     pick,
     pictures::Pictures,
@@ -53,7 +56,6 @@ use crate::{
     tile::{Being, tile},
     uploads::{Uploads, drop_zone},
     viewer::{self, Viewer, ViewerEvent},
-    wall::{GAP, Wall, What},
     when_where,
 };
 
@@ -170,6 +172,8 @@ pub struct Photos {
     /// How many there are of each.
     apart: Loaded<PhotosApart>,
     order: Entity<Order>,
+    /// Asks once whether the AI may look at the photos.
+    ask_ai: Entity<AskAiSees>,
     people: Loaded<Everybody>,
     loading: bool,
     /// Something changed since the last round began.
@@ -258,6 +262,7 @@ impl Photos {
             albums: Loaded::Loading,
             apart: Loaded::Loading,
             order,
+            ask_ai: cx.new(|cx| AskAiSees::new(AiSees::Photos, cx)),
             people: Loaded::Loading,
             loading: false,
             outdated: false,
@@ -798,11 +803,12 @@ impl Photos {
         // A video would not hold still behind words, and there is only one place for a photo.
         let is_video = self.shown.iter().flat_map(|shown| shown.iter()).any(|it| it.id == photo && it.video);
         if !is_video && self.chosen.len() <= 1 {
-            let show = move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-                show_on_home(photo, cx);
-            };
-            let (icon, name) = on_home::offer(cx);
-            all.push((Picked::from(name).icon(icon), Box::new(show)));
+            let behind = Picked::from("Set as background").icon(Icon::Named("wallpaper"));
+            all.push((behind, Box::new(move |_, _, cx| HomeBackground::choose_photo(photo, cx))));
+            if has_widget(cx) {
+                let show = Picked::from("Show on desktop").icon(Icon::Named("computer"));
+                all.push((show, Box::new(move |_, _, cx| show_on_desktop(photo, cx))));
+            }
         }
         if let Showing::Album(album) = self.showing {
             let leave: Does = Box::new(move |this, _, cx| {
@@ -818,6 +824,11 @@ impl Photos {
             all.push((Picked::from("Remove from album").icon(Icon::Album), leave));
         }
         all.push((Picked::from("Share").icon(Icon::Named("share")), with_all(Self::share_chosen)));
+        let shown = self.shown.iter().flat_map(|shown| shown.iter()).find(|it| it.id == photo);
+        if let Some(source) = shown.filter(|_| self.chosen.len() <= 1).map(source_of_photo) {
+            let add: Does = Box::new(move |_, window, cx| add_to_do(source.clone(), "", window, cx));
+            all.push((Picked::from("Add to To-do").icon(Icon::Named("chores")), add));
+        }
         if matches!(self.showing, Showing::Apart(_)) {
             let back = Picked::from("Move to main view").icon(Icon::Photos).divided();
             all.push((back, with_all(|this, _, cx| this.sort_chosen(None, cx))));
@@ -1746,8 +1757,6 @@ impl Photos {
                 .p(px(8.))
                 .rounded(px(12.))
                 .bg(c.control)
-                .border_1()
-                .border_color(c.card_border)
                 .child(div().relative().size(px(SIDE)).child(face))
                 .child(div().text_strong(&style).text_center().max_w(px(SIDE)).truncate().child(format!("{first}?")))
                 .child(
@@ -1822,37 +1831,16 @@ impl Photos {
 
     /// Asks whoever is here whether they want to be recognised, until they do.
     fn invitation(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let style = cx.style();
-        let c = style.colors.clone();
         let me = cx.global::<Account>().me.person.id;
         self.known(me).filter(|known| !known.recognised)?;
         let words = "Your hub learns your face from photos you're tagged in. Face data stays on your hub and is \
                      deleted when you turn this off.";
         let yes = Button::new("recognise-me", "Turn on")
             .primary()
-            .on_click(cx.listener(move |this, _, _, cx| this.recognise(me, true, cx)));
-        Some(
-            div()
-                .mx(px(EDGE))
-                .flex()
-                .items_center()
-                .gap(px(18.))
-                .p(px(16.))
-                .rounded(style.metrics.card_radius)
-                .bg(c.selected)
-                .border_1()
-                .border_color(c.selected_border)
-                .child(Icon::Person.size(px(24.)).text_color(c.accent_text))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_strong(&style).child("Turn on face recognition?"))
-                        .child(div().text_body(&style).text_color(c.text_secondary).child(words)),
-                )
-                .child(yes)
-                .into_any_element(),
-        )
+            .on_click(cx.listener(move |this, _, _, cx| this.recognise(me, true, cx)))
+            .into_any_element();
+        let offer = offer(Icon::Person, "Turn on face recognition?", words, vec![yes], cx);
+        Some(offer.mx(px(EDGE)).into_any_element())
     }
 
     fn recognise(&mut self, person: Uuid, yes: bool, cx: &mut Context<Self>) {
@@ -1983,6 +1971,10 @@ impl Render for Photos {
             this.toolbar(*room, window, cx).into_any_element()
         });
         let places = apart("places", (), window, cx, |this, (), window, cx| this.places(window, cx));
+        // Before there are photos, nobody can tell what it is about.
+        let has_photos = self.wall.ready().is_some_and(|wall| !wall.is_empty());
+        let ask_ai = (self.showing == Showing::Timeline && has_photos)
+            .then(|| div().flex_none().px(px(EDGE)).child(self.ask_ai.clone()));
         let page = div()
             .id("photos-page")
             .relative()
@@ -2018,6 +2010,7 @@ impl Render for Photos {
                     }),
                 ),
             )
+            .children(ask_ai)
             .child(photos)
             .children(self.actions(window, cx));
         let page = page.child(self.uploads.clone()).children(self.viewer.clone());

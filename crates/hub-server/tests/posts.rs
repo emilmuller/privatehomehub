@@ -11,8 +11,9 @@ use futures::StreamExt;
 use hub_client::{
     Hub as FoundHub, Session, SignUp, Topic, Topics,
     protocol::{
-        Audience, ChangeFile, ChangePost, Changed, Destination, NewPost, Post, PreviewSize, ProblemCode,
-        search::{Find, Found},
+        Audience, ChangeFile, ChangeNote, ChangePost, Changed, Destination, NewNote, NewPost, Note, NoteEnd, NoteStays,
+        Post, PreviewSize, ProblemCode,
+        search::{Find, Found, Named},
     },
 };
 use uuid::Uuid;
@@ -26,7 +27,8 @@ fn new(text: &str, photos: &[Uuid], homes: &[Uuid]) -> NewPost {
 
 /// The posts that somebody finds, each with the part that fits.
 async fn find(session: &Session, text: &str) -> Vec<Found> {
-    let find = Find { text: text.into(), kinds: vec!["post".into()], most: 10, ..Find::default() };
+    let kinds = vec!["post".into(), "note".into()];
+    let find = Find { text: text.into(), kinds, most: 10, ..Find::default() };
     session.find(&find).await.unwrap().finds
 }
 
@@ -106,8 +108,14 @@ async fn posts_at_home() {
     assert_eq!((hit.part.as_deref(), hit.within.as_str()), (Some(comment.author.name.as_str()), "Emil Müller"));
     assert_eq!(find(&anna, "beach").await.iter().map(|hit| hit.id).collect::<Vec<_>>(), [post.id]);
 
-    emil.remove_comment(about, comment.id).await.unwrap();
+    let gone = emil.remove_comment(about, comment.id).await.unwrap().change;
     assert_eq!(said(&emil.one_post(post.id).await.unwrap()), ["Come over"]);
+    // Whoever deleted it can restore it, and nobody else.
+    assert_eq!(refusal(anna.undo_change(gone).await.unwrap_err()), ProblemCode::NotFound);
+    emil.undo_change(gone).await.unwrap();
+    assert_eq!(said(&anna.one_post(post.id).await.unwrap()), ["Lucky you", "Come over"]);
+    emil.redo_change(gone).await.unwrap();
+    assert_eq!(said(&anna.one_post(post.id).await.unwrap()), ["Come over"]);
     until("the comment forgotten", || async { find(&anna, "lucky").await.is_empty().then_some(()) }).await;
 
     // Only Emil changes it.
@@ -137,8 +145,16 @@ async fn posts_at_home() {
     let page = emil.posts(1).await.unwrap();
     assert_eq!((texts(&page.posts), page.more), (vec!["The birds are back.\nSo many of them"], true));
     until("the birds", || async { find(&emil, "birds").await.into_iter().next() }).await;
-    // Emil owns the hub.
-    emil.delete_post(birds.id).await.unwrap();
+    // Emil owns the hub. What people said about it comes back with it.
+    emil.add_comment(Topic::Post(birds.id), "Geese").await.unwrap();
+    let birds = anna.one_post(birds.id).await.unwrap();
+    let gone = emil.delete_post(birds.id).await.unwrap().change;
+    assert_eq!(refusal(anna.one_post(birds.id).await.unwrap_err()), ProblemCode::NotFound);
+    let deleted = emil.change(gone).await.unwrap();
+    assert_eq!((&*deleted.things[0].name, deleted.can_undo), ("The birds are back.", true));
+    emil.undo_change(gone).await.unwrap();
+    assert_eq!(anna.one_post(birds.id).await.unwrap(), birds);
+    emil.redo_change(gone).await.unwrap();
     assert!(find(&emil, "birds").await.is_empty());
     assert_eq!(anna.posts(20).await.unwrap().posts.len(), 1);
     until("it gone among all things", || async {
@@ -158,6 +174,134 @@ async fn posts_at_home() {
     assert_eq!((texts(&all.posts), all.unseen), (vec!["We were at the beach", "Summer of 2020"], 0));
     sqlx::Connection::ping(&mut home).await.unwrap();
     drop(home);
+    hub.running.stop().await.unwrap();
+}
+
+fn note(post: &Post) -> &Note {
+    post.note.as_ref().unwrap()
+}
+
+#[tokio::test]
+async fn a_wall_at_home() {
+    let Friends { hub, other, emil, anna, kari, kari_home, .. } = friends().await;
+    kari.posts(20).await.unwrap();
+    anna.posts(20).await.unwrap();
+
+    // A note is on the wall for everybody at home, and not among the posts.
+    let mut news = Box::pin(anna.changes());
+    assert_eq!(news.next().await, Some(Changed::EVERYTHING));
+    let shop = NewNote { id: Some(Uuid::now_v7()), text: " I'm at the store, back soon ".into(), ..NewNote::default() };
+    let shop = {
+        let written = emil.write_note(&shop).await.unwrap();
+        assert_eq!(emil.write_note(&shop).await.unwrap().id, written.id);
+        written
+    };
+    assert!(hears(&mut news, "posts").await);
+    let seen = anna.posts(20).await.unwrap();
+    assert_eq!((seen.posts.len(), seen.unseen), (0, 1));
+    let wall = anna.notes().await.unwrap();
+    assert_eq!(texts(&wall.notes), ["I'm at the store, back soon"]);
+    let there = &wall.notes[0];
+    assert_eq!((there.author.first_name(), there.is_mine, there.is_new), ("Emil", false, true));
+    // Without an assistant, it stays until somebody removes it.
+    assert!(!wall.has_assistant);
+    assert_eq!((note(there).chosen_by, note(there).until), (NoteEnd::Person, None));
+    until("the note", || async { find(&anna, "store").await.into_iter().next() }).await;
+
+    // People answer it, and only Emil changes it. The next one looks different.
+    anna.add_comment(Topic::Post(shop.id), "Bring milk, please").await.unwrap();
+    assert_eq!(said(&anna.notes().await.unwrap().notes[0]), ["Bring milk, please"]);
+    let words = ChangeNote { text: Some("Back at five".into()), ..ChangeNote::default() };
+    assert_eq!(refusal(anna.change_note(shop.id, &words).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(emil.change_note(shop.id, &words).await.unwrap().text, "Back at five");
+    let clean = NewNote { text: "The dishwasher is clean".into(), ..NewNote::default() };
+    let clean = emil.write_note(&clean).await.unwrap();
+    assert_ne!(note(&clean).color, note(&shop).color);
+    let empty = emil.write_note(&NewNote::default()).await.unwrap_err();
+    assert_eq!(refusal(empty), ProblemCode::BadRequest);
+
+    // No other home ever sees one, whatever somebody tries.
+    let homes = ChangePost { homes: Some(vec![kari_home]), ..ChangePost::default() };
+    assert_eq!(refusal(emil.change_post(clean.id, &homes).await.unwrap_err()), ProblemCode::NotAllowed);
+
+    // Everybody at home can remove it, and put it back.
+    anna.remove_note(clean.id).await.unwrap();
+    assert_eq!(texts(&emil.notes().await.unwrap().notes), ["Back at five"]);
+    let gone = emil.removed_notes().await.unwrap();
+    let by = note(&gone[0]).removed_by.as_ref().map(|who| who.first_name());
+    assert_eq!((texts(&gone), by), (vec!["The dishwasher is clean"], Some("Anna")));
+    until("the note forgotten", || async { find(&anna, "dishwasher").await.is_empty().then_some(()) }).await;
+    let back = anna.put_on_wall(clean.id).await.unwrap();
+    assert_eq!((note(&back).removed_at, emil.removed_notes().await.unwrap().len()), (None, 0));
+
+    // It goes by itself when its time is over. Put back after that, it stays.
+    let past = ChangeNote { stays: Some(NoteStays::Until("2020-01-01T12:00:00Z".parse().unwrap())), ..words.clone() };
+    assert_eq!(refusal(emil.change_note(shop.id, &past).await.unwrap_err()), ProblemCode::BadRequest);
+    let soon = jiff::Timestamp::now() + jiff::SignedDuration::from_millis(700);
+    let soon = ChangeNote { stays: Some(NoteStays::Until(soon)), ..ChangeNote::default() };
+    emil.change_note(shop.id, &soon).await.unwrap();
+    until("its time over", || async {
+        let gone = anna.removed_notes().await.unwrap();
+        (texts(&gone) == ["Back at five"] && note(&gone[0]).removed_by.is_none()).then_some(())
+    })
+    .await;
+    assert_eq!(note(&anna.put_on_wall(shop.id).await.unwrap()).until, None);
+
+    // A post that friends got by mistake becomes a note, and is gone there.
+    let post = emil.write_post(&new("The key is under the mat", &[], &[kari_home])).await.unwrap();
+    until("the mistake", || async { kari.posts(20).await.unwrap().posts.into_iter().next() }).await;
+    assert_eq!(refusal(anna.put_on_wall(post.id).await.unwrap_err()), ProblemCode::NotAllowed);
+    anna.write_note(&NewNote { text: "Written after the post".into(), ..NewNote::default() }).await.unwrap();
+    let saved = emil.put_on_wall(post.id).await.unwrap();
+    assert!(saved.homes.is_empty() && saved.note.is_some());
+    assert_eq!(anna.notes().await.unwrap().notes[0].id, post.id, "what somebody just added is on top");
+    assert!(emil.posts(20).await.unwrap().posts.is_empty());
+    until("it gone there", || async { kari.posts(20).await.unwrap().posts.is_empty().then_some(()) }).await;
+    assert!(kari.notes().await.unwrap().notes.is_empty());
+
+    tokio::join!(async { hub.running.stop().await.unwrap() }, other.stop());
+}
+
+/// Says that a note about the store is over tomorrow evening, and that all others stay.
+fn reads_notes(asked: &str) -> &'static str {
+    if !asked.contains("at the store") {
+        return "stays";
+    }
+    let tomorrow = asked.split(" is ").nth(2).unwrap().split([',', '.']).next().unwrap();
+    format!("{tomorrow} 18:00: Emil will be back by then").leak()
+}
+
+#[tokio::test]
+async fn the_assistant_reads_how_long_a_note_stays() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let asked = common::model::model(&emil, reads_notes).await;
+    let write = async |text: &str| emil.write_note(&NewNote { text: text.into(), ..NewNote::default() }).await.unwrap();
+    let read = async |id: Uuid| {
+        until("the assistant to read it", || async {
+            let post = anna.one_post(id).await.unwrap();
+            (note(&post).chosen_by != NoteEnd::Undecided).then(|| note(&post).clone())
+        })
+        .await
+    };
+
+    let shop = write("I'm at the store").await;
+    assert_eq!(note(&shop).chosen_by, NoteEnd::Undecided);
+    let end = read(shop.id).await;
+    assert_eq!((end.chosen_by, end.why.as_str()), (NoteEnd::Assistant, "Emil will be back by then"));
+    assert!(end.until.unwrap() > jiff::Timestamp::now());
+    let key = write("The spare key is at Rose's place").await;
+    let end = read(key.id).await;
+    assert_eq!((end.chosen_by, end.until, end.why.as_str()), (NoteEnd::Assistant, None, ""));
+    assert!(asked.lock().unwrap().iter().any(|asked| asked.contains("The spare key")));
+
+    // Other words are read again, and what somebody decided counts.
+    let words = ChangeNote { text: Some("I'm at the store again".into()), ..ChangeNote::default() };
+    emil.change_note(key.id, &words).await.unwrap();
+    assert!(read(key.id).await.until.is_some());
+    let stays = ChangeNote { stays: Some(NoteStays::UntilRemoved), ..ChangeNote::default() };
+    let end = emil.change_note(key.id, &stays).await.unwrap();
+    assert_eq!((note(&end).chosen_by, note(&end).until, note(&end).why.as_str()), (NoteEnd::Person, None, ""));
     hub.running.stop().await.unwrap();
 }
 
@@ -243,6 +387,10 @@ async fn posts_for_friends() {
     emil.change_post(post.id, &both).await.unwrap();
     let late = until("the post in the third home", || async { nils.posts(20).await.unwrap().posts.into_iter().next() });
     let late = late.await;
+    // The sign on a post says the same as the post itself.
+    let mut seen_in = emil.standing(&[Named::post(post.id)]).await.unwrap().remove(0).homes;
+    seen_in.sort_by_key(|home| *home != kari_home);
+    assert_eq!(seen_in, [kari_home, nils_home]);
     assert!(late.talk.comments.is_empty() && late.talk.hearts.is_empty());
     nils.add_comment(Topic::Post(late.id), "Hello from us").await.unwrap();
     let who = until("words of someone Kari does not know", || async {
@@ -283,6 +431,23 @@ async fn posts_for_friends() {
     })
     .await;
 
+    // What Kari deletes and restores is so here too. A post that is restored is shared with the same homes again.
+    let post = emil.one_post(post.id).await.unwrap();
+    let comments = kari.one_post(there.id).await.unwrap().talk.comments;
+    let great = comments.iter().find(|comment| comment.text == "Looks great").unwrap().id;
+    let gone = kari.remove_comment(theirs, great).await.unwrap().change;
+    let has = async |text: &str| said(&emil.one_post(post.id).await.unwrap()).contains(&text);
+    until("Kari's words gone", || async { (!has("Looks great").await).then_some(()) }).await;
+    kari.undo_change(gone).await.unwrap();
+    until("Kari's words again", || async { has("Looks great").await.then_some(()) }).await;
+    let gone = emil.delete_post(post.id).await.unwrap().change;
+    until("it gone everywhere", || async { kari.posts(20).await.unwrap().posts.is_empty().then_some(()) }).await;
+    emil.undo_change(gone).await.unwrap();
+    let again = emil.one_post(post.id).await.unwrap();
+    assert_eq!((again.homes.len(), again.photos.len(), said(&again)), (2, 1, said(&post)));
+    let there = until("it there again", || async { kari.posts(20).await.unwrap().posts.into_iter().next() }).await;
+    let late = until("it in the third home", || async { nils.posts(20).await.unwrap().posts.into_iter().next() }).await;
+
     // Other words get there, and nothing any more once it is taken back or the homes part.
     let words = ChangePost { text: Some("For good friends".into()), ..ChangePost::default() };
     emil.change_post(post.id, &words).await.unwrap();
@@ -298,7 +463,8 @@ async fn posts_for_friends() {
     kari.end_home(our_home).await.unwrap();
     until("nothing left", || async { kari.posts(20).await.unwrap().posts.is_empty().then_some(()) }).await;
     until("nobody else", || async { emil.one_post(post.id).await.unwrap().homes.is_empty().then_some(()) }).await;
-    for hub in [hub, other, third] {
+    for hub in [hub, third] {
         hub.running.stop().await.unwrap();
     }
+    other.stop().await;
 }

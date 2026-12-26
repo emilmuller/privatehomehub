@@ -5,9 +5,9 @@ use std::time::Duration;
 use anyhow::Context;
 use hub_client::{
     Session, Topic,
-    protocol::{NewPost, Post},
+    protocol::{NewNote, NewPost, NoteStays, Post},
 };
-use jiff::{SignedDuration, Timestamp};
+use jiff::{SignedDuration, Timestamp, ToSpan, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::family::Family;
@@ -20,6 +20,20 @@ const CHRISTMAS: &str = "So this is the plan for *Christmas Eve*, please shout i
 - 19:00 presents 🎁
 
 Rose brings the cloudberry cream. Everyone else brings a good appetite!";
+
+/// What the pretend assistant says about how long a note stays on the wall. `note` is what the hub asked, in small letters.
+pub fn ends(note: &str) -> String {
+    let now = ZonedDateTime::now();
+    let (until, why) = match () {
+        () if note.contains("soon") => (now.saturating_add(90.minutes()), "Short trips are over by then"),
+        () if note.contains("tonight") => (
+            now.date().saturating_add(1.day()).to_zoned_datetime(now.time_zone().clone()).unwrap_or(now),
+            "It is about tonight",
+        ),
+        () => return "stays".into(),
+    };
+    format!("{}: {why}", until.strftime("%Y-%m-%d %H:%M"))
+}
 
 /// Writes something as if it was some time ago.
 async fn write(who: &Session, hours: i64, text: &str, photos: Vec<Uuid>, homes: Vec<Uuid>) -> anyhow::Result<Topic> {
@@ -69,6 +83,32 @@ pub async fn write_all(family: &Family) -> anyhow::Result<()> {
 
     let words = "Found these from the birthday of Leo. He ate three pieces and denied it with chocolate on his nose.";
     write(emma, 20, words, from(emma, "Leo's birthday", &[0, 1, 2]).await?, vec![]).await?;
+    wall(family).await
+}
+
+/// What is on the wall at home.
+async fn wall(family: &Family) -> anyhow::Result<()> {
+    let Family { bob, alice, emma, rose, .. } = family;
+    let note = async |who: &Session, text: &str, stays: NoteStays| {
+        let new = NewNote { text: text.into(), stays, ..NewNote::default() };
+        anyhow::Ok(who.write_note(&new).await?.id)
+    };
+    let ahead = |hours: i64| anyhow::Ok(Timestamp::now().checked_add(SignedDuration::from_hours(hours))?);
+
+    let milk = note(alice, "We are out of milk 🥛", NoteStays::UntilRemoved).await?;
+    bob.remove_note(milk).await?;
+    let guests = "Wi-Fi for guests\n**Snowman-42**";
+    note(bob, guests, NoteStays::UntilRemoved).await?;
+    let parcel = "A parcel for Rose is behind the door. It's heavy, please don't carry it alone!";
+    let parcel = Topic::Post(note(emma, parcel, NoteStays::UntilRemoved).await?);
+    rose.add_comment(parcel, "Those are the new skis for Leo, shh").await?;
+    note(rose, "Soup is on the stove 🍲", NoteStays::Until(ahead(5)?)).await?;
+    note(alice, "The dishwasher is clean", NoteStays::UntilRemoved).await?;
+    // The assistant has something to say about this one.
+    note(emma, "The oat milk is gone", NoteStays::UntilRemoved).await?;
+    let shop = note(alice, "I'm at the store, back soon", NoteStays::Until(ahead(1)?)).await?;
+    emma.add_comment(Topic::Post(shop), "Can you bring oat milk?").await?;
+    emma.set_heart(parcel, true).await?;
     Ok(())
 }
 

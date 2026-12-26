@@ -15,8 +15,8 @@ use hub_protocol::ai::ConversationKind;
 
 use super::{
     ASK_WHO_SEES, Failure, Job, OPEN, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element,
-    event, find, house, is_offered, letter, library, loose, map, memory, message, offered, page, piece, places, plugin,
-    project, schedule, screen, script, skill, whereabouts,
+    event, feature, find, house, is_offered, letter, library, loose, map, memory, message, offered, page, piece,
+    places, plugin, project, schedule, screen, script, skill, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -63,6 +63,8 @@ pub const HOUSE: &str = "house";
 pub const PLUGINS: &str = "plugins";
 pub const WIKI: &str = "wiki";
 pub const BROWSER: &str = "browser";
+pub const HELPERS: &str = "helpers";
+pub const FEATURES: &str = "feature_requests";
 const EVENTS: &str = "events";
 const FILES: &str = "files";
 const TASKS: &str = "tasks";
@@ -77,8 +79,8 @@ const fn of(part: usize) -> &'static str {
 const GROUPS: &[Group] = &[
     Group {
         name: COMPUTER,
-        about: "make pictures, charts, documents, sounds, games, websites and programs, and run Python and any command on \
-            a computer of the person",
+        about: "make files: pictures, charts, documents, sounds, websites and apps, and run Python and any command on a \
+            computer of the person",
         tools: &[
             <computer::RunPython as Job>::NAME,
             <computer::RunCommand as Job>::NAME,
@@ -127,7 +129,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "posts",
-        about: "posts of the family and of friends in other homes",
+        about: "notes on the wall at home, such as where someone is, and posts of the family and of friends in other \
+                homes",
         tools: &[of(deeds::POSTS)],
         guides: &[],
         kinds: &[],
@@ -178,9 +181,10 @@ const GROUPS: &[Group] = &[
     Group {
         name: DESIGN,
         about: "with show: draw something the way people picture it, such as a boarding pass, a timer, a score or a \
-            seating plan, and save it to use it again",
+            seating plan, or make a program that runs right in the conversation: a game, an animation, 3D, sound, a \
+            simulation or any other thing to play with. Save it to use it again",
         tools: &[<element::PreviewDesign as Job>::NAME, <element::SaveElement as Job>::NAME],
-        guides: &[Guide::Designing],
+        guides: &[Guide::Designing, Guide::Programming],
         kinds: &[],
     },
     Group {
@@ -276,6 +280,14 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
+        name: FEATURES,
+        about: "note what neither you nor this app can do yet, or what someone wants added or changed in it, so that it \
+            gets built",
+        tools: &[<feature::RequestFeature as Job>::NAME],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
         name: BROWSER,
         about: "a real browser: look things up, order, book and fill in forms on websites, also where they are signed \
             in, and pages that open cannot read",
@@ -299,8 +311,15 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "scripts",
-        about: "calculations, many similar steps or hundreds of texts in one go, and helpers for big independent parts",
-        tools: &[<script::RunScript as Job>::NAME, <delegate::Delegate as Job>::NAME],
+        about: "calculations, many similar steps or hundreds of texts in one go",
+        tools: &[<script::RunScript as Job>::NAME],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: HELPERS,
+        about: "helpers that do big independent parts of the work at the same time, also with another model",
+        tools: &[<delegate::Delegate as Job>::NAME],
         guides: &[],
         kinds: &[],
     },

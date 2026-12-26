@@ -8,10 +8,11 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, ScrollAnchor,
-    ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
+    ScrollHandle, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, Loaded, ToShare, can_undo, every_minute, failure, on_change, online, share, words::ago,
+    AccessChip, Account, Loaded, ToShare, can_undo, every_minute, failure, on_any_change, on_change, online, share,
+    words::ago,
 };
 use hub_client::{
     Error, Session,
@@ -20,6 +21,7 @@ use hub_client::{
         homes::WIKI,
         search::Named,
         wiki::{SaveWikiPage, SettleWiki, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource, with_notes},
+        wiki_data::{LiveBlock, Shows, fence, live_values},
     },
 };
 use hub_elements_ui::{
@@ -27,15 +29,20 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu, motion::Appears,
+    ActiveStyle, Button, Choice, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu, motion::Appears,
     progress_ring, smooth,
 };
+use hub_views::{
+    wiki::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
+    wiki_sources::{details, numbers, title},
+};
+use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use crate::{
-    blocks::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
     change::{note, unchanged, undo},
     deeds::part_deeds,
+    live,
     sign::sign,
     source::{self, Preview, changed_since},
     words::edited,
@@ -89,6 +96,8 @@ struct Laid {
     targets: Arc<Vec<Target>>,
     /// By what is written in them, so that nothing flickers when another line changes.
     texts: HashMap<String, Entity<TextViewState>>,
+    /// What shows data, in the same way.
+    data: live::Blocks,
 }
 
 /// A line that somebody is writing.
@@ -99,6 +108,8 @@ struct LineEdit {
     text: Entity<TextareaState>,
     /// What it rests on, without what somebody has just taken away.
     sources: Vec<WikiSource>,
+    /// Set for a block of data, of which only the query or the program is written then.
+    shows: Option<Shows>,
     in_view: InView,
     _typing: Subscription,
 }
@@ -112,7 +123,7 @@ enum Edited {
 
 impl Laid {
     fn new(page: WikiPage, before: Option<&Self>, cx: &mut App) -> Self {
-        let numbers = source::numbers(&page.sources);
+        let numbers = numbers(&page.sources, &TimeZone::system());
         let (pieces, targets) = pieces(&page, &numbers);
         let mut texts = HashMap::new();
         let blocks = pieces.iter().flat_map(|piece| match piece {
@@ -124,7 +135,8 @@ impl Laid {
             let text = known.unwrap_or_else(|| cx.new(|cx| TextViewState::markdown(&ready(&block.markdown), cx)));
             texts.insert(block.markdown.clone(), text);
         }
-        Self { page: Arc::new(page), numbers, pieces, targets: Arc::new(targets), texts }
+        let data = live::blocks(&page, before.map(|before| &before.data), cx);
+        Self { page: Arc::new(page), numbers, pieces, targets: Arc::new(targets), texts, data }
     }
 
     fn line(&self, number: u32) -> Option<&WikiLine> {
@@ -140,6 +152,11 @@ impl Reading {
     /// `scroll` is for the whole page.
     pub fn new(of: Audience, id: Uuid, is_main: bool, scroll: &ScrollHandle, cx: &mut Context<Self>) -> Self {
         on_change(cx, &["wiki", "files", "mail", "entities"], |this, cx| this.load(cx));
+        // A value between the words can come from any table. The blocks of data look after themselves.
+        on_any_change(cx, |this: &mut Self, cx| match this.laid.ready() {
+            Some(laid) if !laid.page.values.is_empty() => this.fetch(cx),
+            _ => Task::ready(()),
+        });
         every_minute(cx);
         let mut this = Self {
             of,
@@ -161,6 +178,13 @@ impl Reading {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
+        self.fetch(cx).detach();
+        if self.history.is_some() {
+            self.load_history(cx);
+        }
+    }
+
+    fn fetch(&mut self, cx: &mut Context<Self>) -> Task<()> {
         let (session, of, id, then) = (Account::session(cx), self.of, self.id, self.then);
         let answer = online(cx, async move {
             let answer = match then {
@@ -185,10 +209,6 @@ impl Reading {
                 None => {}
             });
         })
-        .detach();
-        if self.history.is_some() {
-            self.load_history(cx);
-        }
     }
 
     fn arrived(&mut self, answer: Result<WikiPage, Error>, cx: &mut Context<Self>) {
@@ -351,8 +371,13 @@ impl Reading {
             Edited::Line(number) => self.laid.ready().and_then(|laid| laid.line(number)),
             Edited::After(_) => None,
         };
+        let data = line.and_then(|line| LiveBlock::read(&line.text));
+        let is_code = line.is_some_and(|line| fence(&line.text).is_some());
         let (mark, words) = match (what, line, self.laid.ready()) {
             (Edited::After(after), _, Some(laid)) => (next_mark(&laid.page, after), String::new()),
+            (_, Some(line), _) if is_code => {
+                (String::new(), data.map_or(line.text.as_str(), |block| block.code).to_owned())
+            }
             (_, Some(line), _) => {
                 let (mark, words) = mark(&line.text);
                 (mark.to_owned(), words.to_owned())
@@ -361,19 +386,20 @@ impl Reading {
         };
         let cites = line.iter().flat_map(|line| &line.sources);
         let sources = cites.filter_map(|cite| self.laid.ready()?.source(cite.source).cloned()).collect();
+        let shows = data.map(|block| block.shows);
         let text = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(1, 12)
-                .submit_on_enter(true)
+                .auto_grow(1, if is_code { 24 } else { 12 })
+                .submit_on_enter(!is_code)
                 .placeholder("Add a fact")
                 .default_value(words)
         });
         text.update(cx, |text, cx| text.focus(window, cx));
-        let typing = cx.subscribe(&text, |this, _, event, cx| match event {
-            InputEvent::PressEnter { shift: false, .. } => this.write_done(cx),
+        let typing = cx.subscribe(&text, move |this, _, event, cx| match event {
+            InputEvent::PressEnter { shift: false, .. } if !is_code => this.write_done(cx),
             _ => cx.notify(),
         });
-        self.line = Some(LineEdit { what, mark, text, sources, in_view: InView::default(), _typing: typing });
+        self.line = Some(LineEdit { what, mark, text, sources, shows, in_view: InView::default(), _typing: typing });
         cx.notify();
     }
 
@@ -382,9 +408,17 @@ impl Reading {
         // The page may have come again since then, with its sources in another order.
         let mut save = unchanged(&laid.page);
         let notes: Vec<u32> = edit.sources.iter().map(|source| note(&mut save.sources, source.id)).collect();
+        let text = edit.text.read(cx).value().trim().to_owned();
+        let code = match edit.shows {
+            Some(shows) => Some(LiveBlock { shows, code: &text }.written()),
+            None => fence(&text).is_some().then(|| text.clone()),
+        };
         // What is one line on the page stays one.
-        let text = edit.text.read(cx).value().split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let with = (!text.is_empty()).then(|| {
+            if let Some(code) = code {
+                return with_notes(&code, notes);
+            }
             // Somebody who writes a sign knows what it does.
             let mark = if mark(&text).0.is_empty() { edit.mark.as_str() } else { "" };
             with_notes(&format!("{mark}{text}"), notes)
@@ -429,6 +463,13 @@ impl Reading {
             Target::Page(of, id) => cx.emit(Leads::To(*of, *id)),
             Target::NewPage(name) => cx.emit(Leads::New(name.clone())),
             Target::Source { number, .. } => self.open_source(*number, window, cx),
+            Target::Value { asks, .. } => {
+                let has_it = |line: &&WikiLine| live_values(&line.text).iter().any(|(_, other)| other == asks);
+                let line = self.laid.ready().and_then(|laid| laid.page.lines.iter().find(has_it));
+                if let Some(number) = line.map(|line| line.number).filter(|_| self.is_current() && !self.is_busy) {
+                    self.write(Edited::Line(number), window, cx);
+                }
+            }
         }
     }
 
@@ -453,6 +494,13 @@ impl Reading {
     }
 
     fn text(&self, laid: &Laid, block: &Block, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(data) = block.data.as_ref().and_then(|data| laid.data.get(data)) {
+            return div().py(px(4.)).child(data.clone()).into_any_element();
+        }
+        self.words(laid, block, cx)
+    }
+
+    fn words(&self, laid: &Laid, block: &Block, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let Some(state) = laid.texts.get(&block.markdown) else { return div().into_any_element() };
         let this: WeakEntity<Self> = cx.weak_entity();
@@ -475,6 +523,8 @@ impl Reading {
                 }
                 Some(Target::Page(..)) => "Open page".into(),
                 Some(Target::NewPage(_)) => "This page doesn't exist yet. Click to create it.".into(),
+                Some(Target::Value { problem: Some(problem), .. }) => problem.clone().into(),
+                Some(Target::Value { asks, .. }) => format!("Live value: {asks}").into(),
                 None => url.clone(),
             };
             Tooltip::new(words).build(window, cx)
@@ -569,14 +619,26 @@ impl Reading {
         let add = Button::icon_only("add-below", Icon::Add, "Add below")
             .small()
             .on_click(cx.listener(move |this, _, window, cx| this.write(Edited::After(last), window, cx)));
+        let change = only.filter(|_| block.data.is_some()).map(|line| {
+            Button::icon_only("change-data", Icon::Assistant, "Change with assistant").small().on_click(cx.listener(
+                move |this, _, window, cx| {
+                    let Some(page) = this.laid.ready().map(|laid| laid.page.clone()) else { return };
+                    live::change(&page, line, window, cx);
+                },
+            ))
+        });
         let remove = only.map(|line| {
             Button::icon_only("remove-line", Icon::Delete, "Delete line")
                 .small()
                 .on_click(cx.listener(move |this, _, _, cx| this.change(&Change::Replace { line, with: None }, cx)))
         });
+        // What is written in the corner of a table can be read all the same.
+        let above = if block.data.is_some() { -20. } else { -4. };
+        // Buttons with the same name take the clicks from each other, unless each is part of something else.
         div()
+            .id(name.clone())
             .absolute()
-            .top(px(-4.))
+            .top(px(above))
             .right(px(0.))
             .flex()
             .p(px(2.))
@@ -585,10 +647,13 @@ impl Reading {
             .border_1()
             .border_color(c.flyout_border)
             .shadow_sm()
-            // Not `occlude`, because then the pointer would leave the line, and these would go away under it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .opacity(0.)
             .group_hover(name.clone(), |this| this.opacity(1.))
+            // They reach over the edge, where the pointer would be on the block before this one.
+            .occlude()
+            .hover(|this| this.opacity(1.))
+            .children(change)
             .child(edit)
             .child(add)
             .children(remove)
@@ -617,7 +682,7 @@ impl Reading {
                     .bg(c.subtle_pressed)
                     .text_caption(&style)
                     .child(source::icon(source).size(px(13.)).flex_none())
-                    .child(div().min_w_0().truncate().child(source::title(source)))
+                    .child(div().min_w_0().truncate().child(title(source)))
                     .child(Button::icon_only(("without", at), Icon::Close, "Remove source").small().on_click(
                         cx.listener(move |this, _, _, cx| {
                             if let Some(edit) = &mut this.line {
@@ -634,8 +699,23 @@ impl Reading {
             .kind(Kind::Subtle)
             .small()
             .on_click(cx.listener(|this, _, window, cx| this.ask_source(window, cx)));
-        let field =
-            Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).text_reading(&style).aria_label("Text");
+        let is_code = edit.shows.is_some() || fence(edit.text.read(cx).value().trim()).is_some();
+        let field = Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).aria_label("Text");
+        let field = if is_code { field.text_code(&style) } else { field.text_reading(&style) };
+        let this = cx.weak_entity();
+        // A program says itself how it looks.
+        let is_query = LiveBlock { shows: Shows::Table, code: &edit.text.read(cx).value() }.is_query();
+        let shows = edit.shows.filter(|_| is_query).map(|shows| {
+            let selected = Shows::ALL.iter().position(|other| *other == shows);
+            Choice::new("shown-as", live::choices(), selected).width(px(170.)).on_pick(move |index, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(edit) = &mut this.line {
+                        edit.shows = Shows::ALL.get(index).copied();
+                    }
+                    cx.notify();
+                });
+            })
+        });
         let cancel = Button::cancel("cancel-line").kind(Kind::Subtle).small();
         let cancel = cancel.on_click(cx.listener(|this, _, _, cx| {
             this.line = None;
@@ -672,6 +752,7 @@ impl Reading {
                             .flex_wrap()
                             .items_center()
                             .gap(px(6.))
+                            .children(shows)
                             .children(sources)
                             .child(add_source),
                     )
@@ -781,8 +862,8 @@ impl Reading {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_body(&style).truncate().child(source::title(source)))
-                            .child(div().text_caption(&style).truncate().child(source::details(source))),
+                            .child(div().text_body(&style).truncate().child(title(source)))
+                            .child(div().text_caption(&style).truncate().child(details(source, &TimeZone::system()))),
                     );
                 row.when(leads, |this| {
                     this.cursor_pointer()
@@ -1060,7 +1141,7 @@ impl Reading {
 /// What a line rests on, in short. That is what tells somebody which of two is right.
 fn known_from(laid: &Laid, line: &WikiLine) -> SharedString {
     match line.sources.first().and_then(|cite| laid.source(cite.source)) {
-        Some(source) => format!("{} · {}", source::title(source), source::details(source)).into(),
+        Some(source) => format!("{} · {}", title(source), details(source, &TimeZone::system())).into(),
         None => edited(line.by.as_deref(), line.at).into(),
     }
 }
@@ -1098,8 +1179,6 @@ impl Render for Reading {
                 .pb(px(20.))
                 .rounded(style.metrics.card_radius)
                 .bg(c.card)
-                .border_1()
-                .border_color(c.card_border)
                 .child(body),
         )
     }

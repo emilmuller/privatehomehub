@@ -12,7 +12,6 @@ use hub_map::Spot;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Picked, StyledText, menu, open_menu, progress_ring, region, side_heading,
 };
-use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::page::{MapPage, Shown, home_spot};
@@ -298,7 +297,6 @@ impl MapPage {
             return None;
         }
         let style = cx.style();
-        let today = ZonedDateTime::now().date();
         let lines = shown.events.iter().take(3).enumerate().map(|(number, event)| {
             let occurrence = event.clone();
             div()
@@ -311,9 +309,7 @@ impl MapPage {
                 .hover(|this| this.bg(style.colors.subtle_hover))
                 .on_click(move |_, window, cx| open_event(occurrence.clone(), window, cx))
                 .child(div().text_strong(&style).truncate().child(event.title.clone()))
-                .child(
-                    div().text_caption(&style).text_color(style.colors.text_secondary).child(when(&event.when, today)),
-                )
+                .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(when(&event.when)))
         });
         let lines: Vec<_> = lines.collect();
         // The rows have room of their own around their words.

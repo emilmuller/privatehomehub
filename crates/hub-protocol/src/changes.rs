@@ -49,6 +49,13 @@ pub struct UndoneBy {
     pub at: Timestamp,
 }
 
+/// What the hub answers when somebody deletes something that they can restore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletedBy {
+    /// Undoing it restores everything.
+    pub change: Uuid,
+}
+
 /// Something that is there now, or was.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangedThing {

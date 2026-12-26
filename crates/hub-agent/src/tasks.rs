@@ -88,6 +88,9 @@ them what you want to do and waits. Never ask with notify.
 - If several things came at once, give away with hand_over what has to wait for their yes or their answer, and do the rest \
 yourself. What belongs to one person or one thing never goes to another.
 - notify is for what they wanted to hear about, or would be sorry to find out later. They see the rest in their list.
+- If you cannot finish it, do what you can. Then tell them once, with notify: what you wanted to do, how far you came, what \
+stopped you and what they can do now. If this app is missing something for it, note that with feature_requests first, and say in the \
+message that you did. A page that is down or someone who has not answered yet is nothing that is missing.
 - End with one sentence for that list, about what you did and for whom, in the language of their task and not longer than 15 words. If \
 there was nothing to do, answer only with the word none.
 When {person} writes here, they want something about this time changed. If it should be so from now on, put it into the instructions \
@@ -126,7 +129,7 @@ pub async fn add(account: &Arc<Account>, new: NewTask) -> anyhow::Result<Schedul
         account.set_time_zone(&zone).await?;
     }
     let title = tools::first_words(&words, 60);
-    let talk = account.books.new_talk(ConversationKind::Task, None, &title, None, None, &Secrecy::Open).await?;
+    let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &Secrecy::Open).await?;
     let id: Uuid = sqlx::query_scalar(
         "insert into schedules (conversation_id, title, instructions, words, about, rule, time_zone, enabled, is_ready, own)
          values ($1, $2, '', $3, $4, $5, $6, false, false, true) returning id",
@@ -212,7 +215,8 @@ pub struct Brief<'a> {
 }
 
 /// The task does its work, in a conversation of its own that is called `title`. `call` is what started it, if another one of
-/// its times did. Call [`begun`] when the transaction is through.
+/// its times did. It counts as working from the start, so that nobody takes it for done before it has begun. Call [`begun`]
+/// when the transaction is through.
 pub async fn begin(
     tx: &mut PgConnection,
     brief: &Brief<'_>,
@@ -223,13 +227,14 @@ pub async fn begin(
     let (earlier, theirs) = earlier(&mut *tx, brief).await?;
     let secrecy = brief.secrecy.clone().and(theirs);
     let talk: Uuid = sqlx::query_scalar(
-        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, call, groups, used,
-             from_outside)
-         select 'task', id, $2, $3, $4, project_id, $5, $6, $7, array(
+        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, calls, groups, used,
+             from_outside, state)
+         select 'task', id, $2, $3, $4, project_id, $5, array_remove(array[$6], null), $7, array(
              select distinct body->>'name' from entries where kind = 'result' and conversation_id in (
                  select id from conversations where schedule_id = $2 order by id desc limit 3
              )
-         ), exists (select from schedules where id = $2 and (from_outside or source is not null)) from conversations where id = $1 returning id",
+         ), exists (select from schedules where id = $2 and (from_outside or source is not null)), 'working'
+         from conversations where id = $1 returning id",
     )
     .bind(brief.talk)
     .bind(brief.task)
@@ -399,15 +404,6 @@ async fn all(books: &Books, rows: Vec<RunRow>) -> sqlx::Result<Vec<(Uuid, TaskRu
 }
 
 fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
-    let question = |waits_for: WaitsFor| match waits_for {
-        WaitsFor::Approval { question, .. }
-        | WaitsFor::Question { question, .. }
-        | WaitsFor::WhoSees { question, .. }
-        | WaitsFor::Folder { question, .. } => Some(question),
-        WaitsFor::Preview { summary, .. } => Some(summary),
-        WaitsFor::TakeOver { what, .. } => Some(what),
-        WaitsFor::Computer { .. } => None,
-    };
     TaskRun {
         saved,
         conversation: row.id,
@@ -417,7 +413,7 @@ fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
         did: row.did,
         can_undo: row.can_undo,
         undone: row.undone,
-        question: row.waits_for.and_then(|waits_for| question(waits_for.0)),
+        question: row.waits_for.and_then(|waits_for| waits_for.0.asks().map(str::to_owned)),
     }
 }
 

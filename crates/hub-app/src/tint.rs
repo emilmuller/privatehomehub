@@ -1,12 +1,18 @@
 //! Turns the color of a calendar or a label into the shades that go with the app's look.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Hsla, Rgba, SharedString, Window, div, px, rgb, white};
+use gpui_kit::{AnyElement, App, Div, Hsla, Rgba, SharedString, Window, black, div, px, rgb, white};
 use hub_colors::{Greys, Hue};
 use hub_ui::{ActiveStyle, Style, StyledText, Swatch, Swatches, contrast, legible};
 
 /// Lets people pick a colour. One that came from another service stays among them.
 pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
+    let label = div().text_label(&cx.style()).child("Color");
+    div().flex().flex_col().gap(px(6.)).child(label).child(swatches(current, on_pick, cx)).into_any_element()
+}
+
+/// The same without a label, for a place where everybody sees what gets the color.
+pub fn swatches(current: &str, on_pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> Swatches {
     let style = cx.style();
     let foreign = Hue::written(current).is_none().then(|| (current.to_owned(), "Custom"));
     let ours = Hue::ALL.map(|hue| (hue.hex().to_owned(), hue.name()));
@@ -15,15 +21,7 @@ pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App)
     let dots = dots.map(|(color, name)| Swatch { color: Tint::of(color, &style).plain, name: name.into(), icon: None });
     let dots = dots.collect();
     let picked = colors.iter().position(|color| color.eq_ignore_ascii_case(current));
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(div().text_label(&style).child("Color"))
-        .child(Swatches::new("color", "Color", dots, picked, move |index, window, cx| {
-            on_pick(colors[index].clone(), window, cx);
-        }))
-        .into_any_element()
+    Swatches::new("color", "Color", dots, picked, move |index, window, cx| on_pick(colors[index].clone(), window, cx))
 }
 
 #[derive(Clone, Copy)]
@@ -32,15 +30,19 @@ pub struct Tint {
     pub plain: Hsla,
     /// A sign on that, such as a tick.
     pub on_plain: Hsla,
-    /// A little deeper, so that words on it can be read: whole days in the month.
+    /// A little deeper, so that words on it can be read: what somebody is dragging.
     pub solid: Hsla,
-    pub solid_hover: Hsla,
     pub on_solid: Hsla,
     /// A quiet surface for events between the hours. Opaque, so that lines do not shine through.
     pub soft: Hsla,
     pub soft_hover: Hsla,
-    /// Text on that surface.
+    /// The same for whole days, a little stronger.
+    pub whole: Hsla,
+    pub whole_hover: Hsla,
+    /// Text on these surfaces.
     pub text: Hsla,
+    /// What matters less on `soft`, such as the time under the name of an event.
+    pub text_quiet: Hsla,
 }
 
 /// The name of an event on one line.
@@ -68,16 +70,24 @@ impl Tint {
         // What the system itself uses where a color has to be deeper.
         let deep = hue.map_or(base, |hue| rgb(hue.ink(false)).into());
         let (solid, on_solid) = filled(base, deep);
-        let soft_hover = mix(under, base, if dark { 0.40 } else { 0.26 });
+        let shade = |day: f32, night: f32| mix(under, base, if dark { night } else { day });
+        // All of it is as in the Calendar of macOS 27, where the color of a block at night lies on black.
+        let block = |day: f32, night: f32| if dark { mix(black(), base, night) } else { shade(day, 0.) };
+        let (soft, soft_hover) = (block(0.15, 0.31), block(0.23, 0.39));
+        let whole_hover = shade(0.34, 0.40);
+        let text = if dark { ink } else { mix(black(), base, 0.5) };
+        let text_quiet = if dark { mix(soft, ink, 0.8) } else { mix(black(), base, 0.75) };
         Self {
             plain: base,
             on_plain: if contrast(white(), base) < 2. { on_solid } else { white() },
             solid,
-            solid_hover: legible(mix(under, solid, 0.88), on_solid, READABLE),
             on_solid,
-            soft: mix(under, base, if dark { 0.30 } else { 0.17 }),
+            soft,
             soft_hover,
-            text: legible(ink, soft_hover, READABLE),
+            whole: shade(0.25, 0.30),
+            whole_hover,
+            text: legible(legible(text, whole_hover, READABLE), soft_hover, READABLE),
+            text_quiet: legible(text_quiet, soft_hover, READABLE),
         }
     }
 
@@ -88,18 +98,21 @@ impl Tint {
 
     fn faded_on(self, under: Hsla) -> Self {
         let paler = |color| mix(color, under, 0.5);
-        let (solid, soft_hover) = (paler(self.solid), paler(self.soft_hover));
+        let (solid, whole_hover) = (paler(self.solid), paler(self.whole_hover));
         let text = mix(self.text, under, 0.42);
         let on_solid = legible(text, solid, READABLE);
+        let soft_hover = paler(self.soft_hover);
         Self {
             plain: paler(self.plain),
             on_plain: self.on_plain,
             solid,
-            solid_hover: legible(paler(self.solid_hover), on_solid, READABLE),
             on_solid,
             soft: mix(self.soft, under, 0.45),
             soft_hover,
-            text: legible(text, soft_hover, READABLE),
+            whole: mix(self.whole, under, 0.45),
+            whole_hover,
+            text: legible(legible(text, whole_hover, READABLE), soft_hover, READABLE),
+            text_quiet: legible(mix(self.text_quiet, under, 0.42), soft_hover, READABLE),
         }
     }
 }
@@ -153,9 +166,12 @@ mod tests {
                 for (when, tint) in [("now", tint), ("over", tint.faded_on(page(dark)))] {
                     for (text, ground) in [
                         (tint.on_solid, tint.solid),
-                        (tint.on_solid, tint.solid_hover),
                         (tint.text, tint.soft),
                         (tint.text, tint.soft_hover),
+                        (tint.text, tint.whole),
+                        (tint.text, tint.whole_hover),
+                        (tint.text_quiet, tint.soft),
+                        (tint.text_quiet, tint.soft_hover),
                     ] {
                         let is = contrast(text, ground);
                         assert!(is >= 4.4, "{color} {when} dark={dark}: {is}");

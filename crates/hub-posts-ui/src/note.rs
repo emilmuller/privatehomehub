@@ -1,0 +1,221 @@
+//! What a note looks like, wherever it is: on the page, in the widget and on Home.
+//!
+//! People read notes in passing, so the words are as large as fits. It is all in the color of the note, or on its photo.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Div, Hsla, Pixels, Role, Size, Window, black, div, linear_color_stop, linear_gradient,
+    px, white,
+};
+use hub_app::tint::Tint;
+use hub_client::protocol::Post;
+use hub_files_ui::{Shelf, Shot};
+use hub_ui::{ActiveStyle, Avatar, Icon, Letters, Style, StyledText, high, region, wide};
+use hub_views::{
+    emoji::only_emoji,
+    notes::{self, lines, plain},
+};
+use jiff::ZonedDateTime;
+
+use crate::{feed::show_newest, widget::add_button};
+
+/// From the edges to what is on it.
+const ASIDE: Pixels = px(14.);
+const ABOVE: Pixels = px(12.);
+/// The line at the bottom that says from whom it is.
+const FOOT: f32 = 20.;
+/// Between the words and that line.
+const UNDER: Pixels = px(8.);
+
+/// How large the words are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Voice {
+    /// Only an emoji or two.
+    Picture(Pixels),
+    Large(Pixels),
+    Subtitle,
+    /// So many lines, and the rest when somebody opens it.
+    Reading(usize),
+}
+
+impl Voice {
+    fn of(words: &str, room: Size<Pixels>, from_afar: bool, style: &Style) -> Self {
+        if let Some(count) = only_emoji(words) {
+            return Self::Picture((room.width / count as f32 * 0.7).min(room.height * 0.7).min(px(96.)));
+        }
+        let metrics = &style.metrics;
+        let fits =
+            |size: Pixels, line: Pixels| lines(words, room.width.into(), size.into()) as f32 * line <= room.height;
+        let (display, title) = (metrics.display, metrics.title);
+        let large = [display, display * 0.84, display * 0.7, display * 0.58, title, title * 0.84];
+        let large = large.into_iter().skip(if from_afar { 0 } else { 4 });
+        if let Some(size) = large.into_iter().find(|size| fits(*size, (*size * 1.36).ceil())) {
+            Self::Large(size)
+        } else if fits(metrics.subtitle.size, metrics.subtitle.line) {
+            Self::Subtitle
+        } else {
+            Self::Reading(((room.height / metrics.reading.line).floor() as usize).max(1))
+        }
+    }
+}
+
+/// Whether it should get twice the width to be read without opening it.
+pub fn is_long(note: &Post, width: Pixels, height: Pixels, style: &Style) -> bool {
+    let words = plain(&note.text);
+    let reading: Letters = style.metrics.reading;
+    let room = height - ABOVE * 2. - high(FOOT) - UNDER;
+    lines(&words, (width - ASIDE * 2.).into(), reading.size.into()) as f32 * reading.line > room
+}
+
+/// What the line at the bottom has besides from whom the note is and when.
+#[derive(Default)]
+pub struct Foot {
+    /// How many notes there are that don't fit.
+    pub more: usize,
+    /// Whether somebody can write another one there.
+    pub adds: bool,
+    /// What the assistant offers to do about it, or did. There is no room for much else then.
+    pub offer: Option<AnyElement>,
+}
+
+/// Where a note is, which it fills.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub room: Size<Pixels>,
+    pub radius: Pixels,
+    /// Whether people read it from a few steps away. The words are as large as fits then, and not as large as those of
+    /// the notes next to it.
+    pub from_afar: bool,
+}
+
+pub fn paper(
+    note: &Post,
+    shots: &[Shot],
+    place: Place,
+    foot: Foot,
+    shelf: &Shelf,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    paper_with(note, shots, place, |ink, cx| self::foot(note, ink, place.room.width, foot, cx), shelf, window, cx)
+}
+
+/// The same with something else in the line at the bottom. It hears the color of the text.
+pub fn paper_with(
+    note: &Post,
+    shots: &[Shot],
+    Place { room, radius, from_afar }: Place,
+    foot: impl FnOnce(Hsla, &mut App) -> AnyElement,
+    shelf: &Shelf,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let style = cx.style();
+    let color = note.note.as_ref().map(|note| note.color.as_str()).unwrap_or_default();
+    let tint = Tint::of(color, &style);
+    let words = plain(&note.text);
+    let photo = shots.first();
+    let is_on_photo = photo.is_some();
+    let ink = if is_on_photo { white() } else { tint.text };
+    let inside = gpui_kit::size(room.width - ASIDE * 2., room.height - ABOVE * 2. - high(FOOT) - UNDER);
+    // On a photo the words are below what it shows.
+    let inside = if is_on_photo { gpui_kit::size(inside.width, inside.height * 0.6) } else { inside };
+    let voice = Voice::of(&words, inside, from_afar, &style);
+    let text = div().text_color(ink).child(words.clone());
+    let text = match voice {
+        Voice::Picture(size) => div().text_emoji(size).child(words.clone()),
+        Voice::Large(size) => text.heading(&style, size).text_color(ink),
+        Voice::Subtitle => text.text_subtitle(&style).text_color(ink),
+        Voice::Reading(lines) => {
+            text.text_reading(&style).text_color(ink).text_ellipsis().line_clamp(lines).max_h(inside.height)
+        }
+    };
+    let ground = div().absolute().inset_0().rounded(radius);
+    let ground = match photo {
+        None => ground
+            .bg(linear_gradient(180., linear_color_stop(tint.soft, 0.), linear_color_stop(tint.soft_hover, 1.6)))
+            .border_1()
+            .border_color(tint.solid.opacity(0.16)),
+        Some(photo) => {
+            let shade = linear_gradient(
+                180.,
+                linear_color_stop(black().opacity(0.), 0.25),
+                linear_color_stop(black().opacity(0.66), 1.),
+            );
+            ground
+                .overflow_hidden()
+                .child(shelf.shot(photo, room.width > px(420.), radius, window, cx))
+                .child(div().absolute().inset_0().rounded(radius).bg(shade))
+        }
+    };
+    let foot = foot(ink, cx);
+    div().relative().w(room.width).h(room.height).child(ground).child(
+        div()
+            .relative()
+            .size_full()
+            .px(ASIDE)
+            .py(ABOVE)
+            .flex()
+            .flex_col()
+            .when(is_on_photo, |this| this.justify_end())
+            .child(
+                div()
+                    .when(!is_on_photo, |this| this.flex_1())
+                    .min_h_0()
+                    .overflow_hidden()
+                    .children((!words.is_empty()).then_some(text)),
+            )
+            .child(div().flex_none().pt(UNDER).child(foot)),
+    )
+}
+
+/// From whom it is, when it is over, and that people said something about it.
+fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot, cx: &App) -> AnyElement {
+    let style = cx.style();
+    let is_free = offer.is_none();
+    // With little room, the name says enough.
+    let has_face = width >= wide(170.);
+    let has_talk = (more == 0 && is_free) || !has_face || width >= wide(290.);
+    let sign = |icon: Icon, count: usize| {
+        (count > 0 && has_talk).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(3.))
+                .child(icon.size(px(12.)).plain().text_color(ink))
+                .child(count.to_string())
+        })
+    };
+    let has_signs = more > 0 || adds || !note.talk.hearts.is_empty() || !note.talk.comments.is_empty();
+    let words = match has_face || !has_signs {
+        true => format!("{} · {}", note.author.first_name(), notes::when(note, &ZonedDateTime::now(), region())),
+        false => note.author.first_name().to_owned(),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .h(high(FOOT))
+        .text_caption(&style)
+        .text_color(ink.opacity(0.86))
+        .when(has_face || !is_free, |this| {
+            this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(px(20.)))
+        })
+        .child(match offer {
+            None => div().flex_1().min_w_0().truncate().child(words),
+            Some(offer) => div().flex().flex_1().min_w_0().justify_end().child(offer),
+        })
+        .children(sign(Icon::Loved, note.talk.hearts.len()))
+        .children(sign(Icon::Comment, note.talk.comments.len()))
+        .when(more > 0, |this| {
+            let all = div().id("more").role(Role::Button).flex_none().cursor_pointer().hover(|this| this.underline());
+            let open = |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                show_newest(cx);
+            };
+            this.child(all.on_click(open).child(format!("{more} more")))
+        })
+        .when(adds, |this| this.child(add_button()))
+        .into_any_element()
+}

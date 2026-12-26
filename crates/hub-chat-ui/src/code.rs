@@ -7,10 +7,11 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, SharedString, Window, div, px, rems};
 use hub_ui::{ActiveStyle, StyledText};
+use hub_views::conversation::Step;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use crate::{json, look, talk::Step};
+use crate::{json, look};
 
 /// Longer values get a block of their own.
 const SHORT: usize = 80;

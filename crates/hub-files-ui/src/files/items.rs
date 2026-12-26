@@ -18,6 +18,7 @@ use hub_ui::{
     behind_lines, choose_button, high, home_sign, lasso, main_row, open_menu, progress_ring, pull_edge, pulled,
     with_bar,
 };
+use hub_views::file_order::{self, Column};
 use uuid::Uuid;
 
 use super::{
@@ -27,7 +28,6 @@ use super::{
     habits::{Look, View},
     icon_of,
     keys::keys,
-    order::{self, Column},
     picture_of,
     places::Where,
     things,
@@ -355,7 +355,7 @@ impl Explorer {
             let (width, height) = ((width * fits).max(least), (height * fits).max(least));
             let picture = div().relative().w(px(width)).h(px(height)).child(picture);
             // Paper is white, and so is what it lies on.
-            let line = cx.style().colors.card_border;
+            let line = cx.style().colors.edge;
             let edge = div().absolute().inset_0().rounded(radius).border_1().border_color(line);
             let on_paper = |this: Div| this.rounded(radius).shadow_sm().child(edge);
             return picture.when(is_page, on_paper).into_any_element();
@@ -493,7 +493,7 @@ impl Explorer {
                     None => self.folders.read(cx).name(&Where::around(file)),
                 },
                 Column::Added => words::ago(file.trashed_at.unwrap_or(file.added_at)).into(),
-                Column::Kind => order::kind(file).into(),
+                Column::Kind => file_order::kind(file).into(),
                 Column::Size if file.kind == FileKind::Folder => {
                     things(file.inside.unwrap_or_default() as usize).into()
                 }
@@ -716,7 +716,7 @@ impl Explorer {
             let after = deeds.iter().take_while(|deed| opens.contains(deed)).count();
             deeds.insert(after, Deed::Preview);
         }
-        let options: Vec<Picked> = deeds.iter().map(|deed| deed.picked(cx)).collect();
+        let options: Vec<Picked> = deeds.iter().map(|deed| deed.picked()).collect();
         let page = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.act(deeds[index], &files, window, cx));

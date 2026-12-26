@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::{
     Ran, Reach, Row, ScreenError, Task, Viewer,
     on_calendar::emoji,
+    on_page::{self, still_shows},
     run,
     run::still_works,
     versions::{self, RESTORED, before, go_back, mark},
@@ -64,35 +65,72 @@ pub(crate) async fn show(
     Err(problem)
 }
 
+/// What a page of the wiki shows from a database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnPage {
+    /// What the page is called.
+    pub page: String,
+    pub asked: on_page::Asked,
+}
+
+/// Something that a change to the tables would break.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Broken {
+    /// A screen, by its name, with what would be wrong.
+    Screen(String, String),
+    /// A page of the wiki.
+    Page(String, String),
+}
+
 /// Finds the programs that a change to the tables would break, before it is final. Remembers which ones work when it
 /// begins, because a change is not to blame for the others.
-pub struct Watch(Vec<Row>);
+pub struct Watch {
+    screens: Vec<Row>,
+    pages: Vec<OnPage>,
+}
 
 impl Watch {
-    /// `connection` is the one that makes the change, in its transaction.
-    pub async fn begin(connection: &mut PgConnection, reach: Reach<'_>, viewer: &Viewer) -> Result<Self, ScreenError> {
-        let mut working = Vec::new();
+    /// `connection` is the one that makes the change, in its transaction. `pages` show something of this database.
+    pub async fn begin(
+        connection: &mut PgConnection,
+        reach: Reach<'_>,
+        viewer: &Viewer,
+        pages: Vec<OnPage>,
+    ) -> Result<Self, ScreenError> {
+        let mut watch = Self { screens: Vec::new(), pages: Vec::new() };
         for row in versions::list_in(connection).await? {
             if still_works(connection, reach, &row.code, viewer).await.is_ok() {
-                working.push(row);
+                watch.screens.push(row);
             }
         }
-        Ok(Self(working))
+        for page in pages {
+            if still_shows(connection, reach, &page.asked, viewer).await.is_ok() {
+                watch.pages.push(page);
+            }
+        }
+        Ok(watch)
     }
 
-    /// The first program that has stopped working, with what is wrong now.
+    /// The first one that has stopped working.
     pub async fn broken(
         &self,
         connection: &mut PgConnection,
         reach: Reach<'_>,
         viewer: &Viewer,
-    ) -> Result<Option<(String, String)>, ScreenError> {
+    ) -> Result<Option<Broken>, ScreenError> {
         let there = versions::list_in(connection).await?;
-        for row in self.0.iter().filter(|row| there.iter().any(|now| now.id == row.id)) {
+        for row in self.screens.iter().filter(|row| there.iter().any(|now| now.id == row.id)) {
             match still_works(connection, reach, &row.code, viewer).await {
-                Err(ScreenError::Broken(problem)) => return Ok(Some((row.name.clone(), problem))),
+                Err(ScreenError::Broken(problem)) => return Ok(Some(Broken::Screen(row.name.clone(), problem))),
                 // It may only be slow, and that is no reason to refuse anything.
                 Err(error) => tracing::debug!("It is not clear whether {} still works: {error}", row.name),
+                Ok(()) => {}
+            }
+        }
+        for OnPage { page, asked } in &self.pages {
+            match still_shows(connection, reach, asked, viewer).await {
+                Err(ScreenError::Broken(problem)) => return Ok(Some(Broken::Page(page.clone(), problem))),
+                Err(error) => tracing::debug!("It is not clear whether the page {page} still works: {error}"),
                 Ok(()) => {}
             }
         }

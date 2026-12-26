@@ -14,6 +14,7 @@ alter table to_dos add column if not exists list uuid references to_do_lists on 
 alter table to_dos add column if not exists name text not null default '';
 alter table to_dos add column if not exists who uuid references people on delete set null;
 alter table to_dos add column if not exists due date;
+alter table to_dos add column if not exists notes text not null default '';
 alter table to_dos add column if not exists people uuid[];
 alter table to_dos add column if not exists repeat jsonb;
 alter table to_dos add column if not exists first_due date;
@@ -59,6 +60,7 @@ comment on column to_do_lists.ends is 'The day they come back.';
 comment on table to_dos is
     'What is on the lists, one row for each thing. Everything with a day in due is in the calendar too. What was on earlier packing lists shows what this family takes along.';
 comment on column to_dos.name is 'As short as people write it, with the number if it matters, such as 5 T-shirts.';
+comment on column to_dos.notes is 'What else matters for it, such as the account and the reference of a bill. Often empty.';
 comment on column to_dos.who is
     'Who does it, or whose thing it is. If several people take turns, the one whose turn it is. Null if that is open or it is for everybody.';
 comment on column to_dos.people is

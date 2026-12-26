@@ -27,16 +27,17 @@ impl Posts {
         }
     }
 
-    /// Everything there is, the newest first, each with a number for how it is now.
+    /// Everything there is, the newest first, each with a number for how it is now. A note that is no longer on the wall
+    /// would be a wrong answer to where somebody is.
     async fn versions(&self, only: Option<&[Uuid]>) -> Result<Vec<(Uuid, u64)>> {
         let versions: Vec<(Uuid, i64)> = sqlx::query_as(
-            "select id, hashtextextended(concat_ws(chr(31), home, name, text, at, said), 0) from (
-                 select p.id, null::uuid as home, p.name, p.text, p.at,
+            "select id, hashtextextended(concat_ws(chr(31), home, name, text, at, is_note, said), 0) from (
+                 select p.id, null::uuid as home, p.name, p.text, p.at, p.is_note,
                         (select string_agg(concat_ws(chr(31), c.id, c.home, c.name, c.text), chr(31) order by c.id)
                          from comments c where c.item = p.id) as said
-                 from posts p
+                 from posts p where p.removed_at is null
                  union all
-                 select p.id, p.home, p.name, p.text, p.at,
+                 select p.id, p.home, p.name, p.text, p.at, false,
                         (select string_agg(concat_ws(chr(31), c.id, c.who, c.text), chr(31) order by c.id)
                          from comments_elsewhere c where c.home = p.home and c.item = p.theirs)
                  from posts_elsewhere p
@@ -80,7 +81,7 @@ fn thing(version: u64, post: Post) -> Thing {
     Thing {
         key: Key::new(POSTS, post.id),
         version,
-        kind: "post".into(),
+        kind: if post.note.is_some() { "note" } else { "post" }.into(),
         title,
         within,
         parts: [Part::from(post.text)].into_iter().chain(said).collect(),
@@ -97,6 +98,7 @@ impl Source for Posts {
     }
 
     fn kinds(&self) -> &'static [&'static str] {
+        // Notes on the wall are among the entities as posts. Those that are called notes there are the assistant's.
         &["post"]
     }
 
@@ -123,7 +125,7 @@ impl Source for Posts {
             if audience != Audience::Home {
                 return Ok(Vec::new());
             }
-            let there = "select id from posts where id = any($1) union all
+            let there = "select id from posts where id = any($1) and removed_at is null union all
                          select id from posts_elsewhere where id = any($1)";
             Ok(sqlx::query_scalar(there).bind(ids).fetch_all(&self.0.pool).await?)
         })
@@ -155,12 +157,14 @@ mod tests {
             author: who(author),
             text: "The key is under the *red* stone".into(),
             photos: Vec::new(),
+            extras: Vec::new(),
             at: Timestamp::UNIX_EPOCH,
             edited: false,
             homes: Vec::new(),
             is_mine: false,
             is_new: false,
             talk: Talk { comments: comments.collect(), ..Talk::default() },
+            note: None,
         }
     }
 

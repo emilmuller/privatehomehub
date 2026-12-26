@@ -633,8 +633,10 @@ async fn what_there_is_to_do_is_in_a_calendar_of_its_own() {
     assert_eq!(of_page().await.details.name, "What we do");
 
     // It is only offered once.
-    emil.delete_calendar(to_do.id).await.unwrap();
+    let gone = emil.delete_calendar(to_do.id).await.unwrap().change;
     assert!(emil.calendars().await.unwrap().iter().all(|calendar| calendar.id != to_do.id));
+    emil.undo_change(gone).await.unwrap();
+    assert_eq!(of_page().await.details.name, "What we do");
 }
 
 #[tokio::test]

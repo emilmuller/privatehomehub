@@ -2,9 +2,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Part, Section, go_to};
 use hub_client::protocol::front::{ChosenBy, HomeKind, HomeThing, Wish};
-use hub_day_ui::{Front, why};
+use hub_day_ui::Front;
 use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Button, Card, Icon, Segmented, StyledText, heading, on_desktop, on_off, page, row, switch};
+use hub_views::home::why;
 use hub_widgets_ui::{SHOW_WIDGETS, WIDGETS, Widgets, for_you};
 
 use uuid::Uuid;
@@ -160,8 +161,9 @@ fn looks(kind: HomeKind) -> (Icon, &'static str) {
         HomeKind::Schedule => (Icon::People, "When everyone is busy"),
         HomeKind::Weather => (Icon::Named("weather"), "Current weather and forecast"),
         HomeKind::House => (Icon::Home, "Lights, doors and temperature"),
+        HomeKind::Wall => (Icon::Named("pin"), "Notes for everyone at home"),
         HomeKind::Photo => (Icon::Photos, "One of your best photos"),
-        HomeKind::Earth => (Icon::Globe, "The Earth from space, as it looks right now"),
+        HomeKind::Background => (Icon::Named("wallpaper"), "What you chose in Background"),
         HomeKind::SetUp => (Icon::Settings, "Suggestions for setting up your hub"),
         HomeKind::Screen => (Icon::Assistant, "Made by the assistant"),
         HomeKind::Notice | HomeKind::Other => (Icon::Assistant, ""),

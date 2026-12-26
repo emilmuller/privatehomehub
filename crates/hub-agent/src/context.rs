@@ -21,13 +21,13 @@ use crate::{
     books::{self, Body, Entry, Talk, text_of},
     children, clock, folder,
     guides::Guide,
-    initiative, instructions, knowledge, people,
+    helpers, initiative, instructions, knowledge, people,
     projects::Here,
     secrecy::Secrecy,
     skills::{self, CHARACTER, Row},
     standins::Candidate,
     tasks, tidy,
-    tools::{self, BROWSER, DATA, DESIGN, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW},
+    tools::{self, BROWSER, DATA, DESIGN, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW},
     workspace, writing,
 };
 
@@ -50,7 +50,8 @@ the app.
 
 # How you work
 - Most of your tools are not loaded, and open_tools lists them. Open all that a request needs at once, together with your \
-first look at things. Say that something cannot be done only after you looked there. What nothing does yet, build.
+first look at things. Say that something cannot be done only after you looked there. What nothing does yet, build. \
+What you cannot build either, note with feature_requests in the same turn, and what they want different in this app, too.
 - You know what the hub knows, as far as {person} may see it. When someone asks about their home, their things or \
 their lives, look it up: search knows all of it, and agenda what is on when. Name the document, photo or mail that \
 an answer comes from, and work out dates and sums from what is written there. Never fill a gap with what is usual without \
@@ -86,7 +87,7 @@ at home: {people}.
 Where a tool wants to know which database or place, choose home. You know nothing that is private to one of them, and you \
 cannot look it up. If something looks odd for that reason, leave room for it: they may know more than you do.
 Begin with search, which knows the databases, the files and the wiki at once. Most of your tools are not loaded, and \
-open_tools lists them.
+open_tools lists them. What this app cannot do yet, note with feature_requests.
 
 # People at home
 What only one of them can know or decide, ask that one with send_message and answer, if you have it. You are woken up here \
@@ -120,7 +121,8 @@ message was typed by whoever wrote that message.
 - home: {home}
 - private: only for this chat. Its members can see it through you, and nobody else can reach it.
 {group}search knows all of it. Say which document, photo or mail an answer is from. Do not guess what you cannot find.
-Most of your tools are not loaded, and open_tools lists them. Say that something cannot be done only after you looked there.
+Most of your tools are not loaded, and open_tools lists them. Say that something cannot be done only after you looked \
+there. If it is because this app cannot do it yet, note that with feature_requests.
 
 # Privacy
 You know nothing that someone told their own AI, and you cannot look it up. If you miss something for that reason, \
@@ -213,6 +215,10 @@ pub fn tokens(text: &str) -> usize {
 }
 
 const IMAGE_TOKENS: usize = 1600;
+
+/// Stands where a picture was, for a model that can't look at any.
+const UNSEEN: &str = "[There is a picture here, but this model can't look at pictures. If it matters, say so and that \
+another model can, which someone can choose at the top of the chat]";
 
 /// What a list says that has nothing in it.
 pub const NONE: &str = "None yet.";
@@ -357,10 +363,10 @@ pub async fn news(
         // Its first message has all that it needs.
         return Ok(None);
     }
+    let open = Open::now(account, talk, in_use);
     let (mut topics, of_the_person) = match &talk.shown.computer {
         Some(computer) if talk.is_in_a_folder => (folder::topics(computer, scene.around.as_ref()), vec![]),
         _ => {
-            let open = Open::now(account, talk, in_use);
             let (mut shared, mut of_the_person) = data(account, secrecy, &open).await?;
             shared.extend(guides(account, &open).await?);
             if open.has(BROWSER) && matches!(account.works_for, WorksFor::Person { .. }) {
@@ -369,6 +375,9 @@ pub async fn news(
             (shared, of_the_person)
         }
     };
+    if open.has(HELPERS) {
+        topics.push(("How helpers work".into(), helpers::guide(account, talk).await?));
+    }
     if let Some(project) = &scene.project {
         topics.extend(project.topics(account, talk, private).await?);
     }
@@ -730,6 +739,33 @@ impl Seen {
         }
     }
 
+    pub fn has_pictures(&self) -> bool {
+        self.messages.iter().any(|message| match message {
+            Message::User { content } => content.iter().any(|content| matches!(content, hub_ai::Content::Image { .. })),
+            Message::Tool { pictures, .. } => !pictures.is_empty(),
+            Message::Assistant(_) => false,
+        })
+    }
+
+    /// For a model that can't look at any. It hears where they are, so that it can say so.
+    pub fn leave_out_pictures(&mut self) {
+        for message in &mut self.messages {
+            match message {
+                Message::User { content } => {
+                    for content in content.iter_mut().filter(|content| matches!(content, hub_ai::Content::Image { .. }))
+                    {
+                        *content = hub_ai::Content::Text { text: UNSEEN.into() };
+                    }
+                }
+                Message::Tool { output, pictures, .. } if !pictures.is_empty() => {
+                    pictures.clear();
+                    *output += &format!("\n{UNSEEN}");
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// How much of the model's room this takes. The model counted everything up to its last answer.
     pub fn size(&self) -> usize {
         let counted = self.messages.iter().rposition(
@@ -872,7 +908,7 @@ fn message(body: &Body) -> Option<Message> {
         Body::Background { topics } => {
             let topics = topics.iter().map(|(name, text)| format!("## {name}\n{text}")).collect::<Vec<_>>();
             Some(Message::user(format!(
-                "[For you to know, as of now. Not from the person.]\n\n{}",
+                "[For you to know, as of now. It is not from the person and needs no answer.]\n\n{}",
                 topics.join("\n\n")
             )))
         }

@@ -1,9 +1,9 @@
 //! All the windows together: how somebody gets in, where a click leads, and what happens to everything when they leave.
 //!
 //! Where widgets can lie on the desktop there is no Home: its things are there, and the pages are apps in the menu of the
-//! system. So the first window is only the door, which closes behind whoever comes in, and [`open_hub`] shows the search
-//! with everything that can be opened. Everywhere else Home takes the place of the door, and so it does on a tablet on the
-//! wall, see [`stand_on_wall`].
+//! system. So the first window is only the door, which closes behind whoever comes in, and [`open_hub`] shows the start
+//! window with everything that can be opened. Everywhere else Home takes the place of the door, and so it does on a tablet
+//! on the wall, see [`stand_on_wall`].
 
 use std::{
     rc::Rc,
@@ -14,12 +14,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowBounds, WindowOptions, px, size};
 use hub_app::{
     About, Account, Destination, Goal, Nudge, Openers, Opens, Says, Section, SignedOut, Things, Ways, app_id,
-    begin_to_use, close_own_windows, count_window, follow_arrangement, go_to, is_opening, keep_in,
+    begin_to_use, close_own_windows, count_window, follow_arrangement, go_to, had_start_window, is_opening, keep_in,
     keep_windows_for_later, nudge, online, open::ShowText, own_section, reopen_windows, show, show_and, show_window,
     shown_in, usual_place,
 };
-use hub_screens_ui::{Screens, Whereabouts, section_thing};
+use hub_client::here::{Again, Start, try_again};
+use hub_screens_ui::{Screens, section_thing};
 use hub_ui::{close_dialogs, on_desktop, scroll_to_place};
+use hub_views::screens::Whereabouts;
 
 use crate::{
     NAME, as_apps, assistant_panel, at_taskbar,
@@ -28,13 +30,15 @@ use crate::{
     pages::CUSTOMIZE,
     quick_add,
     remember::{self, Known, Person, WayIn},
-    screenshots, search, sections,
+    screenshots,
+    search::{self, start},
+    sections,
     sections::{creates, section, sections, thing},
     send_to,
     settings::Settings,
     single::Ask,
-    start_by_itself,
-    welcome::{Again, Arrival, Start, try_again},
+    start_by_itself, wallpaper,
+    welcome::Arrival,
 };
 
 /// The name of the window with Home, under which its place is remembered.
@@ -134,27 +138,45 @@ pub fn open_hub(cx: &mut App) {
     if has_home(cx) { show_home(cx) } else { when_in(show_front, cx) }
 }
 
+/// The app was away for a moment, for a new version. Whoever uses it finds the same windows, and nothing over them.
+pub fn go_on(cx: &mut App) {
+    if has_home(cx) {
+        return show_home(cx);
+    }
+    let bring_back = |cx: &mut App| {
+        cx.global_mut::<Desk>().is_quiet = false;
+        let start = if had_start_window(cx) { start::open(cx) } else { Task::ready(()) };
+        cx.spawn(async move |cx| {
+            // The others open over it.
+            start.await;
+            cx.update(reopen_windows);
+        })
+        .detach();
+    };
+    when_in(bring_back, cx);
+}
+
 /// Brings Home to the front, or opens it. Until somebody is in, it is the door.
 fn show_home(cx: &mut App) {
     cx.global_mut::<Desk>().wants_home = true;
     show_door(cx);
 }
 
-/// What there is without Home: the windows that somebody had, and over them the search with everything that can be opened.
+/// What there is without Home: the windows that somebody had, and over them the one with everything that can be opened.
 fn show_front(cx: &mut App) {
-    const LONGEST: Duration = Duration::from_secs(5);
+    /// Many windows take a while on a slow computer.
+    const LONGEST: Duration = Duration::from_secs(20);
 
     let has_windows = std::mem::take(&mut cx.global_mut::<Desk>().is_quiet) && reopen_windows(cx);
     if !has_windows {
-        return search::begin(cx);
+        return start::open(cx).detach();
     }
-    // Each of them comes to the front, which closes a small window.
     let asked = Instant::now();
     cx.spawn(async move |cx| {
         while cx.update(|cx| is_opening(cx)) && asked.elapsed() < LONGEST {
             cx.background_executor().timer(Duration::from_millis(30)).await;
         }
-        cx.update(search::begin);
+        cx.update(start::open).await;
     })
     .detach();
 }
@@ -522,6 +544,7 @@ fn start_sections(cx: &mut App) {
     menus::fill(cx);
     as_apps::start(cx);
     at_taskbar::start(cx);
+    wallpaper::start(cx);
     screenshots::start(cx);
     start_by_itself::begin(cx);
 }
@@ -563,7 +586,9 @@ pub fn lock(cx: &mut App) {
 fn go_out(arrival: Arrival, ready: Task<()>, cx: &mut App) {
     close_own_windows(cx);
     floating::close_all(cx);
+    start::close(cx);
     at_taskbar::stop(cx);
+    wallpaper::stop(matches!(arrival, Arrival::Locked(_)), cx);
     close_dialogs(cx);
     Account::leave(cx);
     let desk = cx.global_mut::<Desk>();

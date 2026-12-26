@@ -5,8 +5,11 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Context, Entity, SharedString, WeakEntity, Window, div, px};
+use hub_app::{desktop_frame, is_watched};
+use hub_client::protocol::Audience;
+use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, HomeTile, Icon, Picked, RightClickMenu, StyledText, TILE_RADIUS, menu_layer,
+    ActiveStyle, HomeTile, Icon, Picked, RightClickMenu, StyledText, TILE_RADIUS,
     on_desktop::{Drag, OnDesktop, Spot},
     tile_name,
 };
@@ -48,7 +51,9 @@ impl Shown {
     /// Nothing of what it showed is left, and a click runs `unlock`.
     pub fn lock(&self, unlock: fn(&mut App), cx: &mut App) {
         self.inside.update(cx, |inside, cx| {
-            inside.shows = Shows::Lock(unlock);
+            // Once they have left, nobody knows it any more.
+            let name = inside.name(cx);
+            inside.shows = Shows::Lock { name, unlock };
             cx.notify();
         });
         // Nobody can change where it is, either.
@@ -69,7 +74,7 @@ impl Shown {
     pub fn face<'a>(&self, cx: &'a App) -> Option<&'a Entity<Face>> {
         match &self.inside.read(cx).shows {
             Shows::Face { face, .. } => Some(face),
-            Shows::Lock(_) => None,
+            Shows::Lock { .. } => None,
         }
     }
 }
@@ -80,18 +85,20 @@ struct Inside {
     /// The title of the window, which screen readers say.
     title: SharedString,
     shows: Shows,
+    /// Whether somebody wants to see it although others see the screen. Lasts for as long as those do.
+    shows_others: bool,
 }
 
 enum Shows {
     Face { id: Uuid, face: Entity<Face>, widgets: WeakEntity<Widgets> },
-    Lock(fn(&mut App)),
+    Lock { name: SharedString, unlock: fn(&mut App) },
 }
 
 impl Inside {
     fn new(Placed { id, kind, extent, .. }: Placed, widgets: WeakEntity<Widgets>, cx: &mut Context<Self>) -> Self {
         let face = cx.new(|cx| Face::new(kind, extent, cx));
         cx.observe(&face, |_, _, cx| cx.notify()).detach();
-        Self { kind, title: "".into(), shows: Shows::Face { id, face, widgets } }
+        Self { kind, title: "".into(), shows: Shows::Face { id, face, widgets }, shows_others: false }
     }
 
     fn set_title(&mut self, title: SharedString, window: &mut Window) {
@@ -101,15 +108,44 @@ impl Inside {
         }
     }
 
-    fn locked(&self, name: SharedString, unlock: fn(&mut App), cx: &App) -> HomeTile {
-        let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| unlock(cx);
-        let style = cx.style();
-        let color = style.colors.text_secondary;
-        let words = div().text_caption(&style).text_color(color).child("Locked");
-        let lock = div().flex().flex_col().flex_1().items_center().justify_center().gap(px(6.));
-        let lock = lock.child(Icon::Lock.size(px(22.)).text_color(color)).child(words);
-        HomeTile::new("locked", format!("{name}. Locked"), open).child(tile_name(name, None, cx)).child(lock)
+    /// What others see of it while somebody shares the screen. A click shows it anyway.
+    fn hidden(&self, cx: &mut Context<Self>) -> Option<HomeTile> {
+        if !is_watched(cx) || self.shows_others || self.kind == Kind::Weather {
+            return None;
+        }
+        let show = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.shows_others = true;
+            cx.notify();
+        });
+        Some(covered(self.name(cx), Icon::Named("eye-off"), "Hidden while you share your screen", show, cx))
     }
+
+    /// What others may read. What the assistant made can have a name that is only for some.
+    fn name(&self, cx: &mut App) -> SharedString {
+        let is_for_all = match self.kind {
+            Kind::Screen(id) => {
+                Screens::all(cx).read(cx).get(id).is_some_and(|screen| screen.audience == Audience::Home)
+            }
+            _ => true,
+        };
+        self.kind.name(cx).filter(|_| is_for_all).unwrap_or_else(|| "Widget".into())
+    }
+}
+
+/// A widget without anything that it shows otherwise, and why.
+fn covered(
+    name: SharedString,
+    icon: Icon,
+    why: &'static str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> HomeTile {
+    let style = cx.style();
+    let color = style.colors.text_secondary;
+    let words = div().text_caption(&style).text_center().text_color(color).child(why);
+    let middle = div().flex().flex_col().flex_1().items_center().justify_center().gap(px(6.));
+    let middle = middle.child(icon.size(px(22.)).text_color(color)).child(words);
+    HomeTile::new("covered", format!("{name}. {why}"), on_click).child(tile_name(name, None, cx)).child(middle)
 }
 
 /// What a click with the right button offers.
@@ -150,47 +186,46 @@ enum Choice {
 
 impl Render for Inside {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.shows_others &= is_watched(cx);
+        let hidden = self.hidden(cx);
         let (there, inside) = match &self.shows {
             Shows::Face { id, face, widgets } => {
-                let (there, face) = (Ok((*id, widgets.clone())), face.clone().into_any_element());
+                let face = hidden.map_or_else(|| face.clone().into_any_element(), IntoElement::into_any_element);
+                let there = Ok((*id, widgets.clone()));
                 if let Some(name) = self.kind.name(cx) {
                     self.set_title(name, window);
                 }
                 (there, face)
             }
-            Shows::Lock(unlock) => {
-                // What the assistant made has a name that others need not read.
-                let name = if matches!(self.kind, Kind::Screen(_)) { None } else { self.kind.name(cx) };
-                let (name, unlock) = (name.unwrap_or_else(|| "Widget".into()), *unlock);
+            Shows::Lock { name, unlock } => {
+                let (name, unlock) = (name.clone(), *unlock);
                 self.set_title(name.clone(), window);
-                (Err(unlock), self.locked(name, unlock, cx).into_any_element())
+                let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| unlock(cx);
+                (Err(unlock), covered(name, Icon::Lock, "Locked", open, cx).into_any_element())
             }
         };
-        div()
-            .id("widget")
-            .size_full()
-            .child(inside)
-            .right_click_menu(move |_, cx| {
-                let widgets = there.as_ref().ok().and_then(|(id, widgets)| Some((*id, widgets.upgrade()?)));
-                let (options, choices) = match (&there, &widgets) {
-                    (Err(unlock), _) => (vec![Picked::from("Unlock").icon(Icon::Lock)], vec![Choice::Unlock(*unlock)]),
-                    (_, Some((id, widgets))) => choices(*id, widgets, cx).unwrap_or_default(),
-                    _ => Default::default(),
-                };
-                let run = move |index: usize, _: &mut Window, cx: &mut App| {
-                    if let Choice::Unlock(unlock) = &choices[index] {
-                        return unlock(cx);
-                    }
-                    let Some((id, widgets)) = &widgets else { return };
-                    match choices[index].clone() {
-                        Choice::Offer(act, index) => act(index, cx),
-                        Choice::Resize(extent) => widgets.update(cx, |all, cx| all.resize(*id, extent, cx)),
-                        Choice::Remove => widgets.update(cx, |all, cx| all.remove(*id, cx)),
-                        Choice::Edit | Choice::Unlock(_) => show_gallery(cx),
-                    }
-                };
-                (options, run)
-            })
-            .children(menu_layer(window, cx))
+        let whole = div().id("widget").size_full().child(inside);
+        let whole = whole.right_click_menu(move |_, cx| {
+            let widgets = there.as_ref().ok().and_then(|(id, widgets)| Some((*id, widgets.upgrade()?)));
+            let (options, choices) = match (&there, &widgets) {
+                (Err(unlock), _) => (vec![Picked::from("Unlock").icon(Icon::Lock)], vec![Choice::Unlock(*unlock)]),
+                (_, Some((id, widgets))) => choices(*id, widgets, cx).unwrap_or_default(),
+                _ => Default::default(),
+            };
+            let run = move |index: usize, _: &mut Window, cx: &mut App| {
+                if let Choice::Unlock(unlock) = &choices[index] {
+                    return unlock(cx);
+                }
+                let Some((id, widgets)) = &widgets else { return };
+                match choices[index].clone() {
+                    Choice::Offer(act, index) => act(index, cx),
+                    Choice::Resize(extent) => widgets.update(cx, |all, cx| all.resize(*id, extent, cx)),
+                    Choice::Remove => widgets.update(cx, |all, cx| all.remove(*id, cx)),
+                    Choice::Edit | Choice::Unlock(_) => show_gallery(cx),
+                }
+            };
+            (options, run)
+        });
+        desktop_frame(whole, window, cx)
     }
 }

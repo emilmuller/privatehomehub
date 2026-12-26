@@ -31,7 +31,7 @@ use crate::{
     Account, HomePeople, Loaded, OtherHomes, ToShare, ask_for_whom, can_undo, did_not_work, faces, keep,
     news::on_news,
     online, online_aside, seen_by, seen_by_icon, seen_by_members, share,
-    words::{ago, and, capital},
+    words::{ago, and, capital, listed},
 };
 
 /// How wide the card is.
@@ -274,7 +274,7 @@ fn show_to(area: String, item: String, was: Audience, audience: Audience, cx: &m
 fn card(head: Div, lines: Vec<Div>, share: Option<Button>) -> Div {
     div()
         .w(px(WIDTH))
-        .p(px(14.))
+        .p(px(16.))
         .flex()
         .flex_col()
         .gap(px(12.))
@@ -296,7 +296,7 @@ fn head(audience: Audience, words: SharedString, people: SharedString, change: O
             .justify_center()
             .rounded(px(9.))
             .bg(c.accent.opacity(0.12))
-            .text_color(c.accent)
+            .text_color(c.accent_text)
             .child(seen_by_icon(audience).size(px(16.)))
             .into_any_element(),
     };
@@ -346,10 +346,7 @@ fn homes_in_short(homes: &[Uuid], cx: &App) -> Option<SharedString> {
 /// Who that is by name.
 fn people(audience: Audience, cx: &App) -> SharedString {
     match audience {
-        Audience::Home => {
-            let names: Vec<_> = HomePeople::with_account(cx).iter().map(|(_, name)| name.clone()).collect();
-            and(&names).unwrap_or_default().into()
-        }
+        Audience::Home => listed(HomePeople::with_account(cx).iter().map(|(_, name)| name)).into(),
         Audience::Private => "Only you. Administrators can't see it either.".into(),
         Audience::Circle(_) => seen_by_members(audience, cx).unwrap_or_default(),
     }
@@ -357,9 +354,8 @@ fn people(audience: Audience, cx: &App) -> SharedString {
 
 /// This person and `others`, who share nothing yet that only they can see.
 pub fn you_and(others: &[Uuid], cx: &App) -> SharedString {
-    let names = others.iter().filter_map(|id| HomePeople::name(*id, cx).map(str::to_owned));
-    let all: Vec<_> = std::iter::once("You".to_owned()).chain(names).collect();
-    and(&all).unwrap_or_default().into()
+    let names = others.iter().filter_map(|id| HomePeople::name(*id, cx));
+    listed(std::iter::once("You").chain(names)).into()
 }
 
 /// All the rest, each in one sentence. Without an icon it is about the assistant.
@@ -417,10 +413,7 @@ fn assistant(may: &AssistantMay) -> SharedString {
 }
 
 fn apps(all: &[AppMay]) -> Option<SharedString> {
-    let names = |can_write: bool| {
-        let names: Vec<_> = all.iter().filter(|app| app.can_write == can_write).map(|app| app.name.clone()).collect();
-        and(&names)
-    };
+    let names = |can_write: bool| and(all.iter().filter(|app| app.can_write == can_write).map(|app| &app.name));
     let write = names(true).map(|names| format!("{names} can edit it."));
     let read = names(false).map(|names| format!("{names} can view it."));
     let words: Vec<_> = write.into_iter().chain(read).collect();

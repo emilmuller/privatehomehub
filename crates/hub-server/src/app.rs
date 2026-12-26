@@ -18,6 +18,7 @@ use hub_contacts::Contacts;
 use hub_crypto::password::PasswordServer;
 use hub_day::Days;
 use hub_facts::Facts;
+use hub_features::Features;
 use hub_files::Files;
 use hub_front::Fronts;
 use hub_home::{Home, PrivateHomes, RestorePoints};
@@ -30,10 +31,16 @@ use hub_notice::Notices;
 use hub_papers::Papers;
 use hub_plugins::Plugins;
 use hub_posts::Posts;
-use hub_protocol::{HubInfo, HubKey, HubLink, Me};
+use hub_protocol::{
+    HubInfo, HubKey, HubLink, Me, POSTS, TALK,
+    chats::{CALLS, CHATS},
+    homes::{ALBUMS, CALENDARS, FILES, Feature, PEOPLE, SCREENS, Software},
+    meet::GUESTS,
+};
 use hub_screens::Screens;
 use hub_search_models::Models;
 use hub_sources::Sources;
+use hub_to_dos::ToDos;
 use hub_updates::Updates;
 use hub_vault::{DEVICES, SignedInDevice, Vault};
 use hub_weather::WeatherService;
@@ -47,7 +54,7 @@ use crate::{
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
-    circles, emergency, live, manage, passkeys, place,
+    circles, data, emergency, live, manage, passkeys, place,
     restore::{self, Restore},
     start_by_itself::{self, StartByItself},
 };
@@ -67,12 +74,14 @@ pub struct App {
     pub connections: Connections,
     pub contacts: Contacts,
     pub facts: Facts,
+    pub features: Features,
     pub history: History,
     pub screens: Screens,
     pub agents: Agents,
     pub messages: Messages,
     pub chat_ai: ChatAi,
     pub papers: Papers,
+    pub to_dos: ToDos,
     pub mail: Mail,
     pub posts: Posts,
     pub notices: Notices,
@@ -168,6 +177,7 @@ pub fn router(app: &App) -> Router {
         .merge(manage::router())
         .merge(circles::router())
         .merge(access::router())
+        .merge(data::router())
         .merge(emergency::router())
         .merge(place::router())
         .merge(start_by_itself::router())
@@ -177,6 +187,7 @@ pub fn router(app: &App) -> Router {
         .with_state(app.clone());
     let small_requests = own
         .merge(hub_contacts::router(gate.clone(), app.contacts.clone()))
+        .merge(hub_features::router(gate.clone(), app.features.clone()))
         .merge(hub_facts::router(gate.clone(), app.facts.clone()))
         .merge(hub_changes::router(gate.clone(), app.history.clone()))
         .merge(hub_weather::router(
@@ -190,6 +201,7 @@ pub fn router(app: &App) -> Router {
         .merge(hub_updates::router(gate.clone(), app.updates.clone()))
         .merge(hub_updates::open_router(app.updates.clone()))
         .merge(hub_papers::router(gate.clone(), app.papers.clone()))
+        .merge(hub_to_dos::router(gate.clone(), app.to_dos.clone()))
         .merge(hub_notice::router(gate.clone(), app.notices.clone()))
         .merge(hub_accounts::router(gate.clone(), app.connections.clone()))
         .merge(hub_front::router(gate.clone(), app.fronts.clone()))
@@ -235,18 +247,33 @@ pub fn outside(app: &App) -> Router {
     hub_apps::outside(&app.apps, features).layer(TraceLayer::new_for_http())
 }
 
-/// The web interface for hubs of other homes. They come in over a connection of their own, and only those that are
-/// connected. Handlers take `FromHome` and ask `Homes::may` what that home may see.
-pub fn between_homes(app: &App) -> Router {
+/// The web interface for hubs of other homes, and what they hear about this one. They come in over a connection of their
+/// own, and only those that are connected. Handlers take `FromHome` and ask `Homes::may` what that home may see.
+///
+/// Whoever adds something that homes can do with each other adds its routes and its [`Feature`] here. What others have to
+/// know about that is in `docs/between-homes.md`.
+pub fn between_homes(app: &App) -> (Router, hub_homes::About) {
     let homes = &app.homes;
-    let features = Router::new()
-        .merge(hub_messages::between_homes(homes.clone(), app.messages.clone()))
-        .merge(hub_files::between_homes(app.files.clone(), homes.clone()))
-        .merge(hub_posts::between_homes(app.posts.clone(), homes.clone()))
-        .merge(hub_calendar::between_homes(app.calendars.clone(), homes.clone()))
-        .merge(hub_screens::between_homes(homes.clone(), app.screens.clone()))
-        .layer(middleware::from_fn(remember_who));
-    hub_homes::between_homes(homes.clone(), features).layer(TraceLayer::new_for_http())
+    let known = [
+        (vec![PEOPLE, TALK], Router::new()),
+        (vec![CHATS, CALLS, GUESTS], hub_messages::between_homes(homes.clone(), app.messages.clone())),
+        (vec![ALBUMS, FILES], hub_files::between_homes(app.files.clone(), homes.clone())),
+        (vec![POSTS], hub_posts::between_homes(app.posts.clone(), homes.clone())),
+        (vec![CALENDARS], hub_calendar::between_homes(app.calendars.clone(), homes.clone())),
+        (vec![SCREENS], hub_screens::between_homes(homes.clone(), app.screens.clone())),
+    ];
+    let (mut routes, mut features) = (Router::new(), Vec::new());
+    for (names, its) in known {
+        routes = routes.merge(its);
+        features.extend(names.into_iter().map(Feature::known));
+    }
+    let software = Software {
+        name: "Private Home Hub".into(),
+        version: hub_release::VERSION.into(),
+        source: Some(hub_release::RELEASES.into()),
+    };
+    let router = hub_homes::between_homes(homes.clone(), routes.layer(middleware::from_fn(remember_who)));
+    (router.layer(TraceLayer::new_for_http()), hub_homes::About { software: Some(software), features })
 }
 
 async fn hub_info(State(app): State<App>) -> Result<Json<HubInfo>, ApiError> {

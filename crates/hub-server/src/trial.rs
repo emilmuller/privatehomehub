@@ -60,6 +60,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-changes", &["/activity?time_zone=UTC", "/changes?time_zone=UTC"]),
     ("hub-contacts", &["/contacts"]),
     ("hub-facts", &["/facts?person=00000000-0000-0000-0000-000000000000"]),
+    ("hub-features", &["/features"]),
     // Asking for the day makes the AI write about it. What it is made of comes from the others.
     ("hub-day", &[]),
     (
@@ -72,6 +73,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
             "/files/tree",
             "/trash",
             "/photos",
+            "/background",
             "/photos/home?today=2026-12-24",
             "/photos/order",
             "/photos/people",

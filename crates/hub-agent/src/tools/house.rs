@@ -178,8 +178,7 @@ impl Job for UseDevices {
             keys: vec![format!("house:{}", key.collect::<Vec<_>>().join(","))],
             question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
             details: lines.collect::<Vec<_>>().join("\n"),
-            can_always: false,
-            always: None,
+            ..Request::default()
         }))
     }
 

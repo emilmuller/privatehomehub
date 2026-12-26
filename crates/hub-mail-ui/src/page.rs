@@ -35,15 +35,15 @@ use hub_ui::{
     main_row, menu, motion::Appears, on_page, open_menu, page_bounds, page_width, progress_ring, screen, share_ring,
     side, side_heading, side_icon, side_item, side_item_with, side_title, smooth, wide, with_bar, with_list,
 };
+use hub_views::mail::{self, Email, Filter};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
-    ENVELOPE, ENVELOPE_OPEN, Email, INBOX, MAIL, activity,
+    ENVELOPE, ENVELOPE_OPEN, INBOX, MAIL, activity,
     assistant::Assistant,
     composer::{Composer, Done},
     designed,
-    filter::Filter,
     keys::{self, *},
     lines::{self, DraggedMail},
     mailbox::{add_mailbox, add_mailbox_at, look_at_mailbox},
@@ -53,7 +53,6 @@ use crate::{
     rules::RuleForm,
     settings::{Settings, Topic, Went},
     who::Act,
-    words,
 };
 
 const PLACES: f32 = 224.;
@@ -79,7 +78,7 @@ const DRAFTS_AGAIN: Duration = Duration::from_secs(12);
 
 /// What is beside the places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Here {
+pub enum Here {
     /// What the assistant does with the mail.
     Assistant,
     In(Place),
@@ -132,6 +131,8 @@ pub struct MailPage {
     /// The same for the one that follows the open one.
     follows: Option<Task<()>>,
     seen: Option<Task<()>>,
+    /// Somebody has marked the open conversation as unread, so it stays like that until they open it again.
+    stays_unread: bool,
     /// Several at once.
     chosen: BTreeSet<Uuid>,
     /// Where somebody began to pick several.
@@ -216,6 +217,7 @@ impl MailPage {
             nearing: None,
             follows: None,
             seen: None,
+            stays_unread: false,
             chosen: BTreeSet::new(),
             anchor: None,
             writing: None,
@@ -360,7 +362,7 @@ impl MailPage {
     }
 
     /// Shows the conversations of a place, and the keys go to them.
-    fn go_to(&mut self, here: Here, mailbox: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn go_to(&mut self, here: Here, mailbox: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         self.look_at(here, mailbox, window, cx);
         self.keys.focus(window, cx);
     }
@@ -465,6 +467,7 @@ impl MailPage {
         }
         self.waiting = None;
         self.seen = None;
+        self.stays_unread = false;
         self.follows = None;
     }
 
@@ -485,6 +488,11 @@ impl MailPage {
                 this.change(vec![id], *change, window, cx);
             }
             Wants::Seen => this.see(open.read(cx).id, cx),
+            Wants::Unread(mail) => {
+                this.keep_unread(cx);
+                this.apply(&[open.read(cx).id], Change::Read(false), cx);
+                this.tell(*mail, Change::Read(false), cx);
+            }
             Wants::Sent(draft) => drop(this.leaving.insert(*draft, false)),
             Wants::Edit(draft) => this.stop_and_open(*draft, window, cx),
             Wants::SendNow(draft) => this.send_scheduled(*draft, None, cx),
@@ -494,13 +502,13 @@ impl MailPage {
         }));
         open.update(cx, |open, cx| open.come(window, cx));
         self.open = Some(open);
-        self.follows = next_of(&self.listed(cx), &[thread]).map(|next| self.get_ready(next, OPENED, cx));
+        self.follows = mail::next_of(&self.listed(cx), &[thread]).map(|next| self.get_ready(next, OPENED, cx));
         cx.notify();
     }
 
     fn make(&self, thread: Uuid, cx: &mut Context<Self>) -> Entity<Reading> {
         let known = self.list.ready().and_then(|lines| lines.iter().find(|line| line.id == thread));
-        let subject = known.map(|line| words::subject(&line.subject));
+        let subject = known.map(|line| mail::subject(&line.subject).into());
         cx.new(|cx| Reading::new(thread, subject, cx))
     }
 
@@ -557,15 +565,24 @@ impl MailPage {
 
     /// Somebody reads it, so it is not new any more a moment later.
     fn see(&mut self, thread: Uuid, cx: &mut Context<Self>) {
+        if self.stays_unread {
+            return;
+        }
         self.seen = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SEEN_AFTER).await;
             let _ = this.update(cx, |this, cx| {
                 if this.open.as_ref().is_some_and(|open| open.read(cx).id == thread) {
                     this.apply(&[thread], Change::Read(true), cx);
-                    this.tell(vec![(vec![thread], Change::Read(true))], cx);
+                    this.tell(thread, Change::Read(true), cx);
                 }
             });
         }));
+    }
+
+    /// Somebody wants to come back to what is open, so looking at it does not count any more.
+    fn keep_unread(&mut self, cx: &mut Context<Self>) {
+        (self.seen, self.stays_unread) = (None, true);
+        cx.notify();
     }
 
     /// One more of several, or one less.
@@ -938,7 +955,6 @@ mod welcome;
 mod writing;
 
 use welcome::Welcome;
-use writing::next_of;
 
 /// The list as far as somebody has it, and at least its beginning.
 async fn load(session: Session, find: FindThreads, wanted: usize) -> Result<(Vec<ThreadLine>, bool), Error> {

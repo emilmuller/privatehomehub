@@ -122,7 +122,8 @@ impl RenderOnce for Field {
         let state = self.state.clone();
         let id = ElementId::from(("field", self.state.entity_id()));
         let line = if failed { c.critical } else { c.accent };
-        let (rest, lit) = match self.in_toolbar {
+        let on_glass = (is_search || self.in_toolbar) && !style.on_glass;
+        let (rest, lit) = match on_glass {
             // The glass is its ground.
             true => ((transparent_black(), transparent_black()), (transparent_black(), line)),
             false => ((c.field, c.field_edge), (c.field_focused, line)),
@@ -142,7 +143,7 @@ impl RenderOnce for Field {
             .text_color(c.text)
             .letters(style.metrics.body);
 
-        let glass = self.in_toolbar.then(|| capsule(radius));
+        let glass = on_glass.then(|| capsule(radius));
         let is_lit = focused || failed;
         let (ground, edge) = if is_lit { lit } else { rest };
         let control = div()

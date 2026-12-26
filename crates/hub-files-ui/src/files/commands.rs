@@ -3,8 +3,9 @@
 
 use gpui_kit::{Anchor, App, Context, Window};
 use hub_ui::{Button, Icon, Menu, Picked, Toolbar, Tools, menu, wide};
+use hub_views::file_order::Column;
 
-use super::{Explorer, deeds::Deed, habits::View, keys::keys, order::Column, places::Where};
+use super::{Explorer, deeds::Deed, habits::View, keys::keys, places::Where};
 use crate::pick::{self, Wanted};
 
 /// With less room than this, the menus have what is not needed all the time.
@@ -33,7 +34,7 @@ impl Explorer {
         let files = if self.lasso.is_some() { Vec::new() } else { self.all_chosen() };
         let able = if files.is_empty() { Vec::new() } else { self.deeds(&files, cx) };
         let button = |deed: Deed, cx: &mut Context<Self>| {
-            let (icon, text, shortcut) = deed.looks(cx);
+            let (icon, text, shortcut) = deed.looks();
             let files = files.clone();
             // With nothing but these two, there is room to say what they do.
             let button = match self.here {

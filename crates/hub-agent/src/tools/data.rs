@@ -14,14 +14,16 @@ use hub_home::{
 use hub_protocol::{
     Audience,
     ai::{Area, Preview, WaitsFor},
+    wiki_data::{LiveBlock, live_values},
 };
-use hub_screens::{Reach, ScreenError, Viewer, Watch};
+use hub_screens::{Asked, Broken, OnPage, Reach, ScreenError, Viewer, Watch};
+use hub_words::listed;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use super::{
-    Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
+    Exactly, Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
     elsewhere::{Elsewhere, Reached},
     first_words, news, reaching_homes, screen, sharing,
 };
@@ -29,7 +31,6 @@ use crate::{
     account::Space,
     backs::Back,
     context,
-    groups::listed,
     previews::{Planned, consequences},
     secrecy::Secrecy,
 };
@@ -255,7 +256,7 @@ async fn change_of(work: &Work, input: &ChangeInput) -> Result<Change, Failure> 
     Ok(Change {
         spot: input.database.find(&work.account).await?,
         summary: input.summary.clone(),
-        details: input.statements.join(";\n\n"),
+        details: String::new(),
         statements: input.statements.clone(),
         mode: input.mode,
         says: None,
@@ -268,7 +269,7 @@ pub struct Change {
     pub spot: Spot,
     pub summary: String,
     pub statements: Vec<String>,
-    /// What it does, for whoever has to say yes.
+    /// What it does, for whoever has to say yes. Empty if only the statements say it.
     pub details: String,
     pub mode: Mode,
     /// What the AI hears once it is done. What the database says if there is nothing.
@@ -283,11 +284,24 @@ impl Change {
         if self.mode != Mode::Now {
             return Ok(None);
         }
-        if let Some(request) = self.for_other_homes(work).await? {
-            return Ok(Some(request));
-        }
-        let question = |who: &str| format!("Share this with {who}? {}", self.summary);
-        sharing(work, std::slice::from_ref(&self.spot), question, self.details.clone()).await
+        let request = match self.for_other_homes(work).await? {
+            Some(request) => Some(request),
+            None => {
+                let question = |who: &str| format!("Share this with {who}? {}", self.summary);
+                sharing(work, std::slice::from_ref(&self.spot), question, self.exactly()).await?
+            }
+        };
+        let Some(request) = request else { return Ok(None) };
+        // They see each thing that would be there or different, and not only what the AI says about it.
+        let preview = match self.spot {
+            Spot::There(place) => foresee(work, place, &self.statements).await,
+            Spot::New(_) => None,
+        };
+        Ok(Some(Request { preview: preview.filter(|preview| !preview.things.is_empty()).map(Box::new), ..request }))
+    }
+
+    fn exactly(&self) -> Exactly {
+        Exactly { details: self.details.clone(), code: self.statements.join(";\n\n") }
     }
 
     async fn for_other_homes(&self, work: &Work) -> Result<Option<Request>, Failure> {
@@ -295,7 +309,8 @@ impl Change {
         let Spot::There(database) = self.spot else { return Ok(None) };
         let reached = reached(work, database, &self.statements).await?;
         let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
-        Ok(reaching_homes(work.is_private(), &owners, &seen_by, self.details.clone()))
+        Ok(reaching_homes(work.is_private(), &owners, &seen_by, self.exactly())
+            .map(|request| Request { question: format!("{} {}", request.question, self.summary), ..request }))
     }
 
     pub async fn preview(&self, work: &Work) -> Result<Option<Shown>, Failure> {
@@ -309,7 +324,8 @@ impl Change {
             return Err(Failure("There is nothing to show, because this changes nothing that people would see".into()));
         }
         let reaches = whom_it_reaches(work, database, tried.reached).await?;
-        let (summary, details) = (self.summary.clone(), self.details.clone());
+        let Exactly { details, code } = self.exactly();
+        let (summary, details) = (self.summary.clone(), if details.is_empty() { code } else { details });
         Ok(Some(Shown { card: WaitsFor::Preview { summary, preview, details, reaches }, planned: tried.planned }))
     }
 
@@ -493,7 +509,7 @@ async fn foresee(work: &Work, place: Audience, statements: &[String]) -> Option<
 /// What somebody has to know before they apply a change: who else sees it.
 async fn whom_it_reaches(work: &Work, place: Audience, reached: Reached) -> Result<Option<String>, Failure> {
     let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
-    if reaching_homes(work.is_private(), &owners, &seen_by, String::new()).is_some() {
+    if reaching_homes(work.is_private(), &owners, &seen_by, Exactly::default()).is_some() {
         return Ok(Some(match owners.is_empty() {
             true => format!("Visible to {}", listed(&seen_by)),
             false => format!("This will be sent to {}", listed(&owners)),
@@ -600,20 +616,55 @@ impl<'a> Screens<'a> {
         }
         let reach = screen::reach(&work.account, place, &space.home);
         let viewer = screen::viewer(&work.account).await.map_err(|failure| Trouble::Other(failure.0))?;
-        let watch = Watch::begin(connection, reach, &viewer).await.map_err(unclear)?;
+        let pages = on_pages(work, place).await;
+        let watch = Watch::begin(connection, reach, &viewer, pages).await.map_err(unclear)?;
         Ok(Some(Self { reach, viewer, watch }))
     }
 
     async fn check(self, connection: &mut PgConnection) -> Result<(), Trouble> {
         let broken = self.watch.broken(connection, self.reach, &self.viewer).await.map_err(unclear)?;
-        broken.map_or(Ok(()), |(name, problem)| {
-            Err(Trouble::Other(format!(
+        Err(Trouble::Other(match broken {
+            None => return Ok(()),
+            Some(Broken::Screen(name, problem)) => format!(
                 "Nothing was changed, because the screen “{name}” would stop working: {problem}\nAdd what is new \
                  first, change the screen with save_screen, and then take away what is old. If nobody needs the screen \
                  any more, take it out with remove_screen first."
-            )))
-        })
+            ),
+            Some(Broken::Page(name, problem)) => format!(
+                "Nothing was changed, because the page “{name}” of the wiki shows this data and would no longer: \
+                 {problem}\nAdd what is new first, change the page with write_page, and then take away what is old."
+            ),
+        }))
     }
+}
+
+/// What the pages of the same people show from this database. Without them, a change is as good as it was.
+async fn on_pages(work: &Work, place: Audience) -> Vec<OnPage> {
+    let found = async {
+        let account = &work.account;
+        let own = account.own_shelf(true).await?;
+        let shelf = match place {
+            _ if own.audience == place => own,
+            Audience::Circle(group) => account.shelf_of_a_group(group).await?,
+            _ => match account.shelf_of_the_home() {
+                Some(shelf) => shelf,
+                None => return Ok(Vec::new()),
+            },
+        };
+        anyhow::Ok(shelf.wiki.on_pages().await?)
+    };
+    let found = found.await.unwrap_or_else(|error| {
+        tracing::warn!("Nobody knows which pages show this data: {error:#}");
+        Vec::new()
+    });
+    let asked = |line: &str| match LiveBlock::read(line) {
+        Some(block) => vec![Asked::from(block)],
+        None => live_values(line).into_iter().map(|(_, asks)| Asked::value(asks)).collect(),
+    };
+    let all = found
+        .into_iter()
+        .flat_map(|one| asked(&one.line).into_iter().map(move |asked| OnPage { page: one.page.clone(), asked }));
+    all.collect()
 }
 
 fn unclear(error: ScreenError) -> Trouble {
