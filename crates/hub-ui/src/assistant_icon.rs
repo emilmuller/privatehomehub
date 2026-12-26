@@ -15,10 +15,10 @@ use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Div, Easing, ElementId, Hsla, ObjectFit, Pixels, Rgba,
     TimedTransformation, Transformation, Window, div, img, px, radians, size, svg,
 };
-use hub_icons::{Layer, Lead};
+use hub_icons::Layer;
 use uuid::Uuid;
 
-use crate::{ActiveStyle, faces::face, icon, motion::moves_in_lists};
+use crate::{faces::face, icon, motion::moves_in_lists};
 
 const NAME: &str = "assistant";
 /// The parts of the drawing, from the back to the front.
@@ -68,7 +68,7 @@ impl RenderOnce for AssistantIcon {
         // Beside pictures of people it is as large as they look.
         let drawn = if person.is_some() && picture.is_none() { size * 0.86 } else { size };
         let pixels = (drawn.as_f32() * scale).round().max(1.);
-        let drawing = Drawing { pixels, scale, lead: cx.style().lead };
+        let drawing = Drawing { pixels, scale };
 
         let motion = window.use_keyed_state((id.clone(), "motion"), cx, |_, _| Motion::settled(is_working));
         let motion = motion.read(cx).clone();
@@ -136,7 +136,6 @@ struct Drawing {
     /// How wide it is on the screen.
     pixels: f32,
     scale: f32,
-    lead: Lead,
 }
 
 impl Drawing {
@@ -146,13 +145,13 @@ impl Drawing {
 
     /// How far the middle of a part is from the middle of the icon. Whole pixels, so that it stays sharp.
     fn place(self, number: usize) -> [Pixels; 2] {
-        let part = hub_icons::parts(NAME, self.lead).swap_remove(number);
+        let part = hub_icons::parts(NAME).swap_remove(number);
         part.place.map(|place| px((place * self.pixels).round() / self.scale))
     }
 
     /// All sparkles. If there is a picture instead of the big one, the small ones are there as much as `beside` says.
     fn parts(self, moves: Moves, beside: Option<f32>) -> Vec<AnyElement> {
-        let colors: Vec<_> = hub_icons::parts(NAME, self.lead).into_iter().map(|part| part.colors).collect();
+        let colors: Vec<_> = hub_icons::parts(NAME).into_iter().map(|part| part.colors).collect();
         let part = |number: usize, moves: TimedTransformation| {
             let [x, y] = self.place(number);
             let [from, to] = colors[number].each_ref().map(|color| read(color));
@@ -306,7 +305,7 @@ mod tests {
 
     #[test]
     fn has_all_its_parts() {
-        let parts = hub_icons::parts(NAME, Lead::default());
+        let parts = hub_icons::parts(NAME);
         assert_eq!(parts.len(), SMALL.len() + 1);
         for part in parts {
             assert!(part.colors.iter().all(|color| Rgba::try_from(color.as_str()).is_ok()));

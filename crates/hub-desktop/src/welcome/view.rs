@@ -12,7 +12,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, Scrolls,
-    StyledText, TitleBar, Tone, by_night, has_scene, logo,
+    StyledText, TitleBar, Tone, by_night, logo,
     motion::{ARRIVE, Rise},
     on_photo, progress_ring, pt, sheet, smooth, switch,
 };
@@ -30,19 +30,14 @@ use crate::{
 
 impl Render for Welcome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match has_scene(cx) {
-            // It is dark behind all of it, whether the app is light or dark.
-            true => by_night(cx, |cx| self.view(window, cx)).into_any_element(),
-            false => self.view(window, cx).into_any_element(),
-        }
+        // It is dark behind all of it, whether the app is light or dark.
+        by_night(cx, |cx| self.view(window, cx))
     }
 }
 
 impl Welcome {
     fn view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let title_bar = TitleBar::new().child(logo(px(16.))).child(NAME);
-        let title_bar =
-            if has_scene(cx) { on_photo(title_bar).into_any_element() } else { title_bar.into_any_element() };
+        let title_bar = on_photo(TitleBar::new().child(logo(px(16.))).child(NAME));
         let view = div().flex().flex_col().size_full().child(title_bar);
         if self.is_looking() {
             return view.child(looking(cx));
@@ -63,9 +58,9 @@ impl Welcome {
             .rise((self.page_name(), self.before.len()), 1);
         // The next page may need more room or less.
         let page = div().id("form").min_h_0().scrolls().child(smooth("page").child(page));
-        // Beside what there is to see in the scene, or below it where there is no room beside it.
+        // Beside the earth, or below it where there is no room beside it.
         let size = window.viewport_size();
-        let has_room = has_scene(cx) && size.width > size.height * 1.05;
+        let has_room = size.width > size.height * 1.05;
         view.child(
             div()
                 .flex()

@@ -2,8 +2,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::Lead;
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
     pub x: f32,
@@ -121,8 +119,6 @@ pub struct Shape {
 pub struct Color {
     pub from: &'static str,
     pub to: &'static str,
-    /// It means something by itself, such as red for danger, so it is the same in every theme.
-    pub says: bool,
 }
 
 /// Its lines, and for things also the same in colors.
@@ -145,9 +141,9 @@ impl Icon {
 }
 
 impl Color {
-    /// What it goes from and to when this color leads.
-    pub fn led_by(&self, lead: Lead) -> [String; 2] {
-        [self.from, self.to].map(|color| if self.says { color.to_owned() } else { lead.of(color).into_owned() })
+    /// What it goes from and to.
+    pub fn both(&self) -> [String; 2] {
+        [self.from, self.to].map(str::to_owned)
     }
 }
 
@@ -167,7 +163,7 @@ pub fn icons(text: &'static str) -> Icons {
             let mut words = color.split_whitespace();
             let mut next = || words.next();
             if let (Some(name), Some(from), Some(to)) = (next(), next(), next()) {
-                icons.colors.insert(name, Color { from, to, says: matches!(name, "amber" | "red" | "green") });
+                icons.colors.insert(name, Color { from, to });
             }
         } else if line.starts_with(' ') {
             let shape = shape(line).unwrap_or_else(|| panic!("{name} has a shape that cannot be read: {line}"));

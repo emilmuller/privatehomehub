@@ -1163,6 +1163,8 @@ pub struct Pictured {
     label: SharedString,
     options: Vec<(SharedString, AnyElement)>,
     notes: Vec<SharedString>,
+    /// How narrow each may be before they take another line.
+    least: Pixels,
     selected: Option<usize>,
     on_pick: OnPick,
 }
@@ -1177,7 +1179,14 @@ impl Pictured {
         on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     ) -> Self {
         let selected = selected.into();
-        Self { id: id.into(), label: label.into(), options, notes: Vec::new(), selected, on_pick: Rc::new(on_pick) }
+        let (notes, least) = (Vec::new(), px(190.));
+        Self { id: id.into(), label: label.into(), options, notes, least, selected, on_pick: Rc::new(on_pick) }
+    }
+
+    /// For pictures that say enough when they are smaller, so that more of them fit side by side.
+    pub fn at_least(mut self, width: Pixels) -> Self {
+        self.least = width;
+        self
     }
 
     /// With small words under each name.
@@ -1209,7 +1218,7 @@ impl RenderOnce for Pictured {
                 .aria_toggled(if picked { Toggled::True } else { Toggled::False })
                 .relative()
                 .flex_1()
-                .min_w(px(190.))
+                .min_w(self.least)
                 .flex()
                 .flex_col()
                 .gap(px(10.))

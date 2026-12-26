@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use hub_glass::{Behind, Edge, Light, Range, Shadow, Through};
 
-use crate::{ActiveStyle, Effects, Style, effects, has_scene, motion::blend, system::lets_through, window::mark};
+use crate::{ActiveStyle, Effects, Style, effects, motion::blend, system::lets_through, window::mark};
 
 /// A pane of glass, as large as what it is put in. That has to be `relative`, with the glass as its first child, or
 /// [`OnGlass::on_glass`] does both.
@@ -168,10 +168,7 @@ impl Glass {
     }
 
     fn paint(self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        self.paint_in(bounds, &cx.style(), window, cx);
-    }
-
-    fn paint_in(self, bounds: Bounds<Pixels>, style: &Style, window: &mut Window, cx: &mut App) {
+        let style = &cx.style();
         if !is_glass(window, cx) {
             return self.paint_paper(bounds, style, window);
         }
@@ -296,20 +293,10 @@ pub fn pane(radius: Pixels) -> impl IntoElement {
     either(radius, thin, |cx| cx.style().on_photo)
 }
 
-/// The one thing in front of a scene that everything is about: thicker than most [`glass`], with a shadow that lifts it
-/// off. Put it in like [`glass`].
-pub fn sheet(radius: Pixels) -> impl IntoElement {
-    let thick = glass(radius).thick(0.8).high(2.);
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, cx| match has_scene(cx) {
-            // It is always night in a scene.
-            true => thick.paint_in(bounds, &cx.style().by_night(cx), window, cx),
-            false => thick.paint(bounds, window, cx),
-        },
-    )
-    .absolute()
-    .inset_0()
+/// The one thing in front of a picture that everything is about: thicker than most [`glass`], with a shadow that lifts
+/// it off. Put it in like [`glass`].
+pub fn sheet(radius: Pixels) -> Glass {
+    glass(radius).thick(0.8).high(2.)
 }
 
 /// What lifts off a page for as long as somebody needs it, such as the menu on Home. Nothing below it can be read

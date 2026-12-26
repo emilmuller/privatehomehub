@@ -37,7 +37,7 @@ pub enum Transparency {
 impl Global for Transparency {}
 
 impl Transparency {
-    /// How much of the tone of the theme lies in front, and what the glass behind that lets through. Little of light and
+    /// How much of the tone of the window lies in front, and what the glass behind that lets through. Little of light and
     /// dark, because of the words, and more of the colors. Words are checked against every color, see `colors.rs`.
     pub(crate) fn of_glass(self, dark: bool) -> (f32, Through) {
         // Not black itself, so that a dark desktop doesn't make a dark window black.
