@@ -10,9 +10,10 @@ use hub_client::protocol::{
     background::Background,
     front::{HomeKind, HomePlaced, HomeSize},
 };
-use hub_day_ui::{Front, why_and_who};
+use hub_day_ui::Front;
 use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{Icon, Picked, RightClickMenu};
+use hub_views::home::why_and_who;
 
 use super::{Home, things::name};
 use crate::{

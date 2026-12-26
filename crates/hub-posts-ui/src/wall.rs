@@ -15,8 +15,10 @@ use hub_client::protocol::Post;
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
     ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, RightClickMenu, StyledText, high,
-    page_width, settling, smooth, wide,
+    page_width, region, settling, smooth, wide,
 };
+use hub_views::notes::{in_full, pack, span};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
@@ -24,10 +26,9 @@ use crate::{
     composer::Composer,
     feed::WIDTH,
     history,
-    note::{Foot, Place, in_full, is_long, paper, paper_with},
+    note::{Foot, Place, is_long, paper, paper_with},
     notes::Notes,
     outbox::{Outbox, State},
-    pack::{pack, span},
 };
 
 const GAP: Pixels = px(12.);
@@ -143,7 +144,7 @@ impl WallView {
             .id(("note", key))
             .group("note")
             .role(Role::Button)
-            .aria_label(in_full(&it.post))
+            .aria_label(in_full(&it.post, &ZonedDateTime::now(), region()))
             .rounded(RADIUS)
             .track_focus(&focus.handle)
             .when(is_there, |this| {
