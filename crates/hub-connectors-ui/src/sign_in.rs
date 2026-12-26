@@ -182,7 +182,7 @@ impl SignIn {
         self.begin(Some(HubThere { id, secret }), window, cx);
     }
 
-    fn head(&self, words: impl Into<SharedString>, cx: &App) -> impl IntoElement + use<> {
+    fn head(&self, words: impl Into<SharedString>, cx: &App) -> AnyElement {
         head(&self.name, format!("Sign in to {}", self.name), words, cx)
     }
 
@@ -269,23 +269,24 @@ impl SignIn {
 }
 
 /// What this is about: the letter of the service, a title, and a line about what is going on.
-pub fn head(
-    name: &str,
-    title: impl Into<SharedString>,
-    words: impl Into<SharedString>,
-    cx: &App,
-) -> impl IntoElement + use<> {
+pub fn head(name: &str, title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> AnyElement {
     let style = cx.style();
-    div().flex().items_center().gap(px(14.)).child(letter_tile(name, px(44.), cx)).child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .child(div().text_strong(&style).text_as_large_as(pt(16.)).truncate().child(title.into()))
-            .child(div().text_caption(&style).child(words.into())),
-    )
+    div()
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .child(letter_tile(name, px(44.), cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_strong(&style).text_as_large_as(pt(16.)).truncate().child(title.into()))
+                .child(div().text_caption(&style).child(words.into())),
+        )
+        .into_any_element()
 }
 
-pub fn waits(words: impl Into<SharedString>, cx: &App) -> impl IntoElement + use<> {
+fn waits(words: impl Into<SharedString>, cx: &App) -> AnyElement {
     let style = cx.style();
     div()
         .flex()
@@ -294,12 +295,13 @@ pub fn waits(words: impl Into<SharedString>, cx: &App) -> impl IntoElement + use
         .text_body(&style)
         .child(progress_ring("waits", px(18.), cx))
         .child(div().flex_1().min_w_0().child(words.into()))
+        .into_any_element()
 }
 
 impl Render for SignIn {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (turn, content) = match &self.step {
-            Step::Opening => (0, self.opening(cx)),
+            Step::Opening => (0_usize, self.opening(cx)),
             Step::Waiting { address } => (0, self.waiting(address, cx)),
             Step::Register { site, go_back_to } => (1, self.registering(site, go_back_to, cx)),
         };

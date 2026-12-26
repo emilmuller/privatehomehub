@@ -51,9 +51,8 @@ impl Finder {
             InputEvent::PressEnter { shift: false, .. } => this.take_only_one(cx),
             _ => cx.notify(),
         });
-        let known = |this: &mut Self| &mut this.known;
         let session = Account::session(cx);
-        Loaded::fetch(cx, known, async move { session.look_for_connectors("").await });
+        Loaded::fetch(cx, |this: &mut Self| &mut this.known, async move { session.look_for_connectors("").await });
         Self { text, known: Loaded::Loading, found: None, looking: None, _listens: listens }
     }
 

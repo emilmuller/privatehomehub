@@ -290,7 +290,7 @@ impl Add {
 impl Render for Add {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (turn, content) = match &self.step {
-            Step::Review => (0, self.review(cx)),
+            Step::Review => (0_usize, self.review(cx)),
             Step::SignIn(sign_in) => return div().child(sign_in.clone()).into_any_element(),
             Step::Added(connector) => (1, self.done(connector, cx)),
         };

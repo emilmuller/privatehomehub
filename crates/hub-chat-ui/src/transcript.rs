@@ -28,10 +28,12 @@ use hub_client::{
             computer::{CommandState, RunningCommand},
             is_signed_out_of,
         },
+        connectors::Form,
         projects::Project,
         screens::{Look, Touch},
     },
 };
+use hub_connectors_ui::{Answered, Questions, sentence, sign_in_again};
 use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
@@ -140,6 +142,8 @@ pub struct Transcript {
     letters: HashMap<SharedString, Entity<Suggestions>>,
     /// The changes that the AI shows before it makes them, for as long as nobody has answered.
     planned: HashMap<Uuid, Entity<Planned>>,
+    /// What connectors want to know, with what somebody has filled in so far.
+    questions: HashMap<Uuid, Entity<Questions>>,
     /// What the AI wants to add looks like, by the calls that wait for a yes.
     samples: HashMap<Uuid, Entity<Live>>,
     /// How the answers came about that somebody looked into.
@@ -371,6 +375,7 @@ impl Transcript {
             pieces: HashMap::new(),
             letters: HashMap::new(),
             planned: HashMap::new(),
+            questions: HashMap::new(),
             samples: HashMap::new(),
             changes: HashMap::new(),
             saved: HashMap::new(),
@@ -687,6 +692,7 @@ impl Transcript {
         self.look_on(cx);
         let waits = |id: &Uuid| self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.id == *id));
         self.planned.retain(|id, _| waits(id));
+        self.questions.retain(|id, _| waits(id));
         self.samples.retain(|id, _| waits(id));
         cx.emit(Moved::Rows(start..new));
         cx.notify();
@@ -870,7 +876,7 @@ impl Transcript {
             }
             Row::Foot { number, turn } => self.foot(index, number, &turn, time, window, cx),
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
-            Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, cx)).into_any_element(),
+            Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, window, cx)).into_any_element(),
             Row::Beginning => begins(cx).into_any_element(),
             Row::Notice(text) => aside(Icon::Clock, text, cx).into_any_element(),
             Row::Interrupted => aside(Icon::Info, "Stopped".into(), cx).into_any_element(),
@@ -1015,6 +1021,31 @@ impl Transcript {
         .detach();
         self.planned.insert(id, planned.clone());
         planned
+    }
+
+    /// The questions of a connector.
+    fn questions(&mut self, id: Uuid, form: Form, window: &mut Window, cx: &mut Context<Self>) -> Entity<Questions> {
+        if let Some(questions) = self.questions.get(&id) {
+            return questions.clone();
+        }
+        let questions = cx.new(|cx| Questions::new(form, window, cx));
+        cx.observe(&questions, move |this, _, cx| {
+            let is_it = |row: &Row| matches!(row, Row::Wait(call) if call.id == id);
+            if let Some(row) = this.rows.iter().position(is_it) {
+                cx.emit(Moved::Rows(row..row + 1));
+            }
+        })
+        .detach();
+        cx.subscribe(&questions, move |this, _, answered: &Answered, cx| {
+            let answer = match answered {
+                Answered::Filled(answers) => Answer::Filled { answers: answers.clone() },
+                Answered::Declined => Answer::Deny { text: String::new() },
+            };
+            this.answer(id, answer, cx);
+        })
+        .detach();
+        self.questions.insert(id, questions.clone());
+        questions
     }
 
     /// What the AI did to files, with the way back.
@@ -1687,7 +1718,7 @@ impl Transcript {
     }
 
     /// The AI needs an answer.
-    fn wait(&mut self, call: Call, cx: &mut Context<Self>) -> AnyElement {
+    fn wait(&mut self, call: Call, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = call.id;
@@ -1804,6 +1835,23 @@ impl Transcript {
                 card.child(head(Icon::Globe, what))
                     .child(div().text_note(&style).text_color(c.text_secondary).child(about))
                     .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
+                    .into_any_element()
+            }
+            Some(WaitsFor::Form { form }) => card.child(self.questions(id, form, window, cx)).into_any_element(),
+            Some(WaitsFor::SignIn { connector, name, reason }) => {
+                let about = match reason {
+                    Some(reason) => format!("{} Your assistant continues once you're signed in.", sentence(&reason)),
+                    None => "Your assistant continues once you're signed in.".into(),
+                };
+                let title = format!("Sign in to {name} again");
+                let open = Button::new(("sign-in", id.as_u128() as u64), "Sign in").primary();
+                let open = open.on_click(move |_, window, cx| sign_in_again(connector, name.clone(), window, cx));
+                let skip = Button::new(("skip", id.as_u128() as u64), "Skip").kind(Kind::Subtle).on_click(
+                    cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
+                );
+                card.child(head(Icon::Key, title))
+                    .child(div().text_note(&style).text_color(c.text_secondary).child(about))
+                    .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(skip))
                     .into_any_element()
             }
             Some(WaitsFor::Question { question, details, choices }) => {

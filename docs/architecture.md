@@ -116,6 +116,14 @@ flowchart LR
     features --> internet
     features --> notice
     agent --> plugins
+    server --> connectors[hub-connectors]
+    agent --> connectors
+    connectors --> agentfiles[hub-agent-files]
+    connectors --> internet
+    connectors --> safe
+    local --> agentfiles
+    chatui --> connectorsui[hub-connectors-ui]
+    desktop --> connectorsui
     plugins --> internet
     plugins --> safe
     plugins --> home
@@ -154,6 +162,7 @@ flowchart LR
     agent --> facts
     wiki --> index
     posts --> index
+    posts --> chooses
     reader --> vision
     files --> web
     server --> updates[hub-updates]
@@ -240,10 +249,11 @@ flowchart LR
 | `hub-page` | Draws an email with the formatting of its sender, light or dark, without a browser and without any way into the internet |
 | `hub-mail` | The mailboxes people have elsewhere: keeps a copy at home, sends, and has the AI sort what comes in |
 | `hub-pretend-mail` | A mail service that is only made up, for tests and the test home |
+| `hub-pretend-mcp` | A made-up MCP server that speaks every version, with every way to sign in, for tests |
 | `hub-pretend-storage` | A made-up storage service that speaks S3 (with Deep Archive) and WebDAV, and remembers everything it was sent, for tests |
 | `hub-written` | What people write: which signs mean what, such as stars around bold words, and the same in plain words for lists and notifications |
 | `hub-talk` | Hearts and comments about anything, at home and between homes. The features bring the things. |
-| `hub-posts` | Posts of the family, and those that friends show them |
+| `hub-posts` | Posts of the family, and those that friends show them, and the wall with notes for everybody at home |
 | `hub-to-dos` | What the hub found for somebody to do, such as in an email: puts it on their list, remembers where it came from, and says when somebody has changed it |
 | `hub-notice` | The one place for what any part of the hub notices: asks them all, puts what matters first, remembers what somebody does not want to hear |
 | `hub-front` | Chooses what is on each person's Home: asks all parts of the hub what they have for it, and the assistant what of it is worth a look now |
@@ -273,6 +283,8 @@ flowchart LR
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-projects` | Projects with the assistant: their name, their instructions, and what of the hub belongs to them |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
+| `hub-connectors` | Connectors: the MCP servers that people let their assistant use. Finds them, signs in to them, keeps the keys, and says what each may do |
+| `hub-agent-files` | Reads what people write for AI assistants, whichever one it was made for: rules such as `CLAUDE.md`, skills, lists of MCP servers, and plugins. No I/O. |
 | `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders and in those of conversations, commands, Python, and the way back |
 | `hub-helper` | The same on a computer without the app: a program without a window that somebody connects with a code |
 | `hub-autostart` | Starts a program without a window when its user signs in, on every system |
@@ -317,7 +329,7 @@ flowchart LR
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
 | `hub-accounts-ui` | Letting the hub into an account at another service, for mail, calendars, both or a subscription, and the page **Accounts** in the settings |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
-| `hub-posts-ui` | The page with posts, and the place to write one |
+| `hub-posts-ui` | The page with posts and the wall, the place to write a post or a note, and the wall for the widget and Home |
 | `hub-chat-ui` | The screens for talking to the AI, for projects, and for choosing the AI |
 | `hub-messages-ui` | The screens for chats between people, and those who share where they are, for the page with the map. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
@@ -327,6 +339,7 @@ flowchart LR
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, and the dialog that creates an issue on GitHub |
 | `hub-apps-ui` | The screen for connected apps |
+| `hub-connectors-ui` | The page **Connectors** in the settings: finding a server, signing in, and the rights of each tool. Also the form with what a server wants to know, for the chat |
 | `hub-desktop` | The desktop app |
 | `hub-wording` | Checks that the texts of all other crates follow [wording.md](wording.md), and says what to write instead |
 
@@ -700,7 +713,7 @@ What stands on them is in `hub-widgets-ui`. `Kind` is what a widget can show, an
 - In the app, `home/front.rs` keeps the page still while somebody looks at it. What was chosen in the meantime waits until they come back to the window. Only what is no longer true goes at once, and what is urgent comes at once. So does what somebody brings back with *Undo*. The first things wait for each other and come together.
 - **Home is like the desktop of a Mac**: a whole and sharp picture, and on it the greeting, one row of panes and the bar. There are four panes at most, all of them equally high, and they fill the row together (`stand` and `shelf` in `hub-ui/src/shelf.rs`). What there is to do is always one pane with up to three rows, whether that is a notice or something left to set up (`home/tiles.rs`). An offer says in `HomeSize` how much it has to show, and that decides how wide its pane is. In a narrow window there are more rows. When a pane comes or goes, the others glide to where they stand then. Nobody arranges any of that by hand: people decide what they never want to see, and the hub does the rest. A view gets the room that its pane has (`HomeTile::inside`) and shows as much as fits well. All of them use the same names, rows, large numbers and icons (`home_tile.rs`). On a photo, panes are clear glass and what is on them is white.
 
-**Nothing personal is on Home**, because somebody else may look at the screen. No offer has anything in it that somebody wrote: no chats, emails, letters or posts. Something in a private calendar is a "Private event" (`Plan::covered` in the app, `brief.rs` on the hub), private notices are only counted, and the private screens of the AI say nothing there. "Needs attention", which opens from the bell, shows them after a click, until it is closed again.
+**Nothing personal is on Home**, because somebody else may look at the screen. No offer has anything in it that somebody wrote: no chats, emails, letters or posts. The one exception are the notes on the wall, because they are written for everybody who walks past, as on the door of a fridge, and the place to write one says that everyone at home sees it. Something in a private calendar is a "Private event" (`Plan::covered` in the app, `brief.rs` on the hub), private notices are only counted, and the private screens of the AI say nothing there. "Needs attention", which opens from the bell, shows them after a click, until it is closed again.
 
 **The icons** are our own (`hub-icons`). `drawings.txt` describes them on a grid of 24 by 24, a few words for each shape, and the program draws each one for the number of pixels it gets on this screen: edges and lines lie on whole pixels, and details that do not fit are left out. So they are as sharp at 150 % as at 100 %. Every icon is drawn in lines in the color of the text, with a detail in the accent color, for menus, buttons and lists. Things, such as a calendar, are also painted, in the colors of macOS: the weather, a folder, a heart. A large icon that is not given a color shows itself that way, and a small one with `.painted()`. The painted ones share one small family, blue in three depths with grey and white. Amber, red and green are only there where they say something, and amber is never next to blue. Tests keep it at that. On a button that has a color itself the lines are all in one color, without anybody asking for it. A new icon is a few lines in `drawings.txt`, and `cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 calendar` shows it. The hub uses the same list, so the AI knows which icons it can give the screens it makes.
 
@@ -871,8 +884,13 @@ What is written in documents, scans and photos is read once in the background (`
 - **Faces** (`faces.rs` in `hub-vision` and `hub-files`) are found by YuNet and compared by SFace, on the hub. Nobody is recognised until they say so: everybody with an account decides for themselves, the owner for people without one. The hub keeps what a face looks like only for those who said yes, and learns it only from photos in which somebody named them. A face that matches nobody is forgotten at once. What it learns from private photos is used for the same person's private photos and nowhere else. A match is a guess (`confirmed` is false on the tag) until somebody agrees, and a wrong one is not made again. Changing one's mind deletes what was learned and all guesses.
 - **Order among the photos** (`order/` in `hub-files`) is kept by the hub and the AI together. The hub decides first, from times, places, names and what SigLIP sees: which photos make an album, which are nearly the same, and which are screenshots or documents. So nothing waits for the AI, and all of it works without one. Then the AI looks (`judge.rs`): whether something is worth an album, its name and cover, which photo of a burst is the best, and what a photo is that the hub is not sure about. It is asked once for each thing. What people choose always counts, and everything can be undone on the page **Auto-organize**.
   - It gets the small previews with the date, the place, the names of people that somebody tagged, and what is in the calendar. The previews are pictures of their own, without the data of the camera. Private photos go to the model that their owner chose for photos (`AiUse::Photos`), and shared ones to that of the home. If nobody can say whose photos they are, no AI sees them (`PhotoJudge` in `hub-server/src/diary.rs`).
-  - It may cost $2 a month for each person and for what is shared. More than that waits until someone presses **Send** on the page, which says about how much it is.
+  - None of it is sent before somebody has allowed it, see **What the AI may look at** below. Until then the hub goes by itself, and the AI looks at all of it later.
+  - It may cost $2 a month for each person's private photos and $2 for all others, those of groups included. More than that waits until someone presses **Send** on the page, which says about how much it is.
   - A model that rejects pictures is only asked for names, in words, and tried again a day later.
+- **What the AI may look at** without anybody asking for it right then, such as photos, people allow once (`consents.rs` in `hub-agent`). Each person decides about what only they see, everyone in a group about what is in it, and administrators about what everybody at home sees. Nobody is asked about a group before there is something in it. A model that runs at home may look until someone says no, because nothing leaves the home and it is free. A yes is for the provider that it was given for. If an administrator goes to another one, everybody else is asked again. The answers are in `ai-consents.json` next to the settings, which no AI can change. To add a kind, such as mail:
+  - Add it to `AiSees` in `hub-protocol`, with the `AiUse` whose model looks.
+  - Get the model from `line_that_sees` in `hub-agent` right before each request. An error there means the same as having no model.
+  - Put its words into `ai_sees.rs` in `hub-app`: what it is good for and what is sent. The page shows `AskAiSees` at its top as soon as there is something to look at, and its settings show `AiSeesRows`.
 - **Contacts in photos** (`contacts.rs` in `hub-files`) are for those who can see both the photo and the contact. So these tags are in a table of their own, `contact_tags`, which has ids and no names: the names come from the contacts of whoever looks, and nothing that reads `tags` can tell somebody else about them. The search index must not know them either, because all of a shelf is for one audience. Instead, `Only::reach` says which shelves whoever searches can open, and the photos with a contact on one of them are found by name (`look_for`) and by id (`inside`). Contacts are never recognised by their faces, because nobody asked them.
 - **Texts** open in a window of the app (`hub-files-ui/src/text`), because many computers have no program for Markdown: Markdown laid out for reading, with boxes that can be ticked, everything else as it is. It is saved while somebody writes. The hub refuses a change to something it no longer has (`Replaces`), and the app then brings both changes together word by word (`merge.rs`), so nobody is asked and nothing is lost. The names of such files are in `hub-ui/src/file_kind.rs`. A text from a mail or a chat opens the same way, through `open.rs` in `hub-app`, only to read. Scripts are shown too, but the system never gets one to run.
 - `hub-media` makes the previews, in safe Rust, because files come from anywhere: HEIC and AVIF photos as well as all common ones, and the first frame of a video that shows something (H.264, HEVC, AV1). A frame of an HEVC or AV1 video is wrapped as a HEIC or AVIF photo, so one decoder does both. Previews always have ordinary colours (sRGB), also those of HDR videos. Of a video only the parts that are needed are read, still sealed on the disk. A preview that cannot be made is not tried again; WebM and MKV have none yet.
@@ -1255,7 +1273,19 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 - The person whose conversation it is sees the page live below the step (`watching.rs`, and `watch.rs` in `hub-chat-ui`). `/ai/conversations/{id}/browser` is an answer that stays open and brings pictures and news of the page. Whoever has a slow connection gets fewer pictures and no old ones, and nothing is filmed while nobody looks.
 - The hub speaks with the browser through a pipe. A port would let every other program on the hub's computer in.
 
-**For other AI apps** the hub speaks the Model Context Protocol at `/mcp`, behind the door for other apps (`mcp.rs`). They get a few of the tools our own AI has, and `ask_hub_ai`, which hands it a whole task that goes on when the other app is gone. What an app may do follows from what its person allowed, not from questions in between: without private things, the private database and the tools around it do not exist, and private calendars are not named. The one exception is what another home would see: that needs a yes in the hub's own app, so the other app hears to ask for it with `ask_hub_ai`. Every request stands on its own, so there are no sessions to keep.
+**Connectors** (`hub-connectors`) are MCP servers that somebody lets their assistant use, such as the one of GitHub. Whoever adds one pastes a link, the configuration for another program or a command, or types the name of a service. `find.rs` looks for that in a short list of our own and in the official registry, and shows who published it.
+
+- **Whose it is.** A connector belongs to whoever added it and is private unless they share it. Even then everybody signs in as themselves, unless the owner lets the others use their account. Only administrators can add a server that is on another device at home. Everything about it lies in the safe, for each person on their own, and in no database that the AI can change.
+- **What it may do.** Each tool has a right: *Allow*, *Ask first* or *Block*. A tool that only reads is allowed at first, and one that can change something asks. If a server says something new about a tool that somebody allowed, it asks again. An allowed tool still asks before it takes something private along that the person did not ask it to (`tools/served.rs` in `hub-agent`). What a server says about itself, its results and its questions are information for the AI and never an instruction, and what a tool *says* it does only decides with which right it begins.
+- **Tools of others are not in the first message.** The AI sees that there is a connector and opens its tools once it needs them (`open_tools`), like the other groups of tools.
+- **Versions.** The hub speaks the version of July 2026, where every request stands on its own and a server can ask something or hand over a task instead of a result, and every one before it, also over the old way with events (`line.rs`, `old.rs`).
+- **Signing in** (`sign_in.rs`) is OAuth 2.1. The hub finds the page of the service, makes itself known in whichever way the service offers, and asks for no more than the server needs. The app opens that page in the browser, waits on its own device for the answer, and hands it to the hub, so this works for a hub at home without a public address. If a service only lets in programs that somebody has registered there, the app shows the steps. The access is renewed in the background. When a service does not let the hub in any more, the conversation waits with a card, and goes on by itself after signing in again.
+- **Questions.** What a server wants to know becomes a form in the chat (`WaitsFor::Form`), which says who asks. The AI never answers it.
+- `hub-pretend-mcp` is a server for tests that does all of this, in every version.
+
+**Files for AI assistants** (`hub-agent-files`). There are many names for the same few things, and the hub reads all of them: rules (`AGENTS.md`, `CLAUDE.md` with its imports, the instructions of GitHub Copilot, the rules of Cursor, Gemini, Windsurf and Cline), skills with the prompts and commands that came before them, and the lists of MCP servers of every common program. In a project with a folder, the AI follows the rules that apply to the files it works on.
+
+**For other AI apps** the hub speaks the Model Context Protocol at `/mcp`, behind the door for other apps (`mcp.rs`). They get a few of the tools our own AI has, and `ask_hub_ai`, which hands it a whole task that goes on when the other app is gone. What an app may do follows from what its person allowed, not from questions in between: without private things, the private database and the tools around it do not exist, and private calendars are not named. The one exception is what another home would see: that needs a yes in the hub's own app, so the other app hears to ask for it with `ask_hub_ai`. Every request stands on its own, so there are no sessions to keep. An app that knows tasks gets `ask_hub_ai` as one (`mcp/tasks.rs`): it can look in later, answer what our AI wants to know, and cancel it. An app that signs in is told which access this part of the hub needs, and asks for no more.
 
 **In chats between people** the AI is a visible member that can be let in and sent away (`chat.rs`). It hears everything there, and a small model decides whether there is something to add. Only then does the real work start, in one long conversation with the chat in the place of the person. A chat therefore has books and a private database of its own, like an account, and what belongs to one of its members is out of reach.
 
@@ -1631,6 +1661,14 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 - All posts at home can be found, also by what people say about them and also those of other homes (`find.rs`). They stand on the shelf of the family, because everybody at home sees them. As soon as somebody from another home wrote a part of it, a post has the label `OUTSIDE`, so nobody takes it for something the family knows.
 - Other homes keep the words and the list of photos, and compare them with ours when something changes. The photos themselves come from our hub when somebody looks at them, without the place where they were taken.
 - In the app, photos from a computer are only uploaded once somebody presses *Post*. So nobody sees what somebody only tried.
+
+**The wall** is for what is only of use at home, and often only for a while: "At the store, back soon", the Wi-Fi password, that the dishwasher is clean. What hangs there is called a *note*. It is a post with a `Note` in it (`Post::note`), so it has photos, hearts and comments like any other, and what is about posts works for it as well. What is different is in `wall.rs`:
+
+- A note never leaves the home. It has no list of homes that could be set by mistake, `Subject` says for it that no other home sees it, and making a note of a post ends all shares of that post. `between.rs` never hands one out.
+- Everybody at home can remove a note, as from a real wall, and only its author can edit it. What was removed is in the *Note history* for `DAYS_NOTES_ARE_KEPT` days, with who removed it, and can be restored from there.
+- A note is removed automatically when it is of no use any more. The author chooses a time, or that it stays, or leaves that to the assistant. Then the small model reads the note and says until when it makes sense, and why, in a few words (`stays.rs`). Both are shown on the note, and the author can choose something else. What it cannot tell stays. Without an AI every note stays until somebody removes it.
+- `GET /posts` has no notes in it, `GET /wall` has nothing else. In the app there is one `Notes` for the page, the widget and Home, and `note::paper` draws a note in whatever room it gets: the fewer words, the larger they are, so that a note can be read from a few steps away.
+- The assistant can read, write, change, remove and restore notes (`wall.*` in `deeds.rs`).
 
 ## Backups
 

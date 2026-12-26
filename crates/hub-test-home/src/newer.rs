@@ -6,7 +6,7 @@ use std::{fs, net::SocketAddr, path::Path};
 use hub_pretend_mail::PretendMail;
 
 use crate::{
-    contacts, facts,
+    connectors, contacts, facts,
     family::{Family, sign_in},
     files, groups, house, keepsakes, mail, places, posts, pretend_ai, to_do, wiki,
 };
@@ -24,13 +24,16 @@ const ONE_SHOPPING_LIST: &str = "has-one-shopping-list";
 const CONTACTS: &str = "has-contacts";
 const FACTS: &str = "has-facts";
 const GROUP: &str = "has-a-group";
+const CONNECTORS: &str = "has-connectors";
 /// Only the friends lack one. The family gets it before everything else.
 const ASSISTANT: &str = "has-an-assistant";
 
 /// For a new family, which gets all of it while it moves in.
 pub fn has_everything(data: &Path) -> anyhow::Result<()> {
-    [HOUSE, POSTS, STORY, MAIL, PLACES, KEEPSAKES, WIKI, CHANGES, ONE_SHOPPING_LIST, CONTACTS, FACTS, GROUP, ASSISTANT]
+    let since = [ASSISTANT, CONNECTORS];
+    [HOUSE, POSTS, STORY, MAIL, PLACES, KEEPSAKES, WIKI, CHANGES, ONE_SHOPPING_LIST, CONTACTS, FACTS, GROUP]
         .into_iter()
+        .chain(since)
         .try_for_each(|name| Ok(fs::write(data.join(name), "")?))
 }
 
@@ -51,7 +54,9 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
     let (wiki, changes) = (!data.join(WIKI).exists(), !data.join(CHANGES).exists());
     let (shopping, contacts) = (lacks(data, ONE_SHOPPING_LIST)?, lacks(data, CONTACTS)?);
     let (facts, group) = (lacks(data, FACTS)?, lacks(data, GROUP)?);
-    let is_new = [house, posts, story, places, mail, keepsakes, wiki, changes, shopping, contacts, facts, group];
+    let connectors = lacks(data, CONNECTORS)?;
+    let is_new =
+        [house, posts, story, places, mail, keepsakes, wiki, changes, shopping, contacts, facts, group, connectors];
     if is_new.contains(&true) {
         let family = Family::come_home(hub).await?;
         if house {
@@ -76,6 +81,9 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
         if facts {
             let parents = facts::save(&family).await?;
             to_do::for_a_surprise(&family.bob, parents).await?;
+        }
+        if connectors {
+            connectors::connect(&family.bob).await?;
         }
         if group {
             groups::plan_a_party(&family, data).await?;

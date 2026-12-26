@@ -15,8 +15,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, close_dialog,
-    details_row, dialog_buttons, dialog_content, fold_arrow, menu, on_off, open_one_beside, smooth,
+    ActiveStyle, Button, Card, Choice, Field, Kind, Notice, Picked, StyledText, Sure, Tone, close_dialog, details_row,
+    dialog_buttons, dialog_content, fold_arrow, menu, on_off, open_one_beside, smooth,
 };
 use uuid::Uuid;
 
@@ -241,11 +241,10 @@ impl Details {
         let c = &style.colors;
         let this = cx.weak_entity();
         let name = tool.name.clone();
-        let right = Choice::new((("right", at), index.to_string()), rights(), place_of(tool.right)).on_pick(
-            move |picked, _, cx| {
+        let right = Choice::new(SharedString::from(format!("right-{at}-{index}")), rights(), place_of(tool.right))
+            .on_pick(move |picked, _, cx| {
                 let _ = this.update(cx, |this, cx| this.allow(vec![name.clone()], RIGHTS[picked], cx));
-            },
-        );
+            });
         let changed = tool.has_changed.then(|| {
             let words = "Its description has changed since you allowed it, so your assistant asks again.";
             div().text_caption(&style).text_color(c.waiting_text).child(words)
@@ -363,14 +362,14 @@ impl Details {
         part("Details", rows, None, cx)
     }
 
-    fn buttons(&self, connector: &Connector, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn buttons(&self, connector: &Connector, cx: &mut Context<Self>) -> AnyElement {
         let more = Button::new("more", "More").kind(Kind::Subtle).opens_menu();
         let known = connector.clone();
         let menu = menu("more-menu", more, Anchor::BottomLeft, offers(connector), move |index, window, cx| {
             act(&known, index, window, cx);
         });
         let done = Button::new("done", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx));
-        dialog_buttons(done, div(), Some(menu.into_any_element()), cx)
+        dialog_buttons(done, div(), Some(menu.into_any_element()), cx).into_any_element()
     }
 }
 

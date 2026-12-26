@@ -598,8 +598,6 @@ impl Choosing {
             .size(SMALL)
             .rounded(radius)
             .bg(c.control)
-            .border_1()
-            .border_color(c.card_border)
             .hover(|this| this.bg(c.control_hover))
             .on_click(cx.listener(|this, _, window, cx| this.ask_for_file(window, cx)))
             .child(Icon::Laptop.size(px(22.)))

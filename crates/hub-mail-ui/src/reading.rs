@@ -1283,8 +1283,6 @@ impl Reading {
                 .py(px(16.))
                 .rounded(px(14.))
                 .bg(c.card)
-                .border_1()
-                .border_color(c.card_border)
                 .child(answer.clone())
                 .appears("answer")
                 .into_any_element();
@@ -1379,7 +1377,7 @@ impl Render for Reading {
                 .rounded(style.metrics.control_radius)
                 .bg(c.on_pane(c.card))
                 .border_1()
-                .border_color(c.card_border)
+                .border_color(c.edge)
                 .truncate()
                 .text_caption(&style)
                 .child(to)

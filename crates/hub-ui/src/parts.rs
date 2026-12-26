@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, App, Bounds, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels,
     Point, Role, SharedString, Size, SpringAnimation, TextLayout, TimedTransformation, Transformation, Window, black,
-    canvas, div, fill, linear_color_stop, linear_gradient, percentage, point, px, svg, white,
+    canvas, div, fill, linear_color_stop, linear_gradient, percentage, point, px, svg, transparent_black, white,
 };
 
 use crate::{
@@ -331,7 +331,7 @@ impl RenderOnce for Door {
         let radius = style.metrics.control_radius + px(5.);
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let opens = self.on_click.is_some();
-        let rest = (c.control, c.card_border);
+        let rest = (c.control, transparent_black());
         let lit = if opens { (c.selected, c.selected_border) } else { rest };
         let lamp = div()
             .flex()

@@ -23,6 +23,7 @@ gpui-kit.workspace = true
 hub-accounts-ui.workspace = true
 hub-app.workspace = true
 hub-apps-ui.workspace = true
+hub-connectors-ui.workspace = true
 hub-atlas-ui.workspace = true
 hub-calendar-ui.workspace = true
 hub-calls-ui.workspace = true

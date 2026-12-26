@@ -9,6 +9,7 @@ mod apps;
 mod calendar;
 mod chats;
 mod coding;
+mod connectors;
 mod contacts;
 mod day;
 mod designs;
@@ -132,6 +133,7 @@ async fn start() -> anyhow::Result<()> {
     empty(&data.join("phones"), &["emma", "rose"])?;
 
     pretend_ai::start(config.listen).await?;
+    connectors::start().await;
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
     }
@@ -217,6 +219,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     family.bob.set_location(&home).await?;
     family.bob.allow_weather(true).await?;
     apps::connect(family).await?;
+    connectors::connect(&family.bob).await?;
     house::build(&family.bob).await?;
     // Some of them come to events.
     contacts::save(family).await?;
@@ -257,9 +260,11 @@ fn prepare(data: &Path, fresh: bool) -> anyhow::Result<()> {
     if fresh {
         empty(data, &[MARK, "secrets", "postgres", "models", "samples"])?;
         empty(&data.join("postgres"), &["programs"])?;
-        let backups = data.join("secrets/backups.json");
-        if backups.exists() {
-            remove(&backups)?;
+        for file in ["secrets/backups.json", "secrets/ai-consents.json"] {
+            let file = data.join(file);
+            if file.exists() {
+                remove(&file)?;
+            }
         }
         forget_people(&data.join("secrets"))?;
     }

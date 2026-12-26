@@ -16,7 +16,6 @@ pub struct Questions {
     filled: Vec<Vec<Filled>>,
     /// The pages that they have opened, which is all that the server wants to hear.
     opened: BTreeSet<usize>,
-    is_sending: bool,
     trouble: Option<SharedString>,
     _listens: Vec<Subscription>,
 }
@@ -65,13 +64,7 @@ impl Questions {
             }
         };
         let filled = form.questions.iter().map(|question| question.fields.iter().map(&mut fill).collect()).collect();
-        Self { form, filled, opened: BTreeSet::new(), is_sending: false, trouble: None, _listens: listens }
-    }
-
-    /// The hub has not taken the answer, so somebody can change it.
-    pub fn did_not_arrive(&mut self, cx: &mut Context<Self>) {
-        self.is_sending = false;
-        cx.notify();
+        Self { form, filled, opened: BTreeSet::new(), trouble: None, _listens: listens }
     }
 
     fn answers(&self, cx: &App) -> Result<FormAnswers, SharedString> {
@@ -94,12 +87,9 @@ impl Questions {
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
-        if self.is_sending {
-            return;
-        }
         match self.answers(cx) {
             Ok(answers) => {
-                (self.is_sending, self.trouble) = (true, None);
+                self.trouble = None;
                 cx.emit(Answered::Filled(answers));
             }
             Err(why) => self.trouble = Some(why),
@@ -309,16 +299,9 @@ impl Render for Questions {
             let words = format!("{connector} gets your answer. Don't enter passwords here.");
             div().text_caption(&style).child(words)
         });
-        let send = Button::new("send", "Continue")
-            .primary()
-            .busy(self.is_sending)
-            .on_click(cx.listener(|this, _, _, cx| this.send(cx)));
-        let decline = Button::new("decline", "Skip").kind(Kind::Subtle).disabled(self.is_sending);
-        let decline = decline.on_click(cx.listener(|this, _, _, cx| {
-            this.is_sending = true;
-            cx.emit(Answered::Declined);
-            cx.notify();
-        }));
+        let send = Button::new("send", "Continue").primary().on_click(cx.listener(|this, _, _, cx| this.send(cx)));
+        let decline = Button::new("decline", "Skip").kind(Kind::Subtle);
+        let decline = decline.on_click(cx.listener(|_, _, _, cx| cx.emit(Answered::Declined)));
         div()
             .flex()
             .flex_col()

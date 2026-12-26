@@ -22,6 +22,7 @@ use hub_app::{Part, Section};
 use hub_ui::Icon;
 
 pub use details::open_details;
+pub use look::sentence;
 pub use questions::{Answered, Questions};
 pub use sign_in::sign_in_again;
 
