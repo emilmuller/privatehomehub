@@ -1,0 +1,38 @@
+name: iPhone check
+
+# Does the Rust code that the iPhone app will share with the other apps compile for iOS? There is no app here yet.
+#
+# The run itself never fails, because GitHub would send an email each time. What does not compile is in the summary and at
+# the end of the log.
+on:
+  push:
+    branches: ["claude/project-thread-h82oxt"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-check
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+
+jobs:
+  check:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sw_vers
+          xcodebuild -version
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: .github/iphone-check.sh
