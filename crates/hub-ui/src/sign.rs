@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Pixels, SharedString, px};
 use uuid::Uuid;
 
-use crate::{Avatar, Icon};
+use crate::{AppIcon, Avatar, Icon};
 
 /// The small picture of what a window or a tab shows: in the title, on the taskbar, and where windows are listed.
 #[derive(Clone, PartialEq)]
@@ -28,7 +28,7 @@ impl Sign {
 
     pub fn size(&self, size: Pixels) -> AnyElement {
         match self {
-            Self::Icon(icon) => icon.size(size).painted().flex_none().into_any_element(),
+            Self::Icon(icon) => AppIcon::new(*icon, size).into_any_element(),
             // Icons have some air around them.
             Self::Face { name, person } => Avatar::new(name.clone()).of(*person).size(size + px(2.)).into_any_element(),
         }

@@ -198,7 +198,7 @@ pub struct BrowserOpen;
 impl Job for BrowserOpen {
     type Input = OpenInput;
     const NAME: &'static str = "browser_open";
-    const ABOUT: &'static str = "Opens a page in a real browser: for pages that web_fetch cannot read, and for \
+    const ABOUT: &'static str = "Opens a page in a real browser: for pages that open cannot read, and for \
         searching, filling in forms, comparing offers or anything else that takes clicks. You get the page as text in \
         which everything that can be used has a number, such as [12: a link] or [13 button: Search]. To search the \
         web, open https://duckduckgo.com/?q=… or the search of the website you need. Where the person has signed in, \

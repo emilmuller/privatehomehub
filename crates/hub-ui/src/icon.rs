@@ -6,7 +6,7 @@ use gpui_kit::{
 };
 use hub_icons::Layer;
 
-use crate::{ActiveStyle, Style, motion::moves_in_lists};
+use crate::{ActiveStyle, AppIcon, Style, motion::moves_in_lists};
 
 /// Icons by meaning. `hub-icons` draws them, all in lines and those of things also painted in color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -468,22 +468,8 @@ impl AssetSource for Assets {
 }
 
 /// The app's own icon.
-#[derive(IntoElement)]
-struct Logo(Pixels);
-
-impl RenderOnce for Logo {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let scale = window.scale_factor();
-        let pixels = (f32::from(self.0) * scale).round().max(1.) as u32;
-        let image = painted("homehub", pixels, false, || hub_icons::svg("homehub", pixels, Layer::Colors), cx)
-            .map(|image| img(image).size(px(pixels as f32 / scale)));
-        div().flex_none().size(self.0).children(image)
-    }
-}
-
-/// The app's own icon.
 pub fn logo(size: Pixels) -> impl IntoElement {
-    Logo(size)
+    AppIcon::new(Icon::Named("homehub"), size)
 }
 
 #[cfg(test)]
