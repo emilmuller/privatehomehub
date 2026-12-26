@@ -1,0 +1,92 @@
+remote: False
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+
+Exception calling "Start" with "1" argument(s): "The system cannot find the file specified"
+At D:\a\privatehomehub\privatehomehub\look\tree.ps1:29 char:3
++   $script:p = [System.Diagnostics.Process]::Start($i)
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:) [], MethodInvocationException
+    + FullyQualifiedErrorId : Win32Exception
+ 
+You cannot call a method on a null-valued expression.
+At D:\a\privatehomehub\privatehomehub\look\tree.ps1:30 char:3
++   $script:said = $p.StandardOutput.ReadToEndAsync()
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+there after 40
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+
+You cannot call a method on a null-valued expression.
+At D:\a\privatehomehub\privatehomehub\look\tree.ps1:35 char:27
++ function Load($seconds) { $p.Refresh(); $a = $p.TotalProcessorTime; W ...
++                           ~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+You cannot call a method on a null-valued expression.
+At D:\a\privatehomehub\privatehomehub\look\tree.ps1:35 char:84
++ ... sh(); $a = $p.TotalProcessorTime; Wait $seconds; $p.Refresh(); "load: ...
++                                                      ~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+load: 0.0 % of one processor, 0 MB
+> moon
+You cannot call a method on a null-valued expression.
+At D:\a\privatehomehub\privatehomehub\look\tree.ps1:32 char:34
++ ... ion Say($line) { "> $line"; $p.StandardInput.WriteLine($line); $p.Sta ...
++                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+You cannot call a method on a null-valued expression.
+At D:\a\privatehomehub\privatehomehub\look\tree.ps1:32 char:69
++ ... $line"; $p.StandardInput.WriteLine($line); $p.StandardInput.Flush() }
++                                                ~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+
+> behind look\out/windows-2022
+You cannot call a method on a null-valued expression.
+At D:\a\privatehomehub\privatehomehub\look\tree.ps1:32 char:34
++ ... ion Say($line) { "> $line"; $p.StandardInput.WriteLine($line); $p.Sta ...
++                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+You cannot call a method on a null-valued expression.
+At D:\a\privatehomehub\privatehomehub\look\tree.ps1:32 char:69
++ ... $line"; $p.StandardInput.WriteLine($line); $p.StandardInput.Flush() }
++                                                ~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+You cannot call a method on a null-valued expression.
+At D:\a\privatehomehub\privatehomehub\look\tree.ps1:33 char:16
++ function End { $p.StandardInput.Close(); if (!$p.WaitForExit(6000)) { ...
++                ~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+You cannot call a method on a null-valued expression.
+At D:\a\privatehomehub\privatehomehub\look\tree.ps1:33 char:46
++ ... ion End { $p.StandardInput.Close(); if (!$p.WaitForExit(6000)) { "it  ...
++                                             ~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+exit 
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+
