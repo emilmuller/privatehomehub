@@ -2,20 +2,20 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{edit_group, remove_from_group, show, thing};
+use hub_app::{ModelPicker, edit_group, remove_from_group, show, thing};
 use hub_client::{
-    messenger::{Address, ChatKind, ChatView, HomeView, MemberRole, MemberView, Reach, Wish},
+    messenger::{Address, ChatKind, ChatView, HomeAi, HomeView, MemberRole, MemberView, Reach, Wish},
     protocol::Circle,
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, FORM_PICTURE, FormGroup, Icon, Kind, Picked, RightClickMenu, StyledText, Sure,
-    dialog_content, form_item, menu, open_one_beside,
+    dialog_content, form_item, form_row, menu, open_one_beside, smooth,
 };
-use hub_views::chat::others;
+use hub_views::{chat::others, models::picker::Place};
 use uuid::Uuid;
 
 use crate::{
-    assistants,
+    assistants::{self, Model},
     calls::MeetingLink,
     chats::Chats,
     deeds::{describe, group_of, leave},
@@ -28,6 +28,8 @@ use crate::{
 pub struct Details {
     chats: Entity<Chats>,
     chat: Uuid,
+    /// Which model the assistant of this home uses here, while it is in the chat.
+    model: Option<Entity<ModelPicker>>,
 }
 
 impl Details {
@@ -41,10 +43,28 @@ impl Details {
         let make = move |_: &mut Window, cx: &mut App| {
             cx.new(|cx| {
                 cx.observe(&chats, |_, _, cx| cx.notify()).detach();
-                Self { chats, chat }
+                Self { chats, chat, model: None }
             })
         };
         open_one_beside(window_of(chat), title, px(400.), make, window, cx);
+    }
+
+    /// The model that the assistant of this home uses here, with who reads the messages for that and who pays.
+    fn model(&mut self, chat: &ChatView, cx: &mut Context<Self>) -> Model {
+        let is_here = chat.my_home().is_some_and(|home| matches!(home.ai, HomeAi::Here(_)));
+        if !is_here || !chat.can_be_changed() {
+            self.model = None;
+            return Model { row: Some(smooth("model").into_any_element()), about: None };
+        }
+        let place = Place::Chat(chat.id);
+        let picker = self.model.get_or_insert_with(|| {
+            let picker = cx.new(|cx| ModelPicker::new(place, cx).in_row());
+            cx.observe(&picker, |_, _, cx| cx.notify()).detach();
+            picker
+        });
+        let about = picker.read(cx).about(chat.has_guests());
+        let row = about.is_some().then(|| form_row("Model", picker.clone(), cx));
+        Model { row: Some(smooth("model").children(row).into_any_element()), about }
     }
 
     fn member(&self, index: usize, member: &MemberView, chat: &ChatView, cx: &mut Context<Self>) -> impl IntoElement {
@@ -126,6 +146,7 @@ impl Render for Details {
                 .children((can_change && !is_theirs).then_some(rename))
         });
         let not_there = not_there(&chat, cx);
+        let model = self.model(&chat, cx);
         let content = div()
             .flex()
             .flex_col()
@@ -140,9 +161,9 @@ impl Render for Details {
                         let change = move |this: &mut Self, on, cx: &mut Context<Self>| {
                             this.chats.read(cx).change(id, Wish::Ai { home, on });
                         };
-                        ai_switch(chat.has_ai(), group.is_some(), cx, change).into_any_element()
+                        ai_switch(chat.has_ai(), group.is_some(), model, cx, change).into_any_element()
                     }
-                    _ => assistants::list(&chat, cx),
+                    _ => assistants::list(&chat, model, cx),
                 };
                 this.child(assistants).child(MeetingLink::new(&chat))
             });

@@ -34,7 +34,9 @@ pub fn find_words(chat: &ChatView, words: &str) -> Option<String> {
 
 /// The last thing that somebody else said, to notify about.
 pub fn newest(chat: &ChatView) -> Option<&Message> {
-    let is_said = |message: &&Message| !message.is_mine && !matches!(message.body, Body::Event(_) | Body::TakenBack);
+    let is_said = |message: &&Message| {
+        !message.is_mine && !matches!(message.body, Body::Event(_) | Body::AiModels { .. } | Body::TakenBack)
+    };
     chat.messages.iter().rfind(is_said)
 }
 
