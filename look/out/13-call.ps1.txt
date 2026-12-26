@@ -1,0 +1,51 @@
+--- alice
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+5836 1336x848 at 584,8 [GpuiFast::Window] Mail   <- in front
+5836 556x732 at 192,250 [GpuiFast::Window] New event
+5836 1096x748 at 0,284 [GpuiFast::Window] Calendar
+5836 996x708 at 924,324 [GpuiFast::Window] Settings
+5836 836x908 at 1084,124 [GpuiFast::Window] Posts
+5836 1196x808 at 0,224 [GpuiFast::Window] Weather
+5836 1196x788 at 724,244 [GpuiFast::Window] Map
+5836 996x728 at 924,304 [GpuiFast::Window] Messages
+5836 1096x788 at 32,40 [GpuiFast::Window] People
+5836 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+5836 1196x788 at 0,8 [GpuiFast::Window] Photos
+5836 876x768 at 0,264 [GpuiFast::Window] Widgets
+5836 476x628 at 96,104 [GpuiFast::Window] Needs attention
+5836 1256x828 at 664,8 [GpuiFast::Window] Assistant
+5836 1096x748 at 64,72 [GpuiFast::Window] Smart home
+5836 1196x788 at 0,244 [GpuiFast::Window] Wiki
+5836 1116x748 at 804,8 [GpuiFast::Window] Files
+7696 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+9504 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+7980 996x728 at 462,156 [GpuiFast::Window] Messages
+7980 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+7980 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+7980 362x172 at 1548,200 [GpuiFast::Window] Weather
+5836 362x172 at 1548,200 [GpuiFast::Window] Weather
+7980 362x172 at 1548,564 [GpuiFast::Window] For you
+5836 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5836 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+5836 362x172 at 1548,564 [GpuiFast::Window] For you
+7696 1920x1080 at 0,0 [Progman] Program Manager
+bob is 5836
+--- names
+[Messages]
+ListItem "Alice Berg" at 938,669 280x54
+ListItem "Emma Berg" at 938,724 280x54
+Button "Alice Berg" at 1278,632 108x130
+Button "Emma Berg" at 1396,632 108x130
+[Messages]
+ListItem "Bob Berg" at 476,411 280x54
+Button "Bob Berg" at 816,484 108x130
+Button "Emma Berg" at 934,484 108x130
+
+[2m2026-12-26T22:15:51.230863Z[0m [33m WARN[0m [2mhomehub::anywhere[0m[2m:[0m the shortcut for the search does not work [3merror[0m[2m=[0mHotKey already registered: HotKey { mods: Modifiers(ALT | CONTROL), key: KeyH, repeat: false, id: 589850 } [3mkeys[0m[2m=[0mcontrol+alt+KeyH
+[2m2026-12-26T22:15:54.579855Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:15:54.665906Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:15:54.842215Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:15:54.842295Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:15:54.850021Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:15:55.188493Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-26T22:15:55.193746Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
