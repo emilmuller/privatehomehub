@@ -77,6 +77,7 @@ mod talk;
 mod to_dos;
 #[cfg(not(target_family = "wasm"))]
 mod updates;
+mod weather_places;
 mod whereabouts;
 mod wiki;
 
@@ -113,5 +114,6 @@ pub use sign_in::PageSignIn;
 pub use talk::{Topic, Topics};
 #[cfg(not(target_family = "wasm"))]
 pub use updates::NewApp;
+pub use weather_places::{WeatherPlace, WeatherPlaceGone, is_same_place};
 pub use whereabouts::say_where;
 pub use wiki::WikiChange;

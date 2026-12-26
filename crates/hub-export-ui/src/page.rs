@@ -9,7 +9,7 @@ use std::path::Path;
 
 use crate::{
     EXPORT,
-    exporter::{Exporter, Now, ask, how_far, saved, share},
+    exporter::{Exporter, Now, ask, how_far},
 };
 
 /// Between the parts of the page.
@@ -82,7 +82,7 @@ impl Page {
         let style = cx.style();
         let c = &style.colors;
         let exporter = self.exporter.clone();
-        let bar = progress.and_then(share).map(|share| {
+        let bar = progress.and_then(|progress| progress.share()).map(|share| {
             div()
                 .h(px(6.))
                 .rounded_full()
@@ -133,7 +133,7 @@ impl Page {
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_subtitle(&style).child(saved(outcome)))
+                                    .child(div().text_subtitle(&style).child(outcome.in_words()))
                                     .child(div().text_caption(&style).truncate().child(folder.display().to_string())),
                             ),
                     )

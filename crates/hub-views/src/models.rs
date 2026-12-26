@@ -228,6 +228,14 @@ pub fn effort_name(effort: AiEffort) -> &'static str {
     EFFORTS.iter().find(|(one, ..)| *one == effort).map_or("", |(_, name, _)| name)
 }
 
+/// The model and how hard it thinks, such as `Claude Opus 5, High`. The usual effort goes without saying.
+pub fn with_effort(name: &str, effort: AiEffort) -> String {
+    match effort {
+        AiEffort::Medium => name.into(),
+        effort => format!("{name}, {}", effort_name(effort)),
+    }
+}
+
 /// Where it runs and on whose account, such as `Runs on your hub`.
 pub fn where_it_runs(choice: &AiChoice) -> String {
     match (choice.at_home, choice.own) {

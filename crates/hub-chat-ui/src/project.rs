@@ -332,7 +332,7 @@ impl Page {
     }
 
     fn chats_of_project(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
-        let chats: Vec<Conversation> = self.assistant.read(cx).chats_of(project.id).cloned().collect();
+        let chats: Vec<Conversation> = self.assistant.read(cx).lists().of_project(project.id).cloned().collect();
         let style = cx.style();
         let c = &style.colors;
         if chats.is_empty() {
@@ -367,7 +367,7 @@ impl Page {
         let c = &style.colors;
         let id = chat.id;
         let number = id.as_u64_pair().1;
-        let is_new = self.assistant.read(cx).is_new(chat);
+        let is_new = self.assistant.read(cx).lists().is_new(chat);
         let icon = if chat.kind == ConversationKind::Task { Icon::Clock } else { Icon::Comment };
         let icon = icon.size(px(16.)).text_color(c.text_tertiary).into_any_element();
         let time = || short_time(chat.updated_at, &ZonedDateTime::now()).into();

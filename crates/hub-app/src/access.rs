@@ -25,12 +25,13 @@ use hub_client::{
     },
 };
 use hub_ui::{ActiveStyle, AssistantIcon, Button, Close, Icon, Kind, Peek, StyledText};
+use hub_views::ai_sees::with_provider;
 use uuid::Uuid;
 
 use crate::{
     Account, HomePeople, Loaded, OtherHomes, ToShare, ask_for_whom, can_undo, did_not_work, faces, go_to, keep,
     news::on_news,
-    online, online_aside, seen_by, seen_by_icon, seen_by_members, share, with_provider,
+    online, online_aside, seen_by, seen_by_icon, seen_by_members, share,
     words::{ago, and, capital, listed},
 };
 

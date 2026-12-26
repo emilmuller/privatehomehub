@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use hub_protocol::{
     Destination,
     notices::Thing,
@@ -31,6 +33,12 @@ impl Session {
     /// Where to upload the originals to before [`hand_in`](Self::hand_in).
     pub async fn papers_place(&self) -> Result<Destination, Error> {
         self.post("/papers/place", &()).await
+    }
+
+    /// Brings a file for a message to the assistant to the hub, to where the originals of letters are.
+    pub async fn attach_file(&self, path: &Path) -> Result<Uuid, Error> {
+        let place = self.papers_place().await?;
+        Ok(self.upload(path, place.space, place.parent, |_| {}).await?.id)
     }
 
     /// Has the hub read files that belong together, such as photos of the pages of one letter.

@@ -7,8 +7,6 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-async-stream.workspace = true
-futures.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
 hub-client.workspace = true

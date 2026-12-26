@@ -13,7 +13,10 @@ use hub_client::{Error, Session};
 use hub_ui::{Coming, PATIENCE};
 use tokio::{
     runtime::{Builder, Handle, Runtime},
-    sync::mpsc::{UnboundedReceiver, unbounded_channel},
+    sync::{
+        mpsc::{UnboundedReceiver, unbounded_channel},
+        watch,
+    },
 };
 
 use crate::{Account, failure};
@@ -131,6 +134,44 @@ pub fn follow<T: Send + 'static>(cx: &App, events: impl Stream<Item = T> + Send 
             let Some(event) = event else { return };
             if sender.send(event).is_err() {
                 return;
+            }
+        }
+    });
+    receiver
+}
+
+/// Work that takes a while: how far it is, and what came of it.
+pub enum Step<P, O> {
+    Now(P),
+    Ended(O),
+}
+
+/// Nobody can read faster than this.
+const TELL: Duration = Duration::from_millis(200);
+
+/// Does something that takes a while, for as long as somebody holds the receiver.
+pub fn follow_work<P, O>(
+    cx: &App,
+    mut progress: watch::Receiver<P>,
+    work: impl Future<Output = O> + Send + 'static,
+) -> UnboundedReceiver<Step<P, O>>
+where
+    P: Clone + Send + Sync + 'static,
+    O: Send + 'static,
+{
+    let (sender, receiver) = unbounded_channel();
+    cx.global::<Online>().handle.spawn(async move {
+        let mut work = pin!(work);
+        let mut tick = tokio::time::interval(TELL);
+        loop {
+            tokio::select! {
+                outcome = &mut work => return drop(sender.send(Step::Ended(outcome))),
+                () = sender.closed() => return,
+                _ = tick.tick() => {}
+            }
+            if progress.has_changed().unwrap_or(false) {
+                let now = progress.borrow_and_update().clone();
+                let _ = sender.send(Step::Now(now));
             }
         }
     });

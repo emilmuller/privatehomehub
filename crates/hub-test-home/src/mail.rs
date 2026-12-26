@@ -775,8 +775,8 @@ pub fn tell_erik(last: Option<String>, turn: usize) -> Say {
                 Say { calls: vec![("send_mail", json!({ "draft": draft, "version": version }))], ..Say::default() }
             }
             _ => Say {
-                text: "I can't write emails for you yet. To change that, go to Mail, open your mailbox and set \
-                       “Assistant access” to “Organize”.",
+                text: "I can't write emails for you yet. To change that, go to Mail, open your mailbox and turn on \
+                       “Assistant access”.",
                 ..Say::default()
             },
         },

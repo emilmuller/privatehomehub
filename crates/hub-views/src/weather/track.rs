@@ -1,11 +1,15 @@
 //! Where every hour of a forecast is on a strip that goes from the past to the last day. An hour is as wide as it needs
-//! to be to read it, and six hours further ahead are not much wider.
+//! to be to read it, and six hours further ahead are not much wider. A moment is in seconds since 1970, so that it can
+//! slide from one hour to the next.
 
-use hub_client::protocol::weather::{Forecast, Lights, More, WeatherHour};
+use std::ops::Range;
+
+use hub_dates::sun_on;
+use hub_protocol::weather::{Forecast, Lights, More, SunDay, WeatherHour};
 use hub_sky::Weather;
-use jiff::Timestamp;
+use jiff::{Timestamp, tz::TimeZone};
 
-use crate::words;
+use super::{in_the_sky, with_radar};
 
 /// How wide one hour is, and one step of six.
 pub const HOUR: f32 = 46.;
@@ -88,12 +92,43 @@ impl Track {
         &self.steps[from.min(to)..to]
     }
 
+    /// From every sunset to the next sunrise, as places on the strip.
+    pub fn nights(
+        &self,
+        (left, right): (f32, f32),
+        zone: &TimeZone,
+        (latitude, longitude): (f64, f64),
+    ) -> Vec<Range<f32>> {
+        let Some((first, last)) = self.ends() else { return Vec::new() };
+        let (from, to) = (timestamp(self.moment(left).max(first)), timestamp(self.moment(right).min(last)));
+        let mut nights: Vec<Range<Timestamp>> = Vec::new();
+        let mut dark_from = Some(from);
+        let Ok(mut day) = zone.to_datetime(from).date().yesterday() else { return Vec::new() };
+        while day <= zone.to_datetime(to).date() {
+            match sun_on(day, zone, latitude, longitude) {
+                SunDay::Rises { rise, set } => {
+                    nights.extend(dark_from.map(|from| from..rise));
+                    dark_from = Some(set);
+                }
+                SunDay::StaysUp => dark_from = None,
+                SunDay::StaysDown => dark_from = dark_from.or(Some(from)),
+            }
+            let Ok(next) = day.tomorrow() else { break };
+            day = next;
+        }
+        nights.extend(dark_from.map(|from| from..to));
+        let seen = nights.into_iter().map(|night| night.start.max(from)..night.end.min(to));
+        seen.filter(|night| night.start < night.end)
+            .map(|night| self.across(seconds(night.start))..self.across(seconds(night.end)))
+            .collect()
+    }
+
     /// The weather for the sky at a moment, with what the radar and the sun say about it.
     pub fn weather(&self, at: f64) -> Weather {
         let (weather, moment) = (self.forecast(at), timestamp(at));
         let rate = self.more.soon.as_ref().and_then(|soon| soon.at(moment));
         let weather = match (rate, self.step(at)) {
-            (Some(rate), Some(step)) => words::with_radar(weather, &step.hour, rate),
+            (Some(rate), Some(step)) => with_radar(weather, &step.hour, rate),
             _ => weather,
         };
         // Weak ones are for cameras. The eye hardly sees them.
@@ -117,8 +152,8 @@ impl Track {
         let index = self.index(at);
         let Some(step) = self.steps.get(index) else { return Weather::default() };
         let far = (((at - step.from()) / step.long()) as f32).clamp(0., 1.);
-        let here = words::weather(&step.hour);
-        let Some(next) = self.steps.get(index + 1).map(|step| words::weather(&step.hour)) else { return here };
+        let here = in_the_sky(&step.hour);
+        let Some(next) = self.steps.get(index + 1).map(|step| in_the_sky(&step.hour)) else { return here };
         // Clouds come and go slowly. Rain belongs to the whole hour, and only changes at its end.
         let soon = ((far - 0.75) * 4.).max(0.);
         let slowly = here.towards(next, far);
@@ -137,7 +172,7 @@ pub fn timestamp(seconds: f64) -> Timestamp {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::weather::Sky;
+    use hub_protocol::weather::Sky;
     use jiff::SignedDuration;
 
     use super::*;
@@ -177,5 +212,17 @@ mod tests {
         assert_eq!(track.weather(start + 3600.).rain, 2.);
         // Six millimetres in six hours.
         assert_eq!(track.weather(start + 5. * 3600.).rain, 1.);
+    }
+    #[test]
+    fn nights_begin_and_end_with_the_sun() {
+        let hours = (0..48).map(|ahead| {
+            let from = START.parse::<Timestamp>().unwrap() + SignedDuration::from_hours(ahead);
+            WeatherHour::new(from, 1, Sky::Clear, 3.)
+        });
+        let track = Track::of(&Forecast::new("UTC", START.parse().unwrap(), hours.collect(), vec![]));
+        let nights = |place| track.nights((0., track.width()), &TimeZone::UTC, place);
+        assert_eq!(nights((59.9, 10.7)).len(), 2, "{:?}", nights((59.9, 10.7)));
+        assert_eq!(nights((78.2, 15.6)), [0. ..track.width()], "the sun doesn't come up at all");
+        assert_eq!(nights((-77.8, 166.7)), [], "nor go down");
     }
 }

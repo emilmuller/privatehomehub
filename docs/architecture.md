@@ -17,6 +17,7 @@ flowchart LR
     ui --> gpu
     app --> client[hub-client]
     screens --> views[hub-views]
+    app --> views
     views --> protocol
     import[hub-import] --> client
     client --> tls[hub-tls]
@@ -1242,7 +1243,7 @@ The hub looks at the mail of the last days again whenever something came in, bec
 
 Nothing is hidden because of a doubt. The app shows it above the mail and in the list, and "Mark as safe" (`Change::Vouch`) counts for everything from that address. Only the person can do that: neither the assistant nor a rule. The assistant hears of the doubts together with the mail, and `Mail::send` never lets it answer such a mail, whatever the mailbox allows. The app asks before it opens a link if the words of the link show another address than where it leads, if the address hides it, and for every link in a mail with a serious doubt.
 
-**Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
+**Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It does that from the level "Suggests" on. A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 
 **Codes to sign in** (`codes.rs`) are found in new mail by the words around a number, in many languages, and without an AI. The hub says them with the news (`NewMail::code`) for ten minutes after the mail came, unless something speaks against its sender, and the app shows them in the pill with a button to copy them. Rather none than a wrong one, so add words there with a test for each language.
 
