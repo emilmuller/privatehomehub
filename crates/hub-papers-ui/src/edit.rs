@@ -24,7 +24,7 @@ pub struct Edit {
 }
 
 enum Form {
-    Event(EventForm),
+    Event(Box<EventForm>),
     Task(Entity<TaskForm>),
 }
 
@@ -115,7 +115,7 @@ impl EventForm {
 impl Edit {
     pub fn new(proposal: &Proposal, window: &mut Window, cx: &mut Context<Suggestions>) -> Self {
         let form = match proposal.what.clone() {
-            Suggested::Event(details) => Form::Event(EventForm::new(details, window, cx)),
+            Suggested::Event(details) => Form::Event(Box::new(EventForm::new(details, window, cx))),
             Suggested::Task(task) => {
                 let (form, id) = (TaskForm::new(task, window, cx), proposal.id);
                 form.focus_handle(cx).focus(window, cx);

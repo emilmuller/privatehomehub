@@ -284,7 +284,7 @@ fn leaf(date: Option<Date>, color: gpui_kit::Hsla, style: &Style) -> Div {
         .rounded(px(10.))
         .overflow_hidden()
         .bg(c.control);
-    let small = |words: String| div().text_fine(&style).font_weight(FontWeight::SEMIBOLD).child(words);
+    let small = |words: String| div().text_fine(style).font_weight(FontWeight::SEMIBOLD).child(words);
     let Some(date) = date else {
         return leaf.justify_center().child(Icon::Check.size(px(22.)).text_color(c.text_secondary));
     };
