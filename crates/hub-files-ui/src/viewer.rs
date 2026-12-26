@@ -37,7 +37,7 @@ use hub_ui::{
     on_glass, open_menu, over_photo, progress_ring_on, region, smooth, tools_height,
 };
 use hub_viewer_ui::{
-    Bar, Fills, STRIP, Screen, Zoom, arrows, between, faint, go_on, room as dark_room, strip, tool, top_shade,
+    Bar, Fills, STRIP, Screen, Zoom, NARROW, arrows, between, faint, foot, go_on, room as dark_room, strip, tool, top_shade,
 };
 use hub_views::{files::size_of, photos};
 use jiff::tz::TimeZone;
@@ -1227,8 +1227,11 @@ impl Viewer {
         }
         let is_full = window.is_fullscreen();
         let full = Icon::Named(if is_full { "fullscreen-exit" } else { "fullscreen" });
-        let mut sees =
-            vec![tool("full", full, "Full screen", cx, |_: &mut Self, window, _| window.toggle_fullscreen())];
+        let mut sees = Vec::new();
+        // Without it, everything fits on a phone, and it's still in the menu.
+        if window.viewport_size().width >= NARROW {
+            sees.push(tool("full", full, "Full screen", cx, |_: &mut Self, window, _| window.toggle_fullscreen()));
+        }
         if !is_full {
             // They are below the details, so whoever wants to read them needs the same.
             if said > 0 {
@@ -1467,7 +1470,7 @@ impl Viewer {
         div()
             .id("sheet")
             .occlude()
-            .w(px(SHEET - 20.))
+            .w_full()
             .h_full()
             .rounded(px(12.))
             // Glass, and once a photo comes underneath, it has to hide even a white one.
@@ -1751,14 +1754,20 @@ impl Viewer {
         let full = self.screen.full(window, cx);
         let style = cx.style();
         let whole = window.viewport_size();
-        keep_clear(px(STRIP + 10.), window, cx);
+        // The small pictures, and the tools in a narrow window.
+        let foot = foot(window);
+        let below = STRIP + foot;
+        keep_clear(px(below + 10.), window, cx);
         let sheet = self.sheet.at(window, cx) * (1. - full);
         let top = tools_height(window, cx);
-        let side = px(SHEET * sheet);
+        // On a phone the details lie over the photo, because nothing would be left of it beside them.
+        let is_over = foot > 0.;
+        let side = if is_over { px(0.) } else { px(SHEET * sheet) };
+        let wide = if is_over { whole.width - px(24.) } else { px(SHEET - 20.) };
         let alike = follow("alike", f32::from(self.outside.is_some()), USUAL, window, cx).clamp(0., 1.);
         let room = Bounds::new(
             point(px(12.), top + px(6.)),
-            size(whole.width - px(24.) - side, whole.height - top - px(STRIP + 12. + ALIKE * alike)),
+            size(whole.width - px(24.) - side, whole.height - top - px(below + 12. + ALIKE * alike)),
         );
         let room = between(room, Bounds::new(Point::default(), whole), full);
         let current = self.photos[self.index].clone();
@@ -1851,7 +1860,7 @@ impl Viewer {
             canvas(|_, _, _| {}, hear).absolute().size_0()
         });
         let film_bar = film.as_ref().filter(|_| has_tools).map(|film| {
-            let above = Bounds::new(Point::default(), size(px(width), whole.height - px(STRIP)));
+            let above = Bounds::new(Point::default(), size(px(width), whole.height - px(below)));
             let (at, wide) = film::place_of_bar(place, above);
             let bar = film.update(cx, |film, cx| film.bar(wide, window, cx));
             div().absolute().left(at.x).top(at.y).opacity(tools).child(bar)
@@ -1950,12 +1959,12 @@ impl Viewer {
                 room.opacity(tools).children(sides)
             }))
             .when(has_tools, |this| {
-                this.child(div().absolute().top_0().left_0().right_0().opacity(tools).child(self.bar(window, cx)))
+                this.child(div().absolute().inset_0().opacity(tools).child(self.bar(window, cx)))
                     .child(
                         div()
                             .absolute()
                             .left_0()
-                            .bottom_0()
+                            .bottom(px(foot))
                             .w(px(width))
                             .opacity(tools)
                             .child(self.strip(width, window, cx)),
@@ -1965,7 +1974,7 @@ impl Viewer {
                             div()
                                 .absolute()
                                 .left_0()
-                                .bottom(px(STRIP + 2.))
+                                .bottom(px(below + 2.))
                                 .w(px(width))
                                 .flex()
                                 .justify_center()
@@ -1979,16 +1988,17 @@ impl Viewer {
                 let words = div().px(px(14.)).py(px(8.)).rounded(px(12.)).on_glass(glass(px(12.))).child(words);
                 let color = if self.trouble.is_some() { style.colors.critical } else { style.colors.text };
                 let words = words.text_body(&style).text_color(color);
-                div().absolute().bottom(px(STRIP + 14.)).left_0().right_0().flex().justify_center().child(words)
+                div().absolute().bottom(px(below + 14.)).left_0().right_0().flex().justify_center().child(words)
             }))
             .when(sheet > 0.01, |this| {
                 this.child(
                     div()
                         .absolute()
                         .top(top + px(6.))
-                        .bottom(px(12.))
-                        .right(px(12. - (1. - sheet) * SHEET))
-                        .child(self.sheet(covered, cx)),
+                        .bottom(px(foot + 12.))
+                        .right(px(12.) - (wide + px(20.)) * (1. - sheet))
+                        .w(wide)
+                        .child(self.sheet(if is_over { 1. } else { covered }, cx)),
                 )
             })
             .children(face_menu)
