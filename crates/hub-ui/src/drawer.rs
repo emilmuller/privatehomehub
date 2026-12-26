@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Global, Pixels, Role, SharedString, Subscription, Window,
@@ -16,7 +15,7 @@ use crate::{
     ActiveStyle, Button, Icon, Side, StyledText,
     choose::{floats, is_menu_open},
     focus::KeyboardFocus,
-    motion::{Glide, Leaving, Opens, PAGE},
+    motion::{Appears, INSPECTOR, Moving, Opener, SIDEBAR, follow},
     page_bounds, page_width, side_width,
     style::wide,
 };
@@ -33,12 +32,6 @@ struct Open(HashMap<WindowId, Bounds<Pixels>>);
 
 impl Global for Open {}
 
-/// The same for a list that was just closed.
-#[derive(Default)]
-struct Closed(HashMap<WindowId, (Bounds<Pixels>, Leaving)>);
-
-impl Global for Closed {}
-
 /// Where the name is in every window that has one.
 #[derive(Default)]
 struct Names(HashMap<WindowId, Bounds<Pixels>>);
@@ -47,12 +40,9 @@ impl Global for Names {}
 
 /// The windows whose list somebody has hidden or shown again, and how much of it is there, from 0 to 1.
 #[derive(Default)]
-struct Shown(HashMap<WindowId, Glide>);
+struct Shown(HashMap<WindowId, Moving>);
 
 impl Global for Shown {}
-
-/// In milliseconds. Slower than most of what moves, because the whole page does.
-const SLIDE: u64 = 280;
 
 /// What happens to the list after a click in it, while it hangs under its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,8 +66,8 @@ pub(crate) fn list_shown(window: &Window, cx: &App) -> f32 {
 
 fn show(is_shown: bool, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    let mut shown = cx.default_global::<Shown>().0.get(&id).copied().unwrap_or(Glide::still(1.));
-    shown.send(if is_shown { 1. } else { 0. }, SLIDE, cx);
+    let mut shown = cx.default_global::<Shown>().0.get(&id).copied().unwrap_or(Moving::at_rest(1.));
+    shown.send(if is_shown { 1. } else { 0. }, SIDEBAR, cx);
     cx.default_global::<Shown>().0.insert(id, shown);
     window.refresh();
 }
@@ -94,7 +84,7 @@ pub fn hides_list(window: &Window, cx: &App) -> bool {
 
 /// Opens a window without its list, for whoever has hidden that in the last window of its kind.
 pub fn start_without_list(window: &Window, cx: &mut App) {
-    cx.default_global::<Shown>().0.insert(window.window_handle().window_id(), Glide::still(0.));
+    cx.default_global::<Shown>().0.insert(window.window_handle().window_id(), Moving::at_rest(0.));
 }
 
 /// Tells whenever somebody hides a list or shows it again, in any window. See [`hides_list`].
@@ -160,9 +150,7 @@ pub fn open_list(window: &mut Window, cx: &mut App) {
 /// Closes the list that hangs under its name, for a choice in it that is not a click.
 pub fn close_list(window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    if let Some(under) = open_under(window, cx) {
-        cx.default_global::<Open>().0.remove(&id);
-        cx.default_global::<Closed>().0.insert(id, (under, Leaving::now()));
+    if cx.default_global::<Open>().0.remove(&id).is_some() {
         window.refresh();
     }
 }
@@ -170,7 +158,6 @@ pub fn close_list(window: &mut Window, cx: &mut App) {
 /// Forgets a window that is closed.
 pub(crate) fn forget(window: WindowId, cx: &mut App) {
     cx.default_global::<Open>().0.remove(&window);
-    cx.default_global::<Closed>().0.remove(&window);
     cx.default_global::<Names>().0.remove(&window);
     cx.default_global::<Shown>().0.remove(&window);
 }
@@ -252,12 +239,7 @@ pub fn with_list(content: Side, page: impl IntoElement, after: AfterClick, windo
     }
     let whole = div().relative().size_full().flex();
     let page = div().flex_1().min_w_0().h_full().child(page);
-    let closed = cx.try_global::<Closed>().and_then(|closed| closed.0.get(&window.window_handle().window_id()));
-    let closed = closed.and_then(|(under, leaving)| Some((*under, leaving.left(window, cx)?)));
-    let is_open = open_under(window, cx).is_some();
-    let Some((under, left)) = open_under(window, cx).map(|under| (under, 1.)).or(closed) else {
-        return whole.child(page);
-    };
+    let Some(under) = open_under(window, cx) else { return whole.child(page) };
     let away = |_: &ClickEvent, window: &mut Window, cx: &mut App| close_list(window, cx);
     let (all, rail) = (window.viewport_size(), page_bounds(window, cx).left());
     let top = under.bottom() + px(4.);
@@ -273,12 +255,6 @@ pub fn with_list(content: Side, page: impl IntoElement, after: AfterClick, windo
         .max_w(all.width - rail - px(2. * AROUND));
     let at = |left: Pixels, what: AnyElement| anchored().position(point(left, top)).child(what);
     let beside = under.left().max(rail + px(AROUND));
-    if !is_open {
-        // Nothing in it takes a click any more.
-        let list = list.relative().child(content).child(div().absolute().inset_0().occlude()).opacity(left);
-        let list = at(beside, list.into_any_element()).snap_to_window_with_margin(px(AROUND));
-        return whole.child(page).child(deferred(list).with_priority(1));
-    }
     let list = list
         .occlude()
         .when(after == AfterClick::Goes, |this| this.on_click(away))
@@ -289,7 +265,7 @@ pub fn with_list(content: Side, page: impl IntoElement, after: AfterClick, windo
             }
         })
         .child(content)
-        .opens(false);
+        .pops_out_of(Opener::at(under), "list-opens");
     let list = at(beside, list.into_any_element()).snap_to_window_with_margin(px(AROUND));
     let both = div().child(at(rail, behind.into_any_element())).child(list);
     whole.child(page).child(deferred(both).with_priority(1))
@@ -299,8 +275,8 @@ pub fn with_list(content: Side, page: impl IntoElement, after: AfterClick, windo
 /// it takes the place of the page, and needs a button of its own that leads back.
 pub struct Beside {
     usual: f32,
-    now: f32,
-    strength: f32,
+    /// How much of it there is, from 0 to 1.
+    share: f32,
     is_alone: bool,
 }
 
@@ -315,18 +291,13 @@ impl Beside {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let strength = SharedString::from(format!("{name}-strength"));
-        Self {
-            usual,
-            now: transition(name, if shows { usual } else { 0. }, Transition::new(PAGE), window, cx),
-            strength: transition(strength, if shows { 1. } else { 0. }, Transition::new(PAGE), window, cx),
-            is_alone: room < px(usual + least),
-        }
+        let share = follow(name, f32::from(shows), INSPECTOR, window, cx);
+        Self { usual, share, is_alone: room < px(usual + least) }
     }
 
     /// Whether there is anything of it to see, and so to make.
     pub fn is_there(&self) -> bool {
-        self.now > 0.
+        self.share > 0.
     }
 
     /// Whether there is no room for the page next to it.
@@ -336,7 +307,7 @@ impl Beside {
 
     /// What it takes from the page right now.
     pub fn takes(&self) -> f32 {
-        if self.is_alone { 0. } else { self.now }
+        if self.is_alone { 0. } else { self.usual * self.share }
     }
 
     /// Puts both where they belong.
@@ -346,12 +317,13 @@ impl Beside {
         let page = div().flex_1().min_w_0().h_full().child(page);
         let Some(more) = more else { return whole.child(page) };
         if self.is_alone {
-            // One goes while the other one comes, because nothing would hide the page.
-            let more = div().absolute().inset_0().occlude().child(more).opacity(self.strength);
-            return whole.when(self.strength < 1., |this| this.child(page.opacity(1. - self.strength))).child(more);
+            // It takes the place of the page, which is there at once as every page is.
+            return whole.child(div().absolute().inset_0().child(more));
         }
+        // It comes in from the edge of the window, and what is on it keeps its width.
+        let width = px(self.usual * self.share);
         let more = div().w(px(self.usual)).h_full().child(more);
-        let more = div().flex_none().w(px(self.now)).h_full().overflow_hidden().opacity(self.strength).child(more);
+        let more = div().flex_none().w(width).h_full().overflow_hidden().child(more);
         whole.child(page).child(more)
     }
 }

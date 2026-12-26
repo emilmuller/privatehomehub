@@ -109,9 +109,7 @@ impl Explorer {
             }
             Loaded::Loading => {
                 let ring = progress_ring("loading", px(28.), cx);
-                // Most of the time it is there before this can be seen.
-                let shown = self.waiting.at(window, cx).powi(6);
-                return div().flex().justify_center().pt(px(110.)).opacity(shown).child(ring).into_any_element();
+                return div().flex().justify_center().pt(px(110.)).child(ring).into_any_element();
             }
         };
         if files.is_empty() {
@@ -349,7 +347,7 @@ impl Explorer {
                 false => 2.,
             });
             // The words on a page need all the pixels there are.
-            let picture = photo(&it, size > if is_page { 150. } else { 300. }, radius, 1., &self.pictures, window, cx);
+            let picture = photo(&it, size > if is_page { 150. } else { 300. }, radius, &self.pictures, window, cx);
             // In its own shape, so that it can be told whether a photo is upright.
             let (width, height) = (file.width.unwrap_or(1).max(1) as f32, file.height.unwrap_or(1).max(1) as f32);
             let fits = size / width.max(height);

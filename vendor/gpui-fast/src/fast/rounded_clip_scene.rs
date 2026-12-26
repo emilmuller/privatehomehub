@@ -24,7 +24,8 @@ const GEOMETRY_KEY: LayerKey = LayerKey(u32::MAX);
 /// Materialize private paint scopes as existing, renderer-readable layer
 /// objects. Preserve the original operation stream for retained paint ranges.
 pub(crate) fn compile(scene: &mut Scene) {
-    if scene.fast_rounded_clip.scopes.is_empty() || scene.fast_rounded_clip.compiled {
+    let clips = &scene.fast_rounded_clip;
+    if (clips.scopes.is_empty() && !clips.has_moved) || clips.compiled {
         return;
     }
     // The platform reads the original placements for layout, stacking, and
@@ -32,6 +33,8 @@ pub(crate) fn compile(scene: &mut Scene) {
     scene.native_views.sort_by_key(|view| view.order);
     scene.keep_first_painted_native_views();
     let operations = mem::take(&mut scene.paint_operations);
+    // Every sprite keeps the number of its animation, and each scene learns which of them are its own.
+    let animations = mem::take(&mut scene.animations);
     let layers: Vec<LayerFrame> = scene
         .layers
         .frames
@@ -46,6 +49,7 @@ pub(crate) fn compile(scene: &mut Scene) {
         let mut scene = Scene::default();
         scene.layers.frames = layers.clone();
         scene.primitive_bounds = tree;
+        scene.animations = animations.clone();
         scene
     };
     let mut opened = 0;

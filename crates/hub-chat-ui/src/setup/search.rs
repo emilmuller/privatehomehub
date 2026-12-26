@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, Pixels, SharedString, Subscript
 use hub_app::{Account, Loaded, failure, online, words::count};
 use hub_client::protocol::search::{EmbeddingModel, ModelServer, SearchModels, SearchStage, SearchStatus};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Notice, Picked, StyledText, Tone, motion::Rise, progress_ring,
+    ActiveStyle, Button, Card, Choice, Field, Icon, Notice, Picked, StyledText, Tone, motion::Appears, progress_ring,
     smooth,
 };
 
@@ -410,7 +410,7 @@ impl Search {
                             .disabled(connecting.server(cx).is_none()),
                     ),
             )
-            .rise("form", 0)
+            .appears("form")
     }
 }
 

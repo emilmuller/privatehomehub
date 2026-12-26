@@ -128,11 +128,24 @@ fn change(cx: &mut App, how: impl FnOnce(&mut Now)) {
     cx.refresh_windows();
 }
 
+/// What draws the windows, once there has been one.
+static CARD: OnceLock<Card> = OnceLock::new();
+
 /// What there is to see in this window now. Whatever depends on it is drawn again when it changes.
 pub fn effects(window: &Window, cx: &App) -> Effects {
-    static CARD: OnceLock<Card> = OnceLock::new();
-    let card = CARD.get_or_init(|| card_of(window));
+    CARD.get_or_init(|| card_of(window));
+    effects_anywhere(cx)
+}
+
+/// The same for what is not in a window of the app.
+pub fn effects_anywhere(cx: &App) -> Effects {
+    let card = CARD.get().unwrap_or(&Card::Unknown);
     cx.try_global::<Now>().map_or(Effects::All, |now| now.effects(card))
+}
+
+/// Calls this whenever there may be something else to see outside of the windows.
+pub fn when_effects_change(then: impl FnMut(&mut App) + 'static, cx: &mut App) -> Subscription {
+    cx.observe_global::<Now>(then)
 }
 
 pub fn effects_choice(cx: &App) -> EffectsChoice {

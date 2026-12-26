@@ -160,7 +160,7 @@ impl Render for Import {
         let c = &style.colors;
         let is_one = self.file.count == 1;
         let chosen = self.calendars.iter().find(|calendar| Some(calendar.id) == self.calendar);
-        let color = chosen.map_or(c.accent, |calendar| Tint::of(&calendar.details.color, &style).solid);
+        let color = chosen.map_or(c.accent, |calendar| Tint::of(&calendar.details.color, &style).plain);
         let options = self.calendars.iter().map(|calendar| as_option(calendar, cx)).collect();
         let selected = self.calendars.iter().position(|calendar| Some(calendar.id) == self.calendar);
         let pick = cx.listener(|this, index: &usize, _, cx| {

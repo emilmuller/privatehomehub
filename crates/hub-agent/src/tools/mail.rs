@@ -7,10 +7,11 @@
 use bytes::Bytes;
 use hub_protocol::{
     ai::{AiUse, Area},
+    changes::{ChangedThing, How, Said},
     mail::{
         Author, Begins, Change, ChangeThreads, Deed as Happened, Doubt, Draft, DraftContent, DraftState, FindThreads,
-        FolderRole, Kind, Label, Last, Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread,
-        ThreadLine, Threads,
+        Folder, FolderRole, Kind, Label, Last, Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft,
+        Thread, ThreadLine, Threads,
     },
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -28,12 +29,12 @@ use super::{
 };
 use crate::{
     account::{Account, WorksFor},
+    backs::Back,
     books::{Body, Talk, text_of},
     chat, clock,
     deeds::{HubRequest, in_an_address},
     recorder,
     secrecy::Secrecy,
-    unasked::Back,
 };
 
 /// How much of one mail the AI reads if it does not ask for all of it, and of a conversation, in characters.
@@ -424,6 +425,37 @@ pub enum Deed {
     Unmute,
 }
 
+/// What is different about a conversation, for people.
+fn told(change: Change, thread: &Thread, mailboxes: &[Mailbox], label: &str, zone: &TimeZone) -> ChangedThing {
+    let line = &thread.line;
+    let told = ChangedThing::new(How::Changed, "mail", line.id, &*line.subject);
+    let yes = |on: bool| Said::from(if on { "Yes" } else { "No" });
+    let at = |at: Option<Timestamp>| at.map(|at| Said::Time(zone.to_datetime(at)));
+    let kind = |kind: Kind| Said::from(kind.name());
+    let folders = mailboxes.iter().find(|one| one.id == line.mailbox).map_or(&[][..], |one| &one.folders);
+    let was_in = || {
+        let mut its = folders.iter().filter(|folder| thread.folders.contains(&folder.id));
+        its.find(|folder| folder.role != Some(FolderRole::Sent)).map(|folder| Said::from(&*folder.name))
+    };
+    let called = |is_it: &dyn Fn(&&Folder) -> bool| folders.iter().find(is_it).map(|folder| Said::from(&*folder.name));
+    match change {
+        Change::Read(on) => told.with("Read", yes(!line.unread), yes(on)),
+        Change::Flag(on) => told.with("Flagged", yes(line.flagged), yes(on)),
+        Change::ToAnswer(on) => told.with("Needs reply", yes(line.to_answer), yes(on)),
+        Change::Done(on) => told.with("Done", yes(!on), yes(on)),
+        Change::NoToDo(on) => told.with("To-do", yes(line.to_do.is_some()), yes(!on)),
+        Change::Sort(to) => told.with("Category", kind(line.kind), kind(to)),
+        Change::Move(role) => told.with("Folder", was_in(), called(&|folder| folder.role == Some(role))),
+        Change::MoveTo(id) => told.with("Folder", was_in(), called(&|folder| folder.id == id)),
+        Change::Snooze(until) => told.with("Snoozed until", at(line.snoozed_until), at(until)),
+        Change::Remind(until) => told.with("Reminder", at(line.reminder.as_ref().map(|one| one.at)), at(until)),
+        Change::Label { on: true, .. } => told.with("Label", None, Said::from(label)),
+        Change::Label { on: false, .. } => told.with("Label", Said::from(label), None),
+        Change::Mute(on) => told.with("Muted", yes(line.muted), yes(on)),
+        Change::Vouch(_) => told,
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct ChangeMailInput {
     /// The ids of the conversations, or of mails in them.
@@ -585,16 +617,21 @@ impl Job for ChangeMail {
             Deed::Mute => Change::Mute(true),
             Deed::Unmute => Change::Mute(false),
         };
-        if work.is_recorded() {
-            let mailboxes: Vec<Mailbox> = get(work, "/mail/mailboxes").await?;
-            let mut threads: Vec<Thread> = vec![];
-            for id in &input.ids {
-                threads.push(get(work, format!("/mail/threads/{id}")).await?);
-            }
-            recorder::about(threads.iter().map(|thread| &*thread.line.subject));
-            work.can_go_back(Back::Mail { changes: opposites(change, &threads, &mailboxes) }).await?;
+        let mailboxes: Vec<Mailbox> = get(work, "/mail/mailboxes").await?;
+        let mut threads: Vec<Thread> = vec![];
+        for id in &input.ids {
+            threads.push(get(work, format!("/mail/threads/{id}")).await?);
         }
-        let _: Value = post(work, "/mail/threads/change", &ChangeThreads { threads: input.ids, change }).await?;
+        recorder::about(threads.iter().map(|thread| &*thread.line.subject));
+        let changed = ChangeThreads { threads: input.ids, change };
+        let changes = opposites(change, &threads, &mailboxes);
+        // Those that were like that before stay like that.
+        let is_new = |thread: &&Thread| changes.iter().any(|back| back.threads.contains(&thread.line.id));
+        let zone = zone(work).await?;
+        let label = input.label.as_deref().unwrap_or_default();
+        let told = threads.iter().filter(is_new).map(|thread| told(change, thread, &mailboxes, label, &zone)).collect();
+        work.can_go_back(Back::Mail { changes, again: vec![changed.clone()] }, told).await?;
+        let _: Value = post(work, "/mail/threads/change", &changed).await?;
         Ok("Done.".into())
     }
 }
@@ -782,7 +819,9 @@ impl Job for WriteMail {
             Some(id) => get(work, format!("/mail/drafts/{id}")).await?,
             None => {
                 let draft: Draft = post(work, "/mail/drafts", &NewDraft { mailbox, begins }).await?;
-                work.can_go_back(Back::Draft { id: draft.id }).await?;
+                let subject = input.subject.as_deref().filter(|subject| !subject.trim().is_empty());
+                let told = ChangedThing::new(How::Added, "mail", draft.id, subject.unwrap_or("Draft"));
+                work.can_go_back(Back::Draft { id: draft.id }, vec![told]).await?;
                 draft
             }
         };

@@ -10,7 +10,7 @@ use crate::{
     ActiveStyle, Button, Icon, StyledText,
     glass::{OnGlass, glass},
     high,
-    motion::spring,
+    motion::Appears,
 };
 
 #[derive(Default)]
@@ -91,7 +91,7 @@ impl Chosen {
     }
 }
 
-/// Rises from below while something is chosen, and says what can be done with it.
+/// Is there while something is chosen, and says what can be done with it.
 pub fn chosen_bar(
     count: usize,
     actions: impl FnOnce(&mut Window, &mut App) -> Vec<AnyElement>,
@@ -99,17 +99,10 @@ pub fn chosen_bar(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let style = cx.style();
-    let up = spring("chosen", f32::from(count > 0), window, cx);
-    if up < 0.01 {
+    if count == 0 {
         return None;
     }
-    // On the way down it still says how many there were.
-    let last = window.use_keyed_state("chosen-count", cx, |_, _| count);
-    if count > 0 {
-        last.update(cx, |last, _| *last = count);
-    }
-    let count = *last.read(cx);
+    let style = cx.style();
     let actions = actions(window, cx);
     let bar = div()
         .id("chosen")
@@ -125,8 +118,8 @@ pub fn chosen_bar(
         .child(div().text_strong(&style).pr(px(10.)).child(format!("{count} selected")))
         .children(actions)
         .child(Button::icon_only("chosen-none", Icon::Close, "Clear selection").on_click(on_none));
-    let place = div().absolute().left_0().right_0().bottom(px(38. - 90. * (1. - up)));
-    Some(place.flex().justify_center().child(bar).into_any_element())
+    let place = div().absolute().left_0().right_0().bottom(px(38.));
+    Some(place.flex().justify_center().child(bar.alerts("chosen-comes")).into_any_element())
 }
 
 /// The round button in the corner of something that can be chosen. `ring` and `fill` are its colours before that.

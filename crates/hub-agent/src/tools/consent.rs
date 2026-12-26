@@ -62,7 +62,7 @@ const MOST_BEFORE: usize = 3;
 const MOST_MEMOS: u32 = 40;
 
 /// How the result of a call begins that they did not want.
-pub const SAID_NO: &str = "The person said no";
+pub use hub_protocol::ai::SAID_NO;
 
 /// What is about to happen where others see it.
 pub struct Plan<'a> {

@@ -98,7 +98,7 @@ pub fn drag_label(icon: Icon, name: SharedString, count: usize, held: Point<Pixe
                     .flex_none()
                     .px(px(6.))
                     .rounded_full()
-                    .bg(c.accent)
+                    .bg(c.accent_ground)
                     .text_color(c.on_accent)
                     .text_caption(&style)
                     .font_weight(FontWeight::SEMIBOLD)
