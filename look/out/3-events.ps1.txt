@@ -22,3 +22,8 @@ No internet access (SystemTrayIcon)
 1830-1908 Clock 11:09 PM
 ‎12/‎26/‎2026 (SystemTrayIcon)
 1908-1920 Show Desktop (SystemTrayIcon)
+23:09:24.018 an icon for 6 s
+23:09:29.359 the icon should be there
+23:09:35.392 the icon should be gone
+23:09:35.582 open Photos
+23:09:40.242 notepad
