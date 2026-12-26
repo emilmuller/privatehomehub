@@ -44,9 +44,11 @@ pub struct Look {
 /// that too. A page that somebody designed stays as it is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
-    /// How large the letters are, in points. Most letters of the page get this size, and all others stay as many times
-    /// larger or smaller than those.
+    /// How large the letters are, in points.
     pub size: f32,
+    /// How high the small ones among them are, such as an x. Most letters of the page get as high as these, because fonts
+    /// look differently large at the same size. All others stay as many times larger or smaller than those.
+    pub small: f32,
     /// How long a line may be, in points.
     pub line: f32,
     /// If they chose a font. It is used in place of those that the page asks for.

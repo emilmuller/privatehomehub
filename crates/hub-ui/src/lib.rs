@@ -186,9 +186,9 @@ pub use slider::Slider;
 pub use smooth::{JustClosed, Smooth, smooth};
 pub use spring::{Spring, Springs};
 pub use style::{
-    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
-    StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,
-    set_weather, wear, wide, worn,
+    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TEXT_FONTS,
+    TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place, set_weather,
+    small_letters, wear, wide, worn,
 };
 pub use system::lets_through;
 pub use taskbar::{

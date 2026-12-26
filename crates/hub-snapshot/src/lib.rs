@@ -122,7 +122,8 @@ fn place(width: f32, scale: f32) -> Look {
         width: width + 2. * EDGE,
         scale,
         text: 1.,
-        reading: Reading { size: hub_design::BODY, line: width, font: None },
+        // Only matters without paper.
+        reading: Reading { size: hub_design::BODY, small: hub_design::BODY / 2., line: width, font: None },
         paper: Paper::White,
         hides_earlier: false,
     }
