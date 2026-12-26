@@ -1,3 +1,4 @@
 17:34:32 began on 10.0.26100.0
 17:34:39 the desktop
 18:13:49 built homehub: 0
+18:14:55 did 1-start.ps1: 0
