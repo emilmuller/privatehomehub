@@ -57,9 +57,9 @@ const WIDEST: Pixels = px(1480.);
 const GAP: Pixels = px(16.);
 /// How high all of them are: three rows of two lines each.
 const PANE: f32 = 188.;
-/// How high the top of the window is, and the greeting.
+/// How high the top of the window is, and the greeting with some of the picture above it.
 const BAR: f32 = 48.;
-const HEADLINE: f32 = 150.;
+const HEADLINE: f32 = 200.;
 /// What the bar has below and above it.
 const UNDER: Pixels = px(12.);
 const OVER: Pixels = px(16.);

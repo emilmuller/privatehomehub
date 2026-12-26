@@ -43,7 +43,7 @@ pub fn on_home(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyE
     let today = today.map(|day| format!("High {}  Low {}", degrees(day.high), degrees(day.low)));
     let has_days = inside.width >= DAYS;
     let left = if has_days { ((inside.width - APART) * 0.55).floor() } else { inside.width };
-    let warm = div().flex_none().child(tile_name("Weather", None, cx).mb_0()).child(large_number(warmth, px(46.), cx));
+    let warm = div().flex_none().child(tile_name("Weather", None, cx).mb_0()).child(large_number(warmth, px(44.), cx));
     let said = div()
         .flex()
         .flex_col()
@@ -54,7 +54,7 @@ pub fn on_home(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyE
         .child(icon(24.))
         .child(div().mt(px(6.)).text_caption(&style).font_weight(FontWeight::SEMIBOLD).text_color(style.colors.text).line_clamp(2).text_ellipsis().child(said))
         .children(today.map(|today| div().text_caption(&style).whitespace_nowrap().child(today)));
-    let now_is = div().flex().flex_none().gap(px(14.)).child(warm).child(said);
+    let now_is = div().flex().flex_none().gap(px(8.)).child(warm).child(said);
     let side = div()
         .flex()
         .flex_col()
