@@ -1299,6 +1299,12 @@ pub struct Notification {
     pub read: bool,
 }
 
+/// What somebody has in front of them on a device, so that they get no notification about it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InView {
+    pub conversation: Option<Uuid>,
+}
+
 /// Something the AI remembers about a person across conversations.
 /// How the AI does something, or how it behaves. It writes and improves its skills by itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

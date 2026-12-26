@@ -162,10 +162,11 @@ impl Page {
 
     fn new(place: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let assistant = Assistant::listening(cx);
-        let in_view = assistant.update(cx, |assistant, _| assistant.add_page(window.window_handle().window_id()));
+        let tab = InTab::here(window, cx);
+        let in_view = assistant.update(cx, |assistant, _| assistant.add_page(tab));
         let mut this = Self {
             place,
-            tab: InTab::here(window, cx),
+            tab,
             shown: Shown::Start(None),
             known: HashMap::new(),
             composer: None,

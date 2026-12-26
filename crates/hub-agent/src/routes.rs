@@ -20,8 +20,8 @@ use hub_protocol::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUse,
         AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChooseForUse, ChooseModel, Computer, Content,
         Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords, HouseholdAutonomy, Ideas,
-        LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued,
-        Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor, Website,
+        InView, LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview,
+        Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
         computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
@@ -39,7 +39,7 @@ use uuid::Uuid;
 
 use crate::{
     Agents, Shared,
-    account::{self, Account},
+    account::{self, Account, Listener},
     answer,
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
     computers::NotDone,
@@ -117,6 +117,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/autonomy/household", put(choose_for_the_household))
         .route("/notifications", get(notifications))
         .route("/notifications/read", post(read_notifications))
+        .route("/in-view", put(looks_at))
         .route("/skills", get(list_skills))
         .route("/skills/history", post(skill_history))
         .route("/skills/go-back", post(skill_go_back))
@@ -368,9 +369,13 @@ async fn at_home(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiP
 type Events = Stream<KeepAliveStream<BoxStream<'static, Result<Sse, Infallible>>>>;
 
 async fn events(State(gate): State<Gate>, mine: Mine) -> Events {
+    let listener = Listener { account: mine.account.clone(), device: mine.who.device_id };
     let news = tokio_stream::wrappers::BroadcastStream::new(mine.account.listen());
-    // One that was too slow has missed something.
-    let news = news.map(|event| event.unwrap_or(AiEvent::Reload));
+    let news = news.map(move |event| {
+        let _listens = &listener;
+        // One that was too slow has missed something.
+        event.unwrap_or(AiEvent::Reload)
+    });
     tell_all(&gate, &mine, futures::stream::iter([AiEvent::Reload]).chain(news))
 }
 
@@ -1018,6 +1023,11 @@ async fn read_notifications(mine: Mine, read: Sent<Read>) -> Reply<()> {
     if !ids.is_empty() {
         mine.account.emit(AiEvent::NotificationsRead { ids });
     }
+    Ok(Json(()))
+}
+
+async fn looks_at(mine: Mine, now: Sent<InView>) -> Reply<()> {
+    mine.account.looks_at(mine.who.device_id, now?.conversation);
     Ok(Json(()))
 }
 

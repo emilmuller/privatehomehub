@@ -11,6 +11,8 @@ use gpui_kit::{
 };
 use keepawake::KeepAwake;
 
+use crate::is_screen_locked;
+
 /// Times are those of the clock on the wall, because the others stand still on some systems while the computer sleeps.
 struct Use {
     last: Cell<SystemTime>,
@@ -77,6 +79,14 @@ pub fn longest_pause(cx: &App) -> Duration {
         return Duration::ZERO;
     }
     used.pause.take().max(used.last.get().elapsed().unwrap_or_default())
+}
+
+/// Whether somebody is likely to look at the window in front, and not only left it open.
+pub fn is_somebody_here(cx: &App) -> bool {
+    const AWAY: Duration = Duration::from_secs(3 * 60);
+    let used = &cx.global::<InUse>().0;
+    let is_used = || used.last.get().elapsed().is_ok_and(|pause| pause < AWAY);
+    !is_screen_locked() && (used.going.borrow().iter().any(|one| one.is_use) || is_used())
 }
 
 /// Somebody has only just come.
