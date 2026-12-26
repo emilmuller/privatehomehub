@@ -23,8 +23,8 @@ use gpui_kit::{
     div, px,
 };
 use hub_app::{
-    Account, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, Seen, add_group, did_not_work, failure,
-    go_to_and, group_deeds, group_face, keep_in, online, show, words::capital,
+    Account, AskHub, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, Seen, add_group, did_not_work,
+    failure, go_to_and, group_deeds, group_face, keep_in, online, show, words::capital,
 };
 use hub_calendar_ui::{Everybody, next_for_everybody};
 use hub_client::Birthday;
@@ -397,23 +397,19 @@ impl People {
         self.trouble = None;
         let (session, born) = (Account::session(cx), self.born.read(cx).value().trim().to_owned());
         let invites = self.gets_account && cx.global::<Account>().me.role.is_in_charge();
-        let call = online(cx, async move { add(&session, &name, born).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.adding = false;
-                match answer {
-                    Ok(Some((person, born))) => {
-                        this.asks = false;
-                        this.invites = invites
-                            .then(|| (person.id, born.is_some_and(|born| is_young(born, ZonedDateTime::now().date()))));
-                        this.go(Here::Person(person.id), cx);
-                    }
-                    Ok(None) => this.trouble = Some(care::NO_DAY.into()),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(async move { add(&session, &name, born).await }, move |this, answer, cx| {
+            this.adding = false;
+            match answer {
+                Ok(Some((person, born))) => {
+                    this.asks = false;
+                    this.invites = invites
+                        .then(|| (person.id, born.is_some_and(|born| is_young(born, ZonedDateTime::now().date()))));
+                    this.go(Here::Person(person.id), cx);
                 }
-                cx.notify();
-            })
+                Ok(None) => this.trouble = Some(care::NO_DAY.into()),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

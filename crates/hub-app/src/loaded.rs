@@ -6,9 +6,9 @@ use hub_client::{Error, Session};
 use hub_ui::{Button, Notice, Tone, progress_ring};
 
 use crate::{
-    Account, failure,
+    Account, AskHub, failure,
     news::{Turns, fetch_again, on_news},
-    on_change, online,
+    on_change,
 };
 
 /// Changes that come so close to each other are one.
@@ -102,22 +102,18 @@ impl<T: Send + 'static> Loaded<T> {
         place: impl Fn(&mut V) -> &mut Self + 'static,
         call: impl Future<Output = Result<T, Error>> + Send + 'static,
     ) -> Task<()> {
-        let answer = online(cx, call);
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                match answer {
-                    Ok(value) => *place(this) = Self::Ready(value),
-                    Err(error) => {
-                        let words = failure(&error, cx);
-                        let place = place(this);
-                        if !matches!(place, Self::Ready(_)) {
-                            *place = Self::Failed(words);
-                        }
+        cx.ask(call, move |this, answer, cx| {
+            match answer {
+                Ok(value) => *place(this) = Self::Ready(value),
+                Err(error) => {
+                    let words = failure(&error, cx);
+                    let place = place(this);
+                    if !matches!(place, Self::Ready(_)) {
+                        *place = Self::Failed(words);
                     }
                 }
-                cx.notify();
-            });
+            }
+            cx.notify();
         })
     }
 

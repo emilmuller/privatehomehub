@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     path::Path,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
@@ -38,6 +38,7 @@ use hub_client::{
 use hub_pretend_mail::{PretendMail, Skills};
 use hub_server::Hub;
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
+use parking_lot::Mutex;
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -685,6 +686,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
     ("POST", "/connectors/{id}", &[], r#"{"name":"mine","audience":"home","rights":{"read":"allow"}}"#),
     ("POST", "/connectors/{id}/begin", &[], r#"{"port":47653}"#),
+    ("POST", "/packages/{id}/add", &[], r#"{"paths":["SKILL.md"],"audience":"private"}"#),
     ("PUT", "/places/{id}", &[], r#"{"audience":"home","name":"mine","address":"","latitude":1.0,"longitude":2.0}"#),
     (
         "POST",
@@ -1353,7 +1355,7 @@ impl Lived {
             tokio::time::sleep(Duration::from_secs(1)).await;
             for (name, (topics, listening)) in heard {
                 // The hub says for everyone that it works on something, but not on what.
-                let mut topics = topics.lock().unwrap().clone();
+                let mut topics = topics.lock().clone();
                 topics.retain(|topic| !["activity", "notices"].contains(&topic.as_str()));
                 if !topics.is_empty() {
                     found.push(format!("{name} hears of {topics:?} while {} saves private things", who.name));
@@ -1397,6 +1399,13 @@ impl Lived {
                 let (path, both) = (format!("/chats/{chat}/files/{}", file.id), format!("{chat} {}", file.id));
                 seen.add(path, "chats".into(), both.into());
             }
+        }
+        // The hub lists nowhere which skills somebody is looking at.
+        for (who, seen) in people.iter().zip(&mut seen) {
+            let skill = format!("---\nname: letters\ndescription: Writes letters\n---\nBegin with {}.", who.words[0]);
+            let package = who.session.open_package("SKILL.md", skill.into()).await.unwrap();
+            assert_eq!(package.skills[0].path, "SKILL.md");
+            seen.add(format!("/packages/{}", package.id), "packages".into(), serde_json::to_vec(&package).unwrap());
         }
         Self { hub, people, seen, talks, child, ways, asked, devices, _mail: mail }
     }
@@ -1636,7 +1645,7 @@ async fn nobody_gets_at_it_in_another_way() {
     lies_around("On the computer of the hub", hub.folder.path(), &[SAID]);
     assert!(!plain_in(hub.folder.path(), WORDS[0]).is_empty(), "the page about privacy says something else");
     // Whoever the assistant works for, a model never gets to see what is private to two people at once.
-    for request in asked.lock().unwrap().iter() {
+    for request in asked.lock().iter() {
         let words: Vec<&str> = WORDS.iter().copied().filter(|word| says(request, word)).collect();
         let is_somebody = people.iter().any(|who| words.iter().all(|word| who.words.contains(word)));
         if !is_somebody || says(request, SAID) {
@@ -1657,9 +1666,9 @@ fn nothing_was(found: Vec<String>) {
 /// Waits until nobody has heard of anything for a while.
 async fn until_quiet<'a>(all: impl Iterator<Item = &'a Arc<Mutex<BTreeSet<String>>>> + Clone) {
     for _ in 0..30 {
-        all.clone().for_each(|topics| topics.lock().unwrap().clear());
+        all.clone().for_each(|topics| topics.lock().clear());
         tokio::time::sleep(Duration::from_secs(3)).await;
-        if all.clone().all(|topics| topics.lock().unwrap().is_empty()) {
+        if all.clone().all(|topics| topics.lock().is_empty()) {
             return;
         }
     }
@@ -1674,7 +1683,7 @@ fn listens(session: &Session) -> (Arc<Mutex<BTreeSet<String>>>, tokio::task::Joi
         let topics = topics.clone();
         async move {
             while let Some(changed) = changes.next().await {
-                topics.lock().unwrap().extend(changed.topics.unwrap_or_else(|| vec!["everything".into()]));
+                topics.lock().extend(changed.topics.unwrap_or_else(|| vec!["everything".into()]));
             }
         }
     });

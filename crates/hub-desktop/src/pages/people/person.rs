@@ -7,7 +7,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, Fact as AccessFact, HomePeople, InTab, Loaded, Sign, Thing, failure, online,
+    AccessChip, Account, AskHub, Fact as AccessFact, HomePeople, InTab, Loaded, Sign, Thing, failure,
     words::{capital, until},
 };
 use hub_calendar_ui::{With, next_with};
@@ -141,17 +141,13 @@ impl Person {
         self.busy = true;
         self.trouble = None;
         let (session, id, is_child) = (Account::session(cx), self.id, self.is_child.unwrap_or(false));
-        let call = online(cx, async move { session.invite(id, is_child).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(link) => this.invite = Some(link),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.invite(id, is_child).await }, |this, answer, cx| {
+            this.busy = false;
+            match answer {
+                Ok(link) => this.invite = Some(link),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

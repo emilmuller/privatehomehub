@@ -1,27 +1,31 @@
-//! Signing in with a passkey. See [`hub_protocol::passkeys`] for how a hub without a name on the internet does that.
+//! Signing in with a passkey. See [`hub_protocol::passkeys`] for how a hub without a name on the internet does that, and
+//! how somebody gets in with a browser that nobody here knows.
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
+use anyhow::Context;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::StatusCode,
     routing::{get, patch, post},
 };
+use hub_crypto::{device::DevicePublicKey, passkey::challenge};
 use hub_live::To;
 use hub_protocol::{
-    HubKey, ProblemCode, SignedIn as SignedInReply, clean_name,
+    Bytes, HubKey, ProblemCode, SignedIn as SignedInReply, clean_name,
     passkeys::{
-        NewPasskeyFinish, NewPasskeyStarted, Passkey, PasskeyLoginFinish, PasskeyLoginStarted, RP_ID, RP_NAME,
-        RenamePasskey, origin,
+        BrowserLogin, CLOCKS_AGREE_WITHIN, NewPasskeyFinish, NewPasskeyStarted, PAGE_ORIGIN, Passkey, PasskeyAnswer,
+        PasskeyLoginFinish, PasskeyLoginStarted, RP_ID, RP_NAME, RenamePasskey, Whose, origin,
     },
 };
 use hub_vault::{FoundPasskey, NewPasskey};
 use hub_web::{ApiError, SignedIn};
+use jiff::Timestamp;
+use parking_lot::Mutex;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use uuid::Uuid;
@@ -50,18 +54,37 @@ pub fn router() -> Router<App> {
         .route("/auth/passkey/finish", post(login_finish))
 }
 
+/// All that a browser can ask for that nobody knows.
+pub fn for_browsers(app: &App) -> Router {
+    Router::new()
+        .nest("/v1", Router::new().route("/browser/passkey", post(browser_login)))
+        .fallback(async || ApiError::not_found())
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .with_state(app.clone())
+}
+
 /// Checks passkeys, and remembers what they were asked until they answer.
 pub struct Passkeys {
     checks: Webauthn,
+    /// Browsers sign for the page that they got, and not for this hub.
+    in_browsers: Webauthn,
+    browsers: Browsers,
     new: Waiting<(Uuid, PasskeyRegistration)>,
     logins: Waiting<DiscoverableAuthentication>,
 }
 
 impl Passkeys {
     pub fn new(hub: &HubKey) -> anyhow::Result<Self> {
-        let origin = Url::parse(&origin(hub))?;
-        let checks = WebauthnBuilder::new(RP_ID, &origin)?.rp_name(RP_NAME).timeout(PATIENCE).build()?;
-        Ok(Self { checks, new: Waiting::default(), logins: Waiting::default() })
+        let checks = |origin: &str| -> anyhow::Result<_> {
+            Ok(WebauthnBuilder::new(RP_ID, &Url::parse(origin)?)?.rp_name(RP_NAME).timeout(PATIENCE).build()?)
+        };
+        Ok(Self {
+            checks: checks(&origin(hub))?,
+            in_browsers: checks(PAGE_ORIGIN)?,
+            browsers: Browsers::default(),
+            new: Waiting::default(),
+            logins: Waiting::default(),
+        })
     }
 }
 
@@ -76,7 +99,7 @@ impl<T> Default for Waiting<T> {
 
 impl<T> Waiting<T> {
     fn add(&self, one: T) -> Result<Uuid, ApiError> {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = self.0.lock();
         all.retain(|_, (since, _)| since.elapsed() < PATIENCE);
         if all.len() >= 1_000 {
             return Err(slow_down());
@@ -87,9 +110,26 @@ impl<T> Waiting<T> {
     }
 
     fn take(&self, id: Uuid) -> Option<T> {
-        let one = self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+        let one = self.0.lock().remove(&id);
         one.filter(|(since, _)| since.elapsed() < PATIENCE).map(|(_, one)| one)
     }
+}
+
+/// Those that signed in with a [`BrowserLogin`], for as long as it could be used again.
+#[derive(Default)]
+struct Browsers(Mutex<HashMap<[u8; 32], Timestamp>>);
+
+impl Browsers {
+    fn is_new(&self, device: &DevicePublicKey, at: Timestamp) -> bool {
+        let mut all = self.0.lock();
+        all.retain(|_, at| fits(*at));
+        all.insert(device.thumbprint(), at).is_none()
+    }
+}
+
+/// Whether the clock of a browser may be right.
+fn fits(at: Timestamp) -> bool {
+    Timestamp::now().duration_since(at).abs() < CLOCKS_AGREE_WITHIN
 }
 
 fn no_passkey() -> ApiError {
@@ -125,7 +165,7 @@ async fn start_new(State(app): State<App>, me: SignedIn) -> Result<Json<NewPassk
     Ok(Json(NewPasskeyStarted {
         id: app.passkeys.new.add((me.user_id, state))?,
         challenge: asked.public_key.challenge.into(),
-        person: me.person_id,
+        user: Whose { person: me.person_id, hub: Some(app.away.name()) }.to_bytes(),
         username,
         name,
         known: known.into_iter().map(|known| known.credential_id).collect(),
@@ -189,7 +229,51 @@ async fn login_finish(
     Json(body): Json<PasskeyLoginFinish>,
 ) -> Result<Json<SignedInReply>, ApiError> {
     let state = app.passkeys.logins.take(body.login_id).ok_or_else(too_late)?;
-    let device = CheckedDevice::new(body.device)?;
+    let device = CheckedDevice::new(body.answer.device.clone())?;
+    let owner = check(&app, &app.passkeys.checks, state, body.answer).await?;
+    come_in(&app, owner, device.as_new()).await
+}
+
+/// The browser has made up the challenge itself, because it did not know yet which hub to ask for one.
+async fn browser_login(
+    State(app): State<App>,
+    Json(BrowserLogin { at, answer }): Json<BrowserLogin>,
+) -> Result<Json<SignedInReply>, ApiError> {
+    if !fits(at) {
+        return Err(ApiError::refused("The clock on this computer is wrong. Set the right time and try again"));
+    }
+    let device = CheckedDevice::new(answer.device.clone())?;
+    let checks = &app.passkeys.in_browsers;
+    let state = asked_itself(checks, challenge(device.key(), at)).map_err(ApiError::internal)?;
+    let owner = check(&app, checks, state, answer).await?;
+    if !app.passkeys.browsers.is_new(device.key(), at) {
+        return Err(no_passkey());
+    }
+    come_in(&app, owner, device.as_browser()).await
+}
+
+/// What the library would remember if it had asked for this challenge. It always makes up its own.
+fn asked_itself(checks: &Webauthn, challenge: [u8; 32]) -> anyhow::Result<DiscoverableAuthentication> {
+    let (_, state) = checks.start_discoverable_authentication()?;
+    let mut state = serde_json::to_value(state)?;
+    let asked = state.pointer_mut("/ast/challenge").context("the library remembers the challenge somewhere else")?;
+    *asked = serde_json::to_value(Bytes(challenge.to_vec()))?;
+    Ok(serde_json::from_value(state)?)
+}
+
+/// Who has proven to have one of their passkeys here.
+struct Owner {
+    user_id: Uuid,
+    /// Locked with the secret of this passkey, and not with the password.
+    wrapped_account_key: Vec<u8>,
+}
+
+async fn check(
+    app: &App,
+    checks: &Webauthn,
+    state: DiscoverableAuthentication,
+    body: PasskeyAnswer,
+) -> Result<Owner, ApiError> {
     let FoundPasskey { id, user_id, credential, wrapped_account_key } =
         app.vault.passkey(body.person, &body.credential_id.0).await?.ok_or_else(|| {
             tracing::info!("Somebody holds up a passkey that was removed or is for another home");
@@ -207,16 +291,22 @@ async fn login_finish(
             "signature": body.signature,
         },
     }))?;
-    let result =
-        app.passkeys.checks.finish_discoverable_authentication_v2(&answer, state, &credential).map_err(|error| {
-            tracing::warn!("Somebody holds up a passkey that is not right: {error}");
-            no_passkey()
-        })?;
+    let result = checks.finish_discoverable_authentication_v2(&answer, state, &credential).map_err(|error| {
+        tracing::warn!("Somebody holds up a passkey that is not right: {error}");
+        no_passkey()
+    })?;
     credential.update_credential(&result);
     app.vault.passkey_used(id, &serde_json::to_value(&credential).map_err(ApiError::internal)?).await?;
-    let token = app.vault.sign_in(user_id, device.as_new()).await?;
+    Ok(Owner { user_id, wrapped_account_key })
+}
+
+async fn come_in(
+    app: &App,
+    Owner { user_id, wrapped_account_key }: Owner,
+    device: hub_vault::NewDevice<'_>,
+) -> Result<Json<SignedInReply>, ApiError> {
+    let token = app.vault.sign_in(user_id, device).await?;
     app.live.tell(To::User(user_id), PASSKEYS);
-    let Json(reply) = signed_in(&app, token).await?;
-    // Locked with the secret of this passkey, and not with the password.
+    let Json(reply) = signed_in(app, token).await?;
     Ok(Json(SignedInReply { wrapped_account_key: wrapped_account_key.into(), ..reply }))
 }

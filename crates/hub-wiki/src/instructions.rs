@@ -11,8 +11,6 @@
 //!   nobody has asked for it. Pages about somebody's mail and projects have no such lines, see
 //!   [`AppliesTo::is_only_by_people`].
 
-use std::sync::PoisonError;
-
 use futures::future::{BoxFuture, join_all};
 use hub_index::Audience;
 use hub_protocol::wiki::{AppliesTo, Instruction, Topic, WikiCard, WikiPage, WikiTopic};
@@ -55,12 +53,12 @@ pub struct Told {
 impl Wikis {
     /// From now on, people can give instructions for these as well.
     pub fn add_topics(&self, topics: std::sync::Arc<dyn Topics>) {
-        self.0.topics.write().unwrap_or_else(PoisonError::into_inner).push(topics);
+        self.0.topics.write().push(topics);
     }
 
     /// Everything that this person can give instructions for.
     pub async fn topics(&self, user: Uuid, person: Uuid) -> Vec<WikiTopic> {
-        let parts = self.0.topics.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let parts = self.0.topics.read().clone();
         let topics = join_all(parts.iter().map(|part| part.topics(user, person))).await;
         let there = topics.into_iter().filter_map(|topics| {
             topics.inspect_err(|error| tracing::error!("Some topics for instructions are missing: {error:#}")).ok()
@@ -153,9 +151,10 @@ impl Wiki {
         }
     }
 
+    /// The page that new instructions go to. What somebody else has written stays as it came.
     async fn row_about(&self, applies_to: &AppliesTo) -> Result<Option<PageRow>> {
         let query = format!(
-            "select {PAGE} from pages where gone_at is null and applies_to = $1
+            "select {PAGE} from pages where gone_at is null and applies_to = $1 and origin is null
              order by known_as = $2 desc, made_at limit 1"
         );
         let row = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(applies_to.to_string()).bind(GENERAL.to_lowercase());

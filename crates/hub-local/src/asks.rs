@@ -47,12 +47,14 @@ impl Tools {
             }
             Ask::Undo { folder, steps, again, anyway } => {
                 let first = steps.first().cloned();
+                let other = folders.freedom(Path::new(&folder)).is_none().then(|| folder.clone());
                 let undone = on_the_side(move || undo(&folders, history, &folder, &steps, again, anyway)).await?;
                 if let (Undone::Done(files), Some(step)) = (&undone, first)
                     && !files.is_empty()
                 {
                     let what = if again { "redone your changes to" } else { "undone your changes to" };
-                    let text = format!("The person has {what} {}.", files.join(", "));
+                    let place = other.map(|folder| format!(" in {folder}")).unwrap_or_default();
+                    let text = format!("The person has {what} {}{place}.", files.join(", "));
                     self.commands.happened(Happened::News(step.conversation, ComputerNews { text, now: false }));
                 }
                 told(undone)
@@ -194,7 +196,14 @@ fn undo(
     anyway: bool,
 ) -> Result<Undone, String> {
     let history = history.ok_or("Changes weren't recorded on this computer, so they can't be undone")?;
-    history.undo(&chosen(folders, folder)?, steps, again, anyway).map_err(|error| error.to_string())
+    let inside = chosen(folders, folder);
+    let folder = match &inside {
+        Ok(folder) => folder,
+        // The person has allowed it once for these.
+        Err(_) if history.were_in(Path::new(folder), steps) => Path::new(folder),
+        Err(why) => return Err(why.clone()),
+    };
+    history.undo(folder, steps, again, anyway).map_err(|error| error.to_string())
 }
 
 pub fn in_words(error: &io::Error) -> String {

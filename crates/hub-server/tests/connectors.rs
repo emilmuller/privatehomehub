@@ -130,7 +130,7 @@ async fn the_assistant_uses_what_somebody_has_connected() {
     assert!(opened.contains("Notebook__read_notes"), "{opened}");
     assert_eq!(say(&ai, chat, "What do I have to do?").await, "Water the plants");
     {
-        let seen = seen.lock().unwrap();
+        let seen = seen.lock();
         // The model knows from the start that there is one, and gets its tools and what it says once it is needed.
         assert!(seen[0].contains("a connector of the person, Notebook"), "{}", seen[0]);
         assert!(!seen[0].contains("Notebook__read_notes"));

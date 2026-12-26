@@ -17,9 +17,12 @@ fn main() {
     println!("cargo:rerun-if-changed=files");
     let packages = env::var_os(PACKAGES).filter(|folder| !folder.is_empty()).map(PathBuf::from);
     let here = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("cargo says where this is"));
-    let extras = sorted(&here.join("files"));
+    // A page has none of them yet.
+    let is_page = env::var("CARGO_CFG_TARGET_FAMILY").is_ok_and(|family| family == "wasm");
+    let extras = if is_page { vec![] } else { sorted(&here.join("files")) };
 
-    let mut list = format!("pub const APART: bool = {};\nstatic ALL: &[(&str, Place)] = &[\n", packages.is_some());
+    let is_apart = packages.is_some() || is_page;
+    let mut list = format!("pub const APART: bool = {is_apart};\nstatic ALL: &[(&str, Place)] = &[\n");
     for extra in &extras {
         let name = name(extra);
         let place = match &packages {

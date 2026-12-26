@@ -14,7 +14,7 @@ mod routes;
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex as QuickMutex, MutexGuard},
+    sync::Arc,
     time::Duration,
 };
 
@@ -26,6 +26,7 @@ use hub_live::{Live, To};
 use hub_protocol::updates::{Doing, LastUpdate, NewVersion, UPDATES, Updates as Overview};
 use hub_release::{Part, Release, Sealed, Source, version};
 use jiff::{SignedDuration, Timestamp, ToSpan, ZonedDateTime, civil::time, tz::TimeZone};
+use parking_lot::{Mutex as QuickMutex, MutexGuard};
 use tokio::sync::{Mutex, Notify};
 
 pub use routes::{open_router, router};
@@ -110,7 +111,7 @@ impl Updates {
     }
 
     fn now(&self) -> MutexGuard<'_, Now> {
-        self.0.now.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.now.lock()
     }
 
     fn change(&self, change: impl FnOnce(&mut Now)) {

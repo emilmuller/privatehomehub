@@ -5,11 +5,12 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use hub_crypto::{account::AccountKey, locker::Locker, secret::random_bytes};
 use hub_protocol::{Bytes, Circle, Era, HubKey, chats::*, known::More};
+use hub_tasks::Instant;
 use jiff::{SignedDuration, Timestamp};
 use openmls_traits::OpenMlsProvider;
 use serde::{Deserialize, Serialize};

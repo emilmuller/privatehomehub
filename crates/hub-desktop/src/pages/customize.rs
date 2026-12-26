@@ -5,7 +5,7 @@ use gpui_kit::{
 };
 use hub_activity_ui::Activity;
 use hub_add_ons_ui::AddOnsList;
-use hub_app::{Account, Loaded, Part, Section, Seen, arrange, arrangement, can_undo, failure, on_arrangement, online};
+use hub_app::{Account, AskHub, Loaded, Part, Section, Seen, arrange, arrangement, can_undo, failure, on_arrangement};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -165,20 +165,16 @@ impl Customizing {
         F: Future<Output = Result<Option<Uuid>, Error>> + Send + 'static,
     {
         self.trouble = None;
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(None) => {}
-                    Ok(Some(id)) => can_undo(move |session| async move { session.undo_customization(id).await }, cx),
-                    Err(error) => {
-                        this.just_now = Arrangement::default();
-                        this.trouble = Some(failure(&error, cx));
-                    }
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            match answer {
+                Ok(None) => {}
+                Ok(Some(id)) => can_undo(move |session| async move { session.undo_customization(id).await }, cx),
+                Err(error) => {
+                    this.just_now = Arrangement::default();
+                    this.trouble = Some(failure(&error, cx));
                 }
-                cx.notify();
-            })
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

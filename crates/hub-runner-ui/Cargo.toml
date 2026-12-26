@@ -16,6 +16,7 @@ hub-sealed.workspace = true
 hub-ui.workspace = true
 hub-words.workspace = true
 image.workspace = true
+parking_lot.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true

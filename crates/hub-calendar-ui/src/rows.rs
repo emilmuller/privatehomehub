@@ -9,13 +9,13 @@ use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
     ActiveStyle, Avatar, HomeTile, StyledText, TILE_ROW, Tick, high, region, smooth, tile_more, tile_name, tile_words,
 };
-use hub_views::calendar::ahead::{Found, date, details, done, in_view, near, tasks_of};
-use jiff::{Timestamp, ZonedDateTime, civil::Date};
+use hub_views::calendar::ahead::{Beside, Found, date, details, done, in_view, near, tasks_of};
+use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
-use crate::{layout, open_event, person::Everybody, tint::Tint};
+use crate::{open_event, person::Everybody, tint::Tint};
 
-/// Without this much room, an event says when it is below its name.
+/// With this much room, an event says when it is at the end of its row, and otherwise below its name.
 const TIME: Pixels = px(200.);
 /// With this much, it has the faces of who is there as well.
 const FACES: Pixels = px(280.);
@@ -30,28 +30,15 @@ pub(crate) fn event(
     cx: &App,
 ) -> Stateful<Div> {
     let style = cx.style();
+    let Beside { below, end } = Beside::of(&found, day, wide >= TIME, now, region());
     let Found { occurrence, title, color, people, .. } = found;
-    let clock = |at: Timestamp| region().time(now.time_zone().to_datetime(at).time());
-    let is_long = layout::is_bar(&occurrence);
-    let is_on = !is_long && occurrence.starts_at <= now.timestamp();
-    let time = match () {
-        () if is_long => "All day".to_owned(),
-        () if is_on => "Now".to_owned(),
-        () => clock(occurrence.starts_at),
-    };
-    let until = (!is_long && done(&occurrence).is_none()).then(|| format!("Until {}", clock(occurrence.ends_at)));
-    let place = Some(occurrence.location.clone()).filter(|place| !place.is_empty() && title == occurrence.title);
-    let place = place.map(|place| place.lines().next().unwrap_or_default().to_owned());
-    let place = place.filter(|_| !is_on);
-    let (more, end) = match wide >= TIME {
-        true => (day.map(|day| near(day, now.date())).or(place).or(until).unwrap_or_default(), Some(time.clone())),
-        false => ([Some(time.clone()), place].into_iter().flatten().collect::<Vec<_>>().join("  ·  "), None),
-    };
+    let label = [Some(title.clone()), end.clone(), Some(below.clone()).filter(|below| !below.is_empty())];
+    let label = label.into_iter().flatten().collect::<Vec<_>>();
     let end = end.map(|time| div().flex_none().text_note(&style).child(time));
     div()
         .id(("event", index))
         .role(Role::Link)
-        .aria_label(format!("{title}. {time}. {more}"))
+        .aria_label(label.join(". "))
         .flex()
         .flex_none()
         .items_center()
@@ -64,7 +51,7 @@ pub(crate) fn event(
         .active(|this| this.bg(style.colors.subtle_pressed))
         .on_click(open(&occurrence))
         .child(edge(&color, cx))
-        .child(tile_words(title, more, cx))
+        .child(tile_words(title, below, cx))
         .children((wide >= FACES).then(|| faces(&people, 3)).flatten())
         .children(end)
 }

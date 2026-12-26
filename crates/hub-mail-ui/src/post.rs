@@ -6,8 +6,8 @@ use std::{
 
 use gpui_kit::{App, ClipboardItem, Context, Entity, Task};
 use hub_app::{
-    About, Account, Deed, Front, Live, LiveAbout, Loaded, Nudge, Says, Turns, did_not_work, end_live, gone, keep, line,
-    nudge, on_change, online, online_aside, set_badge, show_live, shows_live, went_wrong, words::many,
+    About, Account, AskHub, Deed, Front, Live, LiveAbout, Loaded, Nudge, Says, Turns, did_not_work, end_live, gone,
+    keep, line, nudge, on_change, online, online_aside, set_badge, show_live, shows_live, went_wrong, words::many,
 };
 use hub_client::Session;
 use hub_client::protocol::{
@@ -232,19 +232,18 @@ impl Post {
         self.drafts.retain(|draft| !drafts.contains(&draft.id));
         cx.notify();
         let (session, all) = (Account::session(cx), drafts.clone());
-        let answer = online(cx, async move {
-            for id in all {
-                match session.remove_mail_draft(id).await {
-                    // Somebody deleted it on another device a moment ago.
-                    Err(error) if error.is_not_found() => {}
-                    answer => answer?,
+        cx.ask(
+            async move {
+                for id in all {
+                    match session.remove_mail_draft(id).await {
+                        // Somebody deleted it on another device a moment ago.
+                        Err(error) if error.is_not_found() => {}
+                        answer => answer?,
+                    }
                 }
-            }
-            Ok(())
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| match answer {
+                Ok(())
+            },
+            |this, answer, cx| match answer {
                 Ok(()) => {
                     this.deleted.extend(drafts.iter().map(|id| (*id, true)));
                     let back = async move |session: Session| {
@@ -260,8 +259,8 @@ impl Post {
                     did_not_work("Couldn't delete the draft.", &error, cx);
                     this.load_drafts(cx);
                 }
-            });
-        })
+            },
+        )
         .detach();
     }
 

@@ -2,7 +2,7 @@ use std::{collections::HashSet, rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Context, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, words::until};
+use hub_app::{Account, AskHub, Loaded, failure, words::until};
 use hub_client::protocol::homes::{HomeInvitation, Homes, OtherHome};
 use hub_ui::{
     ActiveStyle, Button, Copyable, FormGroup, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, home_sign,
@@ -60,17 +60,13 @@ impl Invite {
         }
         (self.is_busy, self.trouble) = (true, None);
         let (session, find) = (Account::session(cx), self.found.iter().copied().collect());
-        let call = online(cx, async move { session.invite_home(find).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok(invitation) => this.invitation = Some(invitation),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.invite_home(find).await }, |this, answer, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok(invitation) => this.invitation = Some(invitation),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

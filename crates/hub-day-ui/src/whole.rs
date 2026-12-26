@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, SharedString, Task, Window, div, px,
 };
-use hub_app::{AccessChip, Account, Fact, Loaded, Section, Seen, can_undo, failure, keep_in, online};
+use hub_app::{AccessChip, Account, AskHub, Fact, Loaded, Section, Seen, can_undo, failure, keep_in, online};
 use hub_chat_ui::levels::Levels;
 use hub_client::protocol::{
     Audience,
@@ -114,19 +114,15 @@ impl Whole {
     fn check(&mut self, cx: &mut Context<Self>) {
         (self.is_checking, self.checked) = (true, None);
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.look_around().await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_checking = false;
-                this.checked = match answer {
-                    // It is above as soon as the assistant knows more about it.
-                    Ok(looked) if looked.found => None,
-                    Ok(_) => Some("No new suggestions".into()),
-                    Err(error) => Some(failure(&error, cx)),
-                };
-                cx.notify();
-            });
+        cx.ask(async move { ai.look_around().await }, |this, answer, cx| {
+            this.is_checking = false;
+            this.checked = match answer {
+                // It is above as soon as the assistant knows more about it.
+                Ok(looked) if looked.found => None,
+                Ok(_) => Some("No new suggestions".into()),
+                Err(error) => Some(failure(&error, cx)),
+            };
+            cx.notify();
         })
         .detach();
         cx.notify();
