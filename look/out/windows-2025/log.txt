@@ -21,3 +21,5 @@
 ?? build.log
 17:20:29 did 2-app.ps1: 0
 ?? build.log
+17:21:01 did 3-on.ps1: 0
+?? build.log
