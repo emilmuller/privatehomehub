@@ -1,9 +1,10 @@
 use gpui_kit::component::input::{Input, InputContentType, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, ElementId, Entity, Focusable, Pixels, SharedString, Window, div, px};
+use gpui_kit::{App, Context, ElementId, Entity, Focusable, Pixels, SharedString, Window, div, px, transparent_black};
 
 use crate::{
-    ActiveStyle, Icon, Style, StyledText,
+    ActiveStyle, Icon, OnGlass, Style, StyledText,
+    glass::capsule,
     motion::{Late, Warm, blend},
     smooth,
 };
@@ -21,6 +22,7 @@ pub struct Field {
     disabled: bool,
     bare: bool,
     large: bool,
+    in_toolbar: bool,
     on_photo: Option<SharedString>,
 }
 
@@ -37,6 +39,7 @@ impl Field {
             disabled: false,
             bare: false,
             large: false,
+            in_toolbar: false,
             on_photo: None,
         }
     }
@@ -56,6 +59,12 @@ impl Field {
     pub fn large(mut self) -> Self {
         self.large = true;
         self
+    }
+
+    /// For the search on a [`Toolbar`](crate::Toolbar). It floats there like the tools beside it.
+    pub fn in_toolbar(mut self) -> Self {
+        self.in_toolbar = true;
+        self.bare()
     }
 
     /// For a page that is dark by day too, because it shows a photo. `placeholder` stands there while it is empty, in place
@@ -103,17 +112,26 @@ impl RenderOnce for Field {
         let c = &style.colors;
         let focused = self.state.focus_handle(cx).is_focused(window);
         let failed = self.error.is_some();
-        let height = style.metrics.control_height + if self.bare && !self.large { px(0.) } else { px(4.) };
-        let radius = style.metrics.control_radius;
+        let height = match () {
+            () if self.in_toolbar => style.metrics.tool_height,
+            () if self.bare && !self.large => style.metrics.control_height,
+            () => style.metrics.control_height + px(4.),
+        };
         // Whoever has found something wants to see everything again.
         let is_search = self.icon == Some(Icon::Search);
+        // A place to search is round at both ends, so that it is told from a field of a form.
+        let radius = if is_search || self.in_toolbar { height / 2. } else { style.metrics.control_radius };
         if is_search {
             self.state.update(cx, |state, _| state.set_clean_on_escape(true));
         }
         let state = self.state.clone();
         let id = ElementId::from(("field", self.state.entity_id()));
         let line = if failed { c.critical } else { c.accent };
-        let (rest, lit) = ((c.field, c.field_edge), (c.field_focused, line));
+        let (rest, lit) = match self.in_toolbar {
+            // The glass is its ground.
+            true => ((transparent_black(), transparent_black()), (transparent_black(), line)),
+            false => ((c.field, c.field_edge), (c.field_focused, line)),
+        };
 
         let input = Input::new(&self.state)
             .appearance(false)
@@ -129,6 +147,7 @@ impl RenderOnce for Field {
             .text_color(c.text)
             .letters(style.metrics.body);
 
+        let glass = self.in_toolbar.then(|| capsule(radius));
         let control = div()
             .id(id.clone())
             .relative()
@@ -137,15 +156,13 @@ impl RenderOnce for Field {
             .gap(px(8.))
             .h(height)
             .w_full()
-            .px(px(10.))
+            .px(px(if self.in_toolbar { 12. } else { 10. }))
             .rounded(radius)
+            .when_some(glass, |this, glass| this.on_glass(glass))
             .border_1()
             .text_body(&style)
             .on_click(move |_, window, cx| state.update(cx, |state, cx| state.focus(window, cx)))
-            .children(
-                self.icon
-                    .map(|icon| icon.size(px(16.)).text_color(if focused { c.accent_text } else { c.text_secondary })),
-            )
+            .children(self.icon.map(|icon| icon.size(px(16.)).relative().plain().text_color(c.text_secondary)))
             .child(div().relative().flex().items_center().flex_1().min_w_0().h_full().child(input).children(
                 placeholder.map(|words| {
                     let words = div().truncate().text_color(c.text_tertiary).child(words);

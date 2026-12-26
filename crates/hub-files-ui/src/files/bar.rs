@@ -1,20 +1,20 @@
-//! The top of the page: back, forward, up, the path, which can be clicked and typed, and the search. And the line at the
-//! bottom.
+//! The top of the page: back, forward, the name of the folder, the tools and the search. And the line at the bottom,
+//! with the path.
 
 use gpui_kit::component::input::{Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, Entity, ExternalPaths, Role, SharedString, Subscription, Window,
-    deferred, div, px,
+    AnyElement, App, ClickEvent, Context, Entity, ExternalPaths, Role, SharedString, Subscription, Window, deferred,
+    div, px,
 };
 use hub_app::{DraggedFiles, go_to, seen_by_icon, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind};
 use hub_ui::{
-    ActiveStyle, Button, Field, FileIcon, Icon, OnGlass, Picked, StyledText, Toolbar, glass, high, is_searching, menu,
-    open_menu, page_width, status_bar, wide,
+    ActiveStyle, Button, Colors, Field, FileIcon, Icon, OnGlass, Picked, StyledText, Toolbar, Tools, glass, high,
+    is_searching, list_folds, open_menu, status_bar, wide,
 };
 
-use super::{Explorer, keys::keys, places::Where, spans, things};
+use super::{Explorer, keys::keys, places::Where, things};
 
 /// The path while somebody types it.
 pub struct Typing {
@@ -27,118 +27,110 @@ pub struct Typing {
 
 /// With less room than this, the search is only a button.
 const ROOM_FOR_SEARCH: f32 = 640.;
-/// With less, only the way back is a button. The path leads up as well, and the mouse and the keys go forward.
-const ROOM_FOR_WAYS: f32 = 480.;
-
-/// What the search takes of the room while nobody uses it.
-fn search_width(room: f32) -> f32 {
-    if room < wide(ROOM_FOR_SEARCH).as_f32() { 40. } else { (room * 0.26).clamp(172., 340.) }
-}
+/// With less, the line at the bottom has only the path and how much there is.
+const ROOM_FOR_ALL_BELOW: f32 = 620.;
 
 impl Explorer {
-    /// How to get somewhere: back, forward, up, the path, and the search.
+    /// The ways back and forward, the name of what is shown, what can be done here, and the search.
     pub fn toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Toolbar {
-        let room = if spans(cx) { page_width(window, cx).as_f32() } else { self.whole_room(window, cx) };
-        let up = self.folders.read(cx).up(&self.here).is_some();
+        let room = self.whole_room(window, cx);
         let step = |id: &'static str, icon: &'static str, name: &str, able: bool| {
             Button::icon_only(id, Icon::Named(icon), name.to_owned()).disabled(!able)
         };
-        let ways = div().flex().flex_none().occlude().ml(px(-8.)).child(
-            step("back", "back", &format!("Back ({})", keys("Alt+Left")), !self.back.is_empty())
-                .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
-        );
-        let ways = match room < wide(ROOM_FOR_WAYS).as_f32() {
-            true => ways,
-            false => ways
-                .child(
-                    step("ahead", "forward", &format!("Forward ({})", keys("Alt+Right")), !self.ahead.is_empty())
-                        .on_click(cx.listener(|this, _, window, cx| this.go_ahead(window, cx))),
-                )
-                .child(
-                    step("up", "up-level", &format!("Up ({})", keys("Alt+Up")), up)
-                        .on_click(cx.listener(|this, _, window, cx| this.go_up(window, cx))),
-                ),
-        };
-        let path = div().flex_1().min_w_0().occlude().child(self.path(room, cx));
-        // It takes whatever the search leaves.
-        let lead = div()
-            .flex()
-            .flex_grow(1000.)
-            .flex_basis(px(0.))
-            .min_w_0()
-            .items_center()
-            .gap(px(6.))
-            .child(ways)
-            .child(path);
-        // With little room the search is a button, and takes the place of the path while somebody uses it.
+        let ways = Tools::new()
+            .tool(
+                step("back", "back", &format!("Back ({})", keys("Alt+Left")), !self.back.is_empty())
+                    .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
+            )
+            .tool(
+                step("ahead", "forward", &format!("Forward ({})", keys("Alt+Right")), !self.ahead.is_empty())
+                    .on_click(cx.listener(|this, _, window, cx| this.go_ahead(window, cx))),
+            );
+        // With little room the search is a button, and takes the place of the rest while somebody uses it.
         let (is_tight, is_searching) = (room < wide(ROOM_FOR_SEARCH).as_f32(), is_searching(&self.search, window, cx));
-        let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
-        // What can be done here comes below, and belongs to it.
-        let toolbar = Toolbar::new("").inner().places("Folders");
-        match (is_tight, is_searching) {
-            (true, false) => {
-                let find = cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.search.update(cx, |search, cx| search.focus(window, cx));
-                });
-                toolbar.lead(lead).right(Button::icon_only("search", Icon::Search, "Search all files").on_click(find))
-            }
-            (true, true) => toolbar.lead(div().flex_grow(1000.).flex_basis(px(0.)).min_w_0().occlude().child(search)),
-            (false, _) => toolbar.lead(lead).right(div().w(px(search_width(room))).child(search)),
+        let search = Field::new(&self.search, "Search").in_toolbar().icon(Icon::Search);
+        let across = || div().flex_grow(1000.).flex_basis(px(0.)).min_w_0().occlude();
+        if is_tight && is_searching {
+            return Toolbar::new("").inner().places("Folders").lead(across().child(search));
         }
+        if let Some(typing) = &self.typing {
+            let path = across().child(self.typed(typing, cx));
+            let lead = div().flex().flex_grow(1000.).flex_basis(px(0.)).min_w_0().items_center().gap(px(8.));
+            return Toolbar::new("").inner().places("Folders").lead(lead.child(ways).child(path));
+        }
+        // The name opens the list of folders where that has no room of its own.
+        let toolbar = Toolbar::new(self.folders.read(cx).name(&self.here)).inner();
+        let toolbar = match list_folds(window, cx) {
+            true => toolbar,
+            false => toolbar.lead(ways).on_title("Enclosing folders", cx.listener(Self::open_way)),
+        };
+        let toolbar = self.with_tools(toolbar, room, cx);
+        if is_tight {
+            let find = cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.search.update(cx, |search, cx| search.focus(window, cx));
+            });
+            let find = Button::icon_only("search", Icon::Search, "Search all files").on_click(find);
+            return toolbar.right(Tools::new().tool(find));
+        }
+        toolbar.right(div().w(px((room * 0.24).clamp(168., 260.))).child(search))
     }
 
-    /// Where somebody is. Every step leads there, the arrows between them list what else is there, and a click next to
-    /// them lets one type.
+    /// Lists the folders around this one, the nearest first.
+    fn open_way(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let mut way = self.folders.read(cx).way_to(&self.here);
+        way.reverse();
+        let name = |place: &Where| Picked::from(self.folders.read(cx).name(place)).icon(place.icon());
+        let mut options: Vec<Picked> = way.iter().map(name).collect();
+        options.push(Picked::from("Go to folder").icon(Icon::Named("forward")).keys(keys("Ctrl+L")).divided());
+        let page = cx.weak_entity();
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+            let _ = page.update(cx, |page, cx| match way.get(index) {
+                Some(place) => page.go(place.clone(), window, cx),
+                None => page.start_typing(window, cx),
+            });
+        };
+        open_menu(event.position(), options, pick, window, cx);
+    }
+
+    /// Where somebody is. Every step leads there, and takes what is dropped on it.
     fn path(&self, room: f32, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(typing) = &self.typing {
-            return self.typed(typing, cx);
-        }
         let style = cx.style();
         let c = style.colors.clone();
         let folders = self.folders.read(cx);
-        let way: Vec<(Where, SharedString)> = folders
-            .way_to(&self.here)
-            .into_iter()
-            .map(|place| (folders.name(&place), place))
-            .map(|(n, p)| (p, n))
-            .collect();
+        let way = folders.way_to(&self.here);
+        let way: Vec<(Where, SharedString)> =
+            way.into_iter().map(|place| (place.clone(), folders.name(&place))).collect();
         let last = way.len() - 1;
         // The first steps go when it becomes too long, but never the last one.
         let letters = |steps: &[(Where, SharedString)]| -> f32 {
-            steps.iter().map(|(_, name)| (name.chars().count() as f32 * 7. + 40.).min(200.)).sum()
+            steps.iter().map(|(_, name)| (name.chars().count() as f32 * 6. + 46.).min(200.)).sum()
         };
-        // What the buttons and the search around it leave.
-        let room = room - search_width(room) - 220.;
         let hidden = (0..last).find(|from| letters(&way[*from..]) < room).unwrap_or(last);
-        let icon = way[0].0.icon();
-        let more = (hidden > 0).then(|| {
-            let hidden = way[..hidden].to_vec();
-            let options = hidden.iter().rev().map(|(_, name)| Picked::from(name.clone()).icon(Icon::Folder)).collect();
-            let page = cx.weak_entity();
-            let trigger = Button::icon_only("more-steps", Icon::More, "More folders");
-            menu("more-steps-menu", trigger, Anchor::TopLeft, options, move |index, window, cx| {
-                let place = hidden[hidden.len() - 1 - index].0.clone();
-                let _ = page.update(cx, |page, cx| page.go(place, window, cx));
-            })
-        });
+        let more = (hidden > 0).then(|| div().flex_none().child("…").child(chevron(&c)));
         let mut steps: Vec<AnyElement> = Vec::new();
-        for (depth, (place, name)) in way.iter().enumerate().skip(hidden) {
-            let target = self.folders.read(cx).target(place);
-            let (to, for_arrow) = (place.clone(), place.clone());
+        for (depth, (place, name)) in way.into_iter().enumerate().skip(hidden) {
+            let target = self.folders.read(cx).target(&place);
+            let icon = match &place {
+                Where::Folder(_) => FileIcon::folder().size(px(14.)).into_any_element(),
+                place => place.icon().size(px(13.)).into_any_element(),
+            };
             let step = div()
                 .id(("step", depth))
+                .flex()
                 .flex_shrink(if depth == last { 0. } else { 1. })
+                .items_center()
+                .gap(px(5.))
                 .min_w(px(24.))
                 .max_w(px(200.))
-                .px(px(6.))
-                .h(high(22.))
-                .flex()
-                .items_center()
-                .rounded(px(4.))
-                .text_body(&style)
+                .px(px(5.))
+                .h(high(20.))
+                .rounded_full()
                 .role(Role::Link)
-                .hover(|this| this.bg(c.subtle_hover))
-                .when(depth < last, |this| this.text_color(c.text_secondary))
+                .when(depth == last, |this| this.text_color(c.text))
+                .when(depth < last, |this| {
+                    this.hover(|this| this.bg(c.subtle_hover).text_color(c.text))
+                        .on_click(cx.listener(move |this, _, window, cx| this.go(place.clone(), window, cx)))
+                })
                 .when_some(target, |this, target| {
                     let (glow, text) = (c.selected, c.accent_text);
                     this.drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(glow).text_color(text))
@@ -150,68 +142,15 @@ impl Explorer {
                             this.bring(paths.paths().to_vec(), target, cx);
                         }))
                 })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    // The last one is where somebody is already, so they want to type.
-                    if to == this.here { this.start_typing(window, cx) } else { this.go(to.clone(), window, cx) }
-                }))
-                .child(div().truncate().child(name.clone()));
-            steps.push(step.into_any_element());
-            if self.folders.read(cx).inside(place).is_empty() {
-                continue;
+                .child(div().flex_none().child(icon))
+                .child(div().min_w_0().truncate().child(name));
+            if depth > hidden {
+                steps.push(chevron(&c).into_any_element());
             }
-            let arrow = div()
-                .id(("inside", depth))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(20.))
-                .rounded(px(4.))
-                .hover(|this| this.bg(c.subtle_hover))
-                .child(Icon::ChevronRight.size(px(12.)).text_color(c.text_tertiary))
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_inside(&for_arrow, event, window, cx);
-                }));
-            steps.push(arrow.into_any_element());
+            steps.push(step.into_any_element());
         }
-        div()
-            .id("path")
-            .flex()
-            .items_center()
-            .w_full()
-            .h(style.metrics.control_height)
-            .pl(px(9.))
-            .pr(px(4.))
-            .rounded(style.metrics.control_radius)
-            .border_1()
-            .border_color(c.field_edge)
-            .bg(c.field)
-            .overflow_hidden()
-            .on_click(cx.listener(|this, _, window, cx| this.start_typing(window, cx)))
-            .child(icon.size(px(16.)).flex_none().mr(px(3.)).text_color(c.text_secondary))
-            .children(more)
-            .children(steps)
-            .into_any_element()
-    }
-
-    /// Lists the folders in a step of the path.
-    fn open_inside(&mut self, place: &Where, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        const MOST: usize = 24;
-        let folders = self.folders.read(cx);
-        let ids: Vec<Where> = folders.inside(place).iter().take(MOST).map(|id| Where::Folder(*id)).collect();
-        let way = folders.way_to(&self.here);
-        let option = |place: &Where| {
-            let icon = if way.contains(place) { Icon::Check } else { Icon::Folder };
-            Picked::from(folders.name(place)).icon(icon)
-        };
-        let options = ids.iter().map(option).collect();
-        let page = cx.weak_entity();
-        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            let _ = page.update(cx, |page, cx| page.go(ids[index].clone(), window, cx));
-        };
-        open_menu(event.position(), options, pick, window, cx);
+        let path = div().id("path").flex().flex_1().min_w_0().items_center().gap(px(1.)).ml(px(-5.));
+        path.overflow_hidden().children(more).children(steps).into_any_element()
     }
 
     pub fn start_typing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -353,7 +292,7 @@ impl Explorer {
                 cx.stop_propagation();
                 this.complete(window, cx);
             }))
-            .child(Field::new(&typing.input, "Path").bare().icon(Icon::Folder))
+            .child(Field::new(&typing.input, "Path").in_toolbar().icon(Icon::Folder))
             .children(list)
             .into_any_element()
     }
@@ -372,21 +311,27 @@ impl Explorer {
         });
     }
 
-    /// How much there is, how much of it is chosen, and what was just done.
-    pub fn status(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The path, what was just done, who can see what is here, how much there is and how much of it is chosen.
+    pub fn status(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let room = self.whole_room(window, cx);
+        let has_room = room >= wide(ROOM_FOR_ALL_BELOW).as_f32();
         let files = self.files();
         let size =
             |files: &mut dyn Iterator<Item = &File>| words::size(files.map(|file| file.size).sum::<u64>() as i64);
-        let chosen = (!self.chosen.is_empty()).then(|| {
-            let bytes = size(&mut files.iter().filter(|file| self.chosen.contains(&file.id)));
+        let count = match self.chosen.len() {
+            0 => things(files.len()),
             // Nobody knows how large folders are.
-            match files.iter().any(|file| file.kind == FileKind::Folder && self.chosen.contains(&file.id)) {
-                true => format!("{} selected", self.chosen.len()),
-                false => format!("{} selected, {bytes}", self.chosen.len()),
+            some if files.iter().any(|file| file.kind == FileKind::Folder && self.chosen.contains(&file.id)) => {
+                format!("{some} of {} selected", files.len())
             }
-        });
-        // Whoever puts something here wants to know who finds it.
-        let space = self.folders.read(cx).target(&self.here).map(|target| target.space);
+            some => {
+                let bytes = size(&mut files.iter().filter(|file| self.chosen.contains(&file.id)));
+                format!("{some} of {} selected, {bytes}", files.len())
+            }
+        };
+        // Whoever puts something here wants to know who finds it. At the top the path says that already.
+        let tells = has_room && !matches!(self.here, Where::Top(_));
+        let space = self.folders.read(cx).target(&self.here).filter(|_| tells).map(|target| target.space);
         let seen = space.map(|space| {
             let icon = seen_by_icon(space).size(px(13.)).flex_none();
             let whom = div().min_w_0().truncate().child(seen_by_whom(space, cx));
@@ -395,7 +340,7 @@ impl Explorer {
         let said = self.said.clone().map(|words| div().min_w_0().truncate().child(words));
         let more = match self.here {
             Where::Trash => Some(div().child("Items are deleted after 30 days.").into_any_element()),
-            Where::Top(_) => {
+            Where::Top(_) if has_room => {
                 let link = word("to-photos", "Photos", |_, _, cx| go_to("photos", cx), cx);
                 Some(
                     div()
@@ -408,16 +353,21 @@ impl Explorer {
             }
             _ => None,
         };
+        // What is beside the path leaves it a good half.
         status_bar(cx)
-            .child(div().flex_none().child(things(files.len())))
-            .children(chosen.map(|chosen| div().flex_none().child(chosen)))
-            .children(seen)
-            .child(div().flex_1())
+            .child(self.path(room * 0.5, cx))
             .children(match said {
                 Some(said) => Some(said.into_any_element()),
                 None => more,
             })
+            .children(seen)
+            .child(div().flex_none().child(count))
     }
+}
+
+/// Between two steps of the path.
+fn chevron(c: &Colors) -> impl IntoElement + use<> {
+    Icon::ChevronRight.size(px(10.)).flex_none().text_color(c.text_tertiary)
 }
 
 /// A word in the line at the bottom that does something.

@@ -28,8 +28,8 @@ use hub_client::{
 };
 use hub_talk_ui::Conversation;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, OnGlass, Picked, Platform, Scrolls, Style, StyledText, TitleBar,
-    details_row, floats, glass, high, menu_at,
+    ActiveStyle, Avatar, Button, Icon, Kind, OnGlass, Picked, Scrolls, Style, StyledText, TitleBar, details_row,
+    floats, glass, high, menu_at,
     motion::{Glide, Ramp, mix, spring},
     on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
 };
@@ -1235,7 +1235,6 @@ impl Viewer {
                 Icon::Heart.size(px(16.)).plain().text_color(white())
             })
             .when(hearts > 0, |this| this.child(div().text_body(&style).text_color(white()).child(hearts.to_string())));
-        let mac = style.platform == Platform::MacOs;
         let corner = window_menu_button(window, cx).filter(|_| self.alone && self.origin.y <= px(0.));
         let (title, detail) = match &photo.within {
             // When it was made nobody knows.
@@ -1254,7 +1253,7 @@ impl Viewer {
             .size_full()
             .items_center()
             .gap(px(8.))
-            .pl(px(if mac && self.origin.y <= px(0.) { 84. } else { 10. }))
+            .pl(px(0.))
             .pr(px(8.))
             .children(corner.map(|corner| tools(div()).child(corner)))
             .when(!self.alone, |this| {

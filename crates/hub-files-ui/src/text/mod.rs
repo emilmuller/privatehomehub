@@ -446,9 +446,10 @@ impl Reader {
                 let _ = this.update(cx, |this, cx| deeds[index](this, cx));
             })
         });
-        let tools = [edit.map(IntoElement::into_any_element), copy.map(IntoElement::into_any_element)];
-        let tools = tools.into_iter().flatten().chain(more.map(IntoElement::into_any_element));
-        tools.fold(Toolbar::new(self.name.clone()).detail(detail), Toolbar::right)
+        let toolbar = Toolbar::new(self.name.clone()).detail(detail);
+        let toolbar = edit.into_iter().fold(toolbar, Toolbar::right);
+        let toolbar = copy.into_iter().fold(toolbar, Toolbar::right);
+        more.into_iter().fold(toolbar, Toolbar::right)
     }
 
     fn body(&self, window: &Window, cx: &Context<Self>) -> AnyElement {

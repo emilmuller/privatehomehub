@@ -8,7 +8,7 @@ use hub_client::protocol::{
     Audience,
     screens::{Screen, Twin},
 };
-use hub_ui::{Asked, Button, Icon, Sure, close_dialog, dialog_buttons, open_dialog};
+use hub_ui::{Asked, Button, Sure, close_dialog, dialog_buttons, open_dialog};
 use uuid::Uuid;
 
 use crate::own;
@@ -126,7 +126,7 @@ impl Render for Wish {
         let send = cx.listener(|this, _, window, cx| this.send(window, cx));
         div().flex().flex_col().gap(px(16.)).child(hub_ui::Field::new(&self.text, "What do you want to change?")).child(
             dialog_buttons(
-                Button::new("ask", "Ask the AI").icon(Icon::Assistant).primary().on_click(send),
+                Button::new("ask", "Ask the AI").primary().on_click(send),
                 Button::cancel("no").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,

@@ -41,6 +41,26 @@ pub fn by_night<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut C
     OnPhoto(content, |cx| Arc::new(cx.style().by_night(cx)))
 }
 
+/// Draws a row of the list that a window is about, such as the chats, the emails or the settings. The one where somebody
+/// is has the accent color, and everything in it gets the colors that read well there.
+pub fn main_row<V, E: IntoElement>(
+    is_here: bool,
+    cx: &mut Context<V>,
+    draw: impl FnOnce(&mut Context<V>) -> E,
+) -> AnyElement {
+    if !is_here {
+        return draw(cx).into_any_element();
+    }
+    let content = lend(&on_accent(cx), cx, |cx| draw(cx).into_any_element());
+    OnPhoto(content, on_accent).into_any_element()
+}
+
+fn on_accent(cx: &App) -> Arc<Style> {
+    let mut style = Style::clone(&cx.style());
+    style.colors = style.colors.on_selected();
+    Arc::new(style)
+}
+
 /// Draws something that opens over a photo and has a ground of its own, such as a menu. It gets the colours of the app
 /// back.
 pub(crate) fn off_photo<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App) -> E) -> OnPhoto {

@@ -225,7 +225,9 @@ impl AppearancePage {
         let words = match current {
             _ if !hub_ui::lets_through(cx) => "Transparency effects are turned off in the settings of this computer.",
             Transparency::Off => "Windows have a solid background.",
-            _ => "Blurs what's behind the window. The app itself never gets a picture of it.",
+            Transparency::High => "Pages and side lists show what's behind the window.",
+            Transparency::Medium => "Side lists show a hint of the colors behind the window, as on a Mac.",
+            Transparency::Low => "Side lists show very little of the colors behind the window.",
         };
         let pick = Segmented::new("transparency", &["High", "Medium", "Low", "Off"], selected, |index, _, cx| {
             look::set_transparency(ALL[index], cx);
@@ -269,7 +271,7 @@ impl AppearancePage {
         };
         // Its longer name takes two lines, and the samples would no longer be equally high.
         let own = ReadingFont::OWN.map(|(name, _)| (SharedString::from(name), name.trim_end_matches(" Next")));
-        let samples = [(style.own_font.clone(), "Default")].into_iter().chain(own).map(|(font, name)| {
+        let samples = [(style.own_font.clone(), "Standard")].into_iter().chain(own).map(|(font, name)| {
             let sample = div()
                 .flex_1()
                 .flex()
@@ -289,7 +291,7 @@ impl AppearancePage {
         let tiles = Pictured::new("reading-font", "Reading font", samples.collect(), selected, move |index, _, cx| {
             set(index.checked_sub(1).map(|place| ReadingFont::OWN[place].0.into()), cx);
         })
-        .notes(["Used in the whole app"].into_iter().chain(ReadingFont::OWN.map(|(_, about)| about)));
+        .notes(["Same as the rest of the app"].into_iter().chain(ReadingFont::OWN.map(|(_, about)| about)));
         let others = (!self.fonts.is_empty()).then(|| {
             let fonts = self.fonts.clone();
             let place = chosen.name.as_ref().and_then(|name| fonts.iter().position(|font| font == name));

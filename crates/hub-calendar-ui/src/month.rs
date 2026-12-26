@@ -286,7 +286,7 @@ fn day_cell(
         .h_full()
         .border_l_1()
         .border_color(c.divider)
-        .when(weekend || outside, |this| this.bg(c.subtle_pressed.opacity(0.6)))
+        .when(weekend || outside, |this| this.bg(c.subtle_hover.opacity(0.4)))
         .hover(|this| this.bg(c.subtle_hover))
         .when(day == page.day && !is_today, |this| this.bg(c.selected))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {

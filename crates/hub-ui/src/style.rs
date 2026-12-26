@@ -243,8 +243,9 @@ pub struct Metrics {
     /// How many times larger text is than usual, for what has sizes of its own, such as an email that somebody designed.
     pub text: f32,
     pub control_height: Pixels,
+    /// The same on a toolbar, where things float on a ground of their own.
+    pub tool_height: Pixels,
     pub control_radius: Pixels,
-    pub button_radius: Pixels,
     pub card_radius: Pixels,
     /// One line of a list.
     pub row_height: Pixels,
@@ -284,36 +285,27 @@ impl Letters {
 }
 
 impl Metrics {
-    /// As large and as round as the controls of the system, with text that is so many times larger.
+    /// The sizes of a Mac on every system, with text that is so many times larger.
     ///
-    /// `docs/reading.md` says where the sizes come from.
-    fn of(platform: Platform, text: f32) -> Self {
-        let [control, radius, card, row, title] = match platform {
-            Platform::Windows => [32., 4., 8., 34., 25.],
-            Platform::MacOs => [28., 6., 10., 30., 23.],
-            Platform::Gnome => [34., 8., 12., 36., 24.],
-        };
-        // The points of a Mac are smaller on most of its screens, but they are also looked at from closer.
-        let [caption, body, reading] = match platform {
-            Platform::Windows | Platform::Gnome => [[13., 18.], [15., 21.], [17., 26.]],
-            Platform::MacOs => [[12., 16.], [14., 20.], [16., 24.]],
-        }
-        .map(|[size, line]| Letters::of(size, line, text));
+    /// `docs/reading.md` says where the sizes of letters come from.
+    fn of(text: f32) -> Self {
+        let [caption, body, reading] =
+            [[12., 16.], [14., 20.], [16., 24.]].map(|[size, line]| Letters::of(size, line, text));
         Self {
             text,
-            control_height: grown(control, text),
-            control_radius: px(radius),
-            button_radius: px(radius),
-            card_radius: px(card),
-            row_height: grown(row, text),
-            title_bar_height: px(46.),
+            control_height: grown(30., text),
+            tool_height: grown(36., text),
+            control_radius: px(8.),
+            card_radius: px(14.),
+            row_height: grown(32., text),
+            title_bar_height: px(52.),
             fine: Letters::of(12., 16., text),
             caption,
             body,
             reading,
-            subtitle: Letters::of(17., 24., text),
+            subtitle: Letters::of(16., 22., text),
             code: Letters::of(13., 20., text),
-            title: grown(title, text),
+            title: grown(23., text),
             display: grown(48., text),
             measure: (reading.size * 34.).round(),
         }
@@ -340,8 +332,6 @@ pub struct Style {
     /// What people write is in this one, see [`ReadingFont`].
     pub reading_font: SharedString,
     pub mono_font: SharedString,
-    /// The system's own font for window buttons, when it has one.
-    pub(crate) window_font: Option<SharedString>,
 }
 
 /// The style of the app, and the one that a part of a window has for itself while it is drawn.
@@ -373,17 +363,17 @@ pub(crate) fn lend<C: Borrow<App>, T>(style: &Arc<Style>, cx: &mut C, draw: impl
     drawn
 }
 
-/// Inter, which the app is written in everywhere but on a Mac. It comes closest to the font of macOS, which nobody may
-/// use on another system. The last three are drawn for large sizes.
-const FONTS: [&[u8]; 8] = [
+/// Inter, and how it is drawn for large sizes.
+const FONTS: [&[u8]; 9] = [
     include_bytes!("../fonts/Inter-Regular.ttf"),
     include_bytes!("../fonts/Inter-Medium.ttf"),
     include_bytes!("../fonts/Inter-SemiBold.ttf"),
     include_bytes!("../fonts/Inter-Bold.ttf"),
     include_bytes!("../fonts/Inter-Italic.ttf"),
+    include_bytes!("../fonts/InterDisplay-Light.ttf"),
     include_bytes!("../fonts/InterDisplay-Regular.ttf"),
-    include_bytes!("../fonts/InterDisplay-Medium.ttf"),
     include_bytes!("../fonts/InterDisplay-SemiBold.ttf"),
+    include_bytes!("../fonts/InterDisplay-Bold.ttf"),
 ];
 
 /// Those of [`ReadingFont::OWN`], also for whoever draws text without the framework.
@@ -484,12 +474,13 @@ impl Style {
         fonts: &[String],
     ) -> Self {
         let installed = |names: &[&'static str]| names.iter().copied().find(|name| fonts.iter().any(|f| f == name));
+        // A Mac has a font of its own, and only a Mac may have it. Inter was drawn after the same model.
         let is_mac = platform == Platform::MacOs;
-        let own =
-            |system: &[&'static str], own| SharedString::from(installed(system).filter(|_| is_mac).unwrap_or(own));
-        let text_font = own(&["SF Pro Text", ".AppleSystemUIFont"], "Inter");
+        let own = |names: &[&'static str]| installed(names).filter(|_| is_mac);
+        let text_font = SharedString::from(own(&["SF Pro Text", ".AppleSystemUIFont"]).unwrap_or("Inter"));
         // The same letters, drawn for large sizes.
-        let display_font = own(&["SF Pro Display", ".AppleSystemUIFont"], "Inter Display");
+        let display_font =
+            SharedString::from(own(&["SF Pro Display", ".AppleSystemUIFont"]).unwrap_or("Inter Display"));
         let mono = ["Cascadia Mono", "SF Mono", "Adwaita Mono", "Consolas", "Menlo", "DejaVu Sans Mono"];
         Self {
             platform,
@@ -499,16 +490,12 @@ impl Style {
             colors: Colors::new(platform, dark, accent, theme.tones.as_ref(), through),
             lead: lead(theme.tones.as_ref()),
             theme,
-            metrics: Metrics::of(platform, 1.),
+            metrics: Metrics::of(1.),
             reading_font: text_font.clone(),
             own_font: text_font.clone(),
             text_font,
             display_font,
             mono_font: installed(&mono).unwrap_or(".SystemUIFont").into(),
-            window_font: (platform == Platform::Windows)
-                .then(|| installed(&["Segoe Fluent Icons", "Segoe MDL2 Assets"]))
-                .flatten()
-                .map(SharedString::from),
         }
     }
 }
@@ -521,7 +508,7 @@ fn lead(tones: Option<&Tones>) -> Lead {
 impl Style {
     /// The same style with text that is so many times larger.
     fn with_text(self, scale: f32) -> Self {
-        Self { metrics: Metrics::of(self.platform, scale), ..self }
+        Self { metrics: Metrics::of(scale), ..self }
     }
 
     /// The same style with another font for reading, if this computer has it.
@@ -725,20 +712,16 @@ impl<T: Styled + Sized> StyledText for T {}
 mod tests {
     use super::*;
 
-    const PLATFORMS: [Platform; 3] = [Platform::Windows, Platform::MacOs, Platform::Gnome];
-
     /// `docs/reading.md` says why.
     #[test]
     fn text_is_large_enough_with_room_between_the_lines() {
-        for platform in PLATFORMS {
-            for text in [1., 1.15, 1.3, 1.5] {
-                let all = Metrics::of(platform, text);
-                for Letters { size, line } in [all.fine, all.caption, all.body, all.reading, all.subtitle, all.code] {
-                    assert!(size >= px(12.) && line >= size * 1.3, "{platform:?} at {text}: {size} in {line}");
-                }
-                assert!(all.reading.size > all.body.size && all.body.size > all.caption.size);
-                assert!(all.reading.line >= all.reading.size * 1.45, "{platform:?} at {text}");
+        for text in [1., 1.15, 1.3, 1.5] {
+            let all = Metrics::of(text);
+            for Letters { size, line } in [all.fine, all.caption, all.body, all.reading, all.subtitle, all.code] {
+                assert!(size >= px(12.) && line >= size * 1.3, "at {text}: {size} in {line}");
             }
+            assert!(all.reading.size > all.body.size && all.body.size > all.caption.size);
+            assert!(all.reading.line >= all.reading.size * 1.45, "at {text}");
         }
     }
 

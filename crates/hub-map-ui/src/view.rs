@@ -12,7 +12,7 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, canvas, div, point, px, quad, rgb, size,
 };
 use hub_map::{Lettering, Sight, Spot, Tile, World};
-use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, glass, progress_ring, raised, takes_steps};
+use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, capsule, progress_ring, raised, takes_steps};
 use uuid::Uuid;
 
 use crate::{
@@ -58,7 +58,8 @@ pub struct MapView {
     /// Only to look at.
     is_still: bool,
     covered: (f32, f32),
-    radius: Pixels,
+    /// Without one it goes up to the edges of a window.
+    radius: Option<Pixels>,
     /// How near it goes for a single marker.
     closest: f64,
     grabbed: Option<Point<Pixels>>,
@@ -131,7 +132,7 @@ impl MapView {
             leading: None,
             is_still: false,
             covered: (0., 0.),
-            radius: px(0.),
+            radius: Some(px(0.)),
             closest: 15.4,
             is_moved: false,
             click: Task::ready(()),
@@ -152,7 +153,13 @@ impl MapView {
     }
 
     pub fn rounded(mut self, radius: Pixels) -> Self {
-        self.radius = radius;
+        self.radius = Some(radius);
+        self
+    }
+
+    /// It goes up to the edges of the window, and its corners are those of the window.
+    pub fn whole_page(mut self) -> Self {
+        self.radius = None;
         self
     }
 
@@ -606,7 +613,7 @@ impl MapView {
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let sheet = || div().flex().flex_col().rounded(px(10.)).overflow_hidden().on_glass(glass(px(10.)).high(0.5));
+        let sheet = || div().flex().flex_col().rounded(px(18.)).overflow_hidden().on_glass(capsule(px(18.)));
         let button = |id: &'static str, icon: Icon, name: &'static str| {
             div()
                 .id(id)
@@ -615,7 +622,7 @@ impl MapView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(34.))
+                .size(px(36.))
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -777,7 +784,7 @@ impl Render for MapView {
                 }
             },
             move |bounds, (), window, _| {
-                let corners = Corners::all(radius);
+                let corners = Corners::all(radius.unwrap_or_default());
                 let flat = |color| quad(bounds, corners, color, px(0.), color, gpui_kit::BorderStyle::Solid);
                 window.paint_quad(flat(gpui_kit::Hsla::from(ground)));
                 let Some(frame) = frame else { return };
@@ -848,7 +855,7 @@ impl Render for MapView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .rounded(self.radius)
+            .rounded(self.radius.unwrap_or_default())
             .child(canvas(move |bounds, _, _| at_paint.set(bounds.origin), |_, _, _, _| {}).absolute().inset_0())
             .child(takes_steps())
             .child(map)

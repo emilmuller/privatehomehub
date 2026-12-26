@@ -101,7 +101,6 @@ pub struct Section {
     pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
     pub opens: Option<fn(&Reference, &App) -> Option<Go>>,
     pub size: (f32, f32),
-    pub tabbed: bool,
     pub comes_back: bool,
     pub find: Option<Find>,
     pub take: Option<fn(&[PathBuf], &mut App) -> Vec<Taker>>,
@@ -168,7 +167,6 @@ impl Section {
             things: None,
             opens: None,
             size: (1080., 740.),
-            tabbed: false,
             comes_back: false,
             find: None,
             take: None,
@@ -237,12 +235,6 @@ impl Section {
         self
     }
 
-    /// People often have several places of it open, so its window has a row of tabs from the start.
-    pub const fn tabbed(mut self) -> Self {
-        self.tabbed = true;
-        self
-    }
-
     /// It opens with what somebody saw there last, see [`Thing::comes_back`].
     pub const fn comes_back(mut self) -> Self {
         self.comes_back = true;
@@ -258,7 +250,6 @@ impl Section {
         open: impl Fn(&mut Window, &mut App) -> V + 'static,
     ) -> Thing {
         let thing = Thing::new(key, self.name, self.icon, self.size, open).whole();
-        let thing = if self.tabbed { thing.tabbed() } else { thing };
         if self.comes_back { thing.comes_back() } else { thing }
     }
 

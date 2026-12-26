@@ -33,8 +33,8 @@ use hub_day_ui::{Today, noticed_by};
 use hub_files_ui::{Shown, photos_of};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Order, Picked, Scrolls,
-    StyledText, Tone, Toolbar, chosen_bar, high, list_room, list_title, menu, motion::Rise, on_page, open_menu,
-    page_width, screen, screen_about, shortcut, side, smooth, with_bar,
+    StyledText, Tone, Toolbar, Tools, chosen_bar, high, list_room, list_title, main_row, menu, motion::Rise, on_page,
+    open_menu, page_width, screen, screen_about, shortcut, side, smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -387,7 +387,7 @@ impl ContactsPage {
             let here = this.selected(&shown).filter(|_| this.chosen.is_empty()).map(|contact| contact.id);
             let rows = shown.get(range).into_iter().flatten().map(|contact| {
                 let is_selected = here == Some(contact.id) || this.chosen.contains(&contact.id);
-                this.row(contact, is_selected, cx)
+                main_row(is_selected, cx, |cx| this.row(contact, is_selected, cx))
             });
             rows.collect::<Vec<_>>()
         });
@@ -414,7 +414,7 @@ impl ContactsPage {
             false => {
                 let add = Button::icon_only("add-contact", Icon::PersonAdd, "Add contact")
                     .on_click(|_, window, cx| add(window, cx));
-                list_title("Contacts", div().flex().gap(px(4.)).child(more).child(add), cx).into_any_element()
+                list_title("Contacts", Tools::new().tool(more).tool(add), cx).into_any_element()
             }
         };
         let rows: Vec<(Uuid, SharedString)> =
@@ -443,9 +443,9 @@ impl ContactsPage {
         let here = self.selected(shown).map(|contact| contact.id);
         let whole = div().size_full().flex().flex_col();
         let rest = whole.child(above.pt(px(12.))).child(div().flex_1().min_h_0().child(self.rows(shown, cx)));
-        // Beside another page, the list lies on one of its own already.
-        let rest = if is_alone { on_page(rest) } else { rest };
         let list = div().size_full().flex().flex_col().child(head).child(div().flex_1().min_h_0().child(rest));
+        // Beside another page, the list lies on one of its own already.
+        let list = if is_alone { on_page(list) } else { list };
         self.keys
             .over(list, rows, here.as_ref(), Self::keys(cx), cx)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {

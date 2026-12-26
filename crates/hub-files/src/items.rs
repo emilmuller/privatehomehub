@@ -66,7 +66,8 @@ pub(crate) struct Item {
 macro_rules! items {
     ($rest:literal) => {
         concat!(
-            "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, i.width, i.height, i.seconds,
+            "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, coalesce(i.width, p.width) as width,
+                    coalesce(i.height, p.height) as height, i.seconds,
                     i.taken_at, i.edited_at, i.latitude, i.longitude, i.location, i.uploaded_by, i.added_at, i.trashed_at,
                     i.out_of_photos, i.motion_at, i.motion_len, i.motion, i.stack,
                     i.edit is not null as edited,

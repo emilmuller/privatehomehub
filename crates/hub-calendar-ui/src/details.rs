@@ -270,20 +270,18 @@ impl Render for Details {
             })
         } else if self.editable {
             let ready = self.event.ready().is_some();
-            let delete =
-                Button::new("delete", "Delete").icon(Icon::Delete).kind(Kind::Danger).busy(self.busy).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        if this.repeats() {
-                            this.deleting = true;
-                            cx.notify();
-                        } else {
-                            this.delete(Scope::All, window, cx);
-                        }
-                    }),
-                );
+            let delete = Button::new("delete", "Delete").kind(Kind::Danger).busy(self.busy).on_click(cx.listener(
+                |this, _, window, cx| {
+                    if this.repeats() {
+                        this.deleting = true;
+                        cx.notify();
+                    } else {
+                        this.delete(Scope::All, window, cx);
+                    }
+                },
+            ));
             let edit = Button::new("edit", "Edit")
                 .primary()
-                .icon(Icon::Edit)
                 .disabled(!ready)
                 .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx)));
             let close = Button::new("close", "Close").on_click(|_, window, cx| close_dialog(window, cx));
@@ -293,7 +291,7 @@ impl Render for Details {
             let screen =
                 calendar.and_then(|calendar| Some((calendar.details.name.clone(), tasks::screen_of(calendar)?)));
             let screen = screen.map(|(name, screen)| {
-                let open = Button::new("screen", format!("Open {name}")).icon(Icon::Window);
+                let open = Button::new("screen", format!("Open {name}"));
                 let open = open.on_click(move |_, window, cx| {
                     close_dialog(window, cx);
                     go_to_screen(screen, cx);
@@ -305,7 +303,6 @@ impl Render for Details {
                     let words = if done { "Mark as not done" } else { "Mark as done" };
                     let tick = Button::new("tick", words)
                         .primary()
-                        .icon(Icon::Check)
                         .busy(self.busy)
                         .on_click(cx.listener(|this, _, window, cx| this.tick(window, cx)));
                     dialog_buttons(tick, close, screen, cx).into_any_element()
