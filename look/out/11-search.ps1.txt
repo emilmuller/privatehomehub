@@ -1,0 +1,81 @@
+--- search
+5836 684x616 at 618,144 [GpuiFast::Window]    <- in front
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+5836 996x708 at 924,324 [GpuiFast::Window] Settings
+5836 1096x748 at 0,284 [GpuiFast::Window] Calendar
+5836 836x908 at 1084,124 [GpuiFast::Window] Posts
+5836 1196x808 at 0,224 [GpuiFast::Window] Weather
+5836 1196x788 at 724,244 [GpuiFast::Window] Map
+5836 996x728 at 924,304 [GpuiFast::Window] Messages
+5836 1336x848 at 584,8 [GpuiFast::Window] Mail
+5836 1096x788 at 32,40 [GpuiFast::Window] People
+5836 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+5836 1196x788 at 0,8 [GpuiFast::Window] Photos
+5836 876x768 at 0,264 [GpuiFast::Window] Widgets
+5836 476x628 at 96,104 [GpuiFast::Window] Needs attention
+5836 1256x828 at 664,8 [GpuiFast::Window] Assistant
+5836 1096x748 at 64,72 [GpuiFast::Window] Smart home
+5836 1196x788 at 0,244 [GpuiFast::Window] Wiki
+5836 1116x748 at 804,8 [GpuiFast::Window] Files
+7696 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+9504 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+5836 362x172 at 1548,200 [GpuiFast::Window] Weather
+5836 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5836 362x172 at 1548,564 [GpuiFast::Window] For you
+5836 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+7696 1920x1080 at 0,0 [Progman] Program Manager
+--- closed
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+5836 996x708 at 924,324 [GpuiFast::Window] Settings   <- in front
+5836 1096x748 at 0,284 [GpuiFast::Window] Calendar
+5836 836x908 at 1084,124 [GpuiFast::Window] Posts
+5836 1196x808 at 0,224 [GpuiFast::Window] Weather
+5836 1196x788 at 724,244 [GpuiFast::Window] Map
+5836 996x728 at 924,304 [GpuiFast::Window] Messages
+5836 1336x848 at 584,8 [GpuiFast::Window] Mail
+5836 1096x788 at 32,40 [GpuiFast::Window] People
+5836 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+5836 1196x788 at 0,8 [GpuiFast::Window] Photos
+5836 876x768 at 0,264 [GpuiFast::Window] Widgets
+5836 476x628 at 96,104 [GpuiFast::Window] Needs attention
+5836 1256x828 at 664,8 [GpuiFast::Window] Assistant
+5836 1096x748 at 64,72 [GpuiFast::Window] Smart home
+5836 1196x788 at 0,244 [GpuiFast::Window] Wiki
+5836 1116x748 at 804,8 [GpuiFast::Window] Files
+7696 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+9504 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+5836 362x172 at 1548,200 [GpuiFast::Window] Weather
+5836 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5836 362x172 at 1548,564 [GpuiFast::Window] For you
+5836 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+7696 1920x1080 at 0,0 [Progman] Program Manager
+--- event
+[New event]
+TitleBar "New event" at 200,258 540x23
+MenuBar "System Menu Bar" at 200,258 22x22
+MenuItem "System" at 200,258 22x22
+Window "New event" at 200,250 540x724
+Button "Close" at 694,250 46x42
+Button "Choose an icon" at 229,306 34x34
+Edit "Title" at 274,309 433x28
+Edit "Location" at 304,352 403x28
+Button "All day" at 222,402 496x40
+ComboBox "Starts" at 492,451 215x21
+ComboBox "Ends" at 488,491 219x21
+Button "Add a person" at 597,588 120x24
+CheckBox "Alice Berg" at 233,618 76x28
+CheckBox "Bob Berg" at 317,618 70x28
+CheckBox "Emma Berg" at 395,618 84x28
+CheckBox "Leo Berg" at 487,618 68x28
+CheckBox "Rose Hill" at 563,618 76x28
+Button "Video meeting" at 222,656 496x40
+Edit "Notes" at 223,838 494x64
+Button "Cancel" at 574,924 75x30
+Button "Save" at 657,924 61x30
+[Upcoming events]
+TitleBar "Upcoming events" at 1556,26 346x23
+Hyperlink "Upcoming events" at 1556,18 346x164
+Hyperlink "Playdate with Leo. 2 pm. Tomorrow" at 1662,34 230x43
+Hyperlink "Call with Boston. 4:30 pm. Tomorrow" at 1662,77 230x43
+Hyperlink "Private event. 4:45 pm. Tomorrow" at 1662,120 230x43
+
