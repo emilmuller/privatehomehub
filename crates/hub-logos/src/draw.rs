@@ -13,7 +13,7 @@ use resvg::{
 use serde::{Deserialize, Serialize};
 
 /// Pixels along each side of the largest one. Nobody sees a logo larger than that.
-const SIDE: u32 = 256;
+const SIDE: u32 = 192;
 /// Anything smaller is a blur where people look at it.
 const SMALLEST: u32 = 48;
 /// A drawing with more in it than this is no logo, in bytes.
@@ -98,8 +98,7 @@ fn drawing(content: &[u8]) -> Option<RgbaImage> {
         return None;
     }
     // It could name any file of this computer.
-    let nothing_else =
-        ImageHrefResolver { resolve_string: Box::new(|_, _| None), ..ImageHrefResolver::default() };
+    let nothing_else = ImageHrefResolver { resolve_string: Box::new(|_, _| None), ..ImageHrefResolver::default() };
     let options = Options { image_href_resolver: nothing_else, ..Options::default() };
     let tree = Tree::from_data(content, &options).ok()?;
     let (width, height) = (tree.size().width(), tree.size().height());
@@ -130,7 +129,8 @@ fn square(picture: RgbaImage) -> Option<RgbaImage> {
         return Some(imageops::resize(&whole, side, side, FilterType::Lanczos3));
     }
     let side = side(MARK);
-    let mark = DynamicImage::from(mark).resize((side as f32 * MARK) as u32, (side as f32 * MARK) as u32, FilterType::Lanczos3);
+    let mark =
+        DynamicImage::from(mark).resize((side as f32 * MARK) as u32, (side as f32 * MARK) as u32, FilterType::Lanczos3);
     let mut whole = RgbaImage::from_pixel(side, side, if is_light(&mark) { DARK } else { WHITE });
     imageops::overlay(&mut whole, &mark, i64::from(side - mark.width()) / 2, i64::from(side - mark.height()) / 2);
     Some(whole)
@@ -187,7 +187,8 @@ mod tests {
     #[test]
     fn a_logo_fills_the_square_or_stands_on_a_ground() {
         // An icon with round corners, which would be white in the corners otherwise.
-        let tile = drawn("<rect width='100' height='100' rx='18' fill='#c00'/><circle cx='50' cy='50' r='20' fill='#fff'/>");
+        let tile =
+            drawn("<rect width='100' height='100' rx='18' fill='#c00'/><circle cx='50' cy='50' r='20' fill='#fff'/>");
         assert_eq!((tile.dimensions(), tile.get_pixel(0, 0)), ((SIDE, SIDE), &Rgba([204, 0, 0, 255])));
         // Something without a ground, once in black and once in white.
         let mark = drawn("<circle cx='50' cy='50' r='40'/>");
@@ -217,8 +218,10 @@ mod tests {
     fn the_same_logo_is_found_again() {
         let print = |inside: &str| draw(&svg(inside)).unwrap().1;
         let one = print("<rect width='100' height='100' fill='#0a58ca'/><path d='M20 80 50 20 80 80z' fill='#fff'/>");
-        let copy = print("<rect width='100' height='100' fill='#0b5acc'/><path d='M21 80 50 21 79 80z' fill='#fefefe'/>");
-        let other = print("<rect width='100' height='100' fill='#0a58ca'/><circle cx='50' cy='50' r='30' fill='#fff'/>");
+        let copy =
+            print("<rect width='100' height='100' fill='#0b5acc'/><path d='M21 80 50 21 79 80z' fill='#fefefe'/>");
+        let other =
+            print("<rect width='100' height='100' fill='#0a58ca'/><circle cx='50' cy='50' r='30' fill='#fff'/>");
         let red = print("<rect width='100' height='100' fill='#c01020'/><path d='M20 80 50 20 80 80z' fill='#fff'/>");
         assert!(one.is_like(&copy) && !one.is_like(&other) && !one.is_like(&red));
     }

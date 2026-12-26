@@ -16,8 +16,8 @@ use gpui_kit::{
     div, px, size, uniform_list,
 };
 use hub_app::{
-    AccessChip, Account, HomePeople, Loaded, Offer, OtherHomes, ToShare, ask_files, did_not_work, each, each_of, failure, gone,
-    keep_in, online, open_address, picture_of_contact, seen_by_icon, share,
+    AccessChip, Account, HomePeople, Loaded, Offer, OtherHomes, ToShare, ask_files, did_not_work, each, each_of,
+    failure, gone, keep_in, online, open_address, picture_of_contact, seen_by_icon, share,
 };
 use hub_calendar_ui::{With, next_with};
 use hub_client::{
@@ -33,10 +33,10 @@ use hub_client::{
 use hub_day_ui::{Today, noticed_by};
 use hub_files_ui::{Shown, choose_picture_of_contact, photos_of, show_photo};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, Chosen, Edge, Faces, Field, FormGroup, Icon, Kind, Link, ListKey, ListKeys, Notice,
-    Order, PAGE_EDGE, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, chosen_bar, empty_page, form_row, high,
-    list_room, list_title, main_row, menu, motion::Appears, on_page, open_menu, page_width, pt, screen, screen_about,
-    shortcut, side, smooth, with_bar,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, Chosen, Edge, Faces, Field, FormGroup, Icon, Kind, Link,
+    ListKey, ListKeys, Notice, Order, PAGE_EDGE, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, chosen_bar,
+    empty_page, form_row, high, list_room, list_title, main_row, menu, motion::Appears, on_page, open_menu, page_width,
+    pt, screen, screen_about, shortcut, side, smooth, with_bar,
 };
 use hub_views::people::{imported, relation};
 use uuid::Uuid;

@@ -16,12 +16,10 @@ const LARGEST: usize = 8 * 1024 * 1024;
 /// Longer names are cut.
 const LONGEST_TITLE: usize = 200;
 
-static TAG: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?is)<(meta|img)\b((?:[^>"']|"[^"]*"|'[^']*')*)>"#).expect("it is right")
-});
-static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?s)([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#).expect("it is right")
-});
+static TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?is)<(meta|img)\b((?:[^>"']|"[^"]*"|'[^']*')*)>"#).expect("it is right"));
+static ATTRIBUTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?s)([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#).expect("it is right"));
 
 /// A page as it was when it was opened.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -95,13 +93,16 @@ fn pictures_in(html: &str, at: &Url) -> Vec<String> {
     let (mut named, mut seen) = (Vec::new(), Vec::new());
     for tag in TAG.captures_iter(html) {
         let attribute = |names: &[&str]| {
-            let of = ATTRIBUTE.captures_iter(&tag[2]).find(|one| names.iter().any(|name| one[1].eq_ignore_ascii_case(name)))?;
+            let of = ATTRIBUTE
+                .captures_iter(&tag[2])
+                .find(|one| names.iter().any(|name| one[1].eq_ignore_ascii_case(name)))?;
             let value = of.get(2).or(of.get(3)).or(of.get(4))?.as_str();
             Some(html_escape::decode_html_entities(value.trim()).into_owned())
         };
         let (all, link) = if tag[1].eq_ignore_ascii_case("meta") {
             let is_picture = attribute(&["property", "name"]).is_some_and(|name| {
-                ["og:image", "og:image:url", "og:image:secure_url", "twitter:image"].contains(&name.to_lowercase().as_str())
+                ["og:image", "og:image:url", "og:image:secure_url", "twitter:image"]
+                    .contains(&name.to_lowercase().as_str())
             });
             (&mut named, attribute(&["content"]).filter(|_| is_picture))
         } else {
@@ -145,11 +146,14 @@ mod tests {
             <img alt="a > b" src='team/ola.png'><img src="data:image/gif;base64,AA" data-src="//cdn.example/per.webp">
             <img src="/kari.jpg?w=1&h=2"><img alt="nothing">"#;
         let at = Url::parse("https://clinic.example/people/").unwrap();
-        assert_eq!(pictures_in(page, &at), [
-            "https://clinic.example/kari.jpg?w=1&h=2",
-            "https://clinic.example/people/team/ola.png",
-            "https://cdn.example/per.webp",
-        ]);
+        assert_eq!(
+            pictures_in(page, &at),
+            [
+                "https://clinic.example/kari.jpg?w=1&h=2",
+                "https://clinic.example/people/team/ola.png",
+                "https://cdn.example/per.webp",
+            ]
+        );
     }
 
     #[tokio::test]

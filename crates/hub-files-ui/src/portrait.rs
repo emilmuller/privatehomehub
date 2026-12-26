@@ -7,9 +7,9 @@ use std::{fs, io, path::PathBuf, rc::Rc, sync::Arc, time::Instant};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, DevicePixels, ElementId, Entity, ExternalPaths, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Role, ScrollEvent, SharedString, Size,
-    Task, Window, black, canvas, div, point, px, size, white,
+    AnyElement, App, Bounds, Context, CursorStyle, DevicePixels, ElementId, Entity, ExternalPaths, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Role, ScrollEvent,
+    SharedString, Size, Task, Window, black, canvas, div, point, px, size, white,
 };
 use hub_app::{Account, HomeAssistant, Loaded, PICTURES, ask_file, failure, online, words};
 use hub_client::{
@@ -343,7 +343,11 @@ impl Choosing {
                 match answer {
                     Ok((picture, shown, haze, cut)) => {
                         this.them = None;
-                        this.show(Some(Chosen { source, picture, shown, haze, since: Instant::now(), cut }), window, cx);
+                        this.show(
+                            Some(Chosen { source, picture, shown, haze, since: Instant::now(), cut }),
+                            window,
+                            cx,
+                        );
                         this.show_zoom(window, cx);
                     }
                     Err(Some(error)) => this.trouble = Some(failure(&error, cx)),
@@ -637,10 +641,7 @@ impl Choosing {
                 .child(div().text_caption(&style).child("Find online"))
         });
         let elsewhere = self.elsewhere.ready().map(Vec::as_slice).unwrap_or_default();
-        let name = self.subject.contact.clone().unwrap_or_default();
-        let (likely, others): (Vec<&Elsewhere>, Vec<&Elsewhere>) =
-            elsewhere.iter().partition(|them| them.is_called(&name));
-        let mut tile_of = |them: &Elsewhere| {
+        let elsewhere = elsewhere.iter().map(|them| {
             let is_current = self.them.as_ref().is_some_and(|picked| picked.id == them.id);
             let picked = them.clone();
             let called = format!("{} in {}", them.name, them.home);
@@ -649,9 +650,8 @@ impl Choosing {
                 .child(Avatar::new(them.name.clone()).of(them.id).size(px(46.)))
                 .child(div().max_w_full().px(px(4.)).text_caption(&style).truncate().child(them.name.clone()))
                 .when(is_current, |this| this.child(ring()))
-        };
-        let likely: Vec<_> = likely.into_iter().map(&mut tile_of).collect();
-        let others: Vec<_> = others.into_iter().map(&mut tile_of).collect();
+        });
+        let elsewhere: Vec<_> = elsewhere.collect();
         let photos = self.photos.ready().map(Vec::as_slice).unwrap_or_default();
         let current = self.opening.as_ref().or(self.chosen.as_ref().map(|chosen| &chosen.source));
         let tiles: Vec<AnyElement> = photos
@@ -689,9 +689,8 @@ impl Choosing {
             .scrolls()
             .child(from_here)
             .children(find)
-            .children(likely)
+            .children(elsewhere)
             .children(tiles)
-            .children(others)
             .children(nothing)
             .into_any_element()
     }

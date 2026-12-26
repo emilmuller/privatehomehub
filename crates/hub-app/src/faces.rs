@@ -169,7 +169,7 @@ impl Looks {
                 Wanted::Logo(logo) => session.mail_logo(logo).await?,
                 Wanted::Face(contact) => session.contact_picture(contact).await?,
             };
-            let read = move || if is_logo { Face::logo(&picture) } else { Face::new(&picture) };
+            let read = move || if is_logo { Face::logo(&picture) } else { Face::small(&picture) };
             let face = tokio::task::spawn_blocking(read).await.expect("reading a picture does not panic");
             Ok::<_, Error>(face.map_err(io::Error::other)?)
         });

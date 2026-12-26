@@ -249,7 +249,8 @@ mod tests {
     #[test]
     fn what_it_writes_reads_the_same() {
         let mut all = read(CARDS, Audience::Home);
-        all[1].photo = Some(b"\x89PNG and more than one line of it, because pictures are never as short as this".to_vec());
+        all[1].photo =
+            Some(b"\x89PNG and more than one line of it, because pictures are never as short as this".to_vec());
         all[1].contact.about = "Likes tea; no sugar\\milk\nEND:VCARD".into();
         let mut again = read(&write(&all), Audience::Home);
         assert_eq!(again.len(), all.len());

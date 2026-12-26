@@ -159,7 +159,8 @@ impl Store {
                 let ((here, is_long), (there, _)) = (self.known_since(site).await?, self.known_since(&other).await?);
                 match here < there {
                     true => {
-                        let drop = "update logos set id = null, picture = null, print = null, source = null where site = $1";
+                        let drop =
+                            "update logos set id = null, picture = null, print = null, source = null where site = $1";
                         sqlx::query(drop).bind(&other).execute(&self.pool).await?;
                         is_other = true;
                     }
@@ -172,8 +173,11 @@ impl Store {
             }
         }
         let again = Timestamp::now().checked_add((days * 24).hours()).unwrap_or(Timestamp::MAX);
-        let before: Option<Vec<u8>> =
-            sqlx::query_scalar("select picture from logos where site = $1").bind(site).fetch_optional(&self.pool).await?.flatten();
+        let before: Option<Vec<u8>> = sqlx::query_scalar("select picture from logos where site = $1")
+            .bind(site)
+            .fetch_optional(&self.pool)
+            .await?
+            .flatten();
         // The one that is here stays, whether it is still there or the website does not answer today.
         if before.is_some() && found.as_ref().is_none_or(|logo| Some(&logo.picture) == before.as_ref()) {
             let query = "update logos set look_again_at = $2 where site = $1";

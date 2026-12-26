@@ -170,6 +170,9 @@ flowchart LR
     index --> search
     index --> web
     server --> contacts[hub-contacts]
+    contacts --> logos[hub-logos]
+    mail --> logos
+    logos --> internet
     server --> facts[hub-facts]
     server --> changes[hub-changes]
     server --> wiki[hub-wiki]
@@ -323,6 +326,7 @@ flowchart LR
 | `hub-sandbox` | Runs a program so that it reaches only the folders it was given and no network, on Linux, Mac and Windows |
 | `hub-browser` | A browser without a window, for the AI on the hub and on people's computers: reads pages as text with numbers, clicks and types, and films them for people |
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
+| `hub-logos` | Finds the logo of a company where the company itself publishes it, and draws it as a square |
 | `hub-sites` | Which site an address on the internet belongs to, whether two look alike, and whether one hides where it leads |
 | `hub-release` | What a version is, who signed it, and getting it from GitHub, a website or a folder |
 | `hub-keeper` | Keeps the hub running, puts new versions in place and goes back when one does not work. Knows nothing about homes. |
@@ -897,6 +901,18 @@ At the end they spring back with a glint. `spark/moves.rs` in `hub-glass` says w
 
 **What people look like.** Everybody chooses their own picture, and the owner chooses for those without an account. The hub cuts it to a square of 512 pixels without anything else that was in the file, and keeps it in the vault: the AI cannot change it, and going back to a restore point does not bring back an old one. `hub-app/src/faces.rs` holds the pictures of everybody in memory and hears at once when one changes. Only those of the people who use this computer are also in a folder, for the page to sign in. A page writes `Avatar::new(name).of(person)` and gets the picture, or the initials when there is none. It asks by id and never by name, because somebody in another home may have the same name. `hub_files_ui::choose_picture` is the window to choose one.
 
+**What contacts look like** (`pictures.rs` in `hub-contacts`). The first of these that there is counts, and `ContactPicture::from` says which one it is, so the app can say it on the page of the contact:
+
+1. The one that somebody at home chose, also in the phone that the contact came from.
+2. The one that they chose themselves in a connected home. The hub finds them by their whole name if only one person there has it, and somebody can say who it is, or that it is not them.
+3. The one that was found: their face in a photo in which somebody tagged them (`look_like` in `hub-files`, only if everybody who sees the contact sees the photo), the logo of a business, or one that the assistant found on the web.
+
+Everybody who sees a contact sees the same picture. It is in the database `contacts`, which only the server reads, and it moves with the contact when somebody shares it. Whoever takes a picture away does not get it back by itself. A wrong face is worse than none, so the hub never guesses what a person looks like. The assistant looks when somebody asks (`found.rs`): the page has to name the contact, the picture has to be on that page, and only one person can be in it. It asks first if that could be somebody else with the same name.
+
+**Logos** (`hub-logos`) come from the website of the company, and nobody else hears which companies a family has to do with. The hub looks where phones and browsers look for the icon of a website, and at what the company says in its DNS record for mail (BIMI), and draws it as a square of 192 pixels, on white if it would not be seen otherwise. It looks again after 60 days. Activity says which websites it has asked.
+
+There can be thousands of contacts and companies, so the app gets their pictures once somebody would see them (`Faces::get_with` in `hub-ui`). A page writes `Avatar::new(name).of(contact)` as for anybody else.
+
 **The weather** comes from Yr, the service of the Norwegian Meteorological Institute, once the owner allows the hub to ask (`hub-weather`). It names a place in hundredths of a degree, about a kilometre, because less is wrong in the mountains and by the sea, and says nothing about the family. All apps and calendars share one answer. It is kept in files, asked for again when Yr says that there is something new, and only while somebody looks at that place. Days that are over stay for a year. Whether it may ask is kept in the vault, because the AI could change it in `home`. A weather calendar is a `Provider` with a place, and there can be any number of them. The sun is worked out in `hub_dates::sun_on` and needs nobody. In the app, `hub-weather-ui` fills the window with the sky over the place (see below). The days and hours lie on glass in front of it, and dragging the sky or the hours, the wheel, the arrow keys or a click on a day go through time. `time.rs` knows which moment that is, and `track.rs` where it is on the strip of hours. The name of the place in the title bar opens a list with home and every place with a weather calendar (`Side::under_title` in `hub-ui`), so adding one there or in the calendar is the same thing. `cargo test-home --pretend-weather` makes weather up.
 
 **Beyond the forecast** there is what is only known in some places or matters now and then, as `Forecast.more`. `around.rs` in `hub-weather` asks the Meteorological Institute for the rain of the next 90 minutes, as the radar sees it coming, and for three weeks (both in the Nordic countries), the air quality (Norway) and the sea. The rain is asked for every five minutes, but only while somebody looks at the place. `radar.rs` corrects the hours with it, so that their symbols, what `Forecast::turn` says about when it stops, and the chart of those minutes agree. `alerts.rs` asks for what everybody is told at once: all official warnings, and from NOAA how restless the sun is. The hub finds out by itself which of it matters to a place, so neither service hears of any. How far south the northern lights come is worked out in `hub_astronomy::aurora`, from the magnetic latitude of the place. None of it holds up the forecast: it arrives a moment later, as news. A service that knows nothing of a place is asked again after a day. `met.rs` speaks with all of them, with the times and the "changed since" that they ask for, and a name that says nothing about whose home it is. `noticing.rs` tells everyone at home about warnings, and about northern lights in a clear night. A warning and what `hub-day` reads in the forecast about the same weather are one notice. Pollen is left out, because nobody offers it openly, and so are bathing temperatures, whose key needs a name and an address.
@@ -1269,6 +1285,15 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 The hub looks at the mail of the last days again whenever something came in, because it knows whom the person knows only once all of a new mailbox is here.
 
 Nothing is hidden because of a doubt. The app shows it above the mail and in the list, and "Mark as safe" (`Change::Vouch`) counts for everything from that address. Only the person can do that: neither the assistant nor a rule. The assistant hears of the doubts together with the mail, and `Mail::send` never lets it answer such a mail, whatever the mailbox allows. The app asks before it opens a link if the words of the link show another address than where it leads, if the address hides it, and for every link in a mail with a serious doubt.
+
+**The logo of a company** (`logos.rs`) stands beside its mail, so people find it at a glance. A logo also makes people trust a mail, so not every mail gets one:
+
+- The mail service must have confirmed the address, and nothing else may speak against the mail. The same address without that shows initials.
+- The person knows them: a model has read a mail of theirs and found nothing wrong with it, or they have written at least three times.
+- Two sites with the same picture, or one that is almost the same (`Print` in `hub-logos`), are one too many. It belongs to the one that the person has known for longer.
+- It is for companies only. The site of somebody's employer or mail service says nothing about them (`is_company`).
+
+The hub gets logos together with the pictures of a mail, and not at all for a mailbox that doesn't load pictures automatically. The list of logos would say which companies write to somebody, so everybody has their own in their own database.
 
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It does that from the level "Suggests" on. A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 

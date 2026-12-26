@@ -145,10 +145,13 @@ impl Logos {
         let kinds = HeaderValue::from_static("image/svg+xml,image/webp,image/png,image/*;q=0.9,*/*;q=0.1");
         let (body, end) = self.get(address, kinds, MOST_PICTURE).await?;
         let drawn = tokio::task::spawn_blocking(move || draw::draw(&body)).await.ok().flatten();
-        Ok(drawn.map(|(picture, print)| {
-            let host = end.host_str().unwrap_or_default().to_owned();
-            Logo { picture, from: hub_sites::site(&host).unwrap_or(host), print }
-        }))
+        Ok(drawn.map(|(picture, print)| Logo { picture, from: self.site_of(&end), print }))
+    }
+
+    fn site_of(&self, address: &Url) -> String {
+        let made_up = self.pretend.as_ref().and_then(|all| address.as_str().strip_prefix(&**all)?.split('/').nth(1));
+        let host = made_up.or(address.host_str()).unwrap_or_default();
+        hub_sites::site(host).unwrap_or_else(|| host.to_owned())
     }
 
     /// What is at an address, and where that was in the end.
@@ -169,7 +172,8 @@ impl Logos {
 /// The address in a record such as `v=BIMI1; l=https://example.com/logo.svg; a=`. Somebody can also say that they want no
 /// logo.
 fn in_record(record: &str) -> Option<String> {
-    let mut tags = record.split(';').filter_map(|tag| tag.split_once('=')).map(|(name, value)| (name.trim(), value.trim()));
+    let mut tags =
+        record.split(';').filter_map(|tag| tag.split_once('=')).map(|(name, value)| (name.trim(), value.trim()));
     if !tags.next().is_some_and(|(name, version)| name.eq_ignore_ascii_case("v") && version == "BIMI1") {
         return None;
     }
@@ -186,7 +190,8 @@ mod tests {
         let of = |record: &str| in_record(record);
         assert_eq!(of("v=BIMI1; l=https://shop.example/a.svg; a=;").unwrap(), "https://shop.example/a.svg");
         assert_eq!(of("v=BIMI1;L=https://shop.example/a.svg;avp=brand").unwrap(), "https://shop.example/a.svg");
-        for none in ["v=BIMI1; l=; a=;", "v=spf1 -all", "l=https://shop.example/a.svg", "v=BIMI1; l=http://a.example/b"] {
+        for none in ["v=BIMI1; l=; a=;", "v=spf1 -all", "l=https://shop.example/a.svg", "v=BIMI1; l=http://a.example/b"]
+        {
             assert_eq!(of(none), None, "{none}");
         }
     }

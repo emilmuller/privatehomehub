@@ -6,10 +6,48 @@ use unicode_normalization::UnicodeNormalization;
 
 /// Beginnings of addresses that many people read, or nobody.
 const FOR_ALL: [&str; 42] = [
-    "account", "admin", "alert", "auto", "billing", "booking", "bounce", "contact", "customer", "do-not-reply",
-    "donotreply", "faktura", "feedback", "hei", "hello", "help", "hilfe", "info", "invoice", "kontakt", "kunde", "mail",
-    "marketing", "member", "news", "no-reply", "noreply", "notification", "notify", "order", "ordre", "post",
-    "reservation", "resepsjon", "salg", "sales", "service", "support", "team", "update", "varsel", "welcome",
+    "account",
+    "admin",
+    "alert",
+    "auto",
+    "billing",
+    "booking",
+    "bounce",
+    "contact",
+    "customer",
+    "do-not-reply",
+    "donotreply",
+    "faktura",
+    "feedback",
+    "hei",
+    "hello",
+    "help",
+    "hilfe",
+    "info",
+    "invoice",
+    "kontakt",
+    "kunde",
+    "mail",
+    "marketing",
+    "member",
+    "news",
+    "no-reply",
+    "noreply",
+    "notification",
+    "notify",
+    "order",
+    "ordre",
+    "post",
+    "reservation",
+    "resepsjon",
+    "salg",
+    "sales",
+    "service",
+    "support",
+    "team",
+    "update",
+    "varsel",
+    "welcome",
 ];
 
 /// In small letters, without what is above or below them.
@@ -19,7 +57,11 @@ fn plain(text: &str) -> String {
 }
 
 fn words(text: &str) -> Vec<String> {
-    plain(text).split(|letter: char| !letter.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_owned).collect()
+    plain(text)
+        .split(|letter: char| !letter.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Whether what is before the @ is made of somebody's names, such as `nora.berg`, `nberg` or `nora` for Nora Berg.

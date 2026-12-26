@@ -8,7 +8,9 @@ use axum::{
 };
 use hub_protocol::{
     Audience,
-    contacts::{self, Contact, ContactPicture, ContactsFile, EditContact, ImportContacts, ImportedContacts, Introduce, Known},
+    contacts::{
+        self, Contact, ContactPicture, ContactsFile, EditContact, ImportContacts, ImportedContacts, Introduce, Known,
+    },
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
@@ -18,6 +20,8 @@ use crate::{Contacts, ContactsError, found::Found};
 
 /// Phones put a photo of everybody into the file.
 const LARGEST_FILE: usize = 64 * 1024 * 1024;
+
+const LARGEST_PICTURE: usize = 8 * 1024 * 1024;
 
 /// What the routes work with.
 #[derive(Clone, FromRef)]
@@ -33,7 +37,10 @@ pub fn router(gate: Gate, contacts: Contacts) -> Router {
         .route("/contacts/{id}", get(one).put(save).delete(remove))
         .route("/contacts/known", put(introduce))
         .route("/contacts/pictures", get(pictures))
-        .route("/contacts/{id}/picture", get(picture).put(choose_picture).delete(remove_picture))
+        .route(
+            "/contacts/{id}/picture",
+            get(picture).put(choose_picture).delete(remove_picture).layer(DefaultBodyLimit::max(LARGEST_PICTURE)),
+        )
         .route("/contacts/{id}/picture/person/{person}", put(is_person))
         .route("/contacts/{id}/picture/found", put(find_picture))
         .route("/contacts/export/{audience}", get(export))

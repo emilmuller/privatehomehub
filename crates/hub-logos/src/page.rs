@@ -30,7 +30,8 @@ enum Kind {
     Usual,
 }
 
-static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<link\b((?:[^>"']|"[^"]*"|'[^']*')*)>"#).expect("it is right"));
+static TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?is)<link\b((?:[^>"']|"[^"]*"|'[^']*')*)>"#).expect("it is right"));
 static ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?s)([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#).expect("it is right"));
 
@@ -107,7 +108,9 @@ struct Icon {
 pub fn in_manifest(manifest: &[u8], at: &Url) -> Vec<Link> {
     let icons = serde_json::from_slice::<Manifest>(manifest).map(|manifest| manifest.icons).unwrap_or_default();
     let icons = icons.into_iter().filter(|icon| !icon.purpose.contains("monochrome"));
-    icons.filter_map(|icon| Some(Link { address: address(at, &icon.src)?, kind: Kind::App, size: largest(&icon.sizes) })).collect()
+    icons
+        .filter_map(|icon| Some(Link { address: address(at, &icon.src)?, kind: Kind::App, size: largest(&icon.sizes) }))
+        .collect()
 }
 
 pub fn usual(at: &Url) -> Vec<Link> {

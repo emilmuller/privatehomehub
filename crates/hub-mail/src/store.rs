@@ -1175,8 +1175,7 @@ impl Store {
                  left(m.body, 300) as beginning
              from mails m where m.thread = any($1) order by m.at"
         );
-        let who: Vec<Who> =
-            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(&ids).fetch_all(&self.pool).await?;
+        let who: Vec<Who> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(&ids).fetch_all(&self.pool).await?;
         let logos = self.logos().await?;
         let mut by_thread: HashMap<Uuid, Vec<Who>> = HashMap::new();
         for mut one in who {

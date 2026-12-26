@@ -81,7 +81,10 @@ impl Contacts {
         let address = on_page(&page, found.picture.as_deref()).map_err(ContactsError::Refused)?;
         let kinds = HeaderMap::from_iter([(ACCEPT, HeaderValue::from_static("image/*"))]);
         let response = self.internet.get(&address, kinds).await.map_err(refused)?;
-        let (host, content) = (response.url().host_str().unwrap_or_default().to_owned(), hub_internet::read(response, MOST).await.map_err(refused)?);
+        let (host, content) = (
+            response.url().host_str().unwrap_or_default().to_owned(),
+            hub_internet::read(response, MOST).await.map_err(refused)?,
+        );
         let entry = Entry::assistant("contact-pictures", format!("Got a picture of {}", contact.name))
             .sent(host, "Requests for the page and the picture on it");
         self.journal.add(self.private.owner(contact.audience, me.user, me.person)?, entry);

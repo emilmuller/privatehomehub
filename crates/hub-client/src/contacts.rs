@@ -1,6 +1,8 @@
 use hub_protocol::{
     Audience,
-    contacts::{Contact, ContactPicture, Contacts, ContactsFile, ImportContacts, ImportedContacts, Introduce, Known, Ways},
+    contacts::{
+        Contact, ContactPicture, Contacts, ContactsFile, ImportContacts, ImportedContacts, Introduce, Known, Ways,
+    },
 };
 use reqwest::Method;
 use uuid::Uuid;

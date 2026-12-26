@@ -394,16 +394,17 @@ fn is_proven(mail: &Message<'_>, from: &Party) -> (Option<bool>, String) {
     let is_proven = match result.as_deref() {
         Some("pass" | "bestguesspass") => Some(true),
         // Lists change what they pass on, and it does not fit any more what its sender signed.
-        Some("fail") => {
-            (!mail.headers().contains("List-Id") && !mail.headers().contains("List-Post")).then_some(false)
-        }
+        Some("fail") => (!mail.headers().contains("List-Id") && !mail.headers().contains("List-Post")).then_some(false),
         // Not every site says what to do with mail that is not from there. What it signed is from there all the same.
         _ => {
             let site = hub_sites::site_of_mail(&from.address);
             let signers = said().flat_map(|said| SIGNED.captures_iter(said));
             let mut signers = signers.flat_map(|signed| {
                 let signer = |found: regex_lite::Captures<'_>| hub_sites::site(found[1].rsplit('@').next()?);
-                SIGNER.captures_iter(signed.get(1).map_or("", |rest| rest.as_str())).filter_map(signer).collect::<Vec<_>>()
+                SIGNER
+                    .captures_iter(signed.get(1).map_or("", |rest| rest.as_str()))
+                    .filter_map(signer)
+                    .collect::<Vec<_>>()
             });
             (site.is_some() && signers.any(|signer| Some(signer) == site)).then_some(true)
         }
@@ -607,7 +608,8 @@ mod tests {
         };
         assert_eq!((several("dmarc=fail"), several("spf=none")), (Some(false), None));
         // Many sites do not say what counts, and sign their mail anyway.
-        let signed = |by: &str| proven(&format!("Authentication-Results: mx.cloud.example;\n dkim=pass {by}; spf=pass"));
+        let signed =
+            |by: &str| proven(&format!("Authentication-Results: mx.cloud.example;\n dkim=pass {by}; spf=pass"));
         assert_eq!(signed("(2048-bit key) header.d=mail.bank.example header.b=ab"), Some(true));
         assert_eq!(signed("header.i=news@bank.example header.s=x"), Some(true));
         assert_eq!((signed("header.d=other.example"), signed("")), (None, None));

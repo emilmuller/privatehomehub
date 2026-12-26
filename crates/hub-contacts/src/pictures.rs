@@ -89,7 +89,8 @@ fn by_name<'p>(
 fn company(name: &str, ways: &Ways) -> Option<String> {
     let links = ways.links.iter().filter(|way| is_company(name, way.value.trim(), false));
     let link = links.filter_map(|way| hub_sites::site(way.value.trim())).next();
-    let emails = || ways.emails.iter().filter(|way| way.value.contains('@') && is_company(name, way.value.trim(), false));
+    let emails =
+        || ways.emails.iter().filter(|way| way.value.contains('@') && is_company(name, way.value.trim(), false));
     link.or_else(|| emails().find_map(|way| hub_sites::site_of_mail(way.value.trim())))
 }
 
@@ -207,7 +208,10 @@ impl Contacts {
     pub async fn choose_picture(&self, me: Asking, id: Uuid, content: Vec<u8>) -> Result<()> {
         let contact = self.one(me, id).await?;
         let content = tokio::task::spawn_blocking(move || hub_media::face(&content)).await;
-        let content = content.ok().and_then(Result::ok).ok_or_else(|| ContactsError::Refused("This image can't be used".into()))?;
+        let content = content
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(|| ContactsError::Refused("This image can't be used".into()))?;
         self.keep_picture(me, &contact, NewPicture { content, from: PictureFrom::Chosen }).await
     }
 
@@ -282,11 +286,12 @@ impl Contacts {
 
     /// A photo does not say any more who is in it, so the picture that came from it goes.
     pub async fn forget_photo(&self, me: Asking, contact: &Contact, photo: Uuid) -> Result<()> {
-        let gone = sqlx::query("delete from pictures where contact = $1 and origin = 'found' and source ->> 'photo' = $2")
-            .bind(contact.id)
-            .bind(photo.to_string())
-            .execute(&self.ties.0)
-            .await?;
+        let gone =
+            sqlx::query("delete from pictures where contact = $1 and origin = 'found' and source ->> 'photo' = $2")
+                .bind(contact.id)
+                .bind(photo.to_string())
+                .execute(&self.ties.0)
+                .await?;
         if gone.rows_affected() > 0 {
             self.tell_of_picture(me, contact.audience);
         }
@@ -336,7 +341,9 @@ impl Contacts {
         let known: HashMap<Uuid, (String, bool)> =
             known.into_iter().map(|(contact, site, is_due)| (contact, (site, is_due))).collect();
         // Nobody wants back what they took away, or a logo in the place of something better.
-        let has_other = |row: &Row| !row.is_chosen() && !matches!(row.source.as_deref(), Some(PictureFrom::Logo { .. }) if row.has_picture);
+        let has_other = |row: &Row| {
+            !row.is_chosen() && !matches!(row.source.as_deref(), Some(PictureFrom::Logo { .. }) if row.has_picture)
+        };
         let others: HashSet<Uuid> =
             self.ties.pictures(&ids).await?.iter().filter(|row| has_other(row)).map(|row| row.contact).collect();
         let mut wanted: Vec<(Contact, String)> = vec![];
@@ -392,7 +399,8 @@ impl Contacts {
             let entry = Entry::hub("contact-logos", "Looked for logos of businesses in your contacts")
                 .because("They make it easier to find a contact")
                 .counting(found, "logo", "logos");
-            let sent = |entry: Entry, (site, _): &(String, bool)| entry.sent(site, "Requests for the logo on its website");
+            let sent =
+                |entry: Entry, (site, _): &(String, bool)| entry.sent(site, "Requests for the logo on its website");
             self.journal.add(self.private.owner(audience, me.user, me.person)?, sites.iter().fold(entry, sent));
         }
         Ok(())
@@ -400,10 +408,11 @@ impl Contacts {
 
     async fn forget_logo(&self, me: Asking, contact: &Contact) -> Result<()> {
         sqlx::query("delete from looked_for where contact = $1").bind(contact.id).execute(&self.ties.0).await?;
-        let gone = sqlx::query("delete from pictures where contact = $1 and origin = 'found' and source ->> 'type' = 'logo'")
-            .bind(contact.id)
-            .execute(&self.ties.0)
-            .await?;
+        let gone =
+            sqlx::query("delete from pictures where contact = $1 and origin = 'found' and source ->> 'type' = 'logo'")
+                .bind(contact.id)
+                .execute(&self.ties.0)
+                .await?;
         if gone.rows_affected() > 0 {
             self.tell_of_picture(me, contact.audience);
         }
@@ -419,12 +428,8 @@ mod tests {
 
     #[test]
     fn people_elsewhere_are_found_by_their_whole_name() {
-        let person = |name: &str| PersonElsewhere {
-            id: Uuid::new_v4(),
-            account: None,
-            name: name.into(),
-            picture: None,
-        };
+        let person =
+            |name: &str| PersonElsewhere { id: Uuid::new_v4(), account: None, name: name.into(), picture: None };
         let people = [
             ("Holm", person("Kari")),
             ("Berg family", person("Nora Berg")),
@@ -445,7 +450,10 @@ mod tests {
             company(name, &Ways { links: way(link), emails: way(email), ..Ways::default() })
         };
         assert_eq!(find("Fjell Sushi", "www.fjellsushi.no/meny", "").as_deref(), Some("fjellsushi.no"));
-        assert_eq!(find("Fjell Sushi", "https://facebook.com/fjellsushi", "post@fjellsushi.no").as_deref(), Some("fjellsushi.no"));
+        assert_eq!(
+            find("Fjell Sushi", "https://facebook.com/fjellsushi", "post@fjellsushi.no").as_deref(),
+            Some("fjellsushi.no")
+        );
         assert_eq!(find("Nora Berg", "", "nora.berg@clinic.example"), None);
         assert_eq!(find("Fjell Sushi", "", "fjellsushi@gmail.com"), None);
     }

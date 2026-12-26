@@ -29,11 +29,28 @@ const LOGO: f32 = 0.24;
 
 /// Smaller ones are not worth keeping, because no face is ever drawn that small.
 const SMALLEST: u32 = 32;
+/// Sharp at the top of a page about somebody.
+const SMALL: u32 = 192;
 
 impl Face {
     /// `picture` is square, as the hub makes them. This takes a few milliseconds, so not while something is drawn.
     pub fn new(picture: &[u8]) -> Result<Self, ImageError> {
+        Ok(Self::of(image::load_from_memory(picture)?.into_rgba8()))
+    }
+
+    /// The same for one of many, such as a contact. It takes a seventh of the memory.
+    pub fn small(picture: &[u8]) -> Result<Self, ImageError> {
         let whole = image::load_from_memory(picture)?.into_rgba8();
+        let is_large = whole.width() > SMALL;
+        Ok(Self::of(if is_large { image::imageops::thumbnail(&whole, SMALL, SMALL) } else { whole }))
+    }
+
+    /// The same for the logo of a company. It has corners, which tells it apart from a person at a glance.
+    pub fn logo(picture: &[u8]) -> Result<Self, ImageError> {
+        Ok(Self { is_logo: true, ..Self::small(picture)? })
+    }
+
+    fn of(whole: RgbaImage) -> Self {
         let mut sizes = vec![for_screen(whole.clone())];
         let mut smaller = whole.clone();
         while smaller.width() / 2 >= SMALLEST {
@@ -41,12 +58,7 @@ impl Face {
             smaller = image::imageops::resize(&smaller, side, side, FilterType::Triangle);
             sizes.push(for_screen(smaller.clone()));
         }
-        Ok(Self { whole: Arc::new(whole), sizes: sizes.into(), is_logo: false })
-    }
-
-    /// The same for the logo of a company. It has corners, which tells it apart from a person at a glance.
-    pub fn logo(picture: &[u8]) -> Result<Self, ImageError> {
-        Ok(Self { is_logo: true, ..Self::new(picture)? })
+        Self { whole: Arc::new(whole), sizes: sizes.into(), is_logo: false }
     }
 
     /// As a share of its width.

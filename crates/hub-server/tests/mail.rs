@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use common::{TestHub, family, owner, refusal};
+use common::{TestHub, companies, family, owner, refusal};
 use data_encoding::BASE64;
 use futures::future::BoxFuture;
 use hub_client::{
@@ -1823,5 +1823,58 @@ async fn guests_are_invited_and_answer() {
         "{raw}"
     );
     guest_list(&emil, "the end", event.id, |list| list.guests.is_empty()).await;
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn companies_that_write_are_shown_with_their_logo() {
+    let service = PretendMail::start(Skills::ALL).await.unwrap();
+    service.add_mailbox(EMIL, "abcd efgh");
+    let address = service.address().to_owned();
+    let sites = [("shop.example", 1), ("bank.example", 2), ("sh0p.example", 1), ("friends.example", 3)];
+    let sites = companies::start(Vec::leak(sites.to_vec())).await;
+    let hub = TestHub::start_with(|config| {
+        (config.mail_service, config.logo_service) = (Some(address), Some(sites));
+    })
+    .await;
+    let (emil, anna) = family(&hub).await;
+    let post = |from: &str, subject: &str, result: &str| {
+        let proof = format!("Authentication-Results: mx.post.example; dkim=none; dmarc={result}\n");
+        service.deliver(EMIL, &letter(from, subject, &subject.replace(' ', "-"), &proof, "Thank you"));
+    };
+    // Whoever writes for the first time could be anybody.
+    for number in 1..=3 {
+        post("The Shop <orders@shop.example>", &format!("Order {number}"), "pass");
+        post("Kari Berg <kari@friends.example>", &format!("Photo {number}"), "pass");
+        post("Your bank <service@bank.example>", &format!("Letter {number}"), "none");
+    }
+    post("Once <hello@once.example>", "Hello", "pass");
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let logo = |found: &[ThreadLine], subject: &str| {
+        found.iter().find(|line| line.subject == subject).and_then(|line| line.people[0].picture)
+    };
+    let shown = threads(&emil, INBOX, move |found| found.len() == 10 && logo(found, "Order 1").is_some()).await;
+    let shop = logo(&shown, "Order 1").unwrap();
+    assert_eq!(logo(&shown, "Order 3"), Some(shop));
+    // Somebody has a face and no logo, and nobody can say whether the bank is the bank.
+    assert_eq!((logo(&shown, "Photo 3"), logo(&shown, "Letter 3"), logo(&shown, "Hello")), (None, None, None));
+    let picture = image::load_from_memory(&emil.mail_logo(shop).await.unwrap()).unwrap();
+    assert_eq!(picture.width(), picture.height());
+    let about = emil.about_mail_address("orders@shop.example", "The Shop").await.unwrap();
+    assert_eq!(about.logo_from.as_deref(), Some("shop.example"));
+    // Which companies write to Emil is nobody else's business.
+    assert_eq!(refusal(anna.mail_logo(shop).await.unwrap_err()), ProblemCode::NotFound);
+
+    // Somebody who pretends to be the shop looks nothing like it, with its address or with one that is almost the same.
+    post("The Shop <orders@shop.example>", "Pay again", "fail");
+    for number in 1..=3 {
+        post("The Shop <orders@sh0p.example>", &format!("Last call {number}"), "pass");
+    }
+    post("The Shop <orders@shop.example>", "Order 4", "pass");
+    let shown = threads(&emil, INBOX, move |found| found.len() == 15 && logo(found, "Order 4").is_some()).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!((logo(&shown, "Pay again"), logo(&shown, "Last call 1")), (None, None));
+    let later = threads(&emil, INBOX, |found| found.len() == 15).await;
+    assert_eq!((logo(&later, "Order 1"), logo(&later, "Last call 3")), (Some(shop), None));
     hub.running.stop().await.unwrap();
 }
