@@ -1,7 +1,7 @@
 //! Shows everything that is made of glass, over a photo that moves behind it and over a plain page.
 //!
 //! ```sh
-//! cargo run -p hub-ui --example glass -- autumn         # or another photo of hub-scenes, or `page`
+//! cargo run -p hub-ui --example glass -- photo.jpg
 //! HUB_THEME=light HUB_GLASS=1 cargo run -p hub-ui --example glass -- page
 //! ```
 
@@ -154,8 +154,8 @@ impl Render for Gallery {
 
 fn main() {
     tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
-    let what = std::env::args().nth(1).unwrap_or_else(|| "autumn".into());
-    let photo = (what != "page").then(|| format!("{}/../hub-scenes/photos/{what}.jpg", env!("CARGO_MANIFEST_DIR")));
+    let what = std::env::args().nth(1).unwrap_or_else(|| "page".into());
+    let photo = (what != "page").then_some(what);
     gpui_kit::application().with_assets(hub_ui::Assets).run(move |cx| {
         hub_ui::init(cx);
         cx.activate(true);

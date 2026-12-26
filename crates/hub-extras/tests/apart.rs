@@ -42,29 +42,22 @@ async fn extras_come_when_somebody_needs_them() {
         .boxed()
     });
 
-    let moon = Extra::named("moon").unwrap();
-    assert!(!moon.is_here());
-    assert!(moon.get().await.is_err());
+    let noise = Extra::NOISE_CANCELLATION;
+    assert!(!noise.is_here());
+    assert!(noise.get().await.is_err());
     let (_needed, need) = needed();
-    let both = tokio::spawn(join(on_a_thread(move || moon.wait(need).unwrap()), moon.get_sometime()));
+    let both = tokio::spawn(join(on_a_thread(move || noise.wait(need).unwrap()), noise.get_sometime()));
     let mut now = coming();
-    now.wait_for(|now| now.iter().any(|coming| coming.extra == moon && coming.failed)).await.unwrap();
+    now.wait_for(|now| now.iter().any(|coming| coming.extra == noise && coming.failed)).await.unwrap();
     IS_THERE.store(true, Relaxed);
     let before = ASKED.load(Relaxed);
     try_again();
     let (files, _) = both.await.unwrap();
     assert_eq!(ASKED.load(Relaxed), before + 1, "both wait for the same download");
-    assert!(files.read("moon.jpg").unwrap().starts_with(&[0xff, 0xd8]));
+    assert!(files.read("noise.onnx").is_ok());
     assert!(now.wait_for(Vec::is_empty).await.is_ok());
 
-    for name in ["mars", "northern-lights", "winter", "spring", "summer", "autumn", "christmas", "diwali"] {
-        assert!(Extra::named(name).unwrap().get().await.unwrap().has(&format!("{name}.jpg")), "{name}");
-    }
-    for (extra, file) in [
-        (Extra::NOISE_CANCELLATION, "noise.onnx"),
-        (Extra::BACKGROUND_EFFECTS, "medium.bin"),
-        (Extra::SMALL_BACKGROUND_EFFECTS, "small.bin"),
-    ] {
+    for (extra, file) in [(Extra::BACKGROUND_EFFECTS, "medium.bin"), (Extra::SMALL_BACKGROUND_EFFECTS, "small.bin")] {
         assert!(extra.get().await.unwrap().read(file).is_ok(), "{file}");
     }
     assert!(Extra::DIAGRAMS.get().await.unwrap().program("homehub-diagrams").is_ok());
@@ -72,18 +65,18 @@ async fn extras_come_when_somebody_needs_them() {
 
     // Somebody tidied up.
     let asked = ASKED.load(Relaxed);
-    std::fs::remove_file(kept.join(moon.download().unwrap().fingerprint).join("moon.jpg")).unwrap();
-    assert!(files.read("moon.jpg").is_err());
+    std::fs::remove_file(kept.join(noise.download().unwrap().fingerprint).join("noise.onnx")).unwrap();
+    assert!(files.read("noise.onnx").is_err());
     let (_needed, need) = needed();
-    let again = on_a_thread(move || moon.wait(need)).await.unwrap();
-    assert!(again.read("moon.jpg").is_ok());
+    let again = on_a_thread(move || noise.wait(need)).await.unwrap();
+    assert!(again.read("noise.onnx").is_ok());
     assert_eq!(ASKED.load(Relaxed), asked + 1);
 
     // Nobody needs it any more.
-    std::fs::remove_dir_all(kept.join(moon.download().unwrap().fingerprint)).unwrap();
+    std::fs::remove_dir_all(kept.join(noise.download().unwrap().fingerprint)).unwrap();
     IS_THERE.store(false, Relaxed);
     let (needed, need) = needed();
-    let waits = tokio::spawn(on_a_thread(move || moon.wait(need).is_none()));
+    let waits = tokio::spawn(on_a_thread(move || noise.wait(need).is_none()));
     now.wait_for(|now| now.iter().any(|coming| coming.failed)).await.unwrap();
     drop(needed);
     assert!(waits.await.unwrap());

@@ -107,8 +107,6 @@ pub struct Live<S: Scene> {
     still_at: Option<Instant>,
     wants_stills: bool,
     instead: Option<Instead>,
-    /// Whether to show that until the scene is ready, because it takes longer than usual.
-    waits: bool,
     began: Option<Instant>,
     clock: Clock,
     life: f32,
@@ -206,7 +204,6 @@ impl<S: Scene> Live<S> {
             still_at: None,
             wants_stills: false,
             instead: None,
-            waits: false,
             began: None,
             clock: Clock::new(),
             life: 0.,
@@ -247,12 +244,6 @@ impl<S: Scene> Live<S> {
     /// What to show if the graphics card cannot draw the scene. It is made in the background.
     pub fn or_show(mut self, instead: impl Fn() -> Option<Picture> + Send + Sync + 'static) -> Self {
         self.instead = Some(Arc::new(instead));
-        self
-    }
-
-    /// Shows that also until the scene is ready, for one that has to be downloaded first.
-    pub fn which_takes_long(mut self, takes_long: bool) -> Self {
-        self.waits = takes_long;
         self
     }
 
@@ -528,9 +519,6 @@ impl<S: Scene> Drawing<S> {
                 None => {
                     let card = self.this.update_in(cx, |_, window, _| desk::card(window)).ok()?;
                     let set_up = cx.background_executor().spawn(set_up(card.clone()));
-                    if self.this.read_with(cx, |this, _| this.waits && this.began.is_none()).ok()? {
-                        self.show_instead(cx).await?;
-                    }
                     match set_up.await {
                         Ok(scene) => Desk::new(scene),
                         Err(error) => {

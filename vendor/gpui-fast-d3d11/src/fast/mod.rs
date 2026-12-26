@@ -10,7 +10,6 @@
 pub(crate) mod atlas_pool;
 pub mod composition;
 pub(crate) mod composition_scene;
-pub(crate) mod corners;
 pub mod device_recovery;
 pub(crate) mod draw_state;
 pub(crate) mod dynamic_textures;
