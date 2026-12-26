@@ -1,7 +1,7 @@
 name: Look at Windows
 
 # Only on the branch of whoever works on the taskbar: a Windows desktop to try the app on. It builds the app and a test
-# home, does what stands in look/do, and puts pictures of the screen into look/out.
+# home, does what stands in look/do, and puts pictures of the screen and what it found into look/out.
 on:
   push:
     branches: ["claude/project-thread-flx6vv"]
