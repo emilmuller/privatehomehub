@@ -8,19 +8,18 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle,
-    choose::{floats, is_menu_open},
+    choose::is_menu_open,
+    flyout::{APART, sheet},
     focus::KeyboardFocus,
     in_front::in_front,
     motion::{Appears, Opener},
-    on_photo::off_photo,
+    on_photo::on_glass,
 };
 
 /// How long the pointer rests on something before the card comes. Whoever only passes by should not see it.
 const REST: Duration = Duration::from_millis(400);
 /// Enough to get from what opened it to the card.
 const WAY: Duration = Duration::from_millis(220);
-/// Between what opened it and the card.
-const GAP: f32 = 6.;
 
 /// Something small that says more about itself on a card: when the pointer rests on it, with a click, or from the
 /// keyboard. The card can have buttons. It goes away when the pointer leaves both. After a click it stays until somebody
@@ -174,8 +173,8 @@ impl RenderOnce for Peek {
                 }
             });
             // It has a ground of its own, also if what opened it lies on a photo.
-            let card = off_photo(cx, |cx| {
-                floats()
+            let card = on_glass(cx, |cx| {
+                sheet(Some(trigger))
                     .id("card")
                     .occlude()
                     .on_hover(over_card)
@@ -186,9 +185,9 @@ impl RenderOnce for Peek {
                     .pops_out_of(Opener::at(trigger), "card-opens")
             });
             let place = anchored()
-                .attach(trigger, Anchor::BottomLeft)
-                .anchor(Anchor::TopLeft)
-                .offset(point(px(0.), px(GAP)))
+                .attach(trigger, Anchor::BottomCenter)
+                .anchor(Anchor::TopCenter)
+                .offset(point(px(0.), APART))
                 .snap_to_window_with_margin(px(8.));
             in_front(place.child(card), size(px(380.), px(420.)), window)
         });
