@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, PLACE_TOPICS, PlacePicked, PlaceSearch, failure, online, places_in, show_in};
+use hub_app::{Account, Loaded, PLACE_TOPICS, PlacePicked, PlaceSearch, failure, online};
 use hub_client::protocol::{Location, SavedPlace, ShownIn, calendar::CalendarContent};
 use hub_ui::{
     ActiveStyle, Asked, Button, Icon, Notice, Place, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
@@ -43,7 +43,7 @@ impl Elsewhere {
 impl CalendarPage {
     pub fn load_elsewhere(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let call = online(cx, places_in(session, ShownIn::CLOCK));
+        let call = online(cx, async move { session.places_in(ShownIn::CLOCK).await });
         cx.spawn(async move |this, cx| {
             // Without an answer, the hours here are all there is.
             let Ok(places) = call.await else { return };
@@ -95,7 +95,7 @@ impl WorldPlaces {
             cx,
             PLACE_TOPICS,
             |this: &mut Self| &mut this.known,
-            |session| places_in(session, ShownIn::CLOCK),
+            |session| async move { session.places_in(ShownIn::CLOCK).await },
         );
         Self { known: Loaded::Loading, suggested, search: Self::field(window, cx), trouble: None, is_dialog: false }
     }
@@ -115,7 +115,7 @@ impl WorldPlaces {
 
     fn add(&mut self, place: Location, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        self.change(online(cx, async move { show_in(session, place, ShownIn::CLOCK).await.map(drop) }), cx);
+        self.change(online(cx, async move { session.show_in(place, ShownIn::CLOCK).await.map(drop) }), cx);
     }
 
     /// It stays a saved place.

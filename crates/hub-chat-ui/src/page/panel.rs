@@ -57,14 +57,14 @@ pub fn at_field(cx: &mut App) -> AtField {
     let assistant = Assistant::listening(cx);
     let assistant = assistant.read(cx);
     let state = last.and_then(|last| Some(assistant.conversation(last)?.state));
-    let has_answer = assistant.waiting().any(|chat| Some(chat.id) == last);
+    let has_answer = assistant.lists().waiting().any(|chat| Some(chat.id) == last);
     let (words, mood) = match state {
         Some(ConversationState::Working) => ("Working…", Mood::Thinking),
         Some(ConversationState::Waiting) => ("Question", Mood::Listening),
         _ if has_answer => ("New answer", Mood::Resting),
         _ => ("Ask anything", Mood::Resting),
     };
-    AtField { words, mood, waits: assistant.waiting().next().is_some() }
+    AtField { words, mood, waits: assistant.lists().waiting().next().is_some() }
 }
 
 /// Does this whenever [`at_field`] may say something else, for as long as somebody is signed in.
@@ -171,7 +171,7 @@ impl Page {
                 .child(div().flex_1().min_w_0().truncate().text_body(&style).child(title))
                 .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(what))
         };
-        let lines: Vec<_> = assistant.waiting().take(MOST_WAITING).map(line).collect();
+        let lines: Vec<_> = assistant.lists().waiting().take(MOST_WAITING).map(line).collect();
         (!lines.is_empty()).then(|| div().flex().flex_col().px(px(6.)).pt(px(6.)).children(lines))
     }
 

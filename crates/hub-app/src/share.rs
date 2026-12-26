@@ -13,15 +13,15 @@ use hub_client::{
     protocol::{
         Audience,
         access::{AboutToShare, Reach},
-        homes::{
-            ALBUMS, Access, CALENDARS, CONTACTS, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing, THINGS,
-            WIKI,
-        },
+        homes::{Access, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing},
     },
 };
 use hub_ui::{
     ActiveStyle, Button, Choice, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, close_dialog, dialog_room,
     home_sign, open_dialog, smooth,
+};
+use hub_views::sharing::{
+    about_to_share, access_means, access_words, shared_since, stays_at_home, what_comes_along, why_not_yet,
 };
 use uuid::Uuid;
 
@@ -79,57 +79,7 @@ impl ToShare {
 
     /// What the assistant hears of it before others see it.
     fn about_to(&self, reach: Reach) -> AboutToShare {
-        let kind = match &*self.area {
-            CALENDARS => "calendar",
-            ALBUMS => "album",
-            FILES => "file",
-            CONTACTS => "contact",
-            SCREENS | WIKI => "page",
-            _ => "list",
-        };
-        let files = match &*self.area {
-            FILES => self.items.iter().filter_map(|(item, _)| item.parse().ok()).collect(),
-            _ => Vec::new(),
-        };
-        let (text, instead) = (self.name.clone(), Vec::new());
-        AboutToShare { kind: kind.into(), text, files, reach, for_some: true, for_nobody: true, instead }
-    }
-
-    /// What people should know before they share it with another home.
-    fn note(&self) -> &'static str {
-        match &*self.area {
-            CALENDARS => "They also see events you add later.",
-            ALBUMS => {
-                "They also see photos you add later. Locations aren't shared. \
-                 Their hub keeps small copies of photos they've viewed until you stop sharing."
-            }
-            FILES => {
-                "They also see files you add later. Locations of photos aren't shared. \
-                 Their hub keeps small copies of photos they've viewed until you stop sharing."
-            }
-            SCREENS => {
-                "They see the page as it is and as it changes. Events, photos, files and devices on it aren't shared."
-            }
-            _ => "They also see what you add later.",
-        }
-    }
-}
-
-/// What another home can do, in the words of the dialog.
-pub fn access_words(access: Access) -> &'static str {
-    match access {
-        Access::Busy => "Can view busy times",
-        Access::Read => "Can view",
-        Access::Edit => "Can edit",
-    }
-}
-
-/// What another home gets with it, for before somebody picks it.
-fn access_means(access: Access) -> &'static str {
-    match access {
-        Access::Busy => "Only when you're busy, without any details",
-        Access::Read => "All of it, without changing anything",
-        Access::Edit => "All of it, and they can add and change things",
+        about_to_share(&self.area, &self.name, self.items.iter().map(|(item, _)| item.as_str()), reach)
     }
 }
 
@@ -288,7 +238,10 @@ impl Share {
         }));
         let count = before.len();
         let (session, area) = (Account::session(cx), self.thing.area.clone());
-        let answer = online(cx, show_all(session, area.clone(), before, move |_| audience));
+        let answer = online(cx, {
+            let area = area.clone();
+            async move { session.show_all(&area, before, move |_| audience).await }
+        });
         cx.spawn(async move |this, cx| {
             let (done, trouble) = answer.await;
             cx.update(|cx| {
@@ -296,7 +249,7 @@ impl Share {
                     let done = done.clone();
                     let back = async move |session: Session| {
                         let was: HashMap<String, Audience> = done.iter().cloned().collect();
-                        let (_, trouble) = show_all(session, area, done, move |item| was[item]).await;
+                        let (_, trouble) = session.show_all(&area, done, move |item| was[item]).await;
                         trouble.map_or(Ok(()), Err)
                     };
                     can_undo(back, cx);
@@ -391,17 +344,12 @@ impl Share {
         let with = sharing.with.iter().find(|with| with.home == id);
         let access = self.chosen.get(&id).copied().unwrap_or(with.map(|with| with.access));
         let more = with.filter(|with| with.shows_more && access == Some(with.access)).map(|with| with.access);
-        let state = match (with, home.state) {
-            (Some(with), _) if access.is_some() => {
+        let state = match with.filter(|_| access.is_some()) {
+            Some(with) => {
                 let by = with.by.and_then(|by| HomePeople::name(by, cx));
-                Some(by.map_or_else(
-                    || format!("Shared {}", ago(with.since)),
-                    |by| format!("Shared by {by} {}", ago(with.since)),
-                ))
+                Some(shared_since(by, &ago(with.since)))
             }
-            _ if sharing.unsupported_by.contains(&id) => Some("Their hub doesn't support this yet".into()),
-            (_, HomeState::Away { .. }) => Some("Offline".into()),
-            _ => None,
+            None => why_not_yet(home, sharing).map(str::to_owned),
         };
         let ways = sharing.ways.iter().map(|way| Picked::from(access_words(*way)).note(access_means(*way)));
         let options = std::iter::once(Picked::from("Not shared")).chain(ways);
@@ -496,8 +444,7 @@ impl Share {
 
     /// Which other homes see it.
     fn elsewhere(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // It would only say that no other home can have it.
-        if [CONTACTS, THINGS, WIKI].contains(&&*self.thing.area) {
+        if stays_at_home(&self.thing.area) {
             return None;
         }
         let style = cx.style();
@@ -535,7 +482,7 @@ impl Share {
                     .flex_col()
                     .gap(px(6.))
                     .child(lines)
-                    .child(words(self.thing.note().into()))
+                    .child(words(what_comes_along(&self.thing.area).into()))
                     .into_any_element()
             }
             // Whichever of the two is missing says so.
@@ -545,23 +492,6 @@ impl Share {
         let title = div().text_strong(&style).child("Other homes");
         Some(div().flex().flex_col().gap(px(8.)).child(title).child(content).into_any_element())
     }
-}
-
-/// Changes who at home sees each of these. Says with which it worked, and who saw them before.
-async fn show_all(
-    session: Session,
-    area: SharedString,
-    items: Vec<(String, Audience)>,
-    to: impl Fn(&str) -> Audience + Send,
-) -> (Vec<(String, Audience)>, Option<Error>) {
-    let (mut done, mut trouble) = (Vec::new(), None);
-    for (item, was) in items {
-        match session.show_to(&area, &item, to(&item)).await {
-            Ok(()) => done.push((item, was)),
-            Err(error) => trouble = trouble.or(Some(error)),
-        }
-    }
-    (done, trouble)
 }
 
 impl Render for Share {

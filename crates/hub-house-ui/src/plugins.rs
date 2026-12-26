@@ -13,6 +13,7 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Card, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Sure, Tone,
     close_dialog, dialog_buttons, in_order, menu, open_dialog, page, progress_ring, row, section, smooth,
 };
+use hub_views::house::how_it_is;
 use uuid::Uuid;
 
 use crate::{HOUSE, form};
@@ -25,27 +26,6 @@ pub struct PluginsPage {
 
 fn sign(name: &str) -> Icon {
     Icon::named(name).unwrap_or(Icon::Named("puzzle"))
-}
-
-/// What a plugin is up to, in one line.
-fn how_it_is(plugin: &Plugin) -> String {
-    let devices = (plugin.devices > 0).then(|| many(plugin.devices as usize, "device", "devices"));
-    let account = plugin.account.clone();
-    let known: Vec<String> = account.into_iter().chain(devices).collect();
-    let known = known.join(" · ");
-    match &plugin.state {
-        _ if plugin.paused => "Paused".into(),
-        PluginState::Unfinished => "Needs setup".into(),
-        PluginState::Starting => "Starting".into(),
-        PluginState::Working if known.is_empty() => plugin.about.about.clone(),
-        PluginState::Working => known,
-        PluginState::Trouble { why, broken } => {
-            let why = hub_app::words::capital(why);
-            let end = if why.ends_with(['.', '?', '!']) { "" } else { "." };
-            let then = if *broken { "This plugin has an error" } else { "The hub will try again" };
-            format!("{why}{end} {then}")
-        }
-    }
 }
 
 impl PluginsPage {
@@ -312,39 +292,5 @@ impl Render for PluginsPage {
             shown,
             cx,
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use hub_client::protocol::plugins::{About, Given};
-
-    use super::*;
-
-    #[test]
-    fn a_plugin_says_how_it_is() {
-        let about = About {
-            name: "Lamps".into(),
-            icon: "idea".into(),
-            about: "All your lamps.".into(),
-            settings: Vec::new(),
-            reaches: Vec::new(),
-        };
-        let mut plugin = Plugin {
-            id: Uuid::nil(),
-            about,
-            account: Some("Our house".into()),
-            made_here: true,
-            paused: false,
-            state: PluginState::Working,
-            devices: 3,
-            given: Given::new(),
-            secrets: Vec::new(),
-        };
-        assert_eq!(how_it_is(&plugin), "Our house · 3 devices");
-        plugin.state = PluginState::Trouble { why: "it does not answer".into(), broken: false };
-        assert_eq!(how_it_is(&plugin), "It does not answer. The hub will try again");
-        plugin.paused = true;
-        assert_eq!(how_it_is(&plugin), "Paused");
     }
 }

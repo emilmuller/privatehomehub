@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     BRING, connect, found, guide,
-    importer::{Importer, Now, ask, how_far, share, summary},
+    importer::{Importer, Now, ask},
 };
 
 /// The guide for whatever has no guide of its own. The place to drop things says all of it.
@@ -137,7 +137,7 @@ impl Bring {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_subtitle(&style).child(how_far(progress)))
+                            .child(div().text_subtitle(&style).child(progress.in_words()))
                             .child(div().text_caption(&style).truncate().child(match progress.now.is_empty() {
                                 true => " ".to_owned(),
                                 false => progress.now.clone(),
@@ -153,7 +153,7 @@ impl Bring {
                     .h(px(6.))
                     .rounded_full()
                     .bg(c.control_border)
-                    .child(bar.w(relative(share(progress).clamp(0.01, 1.)))),
+                    .child(bar.w(relative(progress.share().clamp(0.01, 1.)))),
             )
             .child(div().text_caption(&style).child(
                 "You can keep using your computer. If you turn it off, the import continues the next time you open \
@@ -211,7 +211,7 @@ impl Bring {
                                                 div()
                                                     .text_body(&style)
                                                     .text_color(c.text_secondary)
-                                                    .child(summary(outcome)),
+                                                    .child(outcome.in_words()),
                                             )
                                             .children(deleted),
                                     ),

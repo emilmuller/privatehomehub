@@ -1,9 +1,13 @@
 //! Posts, and the notes on the wall at home: when a note goes, how much of the words is shown, and where notes hang.
 
-use hub_protocol::{Note, NoteEnd, NoteStays, Post};
+use hub_protocol::{
+    LONGEST_NOTE, Note, NoteEnd, NoteStays, Post,
+    access::{AboutToShare, Instead, Reach},
+};
 use hub_words::Region;
 use hub_written::in_words;
 use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Time};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ends {
@@ -46,6 +50,40 @@ impl Ends {
             Self::At(_) => "clock",
             Self::Never => "pin",
         }
+    }
+}
+
+/// What somebody should know before others see their photos: how many of them, out of `all`, only they can see now.
+pub fn about_private_photos(private: usize, all: usize, is_note: bool, is_for_home: bool) -> Option<String> {
+    let whole = if is_for_home || is_note { "everyone at home" } else { "everyone who can see the post" };
+    let does = if is_note { "Adding" } else { "Posting" };
+    match private {
+        0 => None,
+        1 if all == 1 => Some(format!("This photo is private. {does} it shares it with {whole}.")),
+        1 => Some(format!("One of these photos is private. {does} it shares it with {whole}.")),
+        count => Some(format!("{count} of these photos are private. {does} them shares them with {whole}.")),
+    }
+}
+
+/// What the assistant looks at before other homes see a post. `is_new` is one that can still become a note instead.
+pub fn before_other_homes_see(text: &str, photos: Vec<Uuid>, reach: &Reach, is_new: bool) -> AboutToShare {
+    let wall = Instead {
+        id: "wall".into(),
+        label: "Add to wall instead".into(),
+        about:
+            "as a short note that only the people at home see, such as where somebody is or what is missing, and that \
+                is taken down once it is of no more use"
+                .into(),
+    };
+    AboutToShare {
+        kind: "post".into(),
+        text: text.into(),
+        files: photos,
+        reach: reach.clone(),
+        for_some: true,
+        // Somebody writes a post for others.
+        for_nobody: false,
+        instead: Some(wall).filter(|_| is_new && text.chars().count() <= LONGEST_NOTE).into_iter().collect(),
     }
 }
 
