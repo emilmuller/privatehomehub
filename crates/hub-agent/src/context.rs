@@ -248,10 +248,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
     }
     let (person, start) = match &account.works_for {
         WorksFor::Person { person: id, .. } => {
-            let person = match account.home.home.person(*id).await? {
-                Some(person) if !person.name.trim().is_empty() => person.name,
-                _ => "the person".into(),
-            };
+            let person = account.whom().await?;
             let name = account.home.home.assistant().await?.name;
             let called = if name == ASSISTANT_NAME { String::new() } else { format!("{name}, ") };
             let start = match talk.shown.computer.as_ref().filter(|_| talk.is_in_a_folder) {

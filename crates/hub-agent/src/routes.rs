@@ -27,9 +27,11 @@ use hub_protocol::{
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
         computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
+        handling::{Handled, Handling, SetHandling},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens,
+    wiki::Topic,
 };
 use hub_web::{Administrator, ApiError, Gate, SignedIn};
 use jiff::Timestamp;
@@ -47,7 +49,7 @@ use crate::{
     computers::NotDone,
     context, doubts,
     finds::CONVERSATIONS,
-    hidden, ideas, mcp,
+    handling, hidden, ideas, mcp,
     own::Own,
     projects::ProjectError,
     secrecy::Secrecy,
@@ -111,6 +113,8 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/schedules", get(schedules).post(add_task))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/conversations/{id}/undo", post(undo_run))
+        .route("/handling", get(handling_of).put(turn_handling))
+        .route("/handled/{kind}/{id}", get(handled))
         .route("/ideas", get(ideas))
         .route("/ideas/look", post(look_around))
         .route("/ideas/{id}/answer", post(answer_idea))
@@ -807,7 +811,8 @@ async fn computer_command(mine: Mine, command: Sent<RunningCommand>) -> Reply<()
     here(&mine, command.conversation).await?;
     command.printed = hidden::text(&command.printed);
     command.command = hidden::text(&command.command);
-    mine.account.command(mine.who.device_id, command);
+    command.device_id = mine.who.device_id;
+    mine.account.command(command);
     Ok(Json(()))
 }
 
@@ -974,6 +979,32 @@ async fn change_schedule(mine: Mine, Path(id): Path<Uuid>, change: Sent<Schedule
 
 async fn remove_schedule(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
     if timer::remove(&mine.account, id).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+}
+
+// What comes in, and what the AI does about it
+
+#[derive(Deserialize)]
+struct ComesIn {
+    topic: Topic,
+}
+
+async fn handling_of(mine: Mine, Query(ComesIn { topic }): Query<ComesIn>) -> Reply<Handling> {
+    Ok(Json(handling::show(&mine.account, &topic).await?))
+}
+
+async fn turn_handling(mine: Mine, change: Sent<SetHandling>) -> Reply<Handling> {
+    let SetHandling { topic, is_on } = change?.0;
+    if is_on && mine.account.models().is_empty() {
+        return Err(ApiError::bad_request("Set up an AI model first"));
+    }
+    handling::turn(&mine.account, &topic, is_on).await?;
+    Ok(Json(handling::show(&mine.account, &topic).await?))
+}
+
+/// What it did about one thing, such as a conversation by mail.
+async fn handled(mine: Mine, Path((kind, id)): Path<(String, String)>) -> Reply<Vec<Handled>> {
+    let thing = handling::thing(&kind, id).ok_or_else(ApiError::not_found)?;
+    Ok(Json(handling::about(&mine.account, &thing).await?))
 }
 
 // What the AI does without being asked

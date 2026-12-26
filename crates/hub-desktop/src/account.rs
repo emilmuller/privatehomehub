@@ -9,6 +9,17 @@ use hub_ui::{Icon, Menu, Picked, menu};
 
 use crate::{desk, remember::Person, share};
 
+/// What a line of the menu is for.
+enum Does {
+    Picture,
+    Lock,
+    /// To one of those who use this computer, or to somebody else.
+    Switch(Option<Box<Person>>),
+    /// The same for the first time.
+    Ask,
+    SignOut,
+}
+
 /// The menu that opens next to `trigger`. `known` is everybody who uses this computer. `leave` runs before anything else
 /// does, for a window that is only there for a moment.
 pub fn account_menu(
@@ -20,28 +31,35 @@ pub fn account_menu(
 ) -> Menu {
     let Account { session, me } = cx.global::<Account>().clone();
     let others: Vec<Person> = known.iter().filter(|person| !person.is(session.hub(), &me.username)).cloned().collect();
-    let mut options = vec![Picked::from("Change picture").icon(Icon::Smile)];
+    // Only for those who get back in quickly.
+    let locks = known.iter().any(|person| person.is(session.hub(), &me.username) && person.way_in.locks());
+    let mut options = vec![(Picked::from("Change picture").icon(Icon::Smile), Does::Picture)];
+    if locks {
+        options.push((Picked::from("Lock").icon(Icon::Lock), Does::Lock));
+    }
     for (index, person) in others.iter().enumerate() {
         let elsewhere = person.hub.key != session.hub().key();
         let option = Picked::from(person.name.clone()).person(person.id);
         let option = if elsewhere { option.note(person.hub.name.clone()) } else { option };
-        options.push(if index == 0 { option.divided() } else { option });
+        let does = Does::Switch(Some(Box::new(person.clone())));
+        options.push((if index == 0 { option.divided() } else { option }, does));
     }
     let somebody = Picked::from("Switch user").icon(Icon::PersonAdd);
-    options.push(if others.is_empty() { somebody.divided() } else { somebody });
-    options.push(Picked::from("Sign out").icon(Icon::SignOut).divided());
+    options.push(match others.is_empty() {
+        true => (somebody.divided(), Does::Ask),
+        false => (somebody, Does::Switch(None)),
+    });
+    options.push((Picked::from("Sign out").icon(Icon::SignOut).divided(), Does::SignOut));
+    let (options, all): (Vec<_>, Vec<_>) = options.into_iter().unzip();
     let myself = me.person;
     menu("account-menu", trigger, anchor, options, move |index, window, cx| {
         leave(window, cx);
-        let Some(index) = index.checked_sub(1) else { return choose_picture(myself.clone(), None, window, cx) };
-        if let Some(person) = others.get(index) {
-            desk::switch_user(Some(person.clone()), cx);
-        } else if index > others.len() {
-            desk::sign_out(cx);
-        } else if others.is_empty() {
-            to_somebody_new(window, cx);
-        } else {
-            desk::switch_user(None, cx);
+        match &all[index] {
+            Does::Picture => choose_picture(myself.clone(), None, window, cx),
+            Does::Lock => desk::lock(cx),
+            Does::Switch(person) => desk::switch_user(person.as_deref().cloned(), cx),
+            Does::Ask => to_somebody_new(window, cx),
+            Does::SignOut => desk::sign_out(cx),
         }
     })
 }

@@ -74,7 +74,7 @@ impl Desk {
         let chosen = folders.set_freedom(&folder, Freedom::Files)?;
         let computer = Some(hub_local::this_computer(me.device_id, &chosen));
         let (pages, python) = (Pages::new(place.path().join("browser")), Python::new(place.path().join("python")));
-        let hands = Hands::new(world.emil.worker(), folders, None, pages, python);
+        let hands = Hands::new(world.emil.worker(), folders, None, None, pages, python);
         let app = tokio::spawn(hands.work());
         let project = NewProject { name: name.into(), private: true, computer, ..NewProject::default() };
         let project = Some(world.emil.ai().make_project(&project).await?.id);

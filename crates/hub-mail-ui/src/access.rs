@@ -5,7 +5,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, HomeAssistant, Loaded, failure, online};
 use hub_client::protocol::{
     ai::Permission,
-    mail::{MailAccess, Mailbox, MailboxDetails, SENDS_TO},
+    mail::{MailAccess, Mailbox, SENDS_TO},
 };
 use hub_ui::{
     ActiveStyle, Button, Icon, Notice, Segmented, StyledText, Tone, close_dialog, dialog_content, motion::Appears,
@@ -176,20 +176,11 @@ impl AllAccess {
 
     fn choose(&mut self, id: Uuid, access: MailAccess, cx: &mut Context<Self>) {
         self.trouble = None;
-        let details = self.post.update(cx, |post, cx| {
-            let mailbox = post.mailboxes.ready_mut()?.iter_mut().find(|mailbox| mailbox.id == id)?;
-            mailbox.details.access = access;
-            cx.notify();
-            Some(MailboxDetails { access, ..mailbox.details.clone() })
-        });
-        let Some(details) = details else { return };
-        let session = Account::session(cx);
-        let answer = online(cx, async move { session.change_mailbox(id, &details).await });
+        let saved = self.post.update(cx, |post, cx| post.let_assistant(id, access, cx));
         cx.spawn(async move |this, cx| {
-            let Err(error) = answer.await else { return };
+            let Err(error) = saved.await else { return };
             let _ = this.update(cx, |this, cx| {
                 this.trouble = Some(failure(&error, cx));
-                this.post.update(cx, |_, cx| Post::load_mailboxes(cx));
                 cx.notify();
             });
         })
