@@ -127,6 +127,11 @@ impl Batch {
         }
     }
 
+    /// Whether the assistant has already put away some of them.
+    pub fn has_begun(&self) -> bool {
+        self.run.is_some() && self.files.iter().any(|file| file.parent.is_some())
+    }
+
     /// Where they are, in the order in which they were uploaded. What is in no folder comes after all others, and what was
     /// deleted at the end.
     pub fn places(&self) -> Vec<Placed<'_>> {

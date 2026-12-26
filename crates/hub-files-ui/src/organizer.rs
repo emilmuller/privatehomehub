@@ -94,7 +94,7 @@ impl Organizer {
             });
             let folders = AllFolders::of(cx);
             cx.observe(&folders, |_, _, cx| cx.notify()).detach();
-            let mut this = Self {
+            let this = Self {
                 folders,
                 was_working: false,
                 ids: Vec::new(),
@@ -387,7 +387,10 @@ impl Organizer {
         let chat = Thing::new(ThingKind::Chat, talk);
         let open = small(Button::new(("chat", number(talk)), "Open chat").kind(Kind::Subtle))
             .on_click(move |_, _, cx| open_thing_from_afar(&chat, cx));
-        div().flex().items_center().gap(px(8.)).children(undo).children(again).child(open)
+        let is_alone = undo.is_none() && again.is_none();
+        let row = div().flex().items_center().gap(px(8.)).children(undo).children(again).child(open);
+        // Nobody sees where this button begins, so its words begin where all others do.
+        row.when(is_alone, |this| this.ml(px(-10.)))
     }
 
     /// What the assistant may only do after a yes, or wants to know.
@@ -543,6 +546,7 @@ impl Organizer {
             _ if is_stuck => {
                 "They're in your private files. Set up an AI model to organize uploads automatically.".into()
             }
+            Stage::Working if batch.has_begun() => "".into(),
             Stage::Working => "Private until you share them.".into(),
             Stage::Asks => "".into(),
             Stage::Done => summary.unwrap_or_default().to_owned().into(),
@@ -571,7 +575,8 @@ impl Organizer {
                     },
                 ))
                 .children(close);
-        let places = matches!(stage, Stage::Done | Stage::Asks).then(|| batch.places()).unwrap_or_default();
+        let has_places = matches!(stage, Stage::Done | Stage::Asks) || stage == Stage::Working && batch.has_begun();
+        let places = has_places.then(|| batch.places()).unwrap_or_default();
         let places = places.iter().enumerate().map(|(index, placed)| self.placed(index, batch, placed, cx));
         let places: Vec<Div> = places.collect();
         let places = (!places.is_empty()).then(|| {

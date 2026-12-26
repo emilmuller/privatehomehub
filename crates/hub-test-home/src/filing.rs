@@ -91,7 +91,7 @@ pub fn put_away(question: &str, turn: usize) -> Say {
         }
         _ => {
             // Up to the comma, it says what a file is, and after that what is in it.
-            let what = |about: &str| about.split(',').next().unwrap_or(about).to_owned();
+            let what = |about: &str| about.split(", ").next().unwrap_or(about).to_owned();
             let mut all: Vec<String> = own.iter().chain(&shared).map(|(.., (.., about))| what(about)).collect();
             all.dedup();
             all.iter_mut().skip(1).for_each(|words| words[..1].make_ascii_lowercase());

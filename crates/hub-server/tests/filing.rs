@@ -51,10 +51,12 @@ fn puts_away(last: &str) -> &'static str {
         return "call open {\"what\": [\"files\"]}";
     }
     if last.contains("In no folder") || last.contains("Dishwasher.txt") && !last.contains("Done: ") {
-        let manual = id_of("Dishwasher.txt", &last.replace("(file in private", "(id"));
-        return leak(format!(
-            r#"call change_files {{"changes": [{{"change": "move", "ids": ["{manual}"], "path": "Manuals", "place": "home"}}]}}"#
-        ));
+        let last = last.replace("(file in private", "(id");
+        let shares = ["Dishwasher.txt", "copy.txt"].into_iter().filter(|name| last.contains(name)).map(|name| {
+            let id = id_of(name, &last);
+            format!(r#"{{"change": "move", "ids": ["{id}"], "path": "Manuals", "place": "home"}}"#)
+        });
+        return leak(format!(r#"call change_files {{"changes": [{}]}}"#, shares.collect::<Vec<_>>().join(", ")));
     }
     "The bill is in Bills, the survey is in Work, and the manual is in Manuals."
 }
@@ -116,7 +118,10 @@ async fn uploads_without_a_place_are_put_away() {
     .await;
     let run = waits.handled[0].run.clone().unwrap();
     assert!(waits.handled.iter().all(|one| one.run.as_ref() == Some(&run)), "they are put away together");
-    assert_eq!(run.question.as_deref(), Some("Share 1 file with everyone at home?"));
+    // A yes counts for all of them, so all of them are in the question.
+    assert_eq!(run.question.as_deref(), Some("Share 2 files with everyone at home?"));
+    let details = run.approval.as_ref().map(|approval| &*approval.details);
+    assert_eq!(details, Some("In Manuals:\nDishwasher.txt\ncopy.txt"));
     let mut names: Vec<_> = waits.handled.iter().map(|one| &*one.title).collect();
     names.sort_unstable();
     assert_eq!(names, ["Dishwasher.txt", "copy.txt", "scan_0001.txt", "wave3.dta"], "as they were uploaded");

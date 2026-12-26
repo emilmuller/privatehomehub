@@ -42,8 +42,8 @@ fn words(what: AiSees) -> Words {
             question: "Let AI organize your uploads?",
             own_question: "Let AI organize your uploads?",
             groups_question: "Let AI organize your uploads?",
-            does: "You upload without choosing a folder. AI finds the right one, and gives files with names like \
-                   scan_0042.pdf a better name. You can undo it.",
+            does: "AI finds the right folder for each file, and gives files like scan_0042.pdf a better name. You can \
+                   undo it.",
             sends: "Names and parts of the files",
             along: "the names of your folders",
             names: ["Shared uploads", "Uploads in groups", "Uploads without a folder"],

@@ -80,7 +80,7 @@ one called Other.
 - Photos and videos that someone took stay where they are, because the hub organizes them in Photos. Only pictures of documents are files, \
 such as a photo of a receipt.
 - Rename a file only if its name says nothing, such as scan_0042.pdf. Then say what it is, who it is from and when it is from, in \
-the language of the file and in the way that the files around it are named.
+the language of the file and in the way that the files around it are named. No two files in a folder have the same name.
 - If exactly the same file is there already, move the new one to the trash. Another version of a file is not the same: put it beside the \
 other one.
 - Give each file that you put away an about: one sentence that says what it is and what it is for, with the names, years and amounts \
@@ -261,7 +261,7 @@ async fn begin(account: &Arc<Account>, viewer: &Viewer) -> anyhow::Result<()> {
     let brief = Brief {
         task,
         talk: place,
-        title: "Files to put away",
+        title: "Organize files",
         words: instructions.trim(),
         instructions: "",
         model: None,

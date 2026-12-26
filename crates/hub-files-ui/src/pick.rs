@@ -50,7 +50,12 @@ pub fn upload_files(uploads: Entity<Uploads>, here: Option<Destination>, has_wor
     };
     let upload = {
         let uploads = uploads.clone();
-        button.on_click(move |_, window, cx| match is_usual {
+        let where_to = match (is_usual, here) {
+            (true, _) => "Your assistant finds the right folder",
+            (false, Some(_)) => "To this folder",
+            (false, None) => "To your private files",
+        };
+        button.explained(where_to).on_click(move |_, window, cx| match is_usual {
             true => organize(uploads.clone(), folder, Wanted::Files, window, cx),
             false => ask_for(uploads.clone(), folder, Wanted::Files, window, cx),
         })

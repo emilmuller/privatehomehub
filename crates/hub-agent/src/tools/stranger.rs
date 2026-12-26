@@ -112,12 +112,14 @@ pub async fn permission(
         },
     };
     let why = match handling::of(&work.account, work.talk.shown.id).await? {
+        // They know which files they have uploaded.
+        _ if is_filing(work, tool) => String::new(),
         Some(about) => format!("The assistant asks because of {}.", about.in_words()),
         None => "The assistant asks because of something that someone else sent.".into(),
     };
     Ok(Some(Request {
         keys: keys(work, request.keys),
-        details: [request.details.trim_end(), &why]
+        details: [request.details.trim_end(), &*why]
             .iter()
             .filter(|part| !part.is_empty())
             .copied()
