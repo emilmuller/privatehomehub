@@ -252,7 +252,7 @@ pub async fn turn(account: &Account, topic: &Topic, is_on: bool) -> anyhow::Resu
     if done.rows_affected() == 0 && is_on {
         let title = format!("New {}s", noun(topic));
         let kind = ConversationKind::Task;
-        let talk = account.books.new_talk(kind, None, &title, None, None, &Secrecy::Open).await?;
+        let talk = account.books.new_talk(kind, &title, None, None, &Secrecy::Open).await?;
         sqlx::query(
             "insert into schedules (conversation_id, title, instructions, about, rule, time_zone, own, source)
              values ($1, $2, '', $3, $4, $5, true, $6) on conflict (source) where source is not null do nothing",
@@ -886,11 +886,15 @@ pub async fn show(account: &Account, topic: &Topic) -> sqlx::Result<Handling> {
     .bind(Json(topic))
     .fetch_optional(pool)
     .await?;
-    let Some((id, is_on, since, problem, dollars)) = row else { return Ok(Handling::default()) };
+    let mut models = Vec::new();
+    for what in [AiUse::Reading, AiUse::Tasks] {
+        models.extend(account.line_for(what).await?.into_iter().next().map(|one| one.choice));
+    }
+    let Some((id, is_on, since, problem, dollars)) = row else { return Ok(Handling { models, ..Handling::default() }) };
     let query = format!("{SHOWN_ROW} where a.schedule_id = $1 order by a.at desc, a.id limit $2");
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).bind(SHOWN).fetch_all(pool).await?;
     let handled = shown(account, rows).await?;
-    Ok(Handling { is_on, since: is_on.then(|| since.to_jiff()), problem, dollars, handled })
+    Ok(Handling { is_on, since: is_on.then(|| since.to_jiff()), problem, dollars, models, handled })
 }
 
 /// What the AI did about one thing, such as a conversation by mail, the oldest first.

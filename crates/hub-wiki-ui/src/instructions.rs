@@ -20,10 +20,10 @@ use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, in_order,
     page_column, row, screen, smooth,
 };
+use hub_views::wiki::{Change, heading, mark, rewritten};
 use uuid::Uuid;
 
 use crate::{
-    blocks::{Change, heading, mark, rewritten},
     change::{unchanged, undo},
     reading::Leads,
     sign::sign,

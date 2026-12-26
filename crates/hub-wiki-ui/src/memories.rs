@@ -23,9 +23,10 @@ use hub_ui::{
     ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, StyledText, Tone,
     Toolbar, in_order, page_column, screen, smooth,
 };
+use hub_views::wiki_sources::{short, shortened};
 use uuid::Uuid;
 
-use crate::source::{said, short, shortened};
+use crate::source::said;
 
 /// What the hub sends at once.
 const AT_ONCE: usize = 50;
@@ -77,7 +78,7 @@ impl Memories {
             has_more: false,
             is_loading: false,
             new,
-            new_of: Audience::Private,
+            new_of: Audience::OF_NEW,
             gone: HashSet::new(),
             chosen: one.map(|(_, id)| id),
             is_sought: one.is_some(),

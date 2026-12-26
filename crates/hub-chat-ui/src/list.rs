@@ -12,10 +12,11 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, failure, online, show as show_thing, words::short_time};
+use hub_app::{Account, failure, online, seen_by_icon, show as show_thing, words::short_time};
 use hub_client::{
     Error, Session,
     protocol::{
+        Audience,
         ai::{Conversation, ConversationChange, ConversationKind, ConversationState},
         projects::Project,
         search::{Find, Found},
@@ -23,8 +24,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Nearby, OnGlass, Picked, Scrolls, Side,
-    Style, StyledText, Sure, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading,
-    side_item, side_title, smooth,
+    Style, StyledText, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading, side_item,
+    side_title, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -32,7 +33,9 @@ use uuid::Uuid;
 use crate::{
     ASSISTANT,
     assistant::Assistant,
-    hands, jobs,
+    hands,
+    helpers::{self, Helpers},
+    jobs,
     page::{self, Page, Place, Shown, thing_of},
     project,
 };
@@ -159,7 +162,7 @@ impl Page {
             ListKey::Open(_) => self.write(window, cx),
             ListKey::Rename(Row::Chat(id)) => self.rename(*id, window, cx),
             ListKey::Rename(Row::Project(id)) => self.rename_project(*id, window, cx),
-            ListKey::Delete(Row::Chat(id)) => self.delete(*id, window, cx),
+            ListKey::Delete(Row::Chat(id)) => self.assistant.update(cx, |assistant, cx| assistant.delete(*id, cx)),
             ListKey::Delete(Row::Project(id)) => self.delete_project(*id, window, cx),
             ListKey::Unfold(Row::Project(id)) => {
                 self.list.unfolded.insert(*id);
@@ -402,7 +405,8 @@ impl Page {
                 this.project_menu(id, event.position(), window, cx);
             },
         ));
-        let whose = (!project.private).then(|| Icon::People.size(px(12.)).flex_none().text_color(c.text_tertiary));
+        let whose = (project.audience != Audience::Private)
+            .then(|| seen_by_icon(project.audience).size(px(12.)).flex_none().text_color(c.text_tertiary));
         let dropped = c.selected;
         let head = div()
             .id(("project", number))
@@ -577,6 +581,9 @@ impl Page {
         if self.place != Place::Alone(id) {
             add(Picked::from("Open in new window").icon(Icon::Apart), Deed::Apart);
         }
+        if self.has_helpers(id, cx) {
+            add(Picked::from(helpers::NAME).icon(Icon::Assistant), Deed::Helpers);
+        }
         add(Picked::from("Rename").icon(Icon::Edit), Deed::Rename);
         add(Picked::from("Move to project").icon(Icon::Named("move")).divided(), Deed::Move);
         if is_in_one {
@@ -589,11 +596,12 @@ impl Page {
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| match deeds[index] {
                 Deed::Apart => this.open_apart(id, cx),
+                Deed::Helpers => Helpers::open(id, window, cx),
                 Deed::Rename => this.rename(id, window, cx),
                 Deed::Move => this.choose_project(id, projects.clone(), at, window, cx),
                 Deed::TakeOut => this.move_chat(id, None, cx),
                 Deed::Archive(archived) => this.archive(id, archived, cx),
-                Deed::Delete => this.delete(id, window, cx),
+                Deed::Delete => this.assistant.update(cx, |assistant, cx| assistant.delete(id, cx)),
             });
         };
         open_menu(at, options, on_pick, window, cx);
@@ -699,17 +707,6 @@ impl Page {
             let change = ConversationChange { title: Some(name), ..Default::default() };
             self.assistant.update(cx, |assistant, cx| assistant.change(id, change, cx));
         }
-    }
-
-    fn delete(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let name = title(&self.assistant.read(cx).title_of(id).unwrap_or_default());
-        let assistant = self.assistant.clone();
-        let delete = move |cx: &mut App| assistant.update(cx, |assistant, cx| assistant.delete(id, cx));
-        let words = format!(
-            "This permanently deletes the messages and tasks in “{name}”. Anything the assistant created or \
-             remembered stays."
-        );
-        Sure::ask("Delete this chat?", words, "Delete", "Cancel", delete, window, cx);
     }
 
     // Finding something
@@ -842,6 +839,7 @@ impl Page {
 #[derive(Clone, Copy)]
 enum Deed {
     Apart,
+    Helpers,
     Rename,
     Move,
     TakeOut,

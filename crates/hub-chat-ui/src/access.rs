@@ -35,7 +35,7 @@ pub fn of_tasks(cx: &mut App) -> AccessChip {
 
 pub fn of_project(project: &Project, cx: &mut App) -> AccessChip {
     let goes = Fact::new(Icon::Assistant, where_it_goes("What is in it", cx));
-    if project.private {
+    if project.audience == Audience::Private {
         return AccessChip::of("project-access", Audience::Private, ONLY_YOU, [goes, Fact::in_the_database()]);
     }
     let facts = [
@@ -43,5 +43,5 @@ pub fn of_project(project: &Project, cx: &mut App) -> AccessChip {
         goes,
         Fact::in_the_database(),
     ];
-    AccessChip::of("project-access", Audience::Home, "Its name, instructions and files.", facts)
+    AccessChip::of("project-access", project.audience, "Its name, instructions and files.", facts)
 }

@@ -61,7 +61,7 @@ pub(super) fn to_change(work: &Work, path: &str, question: String, details: Stri
             question,
             details,
             can_always: !sets_off,
-            always: None,
+            ..Request::default()
         })),
     }
 }
@@ -84,7 +84,7 @@ fn to_see(work: &Work, input: &PageUse) -> Asked {
         question: format!("May the page reach {}?", hosts.join(" and ")),
         details: "The page can load data from there and send information about your files.".into(),
         can_always: true,
-        always: None,
+        ..Request::default()
     }))
 }
 
@@ -190,6 +190,7 @@ fn may_run(work: &Work, wish: Wish<'_>, has_sandbox: bool) -> Asked {
             details: text.into(),
             can_always: true,
             always: Some(hosts.join(" and ")),
+            ..Request::default()
         }));
     }
     let more = match judged.reach {
@@ -205,7 +206,7 @@ fn may_run(work: &Work, wish: Wish<'_>, has_sandbox: bool) -> Asked {
     let kinds = judged.kinds.unwrap_or_else(|| vec![text.to_owned()]);
     let what: Vec<_> = kinds.iter().map(|kind| format!("run:{kind}")).collect();
     let keys = keys(work, &what).into_iter().chain(to_reach).collect();
-    Ok(Some(Request { keys, question, details: text.into(), can_always, always }))
+    Ok(Some(Request { keys, question, details: text.into(), can_always, always, ..Request::default() }))
 }
 
 /// One without a folder gets one when it calls the first of these tools. Ideas only look, and whoever looks after the wiki

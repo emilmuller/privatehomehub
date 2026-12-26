@@ -17,10 +17,12 @@ pub mod reads;
 mod restore;
 pub mod sql;
 mod tables;
+mod taking;
 pub mod undo;
 
 pub use activity::{Entry, Journal};
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
+pub use changes::PartOf;
 pub use circles::Circles;
 pub use doer::Doer;
 pub use moving::{Moving, may_move, move_between, own_tables};
@@ -29,6 +31,7 @@ pub use preview::{Applied, Draft, Preview};
 pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
 pub use tables::Tables;
+pub use taking::{bring, rename, take};
 
 use std::{
     collections::{HashMap, HashSet},

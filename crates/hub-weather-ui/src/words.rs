@@ -1,12 +1,12 @@
-//! How the weather is said and which pictures and colours go with it.
+//! Which sky and which colours go with the weather.
 
 use gpui_kit::Hsla;
-use hub_client::protocol::weather::{CloudLayers, Forecast, Sky, Soon, Turn, WeatherHour};
+use hub_client::protocol::weather::{CloudLayers, Sky, Soon, WeatherHour};
 use hub_colors::Hue;
-use hub_dates::night_lights;
 use hub_sky::Weather;
 use hub_ui::{Style, region};
-use jiff::{Timestamp, tz::TimeZone};
+use hub_views::weather::Clock;
+use jiff::tz::TimeZone;
 
 pub use hub_app::weather_icon as icon;
 
@@ -63,14 +63,6 @@ pub fn with_radar(weather: Weather, hour: &WeatherHour, rate: f64) -> Weather {
     Weather { low: weather.low.max(0.62), rain: (falls * (1. - snow)) as f32, snow: (falls * snow) as f32, ..weather }
 }
 
-fn what_falls(hour: &WeatherHour) -> &'static str {
-    match hour.sky.kind {
-        Sky::Snow => "Snow",
-        Sky::Sleet => "Sleet",
-        _ => "Rain",
-    }
-}
-
 /// Above freezing or below, as in every forecast that people in the north grew up with.
 pub fn warmth(celsius: f64, style: &Style) -> Hsla {
     style.colors.hue_text(if celsius >= 0. { Hue::Red } else { Hue::Blue })
@@ -81,110 +73,7 @@ pub fn water(style: &Style) -> Hsla {
     style.colors.hue_text(Hue::Blue)
 }
 
-pub fn clock(moment: Timestamp, zone: &TimeZone) -> String {
-    region().time(zone.to_datetime(moment).time())
-}
-
-pub fn millimetres(amount: f64) -> String {
-    let tenths = (amount * 10.).round() / 10.;
-    if tenths >= 10. { format!("{tenths:.0} mm") } else { format!("{tenths} mm") }
-}
-
-/// When to go outside for the northern lights in the coming night.
-pub fn lights(
-    forecast: &Forecast,
-    (latitude, longitude): (f64, f64),
-    now: Timestamp,
-    zone: &TimeZone,
-) -> Option<String> {
-    let seen = night_lights(forecast, latitude, longitude, now)?;
-    let words = forecast.more.lights_at(seen.from)?.words();
-    Some(match seen.from <= now {
-        true => format!("{words} until {}.", clock(seen.until, zone)),
-        false => format!("{words} from {}.", clock(seen.from, zone)),
-    })
-}
-
-/// The one thing about the next day that is worth knowing: when it begins to rain, or when it stops.
-pub fn coming(forecast: &Forecast, now: Timestamp, zone: &TimeZone) -> Option<String> {
-    let is_today = |moment: Timestamp| zone.to_datetime(moment).date() == zone.to_datetime(now).date();
-    let clock = |moment| clock(moment, zone);
-    let at = |moment| if is_today(moment) { clock(moment) } else { format!("{} tomorrow", clock(moment)) };
-    // The radar sees it to the minute.
-    let soon = |moment: Timestamp| {
-        forecast.more.soon.as_ref()?.at(moment)?;
-        let minutes = (moment.duration_since(now).as_secs() + 30) / 60;
-        Some(if minutes < 2 { "now".into() } else { format!("in {minutes} min") })
-    };
-    Some(match forecast.turn(now)? {
-        Turn::StaysDry => "Dry for the next 24 hours.".into(),
-        Turn::Starts { at: starts, hour } => match soon(starts) {
-            Some(soon) => format!("{} starts {soon}.", what_falls(hour)),
-            None => format!("Dry until {}, then {}.", at(starts), hour.sky.words().to_lowercase()),
-        },
-        Turn::Stops { at: stops, on_and_off: true, .. } => format!("On and off until {}.", at(stops)),
-        Turn::Stops { at: stops, again: None, .. } => match soon(stops) {
-            Some(soon) => format!("Stops {soon}."),
-            None => format!("Stops around {}.", at(stops)),
-        },
-        // If both are tomorrow, it is said once.
-        Turn::Stops { at: stops, again: Some(again), .. } => format!("Dry from {} to {}.", clock(stops), at(again)),
-        Turn::Continues { on_and_off: true } => "On and off for the next 24 hours.".into(),
-        Turn::Continues { on_and_off: false } => "Continues for the next 24 hours.".into(),
-    })
-}
-
-/// Such as `5 h 54 min`.
-pub fn long(seconds: i64) -> String {
-    let minutes = (seconds + 30) / 60;
-    match (minutes / 60, minutes % 60) {
-        (0, minutes) => format!("{minutes} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, minutes) => format!("{hours} h {minutes} min"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use hub_client::protocol::weather::{Conditions, Strength};
-    use jiff::SignedDuration;
-
-    use super::*;
-
-    fn forecast(wet: &[bool]) -> Forecast {
-        let from: Timestamp = "2026-12-23T18:00:00Z".parse().unwrap();
-        let hour = |(ahead, wet): (usize, &bool)| {
-            let from = from + SignedDuration::from_hours(ahead as i64);
-            let kind = if *wet { Sky::Snow } else { Sky::Cloudy };
-            // Yr shows rain and snow also where it expects less than it can say.
-            WeatherHour::new(from, 1, Conditions { strength: Strength::Light, ..kind.into() }, 0.)
-        };
-        Forecast::new("UTC", from, wet.iter().enumerate().map(hour).collect(), vec![])
-    }
-
-    #[test]
-    fn it_says_when_the_weather_turns() {
-        let now: Timestamp = "2026-12-23T18:20:00Z".parse().unwrap();
-        let say = |wet: &[bool]| coming(&forecast(wet), now, &TimeZone::UTC).unwrap();
-        assert!(say(&[false, false, true]).ends_with(", then light snow."));
-        assert!(say(&[true, true, false]).starts_with("Stops around "));
-        assert!(say(&[true, true, false, false, false, true]).starts_with("Dry from "));
-        assert!(say(&[true, false, true, false, false]).starts_with("On and off until "));
-        assert_eq!(say(&[true, false, true]), "On and off for the next 24 hours.");
-        assert_eq!(say(&[true; 24]), "Continues for the next 24 hours.");
-        let mut tomorrow = [false; 24];
-        tomorrow[8] = true;
-        assert!(say(&tomorrow).contains(" tomorrow, then"));
-        assert_eq!(say(&[false; 24]), "Dry for the next 24 hours.");
-        assert_eq!(coming(&forecast(&[]), now, &TimeZone::UTC), None);
-
-        // The radar knows better, down to the minute.
-        let seen = |wet: &[bool], rates: &[f64]| {
-            let mut seen = forecast(wet);
-            seen.more.soon = Some(Soon { from: now, rates: rates.to_vec() });
-            coming(&seen, now, &TimeZone::UTC).unwrap()
-        };
-        assert_eq!(seen(&[true, false, false], &[0., 0., 0., 0.6, 0.6]), "Snow starts in 15 min.");
-        assert_eq!(seen(&[true, false, false, false], &[0.4, 0.4, 0., 0., 0.]), "Stops in 10 min.");
-    }
+/// The clock at a place, for whoever sits at this computer.
+pub fn clock(zone: &TimeZone) -> Clock<'_> {
+    Clock { zone, region: region() }
 }

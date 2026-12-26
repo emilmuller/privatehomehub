@@ -5,6 +5,7 @@
 //! chose then looks at the photos where the hub cannot tell, see `judge.rs`. Each audience is looked at on its own: what
 //! is private never decides anything for the others.
 
+mod activity;
 mod alike;
 mod copies;
 mod judge;

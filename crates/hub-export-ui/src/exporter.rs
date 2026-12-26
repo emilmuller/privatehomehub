@@ -187,6 +187,8 @@ pub fn how_far(progress: Option<Progress>) -> String {
     let Some(progress) = progress else { return "Starting".into() };
     match progress.part {
         Part::Calendars => "Saving calendars".into(),
+        Part::Data => "Saving lists, projects and other data".into(),
+        Part::Posts => "Saving posts".into(),
         Part::Wiki => "Saving the wiki".into(),
         Part::Assistant => "Saving chats with the assistant".into(),
         Part::Messages => "Saving messages".into(),

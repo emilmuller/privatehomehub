@@ -4,14 +4,15 @@
 
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     rc::{Rc, Weak},
     time::Duration,
 };
 
-use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
-use hub_app::{Account, InTab, Loaded, failure, follow, is_somebody_here, keep, online, run_with, set_badges};
+use hub_app::{
+    Account, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, online, run_with, set_badges,
+};
 use hub_client::{
     Error,
     protocol::{
@@ -19,13 +20,14 @@ use hub_client::{
             AiEvent, AiStatus, Conversation, ConversationChange, ConversationKind, ConversationState, Notification,
             computers::KnownComputer,
         },
+        changes::DeletedBy,
         projects::{self, NewProject, Project, ProjectChange},
     },
 };
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{ASSISTANT, news::old_news, page::window_of, transcript::Transcript};
+use crate::{ASSISTANT, news::old_news, page::window_of};
 
 pub struct Assistant {
     status: Loaded<AiStatus>,
@@ -40,8 +42,6 @@ pub struct Assistant {
     pub(crate) old_news: Option<Timestamp>,
     /// Those that have something to read since somebody looked at them the last time.
     unseen: HashSet<Uuid>,
-    /// The helpers of the assistant. What they do is in view inside the chats that they work for.
-    known: HashMap<Uuid, Entity<Transcript>>,
     pages: Vec<(InTab, Weak<Cell<InView>>)>,
     /// The chat that somebody has in front of them, as far as the hub knows.
     looked_at: Option<Uuid>,
@@ -105,7 +105,6 @@ impl Assistant {
                 news: Vec::new(),
                 old_news: old_news(cx),
                 unseen: HashSet::new(),
-                known: HashMap::new(),
                 pages: Vec::new(),
                 looked_at: None,
                 _looks: looks,
@@ -117,8 +116,8 @@ impl Assistant {
 
     pub(crate) fn load(&mut self, cx: &mut Context<Self>) {
         self.load_news(cx);
-        let ai = Account::session(cx).ai();
         self.load_status(cx);
+        let ai = Account::session(cx).ai();
         let answer = online(cx, async move { ai.conversations().await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -154,16 +153,13 @@ impl Assistant {
     }
 
     fn apply(&mut self, event: AiEvent, cx: &mut Context<Self>) {
-        let about = match &event {
+        match &event {
             AiEvent::Reload => {
                 // The hub has forgotten it together with the last connection.
                 self.looked_at = None;
                 self.load(cx);
                 self.load_projects(cx);
                 self.load_computers(cx);
-                for transcript in self.known.values() {
-                    transcript.update(cx, Transcript::load);
-                }
                 return;
             }
             AiEvent::ModelChosen { model } => {
@@ -171,32 +167,23 @@ impl Assistant {
                     status.model = model.clone().or(status.models.first().map(|first| first.name.clone()));
                 }
                 cx.notify();
-                // Another one may run somewhere else.
+                // Another one may run somewhere else, and each has a usual effort of its own.
                 return self.load_status(cx);
             }
+            AiEvent::EffortChosen => return self.load_status(cx),
             AiEvent::ProjectsChanged => return self.load_projects(cx),
             AiEvent::ComputersChanged => return self.load_computers(cx),
             AiEvent::Notification { notification } => return self.hear(notification.clone(), cx),
             AiEvent::NotificationsRead { ids } => return self.news_read(ids, cx),
-            AiEvent::Conversation { conversation } => {
-                self.put(conversation.clone(), cx);
-                conversation.id
-            }
+            AiEvent::Conversation { conversation } => self.put(conversation.clone(), cx),
             AiEvent::ConversationDeleted { conversation } => {
                 if let Loaded::Ready(all) = &mut self.conversations {
                     all.retain(|other| other.id != *conversation);
                 }
-                self.known.remove(conversation);
                 self.unseen.remove(conversation);
                 return cx.notify();
             }
-            event => match conversation_of(event) {
-                Some(id) => id,
-                None => return,
-            },
-        };
-        if let Some(transcript) = self.known.get(&about) {
-            transcript.update(cx, |transcript, cx| transcript.apply(event, cx));
+            _ => {}
         }
     }
 
@@ -219,16 +206,6 @@ impl Assistant {
             self.nudge_about_chat(chat, cx);
         }
         cx.notify();
-    }
-
-    /// A conversation to look at somewhere else than on a page of its own. It stays up to date.
-    pub(crate) fn beside(&mut self, id: Uuid, cx: &mut Context<Self>) -> Entity<Transcript> {
-        let make = |cx: &mut Context<Self>| {
-            let transcript = cx.new(|cx| Transcript::open(id, cx));
-            cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
-            transcript
-        };
-        self.known.entry(id).or_insert_with(|| make(cx)).clone()
     }
 
     // What there is
@@ -441,7 +418,13 @@ impl Assistant {
     pub(crate) fn delete(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         // It leaves the list on all devices when the hub says that it is gone.
-        self.ask(async move { ai.delete(id).await }, cx).detach();
+        let deleted = self.ask(async move { ai.delete(id).await }, cx);
+        cx.spawn(async move |_, cx| {
+            let DeletedBy { change } = deleted.await?;
+            cx.update(|cx| can_restore("Chat deleted", change, cx));
+            Some(())
+        })
+        .detach();
     }
 
     pub(crate) fn make_project(&self, new: NewProject, cx: &mut Context<Self>) -> Task<Option<Project>> {
@@ -467,11 +450,11 @@ impl Assistant {
         if let Loaded::Ready(all) = &mut self.projects
             && let Some(known) = all.iter_mut().find(|project| project.id == id)
         {
-            let ProjectChange { name, icon, about, private, computer, archived } = change.clone();
+            let ProjectChange { name, icon, about, audience, computer, archived } = change.clone();
             known.name = name.unwrap_or(std::mem::take(&mut known.name));
             known.icon = icon.unwrap_or(std::mem::take(&mut known.icon));
             known.about = about.unwrap_or(std::mem::take(&mut known.about));
-            known.private = private.unwrap_or(known.private);
+            known.audience = audience.unwrap_or(known.audience);
             known.archived = archived.unwrap_or(known.archived);
             if let Some(computer) = computer {
                 known.computer = Some(computer).filter(|computer| !computer.folder.is_empty());
@@ -484,7 +467,13 @@ impl Assistant {
 
     pub(crate) fn remove_project(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        self.ask(async move { ai.remove_project(id).await }, cx).detach();
+        let deleted = self.ask(async move { ai.remove_project(id).await }, cx);
+        cx.spawn(async move |_, cx| {
+            let DeletedBy { change } = deleted.await?;
+            cx.update(|cx| can_restore("Project deleted", change, cx));
+            Some(())
+        })
+        .detach();
     }
 }
 

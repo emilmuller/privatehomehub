@@ -3,86 +3,12 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Window, div, px};
 use hub_app::words::capital;
-use hub_client::protocol::{Audience, Person, calendar::*};
+use hub_client::protocol::Person;
 use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tile, plate, region, words_below};
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use hub_views::calendar::ahead::{self, Found};
+use jiff::ZonedDateTime;
 
-use crate::{layout, open_event, tint::Tint};
-
-/// What is on now or comes next. Things that take whole days only count if there is nothing else.
-pub fn next(occurrences: &[Occurrence], now: Timestamp) -> Option<&Occurrence> {
-    occurrences.iter().filter(|it| is_ahead(it, now)).min_by_key(|it| (layout::is_bar(it), it.starts_at))
-}
-
-/// Whether it still takes place, or does so now.
-pub(crate) fn is_ahead(it: &Occurrence, now: Timestamp) -> bool {
-    it.look.is_happening() && it.status != EventStatus::Cancelled && it.ends_at > now
-}
-
-/// When that is, seen from now, such as `in 20 minutes` or `tomorrow at 14:15`.
-pub fn when(occurrence: &Occurrence, now: Timestamp, zone: &TimeZone) -> String {
-    let starts = zone.to_datetime(occurrence.starts_at);
-    let days = (starts.date() - zone.to_datetime(now).date()).get_days();
-    let day = match days {
-        ..=0 => "today".into(),
-        1 => "tomorrow".into(),
-        2..7 => starts.strftime("%A").to_string(),
-        _ => starts.strftime("%A %-d %B").to_string(),
-    };
-    if layout::is_bar(occurrence) {
-        return day;
-    }
-    let time = region().time(starts.time());
-    match (occurrence.starts_at.as_second() - now.as_second() + 59) / 60 {
-        ..=0 => format!("until {}", region().time(zone.to_datetime(occurrence.ends_at).time())),
-        1 => "in 1 minute".into(),
-        minutes @ 2..60 => format!("in {minutes} minutes"),
-        _ if days == 0 => format!("at {time}"),
-        _ => format!("{day} at {time}"),
-    }
-}
-
-pub(crate) struct Known {
-    pub occurrences: Vec<Occurrence>,
-    pub calendars: Vec<Calendar>,
-    pub people: Vec<Person>,
-}
-
-pub(crate) struct Found {
-    pub occurrence: Occurrence,
-    /// What to call it, see [`Self::covered`].
-    pub title: String,
-    pub color: String,
-    pub icon: Option<String>,
-    pub people: Vec<Person>,
-    /// Whether only the one who is signed in can see it.
-    pub is_private: bool,
-}
-
-impl Found {
-    /// The same where anybody in the room can read along: when a private one is, but not what.
-    pub fn covered(self) -> Self {
-        if !self.is_private {
-            return self;
-        }
-        Self { title: covered_title(&self.occurrence).into(), icon: None, people: vec![], ..self }
-    }
-}
-
-/// What a private one is called where anybody can read it.
-pub(crate) fn covered_title(occurrence: &Occurrence) -> &'static str {
-    if matches!(occurrence.look, Look::Task { .. }) { "Private task" } else { "Private event" }
-}
-
-pub(crate) fn details(known: &Known, occurrence: Occurrence) -> Found {
-    let calendar = known.calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
-    let color = occurrence.color.clone().or_else(|| Some(calendar?.details.color.clone()));
-    let icon = occurrence.icon.clone().or_else(|| calendar?.details.icon.clone());
-    let person = |who: &Participant| known.people.iter().find(|person| person.id == who.person).cloned();
-    let people = occurrence.people.iter().filter_map(person).collect();
-    let is_private = calendar.is_some_and(|calendar| calendar.audience != Audience::Home);
-    Found { title: occurrence.title.clone(), color: color.unwrap_or_default(), icon, people, is_private, occurrence }
-}
+use crate::{open_event, tint::Tint};
 
 /// One thing that is on. A click opens it.
 pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime, cx: &App) -> Tile {
@@ -91,7 +17,7 @@ pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime
     let Found { occurrence, title, color, icon, people, .. } = found;
     let it = occurrence.clone();
     let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| open_event(it.clone(), window, cx);
-    let when = capital(&when(&occurrence, now.timestamp(), now.time_zone()));
+    let when = capital(&ahead::when(&occurrence, now.timestamp(), now.time_zone(), region()));
     let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(22.));
     let faces: Vec<_> = people.iter().take(4).map(face).collect();
     let sign = match icon {
@@ -115,22 +41,6 @@ pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime
     )
 }
 
-/// The same day in a word or two, for where there is little room, such as `16:30` or `Tomorrow 14:00`.
-fn soon(occurrence: &Occurrence, now: &ZonedDateTime) -> String {
-    let starts = now.time_zone().to_datetime(occurrence.starts_at);
-    let days = (starts.date() - now.date()).get_days();
-    let is_long = layout::is_bar(occurrence);
-    let day = match days {
-        ..=0 if is_long => return "Today".into(),
-        ..=0 if occurrence.starts_at <= now.timestamp() => return "Now".into(),
-        ..=0 => return region().time(starts.time()),
-        1 => "Tomorrow".into(),
-        2..7 => starts.strftime("%A").to_string(),
-        _ => return starts.strftime("%-d %B").to_string(),
-    };
-    if is_long { day } else { format!("{day} {}", region().time(starts.time())) }
-}
-
 /// One thing that is on, in a single line.
 pub(crate) fn short_line(index: usize, found: Found, now: &ZonedDateTime, cx: &App) -> Tile {
     let style = cx.style();
@@ -138,7 +48,7 @@ pub(crate) fn short_line(index: usize, found: Found, now: &ZonedDateTime, cx: &A
     let Found { occurrence, color, icon, .. } = found;
     let it = occurrence.clone();
     let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| open_event(it.clone(), window, cx);
-    let when = soon(&occurrence, now);
+    let when = ahead::soon(&occurrence, now, region());
     let front = match icon {
         Some(icon) => Picture::new(&icon).size(px(16.)).into_any_element(),
         None => div().size(px(8.)).rounded_full().bg(Tint::of(&color, &style).plain).into_any_element(),
@@ -152,58 +62,4 @@ pub(crate) fn short_line(index: usize, found: Found, now: &ZonedDateTime, cx: &A
             .child(div().flex_1().min_w_0().truncate().text_body(&style).child(occurrence.title.clone()))
             .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(when)),
     )
-}
-
-#[cfg(test)]
-pub mod tests {
-    use super::*;
-
-    pub fn event(start: &str, end: &str) -> Occurrence {
-        let zone = TimeZone::get("Europe/Paris").unwrap();
-        let (starts_at, ends_at): (Timestamp, Timestamp) = (start.parse().unwrap(), end.parse().unwrap());
-        Occurrence {
-            calendar: Default::default(),
-            event: None,
-            audience: None,
-            original: None,
-            title: "Dentist".into(),
-            when: When::Times {
-                start: zone.to_datetime(starts_at),
-                end: zone.to_datetime(ends_at),
-                time_zone: "Europe/Paris".into(),
-                end_time_zone: None,
-            },
-            starts_at,
-            ends_at,
-            moment: None,
-            location: String::new(),
-            notes: String::new(),
-            sky: None,
-            color: None,
-            icon: None,
-            look: Look::Event,
-            check: None,
-            to_move: None,
-            busy: true,
-            status: EventStatus::Confirmed,
-            people: vec![],
-            guests: vec![],
-            reminders: vec![],
-            meeting: None,
-        }
-    }
-
-    #[test]
-    fn says_when_the_way_people_do() {
-        let zone = TimeZone::get("Europe/Paris").unwrap();
-        let at = |time: &str| time.parse::<Timestamp>().unwrap();
-        let now = at("2026-12-22T09:00:00Z");
-        let dentist = event("2026-12-22T09:20:00Z", "2026-12-22T10:00:00Z");
-        assert_eq!(when(&dentist, now, &zone), "in 20 minutes");
-        assert!(when(&dentist, at("2026-12-22T09:30:00Z"), &zone).starts_with("until "));
-        // Eleven in the evening in London is already the next day in Paris.
-        let late = event("2026-12-22T23:30:00Z", "2026-12-23T00:30:00Z");
-        assert!(when(&late, now, &zone).starts_with("tomorrow at "));
-        assert_eq!(next(&[late, dentist], now).unwrap().starts_at, at("2026-12-22T09:20:00Z"));
-    }
 }

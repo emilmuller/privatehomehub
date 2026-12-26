@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::{accounts::Service, calendar::EventDetails, contacts::Known};
 
-pub use history::{Author, Deed, Did, MailActivity, MailDeed};
+pub use history::{Author, Deed, Did};
 pub use invitations::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, Told};
 pub use inviting::{Changed, EventGuest, GuestAnswer, GuestList, Heard, News, TellGuests, Tells};
 
@@ -730,6 +730,40 @@ pub struct Fits {
 }
 
 impl Fits {
+    /// Which mail a rule is for, such as `from @shop.example, subject contains “sale”`.
+    pub fn in_words(&self) -> String {
+        let any = |all: &[String]| match all {
+            [first @ .., last] if !first.is_empty() => format!("{} or {last}", first.join(", ")),
+            all => all.join(", "),
+        };
+        let quoted = |all: &[String]| any(&all.iter().map(|one| format!("“{one}”")).collect::<Vec<_>>());
+        let mut parts = vec![];
+        if !self.from.is_empty() {
+            parts.push(format!("from {}", any(&self.from)));
+        }
+        if self.from_stranger == Some(true) {
+            parts.push("from someone new".into());
+        }
+        if !self.to.is_empty() {
+            parts.push(format!("to {}", any(&self.to)));
+        }
+        if !self.subject.is_empty() {
+            parts.push(format!("subject contains {}", quoted(&self.subject)));
+        }
+        if !self.words.is_empty() {
+            parts.push(format!("contains {}", quoted(&self.words)));
+        }
+        match self.has_files {
+            Some(true) => parts.push("has attachments".into()),
+            Some(false) => parts.push("has no attachments".into()),
+            None => {}
+        }
+        if !self.about.trim().is_empty() {
+            parts.push(format!("is about “{}”", self.about.trim()));
+        }
+        parts.join(", ")
+    }
+
     /// Everything fits this, which nobody means.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -1026,6 +1060,19 @@ mod tests {
         assert_eq!(text, r#"{"do":"label","to":{"label":"00000000-0000-0000-0000-000000000000","on":true}}"#);
         assert_eq!(serde_json::from_str::<Change>(&text).unwrap(), label);
         assert_eq!(json(serde_json::to_value(Change::Snooze(None)).unwrap()), r#"{"do":"snooze","to":null}"#);
+    }
+
+    #[test]
+    fn rules_read_like_sentences() {
+        let fits = Fits {
+            from: vec!["kari@x.example".into(), "@shop.example".into()],
+            subject: vec!["sale".into()],
+            has_files: Some(true),
+            ..Fits::default()
+        };
+        assert_eq!(fits.in_words(), "from kari@x.example or @shop.example, subject contains “sale”, has attachments");
+        let about = Fits { about: "invitations for the kids".into(), ..Fits::default() };
+        assert_eq!(about.in_words(), "is about “invitations for the kids”");
     }
 
     #[test]

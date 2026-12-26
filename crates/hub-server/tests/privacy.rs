@@ -145,6 +145,9 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) {
     });
     who.does("POST", "/wiki/pages", page).await;
     who.does("POST", "/papers", json!({ "files": [diary.id] })).await;
+    let source = json!({ "thing": { "kind": "file", "id": diary.id }, "title": diary.name, "audience": of });
+    let task = json!({ "name": format!("Do {word}"), "notes": format!("Because of {word}"), "source": source });
+    who.does("POST", "/to-dos", task).await;
 }
 
 /// What nobody can share with a group from the start, such as their mail.
@@ -182,7 +185,8 @@ async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
         println!("no rule: {error}");
     }
 
-    let project = json!({ "name": format!("Project {word}"), "about": format!("Plans for {word}"), "private": true });
+    let project =
+        json!({ "name": format!("Project {word}"), "about": format!("Plans for {word}"), "audience": "private" });
     who.does("POST", "/ai/projects", project).await;
     let chat = id(&who.does("POST", "/ai/conversations", json!({ "title": format!("Chat {word}") })).await);
     let words = json!({ "content": [{ "type": "text", "text": format!("Nobody may know about {word}") }] });
@@ -193,6 +197,11 @@ async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
     if let Err(error) = who.ask("POST", "/apps", Some(&app)).await {
         println!("no app: {error}");
     }
+    // Everybody at home sees this task, and nobody else that it comes from an email, or from whom.
+    let lists: Vec<Value> = serde_json::from_slice(&who.ask("GET", "/to-dos/lists", None).await.unwrap()).unwrap();
+    let list = lists.iter().find(|list| list["audience"] == "home").map(id).expect("a list for the family");
+    let source = json!({ "thing": { "kind": "mail", "id": Uuid::now_v7() }, "title": word, "audience": "private" });
+    who.does("POST", "/to-dos", json!({ "name": "Water the plants", "list": list, "source": source })).await;
     let page = json!({ "pages": { "calendar": { "name": format!("My {word}") } } });
     who.does("POST", "/customizations", page).await;
 }
@@ -357,6 +366,9 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/posts", &["files"], r#"{"text":"look","photos":["$id"]}"#),
     ("PUT", "/calendars/{id}", &[], r##"{"version":1,"name":"mine","color":"#000000"}"##),
     ("POST", "/calendars/{id}/share", &[], r#"{"audience":"home"}"#),
+    ("POST", "/to-dos", &["to-dos"], r#"{"name":"in yours","list":"$id"}"#),
+    ("POST", "/to-dos/{id}/tick", &[], r#"{"is_done":true}"#),
+    ("POST", "/to-dos/{id}/judge", &[], r#"{"is_wrong":true}"#),
     ("POST", "/calendars/{id}/import?time_zone=UTC", &[], r#""BEGIN:VCALENDAR""#),
     (
         "POST",
@@ -421,7 +433,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/mail/labels/{id}", &[], r#"{"name":"mine"}"#),
     ("PUT", "/mail/templates/{id}", &[], r#"{"name":"mine","subject":"mine","text":"mine"}"#),
     ("PATCH", "/ai/conversations/{id}", &[], r#"{"title":"mine"}"#),
-    ("PATCH", "/ai/projects/{id}", &[], r#"{"name":"mine","private":false}"#),
+    ("PATCH", "/ai/projects/{id}", &[], r#"{"name":"mine","audience":"home"}"#),
     ("POST", "/ai/projects/{id}/things", &["files"], r#"["$id"]"#),
     ("PATCH", "/ai/schedules/{id}", &[], r#"{"enabled":false}"#),
     ("POST", "/ai/conversations", &["ai/projects"], r#"{"title":"in yours","project":"$id"}"#),
@@ -545,7 +557,7 @@ struct TheirApp<'a> {
 
 impl<'a> TheirApp<'a> {
     async fn new(hub: &TestHub, who: &'a Somebody) -> Self {
-        let areas = ["ai", "files", "calendars"].map(|area| (area.to_owned(), Access::Write));
+        let areas = ["ai", "files", "calendar"].map(|area| (area.to_owned(), Access::Write));
         let allowed = Allowed { areas: areas.into(), private: true };
         let made = who.session.connect_app("Another app", allowed).await.unwrap();
         let http = reqwest::Client::builder().no_proxy().build().unwrap();

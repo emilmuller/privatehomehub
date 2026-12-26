@@ -32,7 +32,6 @@ mod code_colors;
 mod code_field;
 mod colors;
 mod copyable;
-mod covered;
 pub mod daylight;
 mod details;
 mod dialog;
@@ -45,6 +44,7 @@ mod faces;
 mod field;
 mod file_icon;
 mod file_kind;
+mod flyout;
 mod focus;
 mod frame;
 mod glass;
@@ -79,8 +79,8 @@ mod people;
 mod picture;
 mod pull;
 mod region;
+mod scene_preview;
 mod scroll;
-mod search;
 mod settle;
 mod shelf;
 mod shortcuts;
@@ -114,8 +114,8 @@ pub use cancel::cancel;
 pub use chat::{floats_below, messages, stays_above};
 pub use cheer::{Cheer, cheer};
 pub use choose::{
-    Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
-    menu_at, menu_layer, on_off, open_menu, options, switch,
+    Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, menu, menu_at,
+    menu_layer, on_off, open_menu, options, switch,
 };
 pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
@@ -134,7 +134,7 @@ pub use drawer::{
 };
 pub use effects::{
     AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_anywhere, effects_choice,
-    init_effects, when_effects_change,
+    init_effects, may_move, observe_effects, when_effects_change,
 };
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use face_tabs::{FaceTab, FaceTabs};
@@ -142,6 +142,7 @@ pub use faces::{Face, Faces};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
+pub use flyout::{Flyout, flyout};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, Tools, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,
@@ -157,11 +158,12 @@ pub use glide::{glides, takes_steps};
 pub use ground::{ground, ground_for};
 pub use halo::halo;
 pub use home_tile::{
-    HomeTile, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name, tile_number,
-    tile_picture, tile_row, tile_words,
+    HomeTile, TILE_PICTURE, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name,
+    tile_number, tile_picture, tile_row, tile_words,
 };
 pub use hub_glass::spark::Mood;
 pub use hub_icons::Look as IconLook;
+pub use hub_words::search_key;
 pub use icon::{Assets, Icon, SizedIcon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_front::{in_front, over_window};
@@ -175,7 +177,7 @@ pub use name::AskName;
 pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, main_row, on_photo, over_photo};
 pub use order::{Branch, Order, branches, in_order};
-pub use outside::{Backdrop, Place, Scene, Sky, Weather, expect_earth};
+pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene};
 pub use page::{PAGE_EDGE, PAGE_WIDTH, heading, note_width, offer, page, page_column, row};
 pub use painting::Painting;
 pub use parts::{
@@ -188,8 +190,8 @@ pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, emoji_
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
+pub use scene_preview::ScenePreview;
 pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
-pub use search::search_key;
 pub use settle::{Settles, Settling, settling};
 pub use shelf::{Shelf, Wide, shelf, stand};
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
@@ -213,9 +215,10 @@ pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
-    CAN_STAY_ON_TOP, TitleBar, WindowMenuArea, app_window_options, hide_from_captures, is_screen_taken, keep_on_top,
-    left_of_window, let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow,
-    screen_in_use, see_through, set_title, take_clicks_in, unused_for, window_buttons, window_options,
+    CAN_STAY_ON_TOP, TitleBar, WindowMenuArea, app_window_options, buttons_without_maximize, hide_from_captures,
+    is_screen_taken, keep_on_top, left_of_window, let_others_come_to_front, mark_windows, never_take_keys, number_of,
+    remove_system_shadow, screen_in_use, see_through, set_title, take_clicks_in, unused_for, window_buttons,
+    window_options,
 };
 pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
 pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_emoji, set_window_face, set_window_icon};

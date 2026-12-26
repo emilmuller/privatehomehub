@@ -5,29 +5,32 @@
 
 use std::collections::HashSet;
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, Pixels, Role, SharedString, Size,
-    Subscription, Window, black, div, px, relative, size, white,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Pixels, Role, SharedString,
+    Size, Subscription, Window, black, div, px, relative, size, white,
 };
-use hub_app::tint::Tint;
-use hub_client::protocol::Post;
+use hub_app::{AccessChip, Fact, tint::Tint};
+use hub_client::protocol::{Audience, DAYS_NOTES_ARE_KEPT, Post};
+use hub_day_ui::{SUGGESTION, Today, offered_about};
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
     ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, RightClickMenu, StyledText, high,
-    page_width, settling, smooth, wide,
+    page_width, progress_ring_on, region, settling, smooth, wide,
 };
+use hub_views::notes::{in_full, pack, span};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    alone,
+    alone::{self, thing_of},
     composer::Composer,
     feed::WIDTH,
     history,
-    note::{Foot, Place, in_full, is_long, paper, paper_with},
+    note::{Foot, Place, is_long, paper, paper_with},
     notes::Notes,
     outbox::{Outbox, State},
-    pack::{pack, span},
 };
 
 const GAP: Pixels = px(12.);
@@ -36,12 +39,16 @@ const RADIUS: Pixels = px(18.);
 const HEIGHT: f32 = 148.;
 /// With less than this for each, there are fewer columns, for [`wide`].
 const LEAST: f32 = 170.;
+/// How high the button is with what the assistant offers, for [`high`].
+const OFFER: f32 = 26.;
 /// So many rows are in view, and the others behind a click.
 const ROWS: usize = 3;
 
 pub struct WallView {
     notes: Entity<Notes>,
     outbox: Entity<Outbox>,
+    /// Knows what the assistant offers to do about them.
+    today: Entity<Today>,
     shelf: Shelf,
     /// Those that came since somebody last looked. Marked until they come back the next time.
     new: HashSet<Uuid>,
@@ -49,7 +56,7 @@ pub struct WallView {
     /// moment ago.
     seen: HashSet<Uuid>,
     shows_all: bool,
-    _changes: [Subscription; 2],
+    _changes: [Subscription; 3],
 }
 
 /// Somebody wants to do something in the field above.
@@ -71,17 +78,19 @@ struct Hanging {
 
 impl WallView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (notes, outbox) = (Notes::of(cx), Outbox::of(cx));
+        let (notes, outbox, today) = (Notes::of(cx), Outbox::of(cx), Today::of(cx));
         let changes = [
             cx.observe(&notes, |this, notes, cx| {
                 this.look(notes.read(cx).all());
                 cx.notify();
             }),
             cx.observe(&outbox, |_, _, cx| cx.notify()),
+            cx.observe(&today, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
             notes: notes.clone(),
             outbox,
+            today,
             shelf: Shelf::new(cx),
             new: HashSet::new(),
             seen: HashSet::new(),
@@ -123,7 +132,10 @@ impl WallView {
         let is_there = it.leaves.is_none();
         let place = Place { room, radius: RADIUS, from_afar: false };
         let paper = match &it.leaves {
-            None => paper(&it.post, &it.shots, place, Foot::default(), &self.shelf, window, cx),
+            None => {
+                let foot = Foot { offer: self.offer(&it.post, !it.shots.is_empty(), cx), ..Foot::default() };
+                paper(&it.post, &it.shots, place, foot, &self.shelf, window, cx)
+            }
             Some(state) => {
                 let foot = self.leaving(id, state, !it.shots.is_empty(), window, cx);
                 paper_with(&it.post, &it.shots, place, |_, _| foot, &self.shelf, window, cx)
@@ -143,7 +155,7 @@ impl WallView {
             .id(("note", key))
             .group("note")
             .role(Role::Button)
-            .aria_label(in_full(&it.post))
+            .aria_label(in_full(&it.post, &ZonedDateTime::now(), region()))
             .rounded(RADIUS)
             .track_focus(&focus.handle)
             .when(is_there, |this| {
@@ -165,6 +177,52 @@ impl WallView {
             })
             .children(focus.ring(RADIUS, &style))
             .into_any_element()
+    }
+
+    /// What the assistant can do about it with one press. While it is at it and when it has done it, this says so, and the
+    /// rest is behind a click on the note.
+    fn offer(&self, note: &Post, is_on_photo: bool, cx: &App) -> Option<AnyElement> {
+        let notice = offered_about(&self.today, &thing_of(note.id), cx).into_iter().next()?;
+        let style = cx.style();
+        let color = note.note.as_ref().map(|note| note.color.as_str()).unwrap_or_default();
+        let tint = Tint::of(color, &style);
+        let ink = if is_on_photo { white() } else { tint.text };
+        let press = notice.presses.first().filter(|_| notice.kind == SUGGESTION).cloned();
+        let is_done = notice.kind != SUGGESTION;
+        let words = press.as_ref().map_or_else(|| notice.title.clone(), |press| press.label.clone());
+        let all = SharedString::from(format!("{}\n{}", notice.title, notice.text).trim().to_owned());
+        let ground = if is_on_photo { white().opacity(0.24) } else { tint.solid.opacity(0.16) };
+        let id = note.id.as_u64_pair().1;
+        let sign = match (&press, is_done) {
+            (Some(_), _) => Icon::Assistant.size(px(13.)).plain().text_color(ink).into_any_element(),
+            (None, true) => Icon::Check.size(px(13.)).plain().text_color(ink).into_any_element(),
+            // One without a button is being done.
+            (None, false) => progress_ring_on(("at-it", id), px(13.), ink).into_any_element(),
+        };
+        let pill = div()
+            .id(("offer", id))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .min_w_0()
+            // What is done is no button any more, and starts where the name stood.
+            .when(is_done, |this| this.flex_1())
+            .when(!is_done, |this| this.h(high(OFFER)).px(px(10.)).rounded_full().bg(ground))
+            // It is higher than the line that it stands in.
+            .when(!is_done, |this| this.my(px(-4.)))
+            .text_color(ink)
+            .child(sign)
+            .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(words.clone()))
+            .tooltip(move |window, cx| Tooltip::new(all.clone()).build(window, cx));
+        let Some(press) = press else { return Some(pill.into_any_element()) };
+        let today = self.today.clone();
+        let hover = if is_on_photo { white().opacity(0.34) } else { tint.solid.opacity(0.26) };
+        let pill = pill.role(Role::Button).aria_label(words).cursor_pointer().hover(move |this| this.bg(hover));
+        let pill = pill.on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            today.update(cx, |today, cx| today.press(&notice, &press, cx));
+        });
+        Some(pill.into_any_element())
     }
 
     /// What happens with one that the hub does not have, in place of from whom it is.
@@ -210,7 +268,8 @@ impl WallView {
                     )
                     .into_any_element()
             }
-            State::Arrived(_) => div().into_any_element(),
+            // Only what other homes would see is held.
+            State::Checks | State::Held | State::Arrived(_) => div().into_any_element(),
         }
     }
 
@@ -218,6 +277,12 @@ impl WallView {
         let style = cx.style();
         let history = Button::icon_only("history", Icon::History, "Note history").kind(Kind::Subtle);
         let new = Button::new("new-note", "New note").icon(Icon::Add).kind(Kind::Subtle);
+        let facts = [
+            Fact::new(Icon::Named("homes"), "Connected homes can't see notes."),
+            Fact::new(Icon::History, format!("Removed notes are in the note history for {DAYS_NOTES_ARE_KEPT} days.")),
+            Fact::in_the_database(),
+        ];
+        let access = AccessChip::of("wall-access", Audience::Home, "", facts);
         div()
             .flex()
             .items_center()
@@ -225,6 +290,7 @@ impl WallView {
             .pl(px(4.))
             .child(div().text_subtitle(&style).child("Wall"))
             .when(count > 0, |this| this.child(div().text_caption(&style).child(count.to_string())))
+            .child(access.plain())
             .child(div().flex_1())
             .child(history.on_click(|_, window, cx| history::open(window, cx)))
             .child(new.on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::New))))

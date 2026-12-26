@@ -23,16 +23,19 @@ use gpui_kit::{
     div, px,
 };
 use hub_app::{
-    Account, Circles, GroupPictures, HomePeople, Loaded, Part, Section, add_group, did_not_work, failure, go_to_and,
-    group_deeds, group_face, keep_in, online, show, words::capital,
+    Account, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, add_group, did_not_work, failure,
+    go_to_and, group_deeds, group_face, keep_in, online, show, words::capital,
 };
-use hub_calendar_ui::{Birthday, Everybody, birthdays, next_for_everybody, read_birthday};
+use hub_calendar_ui::{Everybody, next_for_everybody};
+use hub_client::Birthday;
 use hub_client::{
     Error, Session,
     protocol::{Circle, DeletedCircle, Person, PersonSummary, clean_name},
 };
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
-use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, message_group, where_people_are, write_to};
+use hub_messages_ui::{
+    Friend, InShort, NewMeeting, Steady, can_write_to, friends, message_group, where_people_are, write_to,
+};
 use hub_ui::{
     ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, PAGE_EDGE,
     Picked, RightClickMenu, Scrolls, Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, high, home_sign,
@@ -44,39 +47,43 @@ use uuid::Uuid;
 
 use contacts::{ContactsPage, ToPeople};
 
-pub const PEOPLE: Section = Section::new("people", "People", Icon::People, |window, cx| People::of(window, cx).into())
-    .about("Your family, contacts and other homes")
-    .parts(&[
-        Part::of("Contacts", Icon::Phone).entered(|window, cx| {
-            People::of(window, cx).update(cx, |this, cx| this.go(Here::Contacts, cx));
-        }),
-        Part::of("Groups", Icon::Named("group")).entered(|window, cx| {
-            People::of(window, cx).update(cx, |this, cx| this.go(Here::Everybody, cx));
-        }),
-    ])
-    .size(1080., 780.)
-    .handles(file::HANDLES)
-    .things(|key, cx| match group::from_key(key) {
-        Some(group) => Some(group::thing(group, cx)),
-        None => Some(person::thing(key.parse().ok()?, cx)),
-    })
-    .opens(|thing, _| {
-        if let Some(contact) = thing.is("home", "contact") {
-            return Some(Rc::new(move |_, cx| {
-                go_to_and(PEOPLE.id, move |window, cx| show_contact(contact, window, cx), cx)
-            }));
-        }
-        if let Some(group) = thing.is("home", "group") {
-            return Some(Rc::new(move |_, cx| {
-                go_to_and(PEOPLE.id, move |window, cx| show_group(group, window, cx), cx)
-            }));
-        }
-        if let Some(fact) = thing.is("home", "fact") {
-            return Some(Rc::new(move |_, cx| show_whose(fact, cx)));
-        }
-        let person = thing.is("home", "person")?;
-        Some(Rc::new(move |_, cx| show(person::thing(person, cx), cx)))
-    });
+pub const PEOPLE: Section =
+    Section::new(hub_app::PEOPLE, "People", Icon::People, |window, cx| People::of(window, cx).into())
+        .about("Your family, contacts and other homes")
+        .parts(&[
+            Part::of(INVITE, Icon::PersonAdd).entered(|window, cx| {
+                People::of(window, cx).update(cx, |this, cx| this.ask(window, cx));
+            }),
+            Part::of("Contacts", Icon::Phone).entered(|window, cx| {
+                People::of(window, cx).update(cx, |this, cx| this.go(Here::Contacts, cx));
+            }),
+            Part::of("Groups", Icon::Named("group")).entered(|window, cx| {
+                People::of(window, cx).update(cx, |this, cx| this.go(Here::Everybody, cx));
+            }),
+        ])
+        .size(1080., 780.)
+        .handles(file::HANDLES)
+        .things(|key, cx| match group::from_key(key) {
+            Some(group) => Some(group::thing(group, cx)),
+            None => Some(person::thing(key.parse().ok()?, cx)),
+        })
+        .opens(|thing, _| {
+            if let Some(contact) = thing.is("home", "contact") {
+                return Some(Rc::new(move |_, cx| {
+                    go_to_and(PEOPLE.id, move |window, cx| show_contact(contact, window, cx), cx)
+                }));
+            }
+            if let Some(group) = thing.is("home", "group") {
+                return Some(Rc::new(move |_, cx| {
+                    go_to_and(PEOPLE.id, move |window, cx| show_group(group, window, cx), cx)
+                }));
+            }
+            if let Some(fact) = thing.is("home", "fact") {
+                return Some(Rc::new(move |_, cx| show_whose(fact, cx)));
+            }
+            let person = thing.is("home", "person")?;
+            Some(Rc::new(move |_, cx| show(person::thing(person, cx), cx)))
+        });
 
 fn show_contact(contact: Uuid, window: &mut Window, cx: &mut App) {
     People::of(window, cx).update(cx, |this, cx| {
@@ -120,7 +127,7 @@ fn first_name(name: &str) -> &str {
 
 /// Adds somebody, with the day they were born if `born` says one. `None` if it says something else.
 async fn add(session: &Session, name: &str, born: String) -> Result<Option<(Person, Option<Date>)>, Error> {
-    let day = if born.is_empty() { None } else { read_birthday(session, born.clone()).await? };
+    let day = if born.is_empty() { None } else { session.read_birthday(born.clone()).await? };
     if day.is_none() && !born.is_empty() {
         return Ok(None);
     }
@@ -192,7 +199,12 @@ impl People {
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
-        Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
+        Loaded::follow(
+            cx,
+            &["people", "calendars"],
+            |this: &mut Self| &mut this.birthdays,
+            async |session| session.birthdays().await,
+        );
         let deleted = |session: Session| async move { session.deleted_circles().await };
         Loaded::follow(cx, &[], |this: &mut Self| &mut this.deleted_groups, deleted);
         let [name, born] = ["Nora Hill", care::A_DAY].map(|example| {
@@ -511,38 +523,54 @@ impl People {
             .child(div().grid().grid_cols(columns).gap(px(12.)).children(people))
     }
 
+    /// Opens the question whom somebody wants to add.
+    fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.asks, self.is_at_home, self.trouble, self.gets_account) = (true, false, None, true);
+        for field in [&self.name, &self.born] {
+            field.update(cx, |field, cx| field.set_value("", window, cx));
+        }
+        self.name.update(cx, |name, cx| name.focus(window, cx));
+        cx.notify();
+    }
+
     /// Who somebody wants to add. Everything after that is different.
     fn ask_whom(this: &Entity<Self>, cx: &App) -> AnyElement {
         let mut choices = vec![
-            Picked::from("Someone at home").icon(Icon::Person).note("Everyone at home can see them"),
-            Picked::from("Contact").icon(Icon::Phone).note("Only you can see them until you share them"),
-            Picked::from("Group").icon(Icon::Named("group")).note("Some of you, with a chat and shared files"),
+            (Whom::AtHome, Picked::from("Someone at home").icon(Icon::Person).note("Everyone at home can see them")),
+            (
+                Whom::Guest,
+                Picked::from("Guest in a meeting")
+                    .icon(Icon::Named("video-call"))
+                    .note("Joins from a browser with a link, without an account"),
+            ),
+            (
+                Whom::Contact,
+                Picked::from("Contact").icon(Icon::Phone).note("Only you can see them until you share them").divided(),
+            ),
+            (
+                Whom::Group,
+                Picked::from("Group").icon(Icon::Named("group")).note("Some of you, with a chat and shared files"),
+            ),
         ];
         // Only administrators connect homes.
         if cx.global::<Account>().me.role.is_in_charge() {
             let home = Picked::from("Another home").icon(Icon::Named("homes"));
-            choices.push(home.note("Friends or family with their own hub"));
+            choices.insert(1, (Whom::Home, home.note("Friends or family with their own hub")));
         }
+        let (whom, choices): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
         let this = this.clone();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             this.update(cx, |this, cx| {
-                match index {
-                    0 => {
+                this.asks = whom[index] == Whom::AtHome;
+                match whom[index] {
+                    Whom::AtHome => {
                         this.is_at_home = true;
                         this.name.update(cx, |name, cx| name.focus(window, cx));
                     }
-                    1 => {
-                        this.asks = false;
-                        contacts::add(window, cx);
-                    }
-                    2 => {
-                        this.asks = false;
-                        add_group(window, cx);
-                    }
-                    _ => {
-                        this.asks = false;
-                        this.homes.update(cx, |homes, cx| homes.invite(window, cx));
-                    }
+                    Whom::Home => this.homes.update(cx, |homes, cx| homes.invite(window, cx)),
+                    Whom::Guest => NewMeeting::ask(window, cx),
+                    Whom::Contact => contacts::add(window, cx),
+                    Whom::Group => add_group(window, cx),
                 }
                 cx.notify();
             });
@@ -636,22 +664,28 @@ impl People {
             }
         };
         let trigger = Button::new("new", "Add").primary().icon(Icon::PersonAdd).folds().in_toolbar();
-        flyout("somebody-else", trigger, Anchor::TopRight, content, cx).open(self.asks).on_open_change(
+        flyout("somebody-else", trigger, Anchor::TopCenter, content).open(self.asks).on_open_change(
             move |open, window, cx| {
                 this.update(cx, |this, cx| {
-                    (this.asks, this.is_at_home, this.trouble) = (*open, false, None);
                     if *open {
-                        this.gets_account = true;
-                        for field in [&this.name, &this.born] {
-                            field.update(cx, |field, cx| field.set_value("", window, cx));
-                        }
-                        this.name.update(cx, |name, cx| name.focus(window, cx));
+                        return this.ask(window, cx);
                     }
+                    (this.asks, this.is_at_home, this.trouble) = (false, false, None);
                     cx.notify();
                 });
             },
         )
     }
+}
+
+/// Whom somebody can add or invite.
+#[derive(Clone, Copy, PartialEq)]
+enum Whom {
+    AtHome,
+    Home,
+    Guest,
+    Contact,
+    Group,
 }
 
 /// What can be done with somebody, with a right click.

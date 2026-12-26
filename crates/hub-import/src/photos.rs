@@ -206,7 +206,7 @@ impl Reader for Photos {
                 };
                 let name = sidecar.map(|note| note.title).filter(|title| same_ending(title, &bundle.entries[main]));
                 let name = name.unwrap_or_else(|| bundle.entries[main].name().to_owned());
-                Photo { name, file: main, parts, history }
+                Photo { name, file: main, parts, history, theirs: None }
             }));
         }
         things.photos.extend(once(bundle, found));

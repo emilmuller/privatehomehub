@@ -4,7 +4,7 @@ use gpui_kit::{Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Part, Section, failure, online};
 use hub_client::{
     Error,
-    protocol::{AWAY, StartByItself, clean_name},
+    protocol::{AWAY, HubKey, StartByItself, clean_name},
 };
 use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth};
 
@@ -25,6 +25,8 @@ pub struct YourHome {
     saving: bool,
     /// Whether the hub starts with its computer. Administrators know, if the hub can do that at all.
     starts: Loaded<Option<StartByItself>>,
+    /// The same for a hub that this very computer runs as a service.
+    starts_here: Option<bool>,
     /// Whether devices find the hub when they are not at home. Administrators decide that.
     from_anywhere: Loaded<bool>,
     trouble: Option<SharedString>,
@@ -57,7 +59,15 @@ impl YourHome {
                 |session| async move { session.is_open_from_anywhere().await },
             );
         }
-        Self { name, saving: false, starts: Loaded::Loading, from_anywhere: Loaded::Loading, trouble: None }
+        let starts_here = Self::look_here(Account::session(cx).hub().key());
+        Self {
+            name,
+            saving: false,
+            starts: Loaded::Loading,
+            starts_here,
+            from_anywhere: Loaded::Loading,
+            trouble: None,
+        }
     }
 
     /// The new name, if there is one.
@@ -130,7 +140,7 @@ impl YourHome {
             ))
             .when(is_in_charge && known, |this| this.child(self.weather(cx)))
             .children(self.from_anywhere.ready().map(|on| self.away_from_home(*on, cx)))
-            .children(self.starts.ready().copied().flatten().map(|starts| self.starts_by_itself(starts.on, cx)))
+            .children(self.starts_automatically().map(|starts| self.starts_by_itself(starts, cx)))
     }
 
     fn away_from_home(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -156,20 +166,66 @@ impl YourHome {
         )
     }
 
-    fn starts_by_itself(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let turn = cx.listener(|this, on: &bool, _, cx| {
-            let (session, on) = (Account::session(cx), *on);
+    /// Whether the hub starts with its computer, if that can be changed from here at all.
+    fn starts_automatically(&self) -> Option<StartByItself> {
+        let starts = self.starts.ready().copied().flatten()?;
+        if starts.needs_administrator {
+            let on = self.starts_here?;
+            return Some(StartByItself { on, ..starts });
+        }
+        Some(starts)
+    }
+
+    /// Asks this computer whether it starts the hub, if it is the one that the hub runs on.
+    fn look_here(hub: HubKey) -> Option<bool> {
+        hub_setup::starts_automatically().filter(|_| hub_client::local_hub() == Some(hub))
+    }
+
+    fn starts_by_itself(&self, starts: StartByItself, cx: &mut Context<Self>) -> impl IntoElement {
+        let StartByItself { on, needs_administrator } = starts;
+        let turn = cx.listener(move |this, on: &bool, _, cx| {
+            let on = *on;
+            if needs_administrator {
+                return this.start_here(on, cx);
+            }
+            let session = Account::session(cx);
             this.change(async move { session.start_by_itself(on).await }, cx);
         });
+        let words = if needs_administrator {
+            "The hub starts when this computer is turned on, even if nobody signs in."
+        } else {
+            "The hub starts when you sign in to the computer it runs on."
+        };
         let pick = on_off("starts", "Start with the computer", on, cx, move |on, window, cx| turn(&on, window, cx));
         row(
             Icon::Power.size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Start with the computer",
-            "The hub starts when you sign in to the computer it runs on.",
+            words,
             vec![pick.into_any_element()],
             false,
             cx,
         )
+    }
+
+    /// Only the computer itself can change this, and it asks for an administrator.
+    fn start_here(&mut self, on: bool, cx: &mut Context<Self>) {
+        let hub = Account::session(cx).hub().key();
+        let change = cx.background_spawn(async move { (hub_setup::set_automatic(on), Self::look_here(hub)) });
+        cx.spawn(async move |this, cx| {
+            let (answer, starts) = change.await;
+            this.update(cx, |this, cx| {
+                this.starts_here = starts;
+                this.trouble = match answer {
+                    Ok(()) | Err(hub_setup::Error::Refused) => None,
+                    Err(error) => {
+                        tracing::warn!(%error, "this computer doesn't change how the hub starts");
+                        Some("Couldn't change how the hub starts. Try again.".into())
+                    }
+                };
+                cx.notify();
+            })
+        })
+        .detach();
     }
 
     /// Shows what went wrong, if something does.

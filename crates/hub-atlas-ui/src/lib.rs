@@ -15,6 +15,7 @@ mod settings;
 
 use hub_app::Section;
 use hub_ui::Icon;
+pub use settings::MAP_SETTINGS;
 
 pub const MAP: Section =
     Section::new(hub_map_ui::MAP, "Map", Icon::Named("map"), |window, cx| page::MapPage::of(window, cx).into())

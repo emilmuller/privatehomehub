@@ -8,8 +8,9 @@ use gpui_kit::{
     Anchor, AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, Focusable, FontWeight, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Task, WeakEntity, Window, div, px,
 };
-use hub_app::{Account, words::short_time};
+use hub_app::{Account, ask_for_whom, can_undo, seen_by_icon, seen_by_means, visible_to, words::short_time};
 use hub_client::protocol::{
+    Audience,
     ai::{Computer, Conversation, ConversationKind, ConversationState},
     projects::{NewProject, Project, ProjectChange},
 };
@@ -31,8 +32,8 @@ use crate::{
     page::{Page, Shown},
 };
 
-/// Everybody at home gets what stands above the chats.
-pub(crate) const SHARED: &str = "Everyone at home can see and change its instructions and files. Chats stay private.";
+/// Whoever has it gets what stands above the chats.
+const SHARED: &str = "All of them can see and change its instructions and files. Chats stay private.";
 
 /// So many chats are listed on the page of a project until somebody wants to see more.
 const AT_FIRST: usize = 12;
@@ -49,7 +50,7 @@ pub(crate) enum Folder {
 /// What somebody works on in a folder is called like the folder.
 pub(crate) fn of_folder(computer: Computer) -> NewProject {
     let name = hands::name(&computer.folder).to_string();
-    NewProject { name, private: true, computer: Some(computer), ..Default::default() }
+    NewProject { name, computer: Some(computer), ..Default::default() }
 }
 
 /// What a project looks like wherever its name is.
@@ -142,11 +143,7 @@ impl Page {
         add(Picked::from("New chat").icon(Icon::Compose), Deed::Begin);
         add(Picked::from("Rename").icon(Icon::Edit), Deed::Rename);
         if is_mine {
-            let share = match project.private {
-                true => Picked::from("Share with everyone at home").icon(Icon::People),
-                false => Picked::from("Stop sharing").icon(Icon::Lock),
-            };
-            add(share, Deed::Share(project.private));
+            add(Picked::from("Visible to…").icon(seen_by_icon(project.audience)), Deed::Share);
         }
         if let Some(folder) = folder {
             add(Picked::from("Show in folder").icon(Icon::Folder), Deed::Open(folder));
@@ -164,7 +161,10 @@ impl Page {
                     this.write(window, cx);
                 }
                 Deed::Rename => this.rename_project(id, window, cx),
-                Deed::Share(share) => this.share_project(id, *share, window, cx),
+                Deed::Share => {
+                    let act = this.lets_others_see(id, cx);
+                    ask_for_whom(at, Some(project.audience), act, window, cx);
+                }
                 Deed::Open(folder) => cx.open_with_system(folder),
                 Deed::Archive(archived) => this.archive_project(id, *archived, cx),
                 Deed::Delete => this.delete_project(id, window, cx),
@@ -183,18 +183,18 @@ impl Page {
         ask_other_name("Rename project", now, act, window, cx);
     }
 
-    fn share_project(&self, id: Uuid, share: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// The chats of whoever cannot open it any more stay in their own list.
+    fn lets_others_see(&self, id: Uuid, cx: &App) -> impl Fn(Audience, &mut Window, &mut App) + 'static {
         let assistant = self.assistant.clone();
-        let Some(name) = assistant.read(cx).project(id).map(|project| project.name.clone()) else { return };
-        let act = move |cx: &mut App| {
-            let change = ProjectChange { private: Some(!share), ..Default::default() };
-            assistant.update(cx, |assistant, cx| assistant.change_project(id, change, cx));
-        };
-        if share {
-            return Sure::ask(format!("Share “{name}”?"), SHARED, "Share", "Cancel", act, window, cx);
+        let was = assistant.read(cx).project(id).map(|project| project.audience);
+        move |audience, _, cx| {
+            if was == Some(audience) {
+                return;
+            }
+            let show_to = move |audience| ProjectChange { audience, ..Default::default() };
+            assistant.update(cx, |assistant, cx| assistant.change_project(id, show_to(Some(audience)), cx));
+            can_undo(move |session| async move { session.ai().change_project(id, &show_to(was)).await.map(drop) }, cx);
         }
-        let words = "Nobody else at home will be able to open it. Their chats in it stay in their own list.";
-        Sure::ask(format!("Stop sharing “{name}”?"), words, "Stop sharing", "Cancel", act, window, cx);
     }
 
     fn archive_project(&mut self, id: Uuid, archived: bool, cx: &mut Context<Self>) {
@@ -205,15 +205,16 @@ impl Page {
         }
     }
 
+    /// One that others have goes away for them as well, so that takes a second click.
     pub(crate) fn delete_project(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let assistant = self.assistant.clone();
         let Some(project) = assistant.read(cx).project(id).cloned() else { return };
-        let whose = if project.private { "" } else { " for everyone at home" };
-        let words = format!(
-            "This deletes the project and its instructions{whose}. Its chats move to your other chats, and its files stay \
-             where they are."
-        );
         let act = move |cx: &mut App| assistant.update(cx, |assistant, cx| assistant.remove_project(id, cx));
+        if project.audience == Audience::Private {
+            return act(cx);
+        }
+        let words = "This deletes the project and its instructions for everyone who can see it. Its chats move to \
+                     their other chats, and its files stay where they are. You can restore it in Activity for 30 days.";
         Sure::ask(format!("Delete “{}”?", project.name), words, "Delete", "Cancel", act, window, cx);
     }
 
@@ -247,7 +248,9 @@ impl Page {
         let icon = self.details_of(project, window, cx).read(cx).icon.clone();
         let style = cx.style();
         let c = &style.colors;
+        let is_mine = project.belongs_to(cx.global::<Account>().me.person.id);
         let whose = access::of_project(project, cx);
+        let whose = if is_mine { whose.on_change(self.lets_others_see(id, cx)) } else { whose };
         let name = div()
             .id("project-name")
             .min_w_0()
@@ -439,8 +442,8 @@ impl Page {
 enum Deed {
     Begin,
     Rename,
-    /// With everybody at home, or no longer.
-    Share(bool),
+    /// Lets other people at home see it, or no longer.
+    Share,
     Open(PathBuf),
     Archive(bool),
     Delete,
@@ -451,7 +454,7 @@ struct NewProjectForm {
     name: Entity<InputState>,
     icon: Entity<IconChoice>,
     about: Entity<TextareaState>,
-    is_shared: bool,
+    audience: Audience,
     /// Where the folder is, once it has one.
     computer: Uuid,
     folder: Folder,
@@ -512,7 +515,7 @@ impl NewProjectForm {
             name,
             icon,
             about,
-            is_shared: false,
+            audience: Audience::OF_NEW,
             computer,
             folder,
             chat,
@@ -556,7 +559,7 @@ impl NewProjectForm {
             name,
             icon: self.icon.read(cx).icon().unwrap_or_default(),
             about: self.about.read(cx).value().trim().to_owned(),
-            private: !self.is_shared,
+            audience: self.audience,
             computer,
         };
         let made = self.assistant.update(cx, |assistant, cx| assistant.make_project(new, cx));
@@ -606,20 +609,20 @@ impl NewProjectForm {
     fn who(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let this = cx.weak_entity();
-        let choice =
-            Segmented::new("who", &["Private", "Everyone at home"], self.is_shared.into(), move |index, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.is_shared = index == 1;
-                    cx.notify();
-                });
-            })
-            .notes(["Only you can see it.", SHARED]);
-        let note = self.is_shared.then(|| div().pt(px(6.)).text_caption(&style).child(SHARED));
+        let choice = visible_to("who", self.audience, cx, move |audience, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.audience = audience;
+                cx.notify();
+            });
+        });
+        let means = seen_by_means(self.audience, cx);
+        let note = (self.audience != Audience::Private).then(|| div().text_caption(&style).child(SHARED));
         div()
             .flex()
             .flex_col()
-            .child(div().pb(px(5.)).text_label(&style).child("Visible to"))
-            .child(div().flex().child(choice))
+            .gap(px(6.))
+            .child(choice)
+            .child(div().text_caption(&style).child(means))
             .child(smooth("who-note").children(note))
     }
 

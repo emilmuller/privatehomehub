@@ -33,14 +33,15 @@ use crate::{
         text_of,
     },
     claims,
-    context::{self, Scene, Seen},
+    context::{self, Notes, Scene, Seen},
     finds::CONVERSATIONS,
     handling, hidden, ideas, initiative, journal,
     previews::consequences,
     recorder::Recorder,
     saved,
     secrecy::Secrecy,
-    show, spending,
+    show::{self, Ending},
+    spending,
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{self, AnswerFor, AskWhoSees, BrowserTakeOver, Failure, Work, consent::SAID_NO},
@@ -55,6 +56,12 @@ const MOST_REPEATS: usize = 3;
 const STUCK: &str = "You have made exactly this call several times already with the same result. Do something else.";
 
 const LONGEST_RESULT: usize = 30_000;
+/// And of what a helper has found out, which is the only thing that is left of its work.
+const LONGEST_REPORT: usize = 60_000;
+
+/// What the AI hears when somebody stops a single helper.
+const HELPER_STOPPED: &str = "Someone stopped it before it was done. What it did until then stays. Go on with what you have, \
+and only give this to a helper again when they ask for it.";
 /// How much is kept of what somebody said yes to.
 const LONGEST_ALLOWED: usize = 1_500;
 
@@ -114,6 +121,8 @@ struct Shift {
     standin: Option<(String, Instead)>,
     /// Those who cannot do something with this conversation, such as a model that knows no pictures.
     failed: HashSet<String>,
+    /// Those who only hear that there is a picture, because nobody could be asked who can look at it.
+    blind: HashSet<String>,
     /// See [`Thread::deed`].
     deed: Option<Uuid>,
 }
@@ -247,8 +256,8 @@ impl Thread {
         let last = ids.last().copied();
         let scene = Scene::of(&account, talk).await?;
         let setup = context::setup(&account, talk, &scene).await?;
-        let is_own = scene.is_private() || letters.iter().any(|letter| letter.private);
-        let secrecy = talk.secrecy.clone().and(is_own.into());
+        let of_the_letters = Secrecy::from(letters.iter().any(|letter| letter.private));
+        let secrecy = talk.secrecy.clone().and(scene.secrecy()).and(of_the_letters);
 
         let mut bodies = Vec::new();
         if context::differs(self.path(), &setup) {
@@ -369,14 +378,25 @@ impl Thread {
             self.append(talk, vec![pause], async |_| Ok(())).await?;
         }
 
-        let seen = Seen::of(self.path());
-        let just_shortened = context::is_just_shortened(self.path());
-        if seen.size() > context::most(model, after_a_pause) && !just_shortened && self.shorten(talk, run, who).await? {
-            return Ok(Next::Again);
+        let mut seen = Seen::of(self.path());
+        if self.shift.blind.contains(&who.choice.name) {
+            seen.leave_out_pictures();
         }
-
+        let just_shortened = context::is_just_shortened(self.path());
         // There is a tool for it. With the provider's own, everything else would have to carry that along.
         let who = Candidate { model: Model { web_search: false, ..model.clone() }, ..who.clone() };
+        let conversation = id.to_string();
+        if seen.size() > context::most(model, after_a_pause) && !just_shortened {
+            let how = if after_a_pause || self.shift.blind.contains(&who.choice.name) {
+                Notes::Told { in_short: after_a_pause }
+            } else {
+                Notes::Itself { conversation: &conversation, in_chat: account.chat().is_some() }
+            };
+            if self.shorten(talk, run, &who, how).await? {
+                return Ok(Next::Again);
+            }
+        }
+
         let job = match talk.shown.kind {
             _ if account.chat().is_some() => "chat",
             _ if account.work_of(&talk.shown) == AiUse::Coding => "coding",
@@ -386,7 +406,6 @@ impl Thread {
             ConversationKind::Tidying => "tidying",
             ConversationKind::Idea => "idea",
         };
-        let conversation = id.to_string();
         // In a chat others see what it thinks about, and nobody can open its thoughts.
         let request = seen.request(job, &conversation, account.chat().is_some());
         let draft = std::sync::Mutex::new(String::new());
@@ -548,7 +567,7 @@ impl Thread {
         tracing::warn!(model = who.choice.name, "The model didn't respond: {error}");
         if matches!(error, Error::TooLong)
             && !context::is_just_shortened(self.path())
-            && self.shorten(talk, run, who).await?
+            && self.shorten(talk, run, who, Notes::Told { in_short: false }).await?
         {
             return Ok(Next::Again);
         }
@@ -557,6 +576,14 @@ impl Thread {
         }
         if self.turn(run, line).is_some_and(|turn| turn.who.choice.name != who.choice.name) {
             self.account.books.try_again_at(run.id, Timestamp::now(), false).await?;
+            return Ok(Next::Again);
+        }
+        // Perhaps it was only about the pictures.
+        if matches!(error, Error::Rejected(_))
+            && !self.shift.blind.contains(&who.choice.name)
+            && Seen::of(self.path()).has_pictures()
+        {
+            self.shift.blind.extend(self.shift.failed.drain());
             return Ok(Next::Again);
         }
         let provider = &who.choice.provider;
@@ -621,9 +648,9 @@ impl Thread {
     }
 
     /// Makes room in a long conversation. Returns whether that was possible.
-    async fn shorten(&mut self, talk: &Talk, run: &Run, who: &Candidate) -> Result<bool> {
+    async fn shorten(&mut self, talk: &Talk, run: &Run, who: &Candidate, how: Notes<'_>) -> Result<bool> {
         let began = Instant::now();
-        let summary = context::summarise(&self.account.hub, who, self.path()).await;
+        let summary = context::summarise(&self.account.hub, who, self.path(), how).await;
         let (body, reply) = match summary {
             Ok(Some(summary)) => summary,
             Ok(None) => return Ok(false),
@@ -669,9 +696,12 @@ impl Thread {
             entry.title = format!("Read new messages in {}", chat.called());
         }
         account.note(entry).await;
-        self.report(talk, run, &answer).await?;
+        self.report(talk, run, Ending::Finished, &answer).await?;
         if talk.shown.kind == ConversationKind::Idea {
             ideas::finished(&account, talk.shown.id, &answer).await?;
+        }
+        if talk.shown.kind == ConversationKind::Task {
+            ideas::came_of(&account, talk.shown.id, &answer).await?;
         }
         if talk.shown.task.is_some() {
             tasks::finished(&account, talk).await?;
@@ -710,11 +740,14 @@ impl Thread {
         books.set_run_state(run.id, RunState::Failed).await?;
         self.account.show(books.set_state(talk.shown.id, ConversationState::Failed, Some(problem)).await?.shown);
         self.account.note(self.account.work_in(&talk.shown).failed(problem)).await;
-        self.report(talk, run, &format!("It failed: {problem}")).await?;
+        self.report(talk, run, Ending::Failed, problem).await?;
         // Nobody waits for helpers, and what could not be put in order now has time.
         let is_idea = talk.shown.kind == ConversationKind::Idea;
         if is_idea {
             ideas::finished(&self.account, talk.shown.id, "").await?;
+        }
+        if talk.shown.kind == ConversationKind::Task {
+            ideas::came_of(&self.account, talk.shown.id, "").await?;
         }
         if talk.shown.task.is_some() {
             self.account.emit(AiEvent::SchedulesChanged);
@@ -753,11 +786,15 @@ impl Thread {
     }
 
     /// Tells the conversation a helper works for how it went.
-    async fn report(&self, talk: &Talk, run: &Run, answer: &str) -> Result<()> {
+    async fn report(&self, talk: &Talk, run: &Run, ending: Ending, answer: &str) -> Result<()> {
         let Some(parent) = talk.shown.parent.filter(|_| talk.shown.kind == ConversationKind::Helper) else {
             return Ok(());
         };
-        let text = show::report(&talk.shown.title, &tools::cut(answer, LONGEST_RESULT));
+        let mut said = tools::cut(answer, LONGEST_REPORT);
+        if said.len() != answer.len() {
+            said += "\nIf the rest matters, give the same helper the task to say it in parts.";
+        }
+        let text = show::report(&talk.shown.title, ending, &said);
         let secrecy = self.account.books.talk(talk.shown.id).await?.map_or(Secrecy::Own, |talk| talk.secrecy);
         self.account.books.mark(parent, &secrecy).await?;
         let letter = NewLetter::notice(run.origin(), text, secrecy == Secrecy::Own);
@@ -779,6 +816,12 @@ impl Thread {
         books.set_run_state(run.id, RunState::Stopped).await?;
         account.note(Happened { status: Some("Stopped".into()), ..account.work_in(&talk.shown) }).await;
         account.show(books.set_state(id, ConversationState::Idle, None).await?.shown);
+        // Whoever it works for waits for it, unless all of the work was stopped.
+        if let Some(parent) = talk.shown.parent
+            && !books.was_stopped(parent).await?
+        {
+            self.report(talk, run, Ending::Stopped, HELPER_STOPPED).await?;
+        }
         // Whoever stops a task does not want its helpers to go on either.
         let helpers: Vec<Uuid> = sqlx::query_scalar(
             "update runs set stop = true from conversations c
@@ -966,15 +1009,7 @@ impl Thread {
                 WaitsFor::Computer { device_id, .. } if !account.is_connected(*device_id) => {
                     problem = Some(account.why_away(*device_id).await?);
                 }
-                WaitsFor::Computer { .. } => {}
-                WaitsFor::Approval { question: text, .. }
-                | WaitsFor::Question { question: text, .. }
-                | WaitsFor::WhoSees { question: text, .. }
-                | WaitsFor::Folder { question: text, .. }
-                | WaitsFor::Preview { summary: text, .. }
-                | WaitsFor::TakeOver { what: text, .. } => {
-                    question.get_or_insert(text);
-                }
+                waits_for => question = question.or(waits_for.asks()),
             }
         }
         // As long as the computer is busy, nobody has to do anything.
@@ -988,7 +1023,7 @@ impl Thread {
         }
         books.set_run_state(run.id, RunState::Waiting).await?;
         account.show(books.set_state(talk.shown.id, state, problem.as_deref()).await?.shown);
-        if let Some(what_for) = problem.as_deref().or(question.map(String::as_str)) {
+        if let Some(what_for) = problem.as_deref().or(question) {
             account.note(account.work_in(&talk.shown).waiting(what_for)).await;
         }
         if talk.shown.task.is_some() {
@@ -1039,11 +1074,11 @@ impl Thread {
                         }
                     }
                     (
-                        WaitsFor::Approval { question, details, .. },
+                        WaitsFor::Approval { question, details, code, .. },
                         Some(answer @ (Answer::AllowOnce | Answer::AllowInConversation | Answer::AllowAlways)),
                     ) => {
                         self.remember_permission(work, call, &answer).await?;
-                        allowed = Some(tools::cut(&format!("{question}\n{details}"), LONGEST_ALLOWED));
+                        allowed = Some(tools::cut(&format!("{question}\n{details}\n{code}"), LONGEST_ALLOWED));
                         match self.perform(work, call, true, &mut record).await? {
                             Some(result) => result,
                             None => return Ok(()),
@@ -1171,6 +1206,8 @@ impl Thread {
         Ok(Some(WaitsFor::Approval {
             question: request.question,
             details: request.details,
+            preview: request.preview,
+            code: request.code,
             can_always: request.can_always,
             always: request.always,
             can_repeat: !request.keys.is_empty(),
@@ -1339,12 +1376,7 @@ impl Thread {
         let request = tools::permission(tool, work, &call.call.input).await.ok().flatten();
         let Some(request) = request else { return Ok(()) };
         let counts_for = match answer {
-            // Each time that a task does its work is a conversation of its own, and people mean the task.
-            Answer::AllowInConversation => {
-                // What comes in next can be from somebody else, so that counts only here.
-                let is_task = work.talk.is_run() && !work.talk.from_outside;
-                Some(work.talk.shown.parent.filter(|_| is_task).unwrap_or(work.talk.shown.id))
-            }
+            Answer::AllowInConversation => Some(self.account.books.whole(work.talk.shown.id).await?),
             Answer::AllowAlways if request.can_always => None,
             _ => return Ok(()),
         };

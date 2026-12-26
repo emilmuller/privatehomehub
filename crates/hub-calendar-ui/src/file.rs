@@ -129,7 +129,7 @@ impl Import {
     fn event(&self, event: &EventDetails, color: gpui_kit::Hsla, cx: &App) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
-        let when = words::when(&event.when, ZonedDateTime::now().date());
+        let when = words::when(&event.when);
         let title = if event.title.trim().is_empty() { "No title".into() } else { event.title.clone() };
         let place = Some(event.location.trim()).filter(|place| !place.is_empty());
         div()

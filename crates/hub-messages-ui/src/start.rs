@@ -8,32 +8,33 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, App, ClickEvent, Context, Div, ElementId, Entity, Focusable, FontWeight, Role,
     SharedString, Stateful, Subscription, Toggled, Window, div, px,
 };
-use hub_app::HomeAssistant;
+use hub_app::{HomeAssistant, invite};
 use hub_client::{
     messenger::{Address, ChatView, HomeAi, HomeView, Wish},
     protocol::{HubKey, chats::Contact},
 };
 use hub_ui::{
-    ActiveStyle, Asked, AssistantIcon, Avatar, Button, Field, Icon, Kind, StyledText, close_dialog, dialog_buttons,
-    dialog_content, on_off, open_dialog, pt, smooth, switch,
+    ActiveStyle, Asked, AssistantIcon, Avatar, Button, Field, Icon, Kind, Link, StyledText, close_dialog,
+    dialog_buttons, dialog_content, on_off, open_dialog, pt, smooth, switch,
 };
+use hub_views::chat::{assistants_to_choose, first_name, names_in};
 use uuid::Uuid;
 
 use crate::{
     assistants,
     chats::Chats,
     emblem::{EmblemChoice, choose_emblem, save_emblem},
-    faces::names_in,
     group::new_group,
-    rows::first_name,
 };
 
 /// What the AI does in a chat, in words everybody understands.
 const WITH_AI: &str = "It can read this chat on your hub, replies when it can help, and remembers what's worth keeping \
-     for the people in it. Everyone can see and delete what it remembers.";
+     for the people in it. Everyone can see and delete what it remembers. If someone has something to do, it goes on \
+     their own list in To-do, where only they can see it.";
 const WITH_AI_IN_A_GROUP: &str = "It can read this chat on your hub, and replies when it can help. It can use and add \
      to the group's events, files and wiki pages, and remembers what's worth keeping. Everyone in the group can see and \
-     delete what it remembers.";
+     delete what it remembers. If someone has something to do, it goes on their own list in To-do, where only they can \
+     see it.";
 const WITHOUT_AI: &str = "Only the people in the chat can read the messages.";
 
 const MEETING: &str = "Meeting";
@@ -92,24 +93,17 @@ impl WhichAis {
             };
             return ai_switch(self.is_wanted(me.home, me, others), self.of_a_group, cx, choose).into_any_element();
         }
-        let rows = homes.iter().enumerate().map(|(index, home)| {
-            let (key, on) = (home.key, self.is_wanted(home.key, me, others));
-            let words = match (home.is_mine, on) {
-                (true, true) => "Can read this chat from the start".to_owned(),
-                (false, true) if homes.len() > 2 => "Joins when every other home allows it".to_owned(),
-                (false, true) => format!("Joins when {} allows it", home.name),
-                (_, false) => "Not in this chat".to_owned(),
-            };
-            let name = if home.is_mine { HomeAssistant::name(cx) } else { "Assistant".into() };
-            let include = format!("Include {}", assistants::called(&name, assistants::whose(home)));
+        let all = assistants_to_choose(&homes, &HomeAssistant::name(cx), |home| self.is_wanted(home, me, others));
+        let rows = all.into_iter().enumerate().map(|(index, assistant)| {
+            let (home, on) = (assistant.home, assistant.is_included);
             let this = cx.weak_entity();
-            let choice = on_off(("assistant-of", index), include, on, cx, move |on, _, cx| {
+            let choice = on_off(("assistant-of", index), assistant.include.clone(), on, cx, move |on, _, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    of(this).chosen.insert(key, on);
+                    of(this).chosen.insert(home, on);
                     cx.notify();
                 });
             });
-            assistants::row(index, &name, home, on, &words, cx).child(choice)
+            assistants::row(index, &assistant, cx).child(choice)
         });
         assistants::card(rows.collect(), None, cx)
     }
@@ -195,8 +189,14 @@ impl Render for NewChat {
         let group = choice_row("new-group", "New group", "With its own chat, files, photos and calendars", cx)
             .on_click(cx.listener(|this, _, window, cx| this.to_group(window, cx)));
         let nobody = people.is_empty().then(|| {
-            let words = "There's no one else at home yet. Invite people under People.";
-            div().text_body(&style).text_color(c.text_secondary).child(words)
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_body(&style)
+                .text_color(c.text_secondary)
+                .child("There's no one else at home yet.")
+                .child(Link::new("invite", "Invite someone", |_, _, cx| invite(cx)))
         });
         let ais = me.filter(|_| has_ai && self.chosen.is_some());
         let ais = ais.map(|me| {

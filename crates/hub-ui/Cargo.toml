@@ -13,9 +13,13 @@ gpui-kit.workspace = true
 hub-colors.workspace = true
 hub-earth.workspace = true
 hub-emoji = { workspace = true, features = ["pictures"] }
+hub-extras.workspace = true
 hub-glass.workspace = true
 hub-gpu.workspace = true
 hub-icons.workspace = true
+hub-protocol.workspace = true
+hub-scenes.workspace = true
+hub-wallpaper.workspace = true
 hub-words.workspace = true
 file_icon_provider.workspace = true
 image.workspace = true
@@ -25,7 +29,6 @@ serde.workspace = true
 serde_json.workspace = true
 sys-locale.workspace = true
 tracing.workspace = true
-unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

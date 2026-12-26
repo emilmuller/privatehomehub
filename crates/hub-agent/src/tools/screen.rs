@@ -16,7 +16,10 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Spot, Work, element, sharing, skill::Edit, skill::edited};
+use super::{
+    Exactly, Failure, Job, Output, Place, Request, Spot, Work, element, sharing,
+    skill::{Edit, edited, new_parts},
+};
 use crate::{
     account::{Account, WorksFor, lock},
     backs::Back,
@@ -281,10 +284,10 @@ impl Job for SaveScreen {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let details = [input.about.as_deref(), Some(&input.why), input.code.as_deref()];
-        let details = details.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+        let details = [input.about.as_deref(), Some(&input.why)].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+        let exactly = Exactly { details, code: input.code.clone().unwrap_or_else(|| new_parts(&input.edits)) };
         let spot = input.place.find(&work.account).await?;
-        sharing(work, &[spot], |who| format!("Add the screen “{}” for {who}?", input.name), details).await
+        sharing(work, &[spot], |who| format!("Add the screen “{}” for {who}?", input.name), exactly).await
     }
 
     async fn look(work: &Work, input: &Self::Input) -> Result<Option<Look>, Failure> {

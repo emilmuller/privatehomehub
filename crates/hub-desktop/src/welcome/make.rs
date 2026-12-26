@@ -233,7 +233,7 @@ impl Welcome {
     }
 
     fn cannot_make(&mut self, error: &hub_setup::Error, window: &mut Window, cx: &mut Context<Self>) {
-        use hub_setup::Error::{Hub, NotSuited, Release, Unreachable, WrongPassword};
+        use hub_setup::Error::{Hub, NotSuited, Refused, Release, Unreachable, WrongPassword};
         tracing::warn!(%error, "the hub could not be set up");
         match error {
             Unreachable => {
@@ -244,6 +244,10 @@ impl Welcome {
             WrongPassword => {
                 self.form.set(Ask::Password, "", window, cx);
                 self.complain(Ask::Password, "Wrong username or password.", window, cx);
+            }
+            Refused => {
+                let words = "Windows needs administrator permission to install the hub. Try again and choose Yes.";
+                self.stumble(words, None, cx);
             }
             // Says it in words for people.
             NotSuited(why) => self.stumble(sentence(why), None, cx),
@@ -306,6 +310,12 @@ impl Welcome {
                 toggle(&on, window, cx)
             }))
             .child(self.go_on("Install", cx))
+            .when(cfg!(windows), |this| {
+                this.child(div().text_caption(&cx.style()).child(
+                    "Windows asks for administrator permission, because the hub gets its own account on this computer. \
+                     That way, other programs can't read your home's data.",
+                ))
+            })
     }
 
     pub(super) fn there(&self, cx: &mut Context<Self>) -> Div {
@@ -385,15 +395,9 @@ impl Welcome {
             _ if there.is_some() => "You can keep using your computer in the meantime.".into(),
             _ => "This takes a few minutes the first time.".into(),
         };
-        let asks_first = cfg!(windows) && there.is_none();
         column()
             .child(heading("Installing your hub", words, cx))
             .child(div().flex().flex_col().gap(px(10.)).children(parts))
-            .when(asks_first, |this| {
-                this.child(div().text_caption(&style).child(
-                    "If Windows asks to allow network access, choose Allow. Otherwise other devices can't connect.",
-                ))
-            })
     }
 
     /// The hub on this very computer is installed, but nobody started it.

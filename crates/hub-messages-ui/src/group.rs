@@ -13,7 +13,8 @@ use gpui_kit::{
     px,
 };
 use hub_app::{
-    Account, Circles, GroupPicture, GroupPictures, GroupWays, HomePeople, OnMade, add_group_with, failure, online,
+    Account, Circles, GroupPicture, GroupPictures, GroupWays, HomePeople, OnMade, add_group_with, failure, invite,
+    online,
     words::{ago, listed},
 };
 use hub_client::{
@@ -21,16 +22,16 @@ use hub_client::{
     protocol::{Circle, chats::Contact},
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, Field, Icon, Kind, Notice, StyledText, Tile, Tone, close_dialog, dialog_buttons,
-    dialog_content, open_dialog, smooth,
+    ActiveStyle, Asked, Button, Card, Field, Icon, Kind, Link, Notice, StyledText, Tile, Tone, close_dialog,
+    dialog_buttons, dialog_content, open_dialog, smooth,
 };
+use hub_views::chat::{first_name, in_short};
 use uuid::Uuid;
 
 use crate::{
     chats::Chats,
     emblem::{EmblemChoice, choose_emblem, save_emblem},
     page::open_apart,
-    rows::{first_name, in_short},
     start::{NOT_YET, WhichAis, person, to_choose, toggle},
 };
 
@@ -522,7 +523,13 @@ impl Render for GroupDialog {
         let has_ai = contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some());
         let ais = me.filter(|_| is_new && has_ai);
         let ais = ais.map(|me| self.with_ai.draw(&contacts, me, &self.guests, |this: &mut Self| &mut this.with_ai, cx));
-        let nobody = people.is_empty().then(|| quiet("There's no one else at home yet. Invite people under People."));
+        let nobody = people.is_empty().then(|| {
+            quiet("There's no one else at home yet.").flex().items_center().gap(px(8.)).child(Link::new(
+                "invite",
+                "Invite someone",
+                |_, _, cx| invite(cx),
+            ))
+        });
         let content = div()
             .flex()
             .flex_col()

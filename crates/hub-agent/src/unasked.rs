@@ -69,9 +69,9 @@ impl Work {
     }
 
     /// Whether nobody sees what is done here, so that it is written down and can be undone: what nobody has asked for,
-    /// and what a task does.
+    /// what they only said yes to, and what a task does.
     pub fn is_recorded(&self) -> bool {
-        self.is_unasked() || self.talk.shown.task.is_some()
+        matches!(self.talk.shown.kind, ConversationKind::Idea | ConversationKind::Task) || self.talk.for_task.is_some()
     }
 
     /// Whether this may change what people entered themselves. Otherwise it only adds things and fills in what is empty.
@@ -83,7 +83,11 @@ impl Work {
     pub async fn did(&self, what: &str) -> sqlx::Result<()> {
         let query = match self.is_unasked() {
             true => "update ideas set did = array_append(did, $2) where conversation_id = $1",
-            false => "update conversations set did = array_append(did, $2) where id = $1 and cardinality(did) < 50",
+            // What a helper did belongs to what it helped with.
+            false => {
+                "update conversations set did = array_append(did, $2) where cardinality(did) < 50
+                     and id = (select case kind when 'helper' then parent_id else id end from conversations where id = $1)"
+            }
         };
         sqlx::query(query).bind(self.talk.shown.id).bind(what).execute(&self.account.books.pool).await?;
         Ok(())

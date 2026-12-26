@@ -6,7 +6,7 @@ use axum::{
 use hub_dates::time_zone;
 use hub_protocol::{
     ProblemCode,
-    activity::{Activity, Filter, ModelRequest},
+    activity::{Activity, Area, Filter, ModelRequest},
     changes::{Change, Changes, Reverted},
 };
 use hub_web::{ApiError, Gate, SignedIn};
@@ -92,11 +92,13 @@ struct AskedActivity {
     before: Option<Timestamp>,
     #[serde(default)]
     show: Filter,
+    /// Only what happened in this app.
+    area: Option<Area>,
 }
 
 async fn activity(State(history): State<History>, me: SignedIn, Query(asked): Query<AskedActivity>) -> Reply<Activity> {
     let zone = time_zone(&asked.time_zone).map_err(|error| ApiError::refused(error.to_string()))?;
-    Ok(Json(history.activity(Viewer::from(&me.device), asked.before, asked.show, &zone).await?))
+    Ok(Json(history.activity(Viewer::from(&me.device), asked.before, asked.show, asked.area, &zone).await?))
 }
 
 async fn requests(State(history): State<History>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Vec<ModelRequest>> {
