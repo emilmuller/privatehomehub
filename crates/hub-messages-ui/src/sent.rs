@@ -7,11 +7,16 @@ use gpui_kit::{
     AnyElement, Bounds, ClickEvent, Context, Entity, FontWeight, Hsla, Pixels, Role, SharedString, Window, canvas, div,
     fill, point, px, size,
 };
-use hub_app::{Account, failure, online, open, words::{length, playback_time}};
+use hub_app::{
+    Account, failure, online, open,
+    words::{length, playback_time},
+};
 use hub_chat_ui::bubble::{self, Side};
 use hub_client::messenger::Attachment;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Style, StyledText, high, motion::Opener, over_window, progress_ring, progress_ring_on,
+    ActiveStyle, Button, Icon, Style, StyledText, high,
+    motion::{Appears, Opener},
+    over_window, progress_ring, progress_ring_on,
 };
 use uuid::Uuid;
 

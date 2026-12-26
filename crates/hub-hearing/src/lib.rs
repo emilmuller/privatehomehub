@@ -172,13 +172,21 @@ pub struct Heard {
 impl Hearing {
     /// Downloads nothing yet.
     pub fn new(folder: impl Into<PathBuf>, first: &'static Kind) -> Self {
+        Self::with(folder.into(), first, (first.name != EUROPEAN.name).then_some(&EUROPEAN))
+    }
+
+    /// Asks no other model when this one is unsure, to measure how good it is by itself.
+    pub fn only(folder: impl Into<PathBuf>, kind: &'static Kind) -> Self {
+        Self::with(folder.into(), kind, None)
+    }
+
+    fn with(folder: PathBuf, first: &'static Kind, other: Option<&'static Kind>) -> Self {
         let ear = |kind| Ear { kind, network: Arc::default() };
-        let other = (first.name != EUROPEAN.name).then(|| ear(&EUROPEAN));
         // Everything else that the computer does comes first.
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2));
         let threads = Arc::new(ThreadPool::with_num_threads(threads));
         let turn = Semaphore::new(1);
-        Self(Arc::new(Inner { folder: folder.into(), first: ear(first), other, threads, turn }))
+        Self(Arc::new(Inner { folder, first: ear(first), other: other.map(ear), threads, turn }))
     }
 
     /// Goes with everything that was heard, to listen again to what an older model did not understand.

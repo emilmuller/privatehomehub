@@ -727,7 +727,9 @@ impl Conversation {
                     .child(div().relative().text_color(ink).child(card))
                     .into_any_element();
             }
-            Body::Text { text, edited, answers, files, heard, unknown, .. } => (text, *edited, answers, files, heard, unknown),
+            Body::Text { text, edited, answers, files, heard, unknown, .. } => {
+                (text, *edited, answers, files, heard, unknown)
+            }
             Body::Call { .. } => {
                 let (video, words) = call_in_words(message).unwrap_or_default();
                 let icon = Icon::Named(if video { "video-call" } else { "call" }).size(px(20.)).plain();

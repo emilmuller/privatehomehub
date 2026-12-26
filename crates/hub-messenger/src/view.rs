@@ -632,6 +632,7 @@ impl Folding<'_> {
                         answer: None,
                         reactions: Vec::new(),
                         kept: Vec::new(),
+                        heard: Vec::new(),
                         unknown: vec![words.into()],
                         delivery,
                     };
