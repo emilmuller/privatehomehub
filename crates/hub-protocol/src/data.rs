@@ -108,9 +108,9 @@ pub struct ChatCopy {
     pub archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<Uuid>,
-    /// For a helper, the call that started it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub call: Option<String>,
+    /// For a helper, the calls that gave it something to do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<String>,
     /// The oldest first.
     pub entries: Vec<EntryCopy>,
     /// What was too large for the entries.

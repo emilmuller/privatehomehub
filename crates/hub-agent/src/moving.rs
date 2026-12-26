@@ -60,7 +60,7 @@ async fn copy(books: &Books, talk: Talk, depth: usize) -> Result<ChatCopy> {
         // What the assistant did by itself is not among the chats, so it does not turn up there in another hub.
         archived: shown.archived || matches!(shown.kind, ConversationKind::Task | ConversationKind::Idea),
         project: shown.project,
-        call: shown.call,
+        calls: shown.calls,
         entries: entries.collect::<Result<_>>()?,
         kept: kept.collect(),
         helpers,
@@ -92,7 +92,7 @@ async fn add(
     // What it says was put into the wiki of the other hub, which comes along by itself.
     let added = sqlx::query(
         "insert into conversations
-             (id, kind, parent_id, call, title, title_by_person, project_id, private, archived, head_id, tidied_entry,
+             (id, kind, parent_id, calls, title, title_by_person, project_id, private, archived, head_id, tidied_entry,
               created_at, updated_at)
          values ($1, $2, $3, $4, $5, $5 <> '', $6, true, $7, $8, $8, $9, $10)
          on conflict (id) do nothing",
@@ -100,7 +100,7 @@ async fn add(
     .bind(copy.id)
     .bind(if parent.is_some() { "helper" } else { "chat" })
     .bind(parent)
-    .bind(copy.call.as_ref().filter(|_| parent.is_some()))
+    .bind(if parent.is_some() { copy.calls.as_slice() } else { &[] })
     .bind(&copy.title)
     .bind(project)
     .bind(copy.archived)
