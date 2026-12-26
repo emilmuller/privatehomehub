@@ -468,6 +468,7 @@ impl Files {
             modified_at: new.modified_at,
             replaces,
             history: None,
+            unsorted: false,
         };
         let file = self.take_in(&viewer, upload, content).await?;
         if guest.area != FILES {

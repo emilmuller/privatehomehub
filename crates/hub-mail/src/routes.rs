@@ -7,7 +7,7 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use hub_protocol::{
-    Destination, File, ProblemCode,
+    Keep, Kept, ProblemCode,
     changes::DeletedBy,
     mail::{
         AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
@@ -250,9 +250,9 @@ async fn keep_file(
     State(mail): State<Mail>,
     me: SignedIn,
     Path((id, index)): Path<(Uuid, u32)>,
-    Body(to): Body<Destination>,
-) -> Reply<File> {
-    Ok(Json(mail.keep_file(reader(&me), id, index, to).await?))
+    Body(keep): Body<Keep>,
+) -> Reply<Kept> {
+    Ok(Json(mail.keep_file(reader(&me), id, index, keep).await?))
 }
 
 #[derive(Deserialize)]

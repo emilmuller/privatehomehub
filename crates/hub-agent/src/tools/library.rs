@@ -23,7 +23,7 @@ use super::{
     reading::{self, about, viewer},
     sharing,
 };
-use crate::{account::WorksFor, backs::Back, clock, groups::Names, recorder, secrecy::Secrecy};
+use crate::{account::WorksFor, backs::Back, clock, groups::Names, put_away, recorder, secrecy::Secrecy};
 
 const MOST: usize = 200;
 /// More files than that are only counted.
@@ -328,19 +328,53 @@ fn path(folders: &[FolderPlace], folder: &FolderPlace) -> String {
     names.join("/")
 }
 
-/// Asks before files get to someone who does not see them yet.
-async fn before_sharing(work: &Work, files: &[File], to: &Spot) -> Result<Option<Request>, Failure> {
-    let account = &work.account;
-    let news: Vec<&File> = files.iter().filter(|file| !to.may_know(account, &file.space.into())).collect();
-    if news.is_empty() {
-        return Ok(None);
+/// Files that get to someone who does not see them yet: with whom, in which folder, and which ones.
+#[derive(Default)]
+struct Shared(Vec<(Spot, Option<String>, Vec<File>)>);
+
+impl Shared {
+    fn add(&mut self, work: &Work, files: &[File], to: &Spot, folder: Option<String>) {
+        let news = files.iter().filter(|file| !to.may_know(&work.account, &file.space.into())).cloned();
+        let news: Vec<File> = news.collect();
+        if news.is_empty() {
+            return;
+        }
+        match self.0.iter_mut().find(|(spot, there, _)| spot == to && *there == folder) {
+            Some((.., files)) => files.extend(news),
+            None => self.0.push((to.clone(), folder, news)),
+        }
     }
-    Ok(Some(Request {
-        keys: vec![format!("files:{}", to.key(account))],
-        question: format!("Share {} with {}?", many(news.len(), "file"), to.who(account).await?),
-        details: listed(news),
-        ..Request::default()
-    }))
+
+    /// Asks about all of them at once, because a yes counts for the whole call.
+    async fn before(self, work: &Work) -> Result<Option<Request>, Failure> {
+        let account = &work.account;
+        let (mut keys, mut names, mut groups) = (Vec::new(), Vec::new(), Vec::new());
+        for (spot, folder, files) in &self.0 {
+            let name = spot.who(account).await?;
+            let key = format!("files:{}", spot.key(account));
+            if !keys.contains(&key) {
+                keys.push(key);
+                names.push(name.clone());
+            }
+            groups.push((name, folder, files));
+        }
+        if groups.is_empty() {
+            return Ok(None);
+        }
+        let details = groups.into_iter().map(|(name, folder, files)| {
+            let head = match (names.len() > 1, folder) {
+                (true, Some(folder)) => format!("With {name}, in {folder}:\n"),
+                (true, None) => format!("With {name}:\n"),
+                (false, Some(folder)) => format!("In {folder}:\n"),
+                (false, None) => String::new(),
+            };
+            head + &listed(files)
+        });
+        let details = cut(&details.collect::<Vec<_>>().join("\n\n"), LONGEST_PLAN);
+        let count = self.0.iter().map(|(.., files)| files.len()).sum();
+        let question = format!("Share {} with {}?", many(count, "file"), hub_words::listed(&names));
+        Ok(Some(Request { keys, question, details, ..Request::default() }))
+    }
 }
 
 /// Asks before a conversation changes something where someone sees it who may not know all that it knows.
@@ -418,6 +452,8 @@ enum FileChange {
     BringBack,
     /// Makes an empty folder at a path. Moving something to a path makes the folders by itself.
     CreateFolder,
+    /// Only says in about what a file is.
+    Describe,
 }
 
 /// One change to some files.
@@ -441,6 +477,9 @@ pub struct FileStep {
     /// Who sees it there. Left out, it stays with those who see it now. A new folder at the top needs it.
     #[serde(default)]
     place: Option<Place>,
+    /// What one file is, in one sentence. People see it with the file and find the file by it. Works with every change.
+    #[serde(default)]
+    about: Option<String>,
 }
 
 impl FileStep {
@@ -449,6 +488,17 @@ impl FileStep {
         let to = [&self.path, &self.name].into_iter().flatten().filter(|_| !touched.is_empty());
         let to: String = to.map(|to| format!(" to {to}")).collect();
         format!("{}{to}\n{}\n\n", self.title(), in_a_row(touched))
+    }
+
+    /// The folder where it goes, for people, such as `House/Insurance`.
+    async fn goes_into(&self, work: &Work, viewer: &Viewer) -> Result<Option<String>, Failure> {
+        let from = match self.folder {
+            Some(folder) => Some(work.account.hub.files.file(viewer, folder).await?.name),
+            None => None,
+        };
+        let path = self.path.clone().filter(|path| !path.is_empty());
+        let steps: Vec<String> = from.into_iter().chain(path).collect();
+        Ok((!steps.is_empty()).then(|| steps.join("/")))
     }
 
     fn has_destination(&self) -> bool {
@@ -477,6 +527,7 @@ impl FileStep {
             FileChange::Trash => format!("Moving {files} to the trash"),
             FileChange::BringBack => format!("Restoring {files}"),
             FileChange::CreateFolder => format!("Creating the folder {}", name()),
+            FileChange::Describe => "Adding a description to a file".into(),
         }
     }
 }
@@ -565,6 +616,7 @@ struct Tally {
     copied: usize,
     trashed: usize,
     restored: usize,
+    described: usize,
     changed: Vec<File>,
     failed: Vec<String>,
 }
@@ -578,6 +630,7 @@ impl Tally {
             (self.copied, "copied"),
             (self.trashed, "in the trash now"),
             (self.restored, "restored"),
+            (self.described, "described"),
         ];
         let folders = (folders > 0).then(|| format!("{} created", many(folders, "folder")));
         let counts = counts.iter().filter(|(count, _)| *count > 0).map(|(count, what)| format!("{count} {what}"));
@@ -615,6 +668,17 @@ impl Files<'_> {
         self.work.can_go_back(back, vec![told]).await?;
         self.tally.renamed += 1;
         Ok(renamed)
+    }
+
+    async fn describe(&mut self, file: File, about: &str) -> Result<File, Failure> {
+        let change = ChangeFile { about: Some(about.into()), ..ChangeFile::default() };
+        let described = self.work.account.hub.files.change(self.viewer, file.id, change).await?;
+        let before = (!file.about.is_empty()).then(|| Said::from(&*file.about));
+        let told = Self::thing(How::Changed, &described).with("Description", before, Said::from(&*described.about));
+        let back = Back::DescribeFile { id: file.id, about: file.about, now: described.about.clone() };
+        self.work.can_go_back(back, vec![told]).await?;
+        self.tally.described += 1;
+        Ok(described)
     }
 
     /// Where a step takes this file.
@@ -682,6 +746,10 @@ impl Files<'_> {
                 back
             }
             FileChange::CreateFolder => file,
+            FileChange::Describe => {
+                needed(step.about.as_ref(), "about")?;
+                file
+            }
         })
     }
 
@@ -705,11 +773,17 @@ impl Files<'_> {
         if step.ids.is_empty() {
             return Err(Failure("Say which ones, by their ids".into()));
         }
-        if step.name.is_some() && step.ids.len() > 1 {
-            return Err(Failure("Give names one at a time".into()));
+        if (step.name.is_some() || step.about.is_some()) && step.ids.len() > 1 {
+            return Err(Failure("Give name and about to one file at a time".into()));
         }
         for id in &step.ids {
-            match self.change(step, spot, *id).await {
+            let mut changed = self.change(step, spot, *id).await;
+            if let Ok(file) = &changed
+                && let Some(about) = step.about.as_deref().filter(|about| *about != file.about)
+            {
+                changed = self.describe(file.clone(), about).await;
+            }
+            match changed {
                 Ok(file) => self.tally.changed.push(file),
                 Err(Failure(why)) => self.tally.failed.push(format!("{id}: {why}")),
             }
@@ -726,7 +800,9 @@ pub async fn changes_only_what_is_new(work: &Work, input: &serde_json::Value) ->
     let ids: Vec<Uuid> =
         input.changes.iter().filter(|step| !leaves_them(step)).flat_map(|step| &step.ids).copied().collect();
     let touched = those(work, &viewer(work).await?, &ids).await;
-    let is_new = |file: &File| file.added_at >= work.talk.shown.created_at;
+    // What somebody uploaded to have it put away is as new, however long that is ago.
+    let theirs = put_away::of(&work.account, work.talk.shown.id).await?;
+    let is_new = |file: &File| file.added_at >= work.talk.shown.created_at || theirs.contains(&file.id);
     Ok(touched.len() == ids.len() && touched.iter().all(is_new))
 }
 
@@ -780,16 +856,14 @@ impl Job for ChangeFiles {
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let viewer = viewer(work).await?;
         let (mut places, mut spots, mut details) = (Vec::new(), Vec::new(), String::new());
-        let mut is_private = work.is_private();
+        let (mut is_private, mut shared) = (work.is_private(), Shared::default());
         for step in &input.changes {
             let touched = those(work, &viewer, &step.ids).await;
             let to = step.spot(work, &viewer).await?;
             is_private |= !secrecy(&touched).is_open();
             details += &step.in_words(&touched);
-            if let Some(to) = &to
-                && let Some(request) = before_sharing(work, &touched, to).await?
-            {
-                return Ok(Some(request));
+            if let Some(to) = &to {
+                shared.add(work, &touched, to, step.goes_into(work, &viewer).await?);
             }
             // A copy leaves the file as it is.
             if step.change != FileChange::Copy {
@@ -798,6 +872,9 @@ impl Job for ChangeFiles {
             }
             places.extend(step.folder);
             spots.extend(to);
+        }
+        if let Some(request) = shared.before(work).await? {
+            return Ok(Some(request));
         }
         let details = cut(details.trim_end(), LONGEST_PLAN);
         let reach = work.account.hub.files.reach(&places).await?;

@@ -87,6 +87,12 @@ pub struct File {
     /// Set for [`FileKind::Enclosed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within: Option<Within>,
+    /// What it is, in a sentence that the assistant or a person wrote. Everybody who sees the file sees it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    /// See [`NewUpload::unsorted`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsorted: bool,
     pub uploaded_by: Uuid,
     pub added_at: Timestamp,
     pub trashed_at: Option<Timestamp>,
@@ -120,6 +126,35 @@ pub struct NewUpload {
     /// Set for something that comes along from another service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<History>,
+    /// Whoever uploads it has not said where it belongs, so the assistant puts it away. Until then it is in `space` and
+    /// `parent`, and apps choose [`Audience::Private`] there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsorted: bool,
+}
+
+/// Where something goes that is in the hub already but not among the files, such as a file from an email.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keep {
+    #[serde(flatten)]
+    pub to: Destination,
+    /// Nobody has said where it belongs, see [`NewUpload::unsorted`]. Then it is not added again either if the person
+    /// sees a file with the same content already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsorted: bool,
+}
+
+impl Keep {
+    /// The assistant finds a place for it.
+    pub const UNSORTED: Self = Self { to: Destination { space: Audience::Private, parent: None }, unsorted: true };
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Kept {
+    #[serde(flatten)]
+    pub file: File,
+    /// It is the one that the person had already, maybe with another name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_there: bool,
 }
 
 /// The file that gets new content, and what it held when the person began to change it. If somebody else was quicker, the
@@ -250,6 +285,13 @@ pub struct ChangeFile {
     /// Whether a photo that moves takes its video along. In Photos the two are one, among the files they are not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// See [`File::about`]. Nothing takes it away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    /// True asks the assistant to put it away, like something new that is [unsorted](NewUpload::unsorted). False says that
+    /// it stays where it is, and so does moving it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsorted: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

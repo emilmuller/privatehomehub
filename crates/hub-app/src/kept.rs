@@ -51,6 +51,13 @@ pub fn kept<T: 'static>(cx: &App) -> Option<Entity<T>> {
     cx.try_global::<Kept>()?.0.get(&(None, TypeId::of::<T>()))?.downcast_ref::<Entity<T>>().cloned()
 }
 
+/// The same as [`keep_in`], if it is there already: the page that somebody clicked in, for what is on several of them.
+pub fn kept_in<T: 'static>(window: &Window, cx: &App) -> Option<Entity<T>> {
+    let window = window.window_handle().window_id();
+    let place = Some((window, tab(window, cx)));
+    cx.try_global::<Kept>()?.0.get(&(place, TypeId::of::<T>()))?.downcast_ref::<Entity<T>>().cloned()
+}
+
 /// Lets go of what belonged to a window.
 pub(crate) fn window_closed(window: WindowId, cx: &mut App) {
     cx.default_global::<Front>().0.remove(&window);

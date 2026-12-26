@@ -2,7 +2,7 @@ use bytes::Bytes;
 use futures::{Stream, TryStreamExt, stream};
 use hub_blobs::BlobId;
 use hub_index::Touch;
-use hub_protocol::{Destination, File, FileKind, NewUpload, Replaces, UploadState};
+use hub_protocol::{Audience, Destination, File, FileKind, Kept, NewUpload, Replaces, UploadState};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
@@ -11,6 +11,7 @@ use crate::{
     Files, FilesError, Result, Viewer,
     items::{add_blob, blob_id, clean_file_name, kind_name},
     previews::PDF,
+    unsorted,
 };
 
 /// Marks an upload as in use until dropped.
@@ -78,7 +79,42 @@ impl Files {
         mime: String,
         content: impl Into<Bytes>,
     ) -> Result<File> {
+        self.add_here(viewer, to, name, mime, content.into(), false).await
+    }
+
+    /// Keeps a document that came in some other way than as an upload, such as with an email, in a chat or from a
+    /// website. This is the one way to do that, whoever finds it worth keeping: what they see among the files already is
+    /// not added again, and the assistant puts away what is new. Only they see it until somebody shares it.
+    pub async fn keep(&self, viewer: &Viewer, name: String, mime: String, content: impl Into<Bytes>) -> Result<Kept> {
+        self.keep_at(viewer, Destination { space: Audience::Private, parent: None }, name, mime, content).await
+    }
+
+    /// The same for what is `at` a folder until then.
+    pub async fn keep_at(
+        &self,
+        viewer: &Viewer,
+        at: Destination,
+        name: String,
+        mime: String,
+        content: impl Into<Bytes>,
+    ) -> Result<Kept> {
         let content = content.into();
+        if let Some(file) = self.with_content(viewer, blake3::hash(&content).as_bytes()).await? {
+            return Ok(Kept { file, was_there: true });
+        }
+        let file = self.add_here(viewer, at, name, mime, content, true).await?;
+        Ok(Kept { file, was_there: false })
+    }
+
+    async fn add_here(
+        &self,
+        viewer: &Viewer,
+        to: Destination,
+        name: String,
+        mime: String,
+        content: Bytes,
+        unsorted: bool,
+    ) -> Result<File> {
         let new = NewUpload {
             space: to.space,
             parent: to.parent,
@@ -89,6 +125,7 @@ impl Files {
             modified_at: None,
             replaces: None,
             history: None,
+            unsorted,
         };
         match self.begin_upload(viewer, new).await? {
             UploadState::Send { upload, offset } => {
@@ -156,7 +193,13 @@ impl Files {
             .await?;
         }
         self.remember(&mut tx, viewer, new, id).await?;
+        if new.unsorted {
+            unsorted::mark(&mut tx, id, viewer.user).await?;
+        }
         tx.commit().await?;
+        if new.unsorted {
+            self.0.new_unsorted.notify_one();
+        }
         self.0.new_pictures.notify_one();
         self.home_changed();
         self.file(viewer, id).await.map(Some)
@@ -375,6 +418,10 @@ impl Files {
             sqlx::query("select comes_from_outside(array[$1])").bind(item).execute(&mut *tx).await?;
         }
         self.remember(&mut tx, viewer, &request, item).await?;
+        let is_unsorted = request.unsorted && instead_of.is_none();
+        if is_unsorted {
+            unsorted::mark(&mut tx, item, viewer.user).await?;
+        }
         sqlx::query("delete from uploads where id = $1").bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
 
@@ -382,6 +429,9 @@ impl Files {
             self.0.store.delete(&stored.id).await?;
         }
         viewer.touched(item, audience, if instead_of.is_some() { Touch::Changed } else { Touch::Added });
+        if is_unsorted {
+            self.0.new_unsorted.notify_one();
+        }
         self.0.new_pictures.notify_one();
         self.home_changed();
         Ok(item)

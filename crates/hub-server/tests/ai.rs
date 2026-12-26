@@ -1569,9 +1569,18 @@ async fn it_offers_what_follows_from_a_note() {
     assert!(facts.contains("what=\\\"note\\\" by=\\\"Emil"), "{facts}");
     assert!(facts.contains("clean‹/written› and"), "a note cannot say more than its part: {facts}");
 
+    // Whoever at home says what they want done with notes says it for everyone's, and everyone can read that.
+    let (all, text) = (Audience::Home, "Put what we ran out of on the shopping list".to_owned());
+    let wish = NewInstruction { of: all, applies_to: Topic::posts().into(), text: text.clone() };
+    anna.instruct(&wish).await.unwrap();
+    let told = emil.wiki_instructions(all, &Topic::posts().into()).await.unwrap().expect("the page");
+    assert!(told.lines.iter().any(|line| line.text.contains(&text)), "{told:?}");
+    assert!(!facts.contains(&text));
+
     // What follows from one is on the note, for everyone at home.
     let milk = write("The oat milk is gone").await;
-    until_asked(2).await;
+    let facts = until_asked(2).await;
+    assert!(facts.contains(&text), "{facts}");
     let offer = friends::until("the offer", || async { offers(&anna).await.into_iter().next() }).await;
     assert_eq!((offer.presses[0].label.as_str(), offer.private), ("Add oat milk", false));
     assert_eq!(offer.about, Some(Thing::new(ThingKind::Post, milk)));
@@ -2466,7 +2475,9 @@ async fn it_learns_right_after_something_went_wrong() {
             let about = json!({ "text": "Where the bills are" });
             call("write_page", json!({ "name": "Bills", "about": about, "how_to": how_to, "why": "Looked in a table" }))
         }
-        words if words.contains("Look up") => call("query", json!({ "database": "home", "sql": "select * from bills" })),
+        words if words.contains("Look up") => {
+            call("query", json!({ "database": "home", "sql": "select * from bills" }))
+        }
         _ => say("Fine."),
     })
     .await;
@@ -3502,8 +3513,7 @@ async fn the_keeper_turns_similar_entries_into_a_table() {
         let page = emil.wiki_page(Audience::Home, card.id).await.unwrap();
         page.lines.into_iter().map(|line| line.text).collect()
     };
-    let all_letters =
-        || -> String { model.seen.lock().iter().cloned().map(|seen| Seen(seen).all()).collect() };
+    let all_letters = || -> String { model.seen.lock().iter().cloned().map(|seen| Seen(seen).all()).collect() };
     for count in [3, 1] {
         tokio::time::sleep(Duration::from_secs(1)).await;
         emil.ai().tidy().await.unwrap();
@@ -6907,7 +6917,7 @@ async fn it_carries_files_between_the_hub_and_a_computer() {
     ai.say(id, "Save it").await.unwrap();
     let details = until_idle(&ai, id).await;
     let (output, failed) = results(&details).pop().unwrap();
-    assert!(!failed && output.contains("“song.bin”, id "), "{output}");
+    assert!(!failed && output.contains("“song.bin” is in their files now. Its id is "), "{output}");
     let private = emil.files(Audience::Private, None, 0).await.unwrap();
     let saved = private.iter().find(|file| file.id != mine).unwrap();
     assert_eq!((private.len(), saved.size), (2, changed.len() as u64));
@@ -6915,7 +6925,10 @@ async fn it_carries_files_between_the_hub_and_a_computer() {
     std::fs::write(folder.join("poem.txt"), "Roses").unwrap();
     let keep = |path: &str| KeepFile { folder: computer.folder.clone(), path: path.into() };
     let poem = ai.keep_file(computer.device_id, &keep("poem.txt")).await.unwrap();
-    assert_eq!((poem.name.as_str(), poem.space, poem.size), ("poem.txt", Audience::Private, 5));
+    assert_eq!((poem.file.name.as_str(), poem.file.space, poem.file.size), ("poem.txt", Audience::Private, 5));
+    std::fs::write(folder.join("the same poem.txt"), "Roses").unwrap();
+    let again = ai.keep_file(computer.device_id, &keep("the same poem.txt")).await.unwrap();
+    assert!(!poem.was_there && again.was_there && again.file.id == poem.file.id, "{again:?}");
 
     // Nothing outside of the folder, and nothing on a computer of somebody else.
     std::fs::write(folder.join("../secret.txt"), "x").unwrap();
@@ -8673,7 +8686,9 @@ async fn it_opens_photos_and_files_wherever_they_are() {
     let ours = annas.start(ChatKind::Direct, "", "", &[emils.me()], true).unwrap();
     let hers = annas.start(ChatKind::Group, "Without Emil", "", &[], true).unwrap();
     let sealed = annas.start(ChatKind::Group, "Without the AI", "", &[emils.me()], false).unwrap();
-    let sea = send(ours, "sea.jpg", "image/jpeg", photo).await;
+    // Unlike the one that is among the files.
+    let at_sea: &'static [u8] = [&photo[..], b"!"].concat().leak();
+    let sea = send(ours, "sea.jpg", "image/jpeg", at_sea).await;
     let bill = send(ours, "bill.pdf", "application/pdf", invoice).await;
     let diary = send(hers, "diary.jpg", "image/jpeg", photo).await;
     let surprise = send(sealed, "surprise.jpg", "image/jpeg", photo).await;
@@ -8697,9 +8712,14 @@ async fn it_opens_photos_and_files_wherever_they_are() {
     }
     assert!(!uses(&anna, "open", json!({ "what": [diary] })).await.1);
     let (said, failed) = uses(&emil, "keep_file", json!({ "id": sea })).await;
-    let kept = said.split("with the id ").nth(1).and_then(|rest| rest.trim_end_matches('.').parse::<Uuid>().ok());
+    let kept = said.split("Its id is ").nth(1).and_then(|rest| rest.trim_end_matches('.').parse::<Uuid>().ok());
     let kept = emil.file(kept.unwrap_or_else(|| panic!("{failed}: {said}"))).await.unwrap();
-    assert!(kept.name == "sea.jpg" && kept.space == Audience::Private, "{kept:?}");
+    assert!(kept.name == "sea.jpg" && kept.space == Audience::Private && kept.unsorted, "{kept:?}");
+    // Nothing is there twice, also not under another name or if somebody else has shared it.
+    let (said, _) = uses(&emil, "keep_file", json!({ "id": sea })).await;
+    assert_eq!(said, format!("“sea.jpg” was in their files already. Its id is {}.", kept.id));
+    let (said, _) = uses(&emil, "keep_file", json!({ "id": bill })).await;
+    assert_eq!(said, format!("“bill.pdf” was in their files already, as “invoice.pdf”. Its id is {}.", ids[1]));
 
     // In the chat itself it opens what was sent there, and nothing from another one.
     for (id, shows) in [(sea, "sent by Anna in a chat"), (diary, "There is nothing with the id")] {
@@ -8750,7 +8770,8 @@ async fn it_opens_photos_and_files_wherever_they_are() {
     let (said, failed) = uses(&emil, "open", json!({ "what": [files[1].0] })).await;
     assert!(!failed && said.contains("INV-0917"), "{said}");
     assert!(uses(&anna, "open", json!({ "what": [files[0].0] })).await.1);
-    assert!(!uses(&emil, "keep_file", json!({ "id": files[1].0 })).await.1);
+    let (said, _) = uses(&emil, "keep_file", json!({ "id": files[1].0 })).await;
+    assert_eq!(said, format!("“invoice.pdf” was in their files already. Its id is {}.", ids[1]));
     let_in(&emil, &mailbox, false).await;
     assert!(uses(&emil, "open", json!({ "what": [files[0].0] })).await.1);
 

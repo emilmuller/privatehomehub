@@ -110,14 +110,8 @@ impl Projects {
 
     pub async fn make(&self, name: &str, icon: &str, made_by: Uuid, audience: Audience) -> Result<Project> {
         let (id, created_at) = (Uuid::now_v7(), Timestamp::now());
-        let project = Project {
-            id,
-            name: name.into(),
-            icon: icon.into(),
-            made_by: Some(made_by),
-            audience,
-            created_at,
-        };
+        let project =
+            Project { id, name: name.into(), icon: icon.into(), made_by: Some(made_by), audience, created_at };
         self.save(&project, audience).await?;
         Ok(project)
     }
