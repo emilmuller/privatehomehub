@@ -6,7 +6,7 @@ use futures::TryFutureExt;
 use hub_protocol::{ChangeFile, Destination, File, FileKind, NewFolder, free_name, safe_name};
 use uuid::Uuid;
 
-use crate::{Error, Session};
+use crate::{Error, Session, disk::create_folder};
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -184,7 +184,7 @@ impl Session {
                 all = all.and(self.download(file.id, &path).await);
                 continue;
             }
-            tokio::fs::create_dir(&path).await?;
+            create_folder(&path).await?;
             let mut count = 0;
             loop {
                 let page = self.files(file.space, Some(file.id), count).await?;

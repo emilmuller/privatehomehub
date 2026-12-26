@@ -6,11 +6,8 @@
 
 use std::fmt;
 
-use aws_lc_rs::{
-    rand::SystemRandom,
-    signature::{ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair, UnparsedPublicKey},
-};
 use data_encoding::BASE64URL_NOPAD;
+use hub_primitives::{P256, is_p256, p256_verify};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -25,19 +22,17 @@ pub enum ProofError {
 }
 
 pub struct DeviceKey {
-    pair: EcdsaKeyPair,
+    pair: P256,
     pkcs8: Zeroizing<Vec<u8>>,
 }
 
 impl DeviceKey {
     pub fn generate() -> Self {
-        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
-            .expect("the operating system provides random numbers");
-        Self::from_bytes(pkcs8.as_ref()).expect("a new key is valid")
+        Self::from_bytes(&P256::generate()).expect("a new key is valid")
     }
 
     pub fn from_bytes(pkcs8: &[u8]) -> Result<Self, ProofError> {
-        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8).map_err(|_| ProofError::Key)?;
+        let pair = P256::from_pkcs8(pkcs8).map_err(|_| ProofError::Key)?;
         Ok(Self { pair, pkcs8: Zeroizing::new(pkcs8.to_vec()) })
     }
 
@@ -46,7 +41,7 @@ impl DeviceKey {
     }
 
     pub fn public_key(&self) -> DevicePublicKey {
-        DevicePublicKey::from_bytes(self.pair.public_key().as_ref()).expect("our own public key is valid")
+        DevicePublicKey(self.pair.public())
     }
 
     /// Signs one request. `url` is the address without query or fragment.
@@ -61,9 +56,7 @@ impl DeviceKey {
         };
         let encode = |json: serde_json::Result<Vec<u8>>| BASE64URL_NOPAD.encode(&json.expect("plain strings"));
         let message = format!("{}.{}", encode(serde_json::to_vec(&header)), encode(serde_json::to_vec(&claims)));
-        let signature =
-            self.pair.sign(&SystemRandom::new(), message.as_bytes()).expect("signing with a valid key works");
-        format!("{message}.{}", BASE64URL_NOPAD.encode(signature.as_ref()))
+        format!("{message}.{}", BASE64URL_NOPAD.encode(&self.pair.sign(message.as_bytes())))
     }
 }
 
@@ -80,12 +73,7 @@ pub struct DevicePublicKey([u8; 65]);
 impl DevicePublicKey {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ProofError> {
         let bytes: [u8; 65] = bytes.try_into().map_err(|_| ProofError::Key)?;
-        // Parsing checks that the point is on the curve.
-        let parsed = aws_lc_rs::signature::ParsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, bytes);
-        if bytes[0] != 4 || parsed.is_err() {
-            return Err(ProofError::Key);
-        }
-        Ok(Self(bytes))
+        if is_p256(&bytes) { Ok(Self(bytes)) } else { Err(ProofError::Key) }
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -130,9 +118,7 @@ impl Proof {
         }
         let point = [vec![4], decode_bytes(&header.jwk.x)?, decode_bytes(&header.jwk.y)?].concat();
         let key = DevicePublicKey::from_bytes(&point).map_err(|_| ProofError::Invalid)?;
-        UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, key.as_bytes())
-            .verify(message.as_bytes(), &decode_bytes(signature)?)
-            .map_err(|_| ProofError::Invalid)?;
+        p256_verify(&key.0, message.as_bytes(), &decode_bytes(signature)?).map_err(|_| ProofError::Invalid)?;
         let claims: Claims = decode(claims)?;
         Ok(Self {
             key,

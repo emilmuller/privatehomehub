@@ -1,0 +1,43 @@
+[package]
+name = "hub-http"
+description = "Requests over any stream of bytes, in the words of reqwest, which can only fetch in a browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+futures.workspace = true
+http.workspace = true
+http-body.workspace = true
+http-body-util.workspace = true
+hub-tasks.workspace = true
+hyper = { version = "1.13", features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+serde.workspace = true
+serde_json.workspace = true
+serde_urlencoded.workspace = true
+thiserror.workspace = true
+tokio-rustls = { version = "0.26.6", default-features = false }
+tracing.workspace = true
+url.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+rustls.workspace = true
+rustls-pki-types.workspace = true
+tokio = { workspace = true, features = ["io-util", "sync"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+rustls = { version = "0.23.49", default-features = false, features = ["std"] }
+rustls-pki-types = { version = "1.16.0", features = ["web"] } # for the time
+tokio = { version = "1.55.0", features = ["io-util", "sync"] }
+
+[dev-dependencies]
+axum.workspace = true
+hub-tls.workspace = true
+hyper = { workspace = true, features = ["server"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+
+[lints]
+workspace = true

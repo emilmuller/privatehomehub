@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
     sync::{Mutex, PoisonError},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use futures::{FutureExt, channel::oneshot, future::BoxFuture};
@@ -14,6 +14,7 @@ use hub_extras::Extra;
 use hub_protocol::background::Scene;
 use hub_scenes::{Pace, Shot, Spot, Stage, pace};
 use jiff::Timestamp;
+use web_time::Instant;
 
 use crate::{
     home_place,

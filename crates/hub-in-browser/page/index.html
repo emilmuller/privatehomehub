@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Private Home Hub</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <!-- Relays can be anywhere. Everything else comes from here. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self' https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*; base-uri 'none'; form-action 'none'"
+    />
+    <link rel="stylesheet" href="page.css" />
+    <link rel="modulepreload" href="hub_in_browser.js" />
+    <link rel="preload" as="fetch" type="application/wasm" href="hub_in_browser_bg.wasm" crossorigin />
+    <script type="module" src="page.js"></script>
+  </head>
+  <body>
+    <main id="loading">
+      <p id="says" role="status">Loading</p>
+      <progress id="bar" max="1" aria-label="Loading"></progress>
+    </main>
+  </body>
+</html>
