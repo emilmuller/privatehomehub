@@ -9,6 +9,7 @@
 //! - [`Tab`] is what one conversation looks at, and [`View`] shows it to people while it is used.
 //! - [`Along`] sees every step before it happens and can stop it.
 //! - `kept` is what a profile remembers, encrypted while nobody uses it.
+//! - [`Sealed`] is a program of the AI in a page that reaches nothing, for games, 3D and whatever else moves by itself.
 //! - `gate` decides how far its pages may reach, which is never to other devices at home.
 //! - `page.js` reads pages.
 
@@ -18,28 +19,31 @@ mod gate;
 mod kept;
 mod keys;
 mod program;
+mod sealed;
 mod tab;
 mod view;
 
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 
-use tokio::sync::Mutex;
+use hub_sealed::{Begin, Said};
+use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
 pub use deed::{Alone, Along, Deed, Plan, Target, may_act};
 pub use gate::{Internet, Reach, is_this_computer};
 pub use hub_protocol::ai::page::{Step, Way};
 pub use kept::{Keep, Profile};
-pub use keys::Held;
-use program::{Program, Start};
+pub use keys::{Held, Key, in_browsers};
+use program::{Program, Seals, Start};
+pub use sealed::{Files, Sealed};
 use tab::Home;
 pub use tab::{Seen, Tab};
-pub use view::{Press, Sight, Size, View};
+pub use view::{MouseButton, Press, Sight, Size, View};
 
 /// Nobody comes back to a page after this, and a browser takes up a lot of memory.
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -82,6 +86,15 @@ struct Inner {
     /// Which of them a conversation is looking at.
     front: HashMap<Uuid, Whose>,
     is_tidied: bool,
+    sealing: Arc<Mutex<Sealing>>,
+}
+
+/// A browser only for programs of the AI, so that none of them is ever close to a page where somebody is signed in.
+#[derive(Default)]
+struct Sealing {
+    program: Option<Program>,
+    /// Those that run in it. Without any, it ends.
+    running: Vec<Weak<()>>,
 }
 
 impl Inner {
@@ -100,6 +113,7 @@ pub struct Browsers {
     folder: PathBuf,
     reach: Reach,
     scale: f32,
+    sounds: bool,
     inner: Arc<Mutex<Inner>>,
 }
 
@@ -113,7 +127,7 @@ impl Browsers {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
-        Self { folder, reach, scale: 1., inner: Arc::default() }
+        Self { folder, reach, scale: 1., sounds: false, inner: Arc::default() }
     }
 
     /// How many pixels of the screen show one of a page, for people who look on. The next browser starts with it.
@@ -123,9 +137,43 @@ impl Browsers {
         self
     }
 
+    /// Lets people hear the programs of the AI, see [`Self::seal`].
+    #[must_use]
+    pub fn loud(mut self) -> Self {
+        self.sounds = true;
+        self
+    }
+
     /// Whether there is a program to browse with.
     pub fn is_there() -> bool {
         program::find().next().is_some()
+    }
+
+    /// Starts a program of the AI, and gives back what it says. Nobody can sign in anywhere in it, and it is in none of
+    /// the conversations here.
+    pub async fn seal(&self, begin: &Begin, size: Size, files: Files) -> Result<(Sealed, mpsc::Receiver<Said>)> {
+        let slot = self.inner.lock().await.sealing.clone();
+        let mut sealing = slot.lock().await;
+        if !sealing.program.as_mut().is_some_and(Program::is_running) {
+            let how = Start {
+                folder: &self.folder,
+                scale: self.scale,
+                profile: None,
+                seals: Some(Seals { sounds: self.sounds }),
+            };
+            sealing.program = Some(Program::start(how).await?);
+        }
+        let running = sealing.program.as_ref().ok_or(BrowserError::Gone)?;
+        let way_out = format!("http://{}", running.gate.address);
+        let (sealed, said) = Sealed::start(running.connection.clone(), way_out, begin, size, files).await?;
+        sealing.running.retain(|life| life.strong_count() > 0);
+        sealing.running.push(sealed.life());
+        drop(sealing);
+        let mut inner = self.inner.lock().await;
+        if !std::mem::replace(&mut inner.is_tidied, true) {
+            tokio::spawn(close_when_idle(Arc::downgrade(&self.inner)));
+        }
+        Ok((sealed, said))
     }
 
     /// The page a conversation is looking at, if it is looking at any.
@@ -187,6 +235,7 @@ impl Browsers {
                 folder: &self.folder,
                 scale: self.scale,
                 profile: profile.map(|profile| (profile, &self.reach)),
+                seals: None,
             };
             *program = Some(Program::start(how).await?);
         } else if let Some(tab) = self.inner.lock().await.find(conversation, whose) {
@@ -282,7 +331,12 @@ impl Browsers {
         inner.open.clear();
         inner.front.clear();
         let programs: Vec<_> = inner.programs.drain().map(|(_, slot)| slot).collect();
+        let sealing = std::mem::take(&mut inner.sealing);
         drop(inner);
+        let sealing = sealing.lock().await.program.take();
+        if let Some(program) = sealing {
+            program.stop().await;
+        }
         let stop = async |slot: Arc<Mutex<Option<Program>>>| {
             if let Some(program) = slot.lock().await.take() {
                 program.stop().await;
@@ -292,7 +346,7 @@ impl Browsers {
     }
 }
 
-async fn close_when_idle(inner: std::sync::Weak<Mutex<Inner>>) {
+async fn close_when_idle(inner: Weak<Mutex<Inner>>) {
     loop {
         tokio::time::sleep(Duration::from_secs(30)).await;
         let Some(all) = inner.upgrade() else { return };
@@ -309,7 +363,16 @@ async fn close_when_idle(inner: std::sync::Weak<Mutex<Inner>>) {
             }
         }
         let programs: Vec<_> = inner.programs.iter().map(|(whose, slot)| (*whose, slot.clone())).collect();
+        let sealing = inner.sealing.clone();
         drop(inner);
+        if let Ok(mut sealing) = sealing.try_lock() {
+            sealing.running.retain(|life| life.strong_count() > 0);
+            if sealing.running.is_empty()
+                && let Some(program) = sealing.program.take()
+            {
+                program.stop().await;
+            }
+        }
         for (_, open) in old {
             open.tab.lock().await.close().await;
         }
@@ -324,7 +387,8 @@ async fn close_when_idle(inner: std::sync::Weak<Mutex<Inner>>) {
         let mut inner = all.lock().await;
         // Whoever else holds one is about to start its browser.
         inner.programs.retain(|_, slot| Arc::strong_count(slot) > 1 || slot.try_lock().is_ok_and(|its| its.is_some()));
-        if inner.programs.is_empty() {
+        let seals = sealing.try_lock().is_ok_and(|sealing| sealing.program.is_none());
+        if inner.programs.is_empty() && seals {
             inner.is_tidied = false;
             return;
         }

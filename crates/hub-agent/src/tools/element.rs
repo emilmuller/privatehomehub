@@ -13,7 +13,7 @@ use serde_json::Map;
 use uuid::Uuid;
 
 use super::{Failure, Job, Output, Place, Request, Work, screen, screen::Trial, sharing, skill::Edit};
-use crate::{backs::Back, books::Talk};
+use crate::{backs::Back, books::Talk, programs::Step};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct PreviewInput {
@@ -21,6 +21,9 @@ pub struct PreviewInput {
     place: Place,
     /// The same as for show.
     code: String,
+    /// For something that runs on_device: done in it one after another, as people would. You get a picture after each step.
+    #[serde(default)]
+    steps: Vec<Step>,
 }
 
 pub struct PreviewDesign;
@@ -33,7 +36,8 @@ impl Job for PreviewDesign {
         designer would before you show a design that is new or not simple: does the eye land on what matters, is \
         everything in line, does anything break, crowd or get cut off, does what belongs together lie far apart, is \
         there something to leave out? Correct what \
-        you find and then show it. Dashed boxes are ready-made parts, and photos are gray.";
+        you find and then show it. Dashed boxes are ready-made parts, and photos are gray. What runs on_device runs for \
+        real: you hear about its mistakes, and with steps you can try it out, such as starting a game and playing it.";
 
     fn title(_: &Self::Input) -> String {
         "Checking the design".into()
@@ -57,42 +61,78 @@ impl Job for PreviewDesign {
                 "It shows nothing. A program ends with what there is to see, such as [html`…`]".into(),
             ));
         }
-        let has_picture = attach(work, &look).await;
+        let drawn = attach(work, &look, &input.steps).await;
         let mut text = String::from("Nobody has seen this. ");
-        text.push_str(if has_picture { "The picture is below." } else { NO_PICTURE });
-        text.push_str(&format!("\n{}", outline(&look)));
-        if !ran.doubts.is_empty() {
-            text.push_str(&format!("\nPlease correct:\n- {}", ran.doubts.join("\n- ")));
-        }
+        text.push_str(match drawn.pictures {
+            0 => NO_PICTURE,
+            1 => "The picture is below.",
+            _ => "The pictures are below: first how it begins, then what each step led to.",
+        });
+        text.push_str(&format!("\n{}{}", outline(&look), drawn.in_words()));
+        text.push_str(&screen::correct(&[ran.doubts, drawn.problems].concat()));
         Ok(Output::new(text, place))
     }
 }
 
 const NO_PICTURE: &str = "There is no picture of it, only this:";
 
-/// Adds a picture of what people would see to the result of the running call. False if there is nothing designed in it, or
-/// nobody could draw it.
-pub async fn attach(work: &Work, look: &Look) -> bool {
-    if !look.parts.iter().any(is_designed) {
-        return false;
+/// What came of drawing something for the AI.
+#[derive(Default)]
+pub struct Drawn {
+    /// How many pictures there are with the result of the call.
+    pub pictures: usize,
+    /// What is wrong with the programs in it.
+    pub problems: Vec<String>,
+    /// How it went to run them.
+    notes: Vec<String>,
+}
+
+impl Drawn {
+    /// What is worth knowing about the programs in it, after the outline.
+    pub fn in_words(&self) -> String {
+        if self.notes.is_empty() { String::new() } else { format!("\n- {}\n", self.notes.join("\n- ")) }
     }
-    let parts = look.parts.clone();
+}
+
+/// Adds a picture of what people would see to the result of the running call. There is none if nothing in it is designed,
+/// or if nobody could draw it. What runs on the device is run, and `steps` are done in it.
+pub async fn attach(work: &Work, look: &Look, steps: &[Step]) -> Drawn {
+    let mut drawn = Drawn::default();
+    if !look.parts.iter().any(is_designed) {
+        return drawn;
+    }
+    let has_programs = !hub_screens::programs(look).is_empty();
+    let tried = work.account.hub.programs.try_out(look, steps).await;
+    if has_programs && tried.is_none() {
+        drawn.notes.push("This computer has no browser to try it out with, so nobody knows whether it works".into());
+    }
+    let tried = tried.unwrap_or_default();
+    drawn.problems = tried.problems;
+    drawn.notes.extend(tried.notes);
+    let (parts, shots, story) = (look.parts.clone(), tried.shots, tried.story);
     let draw = move || {
         let words = |part: &Part| outline(&Look { parts: vec![part.clone()], ..Look::default() });
-        hub_snapshot::picture(&parts, &words)
+        let first = hub_snapshot::picture(&parts, &words, &shots);
+        let then = (!story.is_empty()).then(|| hub_snapshot::story(&story));
+        first.into_iter().chain(then.flatten()).collect::<Vec<_>>()
     };
-    let Some(png) = tokio::task::spawn_blocking(draw).await.ok().flatten() else {
+    let pictures = tokio::task::spawn_blocking(draw).await.unwrap_or_default();
+    if pictures.is_empty() {
         tracing::warn!("A design could not be drawn");
-        return false;
-    };
-    let picture = Picture { media_type: "image/png".into(), data: BASE64_STANDARD.encode(png), file: None };
-    work.show(|extras| extras.pictures.push(picture));
-    true
+    }
+    drawn.pictures = pictures.len();
+    let pictures = pictures.into_iter().map(|png| Picture {
+        media_type: "image/png".into(),
+        data: BASE64_STANDARD.encode(png),
+        file: None,
+    });
+    work.show(|extras| extras.pictures.extend(pictures));
+    drawn
 }
 
 fn is_designed(part: &Part) -> bool {
     match part {
-        Part::Design(_) => true,
+        Part::Design(_) | Part::OnDevice(_) => true,
         Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => parts.iter().any(is_designed),
         _ => false,
     }
@@ -229,17 +269,17 @@ impl Job for SaveElement {
 
         let mut text = format!("Saved. Every program and answer can use it now: {}", call(&tag, &ran.brings.element));
         if let Some(look) = ran.looks.first() {
-            let has_picture = attach(work, look).await;
+            let mut drawn = attach(work, look, &[]).await;
             text.push_str("\n\nWith its example it shows ");
-            text.push_str(if has_picture { "what is on the picture below:\n" } else { "this:\n" });
+            text.push_str(if drawn.pictures > 0 { "what is on the picture below:\n" } else { "this:\n" });
             text.push_str(&outline(look));
+            text.push_str(&drawn.in_words());
+            ran.doubts.append(&mut drawn.problems);
         }
         for (trial, look) in input.trials.iter().zip(ran.looks.iter().skip(1)) {
             text.push_str(&format!("\nAfter trying {} (undone now):\n{}", trial.action, outline(look)));
         }
-        if !ran.doubts.is_empty() {
-            text.push_str(&format!("\nPlease correct:\n- {}", ran.doubts.join("\n- ")));
-        }
+        text.push_str(&screen::correct(&ran.doubts));
         if before.is_some() {
             for row in all.iter().filter(|row| hub_screens::uses(&row.code, &tag)) {
                 let problems = match look(&row.code).await {

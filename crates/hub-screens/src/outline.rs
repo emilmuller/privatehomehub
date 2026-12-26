@@ -112,6 +112,9 @@ fn one(part: &Part, depth: usize, into: &mut String) {
         }
         Part::Drawing { about, .. } => line(&format!("drawing: {about}"), depth, into),
         Part::Design(node) => design(node, depth, into),
+        Part::OnDevice(program) => {
+            line(&format!("a program that runs on the device: {}", program.about), depth, into);
+        }
         Part::Unknown => line("(unknown)", depth, into),
     }
 }

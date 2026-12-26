@@ -95,6 +95,11 @@ pub async fn sample(
     Ok(ran.looks.into_iter().next())
 }
 
+/// The last words about a program that has something wrong with it.
+pub fn correct(doubts: &[String]) -> String {
+    if doubts.is_empty() { String::new() } else { format!("\nPlease correct:\n- {}", doubts.join("\n- ")) }
+}
+
 /// Runs a program before it is saved. If it does not work, it stays as a draft that the AI can correct.
 pub async fn tried(
     work: &Work,
@@ -161,10 +166,11 @@ impl Job for OpenScreen {
         let look = hub_screens::run(reach, &row.code, &viewer(account).await?, Map::new(), Task::Try(vec![])).await;
         let mut look = match look {
             Ok(ran) => {
-                if let Some(look) = ran.looks.first() {
-                    element::attach(work, look).await;
-                }
-                shown(&ran, 0)
+                let drawn = match ran.looks.first() {
+                    Some(look) => element::attach(work, look, &[]).await,
+                    None => element::Drawn::default(),
+                };
+                shown(&ran, 0) + &drawn.in_words() + &correct(&drawn.problems)
             }
             Err(problem) => format!("Error: {problem}"),
         };
@@ -320,7 +326,7 @@ impl Job for SaveScreen {
         }
 
         let attempts = input.trials.iter().map(Trial::attempt).collect();
-        let ran = tried(work, reach, &input.name, &code, attempts).await?;
+        let mut ran = tried(work, reach, &input.name, &code, attempts).await?;
         if place == Audience::Home && ran.brings.replaces.is_some() && !is_administrator(account).await? {
             return Err(Failure(format!(
                 "{ONLY_ADMINISTRATORS_REPLACE} Say so, and offer both: private for only this person, or asking an administrator."
@@ -357,7 +363,9 @@ impl Job for SaveScreen {
 
         let mut text = format!("Saved. {}\n\nWhat it shows:\n", whereabouts(&ran.brings));
         if let Some(look) = ran.looks.first() {
-            element::attach(work, look).await;
+            let mut drawn = element::attach(work, look, &[]).await;
+            text.push_str(&drawn.in_words());
+            ran.doubts.append(&mut drawn.problems);
         }
         for number in 0..ran.looks.len() {
             if let Some(trial) = number.checked_sub(1).and_then(|number| input.trials.get(number)) {
@@ -368,9 +376,7 @@ impl Job for SaveScreen {
         if let Some(homes) = seen_elsewhere(account, change.screen).await? {
             text.push_str(&format!("\nShared with other homes: {homes}\n"));
         }
-        if !ran.doubts.is_empty() {
-            text.push_str(&format!("\nPlease correct:\n- {}", ran.doubts.join("\n- ")));
-        }
+        text.push_str(&correct(&ran.doubts));
         Ok(Output::new(text, place))
     }
 }

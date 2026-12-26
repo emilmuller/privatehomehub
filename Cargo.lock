@@ -6931,6 +6931,7 @@ dependencies = [
  "hub-changes",
  "hub-crypto",
  "hub-dates",
+ "hub-design",
  "hub-emoji",
  "hub-facts",
  "hub-files",
@@ -6947,6 +6948,7 @@ dependencies = [
  "hub-protocol",
  "hub-safe",
  "hub-screens",
+ "hub-sealed",
  "hub-sites",
  "hub-snapshot",
  "hub-web",
@@ -7244,6 +7246,7 @@ dependencies = [
  "hub-crypto",
  "hub-internet",
  "hub-protocol",
+ "hub-sealed",
  "hub-sites",
  "image",
  "percent-encoding",
@@ -7733,6 +7736,8 @@ dependencies = [
  "hub-extras",
  "hub-figures",
  "hub-repeat-ui",
+ "hub-runner-ui",
+ "hub-sealed",
  "hub-ui",
  "hub-written",
  "image",
@@ -8239,6 +8244,29 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "hub-libraries"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "blake3",
+ "data-encoding",
+ "flate2",
+ "futures",
+ "hub-sealed",
+ "nodejs-semver",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -9006,6 +9034,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-runner-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-browser",
+ "hub-client",
+ "hub-sealed",
+ "hub-ui",
+ "image",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "hub-safe"
 version = "0.1.0"
 dependencies = [
@@ -9078,6 +9122,15 @@ dependencies = [
  "hub-elements-ui",
  "hub-ui",
  "uuid",
+]
+
+[[package]]
+name = "hub-sealed"
+version = "0.1.0"
+dependencies = [
+ "hub-design",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -12693,6 +12746,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "418abd1b6d34fbf6cae440dc874771b0525a604428704c76e48b29a5e67b8003"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "nodejs-semver"
+version = "8.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63379122a1a60f1e944550c098caadfdb3f102e651c91f652aec9453a905dd18"
+dependencies = [
+ "smallvec",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
