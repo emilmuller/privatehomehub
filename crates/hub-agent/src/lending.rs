@@ -44,6 +44,8 @@ pub struct Lending {
     all: Mutex<Vec<Open>>,
     /// Kept in memory, because every call asks.
     circles: Circles,
+    /// In which conversations something goes on, and on which computers.
+    working: Mutex<BTreeSet<(Uuid, Uuid)>>,
     used: broadcast::Sender<Used>,
 }
 
@@ -96,7 +98,7 @@ impl Lending {
                 Vec::new()
             }
         };
-        Self { file, all: Mutex::new(all), circles, used: broadcast::channel(64).0 }
+        Self { file, all: Mutex::new(all), circles, working: Mutex::default(), used: broadcast::channel(64).0 }
     }
 
     /// From now on, these people may use a computer and nobody else besides its owner. `devices` are the owner's devices on
@@ -284,10 +286,18 @@ impl Account {
         Ok(all)
     }
 
-    /// Something begins or ends on the computers of this conversation. If one is somebody else's, they can see it.
+    /// Whether something goes on in this conversation. If one of its computers is somebody else's, they can see when that
+    /// begins and ends.
     pub(crate) fn is_used(&self, talk: &Conversation) {
         let begins = talk.state == ConversationState::Working;
-        talk.places().for_each(|place| self.uses(place.device_id, begins));
+        for place in talk.places() {
+            let (here, mut working) = ((talk.id, place.device_id), lock(&self.hub.lending.working));
+            let is_news = if begins { working.insert(here) } else { working.remove(&here) };
+            drop(working);
+            if is_news {
+                self.uses(place.device_id, begins);
+            }
+        }
     }
 
     pub(crate) fn uses(&self, device: Uuid, begins: bool) {

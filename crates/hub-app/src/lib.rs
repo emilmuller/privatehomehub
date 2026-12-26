@@ -97,7 +97,7 @@ pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
 pub use changed::{change_details, changed_things, turn_back};
 pub use connections::{AnyConnected, Connected, IsFor, Meant, Suits, ToConnect, icon_on_plate, sign_on_plate};
-pub use devices::rename_device_button;
+pub use devices::{ask_device_name, rename_device_button};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use each::{each, each_of};

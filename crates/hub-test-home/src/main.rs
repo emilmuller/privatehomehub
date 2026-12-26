@@ -11,6 +11,7 @@ mod calendar;
 mod chats;
 mod clinic;
 mod coding;
+mod computers;
 mod connectors;
 mod contacts;
 mod day;
@@ -176,6 +177,7 @@ async fn start() -> anyhow::Result<()> {
         return is_same(differences);
     }
     chats::stay(hub.address, &data).await;
+    computers::stay(hub.address, &data).await;
     if hub.setup_link.is_some() || ai.is_wanted() {
         ai.take_over(hub.address).await?;
     }

@@ -14,7 +14,8 @@ pub fn rename_device_button(id: Uuid, name: impl Into<SharedString>) -> Button {
         .on_click(move |_, window, cx| ask_device_name(id, name.clone(), window, cx))
 }
 
-fn ask_device_name(id: Uuid, now: SharedString, window: &mut Window, cx: &mut App) {
+/// Asks for another name, for a menu about the device.
+pub fn ask_device_name(id: Uuid, now: SharedString, window: &mut Window, cx: &mut App) {
     let rename = move |name: String, cx: &mut App| {
         let session = Account::session(cx);
         let renamed = online(cx, async move { session.rename_device(id, &name).await });

@@ -41,7 +41,8 @@ use hub_client::{
             browser::{BrowserNews, Glimpse, Hand, SignInState},
             computer::CommandState,
             computers::{
-                Ask, ComputerReady, ComputerResult, FoldersThere, KeepFile, KnownComputer, Step, StepsThere, Undone, UsedNow,
+                Ask, ComputerReady, ComputerResult, FoldersThere, KeepFile, KnownComputer, Step, StepsThere, Undone,
+                UsedNow,
             },
             handling::{CameFrom, Handled, Handling, Outcome, Reading},
             record::{self, Did, Record},

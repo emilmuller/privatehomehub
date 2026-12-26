@@ -11,7 +11,7 @@ use std::{
 
 use hub_client::protocol::ai::{
     computer::{ComputerNews, Surroundings},
-    computers::{Ask, FileThere, FolderThere, FoldersThere, Step, StepsThere, Undone},
+    computers::{Ask, ChosenFolder, FileThere, FolderThere, FoldersThere, Step, StepsThere, Undone},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -140,6 +140,15 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
             };
             told(chosen.map_err(|error| in_words(&error))?.freedom)
         }
+        Ask::ChosenFolders => {
+            let chosen = folders.mine().into_iter().map(|chosen| ChosenFolder {
+                folder: chosen.folder.to_string_lossy().into_owned(),
+                freedom: chosen.freedom,
+            });
+            told(chosen.collect::<Vec<_>>())
+        }
+        // Less is fine from anywhere.
+        Ask::ForgetFolder { folder } => told(folders.forget(Path::new(&folder)).map_err(|error| in_words(&error))?),
         Ask::Names { folder } => told(names(&chosen(folders, &folder)?)),
         Ask::ReadFile { folder, path } => {
             let path = inside(&chosen(folders, &folder)?, &path)?;
@@ -365,6 +374,13 @@ mod tests {
         let own = Ask::OwnFolder { conversation: Uuid::now_v7(), name: String::new(), is_from_here: false };
         let own = ask(own).unwrap();
         assert!(Path::new(own.as_str().unwrap()).starts_with(&space));
+        // They choose which of those their AI uses, like anywhere else.
+        let garden = new.as_str().unwrap().to_owned();
+        ask(Ask::UseFolder { folder: garden.clone(), freedom: Some(Freedom::Ask) }).unwrap();
+        let chosen = || serde_json::from_value::<Vec<ChosenFolder>>(ask(Ask::ChosenFolders).unwrap()).unwrap();
+        assert_eq!(chosen(), [ChosenFolder { folder: garden.clone(), freedom: Freedom::Ask }]);
+        ask(Ask::ForgetFolder { folder: garden }).unwrap();
+        assert_eq!(chosen(), []);
         let read = |file: &str| Ask::ReadFile { folder: own.as_str().unwrap().into(), path: file.into() };
         assert!(
             ask(read("../../../secret.txt")).is_err() && ask(read(&path(&place.path().join("secret.txt")))).is_err()

@@ -17,6 +17,7 @@ use hub_app::{
 use hub_client::{
     Error,
     protocol::{
+        Audience,
         ai::{
             AiEvent, AiStatus, Conversation, ConversationChange, ConversationState, Notification,
             computers::KnownComputer,
@@ -179,7 +180,13 @@ impl Assistant {
             AiEvent::ComputersChanged => return self.load_computers(cx),
             AiEvent::Notification { notification } => return self.hear(notification.clone(), cx),
             AiEvent::NotificationsRead { ids } => return self.news_read(ids, cx),
-            AiEvent::Conversation { conversation } => self.put(conversation.clone(), cx),
+            AiEvent::Conversation { conversation } => {
+                // The hub says of each computer what it is used for.
+                if self.begins_or_ends(conversation) {
+                    self.load_computers(cx);
+                }
+                self.put(conversation.clone(), cx);
+            }
             AiEvent::ConversationDeleted { conversation } => {
                 if let Loaded::Ready(all) = &mut self.conversations {
                     all.retain(|other| other.id != *conversation);
@@ -192,6 +199,22 @@ impl Assistant {
     }
 
     /// Puts a conversation where it belongs by its time.
+    /// Whether something on a computer begins or ends with this.
+    fn begins_or_ends(&self, now: &Conversation) -> bool {
+        let works = |talk: &Conversation| talk.state == ConversationState::Working;
+        let known = self.conversations.ready().and_then(|all| all.iter().find(|known| known.id == now.id));
+        now.places().next().is_some()
+            && known.is_none_or(|known| works(known) != works(now) || !known.places().eq(now.places()))
+    }
+
+    /// Shows who can use a computer before the hub says it too.
+    pub(crate) fn computer_is_open_to(&mut self, id: Uuid, to: Audience, cx: &mut Context<Self>) {
+        if let Some(known) = self.computers.ready_mut().and_then(|all| all.iter_mut().find(|known| known.id == id)) {
+            known.open_to = to;
+        }
+        cx.notify();
+    }
+
     pub(crate) fn put(&mut self, conversation: Conversation, cx: &mut Context<Self>) {
         let about = conversation.id;
         let is_seen = self.is_seen(InView::Chat(about), cx);

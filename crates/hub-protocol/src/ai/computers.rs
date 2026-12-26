@@ -228,6 +228,10 @@ pub enum Ask {
         #[serde(default)]
         freedom: Option<Freedom>,
     },
+    /// The folders that the person has chosen for the AI there. Answered with [`ChosenFolder`]s, the last one first.
+    ChosenFolders,
+    /// The AI may not work in a folder any more. Nothing happens to the folder itself. Answered with nothing.
+    ForgetFolder { folder: String },
     /// Makes a folder for the files of a conversation without one, or finds the one that it got before. Answered with its
     /// path.
     OwnFolder {
@@ -304,6 +308,14 @@ pub struct FolderThere {
     pub path: String,
     /// Whether somebody already makes something in it.
     pub is_project: bool,
+}
+
+/// A folder where the AI may work, and how freely.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChosenFolder {
+    /// The complete path on that computer.
+    pub folder: String,
+    pub freedom: Freedom,
 }
 
 /// A file on one of the person's computers that is about to go to the hub.
