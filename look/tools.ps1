@@ -36,6 +36,10 @@ public static class Win {
   [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool Set(uint a, int b, IntPtr c, uint f);
   // How large everything is: so many steps from what Windows recommends.
   public static bool Scale(int steps) { return Set(0x9F, steps, IntPtr.Zero, 1); }
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
+  // Out of the way with all windows of a class.
+  public static void Hide(string name) { EnumWindows((h, l) => { var c = new StringBuilder(200); GetClassName(h, c, 200);
+    if (IsWindowVisible(h) && c.ToString() == name) ShowWindow(h, 11); return true; }, IntPtr.Zero); }
   public static string List() {
     var all = new StringBuilder(); var front = GetForegroundWindow();
     EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true;
