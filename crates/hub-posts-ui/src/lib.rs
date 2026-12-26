@@ -26,7 +26,7 @@ mod widget;
 
 use std::rc::Rc;
 
-use hub_app::{Create, Section};
+use hub_app::{Create, Section, Seen};
 use hub_client::protocol::{POSTS as CHANGED, TALK, homes::HOMES};
 use hub_ui::Icon;
 
@@ -40,6 +40,7 @@ const SIGN: Icon = Icon::Named("posts");
 const TOPICS: &[&str] = &[CHANGED, TALK, HOMES];
 
 pub const POSTS: Section = Section::new("posts", "Posts", SIGN, |window, cx| feed::Feed::of(window, cx).into())
+    .seen(Seen::Each)
     .about("Notes for your home, and news from family and friends")
     .size(820., 900.)
     .starts(|cx| {

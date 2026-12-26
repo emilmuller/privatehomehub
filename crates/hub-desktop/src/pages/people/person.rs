@@ -7,12 +7,14 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px,
 };
 use hub_app::{
-    Account, AskHub, HomePeople, InTab, Loaded, Sign, Thing, failure,
+    AccessChip, Account, AskHub, Fact as AccessFact, HomePeople, InTab, Loaded, Sign, Thing, failure,
     words::{capital, until},
 };
 use hub_calendar_ui::{With, next_with};
 use hub_client::Birthday;
-use hub_client::protocol::{InviteCreated, PersonSummary, Role, about::Fact, contacts::Contacts, wiki::WikiCard};
+use hub_client::protocol::{
+    Audience, InviteCreated, PersonSummary, Role, about::Fact, contacts::Contacts, wiki::WikiCard,
+};
 use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
@@ -268,6 +270,12 @@ impl Person {
         if rows.is_empty() && !decides && is_me {
             return None;
         }
+        let is_grown_up = person.account.as_ref().is_some_and(|account| account.role != Role::Child);
+        let who = match (is_me, is_grown_up) {
+            (true, true) => "Only you can edit them.".to_owned(),
+            (false, true) => format!("Only {name} can edit them."),
+            (_, false) => format!("Only people who manage {name} can edit them."),
+        };
         let words = if ways.is_empty() { "Add contact details" } else { "Edit" };
         let relation = (!is_me).then(|| ways::relation_link(id, name.clone(), contacts));
         let change = decides.then(|| {
@@ -279,7 +287,9 @@ impl Person {
             let words = div().text_body(&cx.style()).text_color(cx.style().colors.text_secondary);
             rows.push(form_block().child(words.child("No phone number or email yet.")));
         }
-        let group = FormGroup::new().title("Contact details").children(rows);
+        let facts = [AccessFact::new(Icon::Edit, who), AccessFact::in_the_database()];
+        let sign = AccessChip::for_all_of("ways-seen", Audience::Home, facts, cx);
+        let group = FormGroup::new().title("Contact details").sign(sign).children(rows);
         let group = relation.into_iter().chain(change).fold(group, FormGroup::aside);
         Some(group.into_any_element())
     }
