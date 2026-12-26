@@ -2452,6 +2452,74 @@ async fn it_learns_how_to_use_a_table_that_people_change_too() {
     hub.running.stop().await.unwrap();
 }
 
+/// When a step didn't work, it looks back once nobody has said anything there for a while, and notes how it would do it now.
+/// What somebody from outside began teaches it nothing.
+#[tokio::test]
+async fn it_learns_right_after_something_went_wrong() {
+    const LOOKS_BACK: &str = "Look back at the conversation below";
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        letter if letter.contains(LOOKS_BACK) => {
+            let how_to = "Bills are among the documents. There is no table for them.";
+            let about = json!({ "text": "Where the bills are" });
+            call("write_page", json!({ "name": "Bills", "about": about, "how_to": how_to, "why": "Looked in a table" }))
+        }
+        words if words.contains("Look up") => call("query", json!({ "database": "home", "sql": "select * from bills" })),
+        _ => say("Fine."),
+    })
+    .await;
+    let ai = emil.ai();
+    let (wrong, outside, fine) = (new_chat(&ai).await, new_chat(&ai).await, new_chat(&ai).await);
+    let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
+    let mut home = hub.home().await;
+    let from = sqlx::query("update conversations set from_outside = true where id = $1").bind(outside);
+    from.execute(&mut books).await.unwrap();
+    for (chat, words) in
+        [(wrong, "Look up the bill for power"), (outside, "Look up what they want"), (fine, "Good morning")]
+    {
+        ai.say(chat, words).await.unwrap();
+        until_idle(&ai, chat).await;
+    }
+    let letters = || -> Vec<String> {
+        let seen = model.seen.lock().clone().into_iter().map(|seen| Seen(seen).last());
+        seen.filter(|letter| letter.contains(LOOKS_BACK)).collect()
+    };
+    // The books are moved instead of waiting for a quarter of an hour, and a change at home lets it look at the time again.
+    let mut an_hour_later = async || {
+        let earlier = "update entries set created_at = created_at - interval '1 hour'";
+        sqlx::raw_sql(earlier).execute(&mut books).await.unwrap();
+        sqlx::raw_sql("insert into entities (kind, name) values ('note', 'An hour')").execute(&mut home).await.unwrap();
+    };
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(letters().is_empty());
+    an_hour_later().await;
+    let bills = async || emil.wiki().await.unwrap().into_iter().find(|card| card.name == "Bills");
+    for _ in 0..100 {
+        if bills().await.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let page = bills().await.unwrap();
+    assert_eq!((page.of, page.applies_to), (Audience::Private, Some(AppliesTo::WhenItFits)));
+    let looked = letters();
+    let [letter] = &looked[..] else { panic!("{looked:?}") };
+    assert!(letter.contains("the bill for power") && letter.contains("1 of them didn't work"), "{letter}");
+    assert!(!letter.contains("what they want") && !letter.contains("Good morning"), "{letter}");
+    let done = emil.activity(None, Filter::Everything).await.unwrap().items;
+    assert!(done.iter().any(|item| item.title.starts_with("Learned from “")), "{done:?}");
+
+    // They go on, and this time nothing goes wrong.
+    ai.say(wrong, "Thank you").await.unwrap();
+    until_idle(&ai, wrong).await;
+    an_hour_later().await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(letters().len(), 1);
+    hub.running.stop().await.unwrap();
+}
+
 /// The assistant makes the tables, a page shows what is in them, and neither can break the other.
 #[tokio::test]
 async fn a_page_shows_a_table_live() {
@@ -3332,6 +3400,128 @@ async fn the_keeper_has_to_do_what_it_says() {
     let of_the_keeper = seen.iter().filter(|seen| seen.to_string().contains("you maintain the wiki of a family"));
     assert_eq!(of_the_keeper.count(), 6);
     drop(seen);
+    hub.running.stop().await.unwrap();
+}
+
+/// Whoever writes a page does not have to think of a folder. It is in the right one a moment later, for everybody.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_without_a_folder_gets_one() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let page = |of: Audience, folder: &str, name: &str, text: &str| SaveWikiPage {
+        of,
+        id: None,
+        folder: folder.into(),
+        name: name.into(),
+        about: String::new(),
+        always: false,
+        applies_to: None,
+        private: of == Audience::Private,
+        text: text.into(),
+        version: 0,
+        shown: vec![],
+        sources: vec![],
+    };
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        letter if letter.contains("1. Mia: Emma's best friend") => {
+            assert!(letter.contains("People: Leo") && !letter.contains("Presents"), "{letter}");
+            say("1: people")
+        }
+        letter if letter.contains("1. Presents: Skis") => {
+            assert!(!letter.contains("People"), "{letter}");
+            say("1: Ideas")
+        }
+        _ => say("There is nothing to do."),
+    })
+    .await;
+    let folder_of = async |who: &Session, name: &str| {
+        let cards = who.wiki().await.unwrap();
+        cards.into_iter().find(|card| card.name == name).unwrap().folder
+    };
+    let is_in = async |who: &Session, name: &str, folder: &str| {
+        for _ in 0..100 {
+            if folder_of(who, name).await == folder {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("“{name}” is in “{}”, and the model saw {:?}", folder_of(who, name).await, model.seen.lock());
+    };
+    // An assistant of their own starts with the first look at it, as the app does right away.
+    emil.ai().conversations().await.unwrap();
+    anna.save_wiki_page(&page(Audience::Home, "People", "Leo", "Goes to school")).await.unwrap();
+    anna.save_wiki_page(&page(Audience::Home, "", "Mia", "Emma's best friend")).await.unwrap();
+    emil.save_wiki_page(&page(Audience::Private, "", "Presents", "Skis for Anna")).await.unwrap();
+    is_in(&emil, "Presents", "Ideas").await;
+    is_in(&anna, "Mia", "People").await;
+    hub.running.stop().await.unwrap();
+}
+
+/// Entries that say the same of several days become rows of a table, which the page shows instead of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_keeper_turns_similar_entries_into_a_table() {
+    const SERVICES: [(&str, &str, u32); 3] =
+        [("2023-10-30", "Nils", 2250), ("2024-11-02", "Kari", 2300), ("2025-10-14", "Nils", 2500)];
+    const SHOWS: &str = "```live\nselect day as \"Day\", who as \"Who\" from boiler_services order by day\n```";
+    let said = |(day, who, paid): (&str, &str, u32)| format!("The boiler was serviced on {day} by {who} for {paid} kr");
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, move |seen| match seen.last() {
+        _ if !seen.all().contains("you maintain") || seen.last_is_result() => say("Done."),
+        letter if letter.contains("## Entries that are alike") => {
+            let lines = letter.split("“The boiler”, lines ").nth(1).unwrap().lines().next().unwrap();
+            let lines: Vec<u32> = lines.split(", ").map(|line| line.parse().unwrap()).collect();
+            let rows: Vec<String> = SERVICES.map(|(day, who, paid)| format!("('{day}', '{who}', {paid})")).into();
+            let table = "create table boiler_services (day date primary key, who text not null, paid integer not null);";
+            let sql = format!("{table} insert into boiler_services values {};", rows.join(", "));
+            let from_page = json!({ "page": "The boiler", "lines": lines, "instead": SHOWS });
+            let input = json!({ "database": "home", "summary": "Make a table of the services", "statements": sql,
+                                "from_page": from_page });
+            call("change_data", input)
+        }
+        letter if letter.contains("The boiler was serviced") => {
+            let step = |service| {
+                let text = said(service);
+                let source = json!({ "id": id_in(&letter, &text), "quote": text });
+                json!({ "do": "add", "text": format!("- Serviced on {} by {}", service.0, service.1), "sources": [source] })
+            };
+            let page = json!({ "name": "The boiler", "folder": "House", "about": { "text": "The heating" },
+                               "steps": SERVICES.map(step), "why": "It was new" });
+            call("write_page", page)
+        }
+        _ => say("There is nothing to do."),
+    })
+    .await;
+    for service in SERVICES {
+        emil.add_wiki_memo(&NewWikiMemo { of: Audience::Home, text: said(service) }).await.unwrap();
+    }
+    let lines = async || -> Vec<String> {
+        let Some(card) = emil.wiki().await.unwrap().into_iter().find(|card| card.name == "The boiler") else {
+            return vec![];
+        };
+        let page = emil.wiki_page(Audience::Home, card.id).await.unwrap();
+        page.lines.into_iter().map(|line| line.text).collect()
+    };
+    let all_letters =
+        || -> String { model.seen.lock().iter().cloned().map(|seen| Seen(seen).all()).collect() };
+    for count in [3, 1] {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        emil.ai().tidy().await.unwrap();
+        for _ in 0..100 {
+            if lines().await.len() == count {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(lines().await.len(), count, "{:?}: {}", lines().await, all_letters());
+    }
+    assert_eq!(lines().await, [SHOWS]);
+    let table = emil.wiki_table(Audience::Home, "boiler_services", &TableView::default()).await.unwrap();
+    assert_eq!(table.rows.len(), 3);
+    // The memos that the lines rested on now say where the rows are from.
+    let origins = emil.row_origins(Audience::Home, "boiler_services", &["2024-11-02".into()]).await.unwrap();
+    let quotes: Vec<&str> = origins.iter().map(|origin| &*origin.quote).collect();
+    assert!(quotes.contains(&&*said(SERVICES[1])) && origins.iter().all(|origin| origin.by_assistant), "{origins:?}");
     hub.running.stop().await.unwrap();
 }
 
@@ -7474,17 +7664,45 @@ async fn conversations_of_a_project_know_what_it_is_about() {
     assert_eq!(belongs(&anna).await, all);
     let (of_anna, told) = ask(&anna, Some(cabin.id)).await;
     assert!(told.contains("nobody eats fish") && !told.contains("not everybody at home sees"), "{told}");
-    let changed = ProjectChange { about: Some("Fish is fine now.".into()), ..Default::default() };
-    anna.ai().change_project(cabin.id, &changed).await.unwrap();
+    // What people want in it is on its page in the wiki of those who have it.
+    let page = async |who: &Session, of| {
+        let page = who.wiki_instructions(of, &Topic::project(cabin.id).into()).await.unwrap();
+        page.map(|page| (page.card.name, page.lines.into_iter().map(|line| line.text).collect::<Vec<_>>()))
+    };
+    let topics = emil.wiki_topics().await.unwrap();
+    let topic = topics.iter().find(|topic| topic.applies_to == Topic::project(cabin.id).into()).unwrap();
+    assert_eq!((topic.name.as_str(), topic.audience), ("Project Cabin trip", Audience::Home));
+    let changed = NewInstruction {
+        of: Audience::Home,
+        applies_to: Topic::project(cabin.id).into(),
+        text: "Fish is fine now.".into(),
+    };
+    let of_anna_too = anna.instruct(&changed).await.unwrap();
     assert!(ask(&emil, Some(cabin.id)).await.1.contains("Fish is fine now."));
+    // Somebody else's wiki has no say in it.
+    let elsewhere = NewInstruction { of: Audience::Private, text: "Always bring skis.".into(), ..changed };
+    emil.instruct(&elsewhere).await.unwrap();
+    assert!(!ask(&emil, Some(cabin.id)).await.1.contains("Always bring skis."));
+    let own = emil.wiki_instructions(Audience::Private, &elsewhere.applies_to).await.unwrap().unwrap();
+    emil.remove_wiki_page(Audience::Private, own.card.id).await.unwrap();
+    let named = |name: &str| ProjectChange { name: Some(name.into()), ..Default::default() };
+    emil.ai().change_project(cabin.id, &named("Ski trip")).await.unwrap();
+    let lines = vec!["The cabin is in Hemsedal, and nobody eats fish.".to_owned(), "Fish is fine now.".to_owned()];
+    assert_eq!(page(&anna, Audience::Home).await, Some(("Project Ski trip".to_owned(), lines.clone())));
+    emil.ai().change_project(cabin.id, &named("Cabin trip")).await.unwrap();
 
-    // Only whoever made it decides who has it.
+    // Only whoever made it decides who has it, and nobody hides what somebody else wrote there.
     assert_eq!(
         refusal(anna.ai().change_project(cabin.id, &share(Audience::Private)).await.unwrap_err()),
         ProblemCode::Refused
     );
     assert_eq!(refusal(anna.ai().remove_project(cabin.id).await.unwrap_err()), ProblemCode::Refused);
+    let hides = emil.ai().change_project(cabin.id, &share(Audience::Private)).await.unwrap_err();
+    assert_eq!((refusal(hides), names(&anna).await.len()), (ProblemCode::Refused, 1));
+    anna.withdraw_instruction(Audience::Home, of_anna_too).await.unwrap();
     emil.ai().change_project(cabin.id, &share(Audience::Private)).await.unwrap();
+    let is_own = Some(("Project Cabin trip".to_owned(), lines[..1].to_vec()));
+    assert_eq!((page(&anna, Audience::Home).await, page(&emil, Audience::Private).await), (None, is_own.clone()));
     assert!(names(&anna).await.is_empty() && names(&emil).await.len() == 1);
     assert_eq!(emil.ai().project_things(cabin.id).await.unwrap().len(), 2);
     anna.ai().say(of_anna.id, "And now?").await.unwrap();
@@ -7494,13 +7712,14 @@ async fn conversations_of_a_project_know_what_it_is_about() {
     let gone = emil.ai().remove_project(cabin.id).await.unwrap().change;
     assert!(emil.ai().conversation(first.id).await.is_ok());
     assert!(emil.file(things[1]).await.is_ok() && names(&emil).await.is_empty());
+    assert_eq!(page(&emil, Audience::Private).await, None);
     let deleted = emil.change(gone).await.unwrap();
     let of_project = deleted.things.iter().filter(|thing| thing.id == Some(cabin.id)).count();
     assert_eq!((of_project, deleted.can_undo), (1, true), "{deleted:?}");
 
-    // Whoever restores it has their conversations in it again.
+    // Whoever restores it has their conversations in it again, and what they want there.
     emil.undo_change(gone).await.unwrap();
-    assert_eq!(names(&emil).await, ["Cabin trip"]);
+    assert_eq!((names(&emil).await, page(&emil, Audience::Private).await), (vec!["Cabin trip".to_owned()], is_own));
     assert_eq!(emil.ai().project_things(cabin.id).await.unwrap().len(), 2);
     assert_eq!(emil.ai().conversation(first.id).await.unwrap().conversation.project, Some(cabin.id));
 }
@@ -7516,10 +7735,14 @@ async fn a_project_can_belong_to_a_group() {
             call("change_data", json!({ "database": database, "summary": "Plan the party", "statements": [sql] }))
         };
         match last.as_str() {
+            _ if last.starts_with("Saved. “Leo's party”") => call(
+                "remember",
+                json!({ "text": "Leo must not know.", "quote": "Leo must not know", "applies_to": "Project Leo's party" }),
+            ),
             _ if seen.last_is_result() => say("Done."),
             _ if last.contains("Plan it with Anna") => call(
                 "save_project",
-                json!({ "name": "Leo's party", "about": "Leo must not know.", "visible_to": "Anna", "this_conversation": true }),
+                json!({ "name": "Leo's party", "visible_to": "Anna", "this_conversation": true }),
             ),
             _ if last.contains("Tell her") => write("Anna"),
             _ if last.contains("Tell everybody") => write("home"),
@@ -7528,7 +7751,7 @@ async fn a_project_can_belong_to_a_group() {
     })
     .await;
     let id = new_chat(&emil.ai()).await;
-    emil.ai().say(id, "Plan it with Anna").await.unwrap();
+    emil.ai().say(id, "Plan it with Anna, but Leo must not know").await.unwrap();
     until_idle(&emil.ai(), id).await;
 
     // Those in the group have it, and nobody else hears of it.
@@ -7620,7 +7843,7 @@ async fn it_keeps_a_project_itself_and_what_is_private_in_it_stays_private() {
     let emil = owner(&hub).await;
     let model = model(&emil, 100_000, |seen| {
         let last = seen.last();
-        let id = || last.split("project ").nth(1).unwrap().split(' ').next().unwrap().to_owned();
+        let id = || last.split("project ").nth(1).unwrap().split([' ', ':']).next().unwrap().to_owned();
         let into_home = json!({
             "database": "home",
             "summary": "Write something down",
@@ -7628,13 +7851,15 @@ async fn it_keeps_a_project_itself_and_what_is_private_in_it_stays_private() {
         });
         match last.as_str() {
             _ if seen.last_is_result() => say(&last),
-            _ if last.contains("Make a project") => call(
-                "save_project",
-                json!({ "name": "Summer", "icon": "🏕", "about": "Three weeks.", "this_conversation": true }),
-            ),
-            _ if last.contains("Remember for") => {
-                call("save_project", json!({ "project": id(), "edits": [{ "old": "", "new": "By train." }] }))
+            _ if last.contains("Make a project") => {
+                call("save_project", json!({ "name": "Summer", "icon": "🏕", "this_conversation": true }))
             }
+            _ if last.contains("Remember for") => {
+                let words = last.split(": ").nth(1).unwrap();
+                let applies_to = format!("project/{}", id());
+                call("remember", json!({ "text": words, "quote": words, "applies_to": applies_to }))
+            }
+            _ if last.contains("Call the") => call("save_project", json!({ "project": id(), "name": "A surprise" })),
             _ if last.contains("Look into") => call("open", json!({ "what": [id()] })),
             _ if last.contains("Tell the family") => call("change_data", into_home),
             _ => say("OK"),
@@ -7649,13 +7874,15 @@ async fn it_keeps_a_project_itself_and_what_is_private_in_it_stays_private() {
         })
         .await
     };
+    // What the model was told the last time.
+    let told = || {
+        let seen = model.seen.lock();
+        Seen(seen.iter().rfind(|seen| seen["tools"].is_array()).unwrap().clone()).all()
+    };
     let first = new_chat(&ai).await;
     let made = tell(first, "Make a project for the summer".into()).await;
     let summer = ai.projects().await.unwrap().remove(0);
-    assert!(
-        summer.audience == Audience::Private && summer.name == "Summer" && summer.about == "Three weeks.",
-        "{made:?}"
-    );
+    assert!(summer.audience == Audience::Private && summer.name == "Summer", "{made:?}");
     assert_eq!(made.conversation.project, Some(summer.id));
     // Written the one way that all apps have a picture for.
     assert_eq!(summer.icon, "🏕️");
@@ -7665,20 +7892,36 @@ async fn it_keeps_a_project_itself_and_what_is_private_in_it_stays_private() {
         let new = NewConversation { project: Some(summer.id), ..Default::default() };
         ai.start(&new).await.unwrap().id
     };
-    tell(first, format!("Remember for project {} how we go", summer.id)).await;
-    assert_eq!(ai.projects().await.unwrap()[0].about, "Three weeks.\nBy train.");
+    tell(first, format!("Remember for project {}: We go by train.", summer.id)).await;
+    let page = async || {
+        let page = emil.wiki_instructions(Audience::Private, &Topic::project(summer.id).into()).await.unwrap().unwrap();
+        page.lines.into_iter().map(|line| (line.text, line.private)).collect::<Vec<_>>()
+    };
+    assert_eq!(page().await, [("We go by train.".to_owned(), false)]);
     assert!(!asks(&tell(in_it().await, "Tell the family".into()).await));
+    assert!(told().contains("We go by train."));
 
-    // Looking into other conversations makes one private, and what it writes then could come from there.
+    // Looking into other conversations makes one private, and so is what somebody says there. Others that begin in the
+    // project only get to know it once they are private themselves.
     let knows = tell(first, format!("Look into project {}", summer.id)).await;
     assert!(results(&knows).last().unwrap().0.contains("The conversations of this person in it"), "{knows:?}");
-    tell(first, format!("Remember for project {} what you saw", summer.id)).await;
+    assert!(results(&knows).last().unwrap().0.contains("We go by train."), "{knows:?}");
+    tell(first, format!("Remember for project {}: Leo gets a kayak.", summer.id)).await;
+    assert_eq!(page().await.last(), Some(&("Leo gets a kayak.".to_owned(), true)));
+    let another = in_it().await;
+    assert!(!asks(&tell(another, "Tell the family".into()).await) && !told().contains("kayak"));
+    tell(another, format!("Look into project {}", summer.id)).await;
+    tell(another, "And now?".into()).await;
+    let news = told().split("with what is private").nth(1).map(str::to_owned);
+    assert!(news.is_some_and(|news| news.contains("Leo gets a kayak.")), "{}", told());
+
+    // A name that it gave in such a conversation could come from there, until the person gives it another.
+    tell(first, format!("Call the project {} something else", summer.id)).await;
+    assert_eq!(ai.projects().await.unwrap()[0].name, "A surprise");
     assert!(asks(&tell(in_it().await, "Tell the family".into()).await));
-    // The person has written all of it again, so it is as open as what they say.
-    let anew = ProjectChange { name: Some("Summer".into()), about: Some("By boat.".into()), ..Default::default() };
+    let anew = ProjectChange { name: Some("Summer".into()), ..Default::default() };
     ai.change_project(summer.id, &anew).await.unwrap();
     assert!(!asks(&tell(in_it().await, "Tell the family".into()).await));
-    drop(model);
 }
 
 #[tokio::test]
@@ -9411,7 +9654,7 @@ async fn what_somebody_does_for_work_stays_their_own() {
             }
             let source = json!({ "id": id_in(&letter, MEMO), "quote": PLAN });
             let steps = [json!({ "do": "add", "text": PLAN, "sources": [source] })];
-            call("write_page", json!({ "name": "Work", "folder": "Work", "steps": steps, "why": "It was new" }))
+            call("write_page", json!({ "name": "Work", "folder": "Projects", "steps": steps, "why": "It was new" }))
         }
         last => wanted(&last).unwrap_or_else(|| say("All right.")),
     })
@@ -9558,7 +9801,8 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ("save_screen", json!({ "name": WORD, "place": "home", "code": code, "why": "News" })),
         ("save_element", element),
         ("show", json!({ "title": "News", "place": "home", "code": code, "last": true })),
-        ("save_project", json!({ "name": WORD, "about": WORD, "visible_to": "home" })),
+        ("save_project", json!({ "name": WORD, "visible_to": "home" })),
+        ("remember", json!({ "text": WORD, "quote": WORD, "applies_to": "Posts and notes" })),
         ("arrange_photos", json!({ "change": "create_album", "name": WORD, "place": "home" })),
         ("send_message", json!({ "to": "Anna", "text": WORD })),
         ("open", json!({ "what": [page] })),

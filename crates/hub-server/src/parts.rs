@@ -489,6 +489,7 @@ impl App {
 
         wikis.add_topics(Arc::new(self.mail.clone()));
         wikis.add_topics(Arc::new(self.posts.clone()));
+        wikis.add_topics(Arc::new(self.agents.clone()));
         wikis.show_data(Arc::new(wiki_data::OnPages(self.screens.clone())));
 
         index.add(Arc::new(self.files.clone()));

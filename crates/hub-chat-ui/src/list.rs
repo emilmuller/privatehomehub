@@ -10,7 +10,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton,
-    MouseDownEvent, Pixels, Point, SharedString, Stateful, Subscription, Task, Window, div, px,
+    MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{Account, failure, online, seen_sign, show as show_thing, words::short_time};
 use hub_client::{
@@ -326,6 +326,8 @@ impl Page {
         let c = &style.colors;
         div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(words)
             .flex()
             .items_center()
             .h(high(28.))
@@ -403,6 +405,7 @@ impl Page {
         let dropped = c.selected;
         let head = div()
             .id(("project", number))
+            .aria_label(project.name.clone())
             .group(group.clone())
             .flex()
             .items_center()
@@ -523,6 +526,7 @@ impl Page {
             .child(title.clone());
         div()
             .id(("chat", number))
+            .aria_label(title.clone())
             .group(group.clone())
             .flex()
             .items_center()
@@ -812,6 +816,8 @@ impl Page {
         let (chat, entry) = (found.id, found.part_id);
         div()
             .id(("place", chat.as_u64_pair().1))
+            .role(Role::ListItem)
+            .aria_label(title(&found.title))
             .flex()
             .flex_col()
             .gap(px(2.))
