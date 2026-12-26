@@ -12,13 +12,12 @@ use crate::{
 const ROUND: f32 = 0.24;
 /// How large the painted version of an icon is on a tile.
 const INSIDE: f32 = 0.66;
-/// How much larger things are on the smallest tiles, where every pixel counts.
+/// How much larger than in the drawings things are on a tile, to be as large as on a Mac.
+const LARGER: f32 = 1.05;
+/// The same for the smallest tiles, where every pixel counts.
 const SMALL: (u32, f32) = (24, 1.16);
 /// From this size on, glass looks like glass. Smaller, all of that would only be blur.
 const FINE: u32 = 30;
-
-/// How many lines make a soft shadow.
-const SOFT: u8 = 5;
 
 /// In which style icons of apps are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -127,9 +126,9 @@ pub fn svg(icon: &Icon, icons: &Icons, pixels: u32, look: Look, air: f32) -> Str
         _ => of_glass(icon, tile, has_room),
     };
     for mut shape in shapes {
-        if canvas.pixels < SMALL.0 {
-            shape.form = shape.form.scaled(SMALL.1);
-        }
+        let larger = if canvas.pixels < SMALL.0 { SMALL.1 } else { LARGER };
+        shape.form = shape.form.scaled(larger);
+        shape.width = shape.width.map(|wide| wide * larger);
         let mut tone = None;
         if let Paint::Color(name) = shape.paint {
             let color = [icons.colors[name].from, icons.colors[name].to].map(read);
@@ -298,12 +297,8 @@ impl Canvas {
     /// other, each wider than the one before. That looks the same as a blur and takes a tenth of the time.
     fn shadow(&mut self, outline: &Outline) {
         let mask = self.mask(&format!("{}{}", self.all_of_it("#fff"), outline.in_color("#000")));
-        let lines: String = (1..=SOFT).map(|step| outline.wider(self.part(0.02) * f32::from(step))).collect();
-        let down = self.part(0.016);
-        let _ = write!(
-            self.drawn,
-            r#"<g mask="{mask}"><g fill-opacity=".03" stroke-opacity=".03" transform="translate(0 {down})">{lines}</g></g>"#,
-        );
+        let lines = self.soft(0.1, 0.016, 0.15, |wide| outline.wider(wide));
+        let _ = write!(self.drawn, r#"<g mask="{mask}">{lines}</g>"#);
     }
 
     /// The line of light along the edge of a layer.
@@ -335,12 +330,18 @@ impl Canvas {
 
     /// The shadow under the tile.
     fn under(&self, body: &str) -> String {
-        let line = |step| format!(r##"<path d="{body}" stroke-width="{}"/>"##, self.part(0.02) * f32::from(step));
-        let lines: String = (0..=SOFT).map(line).collect();
-        let down = self.part(0.014);
-        format!(
-            r##"<g fill="#000" stroke="#000" fill-opacity=".05" stroke-opacity=".05" transform="translate(0 {down})">{lines}</g>"##
-        )
+        self.soft(0.07, 0.012, 0.3, |wide| {
+            format!(r##"<path d="{body}" fill="#000" stroke="#000" stroke-width="{wide}"/>"##)
+        })
+    }
+
+    /// Lines around something on top of each other, each wider than the one before. `wide`, how far `down` and how `dark`
+    /// it is are parts of the tile and of black. A large one needs more of them, or one would see each.
+    fn soft(&self, wide: f32, down: f32, dark: f32, line: impl Fn(f32) -> String) -> String {
+        let count = (self.pixels / 14).clamp(5, 18);
+        let lines: String = (1..=count).map(|step| line(self.part(wide) * step as f32 / count as f32)).collect();
+        let (dark, down) = (dark / count as f32, self.part(down));
+        format!(r#"<g fill-opacity="{dark}" stroke-opacity="{dark}" transform="translate(0 {down})">{lines}</g>"#)
     }
 }
 

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
 mod anywhere;
 mod as_apps;
 mod assistant_panel;
@@ -15,6 +16,7 @@ mod handing;
 mod home;
 mod hub_details;
 mod installing;
+mod intro;
 mod locate;
 mod lock;
 mod look;
@@ -82,10 +84,11 @@ fn main() {
         [menus::QUICK_ADD, ..] => Some(Ask::QuickAdd),
         [menus::ASSISTANT, ..] => Some(Ask::Assistant),
         [hub_setup::SEND_TO, ref files @ ..] => Some(Ask::SendTo(files.iter().map(Into::into).collect())),
-        [hub_setup::HANDLE, handed, ..] => Some(hub_app::Handed::from_words(handed).map_or(Ask::Home, Ask::Open)),
+        [hub_setup::HANDLE, handed, ..] => Some(hub_app::Handed::from_words(handed).map_or(Ask::Hub, Ask::Open)),
+        [menus::WALL, ..] => Some(Ask::Wall),
         // Only to be there, without a window.
         [start_by_itself::QUIET, ..] => None,
-        _ => Some(Ask::Home),
+        _ => Some(Ask::Hub),
     };
     let Some(mut only) = single::only(ask.as_ref()) else { return };
     if !on_trial && updates::is_waiting() {
@@ -104,7 +107,7 @@ fn main() {
     }
     let app = gpui_kit::application().with_assets(hub_ui::Assets);
     // A click on the icon in the Dock.
-    app.on_reopen(desk::show_home);
+    app.on_reopen(desk::open_hub);
     app.run(move |cx| {
         hub_ui::init(cx);
         hub_app::init(cx);
@@ -134,6 +137,8 @@ fn main() {
             .spawn(async { hub_setup::keep_entry(hub_app::app_id(), &handing::all_opens()) })
             .detach();
         only.listen(cx);
+        // What hangs on the wall shows Home right after the computer has started.
+        let ask = ask.or_else(|| look::is_on_wall(cx).then_some(Ask::Hub));
         let Some(ask) = ask else { return desk::wait_quietly(cx) };
         cx.activate(true);
         desk::does(ask, cx);

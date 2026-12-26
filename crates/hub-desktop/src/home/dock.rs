@@ -11,18 +11,14 @@ use gpui_kit::{
     AnyElement, App, Bounds, Context, DragMoveEvent, FocusHandle, KeyDownEvent, Pixels, Point, ScrollHandle,
     SharedString, SpringConfig, Window, WindowId, canvas, div, point, px, size,
 };
-use hub_app::{arrange, go_to, go_to_and, hide_page, is_arranged, on_arrangement, open_window};
-use hub_ui::{
-    ActiveStyle, AppIcon, Icon, Launcher, Picked, Pose, Spring, Springs, StyledText, motion::GLIDE, open_menu,
-    over_photo,
-};
+use hub_app::{arrange, is_arranged, on_arrangement};
+use hub_ui::{ActiveStyle, AppIcon, Launcher, Pose, Spring, Springs, StyledText, motion::GLIDE, open_menu, over_photo};
 
 use super::ground;
 use crate::{
     desk,
-    dock::{Entry, all, moved},
-    pages::CUSTOMIZE,
-    sections::{SETTINGS, all_places, thing},
+    dock::{Entry, all, choices, moved, open_apart},
+    sections::all_places,
 };
 
 /// Around all of them, and between two.
@@ -349,53 +345,9 @@ fn launcher(entry: Entry, pose: Pose) -> Launcher {
     .open(entry.is_open)
     .waiting(entry.waiting)
     .on_menu(move |at, window, cx| {
-        let (options, pick) = choices(&key, cx);
-        open_menu(at, options, pick, window, cx);
+        let (options, choices) = choices(&key, cx);
+        open_menu(at, options, move |index, _, cx| choices[index].take(cx), window, cx);
     })
-}
-
-/// What a click with the right button offers.
-fn choices(key: &SharedString, cx: &mut App) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + 'static + use<>) {
-    #[derive(Clone, Copy)]
-    enum Act {
-        Open,
-        Apart,
-        Make(&'static str, hub_app::Create),
-        Hide,
-        Customize,
-    }
-    let entry = all(cx).into_iter().find(|entry| entry.key == *key);
-    let icon = entry.as_ref().map_or(Icon::Window, |entry| entry.icon);
-    let mut all = vec![(Picked::from("Open").icon(icon), Act::Open)];
-    // One window has all of the settings.
-    if entry.as_ref().is_some_and(|entry| entry.is_whole) && key != SETTINGS {
-        all.push((Picked::from("Open in new window").icon(Icon::Window), Act::Apart));
-    }
-    if let Some((section, create)) = entry.as_ref().and_then(|entry| entry.create) {
-        all.push((Picked::from(create.name).icon(Icon::Add).divided(), Act::Make(section, create)));
-    }
-    if key != SETTINGS {
-        all.push((Picked::from("Hide").icon(Icon::Named("eye-off")).divided(), Act::Hide));
-        all.push((Picked::from("Customize").icon(CUSTOMIZE.icon), Act::Customize));
-    }
-    let name = entry.map(|entry| entry.name).unwrap_or_default();
-    let (options, acts): (Vec<_>, Vec<_>) = all.into_iter().unzip();
-    let key = key.clone();
-    let pick = move |index: usize, _: &mut Window, cx: &mut App| match acts[index] {
-        Act::Open => desk::open(&key, cx),
-        Act::Apart => open_apart(&key, cx),
-        Act::Make(section, create) => go_to_and(section, move |window, cx| (create.make)(window, cx), cx),
-        Act::Hide => hide_page(key.clone(), name.clone(), cx),
-        Act::Customize => go_to(CUSTOMIZE.id, cx),
-    };
-    (options, pick)
-}
-
-/// In a window of its own, even if another one shows it already.
-fn open_apart(key: &str, cx: &mut App) {
-    if let Some(thing) = thing(key, cx) {
-        open_window(thing, cx);
-    }
 }
 
 /// Something on its way to another place on the bar.
@@ -418,7 +370,7 @@ impl Carried {
 }
 
 impl Render for Carried {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         if self.window != window.window_handle().window_id() {
             return div();
         }

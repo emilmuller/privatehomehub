@@ -11,6 +11,7 @@ use hub_ui::{Follows, Style};
 use crate::{
     desk,
     floating::{self, Stand},
+    single::Ask,
 };
 
 /// Which one of the [`floating`] windows it is.
@@ -24,7 +25,7 @@ pub fn open(cx: &mut App) {
 /// The same right above something, such as the field on the taskbar.
 pub fn open_at(stand: Stand, cx: &mut App) {
     if !Account::is_in(cx) {
-        return desk::show_home(cx);
+        return desk::does(Ask::Assistant, cx);
     }
     show(stand, None, cx);
 }

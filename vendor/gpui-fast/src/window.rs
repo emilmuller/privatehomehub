@@ -1092,6 +1092,7 @@ pub(crate) struct Frame {
     pub(crate) inspector_hitboxes: FxHashMap<HitboxId, crate::InspectorElementId>,
     pub(crate) tab_stops: TabStopMap,
     pub(crate) retained: crate::fast::retained::RetainedSubtrees,
+    pub(crate) hover_looks: Vec<crate::fast::hover_look::HoverLook>,
 }
 
 #[derive(Clone, Default)]
@@ -1158,6 +1159,7 @@ impl Frame {
             inspector_hitboxes: FxHashMap::default(),
             tab_stops: TabStopMap::default(),
             retained: crate::fast::retained::RetainedSubtrees::default(),
+            hover_looks: Vec::new(),
         }
     }
 
@@ -1178,6 +1180,7 @@ impl Frame {
         self.deferred_draws.clear();
         self.tab_stops.clear();
         crate::fast::retained::RetainedSubtrees::clear(&mut self.retained);
+        self.hover_looks.clear();
         self.focus = None;
 
         #[cfg(any(test, feature = "test-support"))]
@@ -1588,6 +1591,7 @@ pub struct Window {
     pub(crate) global_ids: crate::fast::global_id::GlobalIdCache,
     pub(crate) retained_state: crate::fast::retained::RetainedState,
     pub(crate) text_style_stack: crate::fast::text_style::TextStyleStack,
+    pub(crate) surroundings: crate::fast::surroundings::Surroundings,
     pub(crate) fast_glyph_bounds: crate::fast::glyphs::GlyphBoundsCache,
     pub(crate) fast_glyph_transformation: crate::fast::glyph_transform::GlyphTransformation,
     pub(crate) fast_layers: crate::fast::layers::WindowLayers,
@@ -2803,6 +2807,7 @@ impl Window {
             global_ids: crate::fast::global_id::GlobalIdCache::default(),
             retained_state: crate::fast::retained::RetainedState::new(cx),
             text_style_stack: crate::fast::text_style::TextStyleStack::default(),
+            surroundings: Default::default(),
             fast_glyph_bounds: crate::fast::glyphs::GlyphBoundsCache::default(),
             fast_glyph_transformation: crate::fast::glyph_transform::GlyphTransformation::default(),
             fast_layers: crate::fast::layers::WindowLayers::default(),
@@ -3095,9 +3100,12 @@ impl Window {
     }
 
     /// Mark the window as dirty, scheduling it to be redrawn on the next frame.
+    #[cfg_attr(feature = "profiler", track_caller)]
     pub fn refresh(&mut self) {
         if self.invalidator.not_drawing() {
             self.refreshing = true;
+            #[cfg(feature = "profiler")]
+            crate::fast::why::note_refreshed(std::panic::Location::caller());
             self.invalidator.set_dirty(
                 true,
                 #[cfg(feature = "profiler")]
@@ -3453,10 +3461,12 @@ impl Window {
     /// which automatically respects [`App::reduce_motion`]. When using this
     /// method directly for decorative motion, check [`App::reduce_motion`]
     /// and skip the frame request when it is set.
+    #[track_caller]
     pub fn request_animation_frame(&self) {
         let entity = self.current_view();
         crate::fast::layers::invalidate::note_animation_frame(self, entity);
-        self.on_next_frame(move |_, cx| cx.notify(entity));
+        let from = std::panic::Location::caller();
+        self.on_next_frame(move |_, cx| cx.notify_from(entity, from));
     }
 
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
@@ -5008,6 +5018,7 @@ impl Window {
 
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
         crate::fast::retained::reuse_paint_records(self, &range);
+        crate::fast::hover_look::reuse(self, &range);
         crate::fast::composition::reuse_starts(self, &range);
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
@@ -7218,7 +7229,7 @@ impl Window {
             if event.is::<MouseMoveEvent>() {
                 // If this was a mouse move event, redraw the window so that the
                 // active drag can follow the mouse cursor.
-                crate::fast::retained::follow_drag(self);
+                crate::fast::retained::draw_next_frame(self);
             } else if event.is::<MouseUpEvent>() {
                 // If this was a mouse up event, cancel the active drag and redraw
                 // the window.
@@ -7231,6 +7242,8 @@ impl Window {
         if event.is::<MouseUpEvent>() && self.captured_hitbox.is_some() {
             self.captured_hitbox = None;
         }
+
+        crate::fast::hover_look::follow_pointer(self);
 
         // Runs after the listeners so that a drag they start takes effect in this event. Resolving
         // the cursor any earlier would briefly select whatever is under the pointer instead.

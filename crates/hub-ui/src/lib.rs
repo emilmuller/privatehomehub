@@ -17,6 +17,7 @@
 //! `macos` or `gnome` shows how it looks on another system.
 
 mod ambience;
+mod apart;
 mod app_icon;
 mod arranged;
 mod assistant_icon;
@@ -99,6 +100,7 @@ mod window_glass;
 mod window_icon;
 
 pub use ambience::screen_about;
+pub use apart::{Alone, Apart, Does, alone, apart};
 pub use app_icon::{AppIcon, IconStyle};
 pub use arranged::{Arranged, set_arranged};
 pub use assistant_icon::AssistantIcon;
@@ -202,7 +204,7 @@ pub use watch::mark;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, hide_from_captures, is_screen_taken, keep_on_top, left_of_window,
     let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
-    see_through, set_title, take_clicks_in, window_buttons, window_options,
+    see_through, set_title, take_clicks_in, unused_for, window_buttons, window_options,
 };
 pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
 pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_face, set_window_icon};

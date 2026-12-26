@@ -101,9 +101,39 @@ pub enum Drag {
     Dropped(Spot),
 }
 
-/// Whether windows can lie on the desktop here, or somebody tries out how that looks.
-pub fn has_place() -> bool {
+/// Set while nothing may lie on the desktop, such as on a tablet on the wall that shows only one thing.
+struct KeptFree;
+
+impl Global for KeptFree {}
+
+/// Whether windows can lie on the desktop of this system, or somebody tries out how that looks.
+pub fn is_possible() -> bool {
     cfg!(windows) || std::env::var_os("HUB_WALLPAPER").is_some()
+}
+
+/// Whether they can right now.
+pub fn has_place(cx: &App) -> bool {
+    is_possible() && !cx.has_global::<KeptFree>()
+}
+
+/// Keeps the desktop free from now on, or no longer. Whoever has something there hears of it from [`on_screens`].
+pub fn keep_free(is_free: bool, cx: &mut App) {
+    if is_free == cx.has_global::<KeptFree>() {
+        return;
+    }
+    if is_free {
+        cx.set_global(KeptFree);
+    } else {
+        cx.remove_global::<KeptFree>();
+    }
+    cx.set_global(Changed);
+}
+
+/// How many windows the app has that do not lie on the desktop.
+pub fn other_windows(cx: &App) -> usize {
+    let there = cx.try_global::<There>();
+    let is_there = |window: &AnyWindowHandle| there.is_some_and(|there| there.0.contains(&window.window_id()));
+    cx.windows().iter().filter(|window| !is_there(window)).count()
 }
 
 /// Set when screens come, go or change.
@@ -111,7 +141,8 @@ struct Changed;
 
 impl Global for Changed {}
 
-/// Says when screens come, go or change, as long as there is a window on the desktop.
+/// Says when the place on the desktop changes: with [`keep_free`], and when screens come, go or change. The latter only as
+/// long as there is a window.
 pub fn on_screens(then: impl Fn(&mut App) + 'static, cx: &mut App) -> Subscription {
     cx.observe_global::<Changed>(then)
 }

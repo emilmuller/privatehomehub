@@ -132,7 +132,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
                             .when(!bar.continues_before, |this| this.rounded_l(radius))
                             .when(!bar.continues_after, |this| this.rounded_r(radius))
                             .bg(tint.solid)
-                            .hover(|this| this.opacity(0.88))
+                            .hover(|this| this.bg(tint.solid_hover))
                             .text_caption(&style)
                             .text_color(tint.on_solid)
                             .font_weight(gpui_kit::FontWeight::MEDIUM)

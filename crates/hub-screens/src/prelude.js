@@ -165,6 +165,10 @@
             zone = about.zone ?? 'UTC';
             Object.assign(globalThis, { me: about.me, today: about.today, now: about.now, zone, shared: about.shared, audience: about.audience });
         },
+        remember(state) {
+            remembered = state ?? {};
+        },
+        state: () => json(remembered),
         act({ action, with: given, values }, actions) {
             if (typeof actions?.[action] !== 'function') throw new Error(`No action named ${action}`);
             try {

@@ -450,6 +450,7 @@ impl Hub {
         let connections = Connections::new(outside_accounts, parts, live.clone());
         notices.add(connections.clone());
         notices.add(days.clone());
+        screens.keep_permissions_in(agents.permissions());
         notices.add(screens.clone());
         notices.add(papers.clone());
         notices.add(mail.clone());

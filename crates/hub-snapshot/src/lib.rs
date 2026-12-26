@@ -194,6 +194,18 @@ mod tests {
         assert_eq!(unread(&parts(scrolls)), Vec::<String>::new());
     }
 
+    #[test]
+    fn icons_are_painted_where_the_app_paints_them() {
+        let colors = |class: &str| {
+            let icon = json!({ "tag": "icon", "attrs": { "name": "fire", "class": class }, "inside": [] });
+            let png = picture(&parts(icon), &|_| "text".into()).unwrap();
+            let seen = image::load_from_memory(&png).unwrap().to_rgb8();
+            seen.pixels().any(|pixel| pixel.0[0] > pixel.0[2].saturating_add(80))
+        };
+        let seen = ["size-9", "size-5", "size-9 text-quiet", "size-9 rotate-12"].map(colors);
+        assert_eq!(seen, [true, false, false, false]);
+    }
+
     /// `KEEP=folder` keeps the picture, to look at it.
     #[test]
     fn a_design_becomes_a_picture() {

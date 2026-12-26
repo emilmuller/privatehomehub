@@ -135,7 +135,7 @@ impl Pictures {
                         if let Some(old) = movement.image.replace(image) {
                             cx.drop_image(old, None);
                         }
-                        cx.notify();
+                        this.changed(photo, cx);
                     });
                     if shown.is_err() {
                         return;
@@ -146,13 +146,13 @@ impl Pictures {
             let _ = this.update(cx, |this, cx| {
                 if let Some(movement) = &mut this.movement {
                     movement.settle();
-                    cx.notify();
+                    this.changed(photo, cx);
                 }
             });
         });
         let (now, since) = (Now::Coming, Instant::now());
         self.movement = Some(Movement { photo, most, film, image: None, since, now, aloud, work: Some(work) });
-        cx.notify();
+        self.changed(photo, cx);
     }
 
     /// Lets a photo be still again.
@@ -160,7 +160,7 @@ impl Pictures {
         if let Some(movement) = self.movement.as_mut().filter(|movement| movement.photo == photo) {
             movement.work = None;
             movement.settle();
-            cx.notify();
+            self.changed(photo, cx);
         }
     }
 
@@ -187,8 +187,10 @@ impl Pictures {
     }
 
     fn forget_movement(&mut self, cx: &mut Context<Self>) {
-        if let Some(image) = self.movement.take().and_then(|movement| movement.image) {
+        let Some(movement) = self.movement.take() else { return };
+        if let Some(image) = movement.image {
             cx.drop_image(image, None);
+            self.changed(movement.photo, cx);
         }
     }
 }

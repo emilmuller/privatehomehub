@@ -5,7 +5,7 @@ use hub_client::protocol::mail::{Erase, Reminder};
 use hub_ui::Sure;
 use jiff::Timestamp;
 
-use super::{writing::next_of, *};
+use super::*;
 use crate::{labels, when};
 
 /// What a menu offers.
@@ -53,7 +53,7 @@ impl MailPage {
         // What takes it back has to be known before anything changes.
         let back = self.back(&threads, change);
         let finds_folders = back.is_none();
-        let back = online(cx, {
+        let back = online_aside(cx, {
             let (session, threads) = (session.clone(), threads.clone());
             async move {
                 match back {
@@ -87,7 +87,8 @@ impl MailPage {
         cx.spawn(async move |this, cx| {
             // Nobody should wait for that, but it has to come first.
             let back = back.await.unwrap_or_default();
-            let answer = this.update(cx, |_, cx| online(cx, async move { session.change_mail(threads, change).await }));
+            let answer =
+                this.update(cx, |_, cx| online_aside(cx, async move { session.change_mail(threads, change).await }));
             let Ok(answer) = answer else { return };
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -111,7 +112,7 @@ impl MailPage {
     }
 
     pub(super) fn tell(&self, changes: Vec<(Vec<Uuid>, Change)>, cx: &mut Context<Self>) {
-        let answer = online(cx, tell(Account::session(cx), changes));
+        let answer = online_aside(cx, tell(Account::session(cx), changes));
         cx.spawn(async move |this, cx| {
             if let Err(error) = answer.await {
                 let _ = this.update(cx, |this, cx| {
@@ -238,7 +239,7 @@ impl MailPage {
             lines.retain(|line| !gone.contains(&line.id));
         }
         let session = Account::session(cx);
-        let answer = online(cx, async move {
+        let answer = online_aside(cx, async move {
             // Only what is in the trash can go. From elsewhere it takes the same way, in one step for the person.
             if let (Erase::Threads(threads), false) = (&erase, matches!(place, Place::Trash | Place::Spam)) {
                 session.change_mail(threads.clone(), Change::Move(FolderRole::Trash)).await?;
@@ -597,7 +598,7 @@ impl MailPage {
         }
         let session = Account::session(cx);
         let rule = NewRule { details: RuleDetails::block(&who.address), also_old: false, task: None };
-        let answer = online(cx, async move {
+        let answer = online_aside(cx, async move {
             let back = folders_of(session.clone(), threads.clone(), place).await?;
             let rule = session.add_mail_rule(&rule).await?;
             session.change_mail(threads, Change::Move(FolderRole::Spam)).await?;

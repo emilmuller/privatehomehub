@@ -720,8 +720,11 @@ impl Style {
 
         window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
 
+        let look = crate::fast::hover_look::take_next(window);
         let background_color = self.background.as_ref().and_then(Fill::color);
-        if background_color.is_some_and(|color| !color.is_transparent()) {
+        if let Some(look) = &look {
+            look.paint_background(self, bounds, corner_radii, window);
+        } else if background_color.is_some_and(|color| !color.is_transparent()) {
             let mut border_color = match background_color {
                 Some(color) => match color.tag {
                     BackgroundTag::Solid
@@ -751,7 +754,9 @@ impl Style {
 
         crate::fast::rounded_clip::paint_children(self, bounds, window, cx, continuation);
 
-        if self.is_border_visible() {
+        if let Some(look) = &look {
+            look.paint_border(self, bounds, corner_radii, window);
+        } else if self.is_border_visible() {
             let border_widths = self.border_widths.to_pixels(rem_size);
             let mut background = self.border_color.unwrap_or_default();
             background.a = 0.;

@@ -20,12 +20,12 @@ use crate::{
     Account, Says, all_doing,
     doing::{Doing, when_doing},
     own_folder,
-    windows::window_used_last,
+    windows::has_home_window,
 };
 
 type Then = Rc<dyn Fn(&mut App)>;
 
-/// What it is about. People can turn each of them off on a computer.
+/// What it is about. People can turn each of them off on a computer, except for the last one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveAbout {
@@ -35,6 +35,8 @@ pub enum LiveAbout {
     Screenshots,
     /// The verification codes that other services send by mail.
     Codes,
+    /// That others see where this person is.
+    Location,
 }
 
 /// What stands in front of it.
@@ -76,8 +78,8 @@ pub struct Live {
     pub deeds: Vec<Deed>,
     /// A file that it stands for, to be dragged into another program.
     pub file: Option<PathBuf>,
-    /// The windows of the app say it as well, so it is only there while none is open.
-    pub only_without_window: bool,
+    /// Home says it as well, so it is only there while that is not open.
+    pub only_without_home: bool,
 }
 
 impl Live {
@@ -101,7 +103,7 @@ impl Live {
             open: Rc::new(open),
             deeds: vec![],
             file: None,
-            only_without_window: false,
+            only_without_home: false,
         }
     }
 }
@@ -196,8 +198,8 @@ pub fn close_live(id: &SharedString, cx: &mut App) {
 
 /// Everything that there is to see right now, the oldest first.
 pub fn all_live(cx: &App) -> Vec<Shown> {
-    let has_windows = window_used_last(cx).is_some();
-    let is_seen = |shown: &&Shown| !(has_windows && shown.live.only_without_window);
+    let has_home = has_home_window(cx);
+    let is_seen = |shown: &&Shown| !(has_home && shown.live.only_without_home);
     cx.global::<All>().shown.iter().filter(is_seen).cloned().collect()
 }
 
@@ -243,7 +245,11 @@ fn file(cx: &App) -> Option<PathBuf> {
 
 fn follow_doing(cx: &mut App) {
     let now = all_doing(cx);
-    let is_over = |shown: &Shown| shown.live.only_without_window && !now.iter().any(|doing| shown.live.id == doing.id);
+    let is_over = |shown: &Shown| {
+        shown.live.about == LiveAbout::Progress
+            && shown.live.only_without_home
+            && !now.iter().any(|doing| shown.live.id == doing.id)
+    };
     if cx.global::<All>().shown.iter().any(is_over) {
         cx.global_mut::<All>().shown.retain(|shown| !is_over(shown));
     }
@@ -257,7 +263,7 @@ fn follow_doing(cx: &mut App) {
             short: share.map_or_else(|| "…".into(), |share| format!("{:.0} %", share * 100.).into()),
             large_for: Duration::from_secs(4),
             stays: true,
-            only_without_window: true,
+            only_without_home: true,
             ..Live::new(id, LiveAbout::Progress, Front::Share(share), Says::openly(name, words), move |cx| open(cx))
         };
         show_live(live, cx);

@@ -4,20 +4,22 @@
 #   marks paint sizes form places
 #
 # Shapes in ink and accent are the icon in lines, which every icon has. Shapes in one of the colors below are the same icon
-# painted, for things that are also shown large.
+# painted, for things that are also shown large. "on green" is the tile that a thing has as the icon of an app. What comes
+# after it lies on that tile, whose edges are those of the grid. Without anything there, the painted version turns to glass.
 #
 # marks:  ^ in front, with a shadow or a gap   ! filled   * holds the rest and gets a breath of the accent color
-# paint:  ink and accent for lines, or one of the colors below
+# paint:  ink and accent for lines, or one of the colors below. On a tile also glass, mist and pane, which let more and
+#         more of what is behind them through, and hole, where the tile shows
 # sizes:  @20 only from 20 pixels on, @-20 only below, w1.32 the width of a colored line
 # forms:  line and shape x,y~round ...   rect x,y x,y round   circle x,y radius   arc x,y radius from to
 #         curve and blob x,y and then three points for each curve   spark x,y radius   gear x,y radius teeth
 #         rays x,y from to count
 #
-# To see them: cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 home calendar
+# To see them: cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 home calendar --app default
 
 # Colors go from the top left to the bottom right. The thing itself is blue, what is behind or beside it is sky, and small
 # parts are deep. Frames and metal are grey. Amber is light, warmth and a warning, red is love and danger, and green is
-# done and growing. Nothing else gets a color.
+# done and growing. Nothing else gets a color. Pink and land are only for tiles.
 = blue #3fa9ff #0a6ff2
 = deep #1a78e0 #0b479f
 = sky #b4dfff #6dbcff
@@ -32,7 +34,8 @@
 = pink #ff7d9b #fb2f5d
 = land #d5f2c4 #b3e29b
 
-# The tiles of apps, from the top to the bottom.
+# The tiles of apps, from the top to the bottom: the colors of macOS by the names that Apple has for them, as light as its
+# icons are above and as deep as they are below.
 ~ red #ff6961 #ed2939
 ~ orange #ffa552 #f77a0c
 ~ yellow #ffd83d #f9b400
@@ -468,7 +471,7 @@ archive: archive-box
   deep shape 3,7 21,7 21,21~1.8 3,21~1.8
   ^blue rect 1.5,3 22.5,8.5 1.15
   white w1.67 line 9.5,12.5 14.5,12.5
-  on orange
+  on brown
 
 # ---------------------------------------------------------------- devices
 
@@ -827,7 +830,7 @@ plug: socket outlet plug-zap
   slate w1.9 line 15.5,2 15.5,8
   slate w1.9 line 12,16 12,22.5
   ^blue shape 4.5,7~0.7 19.5,7~0.7 19.5,18~7 4.5,18~7
-  on gray
+  on teal
 leaf: eco vegan nature
   *ink blob 20,4 21,11.5 19,18.5 11.5,18.5 7.5,18.5 4.8,16 4.8,12.5 4.8,6.5 12.5,6.8 20,4
   accent curve 3.5,21 5.5,16.5 9.5,13 14,11
@@ -1996,6 +1999,7 @@ vote: poll survey ballot
 add: plus new create
   ink line 12,5 12,19
   ink line 5,12 19,12
+  on blue
 minus: minimize window-minimize remove subtract
   ink line 5,12 19,12
 close: x cancel window-close
@@ -2050,6 +2054,7 @@ apps: all-apps app-launcher
   sky rect 13,2.5 21.5,11 2.6
   sky rect 2.5,13 11,21.5 2.6
   deep rect 13,13 21.5,21.5 2.6
+  on gray
 menu:
   ink line 4,6 20,6
   accent line 4,12 20,12
@@ -2079,7 +2084,7 @@ refresh: refresh-cw refresh-ccw rotate-cw sync reload
   accent line 19,3.5 19,8~0.4 14.5,8
   ink arc 12,12 8 10 145
   ink line 5,20.5 5,16~0.4 9.5,16
-  on mint
+  on gray
 repeat: repeat-2 recurring
   accent line 4,11 4,6~3 20,6
   accent line 17,3 20,6~0.4 17,9
@@ -2101,7 +2106,7 @@ history: rotate-ccw-clock earlier-versions
   ink arc 12,12 8.5 -150 150
   ink line 4,3.5 4,8~0.4 8.5,8
   accent line 12,7.5 12,12~0.3 15,14
-  on blue
+  on indigo
 send: send-horizontal
   *ink shape 4,4~1 21,12~0.8 4,20~1 6.5,12~0.5
   accent line 6.5,12 13,12
@@ -2201,6 +2206,7 @@ format: type font formatting
   ink line 6,16 12,3.5~0.6 18,16
   ink line 8.2,11.8 15.8,11.8
   accent line 5,20.5 19,20.5
+  on indigo
 bold:
   ink line 7.5,12 7.5,4.5~0.8 15.5,4.5~3.7 15.5,12~3.7 7.5,12~0.4 7.5,19.5~0.8 17,19.5~3.7 17,12~3.7 13,12
 italic:
@@ -2281,11 +2287,13 @@ edit: pencil pen pencil-line write
 compose: square-pen new-message
   ink line 11,4 4,4~2.5 4,20~2.5 20,20~2.5 20,13
   *accent shape 18.5,2.5~1.5 21.5,5.5~1.5 13,14 9.5,14.5~0.5 10,11
+  on blue
 text-size: a-large-small font-size
   ink line 2.5,18.5 7.75,5 13,18.5
   ink line 4.45,13.6 11.05,13.6
   *accent line 14.5,18.5 18,9.5 21.5,18.5
   *accent line 15.7,15.5 20.3,15.5
+  on blue
 rename: text-cursor-input text-cursor
   *ink line 13,7 3,7~2 3,17~2 13,17
   ink line 20,7 21,7~1.5 21,17~1.5 20,17
@@ -2318,7 +2326,7 @@ download: cloud-download import save-as
   accent line 12,4 12,15
   accent line 7,10 12,15~0.4 17,10
   ink line 4,16 4,20~2.5 20,20~2.5 20,16
-  on blue
+  on green
 upload: cloud-upload export
   accent line 12,15 12,4
   accent line 7,9 12,4~0.4 17,9
@@ -2332,6 +2340,7 @@ folder-add: folder-plus new-folder
   *ink line 21,11 21,7.5~2 11.5,7.5~0.8 9,5~1 3,5~2 3,19~2 11,19
   accent line 18,14 18,20
   accent line 15,17 21,17
+  on blue
 properties: file-info circle-ellipsis about
   *ink circle 12,12 9
   !accent circle 12,8 1.5
@@ -2344,7 +2353,7 @@ link: link-2 chain
   ink line 11,7 7,7~5 3,7~5 3,17~5 7,17~5 11,17
   ink line 13,7 17,7~5 21,7~5 21,17~5 17,17~5 13,17
   accent line 8,12 16,12
-  on blue
+  on gray
 unlink: link-2-off
   ink line 9,7 7,7~5 3,7~5 3,17~5 7,17~5 9,17
   ink line 15,7 17,7~5 21,7~5 21,17~5 17,17~5 15,17
@@ -2462,6 +2471,7 @@ screen-share: cast
   ink line 8,21 16,21
   accent line 12,14 12,7.5
   accent line 9,10 12,7.5~0.3 15,10
+  on green
 print:
   ink line 7,8 7,3~0.6 17,3~0.6 17,8
   *ink line 7,17 5,17~2 3,17~2 3,8~2.5 21,8~2.5 21,17~2 17,17
@@ -2469,6 +2479,7 @@ print:
 crop:
   ink line 7,2.5 7,17~0.6 21.5,17
   accent line 2.5,7 17,7~0.6 17,21.5
+  on indigo
 rotate: rotate-cw-square turn
   *ink rect 4,10 15,21 2
   accent line 9,5 14,5~5 20,5~5 20,14
@@ -2485,6 +2496,7 @@ keyboard: shortcuts keys
   ink line 14,9 14.6,9
   ink line 18,9 18.6,9
   accent line 7,15 17,15
+  on gray
 terminal: square-terminal console command-line
   *ink rect 3,4 21,20 2.5
   accent line 7,9 10,12~0.4 7,15
@@ -2499,6 +2511,7 @@ at: at-sign mention
   accent circle 12,12 4
   ink line 16,8 16,13.5~2 20.5,15~2.5 20.5,12
   ink arc 12,12 8.5 60 360
+  on blue
 bookmark: read-later
   *ink shape 6,3~2 18,3~2 18,21~0.8 12,16.5~0.6 6,21~0.8
   on yellow

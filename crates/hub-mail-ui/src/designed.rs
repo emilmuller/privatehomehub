@@ -8,9 +8,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, Corners, CursorStyle, EventEmitter, FocusHandle, Global, HitboxBehavior, Hsla,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Rgba, Role,
-    SharedString, Window, canvas, div, point, px, size,
+    SharedString, Task, Window, canvas, div, point, px, size,
 };
-use hub_app::{Account, online};
+use hub_app::{Account, online, online_aside};
 use hub_client::{
     Session,
     protocol::mail::{Mail, MailPage},
@@ -181,7 +181,7 @@ impl Designed {
             is_sheet,
             sender,
             page: None,
-            coming: Some(Coming::new(cx)),
+            coming: (made != Made::Ahead).then(|| Coming::new(cx)),
             about: None,
             waits: true,
             is_ahead: made == Made::Ahead,
@@ -232,9 +232,14 @@ impl Designed {
         std::mem::take(&mut self.pieces).into_values().for_each(|image| cx.drop_image(image, None));
     }
 
+    /// Asks the hub for something. While nobody has opened it, nobody waits for that.
+    fn ask<T: Send + 'static>(&self, cx: &App, call: impl Future<Output = T> + Send + 'static) -> Task<T> {
+        if self.is_ahead { online_aside(cx, call) } else { online(cx, call) }
+    }
+
     fn load(&self, cx: &mut Context<Self>) {
         let (session, of) = (Account::session(cx), self.of);
-        let page = online(cx, async move {
+        let page = self.ask(cx, async move {
             match of {
                 Of::Mail(mail) => session.mail_page(mail).await,
                 Of::Draft(draft) => session.draft_original(draft).await,
@@ -279,7 +284,7 @@ impl Designed {
         let (done, mut all) = unbounded_channel::<()>();
         for number in 0..count {
             let (session, of, done) = (Account::session(cx), self.of, done.clone());
-            let picture = online(cx, async move {
+            let picture = self.ask(cx, async move {
                 match of {
                     Of::Mail(mail) => session.mail_picture(mail, number).await,
                     Of::Draft(draft) => session.draft_picture(draft, number).await,

@@ -589,8 +589,9 @@ async fn touch_piece(
     touch: Sent<screens::Touch>,
 ) -> Reply<screens::Look> {
     let Json(touch) = touch.map_err(ApiError::from)?;
-    let input = mine.account.books.call_input(id, "show", &call).await?.ok_or_else(ApiError::not_found)?;
-    let look = tools::touch(&mine.account, &input, touch, None).await?;
+    let shown = mine.account.books.call_and_extras(id, tools::SHOW, &call).await?;
+    let (input, extras) = shown.ok_or_else(ApiError::not_found)?;
+    let look = tools::touch(&mine.account, (&call, &input), &extras.elements, touch, None).await?;
     Ok(Json(look.ok_or_else(ApiError::not_found)?))
 }
 

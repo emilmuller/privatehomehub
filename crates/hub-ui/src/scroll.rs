@@ -18,7 +18,7 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Colors,
-    frame::{clear_of_frame, goes_behind, scroll_edge, went_behind},
+    frame::{clear_of_frame, goes_behind, scroll_edge, tools_veil},
     motion::OPEN,
 };
 
@@ -328,9 +328,11 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
         cx: &mut App,
     ) {
         let behind = self.behind(bounds, window, cx);
-        self.inside_mut().paint(id, inspector, with_more_above(bounds, behind), state, inside, window, cx);
+        let whole = with_more_above(bounds, behind);
+        self.inside_mut().paint(id, inspector, whole, state, inside, window, cx);
         if behind > px(0.) {
-            went_behind(-handle.offset().y, window, cx);
+            let tools = Bounds::new(whole.origin, size(whole.size.width, behind));
+            tools_veil(tools, -handle.offset().y, window, cx);
         } else if self.axis != ScrollbarAxis::Horizontal {
             scroll_edge(bounds, -handle.offset().y, window, cx);
         }
