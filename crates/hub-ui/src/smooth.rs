@@ -3,16 +3,19 @@
 //!
 //! What is in it has its full size from the first moment, so a click or a key never waits for the movement.
 
-use std::{cell::Cell, time::Instant};
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Display, Edges, ElementId, FlexDirection, GlobalElementId, InspectorElementId, LayoutId,
-    Length, Pixels, Size, Style, Window, div, point, px, relative,
+    Length, Pixels, Pose, Size, Style, Window, div, point, posed, px, relative,
 };
 
 use crate::{
-    motion::{FOLD, settle},
+    motion::{Glide, Moving, ROOM, USUAL},
     pull::pulls,
 };
 
@@ -34,12 +37,14 @@ pub(crate) fn take_to_come() -> Pixels {
 /// Lays its children out below each other. Without any it has no height, so something that comes and goes has one of
 /// these around it that stays: `smooth("trouble").children(self.trouble.map(...))`.
 pub fn smooth(id: impl Into<ElementId>) -> Smooth {
-    Smooth { id: id.into(), gap: px(0.), is_folded: false, from_bottom: false, children: Vec::new() }
+    let id = id.into();
+    Smooth { id, gap: px(0.), glide: USUAL, is_folded: false, from_bottom: false, children: Vec::new() }
 }
 
 pub struct Smooth {
     id: ElementId,
     gap: Pixels,
+    glide: Glide,
     is_folded: bool,
     from_bottom: bool,
     children: Vec<AnyElement>,
@@ -49,6 +54,12 @@ impl Smooth {
     /// For a parent that has a gap between its children, which would show around nothing.
     pub fn in_gap(mut self, gap: Pixels) -> Self {
         self.gap = gap;
+        self
+    }
+
+    /// For lines of a list, which make room faster than the parts of a page.
+    pub(crate) fn as_list(mut self) -> Self {
+        self.glide = ROOM;
         self
     }
 
@@ -76,46 +87,49 @@ impl<K> Default for JustClosed<K> {
 }
 
 impl<K: PartialEq> JustClosed<K> {
+    /// Longer than anything takes to close.
+    const CLOSES: Duration = Duration::from_millis(800);
+
     pub fn add(&mut self, key: K) {
-        self.0.retain(|(_, since)| since.elapsed() < FOLD * 2);
+        self.0.retain(|(_, since)| since.elapsed() < Self::CLOSES);
         self.0.push((key, Instant::now()));
     }
 
     pub fn has(&self, key: &K) -> bool {
-        self.0.iter().any(|(closed, since)| closed == key && since.elapsed() < FOLD * 2)
+        self.0.iter().any(|(closed, since)| closed == key && since.elapsed() < Self::CLOSES)
     }
 }
 
 /// The width of the window, and how often something in it was made wider or narrower.
 type Room = (Pixels, usize);
 
+/// How high it is, and how it gets higher or lower.
 #[derive(Clone, Copy)]
-struct Glide {
+struct Height {
+    moving: Moving,
+    /// The height it began with.
     from: Pixels,
-    to: Pixels,
-    since: Instant,
     /// Whether it opens or closes, and does not only change.
     folds: bool,
     /// How much room there was. A window or a list that people make wider changes heights at once.
     room: Room,
 }
 
-impl Glide {
+impl Height {
     fn now(&self) -> Pixels {
-        let t = (self.since.elapsed().as_secs_f32() / FOLD.as_secs_f32()).min(1.);
-        self.from + (self.to - self.from) * settle(t)
+        px(self.moving.now()).max(px(0.))
+    }
+
+    fn to(&self) -> Pixels {
+        px(self.moving.target())
     }
 
     /// How much of it there is, when it comes from nothing or goes there.
     fn part(&self) -> f32 {
-        if self.is_there() || (self.from > px(0.) && self.to > px(0.)) {
-            return if self.to > px(0.) { 1. } else { 0. };
+        if !self.moving.moves() || (self.from > px(0.) && self.to() > px(0.)) {
+            return if self.to() > px(0.) { 1. } else { 0. };
         }
-        self.now() / self.from.max(self.to)
-    }
-
-    fn is_there(&self) -> bool {
-        self.from == self.to || self.since.elapsed() >= FOLD
+        (self.now() / self.from.max(self.to())).clamp(0., 1.)
     }
 }
 
@@ -156,30 +170,37 @@ impl Element for Smooth {
         cx: &mut App,
     ) -> (LayoutId, Laid) {
         let before = MOVING.get();
-        let glide = id.and_then(|id| {
-            window.with_element_state(id, |glide: Option<Option<Glide>>, _| {
-                let glide = glide.flatten();
-                (glide, glide)
+        let height = id.and_then(|id| {
+            window.with_element_state(id, |height: Option<Option<Height>>, _| {
+                let height = height.flatten();
+                (height, height)
             })
         });
-        let glide = glide.filter(|glide| glide.room == room(window, cx) && !cx.reduce_motion());
-        let moving = glide.is_some_and(|glide| !glide.is_there());
-        if self.is_folded && !moving && glide.is_none_or(|glide| glide.to == px(0.)) {
+        let height = height.filter(|height| height.room == room(window, cx) && !cx.reduce_motion());
+        let moving = height.is_some_and(|height| height.moving.moves());
+        if self.is_folded && !moving && height.is_none_or(|height| height.to() == px(0.)) {
             self.children.clear();
         }
         let is_empty = self.children.is_empty();
-        let mut inside =
-            div().flex().flex_col().flex_none().w_full().children(self.children.drain(..)).into_any_element();
+        // What comes or goes also fades.
+        let clear = height.filter(|height| moving && height.folds).map_or(1., |height| height.part());
+        let inside = div().flex().flex_col().flex_none().w_full().children(self.children.drain(..));
+        let inside = inside.when(clear < 1., |this| this.opacity(clear));
+        // What closes stays until it's covered. Everything else is gone already when this gets to know, and still fades.
+        let mut inside = match self.is_folded || is_empty {
+            true => inside.into_any_element(),
+            false => posed("inside", inside).goes_from_within(Pose::AWAY, self.glide).into_any_element(),
+        };
         let place = inside.request_layout(window, cx);
         let moves_inside = MOVING.get() > before;
         // Something inside that glides takes this one along.
-        let held = glide.filter(|_| moving || !moves_inside).map(|glide| glide.now());
+        let held = height.filter(|_| moving || !moves_inside).map(|height| height.now());
         if moving {
             MOVING.set(MOVING.get() + 1);
             window.request_animation_frame();
         }
-        let part = match glide.filter(|_| held.is_some()) {
-            Some(glide) => glide.part(),
+        let part = match height.filter(|_| held.is_some()) {
+            Some(height) => height.part(),
             None if is_empty => 0.,
             None => 1.,
         };
@@ -210,18 +231,19 @@ impl Element for Smooth {
         let mut folds = true;
         if let Some(id) = id {
             let starts;
-            (starts, folds) = window.with_element_state(id, |glide: Option<Option<Glide>>, _| {
-                let still = Glide { from: wanted, to: wanted, since: Instant::now(), folds: false, room };
-                let next = match glide.flatten() {
-                    Some(glide) if laid.held && (glide.to - wanted).abs() > THERE => {
+            (starts, folds) = window.with_element_state(id, |height: Option<Option<Height>>, _| {
+                let next = match height.flatten() {
+                    Some(mut height) if laid.held && (height.to() - wanted).abs() > THERE => {
                         let from = bounds.size.height;
-                        let folds = from <= THERE || wanted <= THERE || (glide.folds && !glide.is_there());
-                        Glide { from, to: wanted, folds, ..still }
+                        height.folds = from <= THERE || wanted <= THERE || (height.folds && height.moving.moves());
+                        height.from = from;
+                        height.moving.send(wanted.into(), self.glide, cx);
+                        height
                     }
-                    Some(glide) if laid.held => glide,
-                    _ => still,
+                    Some(height) if laid.held => height,
+                    _ => Height { moving: Moving::at_rest(wanted.into()), from: wanted, folds: false, room },
                 };
-                ((next.from != next.to && !next.is_there(), next.folds), Some(next))
+                ((next.moving.moves(), next.folds), Some(next))
             });
             if starts || laid.moving {
                 TO_COME.set(TO_COME.get() + wanted - bounds.size.height);

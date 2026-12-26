@@ -10,9 +10,9 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, ExternalDragPayload,
-    FileDragPaths, Font, FontWeight, Global, MouseButton, ObjectFit, Pixels, SharedString, Task, TextRun, WeakEntity,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, font, img, point, px, size,
+    AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, ExternalDragPayload, FileDragPaths, Font,
+    FontWeight, Global, MouseButton, ObjectFit, Pixels, SharedString, Task, TextRun, WeakEntity, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, font, img, point, px, size,
 };
 use hub_app::{
     Deed, Front, Line, Live, Shown, all_live, close_live, end_live, is_test_copy, on_live, reveals, when_live,
@@ -20,7 +20,7 @@ use hub_app::{
 use hub_ui::{
     ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Style, StyledText, drag_picture, floating_sheet,
     glides, hide_from_captures, high, is_screen_taken, keep_on_top,
-    motion::{ARRIVE, Leaving, mix, settle, spring},
+    motion::{ALERT_GOES, Appears, Moving, USUAL, follow, mix},
     never_take_keys, progress_ring, remove_system_shadow, screen_in_use, see_through, share_ring, take_clicks_in,
     window_options,
 };
@@ -145,7 +145,8 @@ struct Pill {
     over: Option<Instant>,
     /// Until when it stays large because the pointer was there.
     held: Option<Instant>,
-    leaving: Option<Leaving>,
+    /// How far it has gone, once there is nothing in it any more.
+    leaving: Option<Moving>,
     /// Where clicks are for the pill, which includes its shadow.
     takes_clicks: Option<Bounds<Pixels>>,
     _follows: Follows,
@@ -169,7 +170,7 @@ impl Pill {
     fn follow(&mut self, is_seen: bool, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if !is_seen {
-            self.leaving.get_or_insert_with(Leaving::now);
+            self.leaving.get_or_insert_with(|| Moving::begins(ALERT_GOES));
             return;
         }
         self.leaving = None;
@@ -365,13 +366,15 @@ impl Render for Pill {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let left = match self.leaving {
             None => 1.,
-            Some(leaving) => leaving.left(window, cx).unwrap_or_else(|| {
-                window.defer(cx, |window, cx| {
-                    window.remove_window();
-                    cx.global_mut::<There>().pill = None;
-                });
-                0.
-            }),
+            Some(leaving) => {
+                if leaving.is_there(cx) {
+                    window.defer(cx, |window, cx| {
+                        window.remove_window();
+                        cx.global_mut::<There>().pill = None;
+                    });
+                }
+                1. - leaving.at(window, cx)
+            }
         };
         if self.leaving.is_none() {
             self.all = all_live(cx);
@@ -387,9 +390,9 @@ impl Render for Pill {
         }
 
         let count = self.rows.len().max(1);
-        let large = spring("large", if is_large { 1. } else { 0. }, window, cx);
-        let rows_height = spring("height", row_height() * count as f32, window, cx);
-        let small_width = spring("small", small_width, window, cx);
+        let large = follow("large", f32::from(is_large), USUAL, window, cx);
+        let rows_height = follow("height", row_height() * count as f32, USUAL, window, cx);
+        let small_width = follow("small", small_width, USUAL, window, cx);
         let bottom = window.viewport_size().height - FLOATING_SHADOW;
         let middle = window.viewport_size().width / 2.;
         let place = |width: f32, height: f32| Bounds {
@@ -430,11 +433,7 @@ impl Render for Pill {
             .size_full()
             .font_family(style.text_font.clone())
             .text_color(style.colors.text)
-            .child(div().size_full().relative().opacity(left).top(px(8. * (1. - left))).child(card).with_animation(
-                "comes",
-                Animation::new(ARRIVE).with_easing(settle),
-                move |this, t| if t < 1. { this.opacity(t).top(px(18. * (1. - t))) } else { this },
-            ))
+            .child(div().size_full().relative().opacity(left).child(card).alerts("comes"))
             .child(glides())
     }
 }

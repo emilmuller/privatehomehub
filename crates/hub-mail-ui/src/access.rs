@@ -1,14 +1,14 @@
 //! How much the assistant may do with each mailbox, and whom it may write to without asking.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnimationExt, AnyElement, App, Context, Entity, SharedString, SpringAnimation, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, HomeAssistant, Loaded, failure, online};
 use hub_client::protocol::{
     ai::Permission,
     mail::{MailAccess, Mailbox, MailboxDetails, SENDS_TO},
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, Notice, Segmented, StyledText, Tone, close_dialog, dialog_content, motion::GLIDE,
+    ActiveStyle, Button, Icon, Notice, Segmented, StyledText, Tone, close_dialog, dialog_content, motion::Appears,
     open_dialog, row, smooth,
 };
 use uuid::Uuid;
@@ -42,13 +42,8 @@ pub fn choice(
         let may = now >= *needs;
         let sign = |icon: Icon, name: &'static str, is_shown: bool| {
             let color = if is_shown && may { c.accent_text } else { c.text_disabled };
-            let light = SpringAnimation::new(GLIDE).to(if is_shown { 1.0_f32 } else { 0. });
             let id = SharedString::from(format!("{id}-{index}-{name}"));
-            div()
-                .absolute()
-                .inset_0()
-                .child(icon.size(px(16.)).text_color(color))
-                .with_spring(id, light, |this, t| this.opacity(t.clamp(0., 1.)))
+            div().absolute().inset_0().child(icon.size(px(16.)).text_color(color)).shown(id, is_shown)
         };
         div()
             .flex()
