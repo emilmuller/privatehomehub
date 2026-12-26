@@ -326,7 +326,7 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             None
         }
         Back::Schedule { id } => {
-            stayed = usize::from(!timer::remove(account, id).await?);
+            stayed = usize::from(!timer::unplan(account, id).await?);
             None
         }
         Back::RenameFile { id, name, now } => {

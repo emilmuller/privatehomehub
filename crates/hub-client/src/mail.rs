@@ -112,6 +112,12 @@ impl Session {
         Ok(response.bytes().await?.to_vec())
     }
 
+    /// The logo of a company that wrote to this person, see [`Party::picture`].
+    pub async fn mail_logo(&self, logo: Uuid) -> Result<Vec<u8>, Error> {
+        let response = self.send(Method::GET, &format!("/mail/logos/{logo}"), |request| request).await?;
+        Ok(response.bytes().await?.into())
+    }
+
     /// The mail that goes out below a draft, as whoever gets it sees it.
     pub async fn draft_original(&self, draft: Uuid) -> Result<MailPage, Error> {
         self.get(&format!("/mail/drafts/{draft}/original")).await

@@ -286,7 +286,7 @@ impl Job for SendMessage {
             }
             (Err(error), waits) => {
                 if let Some(waits) = waits {
-                    timer::remove(&work.account, waits.id).await?;
+                    timer::unplan(&work.account, waits.id).await?;
                 }
                 Err(error.into())
             }
@@ -316,6 +316,7 @@ async fn wait_for_answer(work: &Work, way: &Way, question: &str, answer: &Answer
         model: None,
         project: None,
         asked_in: None,
+        part_of: None,
     };
     Ok(timer::create(&work.account, new, Some(work.talk.shown.id)).await?)
 }

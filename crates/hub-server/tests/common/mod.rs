@@ -1,6 +1,7 @@
 //! A complete hub in a temporary folder.
 #![allow(dead_code, reason = "not every test needs everything")]
 
+pub mod companies;
 pub mod friends;
 pub mod model;
 pub mod people;
@@ -146,6 +147,8 @@ pub fn config(data: &Path, listen: &str) -> Config {
         updates_from: None,
         kept: false,
         weather_service: None,
+        // Nobody answers there, so that no test asks a real website.
+        logo_service: Some("http://127.0.0.1:9".into()),
         sign_in_service: None,
         issue_service: None,
         mail_service: None,
