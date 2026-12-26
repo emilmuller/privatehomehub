@@ -1,20 +1,24 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, App, Context, Entity, Subscription, Task, Window, div};
 use hub_app::{
-    Account, HomeLocation, HubIs, StaysOn, connection_line, follow_window, frame_on, keep_screen_on, online,
+    Account, HomeBackground, HomeLocation, HubIs, StaysOn, connection_line, follow_window, frame_on, keep_screen_on, online,
     remember_window,
 };
+use hub_client::protocol::background::Background;
 use hub_ui::{
     Backdrop, Style, ground_for,
     motion::{ARRIVE, PAGE, Rise, settle},
     over_photo, set_night, set_title, show_window_menu,
 };
 
+use uuid::Uuid;
+
 use crate::{
     desk, drives,
     home::Home,
     look,
     remember::{self, WayIn},
+    sign_in_photo,
     welcome::{Arrival, Welcome},
 };
 
@@ -26,6 +30,8 @@ pub struct Desktop {
     behind_us: Option<Entity<Welcome>>,
     /// While Home fills the screen, because somebody has it hanging in the kitchen.
     stays_on: Option<StaysOn>,
+    /// Reads the photo for the sign-in, once for everybody who has to sign in.
+    at_the_door: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -46,8 +52,9 @@ impl Desktop {
         subscriptions.push(cx.observe_global::<HubIs>(|_, cx| cx.notify()));
         let is_in = Account::is_in(cx);
         let backdrop = cx.new(|cx| Backdrop::new(window, cx));
+        let has_scene = if is_in { look::is_scene_on_home(cx) } else { chosen_photo(cx).is_none() };
         // It would only be there for a moment.
-        if !look::is_earth_on_home(cx) {
+        if !has_scene {
             backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx));
         }
         let stage = if is_in {
@@ -58,7 +65,7 @@ impl Desktop {
             // Whoever stays signed in is inside before they would see any of it.
             cx.observe_in(&welcome, window, |this, welcome, window, cx| {
                 if !welcome.read(cx).may_walk_in() && matches!(this.stage, Stage::Welcome(_)) {
-                    this.backdrop.update(cx, |backdrop, cx| backdrop.show_earth(window, cx));
+                    this.show_at_the_door(window, cx);
                     if desk::is_hidden(cx) {
                         cx.defer(desk::show_door);
                     }
@@ -68,7 +75,7 @@ impl Desktop {
             set_night(true, cx);
             Stage::Welcome(welcome)
         };
-        Self { backdrop, stage, behind_us: None, stays_on: None, _subscriptions: subscriptions }
+        Self { backdrop, stage, behind_us: None, stays_on: None, at_the_door: None, _subscriptions: subscriptions }
     }
 
     fn home(backdrop: &Entity<Backdrop>, window: &mut Window, cx: &mut Context<Self>) -> Entity<Home> {
@@ -110,8 +117,37 @@ impl Desktop {
         let welcome = cx.new(|cx| Welcome::new(arrival, ready, window, cx));
         cx.subscribe_in(&welcome, window, Self::come_in).detach();
         self.stage = Stage::Welcome(welcome);
-        self.backdrop.update(cx, |backdrop, cx| backdrop.leave(window, cx));
+        let chosen = chosen_photo(cx);
+        self.backdrop.update(cx, |backdrop, cx| backdrop.leave(chosen, window, cx));
+        self.at_the_door = None;
+        self.show_at_the_door(window, cx);
         cx.notify();
+    }
+
+    /// Shows the background of whoever was here last, now that somebody has to sign in.
+    fn show_at_the_door(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.at_the_door.is_some() {
+            return;
+        }
+        let Some(photo) = sign_in_photo::load(cx) else {
+            return self.backdrop.update(cx, |backdrop, cx| backdrop.show_scene(window, cx));
+        };
+        self.at_the_door = Some(cx.spawn_in(window, async move |this, cx| {
+            let photo = photo.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if matches!(this.stage, Stage::Welcome(_)) {
+                    this.backdrop.update(cx, |backdrop, cx| backdrop.show(photo, window, cx));
+                }
+            });
+        }));
+    }
+}
+
+/// The photo of their own that whoever was here last has as the background.
+fn chosen_photo(cx: &App) -> Option<Uuid> {
+    match HomeBackground::get(cx) {
+        Background::Photo(photo) => Some(photo),
+        Background::PhotoOfTheDay | Background::Scene(_) => None,
     }
 }
 

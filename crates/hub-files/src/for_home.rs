@@ -1,14 +1,15 @@
-//! The photo that Home can show. It is one thing among all others there.
+//! What is behind Home, and a photo as one thing among all others there.
 
 use hub_front::{Offer, Offers, Worth};
 use hub_notice::{Answer, Asked};
 use hub_protocol::{
     Audience,
+    background::Background,
     front::{HomeKind, HomeSize},
 };
-use jiff::ToSpan;
+use jiff::{ToSpan, civil::Date};
 
-use crate::{Files, Result};
+use crate::{Files, Result, Viewer};
 
 /// The same as in [`home_photos`](crate::home_photos), which chooses the photo itself.
 const AROUND: i64 = 3;
@@ -19,19 +20,42 @@ impl Offers for Files {
     }
 
     fn offers<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Offer>> {
-        Box::pin(async { Ok(self.for_home(asked).await.map_err(|error| error.to_string())?.into_iter().collect()) })
+        Box::pin(async { self.for_home(asked).await.map_err(|error| error.to_string()) })
     }
 }
 
 impl Files {
-    async fn for_home(&self, asked: &Asked) -> Result<Option<Offer>> {
+    async fn for_home(&self, asked: &Asked) -> Result<Vec<Offer>> {
         let viewer = self.viewer(asked.user, asked.person, false).await?;
-        let offer = Offer::new(HomeKind::Photo, "Photo", &[HomeSize::Background, HomeSize::Medium, HomeSize::Large]);
-        if let Some((_, at)) = self.kept_on_home(viewer.user).await? {
-            let offer = offer.chosen_at(Some(at)).facts("A photo that they chose");
-            return Ok(Some(offer.worth(Worth::Usual, "You chose this photo")));
-        }
-        let today = asked.today();
+        let (background, since) = self.background_since(viewer.user).await?;
+        let behind = |worth, why: &str, facts: &str| {
+            let offer = Offer::new(HomeKind::Background, "Background", &[HomeSize::Background]);
+            offer.chosen_at(since).facts(facts).worth(worth, why)
+        };
+        let photo = Offer::new(HomeKind::Photo, "Photo", &[HomeSize::Medium, HomeSize::Large]);
+        let kept = self.kept_on_home(viewer.user).await?.map(|(_, at)| {
+            photo.clone().chosen_at(Some(at)).facts("A photo that they chose").worth(Worth::Usual, "You chose this photo")
+        });
+        let best = self.best_photo(&viewer, asked.today()).await?;
+        // One photo is enough, unless they keep one themselves.
+        let (behind, photo) = match (background, best) {
+            (Background::Scene(scene), best) => {
+                let photo = best.map(|(worth, why)| photo.facts(why).worth(worth, why));
+                (behind(Worth::Usual, "You chose this background", scene.about()), photo)
+            }
+            (Background::Photo(_), _) => {
+                (behind(Worth::Usual, "You chose this background", "A photo that they chose"), None)
+            }
+            (Background::PhotoOfTheDay, Some((worth, why))) => (behind(worth, why, why), None),
+            (Background::PhotoOfTheDay, None) => {
+                (behind(Worth::Little, "Shown when there's no photo", "The earth from space, as it looks right now"), None)
+            }
+        };
+        Ok([Some(behind), kept.or(photo)].into_iter().flatten().collect())
+    }
+
+    /// Whether there are photos that everyone at home may see, and what is worth a look about them.
+    async fn best_photo(&self, viewer: &Viewer, today: Date) -> Result<Option<(Worth, &'static str)>> {
         let days: Vec<String> =
             (-AROUND..=AROUND).map(|days| today.saturating_add(days.days()).strftime("%m%d").to_string()).collect();
         // Whether there is any, and whether there are some from these days of an earlier year.
@@ -48,10 +72,10 @@ impl Files {
         .bind(i32::from(today.year()))
         .fetch_one(&self.0.pool)
         .await?;
-        let (worth, why) = match is_from_earlier {
+        let best = match is_from_earlier {
             true => (Worth::Useful, "There are photos from this week in earlier years"),
             false => (Worth::Usual, "One of your best photos"),
         };
-        Ok(is_any.then(|| offer.facts(why).worth(worth, why)))
+        Ok(is_any.then_some(best))
     }
 }

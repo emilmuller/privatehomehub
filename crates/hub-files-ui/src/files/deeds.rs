@@ -8,7 +8,7 @@ use gpui_kit::{
     App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, WeakEntity, Window, div,
     px,
 };
-use hub_app::{Account, DraggedFiles, ToShare, ask_folder, can_undo, failure, gone, hide_shared, online, open, share};
+use hub_app::{Account, DraggedFiles, HomeBackground, ToShare, ask_folder, can_undo, failure, gone, hide_shared, online, open, share};
 use hub_client::{
     Error, Session,
     protocol::{ChangeFile, Destination, File, FileKind, NewFolder, homes::FILES},
@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::{Explorer, Renaming, keys::keys, open_document, places::Where, things};
 use crate::{
-    on_home::{self, show_on_home},
+    on_desktop::{has_widget, show_on_desktop},
     pictures::open_elsewhere,
     uploads::Target,
 };
@@ -49,7 +49,9 @@ pub enum Deed {
     Share,
     /// Takes what another home shares off the pages here.
     Dismiss,
-    OnHome,
+    Background,
+    /// In the photo widget.
+    OnDesktop,
     /// Photos in a folder are not among the photos, or are again.
     OutOfPhotos,
     IntoPhotos,
@@ -60,7 +62,7 @@ pub enum Deed {
 }
 
 impl Deed {
-    pub fn looks(self, cx: &App) -> (Icon, &'static str, &'static str) {
+    pub fn looks(self) -> (Icon, &'static str, &'static str) {
         match self {
             Self::Preview => (Icon::Eye, "Preview", "Space"),
             Self::Open => (Icon::File, "Open", "Enter"),
@@ -78,10 +80,8 @@ impl Deed {
             Self::Rename => (Icon::Named("rename"), "Rename", "F2"),
             Self::Share => (Icon::Named("share"), "Share", ""),
             Self::Dismiss => (Icon::Named("eye-off"), "Hide", "Delete"),
-            Self::OnHome => {
-                let (icon, name) = on_home::offer(cx);
-                (icon, name, "")
-            }
+            Self::Background => (Icon::Named("wallpaper"), "Set as background", ""),
+            Self::OnDesktop => (Icon::Named("computer"), "Show on desktop", ""),
             Self::OutOfPhotos => (Icon::Named("eye-off"), "Hide from Photos", ""),
             Self::IntoPhotos => (Icon::Photos, "Show in Photos", ""),
             Self::About => (Icon::Named("properties"), "Details", "Alt+Enter"),
@@ -91,8 +91,8 @@ impl Deed {
         }
     }
 
-    pub fn picked(self, cx: &App) -> Picked {
-        let (icon, text, shortcut) = self.looks(cx);
+    pub fn picked(self) -> Picked {
+        let (icon, text, shortcut) = self.looks();
         let picked = Picked::from(text).icon(icon);
         let picked = if shortcut.is_empty() { picked } else { picked.keys(keys(shortcut)) };
         let first_of_group =
@@ -249,7 +249,10 @@ impl Explorer {
         }
         deeds.extend([Deed::Rename, Deed::Share]);
         match file.kind {
-            FileKind::Photo => deeds.push(Deed::OnHome),
+            FileKind::Photo => {
+                deeds.push(Deed::Background);
+                deeds.extend(has_widget(cx).then_some(Deed::OnDesktop));
+            }
             FileKind::Folder => deeds.push(if file.keep_out_of_photos { Deed::IntoPhotos } else { Deed::OutOfPhotos }),
             _ => {}
         }
@@ -357,7 +360,8 @@ impl Explorer {
                 self.choose_next(files, cx);
                 hide_shared(files.iter().map(|file| file.id).collect(), named(files), cx);
             }
-            (Deed::OnHome, [file, ..]) => show_on_home(file.id, cx),
+            (Deed::Background, [file, ..]) => HomeBackground::choose_photo(file.id, cx),
+            (Deed::OnDesktop, [file, ..]) => show_on_desktop(file.id, cx),
             (Deed::OutOfPhotos | Deed::IntoPhotos, [file, ..]) => self.keep_out(file, deed == Deed::OutOfPhotos, cx),
             (Deed::Trash, _) => self.trash(files, cx),
             (Deed::BringBack, _) => self.bring_back(files, cx),

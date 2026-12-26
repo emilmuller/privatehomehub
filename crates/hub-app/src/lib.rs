@@ -14,6 +14,7 @@
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers. While it does not, pages go on with what this computer kept of its answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
+//! - [`HomeBackground`] is the picture or the scene that somebody chose for behind it all.
 //! - [`OtherHomes`] are the homes of friends, and what each of them sees.
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
 //! - [`share`] asks who can see something, whatever it is.
@@ -34,6 +35,7 @@
 mod arranged;
 mod ask_files;
 mod audience;
+mod background;
 mod changed;
 mod doing;
 mod dragged;
@@ -74,6 +76,7 @@ pub use audience::{
     Circles, audiences, faces, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_whom, things_for,
     who_can_see,
 };
+pub use background::HomeBackground;
 pub use changed::{change_details, changed_things, told, turn_back};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
@@ -98,7 +101,7 @@ pub use nudge::{
     others_watch, reveals, take_back, tell_about, tells_about,
 };
 pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
-pub use own::{copies_of, forget_account, own_folder};
+pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind, kind_in_words};
 pub use relation::{Entered, Relation, ask_relation, your};

@@ -6,13 +6,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, Entity, Global, Pixels, SharedString};
 use hub_client::protocol::{
     Circle, Location, Me, Outside, Person, PersonSummary,
+    background::{BACKGROUND, Background},
     homes::{HOMES, HomeState, Homes, OtherHome},
     weather::{Conditions, Sky},
 };
 use hub_ui::{AssistantIcon, Icon, Place, Weather, set_place, set_weather};
 use uuid::Uuid;
 
-use crate::{Account, Circles, Loaded};
+use crate::{Account, Circles, HomeBackground, Loaded};
 
 /// Where the family lives.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -42,6 +43,7 @@ pub(crate) struct Facts {
     outside: Loaded<Outside>,
     people: Loaded<Vec<PersonSummary>>,
     assistant: Loaded<Person>,
+    background: Loaded<Background>,
     homes: Loaded<Homes>,
     circles: Loaded<Vec<Circle>>,
 }
@@ -224,6 +226,12 @@ impl TheFacts {
             );
             Loaded::follow(
                 cx,
+                &[BACKGROUND],
+                |this: &mut Facts| &mut this.background,
+                |session| async move { session.background().await },
+            );
+            Loaded::follow(
+                cx,
                 &[HOMES],
                 |this: &mut Facts| &mut this.homes,
                 |session| async move { session.homes().await },
@@ -265,6 +273,7 @@ impl TheFacts {
                 outside: Loaded::Loading,
                 people: Loaded::Loading,
                 assistant: Loaded::Loading,
+                background: Loaded::Loading,
                 homes: Loaded::Loading,
                 circles: Loaded::Loading,
             }
@@ -298,6 +307,9 @@ impl TheFacts {
                     cx.set_global(OtherHomes(homes));
                     cx.refresh_windows();
                 }
+            }
+            if let Some(background) = facts.read(cx).background.ready().copied() {
+                HomeBackground::learn(background, cx);
             }
             let Facts { me, location, outside, .. } = facts.read(cx);
             let (me, location, outside) = (me.ready().cloned(), location.ready().cloned(), outside.ready().cloned());

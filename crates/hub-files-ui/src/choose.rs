@@ -37,6 +37,8 @@ struct Choose {
     pictures: Entity<Pictures>,
     scroll: UniformListScrollHandle,
     done: Done,
+    /// Whether the first click is all there is to choose.
+    only_one: bool,
     _typing: Subscription,
 }
 
@@ -49,8 +51,30 @@ pub fn choose_photos(
     window: &mut Window,
     cx: &mut App,
 ) {
+    ask(title, chosen, Rc::new(done), false, window, cx);
+}
+
+/// Asks for a single photo, which a click chooses. A video is none.
+pub fn choose_one_photo(
+    title: impl Into<SharedString>,
+    done: impl Fn(WallPhoto, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let done = move |chosen: Vec<WallPhoto>, cx: &mut App| chosen.into_iter().for_each(|photo| done(photo, cx));
+    ask(title, Vec::new(), Rc::new(done), true, window, cx);
+}
+
+fn ask(
+    title: impl Into<SharedString>,
+    chosen: Vec<WallPhoto>,
+    done: Done,
+    only_one: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let make = move |window: &mut Window, cx: &mut App| {
-        let choose = cx.new(|cx| Choose::new(chosen, Rc::new(done), window, cx));
+        let choose = cx.new(|cx| Choose::new(chosen, done, only_one, window, cx));
         let focus = choose.read(cx).search.focus_handle(cx);
         Asked::focused(choose, focus)
     };
@@ -58,12 +82,18 @@ pub fn choose_photos(
 }
 
 impl Choose {
-    fn new(chosen: Vec<WallPhoto>, done: Done, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        chosen: Vec<WallPhoto>,
+        done: Done,
+        only_one: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Loaded::follow(
             cx,
             &["files"],
             |this: &mut Self| &mut this.newest,
-            async |session| Ok(session.photos_since(None, Some(NEWEST)).await?.photos),
+            move |session| async move { Ok(fitting(session.photos_since(None, Some(NEWEST)).await?.photos, only_one)) },
         );
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search, such as beach or snow"));
         let typing = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
@@ -73,7 +103,7 @@ impl Choose {
         });
         let pictures = Pictures::of(cx);
         let (newest, scroll) = (Loaded::Loading, UniformListScrollHandle::new());
-        Self { newest, found: None, search, searching: None, chosen, pictures, scroll, done, _typing: typing }
+        Self { newest, found: None, search, searching: None, chosen, pictures, scroll, done, only_one, _typing: typing }
     }
 
     /// Searches once somebody stops typing for a moment.
@@ -93,7 +123,8 @@ impl Choose {
             // Without an answer there is still what was there.
             let Ok(found) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
-                this.found = Some(Loaded::Ready(found.files.iter().filter_map(as_photo).collect()));
+                let found = found.files.iter().filter_map(as_photo).collect();
+                this.found = Some(Loaded::Ready(fitting(found, this.only_one)));
                 cx.notify();
             });
         }));
@@ -103,7 +134,11 @@ impl Choose {
         self.found.as_ref().unwrap_or(&self.newest)
     }
 
-    fn turn(&mut self, it: &WallPhoto, cx: &mut Context<Self>) {
+    fn turn(&mut self, it: &WallPhoto, window: &mut Window, cx: &mut Context<Self>) {
+        if self.only_one {
+            self.chosen = vec![it.clone()];
+            return self.done(window, cx);
+        }
         match self.chosen.iter().position(|chosen| chosen.id == it.id) {
             Some(at) => drop(self.chosen.remove(at)),
             None => self.chosen.push(it.clone()),
@@ -119,7 +154,7 @@ impl Choose {
         let inset = if place.is_some() { px(8.) } else { px(0.) };
         div()
             .id(it.id)
-            .role(Role::CheckBox)
+            .role(if self.only_one { Role::Button } else { Role::CheckBox })
             .aria_label(format!("Photo, {}", words::ago(it.taken_at)))
             .aria_selected(place.is_some())
             .relative()
@@ -128,7 +163,7 @@ impl Choose {
             .rounded(px(8.))
             .when(place.is_some(), |this| this.bg(c.selected_border))
             .hover(|this| this.opacity(0.9))
-            .on_click(cx.listener(move |this, _, _, cx| this.turn(&photo_of, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.turn(&photo_of, window, cx)))
             .child(div().absolute().inset(inset).child(photo(it, false, px(6.), 1., &self.pictures, window, cx)))
             .when(it.video, |this| {
                 let icon = Icon::Play.size(px(16.)).plain().text_color(white());
@@ -161,6 +196,11 @@ impl Choose {
         close_dialog(window, cx);
         cx.defer(move |cx| done(chosen, cx));
     }
+}
+
+fn fitting(mut photos: Vec<WallPhoto>, only_photos: bool) -> Vec<WallPhoto> {
+    photos.retain(|it| !(only_photos && it.video));
+    photos
 }
 
 impl Render for Choose {
@@ -197,12 +237,16 @@ impl Render for Choose {
         let done =
             Button::new("done", words).primary().on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let buttons = match self.only_one {
+            true => div().flex().justify_end().child(cancel).into_any_element(),
+            false => dialog_buttons(done, cancel, None, cx).into_any_element(),
+        };
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .child(Field::new(&self.search, "Search your photos").bare().icon(Icon::Search))
             .child(div().h(HIGH).w_full().child(grid))
-            .child(dialog_buttons(done, cancel, None, cx))
+            .child(buttons)
     }
 }

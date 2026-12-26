@@ -49,7 +49,7 @@ impl Home {
             }
             HomeKind::SetUp => SetUp::of(&thing.id).is_some(),
             HomeKind::Photo => self.photo.read(cx).words().is_some(),
-            HomeKind::House | HomeKind::Earth | HomeKind::Other => false,
+            HomeKind::House | HomeKind::Background | HomeKind::Other => false,
         }
     }
 
@@ -70,7 +70,7 @@ impl Home {
             HomeKind::House => hub_house_ui::on_home(room, cx),
             HomeKind::Screen => self.screen(&thing.id, room, cx),
             HomeKind::Photo => PhotoOfTheDay::framed(&self.photo, room, window, cx),
-            HomeKind::Day | HomeKind::Notice | HomeKind::SetUp | HomeKind::Earth | HomeKind::Other => None,
+            HomeKind::Day | HomeKind::Notice | HomeKind::SetUp | HomeKind::Background | HomeKind::Other => None,
         }
     }
 

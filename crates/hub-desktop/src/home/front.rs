@@ -369,7 +369,7 @@ mod tests {
         page.things.iter().map(|placed| placed.thing.kind).collect()
     }
 
-    use HomeKind::{Day, Earth, House, Notice, Photo, Upcoming, Weather};
+    use HomeKind::{Day, House, Notice, Photo, Upcoming, Weather};
     use HomeSize::{Background, Large, Medium, Small};
 
     #[test]
@@ -394,15 +394,15 @@ mod tests {
 
     #[test]
     fn what_somebody_asks_for_elsewhere_comes_at_once() {
-        let shown = page(vec![placed(Day, Large), placed(House, Small), placed(Photo, Background)], &[Earth, Weather]);
+        let shown = page(vec![placed(Day, Large), placed(House, Small), placed(Photo, Background)], &[HomeKind::Background, Weather]);
         let always = |kind, size| HomePlaced { wish: Wish { show: Some(true) }, ..placed(kind, size) };
-        let earth = always(Earth, Background);
-        let new = page(vec![placed(Day, Large), earth.clone()], &[House, Photo, Weather]);
+        let scene = always(HomeKind::Background, Background);
+        let new = page(vec![placed(Day, Large), scene.clone()], &[House, Photo, Weather]);
         let now = meanwhile(&shown, &[], &new);
-        assert_eq!(kinds(&now), [Day, House, Earth]);
-        let new = page(vec![placed(Day, Large), always(Weather, Small), earth], &[House, Photo]);
+        assert_eq!(kinds(&now), [Day, House, HomeKind::Background]);
+        let new = page(vec![placed(Day, Large), always(Weather, Small), scene], &[House, Photo]);
         let now = meanwhile(&now, &[(2, placed(Photo, Background))], &new);
-        assert_eq!(kinds(&now), [Day, Weather, House, Earth]);
+        assert_eq!(kinds(&now), [Day, Weather, House, HomeKind::Background]);
     }
 
     #[test]

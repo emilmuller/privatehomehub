@@ -8,6 +8,7 @@ pub mod activity;
 pub mod ai;
 pub mod apps;
 pub mod arrival;
+pub mod background;
 mod audience;
 mod away;
 mod bytes;

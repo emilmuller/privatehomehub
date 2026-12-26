@@ -195,8 +195,8 @@ pub const PARTS: [Part; 11] = [
     Part { tool: "use_house", about: "the devices in the house and plugins", names: &["house", "plugins"] },
     Part {
         tool: "use_app",
-        about: "the app itself: its pages, Home, notices, backups and where they are signed in",
-        names: &["app", "assistant", "home", "notices", "projects", "backups", "devices", "apps"],
+        about: "the app itself: its pages, Home, the background, notices, backups and where they are signed in",
+        names: &["app", "assistant", "home", "background", "notices", "projects", "backups", "devices", "apps"],
     },
 ];
 
@@ -671,9 +671,30 @@ pub static DEEDS: &[Deed] = &[
         "/photos/home",
         Mine,
         "{ photo: id | null }",
-        "Keeps one photo on the person's Home and in their photo widget. With null the hub chooses another one of the \
-         best every day, as usual. Whether there is a photo at all on Home, or the earth, or neither, is decided with \
-         home.wish for the things `photo` and `earth`.",
+        "Keeps one photo in the person's photo widget. With null the hub chooses another one of the best every day, as \
+         usual. For the picture behind everything on Home, use background.choose.",
+    ),
+    deed(
+        "background.get",
+        "GET",
+        "/background",
+        Looks,
+        "",
+        "The person's background: what is behind Home on a tablet on the wall, what they see when they sign in, and the \
+         wallpaper of their PC if they turned that on there.",
+    ),
+    deed(
+        "background.choose",
+        "PUT",
+        "/background",
+        Mine,
+        "{ kind: \"photo_of_the_day\" } | { kind: \"photo\", id: id of a photo } | { kind: \"scene\", id: \"earth\" | \
+         \"snowy-church\" | \"northern-lights\" | \"winter-forest\" | \"lofoten\" | \"udaipur\" | \"cherry-blossoms\" | \
+         \"beech-forest\" | \"moon\" | \"mars\" }",
+        "Chooses the person's background on all their devices. Something moves in every scene, such as falling snow. The \
+         photo of the day is one of the best photos that everyone at home can see, and another one every day. Anyone in \
+         the room can see it, so ask before you use a private photo. home.wish with the thing `background` hides it \
+         from Home.",
     ),
     deed(
         "home.page",

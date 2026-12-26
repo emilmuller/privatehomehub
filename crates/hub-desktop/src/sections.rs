@@ -43,6 +43,7 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
         "You",
         &[
             pages::APPEARANCE,
+            pages::BACKGROUND,
             pages::HOME_SCREEN,
             pages::CUSTOMIZE,
             pages::SECURITY,

@@ -9030,6 +9030,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-scenes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "glam",
+ "hub-earth",
+ "hub-extras",
+ "hub-gpu",
+ "hub-protocol",
+ "image",
+ "jiff 1.1.1",
+]
+
+[[package]]
 name = "hub-screens"
 version = "0.1.0"
 dependencies = [
@@ -9466,10 +9481,14 @@ dependencies = [
  "gpui-kit",
  "hub-earth",
  "hub-emoji",
+ "hub-extras",
  "hub-glass",
  "hub-gpu",
  "hub-icons",
+ "hub-protocol",
+ "hub-scenes",
  "hub-sky",
+ "hub-wallpaper",
  "image",
  "jiff 1.1.1",
  "mime_guess",
@@ -9552,6 +9571,22 @@ dependencies = [
  "tokio",
  "tracing",
  "zip",
+]
+
+[[package]]
+name = "hub-wallpaper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hub-extras",
+ "hub-gpu",
+ "hub-protocol",
+ "hub-scenes",
+ "image",
+ "jiff 1.1.1",
+ "tracing",
+ "tracing-subscriber",
+ "windows 0.62.2",
 ]
 
 [[package]]

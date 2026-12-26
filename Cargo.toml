@@ -113,6 +113,8 @@ hub-snapshot = { path = "crates/hub-snapshot" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-meaning = { path = "crates/hub-meaning" }
 hub-sky = { path = "crates/hub-sky" }
+hub-scenes = { path = "crates/hub-scenes" }
+hub-wallpaper = { path = "crates/hub-wallpaper" }
 hub-search = { path = "crates/hub-search" }
 hub-search-models = { path = "crates/hub-search-models" }
 hub-astronomy = { path = "crates/hub-astronomy" }

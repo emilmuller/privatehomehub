@@ -1,0 +1,114 @@
+//! The moon and Mars: from where they are seen, and what they look like.
+
+use anyhow::{Context, Result};
+use hub_earth::{Camera, STARS, STARS_AROUND, Spot, VIEW, View};
+use hub_gpu::{COLOUR, Gpu, Painter, Paper, wgpu};
+use image::ImageFormat;
+
+use crate::{Shot, files, heaven};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Moon,
+    Mars,
+}
+
+pub(crate) struct Ball {
+    kind: Kind,
+    stars: Painter,
+    ball: Painter,
+    sampler: wgpu::Sampler,
+    maps: Vec<wgpu::TextureView>,
+}
+
+impl Ball {
+    pub fn new(kind: Kind, gpu: &Gpu) -> Result<Self> {
+        let name = match kind {
+            Kind::Moon => "moon",
+            Kind::Mars => "mars",
+        };
+        let files = files(name)?;
+        let maps = [".jpg", "-east.jpg", "-north.jpg"].map(|end| files.read(&format!("{name}{end}")));
+        let source = [VIEW, include_str!("rock.wgsl")].concat();
+        std::thread::scope(|scope| {
+            let ball = scope.spawn(|| gpu.over(&gpu.shader(&source), ["corner", "ball"], COLOUR));
+            let stars = scope.spawn(|| gpu.painter(&gpu.shader(STARS_AROUND), ["star", "speck"], COLOUR, Some(STARS)));
+            let maps: Vec<_> = maps
+                .into_iter()
+                .map(|map| {
+                    scope.spawn(move || -> Result<_> {
+                        Ok(gpu.texture(&image::load_from_memory_with_format(&map?, ImageFormat::Jpeg)?))
+                    })
+                })
+                .collect();
+            let maps = maps
+                .into_iter()
+                .map(|map| map.join().ok().context("a map could not be read")?)
+                .collect::<Result<Vec<_>>>()?;
+            Ok(Self {
+                kind,
+                stars: stars.join().ok().context("the stars cannot be drawn")?,
+                ball: ball.join().ok().context("the shader does not work")?,
+                sampler: gpu.sampler(false),
+                maps,
+            })
+        })
+    }
+
+    pub fn draw(&self, gpu: &Gpu, onto: &Paper, shot: &Shot) {
+        let view = gpu.uniform(bytemuck::bytes_of(&self.view(shot)));
+        let mut sources = vec![view.as_entire_binding(), wgpu::BindingResource::Sampler(&self.sampler)];
+        sources.extend(self.maps.iter().map(wgpu::BindingResource::TextureView));
+        gpu.paint(&[], onto, &[(&self.stars, &[view.as_entire_binding()]), (&self.ball, &sources)]);
+    }
+
+    fn view(&self, shot: &Shot) -> View {
+        let sun = match self.kind {
+            Kind::Moon => heaven::sun_over_moon(shot.moment),
+            Kind::Mars => heaven::sun_over_mars(shot.moment),
+        };
+        let [far, near] = self.cameras(sun, shot);
+        View {
+            sun: sun.direction(),
+            life: shot.life as f32,
+            drift: (shot.life / 2400.).fract() as f32,
+            light: f32::from(u8::from(self.kind == Kind::Mars)),
+            turned: 0.4,
+            ..far.towards(near, shot.down).view(shot.size)
+        }
+    }
+
+    /// From where the whole ball is to be seen beside the words, and from where only its edge is.
+    fn cameras(&self, sun: Spot, shot: &Shot) -> [Camera; 2] {
+        const LENS: f32 = 0.2126;
+        let [right, up] = shot.lean;
+        // Back and forth very slowly, and at first from the side.
+        let sway = 7. * (shot.life / 480. * std::f64::consts::TAU).sin() as f32 - 30. * (1. - shot.arrived) - 3. * right;
+        let grows = 0.88 + 0.12 * shot.arrived;
+        let over = |north: f64, west: f64, sway: f32| Spot {
+            latitude: (north + f64::from(1.6 * up)).clamp(-70., 70.),
+            // The sun stands to the right, so that mountains throw long shadows where the words end.
+            longitude: sun.longitude - west + f64::from(sway),
+        };
+        let is_moon = self.kind == Kind::Moon;
+        let north = if is_moon { -16. } else { 12. };
+        let (radius, middle) = if shot.is_wide() { (1.02, [0.50, -0.16]) } else { (0.87, [0.1, 0.5]) };
+        let far = Camera {
+            over: over(north, if is_moon { 64. } else { 52. }, sway),
+            distance: Camera::distance_for(radius * grows, LENS),
+            middle,
+            lens: LENS,
+            tilt: 0.,
+            roll: if is_moon { 6. } else { 18. },
+        };
+        let near = Camera {
+            over: over(north - 20., if is_moon { 70. } else { 60. }, sway * 0.4),
+            distance: 1.42,
+            middle: [0., 0.],
+            lens: 0.36,
+            tilt: 34.,
+            roll: -6.,
+        };
+        [far, near]
+    }
+}

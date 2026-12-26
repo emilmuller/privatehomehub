@@ -1,4 +1,4 @@
-//! The photos on Home: which ones go well behind words, and the one that somebody keeps there.
+//! The photo of the day, as a background and as a widget: which ones go well behind words, and the one that somebody keeps.
 
 use std::{
     collections::HashMap,
@@ -114,11 +114,12 @@ impl Files {
             .bind(item)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("delete from home_photos where user_id = $1 and item = $2")
-            .bind(viewer.user)
-            .bind(item)
-            .execute(&mut *tx)
-            .await?;
+        for kept in [
+            "delete from home_photos where user_id = $1 and item = $2",
+            "delete from backgrounds where user_id = $1 and item = $2",
+        ] {
+            sqlx::query(kept).bind(viewer.user).bind(item).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -135,6 +136,16 @@ impl Files {
     /// What Home can show on this day. While the photo that somebody keeps there is in the trash, they see the others.
     pub async fn home_photos(&self, viewer: &Viewer, today: Date) -> Result<HomePhotos> {
         let kept = self.kept_on_home(viewer.user).await?.map(|(photo, _)| photo);
+        self.photos_of_the_day(viewer, kept, today).await
+    }
+
+    /// Only the photo that they keep somewhere, or else the best ones for this day.
+    pub async fn photos_of_the_day(
+        &self,
+        viewer: &Viewer,
+        kept: Option<Uuid>,
+        today: Date,
+    ) -> Result<HomePhotos> {
         let mut photos = match kept {
             // It may be private, because this person picked it.
             Some(_) => self.candidates(viewer, &viewer.audiences(), kept, today).await?,

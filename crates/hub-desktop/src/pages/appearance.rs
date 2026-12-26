@@ -282,15 +282,16 @@ impl AppearancePage {
         )
     }
 
-    /// Why something stands still. Otherwise it looks as if it was broken.
-    fn stands_still(&self, cx: &App) -> Option<Notice> {
-        if cx.reduce_motion() {
-            let words = "Animation effects are turned off in the settings of this computer.";
-            return Some(Notice::new(Tone::Info, "Animations are off").text(words));
-        }
-        let Trouble { title, text } = Trouble::now(cx)?;
-        Some(Notice::new(Tone::Caution, title).text(text))
+}
+
+/// Why something stands still. Otherwise it looks as if it was broken.
+pub(super) fn stands_still(cx: &App) -> Option<Notice> {
+    if cx.reduce_motion() {
+        let words = "Animation effects are turned off in the settings of this computer.";
+        return Some(Notice::new(Tone::Info, "Animations are off").text(words));
     }
+    let Trouble { title, text } = Trouble::now(cx)?;
+    Some(Notice::new(Tone::Caution, title).text(text))
 }
 
 /// Why there are this many effects. The numbers are there so that nobody has to wonder whether it is their computer.
@@ -370,7 +371,7 @@ impl Render for AppearancePage {
                 .flex_col()
                 .gap(px(22.))
                 .text_body(&style)
-                .child(smooth("trouble").in_gap(px(22.)).children(self.stands_still(cx)))
+                .child(smooth("trouble").in_gap(px(22.)).children(stands_still(cx)))
                 .child(self.mode(cx))
                 .child(self.icons(cx))
                 .child(self.windows(window, cx))
