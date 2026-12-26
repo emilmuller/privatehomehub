@@ -12,9 +12,9 @@ use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::
 use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces,
     FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewHubName, NewInvite, NewPerson,
-    NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RestorePoint,
-    Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto, emergency::EMERGENCY_HEADER,
-    weather::Forecast,
+    NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode,
+    RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
+    emergency::EMERGENCY_HEADER, weather::Forecast,
 };
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response};

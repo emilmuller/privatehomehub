@@ -3,7 +3,7 @@ use axum::{
     extract::{DefaultBodyLimit, FromRef, Path, Query, State},
     http::{StatusCode, header::CONTENT_TYPE},
     response::IntoResponse,
-    routing::{any, delete, get, post, put},
+    routing::{any, get, post, put},
 };
 use hub_dates::{holidays, time_zone};
 use hub_home::Doer;

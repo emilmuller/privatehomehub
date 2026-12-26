@@ -153,6 +153,9 @@ pub struct NewPlace {
     /// One emoji. Without one, it has the one that fits its name.
     #[serde(default)]
     pub icon: Option<String>,
+    /// Two letters, such as `IN`, if somebody found the place by its address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
 }
 
 /// What people can change about a place that is saved.
@@ -161,9 +164,6 @@ pub struct ChangePlace {
     pub name: String,
     #[serde(default)]
     pub icon: Option<String>,
-    /// Two letters, such as `IN`, if somebody found the place by its address.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub country: Option<String>,
 }
 
 impl NewPlace {

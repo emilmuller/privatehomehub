@@ -15,7 +15,7 @@ use hub_app::{
 use hub_client::{
     Source,
     protocol::{
-        Audience, ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto,
+        ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto,
         access::Reach,
     },
 };

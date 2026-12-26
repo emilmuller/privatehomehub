@@ -344,7 +344,7 @@ impl MapPage {
         let Some(id) = shown.saved else {
             return for_whom("save-menu", button("save-place", "Save"), cx, self.saves(shown, cx)).into_any_element();
         };
-        let (options, acts): (Vec<_>, Vec<_>) = changes(id).into_iter().unzip();
+        let (options, acts): (Vec<_>, Vec<_>) = changes(id, self.saved_place(id)).into_iter().unzip();
         let this = cx.entity().downgrade();
         menu("keep-menu", button("saved", "Saved"), Anchor::TopLeft, options, move |index, window, cx| {
             let _ = this.update(cx, |this, cx| this.act_on_shown(acts[index], window, cx));
