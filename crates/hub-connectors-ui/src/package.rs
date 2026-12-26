@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Pixels, SharedString, Window, div, px};
 use hub_app::{
     Account, AskHub, Reference, failure, go_to, online, seen_by_means, visible_to,
-    words::{capital, size},
+    words::{capital, sentence, size},
 };
 use hub_client::protocol::{
     Audience,
@@ -460,7 +460,7 @@ fn what_changed(added: &[AddedSkill]) -> (String, &'static str) {
 /// When the assistant reads it, as a sentence.
 fn when(skill: &SkillOffer) -> String {
     match skill.is_only_on_request {
-        true => format!("{} Your assistant only uses it when you ask for it.", crate::sentence(&skill.about)),
+        true => format!("{} Your assistant only uses it when you ask for it.", sentence(&skill.about)),
         false => skill.about.clone(),
     }
 }
