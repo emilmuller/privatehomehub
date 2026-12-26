@@ -38,7 +38,7 @@ use uuid::Uuid;
 
 use crate::{
     PHOTOS,
-    cover::{between, filling, follow, photo},
+    cover::{between, filling, photo},
     edit::{Editor, EditorEvent},
     files::{as_photo, habits::Habits, open_document, show_document},
     film::{self, Film, FilmEvent},
@@ -179,6 +179,9 @@ impl Viewer {
             window.focus(&this.focus, cx);
         };
         cx.subscribe_in(&find_who, window, name_face).detach();
+        // The next ones matter too, and whether one of them moves.
+        let pictures = Pictures::of(cx);
+        cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             alone: false,
             photos,
@@ -220,7 +223,7 @@ impl Viewer {
             trouble: None,
             window: Some(window.window_handle()),
             origin: page_bounds(window, cx).origin,
-            pictures: follow(cx),
+            pictures,
             focus,
         };
         this.load(cx);

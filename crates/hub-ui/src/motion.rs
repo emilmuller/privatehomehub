@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationElement, AnimationExt, App, Context, ElementId, Entity, SpringAnimation,
-    SpringAnimationElement, SpringConfig, Window, anchored, px,
+    Animation, AnimationElement, AnimationExt, App, Context, ElementId, Entity, Hsla, SpringAnimation,
+    SpringAnimationElement, SpringConfig, StyleRefinement, Window, anchored, px,
 };
 
 use crate::turn::came_with_page;
@@ -143,10 +143,27 @@ pub trait Fades: IntoElement + Styled + 'static {
 
 impl<E: IntoElement + Styled + 'static> Fades for E {}
 
-/// Whether the pointer is over a control.
+/// Whether the pointer is over a control, for what more than its colors depends on. The page around it is drawn again for
+/// this, so [`Lights`] is better wherever it is enough.
 pub(crate) fn hovered(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<bool> {
     window.use_keyed_state(ElementId::from((id.clone(), "hovered")), cx, |_, _: &mut Context<bool>| false)
 }
+
+/// The color of a surface, and of the border around it.
+pub(crate) type Surface = (Hsla, Hsla);
+
+pub(crate) trait Lights: InteractiveElement + Styled {
+    /// Lets a control go softly from the first look to the second while the pointer is over it. One that `is_held` has the
+    /// second anyway. Only its colors are drawn again, not the page around it, so it can be used for everything.
+    fn lights(self, is_held: bool, [rest, lit]: [Surface; 2]) -> Self {
+        let paint = |(color, border): Surface| move |style: StyleRefinement| style.bg(color).border_color(border);
+        let (color, border) = if is_held { lit } else { rest };
+        let this = self.bg(color).border_color(border);
+        if is_held { this } else { this.hover(paint(lit)).hover_glides(TOUCH) }
+    }
+}
+
+impl<E: InteractiveElement + Styled> Lights for E {}
 
 pub(crate) trait Warm: IntoElement + 'static {
     /// Lets a control go from cold (0) to lit (1) and back.

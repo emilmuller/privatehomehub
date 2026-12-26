@@ -876,6 +876,13 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Lets the background and the border of this element go softly to those of its [`Self::hover`] style and back. Needs an
+    /// id, and nothing but these colors may be different in that style. Its view isn't built again for this.
+    fn hover_glides(mut self, spring: crate::SpringConfig) -> Self {
+        self.interactivity().hover_glide = Some(spring);
+        self
+    }
+
     /// Apply the given style to this element when the mouse hovers over a group member
     fn group_hover(
         mut self,
@@ -2285,6 +2292,10 @@ pub struct Interactivity {
     pub(crate) in_focus_style: Option<Box<StyleRefinement>>,
     pub(crate) focus_visible_style: Option<Box<StyleRefinement>>,
     pub(crate) hover_style: Option<Box<StyleRefinement>>,
+    /// Whether it only gets other colors, without its view being built again. See
+    /// [`crate::fast::hover_look`].
+    pub(crate) hover_is_look: bool,
+    pub(crate) hover_glide: Option<crate::SpringConfig>,
     pub(crate) group_hover_style: crate::fast::interactivity::Rare<GroupStyle>,
     pub(crate) active_style: Option<Box<StyleRefinement>>,
     pub(crate) group_active_style: crate::fast::interactivity::Rare<GroupStyle>,
@@ -2677,14 +2688,21 @@ impl Interactivity {
         cx: &mut App,
         f: impl FnOnce(&Style, &mut Window, &mut App),
     ) {
-        self.hovered = hitbox.map(|hitbox| hitbox.is_hovered(window));
+        // Nothing is painted by this, so the view doesn't have to depend on it.
+        self.hovered = hitbox.map(|hitbox| hitbox.id.hovered_now(window));
         window.with_optional_element_state::<InteractiveElementState, _>(
             global_id,
             |element_state, window| {
                 let mut element_state =
                     element_state.map(|element_state| element_state.unwrap_or_default());
 
-                let style = self.compute_style_internal(hitbox, element_state.as_mut(), window, cx);
+                let style = crate::fast::hover_look::compute_style(
+                    self,
+                    hitbox,
+                    element_state.as_mut(),
+                    window,
+                    cx,
+                );
 
                 #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
                 if let Some(debug_selector) = &self.debug_selector {
@@ -2696,6 +2714,7 @@ impl Interactivity {
                 self.paint_hover_group_handler(window, cx);
 
                 if style.visibility == Visibility::Hidden {
+                    crate::fast::hover_look::take_next(window);
                     return ((), element_state);
                 }
 
@@ -3016,12 +3035,13 @@ impl Interactivity {
             })
         }
 
-        if self.hover_style.is_some()
+        if self.hover_style.is_some() && !self.hover_is_look
             || self.base_style.mouse_cursor.is_some()
             || cx.active_drag.is_some() && !self.drag_over_styles.is_empty()
         {
             let hitbox = hitbox.clone();
-            let hover_state = self.hover_style.as_ref().and_then(|_| {
+            let hover_style = self.hover_style.as_ref().filter(|_| !self.hover_is_look);
+            let hover_state = hover_style.and_then(|_| {
                 element_state
                     .as_ref()
                     .and_then(|state| state.hover_state.as_ref())
@@ -3659,7 +3679,7 @@ impl Interactivity {
     }
 
     /// Called from internal methods that have already called with_element_state.
-    fn compute_style_internal(
+    pub(crate) fn compute_style_internal(
         &self,
         hitbox: Option<&Hitbox>,
         element_state: Option<&mut InteractiveElementState>,
@@ -3712,7 +3732,9 @@ impl Interactivity {
             }
 
             if let Some(hover_style) = self.hover_style.as_ref() {
-                let is_hovered = if let Some(hitbox) = hitbox {
+                let is_hovered = if let Some(is_hovered) = window.retained_state.assumed_hover {
+                    is_hovered
+                } else if let Some(hitbox) = hitbox {
                     !window.last_input_was_touch() && hitbox.is_hovered(window)
                 } else if let Some(element_state) = element_state.as_ref() {
                     !window.last_input_was_touch()
@@ -3868,6 +3890,7 @@ impl Interactivity {
 pub struct InteractiveElementState {
     pub(crate) focus_handle: Option<FocusHandle>,
     pub(crate) clicked_state: Option<Rc<RefCell<ElementClickedState>>>,
+    pub(crate) hover_light: Option<Rc<RefCell<crate::fast::hover_look::Light>>>,
     pub(crate) hover_state: Option<Rc<RefCell<ElementHoverState>>>,
     pub(crate) hover_listener_state: Option<Rc<RefCell<bool>>>,
     pub(crate) pending_mouse_down: Option<Rc<RefCell<Option<MouseDownEvent>>>>,

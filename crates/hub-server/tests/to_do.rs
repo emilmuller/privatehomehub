@@ -17,7 +17,8 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 async fn act(session: &Session, screen: Uuid, state: &Map<String, Value>, action: &str, with: Value) -> Look {
-    let doing = Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), values: Map::new() };
+    let doing =
+        Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), values: Map::new(), of: None };
     session.screen(screen, &Touch { state: state.clone(), act: Some(doing), ..Touch::default() }).await.unwrap()
 }
 
@@ -95,6 +96,7 @@ async fn each_trip_has_a_list() {
         action: "add".into(),
         with: Map::new(),
         values: serde_json::from_value(add("PASSPORTS", None)).unwrap(),
+        of: None,
     };
     let again = anna.screen(screen, &Touch { act: Some(again), ..Touch::default() }).await.unwrap_err();
     assert!(matches!(&again, Error::Refused(problem) if problem.title == "This is already on the list"), "{again:?}");

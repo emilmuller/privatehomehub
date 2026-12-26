@@ -31,8 +31,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Field, Icon, ListKey, ListKeys, Notice, Order, PATIENCE, Picked,
-    RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, Tools, Turn, high, list_title, main_row,
-    menu, motion::Rise, on_page, open_menu, page_bounds, page_width, progress_ring, screen, share_ring, side,
+    RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, Tools, Turn, apart, high, list_title,
+    main_row, menu, motion::Rise, on_page, open_menu, page_bounds, page_width, progress_ring, screen, share_ring, side,
     side_heading, side_icon, side_item, side_item_with, side_title, smooth, wide, with_bar, with_list,
 };
 use jiff::{Timestamp, ZonedDateTime};
@@ -977,18 +977,26 @@ impl Render for MailPage {
         };
         let shows_one =
             self.open.is_some() || self.writing.is_some() || self.waiting.is_some() || self.chosen.len() > 1;
-        let places = self.places(&mailboxes, window, cx);
+        let places = Self::places(mailboxes.clone(), window, cx);
+        // Each of these is drawn on its own, so that scrolling the list doesn't have the conversation beside it drawn again.
+        let list = |is_alone, window: &mut Window, cx: &mut Context<Self>| {
+            apart("mail-list", (mailboxes, is_alone), window, cx, |this, (mailboxes, is_alone), window, cx| {
+                this.list(mailboxes, *is_alone, window, cx)
+            })
+        };
+        let pane = |is_alone, window: &mut Window, cx: &mut Context<Self>| {
+            apart("mail-pane", is_alone, window, cx, |this, is_alone, window, cx| this.pane(*is_alone, window, cx))
+        };
         let page = match is_wide {
             // There is no list beside it.
-            _ if whole.is_some() && shows_one => self.pane(true, window, cx),
+            _ if whole.is_some() && shows_one => pane(true, window, cx).into_any_element(),
             _ if whole.is_some() => div().size_full().children(whole).into_any_element(),
             true => {
-                let list = self.list(&mailboxes, false, window, cx);
-                let pane = self.pane(false, window, cx);
-                side("mail-list", Edge::Left, LIST, list, cx).is_page().lay(pane, cx).into_any_element()
+                let list = side("mail-list", Edge::Left, LIST, list(false, window, cx), cx).is_page();
+                list.lay(pane(false, window, cx), cx).into_any_element()
             }
-            false if shows_one => self.pane(true, window, cx),
-            false => div().size_full().child(self.list(&mailboxes, true, window, cx)).into_any_element(),
+            false if shows_one => pane(true, window, cx).into_any_element(),
+            false => div().size_full().child(list(true, window, cx)).into_any_element(),
         };
         div().size_full().child(with_list(places, page, AfterClick::Goes, window, cx))
     }

@@ -105,6 +105,8 @@ pub struct Touch {
     pub on: Option<Subject>,
     /// Where this device is, such as `Europe/Copenhagen`.
     pub time_zone: Option<String>,
+    /// From now on this version of an element may share what the screen hands it, without asking again. See [`Shares`].
+    pub always: Option<Uuid>,
 }
 
 /// Runs one of the screen's own actions.
@@ -117,6 +119,17 @@ pub struct Doing {
     /// What was typed or chosen, by the name of the field.
     #[serde(default)]
     pub values: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<OfElement>,
+}
+
+/// A saved element inside of a screen, for what it brought itself and the screen knows nothing of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfElement {
+    /// The element, see [`Screen::element`].
+    pub id: Uuid,
+    /// Which one, because it can be there several times. Everything that it remembers has a name that begins with this.
+    pub copy: String,
 }
 
 /// What a screen looks like right now.
@@ -127,6 +140,22 @@ pub struct Look {
     pub state: Map<String, Value>,
     /// What an action has to say, for a moment.
     pub say: Option<String>,
+    /// The versions of elements that nobody wants to be asked about any more, see [`Shares`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub may_share: Vec<Uuid>,
+}
+
+/// What somebody has to agree to first, because an element saves what it was handed where more people can see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shares {
+    /// The version of the element.
+    pub element: Uuid,
+    /// The question, such as “Share this with everyone at home?”.
+    pub title: String,
+    /// Who would see what.
+    pub what: String,
+    /// What is on the button for it, such as “Share”.
+    pub yes: String,
 }
 
 /// The one thing worth knowing without opening the screen.
@@ -150,6 +179,11 @@ pub enum Act {
         /// Asks first, with this question.
         #[serde(default)]
         confirm: Option<String>,
+        /// Not an action of the screen, but of an element in it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<OfElement>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shares: Option<Shares>,
     },
     /// Changes what the screen remembers and shows it again.
     Set {

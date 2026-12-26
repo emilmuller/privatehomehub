@@ -413,6 +413,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("mortgage") => "The mortgage",
             () if about("sits where") => "Seats at the table",
             () if about("postcard") => "A postcard",
+            () if about("keep up her reading") => "Emma's reading",
             () if about("game night") => "A page for game nights",
             () if about("shopping") => "Added to the shopping list",
             () if about("who drives") => "Drivers for events",

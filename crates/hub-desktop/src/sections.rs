@@ -13,7 +13,7 @@ use hub_ui::Icon;
 use uuid::Uuid;
 
 use crate::{
-    pages,
+    intro, pages,
     settings::{self, Settings},
 };
 
@@ -34,6 +34,7 @@ static PLACES: &[Section] = &[
     pages::PEOPLE,
     hub_day_ui::ATTENTION,
     hub_widgets_ui::WIDGETS,
+    intro::INTRO,
 ];
 
 /// Those in the window with the settings, by whom they are for. Somebody who looks for something reads a few headings

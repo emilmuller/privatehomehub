@@ -14,6 +14,7 @@ use hub_app::{Account, HubIs, online};
 use hub_client::{Hub, NewApp};
 use hub_keeper::{Step, Update, file_name};
 use hub_release::{VERSION, Version, version};
+use hub_ui::{on_desktop::other_windows, unused_for};
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::{desk, start_by_itself::QUIET};
@@ -31,6 +32,8 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const WORKS: Duration = Duration::from_secs(2);
 /// Whoever closes the last window may open another one.
 const QUIET_FOR: Duration = Duration::from_secs(20);
+/// Nobody is at the computer when they have not touched it for so long.
+const NOBODY_THERE: Duration = Duration::from_secs(3 * 60);
 /// When to ask the hub again that could not give it.
 const LATER: Duration = Duration::from_secs(60 * 60);
 /// Until then somebody could still want the version before.
@@ -226,17 +229,28 @@ async fn get(new: NewApp, cx: &mut AsyncApp) -> bool {
 
 /// Starts the app again with the new version, unless somebody would notice.
 fn use_it_quietly(cx: &mut App) {
-    let may = |cx: &App| cx.windows().is_empty() && matches!(cx.global::<NewVersion>(), NewVersion::Here { .. });
+    let may = |cx: &App| other_windows(cx) == 0 && matches!(cx.global::<NewVersion>(), NewVersion::Here { .. });
     if !may(cx) {
         return;
     }
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(QUIET_FOR).await;
-        cx.update(|cx| {
-            if may(cx) {
-                use_it(cx);
+        loop {
+            cx.background_executor().timer(QUIET_FOR).await;
+            let is_over = cx.update(|cx| {
+                if !may(cx) {
+                    return true;
+                }
+                // What is on the desktop is gone for a moment.
+                let is_seen = !cx.windows().is_empty() && unused_for().is_some_and(|time| time < NOBODY_THERE);
+                if !is_seen {
+                    use_it(cx);
+                }
+                !is_seen
+            });
+            if is_over {
+                return;
             }
-        });
+        }
     })
     .detach();
 }
@@ -244,7 +258,7 @@ fn use_it_quietly(cx: &mut App) {
 /// Closes the app and opens the new version, with the same windows.
 pub fn use_it(cx: &mut App) {
     let mut asked = vec![AGAIN.to_owned()];
-    if cx.windows().is_empty() {
+    if other_windows(cx) == 0 {
         asked.push(QUIET.into());
     }
     // It asks this one to go, which puts everything away first.

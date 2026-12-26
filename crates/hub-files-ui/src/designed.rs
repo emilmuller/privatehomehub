@@ -13,7 +13,7 @@ use hub_elements_ui::Live;
 use hub_ui::{ActiveStyle, Icon};
 
 use crate::{
-    cover::{follow, photo, whole},
+    cover::{photo, whole},
     files::{as_photo, open_from_anywhere},
     pictures::Pictures,
 };
@@ -43,7 +43,7 @@ pub fn designed_photo(
         let id = photo.id;
         let fetch = move |session: Session| async move { session.file(id).await };
         Loaded::follow(cx, &["files"], |this: &mut Designed| &mut this.file, fetch);
-        let pictures = follow(cx);
+        let pictures = Pictures::of(cx);
         Designed { photo, corners, opens, file: Loaded::Loading, pictures, width: Rc::default() }
     })
 }

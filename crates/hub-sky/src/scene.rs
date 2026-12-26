@@ -48,6 +48,16 @@ impl Weather {
         }
     }
 
+    /// Whether nobody could tell the two from each other.
+    pub fn looks_like(&self, other: &Self) -> bool {
+        let parts = |it: &Self| [it.low, it.middle, it.high, it.rain, it.snow, it.fog, it.thunder, it.aurora];
+        let is_close = |(a, b): (f32, f32)| (a - b).abs() < 0.02;
+        let turn = (other.wind_from - self.wind_from + 180.).rem_euclid(360.) - 180.;
+        parts(self).into_iter().zip(parts(other)).all(is_close)
+            && (self.wind - other.wind).abs() < 0.5
+            && turn.abs() < 5.
+    }
+
     /// Whether something falls down, which needs more pictures in a second than clouds do.
     pub fn falls(&self) -> bool {
         self.rain > 0.02 || self.snow > 0.02

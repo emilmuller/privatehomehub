@@ -47,6 +47,7 @@ pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App)
 pub struct Tint {
     /// Filled: whole days in the month, dots.
     pub solid: Hsla,
+    pub solid_hover: Hsla,
     pub on_solid: Hsla,
     /// A quiet surface for events between the hours. Opaque, so that lines do not shine through.
     pub soft: Hsla,
@@ -77,6 +78,7 @@ impl Tint {
         let soft_hover = mix(under, solid, if dark { 0.40 } else { 0.26 });
         Self {
             solid,
+            solid_hover: legible(mix(under, solid, 0.88), on_solid, READABLE),
             on_solid,
             soft: legible(mix(under, solid, if dark { 0.30 } else { 0.17 }), text, READABLE),
             soft_hover: legible(soft_hover, text, READABLE),
@@ -93,9 +95,11 @@ impl Tint {
         let paler = |color| mix(color, under, 0.5);
         let (solid, soft_hover) = (paler(self.solid), paler(self.soft_hover));
         let text = mix(self.text, under, 0.42);
+        let on_solid = legible(text, solid, READABLE);
         Self {
             solid,
-            on_solid: legible(text, solid, READABLE),
+            solid_hover: legible(paler(self.solid_hover), on_solid, READABLE),
+            on_solid,
             soft: mix(self.soft, under, 0.45),
             soft_hover,
             text: legible(text, soft_hover, READABLE),
@@ -148,9 +152,12 @@ mod tests {
             for color in COLORS.into_iter().chain(["#FFFFFF", "#000000", "#FFFF00", "#0000FF", "#808080"]) {
                 let tint = Tint::on(page(dark), color, dark);
                 for (when, tint) in [("now", tint), ("over", tint.faded_on(page(dark)))] {
-                    for (text, ground) in
-                        [(tint.on_solid, tint.solid), (tint.text, tint.soft), (tint.text, tint.soft_hover)]
-                    {
+                    for (text, ground) in [
+                        (tint.on_solid, tint.solid),
+                        (tint.on_solid, tint.solid_hover),
+                        (tint.text, tint.soft),
+                        (tint.text, tint.soft_hover),
+                    ] {
                         let is = contrast(text, ground);
                         assert!(is >= 4.4, "{color} {when} dark={dark}: {is}");
                     }

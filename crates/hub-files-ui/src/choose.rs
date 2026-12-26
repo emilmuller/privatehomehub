@@ -14,11 +14,7 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Field, Icon, StyledText, close_dialog, dialog_buttons, high, open_dialog, with_bar,
 };
 
-use crate::{
-    cover::{follow, photo},
-    files::as_photo,
-    pictures::Pictures,
-};
+use crate::{cover::photo, files::as_photo, pictures::Pictures};
 
 const WIDTH: Pixels = px(762.);
 const HIGH: Pixels = px(430.);
@@ -75,7 +71,7 @@ impl Choose {
                 this.look(cx);
             }
         });
-        let pictures = follow(cx);
+        let pictures = Pictures::of(cx);
         let (newest, scroll) = (Loaded::Loading, UniformListScrollHandle::new());
         Self { newest, found: None, search, searching: None, chosen, pictures, scroll, done, _typing: typing }
     }

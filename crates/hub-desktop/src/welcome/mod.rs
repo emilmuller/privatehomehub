@@ -23,7 +23,7 @@ use hub_client::{
 
 use crate::{
     code::{self, ChooseCode},
-    desktop::Going,
+    desktop::Inside,
     drives, passkeys,
     remember::{self, Known, Person, WayIn},
     updates,
@@ -193,7 +193,7 @@ impl<T: Into<SharedString>> From<T> for Trouble {
     }
 }
 
-impl EventEmitter<Going> for Welcome {}
+impl EventEmitter<Inside> for Welcome {}
 
 impl Welcome {
     /// Waits for `ready` first: whoever left before may still be putting their things away.
@@ -793,14 +793,14 @@ impl Welcome {
     /// Without a name it stays the assistant.
     fn submit_assistant(&mut self, account: Account, window: &mut Window, cx: &mut Context<Self>) {
         if self.form.is_empty(Ask::Assistant, cx) {
-            return cx.emit(Going::Inside(account));
+            return cx.emit(Inside(account));
         }
         let Ok(name) = clean_name(&self.form.text(Ask::Assistant, cx)) else {
             return self.complain(Ask::Assistant, "Use a shorter name.", window, cx);
         };
         let session = account.session.clone();
         let call = async move { session.name_assistant(&name).await };
-        self.wait_for(call, window, cx, move |_, (), _, cx| cx.emit(Going::Inside(account)));
+        self.wait_for(call, window, cx, move |_, (), _, cx| cx.emit(Inside(account)));
     }
 
     fn submit_sign_in(&mut self, hub: Hub, window: &mut Window, cx: &mut Context<Self>) {
@@ -966,7 +966,7 @@ impl Welcome {
         self.busy = true;
         cx.spawn(async move |this, cx| {
             saved.await;
-            this.update(cx, |_, cx| cx.emit(Going::Inside(Account { session, me })))
+            this.update(cx, |_, cx| cx.emit(Inside(Account { session, me })))
         })
         .detach();
     }
