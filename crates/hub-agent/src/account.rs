@@ -28,9 +28,11 @@ use crate::{
     chat::Chat,
     clock,
     computers::Computers,
+    filing,
     groups::{Group, Groups},
     handling, happenings, initiative, minutes,
     own::Own,
+    put_away,
     recorder::Running,
     settings::Wishes,
     standing,
@@ -192,6 +194,7 @@ impl Account {
             tokio::spawn(standing::run(account.clone())),
             tokio::spawn(initiative::run(account.clone())),
             tokio::spawn(tidy::run(account.clone())),
+            tokio::spawn(filing::run(account.clone())),
             tokio::spawn(minutes::run(account.clone())),
             tokio::spawn(served::run(account.clone(), news_of_connectors)),
         ]);
@@ -494,7 +497,12 @@ impl Account {
         if reader.is_some_and(|name| !self.models().iter().any(|one| one.choice.name == name)) {
             return Ok(Vec::new());
         }
-        Ok(self.hub.settings.line(what, &self.wishes_in(talk).await?))
+        let line = self.hub.settings.line(what, &self.wishes_in(talk).await?);
+        // Whoever chooses another one for a conversation lets it read what is there.
+        if talk.model.is_none() && put_away::is_about_files(self, talk).await? {
+            return Ok(put_away::allowed(self, line));
+        }
+        Ok(line)
     }
 
     /// Who outside of the home reads what comes up in this conversation, such as `Claude`. None if it stays at home.
@@ -512,6 +520,11 @@ impl Account {
     /// Who does this kind of work outside of a conversation.
     pub async fn line_for(&self, what: AiUse) -> sqlx::Result<Vec<Candidate>> {
         Ok(self.hub.settings.line(what, &self.wishes().await?))
+    }
+
+    /// The same if it has to be this model, or one that may step in for it.
+    pub fn line_of(&self, what: AiUse, model: String) -> Vec<Candidate> {
+        self.hub.settings.line(what, &Wishes { model: Some(model), ..self.without_wishes() })
     }
 
     pub fn work_of(&self, talk: &Conversation) -> AiUse {

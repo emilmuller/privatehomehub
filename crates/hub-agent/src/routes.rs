@@ -15,7 +15,7 @@ use hub_browser::{Held, Press, Size, View};
 use hub_live::To;
 use hub_notice::Here;
 use hub_protocol::{
-    Audience, Destination, File, ProblemCode, RestorePoint,
+    Audience, Kept, ProblemCode, RestorePoint,
     access::{AboutToShare, AfterDoubt, Checked},
     activity::ModelRequest,
     ai::{
@@ -327,7 +327,7 @@ async fn may_see(mine: Mine) -> Reply<Vec<AiMaySee>> {
             asks: one.asks
                 && match one.what {
                     AiSees::Photos => has_photos,
-                    AiSees::Other => false,
+                    AiSees::Uploads | AiSees::Other => false,
                 },
             ..one
         }));
@@ -361,6 +361,8 @@ async fn let_see(mine: Mine, choice: Sent<LetAiSee>) -> Reply<Vec<AiMaySee>> {
     let consents = &agents.0.shared.consents;
     consents.set((what, whose), allowed, now.model.as_ref(), who.person_id).map_err(anyhow::Error::from)?;
     agents.0.shared.files.judge_changed();
+    // Some may have waited for that.
+    mine.account.something_arrived.notify_one();
     may_see(mine).await
 }
 
@@ -1095,11 +1097,10 @@ async fn ask_computer(mine: Mine, Path(id): Path<Uuid>, ask: Sent<Ask>) -> Reply
 }
 
 /// Puts something that the AI has made among the person's own files.
-async fn keep_file(mine: Mine, Path(id): Path<Uuid>, keep: Sent<KeepFile>) -> Reply<File> {
+async fn keep_file(mine: Mine, Path(id): Path<Uuid>, keep: Sent<KeepFile>) -> Reply<Kept> {
     let KeepFile { folder, path } = keep?.0;
     let viewer = mine.account.hub.files.viewer(mine.who.user_id, mine.who.person_id, false).await?;
-    let to = Destination { space: Audience::Private, parent: None };
-    Ok(Json(mine.account.keep_from(id, &folder, &path, &viewer, to).await?))
+    Ok(Json(mine.account.keep_from(id, &folder, &path, &viewer).await?))
 }
 
 /// What the AI may do on a computer is up to people.
@@ -1116,6 +1117,7 @@ impl From<ProjectError> for ApiError {
             ProjectError::NotYours => Self::refused(error.to_string()),
             ProjectError::Home(error) => error.into(),
             ProjectError::Database(error) => error.into(),
+            ProjectError::Wiki(error) => error.into(),
             other => Self::bad_request(other.to_string()),
         }
     }

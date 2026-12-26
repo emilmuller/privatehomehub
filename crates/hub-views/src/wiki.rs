@@ -2,6 +2,7 @@
 //!
 //! Every line keeps its own place, because people change, move and settle single lines.
 
+pub mod detail;
 pub mod subjects;
 pub mod tree;
 pub mod writing;

@@ -13,6 +13,8 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::standins::Candidate;
+
 /// Whose something is: that of an account or a group, or without an id of everybody at home.
 pub type Whose = Option<Uuid>;
 
@@ -73,6 +75,17 @@ impl Consents {
 
     pub fn allows(&self, what: AiSees, whose: Whose, model: &AiChoice) -> bool {
         self.answer(what, whose, model).unwrap_or(model.at_home)
+    }
+
+    /// Those of `line` that may look at something, the chosen one first.
+    pub fn allowed(&self, what: AiSees, whose: Whose, mut line: Vec<Candidate>) -> Vec<Candidate> {
+        let may = |one: &Candidate| self.allows(what, whose, &one.choice);
+        // When the one that people know of may not, another one that steps in for it does not either.
+        if !line.first().is_some_and(may) {
+            return Vec::new();
+        }
+        line.retain(may);
+        line
     }
 
     pub fn set(

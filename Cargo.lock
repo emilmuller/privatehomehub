@@ -7625,6 +7625,7 @@ dependencies = [
  "hub-disk",
  "hub-elements-ui",
  "hub-files-ui",
+ "hub-instructions-ui",
  "hub-local",
  "hub-papers-ui",
  "hub-release",
@@ -8653,6 +8654,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-instructions-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-elements-ui",
+ "hub-ui",
+ "hub-views",
+ "uuid",
+]
+
+[[package]]
 name = "hub-internet"
 version = "0.1.0"
 dependencies = [
@@ -8898,6 +8912,7 @@ dependencies = [
  "hub-client",
  "hub-disk",
  "hub-format",
+ "hub-instructions-ui",
  "hub-page",
  "hub-papers-ui",
  "hub-sites",
@@ -8905,7 +8920,6 @@ dependencies = [
  "hub-ui",
  "hub-viewer-ui",
  "hub-views",
- "hub-wiki-ui",
  "image",
  "jiff 1.1.1",
  "tokio",
@@ -10283,6 +10297,7 @@ dependencies = [
  "hub-pretend-mail",
  "hub-pretend-mcp",
  "hub-server",
+ "hub-words",
  "image",
  "jiff 1.1.1",
  "mail-builder 2.0.2",
@@ -10591,6 +10606,7 @@ dependencies = [
  "markdown",
  "parking_lot 0.13.0",
  "serde",
+ "serde_json",
  "sqlx",
  "strsim",
  "tempfile",
@@ -10614,6 +10630,7 @@ dependencies = [
  "hub-disk",
  "hub-elements-ui",
  "hub-find-ui",
+ "hub-instructions-ui",
  "hub-ui",
  "hub-views",
  "jiff 1.1.1",
