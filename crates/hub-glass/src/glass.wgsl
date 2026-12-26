@@ -191,21 +191,24 @@ fn settle(light: f32) -> f32 {
     return min(light, 0.5) + 0.5 * more / (0.5 + more);
 }
 
+// How strong a color is: between how bright it looks and the most of it. By its brightness alone, a yellow would be held back
+// more than the red next to it, and end up darker than that.
+fn strength(color: vec3f) -> f32 {
+    return 0.5 * (dot(color, LUMINANCE) + max(color.r, max(color.g, color.b)));
+}
+
 // Brings the light into the range that words on the glass need, and keeps the colour. However bright or dark it is
 // behind, no more than `most` comes through, and no less than `least`.
 fn calm(color: vec3f, most: f32, least: f32) -> vec3f {
     var calmed = clamp(color, vec3f(0.0), vec3f(1.0));
-    let light = dot(calmed, LUMINANCE);
     if (most < 1.0) {
-        let left = most * settle(light / most) / max(light, 0.0001);
-        // A color that is only darker looks stronger than it was, so it loses some of itself as well.
-        calmed = left * mix(vec3f(light), calmed, sqrt(left));
+        let light = max(strength(calmed), 0.0001);
+        calmed *= most * settle(light / most) / light;
     }
-    let now = dot(calmed, LUMINANCE);
     if (least > 0.0) {
         let room = 1.0 - least;
-        let dark = room * settle((1.0 - now) / room);
-        calmed = 1.0 - (1.0 - calmed) * dark / max(1.0 - now, 0.0001);
+        let dark = max(strength(1.0 - calmed), 0.0001);
+        calmed = 1.0 - (1.0 - calmed) * room * settle(dark / room) / dark;
     }
     return calmed;
 }
