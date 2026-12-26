@@ -7493,6 +7493,7 @@ dependencies = [
  "hub-passkey",
  "hub-protocol",
  "hub-release",
+ "hub-service",
  "hub-tls",
  "image",
  "jiff 1.1.1",
@@ -8238,6 +8239,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "windows 0.62.2",
+ "windows-service",
 ]
 
 [[package]]
@@ -9189,6 +9191,7 @@ dependencies = [
  "hub-safe",
  "hub-screens",
  "hub-search-models",
+ "hub-service",
  "hub-sources",
  "hub-stamp",
  "hub-sync",
@@ -9223,8 +9226,23 @@ dependencies = [
  "url",
  "uuid",
  "webauthn-rs",
+ "windows 0.62.2",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "hub-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hub-keeper",
+ "rustix",
+ "self-replace",
+ "tracing",
+ "windows 0.62.2",
+ "windows-registry 0.101.0",
+ "windows-service",
 ]
 
 [[package]]
@@ -9236,6 +9254,7 @@ dependencies = [
  "hub-keeper",
  "hub-protocol",
  "hub-release",
+ "hub-service",
  "russh",
  "self-replace",
  "serde",
@@ -9244,8 +9263,10 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
  "windows 0.62.2",
  "windows-registry 0.101.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -21040,6 +21061,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a02baed928b12dbc90e3a37d1504af179d275e13427510f6bcded0607c9251a7"
 dependencies = [
  "windows-link 0.101.0",
+]
+
+[[package]]
+name = "windows-service"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "857224b3b211c6f3616921f081ee54721ee3ad2ace2fac6a6337e032f7b4dcf2"
+dependencies = [
+ "bitflags 2.13.2",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

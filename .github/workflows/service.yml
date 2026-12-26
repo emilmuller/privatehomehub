@@ -1,0 +1,76 @@
+name: Installed hub
+
+# Installs a hub with an account of its own on computers that never had one, updates it, breaks it and removes it. Takes
+# two builds of the hub, so it is for whoever changes how a hub is installed, kept running or updated.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # As people get it, except that it has to be here soon and not run fast.
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 64
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Windows, on: windows-2025, folder: "C:/try" }
+          - { system: Linux, on: ubuntu-24.04, folder: /srv/try }
+    name: try it on ${{ matrix.system }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOMEHUB_TRY_SERVICE: ${{ matrix.folder }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Where the account of the hub can read it as well.
+      - name: Make a folder and a key that is only for this
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo install -d -o "$USER" "$HOMEHUB_TRY_SERVICE"; fi
+          mkdir -p "$HOMEHUB_TRY_SERVICE"
+          cargo build --release --locked --bin homehub-release
+          cp target/release/homehub-release* "$HOMEHUB_TRY_SERVICE"
+          target/release/homehub-release new-key "$HOMEHUB_TRY_SERVICE/key"
+          echo "HOMEHUB_RELEASE_KEY=$(target/release/homehub-release fingerprint "$HOMEHUB_TRY_SERVICE/key")" >> "$GITHUB_ENV"
+
+      - name: Build two versions
+        run: |
+          for version in 0.0.1 0.0.2; do
+            export HOMEHUB_VERSION=$version
+            cargo build --release --locked --bin homehub-server --bin homehub-background
+            mkdir "$HOMEHUB_TRY_SERVICE/$version"
+            find target/release -maxdepth 1 \( -name 'homehub-server*' -o -name 'homehub-background*' \) \
+              ! -name '*.d' ! -name '*.pdb' -exec cp {} "$HOMEHUB_TRY_SERVICE/$version" \;
+            ls -l "$HOMEHUB_TRY_SERVICE/$version"
+          done
+
+      - name: Build the test
+        run: HOMEHUB_VERSION=0.0.2 cargo test --release --locked -p hub-server --test service --no-run
+
+      - name: Install, update, break and remove the hub
+        run: HOMEHUB_VERSION=0.0.2 cargo test --release --locked -p hub-server --test service -- --ignored --nocapture
+
+      - name: Show what the hub wrote down
+        if: failure()
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo journalctl -u private-home-hub --no-pager | tail -50
+            sudo sh -c 'ls -la /var/lib/private-home-hub /opt/private-home-hub/bin; tail -n 300 /var/lib/private-home-hub/logs/*'
+          else
+            ls -la /c/ProgramData/PrivateHomeHub "/c/Program Files/Private Home Hub"
+            sc.exe query PrivateHomeHub || true
+            tail -n 300 /c/ProgramData/PrivateHomeHub/logs/*
+          fi

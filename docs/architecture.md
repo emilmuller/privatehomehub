@@ -158,6 +158,10 @@ flowchart LR
     desktop --> setup[hub-setup]
     setup --> keeper
     setup --> release
+    setup --> service[hub-service]
+    server --> service
+    client --> service
+    service --> keeper
     client --> release
     server --> agent[hub-agent]
     server --> apps[hub-apps]
@@ -268,6 +272,7 @@ flowchart LR
 | `hub-sites` | Which site an address on the internet belongs to, whether two look alike, and whether one hides where it leads |
 | `hub-release` | What a version is, who signed it, and getting it from GitHub, a website or a folder |
 | `hub-keeper` | Keeps the hub running, puts new versions in place and goes back when one does not work. Knows nothing about homes. |
+| `hub-service` | The hub as a service of the computer, with an account of its own that nobody else gets into |
 | `hub-updates` | When the hub looks for a new version and installs it, and handing the app its own |
 | `hub-setup` | Puts the app onto this computer, and the hub onto this one or one that is reached with SSH |
 | `hub-extras` | What the app downloads only when somebody needs it, such as the model that takes noise out of a call. The files are in there as well. |
@@ -582,7 +587,7 @@ Home, a window with a page of its own, is for computers whose desktop has no pla
 
 **What stays on the computer** for a person is in one folder for each account (`own_folder`, `hub-app/src/own.rs`). Every feature puts its files there, so `forget_account` removes everything when an account is removed from the computer. Chats and drafts (`keep_half_written`, for every field in the app where people write to others or to the AI) are encrypted with keys that follow from the key of the account (`Session::locker`), so others who use the same computer cannot read them. The windows somebody had open are in `windows.json`, by account. The records of a synced folder are in `folders`, because `drives.rs` removes them only once the folder itself is gone.
 
-**While the hub cannot be reached**, people go on reading (`hub-client/src/copies.rs`). A session with copies keeps what the hub answers to the questions in the list `KEPT`, as it came, sealed with a key of the account, and answers with that once the hub is silent. So a page does not have to do anything: it asks as always, and when the hub is back, it hears that everything may have changed and asks again. A new kind of question only has to be in `KEPT`, unless the answer has a password, a key or a code in it. An answer about today is not shown tomorrow. Pictures that somebody looked at are kept as well (`get_picture`), with room of their own, but not the files behind them. The calendar goes further: `copy_agenda` keeps the coming year, whether somebody looked at it or not, and any part of it can be read. Somebody who stays signed in on the computer also comes in without the hub, after four seconds (`come_back`), and the line at the bottom says how old the data is. Whoever uses a PIN, a passkey or a password cannot, because it takes the hub to check them. If their hub is installed on this very computer and only does not run, they can start it instead. `hub-key.txt` in the data folder says which hub that is (`local_hub`), because a computer can have a hub that has nothing to do with the one somebody is signed in to. A new hub that waits there for an owner is only offered to them, and never opens by itself. Nothing can be changed offline, except for chats, which write down first and send later. What synchronizes files uses a session `without_copies`, because it has to know how things are now.
+**While the hub cannot be reached**, people go on reading (`hub-client/src/copies.rs`). A session with copies keeps what the hub answers to the questions in the list `KEPT`, as it came, sealed with a key of the account, and answers with that once the hub is silent. So a page does not have to do anything: it asks as always, and when the hub is back, it hears that everything may have changed and asks again. A new kind of question only has to be in `KEPT`, unless the answer has a password, a key or a code in it. An answer about today is not shown tomorrow. Pictures that somebody looked at are kept as well (`get_picture`), with room of their own, but not the files behind them. The calendar goes further: `copy_agenda` keeps the coming year, whether somebody looked at it or not, and any part of it can be read. Somebody who stays signed in on the computer also comes in without the hub, after four seconds (`come_back`), and the line at the bottom says how old the data is. Whoever uses a PIN, a passkey or a password cannot, because it takes the hub to check them. If their hub is installed on this very computer and only does not run, they can start it instead. `hub-key.txt` says which hub that is (`local_hub`), in the data folder or, for the installed hub, in `public` next to its programs, because a computer can have a hub that has nothing to do with the one somebody is signed in to. A new hub that waits there for an owner is only offered to them, and never opens by itself. Nothing can be changed offline, except for chats, which write down first and send later. What synchronizes files uses a session `without_copies`, because it has to know how things are now.
 
 **What moves** goes with the frames of the screen (`request_animation_frame`, `on_next_frame`), never with a timer, and goes by the time that has passed, so it is as fast on every screen. It moves the same in a window that is not in front, because people see that one too: open every window with `hub_ui::window_options`, and do not ask whether it is active. Only what nobody can see stops: gpui does that for a window that is minimized or on another desktop, and a `Live` also when other windows cover all of it.
 
@@ -729,11 +734,27 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 
 ## Keeping the hub running
 
-`homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server autostart on` makes the system start the keeper: on Windows and on a Mac when the user signs in, on Linux as a service of systemd that belongs to the user and also runs when nobody is signed in. The owner has a switch for that in the app. `homehub-server stop` asks both to stop properly, over a pipe that only the same user can open.
+`homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server autostart on` makes the system start the keeper with the computer. The owner has a switch for that in the app. `homehub-server stop` stops both properly.
+
+**The installed hub has an account of its own** (`hub-service`). Whatever somebody starts on a computer can read everything that they can read: a game, a script from the internet, and a command that the AI runs for them. In the account of a person, all of that could read the whole home, with what is private to everybody else in it. So the installed hub belongs to nobody. On Windows it is a service with a virtual account, `NT SERVICE\PrivateHomeHub`. On Linux it is a service of systemd with a user `homehub`, whom nobody can sign in as.
+
+| | Windows | Linux |
+|---|---|---|
+| Programs | `C:\Program Files\Private Home Hub` | `/opt/private-home-hub/bin` |
+| Data, only for the hub | `C:\ProgramData\PrivateHomeHub` | `/var/lib/private-home-hub` |
+| What every app may read | `public` next to the programs | the same |
+
+- Only the hub, the system and its administrators get to the data. Nothing can keep out an administrator, who can change every program on the computer.
+- The hub may replace its own programs, so an update asks nobody. Everything else about it takes an administrator: installing, removing and stopping it, and whether it starts with the computer. On Windows, whoever sits at the computer may start it, so the app can do that when the hub doesn't start by itself.
+- The hub gets to nothing that is for one person alone, such as a folder on their desktop or a network drive that they connected. Whoever wants backups there makes a folder that the hub may write to.
+- `recover`, `restore` and `restore-points` work on the data. On Linux, `sudo homehub-server restore-points` becomes the user of the hub first, so that everything stays its own. On Windows they take a terminal that was opened as administrator.
+- On Windows, the keeper ends with an error when a newer one is to take its place, and Windows starts that one a second later. The firewall lets in the hub and nothing else.
+
+A hub that somebody builds and starts by hand, or installs with `homehub-server install --user`, runs in their own account, as does every hub on a Mac so far. The system starts it when they sign in, and on Linux also when nobody is signed in (`hub-autostart`). It stops when somebody asks it to over a pipe that only the same user can open.
 
 `homehub-test-home` listens on ports of its own (7444, and 7481 for other apps), so it can run next to a real hub. An app started with `HOMEHUB_SIGN_IN` goes there and keeps its files in a folder of its own. On Windows, an app that keeps its files apart (`HOMEHUB_SIGN_IN` or `HOMEHUB_APP_DATA`) says "Test copy" in every window and in the taskbar, so nobody takes it for the one they live with. `HOMEHUB_MARK` changes these words, on every system, and `HOMEHUB_MARK=off` takes them away.
 
-A hub that cannot start writes the reason into `trouble.txt` in its data folder, because nobody reads the log of a program without a window. An app on the same computer finds it with `hub_client::local_trouble`.
+A hub that cannot start writes the reason into `trouble.txt` in its data folder, because nobody reads the log of a program without a window. The installed hub also writes it where every app may read it. An app on the same computer finds it with `hub_client::local_trouble`.
 
 The log is in `logs` in the data folder, and the one of the keeper in `update-hub` next to the programs.
 
@@ -743,10 +764,10 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 
 ## Installing
 
-Everything that is installed belongs to the user who installs it, so nothing asks for an administrator, and the programs can replace themselves later. They are in `%LOCALAPPDATA%\Programs\PrivateHomeHub` on Windows and in `~/.local/lib/private-home-hub` on Linux. The data is elsewhere, and nothing that installs, updates or removes programs touches it.
+The app belongs to the user who installs it, so it asks for no administrator and can replace itself later. It is in `%LOCALAPPDATA%\Programs\PrivateHomeHub`. The hub belongs to the computer, so it takes an administrator once, see [Keeping the hub running](#keeping-the-hub-running). Nothing that installs, updates or removes programs touches the data.
 
 - **The app.** `PrivateHomeHubSetup.exe` (`hub-installer`) holds the packed app, unpacks it into a temporary folder and starts it with `--install`. The app then puts itself in place, adds itself to the Start menu and to the list of apps in the settings of Windows, and opens from there. It asks nothing, because everything there is to choose comes in the app. `--uninstall` takes the programs away again, which is what the settings of Windows call.
-- **The hub.** `homehub-server install` is the only thing that puts a hub in place: it gets the programs, stops the hub that may be there, starts the new one, and waits until it runs. Everything else only brings that program to where the hub is to live. `hub-setup` does that for the app, on the same computer or on a small one that it reaches with SSH, such as a Raspberry Pi. `scripts/install.sh` does it for whoever prefers a terminal. With `--for-app` it says how it goes in lines of JSON (`hub_protocol::setup`), and at the end the link with which the owner makes the hub theirs. That link is a secret until then, so it is only ever handed to the app that asked.
+- **The hub.** `homehub-server install` is the only thing that puts a hub in place: it gets the programs, stops the hub that may be there, starts the new one, and waits until it runs. Everything else only brings that program to where the hub is to live. `hub-setup` does that for the app, on the same computer or on a small one that it reaches with SSH, such as a Raspberry Pi. `scripts/install.sh` does it for whoever prefers a terminal. With `--for-app` it says how it goes in lines of JSON (`hub_protocol::setup`), and at the end the link with which the owner makes the hub theirs. That link is a secret until then, so it is only ever handed to the app that asked. On Windows, the app starts the program with the rights of an administrator, for which Windows asks, and hears it through a pipe with a random name. Over SSH, it becomes an administrator with `sudo`, and types the password into that if it is asked for.
 - **The rest of the family** gets an invitation, which the owner copies under People. It says where to get the app and has the link in it that works once. People paste all of it into the app, which finds the link in there. A build that trusts no release key leaves out where to get the app, because there is nothing to get.
 - **PostgreSQL** needs three libraries of Microsoft that a fresh Windows does not have. They are in the package of the hub, and the hub shows PostgreSQL where they are. Our own programs are built so that they need none.
 
@@ -764,6 +785,8 @@ A new version must never cost a family anything: not their data, not their eveni
 4. If it ends, takes too long, or the computer goes off before that, the old programs and the old data come back, and the owner reads why under Updates. That version is not tried again by itself.
 
 Once a version has let people in, nothing brings old data back by itself, because that would take away what they did since. If a version ends again and again later on and has left the databases as they were, the old programs come back alone.
+
+The service workflow (`service.yml`) does all of this on fresh computers with Windows and Linux: it installs a hub, updates it, gives it a version that doesn't work, kills it and removes it (`crates/hub-server/tests/service.rs`). Run it after a change to any of that.
 
 The keeper is the one that watches, so it is never the one that is new. Its file is replaced once the new hub works, and the new keeper takes over the next time that somebody starts the hub.
 

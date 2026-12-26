@@ -119,7 +119,7 @@ jobs:
           libraries="$(ls -d "$(cygpath "$studio")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)"
           cp "$libraries"/{msvcp140,vcruntime140,vcruntime140_1}.dll target/release/
 
-      # On a computer that never had one, the way people do it.
+      # On a computer that never had one.
       - name: Install, start and stop a hub
         if: matrix.part == 'hub'
         env:
@@ -136,6 +136,23 @@ jobs:
           fi
           cat "$HOMEHUB_DATA"/logs/*
           "$HOMEHUB_PROGRAMS/homehub-server" stop
+
+      # As a service with an account of its own. What it does after that is tested in service.yml.
+      - name: Install and uninstall it for the whole computer
+        if: matrix.part == 'hub'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            as_administrator=sudo programs=/opt/private-home-hub/bin logs=/var/lib/private-home-hub/logs
+          else
+            as_administrator= programs="/c/Program Files/Private Home Hub" logs=/c/ProgramData/PrivateHomeHub/logs
+          fi
+          how="--no-automatic-start --unlisted --homes-only-here"
+          if ! $as_administrator target/release/homehub-server install $how > "$RUNNER_TEMP/output" 2>&1; then
+            grep -v homehub: "$RUNNER_TEMP/output"
+            $as_administrator sh -c "cat $logs/*"
+            exit 1
+          fi
+          $as_administrator "$programs/homehub-server" uninstall
 
       - name: Pack the hub
         if: matrix.part == 'hub'
