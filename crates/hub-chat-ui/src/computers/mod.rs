@@ -11,8 +11,8 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Task, Window, div, px};
 use hub_app::{
-    AccessChip, Account, Fact, HomePeople, Loaded, Section, ask_device_name, did_not_work, keep_in, on_change, online,
-    words::ago,
+    AccessChip, Account, Fact, HomePeople, Loaded, Section, ask_device_name, ask_to_sign_out, did_not_work, keep_in,
+    on_change, online, words::ago,
 };
 use hub_client::protocol::{
     Audience,
@@ -22,20 +22,17 @@ use hub_client::protocol::{
 use hub_ui::{
     ActiveStyle, Button, Card, Copyable, Icon, Notice, Picked, Reachable, Sure, Tone, menu, page, row, section, smooth,
 };
-use hub_views::conversations::system_name;
+use hub_views::{chat::first_name, conversations::system_name};
 use uuid::Uuid;
 
-use crate::{
-    assistant::Assistant,
-    hands::{self, OFF},
-};
+use crate::{assistant::Assistant, hands};
 
 pub const COMPUTERS: Section =
     Section::new("ai-computers", "Computers", Icon::Laptop, |window, cx| Computers::of(window, cx).into()).setting();
 
 const EVERY_CHAT: &str = "Use in every chat";
 const SHARE: &str = "Use from my other devices";
-const WHO: &str = "Who can use it";
+const WHO: &str = "Can be used by";
 
 /// A helper that was closed again leaves without a word.
 const LOOKS_AGAIN: Duration = Duration::from_secs(20);
@@ -77,9 +74,10 @@ impl Computers {
     fn list(&self, title: &'static str, words: &'static str, lent: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let here = hands::here(cx);
         let known = self.assistant.read(cx).computers().ready()?;
-        let mut all: Vec<_> = KnownComputer::each_once(known, |id| id == here).into_iter().cloned().collect();
-        all.retain(|computer| computer.lent_by.is_some() == lent);
-        all.sort_by_key(|computer| computer.id != here);
+        // Their own stay here to be managed, even while the same one is only on for somebody who shares it.
+        let own: Vec<_> = known.iter().filter(|computer| computer.lent_by.is_none()).cloned().collect();
+        let all = KnownComputer::each_once(if lent { known } else { &own }, |id| id == here);
+        let all: Vec<_> = all.into_iter().filter(|computer| computer.lent_by.is_some() == lent).collect();
         let last = all.len().checked_sub(1)?;
         let rows = all.iter().enumerate().map(|(index, computer)| line(computer, index == 0, index == last, cx));
         let rows = rows.collect::<Vec<_>>();
@@ -87,7 +85,7 @@ impl Computers {
     }
 
     /// Those that ask for it on the network right now, and how others get to ask.
-    fn arriving(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn arriving(&self, cx: &mut Context<Self>) -> AnyElement {
         let color = cx.style().colors.accent_text;
         let arriving = self.arriving.ready().map(Vec::as_slice).unwrap_or_default();
         let rows = arriving.iter().enumerate().map(|(index, computer)| {
@@ -102,7 +100,7 @@ impl Computers {
         let rows = rows.collect::<Vec<_>>();
         let command = hub_release::helper_command();
         let words = match (&command, rows.is_empty()) {
-            (None, true) => return None,
+            (None, true) => "Sign in to the app on another computer, and it appears here.",
             (None, false) => "Found on your network.",
             (Some(_), true) => {
                 "On Windows, sign in to the app there. On a Mac or Linux computer, run this command in the terminal, and \
@@ -113,7 +111,7 @@ impl Computers {
         let command = command.map(|command| Card::new().flush().child(Copyable::new("helper", "Command", command)));
         let rows = (!rows.is_empty()).then(|| Card::new().flush().children(rows));
         let all = section("Add a computer", words, cx);
-        Some(all.child(smooth("found").children(rows)).children(command).into_any_element())
+        all.child(smooth("found").children(rows)).children(command).into_any_element()
     }
 }
 
@@ -132,7 +130,7 @@ impl Render for Computers {
             .child(smooth("trouble").in_gap(px(10.)).children(trouble))
             .children(self.list("Your computers", yours, false, cx))
             .child(smooth("lent").in_gap(px(10.)).children(self.list("Shared with you", lent, true, cx)))
-            .child(smooth("arriving").in_gap(px(10.)).children(self.arriving(cx)));
+            .child(self.arriving(cx));
         page("computers", "Computers", "Where the assistant can create files and run programs for you.", body, cx)
     }
 }
@@ -148,7 +146,7 @@ fn line(computer: &KnownComputer, is_first: bool, is_last: bool, cx: &App) -> An
     let words = here.into_iter().chain(by).chain([state(computer)]).chain(in_use(computer, cx));
     let words = words.collect::<Vec<_>>().join(" · ");
     let who = computer.lent_by.is_none().then(|| {
-        let chip = AccessChip::for_all_of(key("who"), computer.open_to, facts(computer), cx).can("Can be used by");
+        let chip = AccessChip::for_all_of(key("who"), computer.open_to, facts(computer), cx).can(WHO);
         let known = computer.clone();
         let chip = match why_only_its_owner(&known, cx) {
             Some(_) => chip,
@@ -158,8 +156,8 @@ fn line(computer: &KnownComputer, is_first: bool, is_last: bool, cx: &App) -> An
     });
     let known = computer.clone();
     let more = Button::icon_only(key("more"), Icon::More, format!("More options for {name}"));
-    let more = (!offered(computer).is_empty()).then(|| {
-        menu(key("menu"), more, Anchor::TopRight, offers(computer), move |index, window, cx| {
+    let more = (!offered(computer, cx).is_empty()).then(|| {
+        menu(key("menu"), more, Anchor::TopRight, offers(computer, cx), move |index, window, cx| {
             act(&known, index, window, cx);
         })
     });
@@ -198,8 +196,8 @@ fn line(computer: &KnownComputer, is_first: bool, is_last: bool, cx: &App) -> An
 /// Whether it is on, or since when it isn't.
 fn state(computer: &KnownComputer) -> String {
     match computer.is_on {
-        true => "On".into(),
-        false => format!("{OFF}, last active {}", ago(computer.last_seen_at)),
+        true => "Online".into(),
+        false => format!("Offline, last seen {}", ago(computer.last_seen_at)),
     }
 }
 
@@ -207,7 +205,7 @@ fn state(computer: &KnownComputer) -> String {
 fn in_use(computer: &KnownComputer, cx: &App) -> Option<String> {
     let mut who = Vec::new();
     for used in &computer.used_now {
-        let name = used.person.map_or_else(|| "you".into(), |person| name_of(person, cx));
+        let name = used.person.map_or_else(|| "you".into(), |person| first_name(&name_of(person, cx)).to_owned());
         if !who.contains(&name) {
             who.push(name);
         }
@@ -272,32 +270,41 @@ fn open_to(computer: &KnownComputer, to: Audience, cx: &mut App) {
 enum Offer {
     Rename,
     StopSharing,
+    SignOut,
     Remove,
 }
 
-fn offered(computer: &KnownComputer) -> Vec<Offer> {
+fn offered(computer: &KnownComputer, cx: &App) -> Vec<Offer> {
     if computer.lent_by.is_some() {
         return Vec::new();
     }
     let stop = (computer.open_to != Audience::Private).then_some(Offer::StopSharing);
     // The app there is a device like any other. The helper is only for this.
-    let remove = computer.is_helper.then_some(Offer::Remove);
-    [Some(Offer::Rename), stop, remove].into_iter().flatten().collect()
+    let end = match computer.is_helper {
+        true => Some(Offer::Remove),
+        false => (computer.id != hands::here(cx)).then_some(Offer::SignOut),
+    };
+    [Some(Offer::Rename), stop, end].into_iter().flatten().collect()
 }
 
-fn offers(computer: &KnownComputer) -> Vec<Picked> {
-    let words = offered(computer).into_iter().map(|offer| match offer {
+fn offers(computer: &KnownComputer, cx: &App) -> Vec<Picked> {
+    let words = offered(computer, cx).into_iter().map(|offer| match offer {
         Offer::Rename => Picked::from("Rename"),
         Offer::StopSharing => Picked::from("Stop sharing"),
+        Offer::SignOut => Picked::from("Sign out").divided(),
         Offer::Remove => Picked::from("Remove computer").divided(),
     });
     words.collect()
 }
 
 fn act(computer: &KnownComputer, index: usize, window: &mut Window, cx: &mut App) {
-    match offered(computer).get(index) {
+    match offered(computer, cx).get(index) {
         Some(Offer::Rename) => ask_device_name(computer.id, computer.name.clone().into(), window, cx),
         Some(Offer::StopSharing) => open_to(computer, Audience::Private, cx),
+        Some(Offer::SignOut) => {
+            let id = computer.id;
+            ask_to_sign_out(&computer.name, move |cx| sign_out(id, "Couldn't sign out that computer.", cx), window, cx);
+        }
         Some(Offer::Remove) => ask_remove(computer, window, cx),
         None => {}
     }
@@ -315,15 +322,17 @@ fn ask_remove(computer: &KnownComputer, window: &mut Window, cx: &mut App) {
              of the people you share it with."
         }
     };
-    let act = move |cx: &mut App| {
-        let session = Account::session(cx);
-        let gone = online(cx, async move { session.sign_out_device(id).await });
-        cx.spawn(async move |cx| {
-            if let Err(error) = gone.await {
-                cx.update(|cx| did_not_work("Couldn't remove this computer.", &error, cx));
-            }
-        })
-        .detach();
-    };
+    let act = move |cx: &mut App| sign_out(id, "Couldn't remove this computer.", cx);
     Sure::lose(title, words, "Remove", act, window, cx);
+}
+
+fn sign_out(computer: Uuid, trouble: &'static str, cx: &mut App) {
+    let session = Account::session(cx);
+    let gone = online(cx, async move { session.sign_out_device(computer).await });
+    cx.spawn(async move |cx| {
+        if let Err(error) = gone.await {
+            cx.update(|cx| did_not_work(trouble, &error, cx));
+        }
+    })
+    .detach();
 }

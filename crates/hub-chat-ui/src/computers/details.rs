@@ -18,7 +18,10 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Choice, FormGroup, Icon, Kind, Notice, Picked, StyledText, Tone,
     close_dialog, dialog_buttons, dialog_content, form_row, form_words, menu, open_one_beside, pt, smooth, switch,
 };
-use hub_views::conversations::{FREEDOMS, freedom_in_words, programs_in_short};
+use hub_views::{
+    chat::first_name,
+    conversations::{FREEDOMS, freedom_in_words, programs_in_short},
+};
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
@@ -137,13 +140,14 @@ impl Details {
 
     // What there is to see
 
+    /// Its name is above, in the title of the window.
     fn head(&self, computer: &KnownComputer, cx: &App) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let color = if computer.is_on { c.accent_text } else { c.text_tertiary };
         let here = self.is_here(cx).then(|| "This computer".to_owned());
         let system = Some(computer.about.system.clone()).filter(|system| !system.is_empty());
-        let words = here.into_iter().chain([state(computer)]).chain(system).collect::<Vec<_>>().join(" · ");
+        let words = here.into_iter().chain(system).collect::<Vec<_>>().join(" · ");
         let sign = div()
             .size(px(44.))
             .flex()
@@ -162,13 +166,7 @@ impl Details {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .text_strong(&style)
-                            .text_as_large_as(pt(16.))
-                            .truncate()
-                            .child(SharedString::from(&computer.name)),
-                    )
+                    .child(div().text_strong(&style).text_as_large_as(pt(16.)).truncate().child(state(computer)))
                     .child(div().text_caption(&style).child(words)),
             )
             .into_any_element()
@@ -178,9 +176,10 @@ impl Details {
     fn sharing(&self, computer: &KnownComputer, cx: &App) -> AnyElement {
         if let Some(by) = computer.lent_by {
             let who = name_of(by, cx);
+            let short = first_name(&who);
             let words = format!(
-                "Your assistant works there in a separate space. It can't get to {who}'s files, and programs only run in \
-                 a sandbox. {who} owns the computer and can open what is saved in your space, so your assistant asks \
+                "Your assistant works there in a separate space. It can't get to {short}'s files, and programs only run in \
+                 a sandbox. {short} owns the computer and can open what is saved in your space, so your assistant asks \
                  before it saves something private there."
             );
             let who = div()
@@ -254,7 +253,7 @@ impl Details {
             }
         };
         let note = (!self.is_here(cx) && !computer.is_helper).then_some("You can change these on that computer.");
-        let group = FormGroup::new().title("When it's used").child(row(every_chat, every_chat_words, cx)).child(row(
+        let group = FormGroup::new().title("Availability").child(row(every_chat, every_chat_words, cx)).child(row(
             share,
             share_words,
             cx,
@@ -334,7 +333,14 @@ impl Details {
                     .flex_1()
                     .min_w_0()
                     .child(div().text_body(&style).truncate().child(hands::name(&one.folder)))
-                    .child(div().text_caption(&style).truncate().child(SharedString::from(&one.folder))),
+                    .child(
+                        div()
+                            .text_caption(&style)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_start()
+                            .child(SharedString::from(&one.folder)),
+                    ),
             )
             .children(how)
             .child(remove)
@@ -373,10 +379,10 @@ impl Details {
     }
 
     fn buttons(&self, computer: &KnownComputer, cx: &mut Context<Self>) -> AnyElement {
-        let menu = (!offered(computer).is_empty()).then(|| {
+        let menu = (!offered(computer, cx).is_empty()).then(|| {
             let more = Button::new("more", "More").kind(Kind::Subtle).opens_menu();
             let known = computer.clone();
-            menu("more-menu", more, Anchor::BottomLeft, offers(computer), move |index, window, cx| {
+            menu("more-menu", more, Anchor::BottomLeft, offers(computer, cx), move |index, window, cx| {
                 act(&known, index, window, cx);
             })
             .into_any_element()
@@ -424,7 +430,7 @@ impl Render for Details {
             .gap(px(16.))
             .child(self.head(&computer, cx))
             .child(self.sharing(&computer, cx))
-            .child(smooth("used").children(self.used(&computer, cx)))
+            .child(smooth("used").in_gap(px(16.)).children(self.used(&computer, cx)))
             .child(self.folders(&computer, cx))
             .children(self.use_of_it(&computer, cx))
             .children(self.about(&computer, cx));

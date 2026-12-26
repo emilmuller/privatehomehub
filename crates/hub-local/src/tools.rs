@@ -86,10 +86,10 @@ impl Tools {
         if self.folders.space().is_some() {
             // Whatever the hub says that somebody has allowed: that is not up to whoever borrows this computer.
             if call.elsewhere.is_some() {
-                return Err("This computer belongs to somebody else, so you only get to your own folder there".into());
+                return Err("This computer belongs to someone else, so you only get to your own folder there".into());
             }
             if !call.in_sandbox && matches!(&*call.name, "run_command" | "run_python") {
-                return Err("This computer belongs to somebody else, so programs only run in the sandbox there".into());
+                return Err("This computer belongs to someone else, so programs only run in the sandbox there".into());
             }
         }
         let desk = self.desk(call.conversation);

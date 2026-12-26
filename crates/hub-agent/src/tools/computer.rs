@@ -180,19 +180,19 @@ enum Sandbox {
     /// That system has none, so the person decides about each command.
     None,
     There,
-    /// The computer belongs to somebody else, who has not allowed anything outside of the sandbox.
+    /// The computer belongs to someone else, who has not allowed anything outside of the sandbox.
     Only,
     /// The same, but that system has none. So nothing runs there.
     Missing,
 }
 
-const ONLY_IN_SANDBOX: &str = "This computer belongs to somebody else, so commands only run in the sandbox there. Find a way \
+const ONLY_IN_SANDBOX: &str = "This computer belongs to someone else, so commands only run in the sandbox there. Find a way \
                                that works inside, or do this part on a computer of the person";
 
-const ONLY_ITS_FOLDER: &str = "This computer belongs to somebody else, so you only get to your own folder there. Files that \
+const ONLY_ITS_FOLDER: &str = "This computer belongs to someone else, so you only get to your own folder there. Files that \
                                you need from another place come with bring_files";
 
-const NO_SANDBOX: &str = "This computer belongs to somebody else and can't run commands in a sandbox, so it runs none for \
+const NO_SANDBOX: &str = "This computer belongs to someone else and can't run commands in a sandbox, so it runs none for \
                           others. You can only read and write files there. Use a computer of the person for the rest";
 
 /// A sandbox keeps a command from everything that somebody would have to be asked about. What can't work in there runs

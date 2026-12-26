@@ -82,7 +82,7 @@ impl Runner {
     /// The error is for the AI and for people.
     pub async fn start(&self, order: Order, tell: Tell) -> Result<Process, String> {
         if self.space.is_some() && !order.in_sandbox {
-            return Err("This computer belongs to somebody else, so commands only run in the sandbox".into());
+            return Err("This computer belongs to someone else, so commands only run in the sandbox".into());
         }
         let shell = self.shell(order.in_sandbox, &tell).await?;
         let cannot = |error: io::Error| format!("The command couldn't be started: {error}");

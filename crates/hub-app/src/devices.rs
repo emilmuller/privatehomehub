@@ -1,7 +1,7 @@
 //! The name of a device, which people see wherever it's mentioned and the assistant calls it by.
 
 use gpui_kit::{App, SharedString, Window};
-use hub_ui::{AskName, Button, Icon, Kind};
+use hub_ui::{AskName, Button, Icon, Kind, Sure};
 use uuid::Uuid;
 
 use crate::{Account, failure, online};
@@ -22,4 +22,10 @@ pub fn ask_device_name(id: Uuid, now: SharedString, window: &mut Window, cx: &mu
         cx.spawn(async move |cx| renamed.await.map_err(|error| cx.update(|cx| failure(&error, cx))))
     };
     AskName::new("Rename device", "Name", "Save").now(now).ask(rename, |(), _, _| {}, window, cx);
+}
+
+/// Asks before a device is signed out, because somebody has to go there to sign in again.
+pub fn ask_to_sign_out(name: &str, then: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) {
+    let words = "To use the hub there again, someone has to sign in on that device.";
+    Sure::lose(format!("Sign out “{name}”?"), words, "Sign out", then, window, cx);
 }

@@ -220,10 +220,11 @@ impl KnownComputer {
         }
     }
 
-    /// Each computer once. Of those that are one, the one for which `is_first` holds counts, or else the first that is on.
+    /// Each computer once. Of those that are one, the one for which `is_first` holds counts, or else one that is on, and
+    /// the person's own before the same one that somebody shares with them.
     pub fn each_once(known: &[Self], is_first: impl Fn(Uuid) -> bool) -> Vec<&Self> {
         let mut all: Vec<_> = known.iter().collect();
-        all.sort_by_key(|computer| (!is_first(computer.id), !computer.is_on));
+        all.sort_by_key(|computer| (!is_first(computer.id), !computer.is_on, computer.lent_by.is_some()));
         let (mut each, mut seen): (Vec<&Self>, Vec<&Self>) = Default::default();
         for computer in all {
             let is_new = !seen.iter().any(|known| known.is_same_computer(computer));
@@ -417,6 +418,9 @@ mod tests {
             is_on,
             last_seen_at: Timestamp::UNIX_EPOCH,
             about: AboutComputer { machine: machine.into(), ..Default::default() },
+            lent_by: None,
+            open_to: Audience::Private,
+            used_now: Vec::new(),
         };
         let known = [
             // From before somebody signed in again, with an app that didn't say yet which computer it is on.
@@ -432,5 +436,13 @@ mod tests {
         };
         assert_eq!(ids(0), [2, 4]);
         assert_eq!(ids(3), [3, 4]);
+
+        // Somebody shares the computer where this person is signed in, too.
+        let shared = KnownComputer { lent_by: Some(Uuid::from_u128(9)), ..computer(5, "Family PC", "a", true) };
+        let own = |is_on| KnownComputer { is_on, ..computer(2, "Emil-stationary", "a", true) };
+        for (is_on, id) in [(true, 2), (false, 5)] {
+            let known = [shared.clone(), own(is_on)];
+            assert_eq!(KnownComputer::each_once(&known, |_| false)[0].id, Uuid::from_u128(id));
+        }
     }
 }

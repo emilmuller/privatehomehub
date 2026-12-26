@@ -156,7 +156,7 @@ pub fn what_it_may(freedom: Freedom, about: &AboutComputer) -> Vec<(String, Stri
             false => ONLY_FILES,
         },
         Freedom::Files | Freedom::Everything if about.is_lent => {
-            "Change files and run commands as you need to. This computer belongs to somebody else, so everything runs in the \
+            "Change files and run commands as you need to. This computer belongs to someone else, so everything runs in the \
              sandbox, and nothing outside of this folder can be reached. The person is only asked before what can't be \
              undone. The hub does that when you make the call, so do not ask in words as well."
         }
@@ -193,11 +193,11 @@ pub fn what_it_may(freedom: Freedom, about: &AboutComputer) -> Vec<(String, Stri
 }
 
 const ONLY_PYTHON: &str = "\
-Change files as you need to, and run Python scripts. This computer belongs to somebody else and can't run commands in a \
+Change files as you need to, and run Python scripts. This computer belongs to someone else and can't run commands in a \
 sandbox, so run_command doesn't work there. For what needs commands, use a computer of the person.";
 
 const ONLY_FILES: &str = "\
-Change files as you need to. This computer belongs to somebody else and has no sandbox, so commands and scripts don't run \
+Change files as you need to. This computer belongs to someone else and has no sandbox, so commands and scripts don't run \
 there. For what needs them, use a computer of the person.";
 
 /// Ends the topic on a computer of somebody else.
