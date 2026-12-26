@@ -81,7 +81,7 @@ pub fn init(cx: &mut App) {
     on_desktop::keep_free(is_on_wall, cx);
     cx.set_global(Things(sections::thing));
     cx.set_global(Ways(sections::way));
-    cx.set_global(Opens(hub_day_ui::open));
+    cx.set_global(Opens { here: hub_day_ui::open, from_afar: hub_day_ui::open_from_afar });
     cx.set_global(Openers(handing::opener));
     cx.set_global(ShowText(hub_files_ui::show_sent));
     cx.observe_global::<Destination>(|cx| {

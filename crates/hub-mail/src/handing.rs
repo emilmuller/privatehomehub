@@ -1,0 +1,223 @@
+//! Hands new mail to the assistant, in the mailboxes where the person has turned on that it handles it.
+//!
+//! This part only says what came in and what the hub knows about it. What happens then is up to the assistant, and so is
+//! telling the person: for these mailboxes the hub does not say by itself that something is new.
+
+use std::collections::{BTreeMap, HashMap};
+
+use futures::future::BoxFuture;
+use hub_protocol::mail::{Doubt, FindNews, Kind, MailAccess, MailFile, MailNews};
+use jiff::Timestamp;
+use sqlx::{AssertSqlSafe, FromRow};
+use uuid::Uuid;
+
+use crate::{
+    Mail, Reader, Result,
+    store::{MAIL, MailRow, MailboxRow, Store, from_word},
+    who::Who,
+};
+
+/// So many at once.
+const MOST: i64 = 100;
+
+/// The assistant, as far as it handles new mail by itself.
+pub trait Handler: Send + Sync {
+    /// Since when it does that in this mailbox. None if it does not.
+    fn since(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Timestamp>>>;
+
+    /// It gets a mail at most once, also if it is handed over again.
+    fn take(&self, user: Uuid, mailbox: Uuid, mails: Vec<Handed>) -> BoxFuture<'_, anyhow::Result<()>>;
+
+    /// The mailbox is gone.
+    fn forget(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<()>>;
+}
+
+/// A new mail, for the assistant.
+#[derive(Debug, Clone)]
+pub struct Handed {
+    pub mail: Uuid,
+    pub thread: Uuid,
+    /// Whom it is from, for people.
+    pub from: String,
+    pub subject: String,
+    pub text: String,
+    /// What the hub knows about it, each in a line.
+    pub facts: Vec<String>,
+    pub at: Timestamp,
+    /// Something speaks against whoever sent it.
+    pub is_doubtful: bool,
+    pub is_seen: bool,
+    /// It would be worth a notification without the assistant.
+    pub is_news: bool,
+}
+
+/// A mail that nobody has handed over yet, and how the hub has sorted its conversation.
+#[derive(FromRow)]
+struct New {
+    #[sqlx(flatten)]
+    mail: MailRow,
+    kind: String,
+    gist: Option<String>,
+    is_in_inbox: bool,
+    has_wrote: bool,
+    has_invitation: bool,
+}
+
+impl New {
+    fn handed(self, mailbox: &MailboxRow, known: &Who) -> Handed {
+        let New { mail, kind, gist, has_wrote, has_invitation, .. } = self;
+        let kind = from_word(&kind).unwrap_or(Kind::ForYou);
+        let mut facts = vec![format!("Whoever wrote it, as the hub knows them: {}", known.wrote(&mail))];
+        facts.push(match (mail.receivers.len() + mail.copied.len()).saturating_sub(1) {
+            0 => format!("It came to {}.", mailbox.address),
+            others => format!("It came to {} and {others} others.", mailbox.address),
+        });
+        if !mail.files.is_empty() {
+            let id = |file: &MailFile| format!("{}/{}", mail.id, file.index);
+            let files = mail.files.iter().map(|file| format!("{} ({}, id {})", file.name, file.mime, id(file)));
+            facts.push(format!("Files: {}", files.collect::<Vec<_>>().join(", ")));
+        }
+        if has_wrote {
+            facts.push("The person has written in this conversation themselves.".into());
+        }
+        if has_invitation {
+            facts.push(
+                "It has an invitation for the calendar. The hub shows it, and puts it into the calendar once the person \
+                 accepts, so that needs nothing more."
+                    .into(),
+            );
+        }
+        facts.push(
+            match kind {
+                Kind::ForYou => {
+                    "The hub has sorted it as something for them. What they have to do because of it gets onto their to-do \
+                     list by itself."
+                }
+                Kind::Updates => "The hub has sorted it as an update.",
+                Kind::News => "The hub has sorted it as a newsletter or an offer.",
+            }
+            .into(),
+        );
+        facts.extend(gist.map(|gist| format!("In short: {gist}")));
+        let doubts = if mail.is_vouched { &[] } else { mail.doubts.as_slice() };
+        facts.extend(doubts.iter().map(|doubt| format!("Warning: {}", doubt.in_words())));
+        let is_doubtful = doubts.iter().any(Doubt::is_grave);
+        let mut sender = mail.sender.0.clone();
+        if !is_doubtful {
+            known.introduce([&mut sender]);
+        }
+        let mut text = mail.body;
+        if !mail.quoted.trim().is_empty() {
+            text += &format!("\n\nEarlier emails that it repeats:\n{}", mail.quoted);
+        }
+        Handed {
+            mail: mail.id,
+            thread: mail.thread,
+            // Whoever may be somebody else gets no name.
+            from: if is_doubtful { sender.address } else { sender.called().to_owned() },
+            subject: mail.subject,
+            text,
+            facts,
+            at: mail.at.to_jiff(),
+            is_doubtful,
+            is_seen: mail.seen,
+            is_news: kind == Kind::ForYou,
+        }
+    }
+}
+
+impl Store {
+    /// Those that went through the rules, the oldest first.
+    async fn to_hand_over(&self) -> Result<Vec<New>> {
+        let query = format!(
+            "select {MAIL}, t.kind, t.gist, t.roles @> '{{inbox}}' as is_in_inbox,
+                 exists (select from mails e where e.thread = m.thread and e.is_mine and e.at < m.at) as has_wrote,
+                 exists (select from invitations i where i.mail = m.id) as has_invitation
+             from mails m join threads t on t.id = m.thread
+             where m.is_to_hand_over and not m.is_fresh order by m.at limit $1"
+        );
+        Ok(sqlx::query_as(AssertSqlSafe(query)).bind(MOST).fetch_all(&self.pool).await?)
+    }
+
+    async fn is_handed_over(&self, mails: &[Uuid]) -> Result<()> {
+        sqlx::query("update mails set is_to_hand_over = false where id = any($1)")
+            .bind(mails)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}
+
+/// Whether a mail came in after the assistant was asked to handle what comes into its mailbox. This goes by when the hub got
+/// it, because a mail can take hours, and says itself when it was sent.
+pub(crate) fn is_handled(handled: &HashMap<Uuid, Timestamp>, mailbox: Uuid, mail: Uuid) -> bool {
+    let got = mail.get_timestamp().map(|got| got.to_unix());
+    let got = got.and_then(|(seconds, nanos)| Timestamp::new(seconds as i64, nanos as i32).ok());
+    handled.get(&mailbox).is_some_and(|since| got.is_some_and(|got| got >= *since))
+}
+
+impl Mail {
+    /// Since when the assistant handles new mail, for each mailbox where it does.
+    async fn handled(&self, user: Uuid, store: &Store) -> anyhow::Result<HashMap<Uuid, Timestamp>> {
+        let mut handled = HashMap::new();
+        for mailbox in store.mailboxes().await? {
+            // It has to be allowed to do something with the mail.
+            if mailbox.access() >= MailAccess::Organize
+                && let Some(since) = self.0.setup.handler.since(user, mailbox.id).await?
+            {
+                handled.insert(mailbox.id, since);
+            }
+        }
+        Ok(handled)
+    }
+
+    /// Everything that is new goes to the assistant, or is left alone where it does not handle it.
+    pub(crate) async fn hand_over(&self, user: Uuid) -> anyhow::Result<()> {
+        if !self.is_used_by(user) {
+            return Ok(());
+        }
+        let store = self.store(user).await?;
+        loop {
+            let new = store.to_hand_over().await?;
+            if new.is_empty() {
+                return Ok(());
+            }
+            let all: Vec<Uuid> = new.iter().map(|one| one.mail.id).collect();
+            let handled = self.handled(user, &store).await?;
+            let known = self.who_for(user).await;
+            let mailboxes: HashMap<Uuid, MailboxRow> =
+                store.mailboxes().await?.into_iter().map(|mailbox| (mailbox.id, mailbox)).collect();
+            let mut by_mailbox: BTreeMap<Uuid, Vec<Handed>> = BTreeMap::new();
+            for one in new {
+                let id = one.mail.mailbox;
+                let is_new = is_handled(&handled, id, one.mail.id);
+                // What a rule has put away needs nobody, and people know what they have sent to themselves.
+                let Some(mailbox) = mailboxes.get(&id).filter(|_| is_new && one.is_in_inbox) else { continue };
+                if one.mail.sender.address != mailbox.address {
+                    by_mailbox.entry(id).or_default().push(one.handed(mailbox, &known));
+                }
+            }
+            for (mailbox, mails) in by_mailbox {
+                self.0.setup.handler.take(user, mailbox, mails).await?;
+            }
+            store.is_handed_over(&all).await?;
+        }
+    }
+
+    pub async fn news(&self, reader: Reader, find: &FindNews) -> Result<MailNews> {
+        let store = self.open(reader).await?;
+        let handled = self.handled(reader.user, &store).await.unwrap_or_else(|error| {
+            // Then they rather hear of something twice.
+            tracing::warn!("Nobody knows whether the assistant handles new mail: {error:#}");
+            HashMap::new()
+        });
+        let mut news = store.news(find, &handled).await?;
+        if !news.mails.is_empty() {
+            let who = self.who(reader).await;
+            for mail in news.mails.iter_mut().filter(|mail| !mail.is_doubtful) {
+                mail.from.known = who.of(&mail.from.address);
+            }
+        }
+        Ok(news)
+    }
+}
