@@ -28,6 +28,7 @@ use crate::{
     chat::Chat,
     clock,
     computers::Computers,
+    filing,
     groups::{Group, Groups},
     handling, happenings, initiative, minutes,
     own::Own,
@@ -192,6 +193,7 @@ impl Account {
             tokio::spawn(standing::run(account.clone())),
             tokio::spawn(initiative::run(account.clone())),
             tokio::spawn(tidy::run(account.clone())),
+            tokio::spawn(filing::run(account.clone())),
             tokio::spawn(minutes::run(account.clone())),
             tokio::spawn(served::run(account.clone(), news_of_connectors)),
         ]);
@@ -388,6 +390,7 @@ impl Account {
 
     pub fn show(&self, conversation: Conversation) {
         self.asks(&conversation);
+        self.is_used(&conversation);
         self.emit(AiEvent::Conversation { conversation });
     }
 
@@ -511,6 +514,11 @@ impl Account {
     /// Who does this kind of work outside of a conversation.
     pub async fn line_for(&self, what: AiUse) -> sqlx::Result<Vec<Candidate>> {
         Ok(self.hub.settings.line(what, &self.wishes().await?))
+    }
+
+    /// The same if it has to be this model, or one that may step in for it.
+    pub fn line_of(&self, what: AiUse, model: String) -> Vec<Candidate> {
+        self.hub.settings.line(what, &Wishes { model: Some(model), ..self.without_wishes() })
     }
 
     pub fn work_of(&self, talk: &Conversation) -> AiUse {
@@ -647,7 +655,11 @@ impl Account {
     /// How a command is getting on, for everybody who looks at the conversation.
     pub fn command(&self, command: RunningCommand) {
         let mut commands = self.commands.lock();
+        let known = commands.len();
         commands.retain(|other| (other.conversation, &other.call) != (command.conversation, &command.call));
+        if commands.len() == known || command.state != CommandState::Running {
+            self.uses(command.device_id, false);
+        }
         // What the AI has waited for stands in the result.
         if command.state == CommandState::Running || command.in_background {
             commands.push(command.clone());
@@ -662,6 +674,13 @@ impl Account {
 
     pub fn commands(&self, conversation: Uuid) -> Vec<RunningCommand> {
         self.commands.lock().iter().filter(|command| command.conversation == conversation).cloned().collect()
+    }
+
+    /// On which computer something still runs, and for which conversation.
+    pub fn where_commands_run(&self) -> Vec<(Uuid, Uuid)> {
+        let commands = self.commands.lock();
+        let running = commands.iter().filter(|command| command.state == CommandState::Running);
+        running.map(|command| (command.device_id, command.conversation)).collect()
     }
 
     /// A computer that was away says which commands still run there. The others ended when nobody could hear it.

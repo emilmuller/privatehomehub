@@ -5,17 +5,25 @@ use std::sync::Arc;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Task, Window, div, px};
-use hub_client::protocol::tables::{ChangedCell, ColumnKind, NewCell, TableChange, TableColumn, TableRow};
+use hub_app::Loaded;
+use hub_client::protocol::{
+    Audience,
+    tables::{ChangedCell, ColumnKind, NewCell, RowOrigin, TableChange, TableColumn, TableRow},
+};
 use hub_ui::{
     Asked, Button, Choice, Field, Kind, Notice, Picked, Tone, close_dialog, dialog_buttons, dialog_content,
     open_dialog, smooth,
 };
 
-use super::table::{TablePage, choices, to_write};
+use super::{
+    origins,
+    table::{TablePage, choices, to_write},
+};
 
-/// Opens it. What somebody saves there goes through `page`, where it can be undone.
+/// Opens it. What somebody saves there goes through `page`, where it can be undone. `table` is whose it is, and its name.
 pub fn edit_row(
     page: Entity<TablePage>,
+    table: (Audience, String),
     columns: Arc<Vec<TableColumn>>,
     row: Option<TableRow>,
     window: &mut Window,
@@ -23,7 +31,7 @@ pub fn edit_row(
 ) {
     let title = if row.is_some() { "Edit row" } else { "New row" };
     let make = move |window: &mut Window, cx: &mut App| {
-        let form = cx.new(|cx| RowForm::new(page, &columns, row, window, cx));
+        let form = cx.new(|cx| RowForm::new(page, table, &columns, row, window, cx));
         let focus = form.focus_handle(cx);
         Asked::focused(form, focus)
     };
@@ -32,9 +40,12 @@ pub fn edit_row(
 
 struct RowForm {
     page: Entity<TablePage>,
+    of: Audience,
     /// Nothing for a new one.
     row: Option<TableRow>,
     values: Vec<Value>,
+    /// Where they are from.
+    origins: Loaded<Vec<RowOrigin>>,
     saving: Option<Task<()>>,
     trouble: Option<SharedString>,
     focus: FocusHandle,
@@ -65,6 +76,7 @@ fn example(column: &TableColumn) -> &'static str {
 impl RowForm {
     fn new(
         page: Entity<TablePage>,
+        (of, name): (Audience, String),
         columns: &[TableColumn],
         row: Option<TableRow>,
         window: &mut Window,
@@ -89,7 +101,11 @@ impl RowForm {
             Some(Value { column: column.clone(), was: cell.is, input })
         };
         let values = columns.iter().enumerate().filter_map(value).collect();
-        Self { page, row, values, saving: None, trouble: None, focus: cx.focus_handle() }
+        if let Some(row) = row.as_ref().filter(|row| !row.key.is_empty()) {
+            origins::load((of, name, row.key.clone()), |this: &mut Self| &mut this.origins, cx);
+        }
+        let origins = Loaded::default();
+        Self { page, of, row, values, origins, saving: None, trouble: None, focus: cx.focus_handle() }
     }
 
     /// What is different from before. For a new row, this is everything that somebody has filled in.
@@ -191,7 +207,9 @@ impl Render for RowForm {
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel =
             Button::cancel("cancel-row").kind(Kind::Standard).on_click(|_, window, cx| close_dialog(window, cx));
-        let fields = div().flex().flex_col().gap(px(14.)).pb(px(6.)).children(fields);
+        let from = self.origins.ready().and_then(|origins| origins::list(origins, self.of, &self.page, cx));
+        let from = smooth("origins").in_gap(px(14.)).children(from);
+        let fields = div().flex().flex_col().gap(px(14.)).pb(px(6.)).children(fields).child(from);
         div()
             .track_focus(&self.focus)
             .flex()

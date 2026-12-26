@@ -1,7 +1,10 @@
 //! What people can give the AI instructions for: all of their mail, or what comes to one of their accounts.
 
 use futures::future::BoxFuture;
-use hub_protocol::wiki::{Topic, WikiTopic};
+use hub_protocol::{
+    Audience,
+    wiki::{Topic, WikiTopic},
+};
 use hub_wiki::Topics;
 use uuid::Uuid;
 
@@ -14,11 +17,16 @@ impl Topics for Mail {
             if accounts.is_empty() {
                 return Ok(Vec::new());
             }
-            let mut topics = vec![WikiTopic { applies_to: Topic::mail().into(), name: "All mail".into() }];
+            // Nobody else has a say in what happens to somebody's mail.
+            let of = |topic: Topic, name: String| WikiTopic {
+                applies_to: topic.into(),
+                name,
+                audience: Audience::Private,
+            };
+            let mut topics = vec![of(Topic::mail(), "All mail".into())];
             for mailbox in self.store(user).await?.mailboxes().await? {
                 if accounts.iter().any(|account| account.id == mailbox.id) {
-                    let applies_to = Topic::mail_account(mailbox.id).into();
-                    topics.push(WikiTopic { applies_to, name: format!("Mail to {}", mailbox.address) });
+                    topics.push(of(Topic::mail_account(mailbox.id), format!("Mail to {}", mailbox.address)));
                 }
             }
             Ok(topics)

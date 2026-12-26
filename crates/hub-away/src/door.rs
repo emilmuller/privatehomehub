@@ -4,7 +4,7 @@ use futures::future::BoxFuture;
 use hub_protocol::Place;
 use hub_reach::{Flows, FlowsWith, close};
 use iroh::{
-    Endpoint, Watcher,
+    Endpoint,
     endpoint::{Connection, Incoming, VarInt},
 };
 use parking_lot::Mutex;
@@ -87,7 +87,8 @@ impl Door {
         let (visits, come) = mpsc::channel(16);
         let moved = Arc::new(Notify::new());
         tokio::spawn(let_in(endpoint.clone(), porter, visits));
-        tokio::spawn(notice_moves(endpoint.clone(), moved.clone()));
+        let told = moved.clone();
+        tokio::spawn(hub_reach::tell_moves(endpoint.clone(), reach.clone(), move || told.notify_one()));
         Ok((Self { endpoint, reach, moved }, come))
     }
 
@@ -202,17 +203,4 @@ fn goodbye(connection: &Connection) {
 fn turn_away(connection: &Connection) {
     tracing::debug!("a device that nobody here knows was at the door");
     connection.close(VarInt::from_u32(NOT_KNOWN), b"I do not know you");
-}
-
-async fn notice_moves(endpoint: Endpoint, moved: Arc<Notify>) {
-    let mut address = endpoint.watch_addr();
-    let closed = endpoint.closed();
-    tokio::pin!(closed);
-    loop {
-        tokio::select! {
-            Ok(_) = address.updated() => moved.notify_one(),
-            _ = &mut closed => return,
-            else => return,
-        }
-    }
 }

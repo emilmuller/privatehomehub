@@ -1,0 +1,6 @@
+# A browser has none of these: they compile, and stop the page as soon as they run. `build.sh --check` finds them.
+disallowed-methods = [
+  { path = "std::time::Instant::now", reason = "it panics in a browser. Use the `Instant` of `hub_tasks`" },
+  { path = "std::time::SystemTime::now", reason = "it panics in a browser. Use the `SystemTime` of `hub_tasks`" },
+  { path = "std::thread::sleep", reason = "it panics in a browser. Use `hub_tasks::sleep`" },
+]

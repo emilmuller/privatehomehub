@@ -6,12 +6,15 @@ use std::{
     path::Path,
 };
 
-use gpui_kit::{AnyElement, AnyView, App, Context, Div, Pixels, SharedString, Task, Window};
+use gpui_kit::{AnyElement, App, Context, Div, Pixels, SharedString, Task, Window};
 use hub_client::protocol::ai::{Computer, Freedom, computers::Ask};
 use hub_ui::{Beside, Button};
 use uuid::Uuid;
 
-use crate::page::{LEAST, Page};
+use crate::{
+    computers::Use,
+    page::{LEAST, Page},
+};
 
 /// Whether the AI can work on what the app runs on.
 pub const IS_FOR_THE_AI: bool = false;
@@ -36,8 +39,12 @@ pub fn names(_: &Path) -> Vec<String> {
     Vec::new()
 }
 
-pub fn settings(_: &mut App) -> Option<AnyView> {
-    None
+pub fn is_on(_: Use, _: &mut App) -> bool {
+    false
+}
+
+pub fn turn(_: Use, _: bool, _: &mut App) -> io::Result<()> {
+    Err(ErrorKind::Unsupported.into())
 }
 
 /// The programs of this computer can't be started from a page.

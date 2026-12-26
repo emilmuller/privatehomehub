@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, Focusable, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Point, SharedString, Task, WeakEntity, Window, div, px,
+    MouseDownEvent, Pixels, Point, Role, SharedString, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{Account, ask_for_whom, can_undo, seen_by_icon, seen_by_means, visible_to, words::short_time};
 use hub_client::protocol::{
@@ -397,6 +397,8 @@ impl Page {
         });
         div()
             .id(("chat-row", number))
+            .role(Role::Button)
+            .aria_label(title(&chat.title))
             .flex()
             .items_center()
             .gap(px(12.))

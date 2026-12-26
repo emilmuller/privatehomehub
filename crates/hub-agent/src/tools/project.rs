@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, edits::Edit, is_helper, open::Opened, sharing};
+use super::{Failure, Job, Output, Place, Request, Work, is_helper, open::Opened, sharing};
 use crate::{
     books::Talk,
     projects::{self, ProjectError},
@@ -26,7 +26,7 @@ pub(super) async fn list(work: &Work) -> Result<Opened, Failure> {
     Ok(Opened::new(text.join("\n"), all.iter().map(|project| project.audience).collect::<Secrecy>()))
 }
 
-/// What is written about a project, what belongs to it, and its conversations.
+/// What people want in a project, what belongs to it, and its conversations.
 pub(super) async fn read(work: &Work, id: Uuid) -> Result<Option<Opened>, Failure> {
     let project = match work.account.project(id).await {
         Err(ProjectError::NotFound) => return Ok(None),
@@ -48,14 +48,6 @@ pub struct SaveInput {
     /// One emoji that stands for it, such as 🧳 for a trip.
     #[serde(default)]
     icon: Option<String>,
-    /// The whole text about it, if there is none yet or you write all of it again: what it is about, what is decided, and
-    /// how the person wants things done.
-    #[serde(default)]
-    about: Option<String>,
-    /// Changes to the text about it. Each finds a passage and puts something else in its place. Without a passage to find,
-    /// the new text is added at the end.
-    #[serde(default)]
-    edits: Vec<Edit>,
     /// Who has it, each with their own conversations. A new one is only for the person when left out.
     #[serde(default)]
     visible_to: Option<Place>,
@@ -83,13 +75,7 @@ impl SaveInput {
 
     /// Whether others would see something new when they have it.
     fn writes(&self) -> bool {
-        self.name.is_some() || self.about.is_some() || !self.edits.is_empty() || !self.add.is_empty()
-    }
-
-    fn details(&self) -> String {
-        let mut lines: Vec<&str> = [&self.name, &self.about].into_iter().flatten().map(String::as_str).collect();
-        lines.extend(self.edits.iter().map(|edit| edit.new.as_str()));
-        lines.join("\n\n")
+        self.name.is_some() || !self.add.is_empty()
     }
 }
 
@@ -98,17 +84,17 @@ pub struct SaveProject;
 impl Job for SaveProject {
     type Input = SaveInput;
     const NAME: &'static str = "save_project";
-    const ABOUT: &'static str = "Makes a project or changes one. In all conversations of a project you know what is \
-        written about it and what belongs to it. Make one when the person asks for it, or offer it when something will take \
-        them many conversations over weeks, such as a trip, a move, a renovation or a website. Say where they find it: in the \
-        list beside your conversations. A folder on a computer to work in can only be chosen in the app, on the page of the \
-        project.";
+    const ABOUT: &'static str = "Makes a project or changes one. In all conversations of a project you know its \
+        instructions and what belongs to it. Make one when the person asks for it, or offer it when something will take \
+        them many conversations over weeks, such as a trip, a move, a renovation or a website. What the person has decided \
+        or wants there goes into its instructions once it is made, with remember and applies_to “project/” and its id. Say \
+        where they find it: in the list beside your conversations. A folder on a computer to work in can only be chosen in \
+        the app, on the page of the project.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
         match (&input.name, input.project) {
             (Some(name), None) => format!("Creating the project “{name}”"),
-            _ if input.about.is_some() || !input.edits.is_empty() => "Updating the project's instructions".into(),
             _ => "Updating a project".into(),
         }
     }
@@ -138,21 +124,21 @@ impl Job for SaveProject {
         };
         if let Some(known) = known.filter(|_| spot != now.into() && spot != Audience::Private.into()) {
             let question = format!("Share this project with {}?", spot.who(&work.account).await?);
-            let details = [known.name, known.about, input.details()].join("\n\n");
+            // They get to see its instructions as well.
+            let wanted = work.account.wanted_in(&known).await?;
+            let details = [known.name, wanted, input.name.clone().unwrap_or_default()].join("\n\n");
             return Ok(Some(request(question, details.trim().into())));
         }
         if !input.writes() {
             return Ok(None);
         }
-        sharing(work, &[spot], |who| format!("Update a project that {who} can see?"), input.details()).await
+        let details = input.name.clone().unwrap_or_default();
+        sharing(work, &[spot], |who| format!("Update a project that {who} can see?"), details).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         let is_open = !work.is_private();
-        if input.about.is_some() && !input.edits.is_empty() {
-            return Err(Failure("Give either the text or edits".into()));
-        }
         let audience = match &input.visible_to {
             Some(place) => Some(place.find(account).await?.made(account).await?),
             None => None,
@@ -161,14 +147,9 @@ impl Job for SaveProject {
             Some(id) => {
                 let known = account.project(id).await?;
                 recorder::about([&*known.name]);
-                let about = match input.edits.is_empty() {
-                    true => input.about,
-                    false => Some(super::edits::edited(&known.about, &input.edits)?),
-                };
                 let change = ProjectChange {
                     name: input.name,
                     icon: input.icon,
-                    about,
                     audience,
                     archived: input.put_away,
                     ..Default::default()
@@ -179,10 +160,6 @@ impl Job for SaveProject {
                 let new = NewProject {
                     name: input.name.unwrap_or_default(),
                     icon: input.icon.unwrap_or_default(),
-                    about: match input.edits.is_empty() {
-                        true => input.about.unwrap_or_default(),
-                        false => super::edits::edited("", &input.edits)?,
-                    },
                     audience: audience.unwrap_or(Audience::Private),
                     ..Default::default()
                 };

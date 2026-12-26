@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 use super::{
     Failure, Job, Output, Request, Work,
-    computer::{There, to_change, works_with_files},
+    computer::{There, on_lent, to_change, works_with_files},
     loose::{self, FileId, Found},
     page,
     reading::viewer,
@@ -43,7 +43,7 @@ pub struct BringFilesInput {
     /// Also the pictures that the person added to the conversation last. They have no ids.
     #[serde(default)]
     pictures: bool,
-    /// The name of a page of the wiki, such as a skill, to copy the files that belong to it.
+    /// A page of the wiki, such as a skill, whose files you need.
     #[serde(default)]
     of_page: Option<String>,
 }
@@ -71,9 +71,10 @@ impl Job for BringFiles {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let (place, mut names) = (input.place(work)?, vec![]);
+        let (place, mut names, mut secrecy) = (input.place(work)?, vec![], Secrecy::Open);
         for file in files(work, &input.what.ids).await? {
             names.push(file.name().to_owned());
+            secrecy = secrecy.and(file.secrecy());
         }
         if let Some(page) = &input.what.of_page {
             names.extend(
@@ -81,7 +82,8 @@ impl Job for BringFiles {
             );
         }
         let question = format!("Copy {} to this folder on {}?", how_many(names.len().max(1)), place.name);
-        to_change(place, "", question, names.join("\n"))
+        let asked = to_change(place, "", question, names.join("\n"))?;
+        on_lent(work, place, asked, secrecy).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

@@ -38,7 +38,7 @@ use hub_ui::{
     motion::{INSPECTOR, Moving, USUAL, follow, mix},
     on_glass, open_menu, over_photo, progress_ring_on, region, smooth,
 };
-use hub_viewer_ui::{Bar, Fills, Screen, Zoom, faint, go_on, strip, tool};
+use hub_viewer_ui::{Bar, Fills, NARROW, Screen, Zoom, faint, go_on, strip, tool};
 use hub_views::{files::size_of, photos};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -1227,8 +1227,11 @@ impl Viewer {
         }
         let is_full = window.is_fullscreen();
         let full = Icon::Named(if is_full { "fullscreen-exit" } else { "fullscreen" });
-        let mut sees =
-            vec![tool("full", full, "Full screen", cx, |_: &mut Self, window, _| window.toggle_fullscreen())];
+        let mut sees = Vec::new();
+        // Without it, everything fits on a phone, and it's still in the menu.
+        if window.viewport_size().width >= NARROW {
+            sees.push(tool("full", full, "Full screen", cx, |_: &mut Self, window, _| window.toggle_fullscreen()));
+        }
         if !is_full {
             // They are below the details, so whoever wants to read them needs the same.
             if said > 0 {
@@ -1467,7 +1470,7 @@ impl Viewer {
         div()
             .id("sheet")
             .occlude()
-            .w(px(SHEET - 20.))
+            .w_full()
             .h_full()
             .rounded(px(12.))
             // Glass, and once a photo comes underneath, it has to hide even a white one.

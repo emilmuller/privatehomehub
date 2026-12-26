@@ -21,6 +21,7 @@ mod deeds;
 mod deleted;
 mod doubts;
 mod engines;
+mod filing;
 mod finds;
 mod folder;
 mod groups;
@@ -35,7 +36,9 @@ mod initiative;
 mod instructions;
 mod journal;
 mod knowledge;
+mod lending;
 mod lessons;
+mod lookback;
 mod mcp;
 mod minutes;
 mod moving;
@@ -131,6 +134,7 @@ use books::Books;
 use consents::{Consents, Whose};
 use engines::Engines;
 use groups::{Group, Groups};
+use lending::Lending;
 use post::Post;
 use settings::{Limits, Settings, Wishes};
 use spending::Spending;
@@ -173,6 +177,8 @@ pub struct Setup {
     pub on_levels: OnLevels,
     /// The devices that an account is signed in on.
     pub devices: Devices,
+    /// Every account that somebody can sign in to, with the person it belongs to.
+    pub owners: Owners,
     /// Everybody whom the home knows, and who looks after whom.
     pub people: People,
     /// The devices of the house, and whatever else plugins can do.
@@ -205,6 +211,8 @@ pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 pub type OnLevels = Box<dyn Fn(Uuid) + Send + Sync>;
 
 pub type Devices = Box<dyn Fn(Uuid) -> BoxFuture<'static, anyhow::Result<Vec<Device>>> + Send + Sync>;
+
+pub type Owners = Box<dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<(Uuid, Uuid)>>> + Send + Sync>;
 
 pub type People = Box<dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<PersonSummary>>> + Send + Sync>;
 
@@ -248,6 +256,9 @@ pub struct Shared {
     /// Hears when somebody has chosen how much the AI does by itself.
     on_levels: OnLevels,
     devices: Devices,
+    owners: Owners,
+    /// Who may use computers of others.
+    lending: Lending,
     people: People,
     atlas: Atlas,
     plugins: Plugins,
@@ -496,6 +507,11 @@ impl Agents {
             has_mail: setup.has_mail,
             on_levels: setup.on_levels,
             devices: setup.devices,
+            owners: setup.owners,
+            lending: Lending::open(
+                setup.settings_file.with_file_name("ai-computers.json"),
+                setup.private_homes.circles().clone(),
+            ),
             people: setup.people,
             plugins: setup.plugins,
             connectors: setup.connectors,
@@ -524,6 +540,7 @@ impl Agents {
         finds::add_to(&agents.0.shared.index, &agents);
         ideas::add_to(&agents);
         questions::add_to(&agents);
+        agents.follow_lending();
         Ok(agents)
     }
 
@@ -553,6 +570,7 @@ impl Agents {
         if let Some(account) = account {
             // Tools that are running get a moment.
             tokio::spawn(async move {
+                account.hang_up(|_| true);
                 account.stop().await;
                 account.put_browsers_away().await;
             });

@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::Context;
 use axum::Router;
-use hub_homes::{About, HowFar, Relays};
+use hub_homes::{About, Chosen, HowFar};
 use hub_messages::{ForGuests, RELAYS, SERVERS};
 use hub_protocol::{APPS_PORT, DEFAULT_PORT};
 use hub_release::{RELEASES, Source};
@@ -30,8 +30,8 @@ pub struct Config {
     pub addresses: Vec<String>,
 
     /// Relay that hubs of other homes, and your own devices when they are not at home, find this one through, such as
-    /// https://relay.example.com, instead of the public ones of iroh. It only sees sealed packets. Can be given several
-    /// times.
+    /// https://relay.example.com, instead of the one that is chosen in the app. It only sees sealed packets. Can be given
+    /// several times.
     #[arg(long = "relay", env = "HOMEHUB_RELAY", global = true, value_delimiter = ',', value_name = "URL")]
     pub relays: Vec<String>,
 
@@ -153,23 +153,17 @@ pub struct Config {
 impl Config {
     /// How far the hub goes to be found by other homes, once somebody connects one, and by its own devices, once its
     /// owner wants that. `port` is a UDP port.
-    pub(crate) fn how_far(&self, port: u16) -> HowFar {
-        if self.homes_only_here {
-            return HowFar::ThisComputer { port };
-        }
-        let relays = if self.relays.is_empty() { Relays::Public } else { Relays::Own(self.relays.clone()) };
-        HowFar::Internet { relays, port }
+    pub(crate) fn how_far(&self, port: u16, relays: Chosen) -> HowFar {
+        if self.homes_only_here { HowFar::ThisComputer { port } } else { HowFar::Internet { relays, port } }
     }
 
     /// How people without an account reach this hub. `key` is what relays know it by.
-    pub(crate) fn for_guests(&self, key: [u8; 32]) -> ForGuests {
-        let relays = match (self.guests_only_here, self.relays.is_empty()) {
-            (_, false) => self.relays.clone(),
-            (false, true) => RELAYS.map(Into::into).to_vec(),
-            (true, true) => Vec::new(),
+    pub(crate) fn for_guests(&self, key: [u8; 32], relays: Chosen) -> ForGuests {
+        let (public, servers) = match self.guests_only_here {
+            false => (RELAYS.map(Into::into).to_vec(), SERVERS.map(Into::into).to_vec()),
+            true => (Vec::new(), Vec::new()),
         };
-        let servers = if self.guests_only_here { Vec::new() } else { SERVERS.map(Into::into).to_vec() };
-        ForGuests { key, relays, servers, page: self.guest_page.clone() }
+        ForGuests { key, relays, public, servers, page: self.guest_page.clone() }
     }
 
     /// Where the models are that the hub runs itself.

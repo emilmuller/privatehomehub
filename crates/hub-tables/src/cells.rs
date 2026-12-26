@@ -1,6 +1,7 @@
 //! The rows of a query as people read them. A program words them itself, but a query on a page of the wiki has only this.
 
 use hub_home::sql::{self, Table};
+use hub_protocol::tables::TableCard;
 use jiff::civil::{Date, DateTime, Time};
 use serde_json::Value;
 
@@ -36,9 +37,7 @@ pub fn shown(table: &Table) -> Vec<Shown<'_>> {
 
 /// What people read instead of the name of a table or a column: `next_service` is “Next service”.
 pub fn title(name: &str) -> String {
-    let words = name.replace('_', " ");
-    let mut letters = words.trim().chars();
-    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+    TableCard::title_of(name)
 }
 
 /// A value of this type beside others in a table.

@@ -11,7 +11,10 @@ cd "$(dirname "$0")/../.."
 export RUSTC_BOOTSTRAP=1 CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown=llvm-ar
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/page"
 if [ "$1" = --check ]; then
-  exec cargo check --locked --target wasm32-unknown-unknown -p hub-in-browser
+  # Clippy only looks for what `clippy.toml` beside this names, in every crate of ours that the page has in it.
+  export CLIPPY_CONF_DIR=crates/hub-in-browser
+  exec cargo clippy --locked --keep-going --target wasm32-unknown-unknown -p hub-in-browser -- \
+    -A clippy::all -D clippy::disallowed_methods
 fi
 version="$(sed -n '/^name = "wasm-bindgen"$/{n;s/.*"\(.*\)"/\1/p}' Cargo.lock)"
 bindgen="${WASM_BINDGEN:-wasm-bindgen}"

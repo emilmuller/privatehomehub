@@ -23,6 +23,7 @@ use hub_client::protocol::{
     wiki::{AppliesTo, Topic},
 };
 use hub_elements_ui::ask_to_change;
+use hub_instructions_ui::Instructions;
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, Segmented, StyledText, Tone,
     Toolbar, open_menu, page_column, paper, screen, smooth,
@@ -32,7 +33,7 @@ use super::{
     grid::{Editing, Grid, ROW},
     row::edit_row,
 };
-use crate::{instructions::Instructions, reading::Leads};
+use crate::reading::Leads;
 
 /// Between the last letter and the question to the hub.
 const PAUSE: Duration = Duration::from_millis(200);
@@ -435,7 +436,8 @@ impl TablePage {
 
     /// A form with all values of a row, or for a new one.
     fn edit_row(&mut self, row: Option<TableRow>, window: &mut Window, cx: &mut Context<Self>) {
-        edit_row(cx.entity(), self.grid(cx).columns.clone(), row, window, cx);
+        let table = (self.of, self.name.clone());
+        edit_row(cx.entity(), table, self.grid(cx).columns.clone(), row, window, cx);
     }
 
     fn explain(&mut self, column: Option<&TableColumn>, window: &mut Window, cx: &mut Context<Self>) {

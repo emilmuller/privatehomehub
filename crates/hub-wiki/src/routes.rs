@@ -9,7 +9,7 @@ use hub_home::Home;
 use hub_protocol::{
     Audience,
     screens::{Look, Touch},
-    tables::{TableCard, TableChange, TableChanged, TableRows, TableView},
+    tables::{RowOrigin, TableCard, TableChange, TableChanged, TableRows, TableView},
     wiki::{
         AppliesTo, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaidIn, SaveWikiPage, SavedWikiPage,
         SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
@@ -70,6 +70,7 @@ pub fn router(gate: Gate, wikis: Wikis, home: Home) -> Router {
         .route("/wiki/{of}/sources", post(add_source))
         .route("/wiki/tables", get(tables))
         .route("/wiki/{of}/table", get(table).post(change_table))
+        .route("/wiki/{of}/table/origins", get(origins))
         .route("/wiki/{of}/memos/{id}", delete(forget))
         .route("/wiki/{of}/questions/{id}", post(accept).delete(settle_question))
         .layer(axum::extract::DefaultBodyLimit::max(LARGEST_CHANGE))
@@ -191,6 +192,26 @@ async fn change_table(
 ) -> Result<Json<TableChanged>> {
     let wiki = wikis.of(of, me.user_id, me.person_id).await?;
     Ok(Json(wiki.change_table(&name, &change, here.time_zone).await?))
+}
+
+#[derive(Deserialize)]
+struct RowOf {
+    name: String,
+    /// What tells the row from all others, as a list in JSON.
+    key: String,
+}
+
+/// Where the values of a row are from.
+async fn origins(
+    State(wikis): State<Wikis>,
+    State(home): State<Home>,
+    me: SignedIn,
+    Path(of): Path<Audience>,
+    Query(RowOf { name, key }): Query<RowOf>,
+) -> Result<Json<Vec<RowOrigin>>> {
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    let key: Vec<String> = serde_json::from_str(&key).map_err(|_| ApiError::not_found())?;
+    Ok(Json(wiki.origins(&name, &key, &home.people().await?).await?))
 }
 
 async fn save(

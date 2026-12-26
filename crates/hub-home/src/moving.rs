@@ -641,6 +641,8 @@ async fn forget(here: &mut PgConnection, what: &Moving<'_>, tables: &[String]) -
              ), gone as (
                  delete from hub.changes c using moved
                  where c.tab = $1 and (c.became = moved.it or coalesce(c.became, c.was) ->> 'id' = moved.it ->> 'id')
+             ), known as (
+                 delete from hub.origins o using moved where o.tab = $1 and o.key = hub.key_of($1, moved.it)
              ) select it ->> 'id' from moved where it ->> 'id' is not null",
             quoted(table)
         );
@@ -648,21 +650,28 @@ async fn forget(here: &mut PgConnection, what: &Moving<'_>, tables: &[String]) -
     }
     // Also what belonged to it once and is gone. Only an id that nothing else can have says so.
     let ids: Vec<Uuid> = ids.iter().filter_map(|id| id.parse().ok()).collect();
-    sqlx::query("delete from hub.changes where tab = any($1)")
-        .bind(what.tables.iter().cloned().collect::<Vec<_>>())
-        .execute(&mut *here)
-        .await?;
+    let tables: Vec<String> = what.tables.iter().cloned().collect();
+    for query in ["delete from hub.changes where tab = any($1)", "delete from hub.origins where tab = any($1)"] {
+        sqlx::query(query).bind(&tables).execute(&mut *here).await?;
+    }
     forget_about(here, &ids).await
 }
 
-/// Leaves nothing about these among the last changes or in Activity, for whoever takes something away in their own way.
-/// What models were asked meanwhile goes as well, see [`forget_requests`].
+/// Leaves nothing about these among the last changes, in Activity or among what values are from, for whoever takes
+/// something away in their own way. What models were asked meanwhile goes as well, see [`forget_requests`].
 /// This belongs into the transaction that does so, at the end of it. Otherwise it would be a change itself.
 pub async fn forget_about(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
     let names: Vec<String> = ids.iter().map(Uuid::to_string).collect();
     sqlx::query(
         "delete from hub.changes c
          where exists (select from jsonb_each_text(coalesce(c.became, c.was)) field where field.value = any($1))",
+    )
+    .bind(&names)
+    .execute(&mut *here)
+    .await?;
+    sqlx::query(
+        "delete from hub.origins o
+         where exists (select from jsonb_each_text(o.key || o.says) field where field.value = any($1))",
     )
     .bind(&names)
     .execute(&mut *here)

@@ -57,6 +57,13 @@ impl Tools {
         if !self.folders.is_all_own(folder) {
             return self.perform_in(folder, call).await;
         }
+        // Why something didn't work says no more than what did.
+        let failed = |output| ComputerResult { output, failed: true, ..Default::default() };
+        if self.folders.space().is_some() {
+            // Somebody else's computer has nothing private of theirs besides what they brought there.
+            let result = self.perform_in(folder, call).await.unwrap_or_else(failed);
+            return Ok(ComputerResult { is_all_own: true, ..result });
+        }
         // These can reach everything on this computer, and so can what comes of them.
         if call.elsewhere.is_some()
             || matches!(call.name.as_str(), "run_command" | "look_at_command" | "use_page")
@@ -64,7 +71,7 @@ impl Tools {
         {
             self.folders.has_others(folder);
         }
-        let result = self.perform_in(folder, call).await?;
+        let result = self.perform_in(folder, call).await.unwrap_or_else(failed);
         Ok(ComputerResult { is_all_own: self.folders.is_all_own(folder), ..result })
     }
 
@@ -77,6 +84,15 @@ impl Tools {
         let Some(freedom) = self.folders.freedom(folder) else {
             return Err("The person hasn't selected this folder on this computer. They can do that in the app".into());
         };
+        if self.folders.space().is_some() {
+            // Whatever the hub says that somebody has allowed: that is not up to whoever borrows this computer.
+            if call.elsewhere.is_some() {
+                return Err("This computer belongs to someone else, so you only get to your own folder there".into());
+            }
+            if !call.in_sandbox && matches!(&*call.name, "run_command" | "run_python") {
+                return Err("This computer belongs to someone else, so programs only run in the sandbox there".into());
+            }
+        }
         let desk = self.desk(call.conversation);
         let (step, answer) = (Step { conversation: call.conversation, call: call.call }, call.answer);
         let (input, in_sandbox) = (call.input, call.in_sandbox);
@@ -191,6 +207,7 @@ impl Tools {
         let command = "python script.py".into();
         let shown = computer::Program { command, purpose, seconds, ..computer::Program::default() };
         let (python, folder, folder_too) = (self.python.clone(), folder.to_owned(), folder);
+        let is_lent = self.folders.space().is_some();
         let begin = async move |tell: Tell| {
             let ready = python.prepare(&packages, |text| tell.tell(text)).await.map_err(|error| error.to_string())?;
             let name = blake3::hash(folder.as_os_str().as_encoded_bytes()).to_hex();
@@ -204,6 +221,7 @@ impl Tools {
             } else if hub_shell::has_sandbox() {
                 program.keeps = hub_shell::kept_in(&folder);
             }
+            program.makes_no_links = is_lent;
             let mut process = Process::start_in_sandbox(&program, Some(Box::new(home))).map_err(cannot_start)?;
             if cfg!(windows) {
                 process.stderr = process.stderr.map(without_warning);

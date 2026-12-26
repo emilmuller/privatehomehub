@@ -99,7 +99,10 @@ pub fn run(name: String, behind: f64, relays: Vec<String>) {
     let zone = || TimeZone::system().iana_name().unwrap_or("UTC").to_owned();
     Phone { name, zone: Arc::new(zone), looks_around: Arc::new(|| stream::empty().boxed()) }.is_this();
     let relays = if relays.is_empty() { Relays::Public } else { Relays::Own(relays) };
-    let here = Here { behind: SignedDuration::from_millis(behind as i64), reach: Reach::Internet { relays, port: 0 } };
+    let here = Here {
+        behind: SignedDuration::from_millis(behind as i64),
+        reach: Reach::Internet { relays: relays.into(), port: 0 },
+    };
 
     gpui_kit::platform::web_init();
     let platform = WebPlatform::new_with_backend_and_font_fallback(

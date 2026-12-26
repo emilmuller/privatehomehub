@@ -63,6 +63,7 @@ This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose
 
 - `--fresh` starts again with new data.
 - `--friends` adds a second home that is connected to the first. Sign in there as `kari` or `nils`, for example with `HOMEHUB_SIGN_IN=kari:123@127.0.0.1:7446`.
+- `--online` lets devices, browsers and other homes connect from the internet, to try remote access. Everyone knows the passwords of a test home, so only use it for a short time.
 - `--friends --fork` lets this second home run a changed version, with features that the first one doesn't have. Use it to see how the app shows them.
 - `--practice-restore` backs up a new home, restores it as a new hub, and lists what is different there.
 - `--allow-local-web` lets the assistant use a sample shop. Ask it to “order the stroller” to see how it signs in and asks before it orders.
@@ -162,7 +163,7 @@ Open **People**, then **Other homes**, and invite another home. You get an invit
 
 Connected homes can message and call each other, share albums, and see the posts you share with them.
 
-Hubs and remote devices connect through a relay, which only sees encrypted data. The default is the public relays of [iroh](https://www.iroh.computer), which are meant for testing. To use your own, run `iroh-relay` on a server and start the hub with `--relay https://relay.example.com`. If remote access is off and no home is connected, the hub only uses a relay for meeting links.
+Hubs and remote devices connect through a relay, which only sees encrypted data. The default is the public relays of [iroh](https://www.iroh.computer), which are free but meant for testing. To run your own, open **Settings**, then **Your home**, and choose **Change** next to **Relay**. The app shows a script that turns a small rented Linux server into your relay. The relay gets its certificate and its updates automatically, needs no domain name, and only works for people who know its address. If remote access is off and no home is connected, the hub only uses a relay for meeting links.
 
 ## Manage the hub
 
