@@ -30,6 +30,7 @@ mod happenings;
 mod helpers;
 mod hidden;
 mod ideas;
+mod impersonal;
 mod initiative;
 mod instructions;
 mod journal;
@@ -39,6 +40,7 @@ mod mcp;
 mod minutes;
 mod moving;
 mod notes;
+mod on_the_hub;
 mod own;
 mod parcels;
 mod people;
@@ -56,6 +58,7 @@ mod secrecy;
 mod settings;
 mod show;
 mod spending;
+mod standing;
 mod standins;
 mod taken_back;
 mod tasks;
@@ -79,6 +82,7 @@ pub use initiative::Heard;
 pub use journal::Occasion;
 pub use mcp::AREA;
 pub use minutes::{Amends, Minute, Shown};
+pub use on_the_hub::{HubLine, Workroom};
 pub use post::{Chats, Line, Listener, Neighbour, SentFile, SharedChat};
 pub use routes::{outside_router, router};
 pub use whereabouts::Located;
@@ -87,7 +91,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Instant,
@@ -118,10 +122,11 @@ use hub_safe::Safe;
 use hub_screens::Screens;
 use hub_to_dos::ToDos;
 use hub_wiki::Wikis;
+use parking_lot::Mutex;
 use tokio::sync::{OnceCell, broadcast, watch};
 use uuid::Uuid;
 
-use account::{Account, Space, WorksFor, lock};
+use account::{Account, Space, WorksFor};
 use books::Books;
 use consents::{Consents, Whose};
 use engines::Engines;
@@ -180,6 +185,8 @@ pub struct Setup {
     pub screens: Screens,
     /// The libraries that programs on devices import.
     pub libraries: Libraries,
+    /// Lets the AI work on the hub itself. None if a script can't be shut in here.
+    pub workroom: Option<Arc<dyn Workroom>>,
     /// Everything that can be found.
     pub index: Index,
     /// What everybody knows. The AI writes it, and asks it before every conversation.
@@ -201,7 +208,6 @@ pub type Devices = Box<dyn Fn(Uuid) -> BoxFuture<'static, anyhow::Result<Vec<Dev
 
 pub type People = Box<dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<PersonSummary>>> + Send + Sync>;
 
-/// What the work for all accounts has in common.
 /// What a model said to a part of the hub.
 pub struct Answered {
     pub reply: Reply,
@@ -213,6 +219,13 @@ pub struct Answered {
     pub dollars: f64,
 }
 
+impl AsRef<Reply> for Answered {
+    fn as_ref(&self) -> &Reply {
+        &self.reply
+    }
+}
+
+/// What the work for all accounts has in common.
 pub struct Shared {
     era: Era,
     settings: Settings,
@@ -241,6 +254,7 @@ pub struct Shared {
     connectors: Connectors,
     homes: Homes,
     screens: Screens,
+    workroom: Option<Arc<dyn Workroom>>,
     index: Index,
     wikis: Wikis,
     notices: Notices,
@@ -320,6 +334,21 @@ impl Shared {
             Payer::Home(person) => (&self.spending, self.settings.limits(*person), *person),
             Payer::Person(own) => (&own.spending, own.limits(), None),
         }
+    }
+
+    /// Asks a model something that takes little thought. Searching the web would tell others what is in the request.
+    async fn ask_once(
+        &self,
+        line: Vec<Candidate>,
+        occasion: &Occasion,
+        request: Request<'_>,
+    ) -> Result<Answered, AskError> {
+        let at_ease =
+            |one: Candidate| Candidate { model: Model { effort: Effort::Low, web_search: false, ..one.model }, ..one };
+        let line: Vec<_> = line.into_iter().map(at_ease).collect();
+        let (who, reply, request) = self.reply_in_turn(&line, occasion, &request).await?;
+        let dollars = hub_ai::cost(&who.model, reply.usage);
+        Ok(Answered { reply, by: who.choice, request, dollars })
     }
 
     /// Asks one after the other until somebody answers, for jobs that nobody watches. When none of them is there, the
@@ -406,7 +435,7 @@ impl Shared {
 
     /// None until the hub has started.
     fn hands(&self) -> Option<Arc<dyn Hands>> {
-        self.hands.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.hands.read().clone()
     }
 
     fn is_stopping(&self) -> bool {
@@ -472,6 +501,7 @@ impl Agents {
             connectors: setup.connectors,
             homes: setup.homes,
             screens: setup.screens,
+            workroom: setup.workroom,
             index: setup.index,
             wikis: setup.wikis,
             to_dos: setup.to_dos,
@@ -519,7 +549,7 @@ impl Agents {
 
     /// Stops working for an account that was removed. What is not finished goes on when it is restored.
     pub fn let_go(&self, user: Uuid) {
-        let account = lock(&self.0.accounts).remove(&user).and_then(|cell| cell.get().cloned());
+        let account = self.0.accounts.lock().remove(&user).and_then(|cell| cell.get().cloned());
         if let Some(account) = account {
             // Tools that are running get a moment.
             tokio::spawn(async move {
@@ -556,7 +586,7 @@ impl Agents {
 
     /// Lets the AI do what people do in the app. For when the hub starts. They are let go when it stops.
     pub fn give_hands(&self, hands: Arc<dyn Hands>) {
-        *self.0.shared.hands.write().unwrap_or_else(|e| e.into_inner()) = Some(hands);
+        *self.0.shared.hands.write() = Some(hands);
     }
 
     /// Everybody who shares where they are and lets the AI know, whenever that changes.
@@ -601,7 +631,7 @@ impl Agents {
     ) -> Result<Answered, AskError> {
         let what = if is_small { AiUse::Reading } else { AiUse::Assistant };
         let line = self.line_for(Some(who), what).await?;
-        self.ask_once(line, occasion, Request { system, tools, messages, job: "part of the hub", ..Request::default() })
+        self.0.shared.ask_once(line, occasion, Request { system, tools, messages, job: "part of the hub", ..Request::default() })
             .await
     }
 
@@ -616,7 +646,7 @@ impl Agents {
         messages: &[Message],
     ) -> Result<Answered, AskError> {
         let line = self.line_that_sees(AiSees::Photos, whose, who).await?;
-        self.ask_once(line, occasion, Request { system, tools, messages, job: "photos", ..Request::default() }).await
+        self.0.shared.ask_once(line, occasion, Request { system, tools, messages, job: "photos", ..Request::default() }).await
     }
 
     /// Who looks at these photos, and what that costs. None if nobody may, and no price if it costs nothing.
@@ -702,21 +732,6 @@ impl Agents {
         })
     }
 
-    async fn ask_once(
-        &self,
-        line: Vec<Candidate>,
-        occasion: &Occasion,
-        request: Request<'_>,
-    ) -> Result<Answered, AskError> {
-        // None of this takes much thought. Searching the web would tell others what is in the request.
-        let at_ease =
-            |one: Candidate| Candidate { model: Model { effort: Effort::Low, web_search: false, ..one.model }, ..one };
-        let line: Vec<_> = line.into_iter().map(at_ease).collect();
-        let (who, reply, request) = self.0.shared.reply_in_turn(&line, occasion, &request).await?;
-        let dollars = hub_ai::cost(&who.model, reply.usage);
-        Ok(Answered { reply, by: who.choice, request, dollars })
-    }
-
     /// One short answer from the model for small jobs, such as a better name for something that is only for this person. None
     /// without an AI, or when the limit of the owner is reached, so whoever asks needs a way to do without. When they have
     /// chosen a model at home, it stays there.
@@ -737,7 +752,7 @@ impl Agents {
 
     async fn account(&self, user: Uuid, person: Uuid) -> anyhow::Result<Arc<Account>> {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
-        let cell = lock(&self.0.accounts).entry(user).or_default().clone();
+        let cell = self.0.accounts.lock().entry(user).or_default().clone();
         Ok(cell.get_or_try_init(|| self.open(user, WorksFor::Person { user, person })).await?.clone())
     }
 
@@ -765,7 +780,7 @@ impl Agents {
     /// The AI as the one who looks after the wiki of the family. It works for nobody in particular.
     async fn keeper(&self) -> anyhow::Result<Arc<Account>> {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
-        let cell = lock(&self.0.accounts).entry(FAMILY).or_default().clone();
+        let cell = self.0.accounts.lock().entry(FAMILY).or_default().clone();
         Ok(cell.get_or_try_init(|| self.open(FAMILY, WorksFor::Home)).await?.clone())
     }
 
@@ -776,7 +791,7 @@ impl Agents {
         let circles = self.0.private_homes.circles();
         anyhow::ensure!(circles.is_there(group), "this group is gone");
         let works_for = || WorksFor::Group(Group::new(group, circles.clone()));
-        let cell = lock(&self.0.accounts).entry(group).or_default().clone();
+        let cell = self.0.accounts.lock().entry(group).or_default().clone();
         Ok(cell.get_or_try_init(|| self.open(group, works_for())).await?.clone())
     }
 
@@ -812,6 +827,7 @@ impl Agents {
         let account =
             Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news, news_of_connectors);
         account.load_autonomy().await?;
+        account.note_the_hub().await?;
         account.resume().await?;
         Ok(account)
     }
@@ -842,14 +858,14 @@ impl Agents {
 
     /// Everybody who has used the AI since the hub was started.
     fn opened(&self) -> Vec<Arc<Account>> {
-        lock(&self.0.accounts).values().filter_map(|cell| cell.get().cloned()).collect()
+        self.0.accounts.lock().values().filter_map(|cell| cell.get().cloned()).collect()
     }
 
     /// Finishes what only takes a moment. Everything else goes on after the next start.
     pub async fn stop(&self) {
         self.0.shared.stopping.store(true, Ordering::SeqCst);
         let _ = self.0.closing.send(());
-        *self.0.shared.hands.write().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.0.shared.hands.write() = None;
         let accounts = self.opened();
         futures::future::join_all(accounts.iter().map(|account| account.stop())).await;
         // What they remember goes into the books.

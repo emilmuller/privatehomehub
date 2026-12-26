@@ -67,6 +67,7 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/subscriptions/stop", post(stop_subscription))
         .route("/mail/templates", get(templates).post(add_template))
         .route("/mail/templates/{id}", put(change_template).delete(remove_template))
+        .route("/mail/logos/{id}", get(logo))
         .route("/mail/people", get(people))
         .route("/mail/about-address", get(about_address))
         .route("/mail/drafts", get(drafts).post(begin_draft))
@@ -213,6 +214,11 @@ async fn picture(
     Path((id, number)): Path<(Uuid, u32)>,
 ) -> Result<Response, ApiError> {
     Ok(as_bytes(mail.picture(reader(&me), id, number).await?))
+}
+
+/// Whatever has another picture gets another id, so an app never has to ask twice.
+async fn logo(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
+    Ok(as_bytes(mail.logo(reader(&me), id).await?))
 }
 
 async fn files(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Vec<MailFile>> {

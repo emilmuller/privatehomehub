@@ -11,11 +11,11 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, Context, Div, Entity, Global, MouseButton, Pixels, PlatformDisplay, Size, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, px, size,
+    WindowKind, WindowOptions, div, point, px, size,
 };
 use hub_ui::{
-    ActiveStyle, FLOATING_SHADOW, StyledText, closes_by_itself, floating_sheet, glides, menu_layer,
-    remove_system_shadow, screen_in_use, see_through, waits_for_a_dialog, window_options,
+    ActiveStyle, FLOATING_SHADOW, StyledText, closes_by_itself, floating_options, floating_sheet, glides, menu_layer,
+    remove_system_shadow, screen_in_use, see_through, waits_for_a_dialog,
 };
 
 /// Those that are open, by their kind.
@@ -82,16 +82,10 @@ pub fn toggle_at<V: Render + 'static>(
         let whole = size(largest.width + FLOATING_SHADOW * 2., largest.height + FLOATING_SHADOW * 2.);
         let (bounds, display, is_above) = place(stand, whole, from, cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: None,
+            focus: true,
             // X11 gives no keys to windows that pop up.
             kind: if cfg!(target_os = "linux") { WindowKind::Floating } else { WindowKind::PopUp },
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            display_id: display.map(|display| display.id()),
-            window_background: WindowBackgroundAppearance::Transparent,
-            ..window_options()
+            ..floating_options(bounds, display)
         };
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             remove_system_shadow(window);

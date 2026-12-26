@@ -18,13 +18,14 @@ use std::{
     fs, io,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
 use data_encoding::BASE64;
 use hub_blobs::Key;
 use hub_crypto::locker::Locker;
+use parking_lot::{Mutex, MutexGuard};
 use zeroize::Zeroizing;
 
 /// The key as the system protects it.
@@ -121,7 +122,7 @@ impl Safe {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.lock()
     }
 }
 

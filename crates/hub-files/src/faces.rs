@@ -15,7 +15,7 @@ use std::{
 use futures::TryStreamExt;
 use hub_home::Entry;
 use hub_protocol::{Face, FaceIn, Guess, InPhotos};
-use hub_vision::{Faces, Seen, Vector};
+use hub_vision::{Faces, Seen, Vector, find_faces};
 use image::RgbImage;
 use uuid::Uuid;
 
@@ -131,14 +131,16 @@ impl Files {
     /// Where faces are in a photo, so that somebody can say whose they are. This recognises nobody and keeps nothing.
     pub async fn faces(&self, viewer: &Viewer, id: Uuid) -> Result<Vec<Face>> {
         let item = self.item(viewer, id).await?;
-        let preview: Option<Vec<u8>> =
-            sqlx::query_scalar("select blob from previews where source = $1 and size = 'large'")
-                .bind(&item.blob)
-                .fetch_optional(&self.0.pool)
-                .await?;
-        let (Some(preview), Some(faces)) = (preview, self.face_model().await?) else { return Ok(Vec::new()) };
+        let Some(preview) = self.large_preview(item.blob.as_deref().unwrap_or_default()).await? else {
+            return Ok(Vec::new());
+        };
         let picture = self.picture(&preview, item.audience).await?;
-        Ok(faces.find(picture).await?.iter().map(place).collect())
+        Ok(find_faces(picture).await?.iter().map(place).collect())
+    }
+
+    pub(crate) async fn large_preview(&self, source: &[u8]) -> Result<Option<Vec<u8>>> {
+        let preview = sqlx::query_scalar("select blob from previews where source = $1 and size = 'large'");
+        Ok(preview.bind(source).fetch_optional(&self.0.pool).await?)
     }
 
     async fn face_model(&self) -> Result<Option<&Faces>> {
@@ -218,7 +220,7 @@ impl Files {
                 Err(FilesError::Storage(hub_blobs::Error::NotFound(_))) => continue,
                 picture => picture?,
             };
-            let seen = faces.find(picture.clone()).await?;
+            let seen = find_faces(picture.clone()).await?;
             let there = self.there(item).await?;
             let marked = there.iter().find(|it| it.id == tag).and_then(|it| it.at.face());
             let face = match (marked, &seen[..]) {
@@ -288,7 +290,7 @@ impl Files {
             known.iter().map(|(person, bytes)| (*person, Vector::from_bytes(bytes))).collect();
         let picture = self.picture(preview, audience).await?;
         let mut matches: Vec<(f32, Uuid, usize)> = Vec::new();
-        let seen = faces.find(picture.clone()).await?;
+        let seen = find_faces(picture.clone()).await?;
         for (n, face) in seen.iter().enumerate() {
             let vector = faces.describe(picture.clone(), *face).await?;
             let similar = known.iter().map(|(person, known)| (known.similarity(&vector), *person, n));

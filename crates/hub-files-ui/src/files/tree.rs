@@ -5,9 +5,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ExternalPaths, MouseButton, MouseDownEvent, Role, SharedString, Stateful,
     Task, Window, div, px,
 };
-use hub_app::{
-    Circles, DraggedFiles, ToShare, add_group, edit_group, faces, go_to, group_face, named_group, open_group, share,
-};
+use hub_app::{Circles, DraggedFiles, ToShare, add_group, edit_group, go_to, group_face, open_group, share};
 use hub_client::protocol::{Audience, Circle, Destination, homes::FILES};
 use hub_ui::{
     ActiveStyle, AskName, Branch, Edge, FileIcon, Icon, ListKey, Picked, Scrolls, Side, Tools, branches, fold_arrow,
@@ -252,12 +250,8 @@ impl Explorer {
                 let sign = shared_by.map(|home| div().flex_none().ml_auto().child(home_sign(&home, px(16.))));
                 self.tree_keys.item_with(id, FileIcon::folder(), name, None, is_here, cx).children(sign)
             }
-            Where::Top(space) if let Some(group) = named_group(space, cx) => {
-                self.tree_keys.item_with(id, group_face(group, px(18.), cx), name, None, is_here, cx)
-            }
-            Where::Top(space) => {
-                let faces = faces(space, 16., c.window, cx);
-                self.tree_keys.item(id, icon(&place), name, is_here, cx).children(faces)
+            Where::Top(Audience::Circle(id_of_circle)) if let Some(circle) = Circles::get(id_of_circle, cx) => {
+                self.tree_keys.item_with(id, group_face(circle, px(18.), cx), name, None, is_here, cx)
             }
             _ => self.tree_keys.item(id, icon(&place), name, is_here, cx),
         };

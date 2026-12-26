@@ -46,6 +46,7 @@ pub fn line(facts: &str) -> String {
     let mut said = match plans.as_slice() {
         [] if child.is_some() => format!("Nothing planned for you {day}."),
         [] => format!("Nothing planned {day}."),
+        [only] if child.is_some() => format!("{only} is your only event {day}."),
         [only] => format!("{only} is the only event {day}."),
         [first, last] => format!("{first} {day}, then {last}."),
         [first, .., last] => format!("{first} is the first event {day}, and {last} is the last."),
@@ -85,6 +86,9 @@ mod tests {
         let facts =
             "Thursday, 7 January. That is today.\nTheir child Leo, without them: [1] 17:00 to 18:00: Judo with Leo\n";
         assert_eq!(line(facts), "Nothing planned for you today. [Judo with Leo](1) is at 17:00.");
+        let facts = "Thursday, 7 January. That is today.\n[1] 13:00 to 14:00: Lunch\nTheir child Leo, without them: [2] \
+                     16:30 to 17:45: Football\n";
+        assert_eq!(line(facts), "[Lunch](1) at 13:00 is your only event today. Leo has [Football](2) at 16:30.");
         assert_eq!(natures("1 football with leo\n2 lunch\n3 leo's class trip"), "1 O\n2 -\n3 H\n");
     }
 }

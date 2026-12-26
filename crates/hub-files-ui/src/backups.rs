@@ -7,7 +7,7 @@ use gpui_kit::{
     linear_gradient, px,
 };
 use gpui_kit::{App, Focusable};
-use hub_app::{Account, Loaded, Part, Section, failure, on_change, online};
+use hub_app::{Account, AskHub, Loaded, Part, Section, failure, on_change, online};
 use hub_client::{
     Error, Session,
     protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig, Role},
@@ -89,17 +89,13 @@ impl BackupsPage {
         T: Send + 'static,
         F: Future<Output = Result<T, Error>> + Send + 'static,
     {
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.trouble = None;
-                match answer {
-                    Ok(answer) => then(this, answer),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.trouble = None;
+            match answer {
+                Ok(answer) => then(this, answer),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -155,7 +151,7 @@ impl BackupsPage {
             // Like the windows of the house: there is light where somebody is home.
             .map(|this| match place.is_lit {
                 true => this
-                    .bg(c.accent)
+                    .bg(c.accent_ground)
                     .border_color(c.selected_border)
                     .shadow(vec![gpui_kit::BoxShadow {
                         color: c.accent.opacity(0.45),

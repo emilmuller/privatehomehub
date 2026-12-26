@@ -31,13 +31,14 @@ image.workspace = true
 imara-diff.workspace = true
 jiff.workspace = true
 mime_guess.workspace = true
+parking_lot.workspace = true
 percent-encoding.workspace = true
 redb.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-sysinfo = { workspace = true, features = ["system"] }
+sysinfo = { workspace = true, features = ["disk", "system"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true

@@ -19,8 +19,6 @@ pub struct Being {
     pub chosen: bool,
     /// Others are chosen, so a click chooses this one too.
     pub choosing: bool,
-    /// It is open at the moment and has left its place.
-    pub away: bool,
     /// The keyboard is on it.
     pub at: bool,
 }
@@ -86,7 +84,6 @@ impl Lifted {
             .w(self.size.width)
             .h(self.size.height)
             .cursor(CursorStyle::PointingHand)
-            .when(self.being.away, |this| this.opacity(0.))
             .child(alone((id, "lifted"), self, window, cx, Self::draw))
     }
 

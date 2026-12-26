@@ -75,8 +75,8 @@ pub fn router(gate: Gate, wikis: Wikis, home: Home) -> Router {
         .with_state(RouterState { gate, wikis, home })
 }
 
-/// Their name goes with what they write, also when they are called something else later.
-async fn person(home: &Home, me: &SignedIn) -> Result<Person> {
+/// Whoever asks, as someone who writes. Their name goes with what they write, also when they are called something else later.
+pub async fn person(home: &Home, me: &SignedIn) -> Result<Person> {
     let known = home.person(me.person_id).await?;
     Ok(Person { id: me.user_id, name: known.map_or_else(|| me.username.clone(), |person| person.name) })
 }

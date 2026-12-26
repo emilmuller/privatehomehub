@@ -1,15 +1,18 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, rename_device_button, words::ago};
-use hub_client::protocol::Device;
-use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, section, smooth};
+use hub_app::{Account, AskHub, Loaded, failure, rename_device_button, words::ago};
+use hub_client::protocol::{AWAY, Device, RemoteAccess};
+use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, section_with, smooth};
 use uuid::Uuid;
 
+use super::browser::sign_in_on_browser;
 use crate::hub_details::hub_details;
 
 /// Every place where the user is signed in, and a way to end it.
 pub(super) struct Devices {
     devices: Loaded<Vec<Device>>,
+    /// Whether people sign in on browsers here, too.
+    access: Loaded<RemoteAccess>,
     leaving: Option<Uuid>,
     trouble: Option<SharedString>,
 }
@@ -22,21 +25,23 @@ impl Devices {
             |this: &mut Self| &mut this.devices,
             |session| async move { session.devices().await },
         );
-        Self { devices: Loaded::Loading, leaving: None, trouble: None }
+        Loaded::follow(
+            cx,
+            &[AWAY],
+            |this: &mut Self| &mut this.access,
+            |session| async move { session.from_anywhere().await },
+        );
+        Self { devices: Loaded::Loading, access: Loaded::Loading, leaving: None, trouble: None }
     }
 
     fn sign_out(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.leaving = Some(id);
         self.trouble = None;
         let session = Account::session(cx);
-        let call = online(cx, async move { session.sign_out_device(id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.leaving = None;
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(async move { session.sign_out_device(id).await }, |this, answer, cx| {
+            this.leaving = None;
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -86,6 +91,7 @@ pub fn ask_to_sign_out(name: &str, then: impl Fn(&mut App) + 'static, window: &m
 pub fn device_row(device: &Device, actions: Vec<AnyElement>, first: bool, cx: &App) -> Div {
     let icon = match device.platform.as_str() {
         "ios" | "android" => Icon::Phone,
+        "browser" => Icon::Globe,
         _ => Icon::Laptop,
     };
     let system = match device.platform.as_str() {
@@ -94,6 +100,7 @@ pub fn device_row(device: &Device, actions: Vec<AnyElement>, first: bool, cx: &A
         "linux" => "Linux",
         "ios" => "iPhone",
         "android" => "Android",
+        "browser" => "Browser",
         other => other,
     };
     let seen = if device.current {
@@ -116,7 +123,13 @@ impl Render for Devices {
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
         let words = "Sign out devices you don't recognize or no longer use.";
-        section("Your devices", words, cx)
+        let browser = self.access.ready().filter(|access| access.is_in_browsers()).map(|access| {
+            let page: SharedString = access.page_to_type().to_owned().into();
+            Button::new("browser", "Sign in on a browser")
+                .icon(Icon::Globe)
+                .on_click(move |_, window, cx| sign_in_on_browser(page.clone(), window, cx))
+        });
+        section_with("Your devices", words, browser, cx)
             .child(
                 smooth("trouble")
                     .in_gap(px(10.))

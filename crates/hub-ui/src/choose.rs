@@ -1,10 +1,4 @@
-use std::{
-    any::Any,
-    cmp::Ordering,
-    collections::HashMap,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{any::Any, cmp::Ordering, collections::HashMap, rc::Rc, time::Duration};
 
 use crate::{
     ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, Scrolls, Sign, Style, StyledText,
@@ -16,7 +10,6 @@ use crate::{
     knob::{Holds as _, held, knob},
     motion::{Appears, TINT},
     on_desktop::is_on_desktop,
-    on_photo::as_made,
     page_width, region, search_key,
     style::{high, wide},
 };
@@ -32,6 +25,7 @@ use gpui_kit::{
     Toggled, WeakEntity, Window, WindowId, anchored, canvas, div, outline, point, posed, px, relative, size,
 };
 use uuid::Uuid;
+use web_time::Instant;
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -336,8 +330,8 @@ impl RenderOnce for MenuRows {
         let has_checks = self.options.iter().any(|option| option.chosen);
         let rows = self.options.iter().enumerate().map(|(index, option)| {
             let (on_pick, is_here, here) = (self.on_pick.clone(), *here.read(cx) == Some(index), here.clone());
-            let parted = index > 0 && option.divided;
-            menu_row(("option", index), option, is_here, has_checks, option.chosen, parted, &style)
+            let parted = index > 0 && option.divided && option.heading.is_none();
+            let row = menu_row(("option", index), option, is_here, has_checks, option.chosen, parted, &style)
                 .on_hover(move |is_over, _, cx| {
                     here.update(cx, |here, cx| {
                         match is_over {
@@ -349,10 +343,26 @@ impl RenderOnce for MenuRows {
                         cx.notify();
                     })
                 })
-                .on_click(move |_, window, cx| on_pick(index, window, cx))
+                .on_click(move |_, window, cx| on_pick(index, window, cx));
+            div().flex().flex_col().flex_none().children(heading_above(index, option, &style)).child(row)
         });
         div().flex().flex_col().children(rows.collect::<Vec<_>>())
     }
+}
+
+/// What stands above an option that is the first of its kind.
+fn heading_above(index: usize, option: &Picked, style: &Style) -> Option<Div> {
+    let is_parted = index > 0 && option.divided;
+    let heading = div()
+        .px(px(11.))
+        .pt(px(if index > 0 && !is_parted { 10. } else { 5. }))
+        .pb(px(3.))
+        .text_caption(style)
+        .text_color(style.colors.text_tertiary)
+        .child(option.heading.clone()?)
+        // It belongs to what is below it.
+        .when(is_parted, |this| this.relative().mt(px(PARTED)).child(parting(style)));
+    Some(heading)
 }
 
 /// Opens a list with a click or from the keyboard, in the same layer as the menus of a right click.
@@ -728,6 +738,8 @@ fn list_at(
     let is_whole = search.as_deref().unwrap_or_default().trim().is_empty();
     let nothing = found.is_empty().then(|| div().px(px(11.)).py(px(5.)).text_caption(&style).child("No results"));
     let has_checks = selected.is_some() || options.iter().any(|option| option.chosen);
+    // Next to pictures, the others have their icons as well, so that all words begin at the same place.
+    let has_icons = selected.is_some() || options.iter().any(|option| option.sign.is_some());
     let rows = found.into_iter().map(|index| {
         let option = &options[index];
         let on_pick = on_pick.clone();
@@ -736,7 +748,7 @@ fn list_at(
         let has_heading = option.heading.is_some() && is_whole;
         let is_here = *at == Some(index);
         let is_picked = *selected == Some(index) || option.chosen;
-        let option = match selected.is_none() && option.icon.is_some_and(|icon| !keeps_icon(icon)) {
+        let option = match !has_icons && option.icon.is_some_and(|icon| !keeps_icon(icon)) {
             true => &Picked { icon: None, ..option.clone() },
             false => option,
         };
@@ -744,17 +756,7 @@ fn list_at(
         let row = menu_row(("option", index), option, is_here, has_checks, is_picked, is_parted_here, &style)
             .on_hover(move |is_over, window, cx| point_at(index, *is_over, window, cx))
             .on_click(move |_, window, cx| on_pick(index, window, cx));
-        let heading = option.heading.clone().filter(|_| is_whole).map(|heading| {
-            div()
-                .px(px(11.))
-                .pt(px(if index > 0 && !is_parted { 10. } else { 5. }))
-                .pb(px(3.))
-                .text_caption(&style)
-                .text_color(style.colors.text_tertiary)
-                .child(heading)
-                // It belongs to what is below it.
-                .when(is_parted, |this| this.relative().mt(px(PARTED)).child(parting(&style)))
-        });
+        let heading = heading_above(index, option, &style).filter(|_| is_whole);
         div().flex().flex_col().flex_none().children(heading).child(row)
     });
     // As wide as its words, and a list of choices at least as wide as the field that it belongs to.
@@ -795,7 +797,7 @@ fn list_at(
         Stage::Picked => list,
     };
     // Each one leaves by itself, also when another one opens right after it.
-    let list = as_made(list.fades_out(("menu", turn)), cx);
+    let list = list.fades_out(("menu", turn));
     let at = match *place {
         Place::At(place) | Place::Over { at: place, .. } => anchored().position(place),
         Place::By { target, anchor, .. } => {
@@ -1476,7 +1478,7 @@ impl RenderOnce for Pictured {
             let focus = KeyboardFocus::of(&id, window, cx);
             let note = self.notes.get(index).cloned();
             let dot = div().flex_none().size(px(16.)).rounded_full().map(|this| match picked {
-                true => this.border(px(4.5)).border_color(c.accent).bg(c.on_accent),
+                true => this.border(px(4.5)).border_color(c.accent_ground).bg(c.on_accent),
                 false => this.border_1().border_color(c.text_tertiary),
             });
             let button = div()

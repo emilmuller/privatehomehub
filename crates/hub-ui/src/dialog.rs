@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Pose,
     Role, SharedString, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId,
-    WindowKind, WindowOptions, actions, canvas, deferred, div, point, posed, px, size,
+    WindowKind, WindowOptions, actions, canvas, div, point, posed, px, size,
 };
 
 use crate::{
@@ -22,6 +22,7 @@ use crate::{
     frame::{Says, drag_area},
     glide::glides,
     ground::ground,
+    in_front::foremost,
     motion::DIMS,
     smooth::{limit_to_come, take_to_come},
     style::Follows,
@@ -167,7 +168,7 @@ pub(crate) fn waiting_veil(window: &Window, cx: &App) -> Option<AnyElement> {
     });
     // This one stays, so that the veil has something to leave from.
     let place = div().id("waiting").absolute().inset_0().children(veil);
-    Some(deferred(place).with_priority(3).into_any_element())
+    Some(foremost(place, 3).into_any_element())
 }
 
 /// Opens a dialog. The window it belongs to waits until it is closed.
@@ -462,7 +463,12 @@ pub fn dialog_room(window: &Window, cx: &App) -> Size<Pixels> {
 
 /// What a dialog asks. Scrolls if the screen is too small for it, so that the buttons under it always stay in view.
 pub fn dialog_content(content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
-    let most = dialog_room(window, cx).height;
+    dialog_content_above(px(0.), content, window, cx)
+}
+
+/// The same if something else stays in view under it besides the buttons, which is this high.
+pub fn dialog_content_above(under: Pixels, content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
+    let most = dialog_room(window, cx).height - under;
     // What still opens in there makes the window no higher than this.
     let limit = canvas(move |bounds, _, _| limit_to_come(most - bounds.size.height), |_, (), _, _| ());
     // Rings around whatever has the focus need a little room at the sides.
@@ -680,7 +686,14 @@ impl Render for Sure {
             .gap(px(8.))
             // The words begin where the round ends of the buttons are full.
             .child(div().px(px(7.)).text_strong(&style).child(self.title.clone()))
-            .child(div().px(px(7.)).text_body(&style).child(self.words.clone()))
+            // A long list scrolls, so that the buttons stay in sight.
+            .child(
+                div()
+                    .id("words")
+                    .max_h(px(360.))
+                    .scrolls()
+                    .child(div().px(px(7.)).text_body(&style).child(self.words.clone())),
+            )
             .children(never_again.map(|is_on| {
                 let turn = Rc::new(cx.listener(|this, is_on: &bool, _, cx| {
                     this.never_again = Some(*is_on);

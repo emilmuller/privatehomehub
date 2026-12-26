@@ -16,27 +16,27 @@ use gpui_kit::{
     div, px, size, uniform_list,
 };
 use hub_app::{
-    AccessChip, Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure, gone,
-    keep_in, online, seen_by_icon, share,
+    AccessChip, Account, AskHub, HomePeople, Loaded, Offer, OtherHomes, ToShare, ask_files, did_not_work, each,
+    each_of, failure, gone, keep_in, online, open_address, picture_of_contact, seen_by_icon, share,
 };
 use hub_calendar_ui::{With, next_with};
 use hub_client::{
     Session,
     protocol::{
         Audience,
-        contacts::{Contact, Contacts, ImportContacts},
+        contacts::{Contact, Contacts, ImportContacts, PictureFrom},
         homes::CONTACTS,
         search::Named,
         wiki::WikiCard,
     },
 };
 use hub_day_ui::{Today, noticed_by};
-use hub_files_ui::{Shown, photos_of};
+use hub_files_ui::{Shown, choose_picture_of_contact, photos_of, show_photo};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, Chosen, Edge, Field, FormGroup, Icon, Kind, ListKey, ListKeys, Notice,
-    Order, PAGE_EDGE, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, chosen_bar, empty_page, form_row, high,
-    list_room, list_title, main_row, menu, motion::Appears, on_page, open_menu, page_width, pt, screen, screen_about,
-    shortcut, side, smooth, with_bar,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, Chosen, Edge, Faces, Field, FormGroup, Icon, Kind, Link,
+    ListKey, ListKeys, Notice, Order, PAGE_EDGE, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, chosen_bar,
+    empty_page, form_row, high, list_room, list_title, main_row, menu, motion::Appears, on_page, open_menu, page_width,
+    pt, screen, screen_about, shortcut, side, smooth, with_bar,
 };
 use hub_views::people::{imported, relation};
 use uuid::Uuid;
@@ -179,17 +179,13 @@ impl ContactsPage {
         (self.is_importing, self.imported, self.trouble) = (true, None, None);
         let session = Account::session(cx);
         let file = ImportContacts { audience: Audience::Private, text };
-        let answer = online(cx, async move { session.import_contacts(&file).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_importing = false;
-                match answer {
-                    Ok(counts) => this.imported = Some(imported(counts).into()),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask(async move { session.import_contacts(&file).await }, |this, answer, cx| {
+            this.is_importing = false;
+            match answer {
+                Ok(counts) => this.imported = Some(imported(counts).into()),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -319,7 +315,7 @@ impl ContactsPage {
             .rounded_full()
             .border_2()
             .border_color(c.accent)
-            .bg(if is_chosen { c.accent } else { c.flyout })
+            .bg(if is_chosen { c.accent_ground } else { c.flyout })
             .child(Icon::Check.size(px(16.)).text_color(if is_chosen { c.on_accent } else { c.accent_text }))
             .when(!is_chosen, |this| this.opacity(0.).group_hover("face", |this| this.opacity(1.)));
         div()
@@ -517,15 +513,17 @@ impl ContactsPage {
         let delete = Button::icon_only("delete", Icon::Delete, "Delete")
             .on_click(move |_, _, cx| delete(vec![left.clone()], cx));
         let toolbar = toolbar.right(share).right(edit).right(delete);
-        let page = div()
-            .id(("contact", contact.id.as_u64_pair().1))
-            .track_focus(&self.page)
-            .size_full()
-            .scrolls()
-            .child(
-                div().max_w(px(600.)).mx_auto().px(PAGE_EDGE).pt(px(8.)).pb(px(36.)).child(self.details(contact, cx)),
-            )
-            .appears(ElementId::Uuid(contact.id));
+        let page =
+            div().id(("contact", contact.id.as_u64_pair().1)).track_focus(&self.page).size_full().scrolls().child(
+                div()
+                    .max_w(px(600.))
+                    .mx_auto()
+                    .px(PAGE_EDGE)
+                    .pt(px(8.))
+                    .pb(px(36.))
+                    .child(self.details(contact, cx))
+                    .appears(ElementId::Uuid(contact.id)),
+            );
         screen_about(Some(contact.id), &contact.name, toolbar, page, cx).into_any_element()
     }
 
@@ -539,7 +537,13 @@ impl ContactsPage {
         let style = cx.style();
         let c = &style.colors;
         let about = (!contact.about.is_empty()).then(|| div().text_note(&style).child(contact.about.clone()));
-        let head = div().flex().items_center().gap(px(18.)).px(px(8.)).pb(px(16.)).child(picture(contact, 76.)).child(
+        let changed = contact.clone();
+        let label = format!("Choose a picture of {}", contact.name);
+        let face = Changeable::new("picture", label, picture(contact, 76.), move |_, window, cx| {
+            choose_picture_of_contact(&changed, window, cx);
+        });
+        let face = face.round(Faces::round(contact.id, cx));
+        let head = div().flex().items_center().gap(px(18.)).px(px(8.)).pb(px(16.)).child(face).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -579,6 +583,7 @@ impl ContactsPage {
         let added_by = added_by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!("Added by {name}."));
         let sees = AccessChip::new("contact-access", Named::thing(contact.id), contact.audience).plain();
         let sees = FormGroup::new().child(form_row("Visible to", sees, cx));
+        let sees = sees.children(picture_from(contact.id, cx).map(|from| form_row("Picture", from, cx)));
         let sees = if let Some(words) = added_by { sees.note(words) } else { sees };
         // Most contacts are in neither, so these come only with something in them.
         let (events, photos) = match &self.with {
@@ -619,6 +624,33 @@ impl ContactsPage {
 
 fn picture(contact: &Contact, size: f32) -> Avatar {
     Avatar::new(contact.name.clone()).of(contact.id).size(px(size))
+}
+
+/// Where the picture of a contact is from, unless somebody at home chose it.
+fn picture_from(contact: Uuid, cx: &App) -> Option<AnyElement> {
+    let link = |words: String, open: Box<dyn Fn(&mut App)>| {
+        Link::new("picture-from", words, move |_, _, cx| open(cx)).in_text().into_any_element()
+    };
+    let site = |address: &str| {
+        let address = address.split_once("://").map_or(address, |(_, rest)| rest);
+        address.split('/').next().unwrap_or_default().trim_start_matches("www.").to_owned()
+    };
+    Some(match picture_of_contact(contact, cx)?.from {
+        PictureFrom::Chosen => return None,
+        PictureFrom::Elsewhere { person } => {
+            let (home, person) = OtherHomes::person(person, cx)?;
+            let words = format!("Chosen by {} in {}", person.name, home.name);
+            div().text_note(&cx.style()).child(words).into_any_element()
+        }
+        PictureFrom::Photo { photo } => link("From a photo".into(), Box::new(move |cx| show_photo(photo, cx))),
+        PictureFrom::Page { address } => {
+            link(format!("Found on {}", site(&address)), Box::new(move |cx| open_address(&address, cx)))
+        }
+        PictureFrom::Logo { site } => {
+            let address = format!("https://{site}");
+            link(format!("Logo from {site}"), Box::new(move |cx| open_address(&address, cx)))
+        }
+    })
 }
 
 fn add_button() -> Button {

@@ -18,6 +18,7 @@ memchr = "2.8.4"
 mime_guess.workspace = true
 moxcms = "0.8.2"
 nom-exif.workspace = true
+parking_lot.workspace = true
 re_mp4 = "0.6.0"
 rust_h264 = "0.6.1"
 thiserror.workspace = true

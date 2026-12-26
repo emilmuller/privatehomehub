@@ -6,7 +6,6 @@
 
 use std::{
     path::PathBuf,
-    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -14,9 +13,10 @@ use hub_ai::{Client, Error, Message, Model, Piece, Reply, Request, ToolDefinitio
 use hub_protocol::ai::{AiSpending, AiUse};
 use hub_safe::write_file;
 use jiff::ZonedDateTime;
+use parking_lot::Mutex;
 use uuid::Uuid;
 
-use crate::{account::lock, context, settings::Limits};
+use crate::{context, settings::Limits};
 
 pub struct Spending {
     client: Client,
@@ -38,7 +38,7 @@ impl Spending {
     }
 
     pub fn this_month(&self) -> AiSpending {
-        let mut now = lock(&self.now);
+        let mut now = self.now.lock();
         begin_month(&mut now);
         now.clone()
     }
@@ -102,7 +102,7 @@ impl Spending {
         if dollars <= 0. {
             return;
         }
-        let mut now = lock(&self.now);
+        let mut now = self.now.lock();
         begin_month(&mut now);
         now.dollars += dollars;
         *now.models.entry(model.name.clone()).or_default() += dollars;
@@ -174,7 +174,7 @@ pub fn what_for(job: &str) -> AiUse {
         "answer" | "helper" | "search" | "notes" | "the same question about many things" => AiUse::Assistant,
         "coding" => AiUse::Coding,
         "chat" | "whether to speak" | "whether it is a yes" => AiUse::Messages,
-        "task" | "whether it waits for this" => AiUse::Tasks,
+        "task" | "whether it waits for this" | "whether it has to happen by itself" => AiUse::Tasks,
         "idea" | "search for an idea" | "whether there is something to do" => AiUse::Suggestions,
         "tidying" | "what is worth keeping" | "whether it was said" => AiUse::Wiki,
         "part of the hub" | "few words" | "whether an email says too much" | "what to do about it" => AiUse::Reading,
@@ -184,7 +184,8 @@ pub fn what_for(job: &str) -> AiUse {
         | "whether it was requested before"
         | "whether they want to share it"
         | "whether it fits those who will see it"
-        | "whether a step needs a yes" => AiUse::Small,
+        | "whether a step needs a yes"
+        | "whether a note is private" => AiUse::Small,
         _ => AiUse::Other,
     }
 }

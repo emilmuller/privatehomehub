@@ -1,6 +1,6 @@
 //! Hubs on one computer that find each other, prove who they are and talk.
 
-use std::{collections::HashSet, sync::Arc, sync::Mutex, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use axum::{
     Extension, Router,
@@ -13,19 +13,20 @@ use hub_bridge::{Bridge, BridgeError, Caller, Doorkeeper, News, Reach, Welcome};
 use hub_protocol::HubKey;
 use hub_tls::HubIdentity;
 use iroh::endpoint::QuicTransportConfig;
+use parking_lot::Mutex;
 
 #[derive(Default, Clone)]
 struct Known(Arc<Mutex<HashSet<[u8; 32]>>>);
 
 impl Known {
     fn add(&self, hub: HubKey) {
-        self.0.lock().unwrap().insert(hub.0);
+        self.0.lock().insert(hub.0);
     }
 }
 
 impl Doorkeeper for Known {
     fn welcomes(&self, hub: HubKey) -> BoxFuture<'_, Welcome> {
-        let known = self.0.lock().unwrap().contains(&hub.0);
+        let known = self.0.lock().contains(&hub.0);
         async move { if known { Welcome::Home } else { Welcome::Nobody } }.boxed()
     }
 }

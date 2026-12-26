@@ -58,8 +58,8 @@ pub fn keys(windows: &str) -> String {
 
 impl Explorer {
     pub(super) fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Somebody writes something, or looks at a photo.
-        if self.viewer.is_some() || self.is_renaming(window, cx) || self.typing.is_some() {
+        // Somebody writes something.
+        if self.is_renaming(window, cx) || self.typing.is_some() {
             return;
         }
         let keys = event.keystroke.modifiers;

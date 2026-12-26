@@ -6,14 +6,13 @@
 use std::{
     borrow::Cow,
     collections::HashMap,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock},
 };
 
 use hub_internet::owner_of;
+use parking_lot::Mutex;
 use regex_lite::{Captures, Regex};
 use serde::{Deserialize, Serialize};
-
-use crate::lock;
 
 /// More than this is no page that anybody designed, in bytes.
 const MOST: usize = 3_000_000;
@@ -183,7 +182,7 @@ struct Pictures {
 
 impl Pictures {
     fn number(&self, id: String, from: Option<&str>, content: Option<&[u8]>) -> Option<usize> {
-        let (pictures, own) = &mut *lock(&self.found);
+        let (pictures, own) = &mut *self.found.lock();
         if let Some(at) = pictures.iter().position(|picture| picture.id == id) {
             return Some(at);
         }
@@ -301,7 +300,7 @@ impl Page {
         let html = ITS_BODY.replacen(&html, 1, "<body$1$2>");
         let html = STYLES
             .replace_all(&html, |found: &Captures<'_>| found[0].replacen(&found[1], &pictures.style(&found[1]), 1));
-        let (found_pictures, mut own) = std::mem::take(&mut *lock(&pictures.found));
+        let (found_pictures, mut own) = std::mem::take(&mut *pictures.found.lock());
 
         let mut trackers: Vec<String> = vec![];
         let html = IMG.replace_all(&html, |found: &Captures<'_>| {

@@ -15,6 +15,7 @@ blitz-paint.workspace = true
 blitz-traits.workspace = true
 bytes.workspace = true
 kurbo.workspace = true
+parking_lot.workspace = true
 peniko.workspace = true
 tracing.workspace = true
 

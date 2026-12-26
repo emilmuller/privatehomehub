@@ -23,7 +23,7 @@ const MOST_TEXT: usize = 200_000;
 /// A calendar file that is larger than this invites nobody.
 const LARGEST_INVITE: usize = 1 << 20;
 /// Goes up when there is more to see in a mail than before. The hub then reads again what it already has.
-pub const READING: i16 = 1;
+pub const READING: i16 = 2;
 /// Nobody answers a conversation this long, and some programs repeat every mail that ever was.
 const MOST_REFS: usize = 60;
 
@@ -50,6 +50,8 @@ pub struct Content {
     pub unsubscribe: Option<Stop>,
     /// Whether the service of the mailbox could prove that it came from where it says (RFC 8601). None if it did not say.
     pub is_proven: Option<bool>,
+    /// The site of whoever says so, or nothing if nobody checked it.
+    pub checked_by: String,
     /// Whether a service brought it. Each one on the way writes that into the mail, and whoever sent it cannot prevent it.
     pub was_delivered: bool,
     /// What it most likely is, going by how it was sent.
@@ -363,22 +365,51 @@ fn unsubscribe(mail: &Message<'_>) -> Option<Stop> {
     mail_to.or_else(|| page.map(|page| Stop::Visit(page.clone())))
 }
 
+/// The first word in a header is whoever writes it, and each of the others is what came out of one kind of check.
 static DMARC: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)(?:^|[;\s])dmarc\s*=\s*([a-z]+)").expect("the pattern is right"));
+static SIGNED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:^|[;\s])dkim\s*=\s*pass\b([^;]*)").expect("the pattern is right"));
+static SIGNER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bheader\.[di]\s*=\s*([^\s;]+)").expect("the pattern is right"));
 
-/// What the service of the mailbox says about where a mail came from. Each service on the way writes at the top, so the
-/// first word counts. Whoever sent it could only have written further down, and only to their own harm: nothing happens
-/// with a mail that is proven, and a warning about one that is not.
-fn is_proven(mail: &Message<'_>) -> Option<bool> {
+/// What the service of the mailbox says about where a mail came from, and the site of whoever says it, which is empty if
+/// nobody does. Each service on the way writes at the top. Whoever sent the mail could have written further down, so only
+/// those count who belong together with the first.
+///
+/// A service that never says anything leaves the first place to whoever sent it. See [`crate::store`] for that.
+fn is_proven(mail: &Message<'_>, from: &Party) -> (Option<bool>, String) {
     let all = mail.headers().iter().filter(|header| header.raw_name().eq_ignore_ascii_case("Authentication-Results"));
-    let found = all.map(|header| String::from_utf8_lossy(header.raw_value()).into_owned());
-    let result = found.into_iter().find_map(|said| DMARC.captures(&said).map(|found| found[1].to_lowercase()))?;
-    match result.as_str() {
-        "pass" | "bestguesspass" => Some(true),
+    let all = all.map(|header| String::from_utf8_lossy(header.raw_value()).trim().to_owned());
+    let by = |said: &str| {
+        let first = said.split([';', ' ', '\t', '\r', '\n']).next().unwrap_or_default();
+        // Some services leave out who they are.
+        let site = Some(first).filter(|first| !first.contains('=')).and_then(hub_sites::site);
+        site.unwrap_or_else(|| "?".into())
+    };
+    let all: Vec<(String, String)> = all.map(|said| (by(&said), said)).collect();
+    let Some((checked_by, _)) = all.first() else { return (None, String::new()) };
+    let said = || all.iter().filter(|(by, _)| by == checked_by).map(|(_, said)| said.as_str());
+    let result = said().find_map(|said| DMARC.captures(said).map(|found| found[1].to_lowercase()));
+    let is_proven = match result.as_deref() {
+        Some("pass" | "bestguesspass") => Some(true),
         // Lists change what they pass on, and it does not fit any more what its sender signed.
-        "fail" => (!mail.headers().contains("List-Id") && !mail.headers().contains("List-Post")).then_some(false),
-        _ => None,
-    }
+        Some("fail") => (!mail.headers().contains("List-Id") && !mail.headers().contains("List-Post")).then_some(false),
+        // Not every site says what to do with mail that is not from there. What it signed is from there all the same.
+        _ => {
+            let site = hub_sites::site_of_mail(&from.address);
+            let signers = said().flat_map(|said| SIGNED.captures_iter(said));
+            let mut signers = signers.flat_map(|signed| {
+                let signer = |found: regex_lite::Captures<'_>| hub_sites::site(found[1].rsplit('@').next()?);
+                SIGNER
+                    .captures_iter(signed.get(1).map_or("", |rest| rest.as_str()))
+                    .filter_map(signer)
+                    .collect::<Vec<_>>()
+            });
+            (site.is_some() && signers.any(|signer| Some(signer) == site)).then_some(true)
+        }
+    };
+    (is_proven, checked_by.clone())
 }
 
 /// The id of a mail, from as much of its head as there is.
@@ -414,6 +445,7 @@ impl Content {
             is_designed: false,
             unsubscribe: None,
             is_proven: None,
+            checked_by: String::new(),
             was_delivered: true,
             kind: Kind::Updates,
             is_automatic: true,
@@ -485,6 +517,7 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         mime: mime_of(&part),
         size: part.nested().map_or_else(|| part.decoded_len(), |nested| nested.raw().len()) as u64,
     });
+    let (is_proven, checked_by) = is_proven(&mail, &from);
     Some(Content {
         message_id,
         refs,
@@ -500,7 +533,8 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         shown,
         is_designed,
         unsubscribe: unsubscribe(&mail),
-        is_proven: is_proven(&mail),
+        is_proven,
+        checked_by,
         was_delivered: ["Received", "Delivered-To", "Return-Path"].into_iter().any(has),
         from,
         subject,
@@ -563,12 +597,22 @@ mod tests {
             "Authentication-Results: mx.google.example;\n       dkim=pass header.i=@bank.example;\n       dmarc=";
         assert_eq!(proven(&format!("{google}pass (p=REJECT) header.from=bank.example")), Some(true));
         assert_eq!(proven(&format!("{google}fail (p=NONE) header.from=bank.example")), Some(false));
-        assert_eq!(proven(&format!("{google}none")), None);
+        assert_eq!(proven(&format!("{google}none")), Some(true), "the bank signed it");
         assert_eq!(proven("X-Nothing: here"), None);
         // Services may write several, and whoever sends it can only write below them.
-        let several = "Authentication-Results: bimi.example; bimi=skipped\nAuthentication-Results: dmarc.example; dmarc=fail\n\
-                       Received: from somewhere\nAuthentication-Results: made.up; dmarc=pass";
-        assert_eq!(proven(several), Some(false));
+        let several = |result: &str| {
+            proven(&format!(
+                "Authentication-Results: bimi.cloud.example; bimi=skipped\nAuthentication-Results: dmarc.cloud.example; \
+                 {result}\nReceived: from somewhere\nAuthentication-Results: made.up; dmarc=pass"
+            ))
+        };
+        assert_eq!((several("dmarc=fail"), several("spf=none")), (Some(false), None));
+        // Many sites do not say what counts, and sign their mail anyway.
+        let signed =
+            |by: &str| proven(&format!("Authentication-Results: mx.cloud.example;\n dkim=pass {by}; spf=pass"));
+        assert_eq!(signed("(2048-bit key) header.d=mail.bank.example header.b=ab"), Some(true));
+        assert_eq!(signed("header.i=news@bank.example header.s=x"), Some(true));
+        assert_eq!((signed("header.d=other.example"), signed("")), (None, None));
         assert_eq!(proven(&format!("{google}fail header.from=bank.example\nList-Id: <news.example>")), None);
     }
 

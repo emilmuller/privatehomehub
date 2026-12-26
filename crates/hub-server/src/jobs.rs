@@ -2,18 +2,14 @@
 //! no new mail, or no backup, until somebody restarts the hub, and only the log would say why. If beginning again does not
 //! help, whoever runs the hub sees a notice.
 
-use std::{
-    collections::BTreeMap,
-    panic::AssertUnwindSafe,
-    sync::{Arc, Mutex, PoisonError},
-    time::Duration,
-};
+use std::{collections::BTreeMap, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
 use futures::{FutureExt, future::join_all};
 use hub_live::{Live, To};
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::notices::{NOTICES, Notice, Weight};
 use hub_vault::Vault;
+use parking_lot::Mutex;
 use tokio::{
     task::JoinHandle,
     time::{Instant, sleep, timeout},
@@ -93,12 +89,12 @@ impl Crashes {
     }
 
     fn add(&self, name: &'static str, until: Instant) {
-        self.unwell.lock().unwrap_or_else(PoisonError::into_inner).insert(name, until);
+        self.unwell.lock().insert(name, until);
         self.live.tell(To::Everyone, NOTICES);
     }
 
     fn unwell(&self) -> Vec<&'static str> {
-        let mut unwell = self.unwell.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut unwell = self.unwell.lock();
         unwell.retain(|_, until| *until > Instant::now());
         unwell.keys().copied().collect()
     }

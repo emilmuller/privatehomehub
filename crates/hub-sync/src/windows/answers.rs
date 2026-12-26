@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     ops::Range,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use cloud_filter::{
@@ -14,9 +14,10 @@ use cloud_filter::{
 };
 use futures::StreamExt;
 use hub_client::{Error, Session};
+use parking_lot::Mutex;
 use tokio::{runtime::Handle, sync::mpsc::UnboundedSender, task::AbortHandle};
 
-use super::{Label, lock};
+use super::Label;
 use crate::{
     drive::News,
     place::{Node, Tag},
@@ -122,14 +123,14 @@ impl SyncFilter for Answers {
         );
         let (session, file, fetching) = (self.session.clone(), request.file_id(), self.fetching.clone());
         // Nothing can be said about it before it is in the list.
-        let mut list = lock(&self.fetching);
+        let mut list = self.fetching.lock();
         let task = self.runtime.spawn({
             let range = range.clone();
             async move {
                 if let Err(reason) = fetch(session, tag, range.clone(), size, &ticket).await {
                     let _ = ticket.fail(reason);
                 }
-                let mut fetching = lock(&fetching);
+                let mut fetching = fetching.lock();
                 if let Some(ranges) = fetching.get_mut(&file) {
                     let this = tokio::task::id();
                     ranges.retain(|(_, task)| task.id() != this);
@@ -145,7 +146,7 @@ impl SyncFilter for Answers {
 
     fn cancel_fetch_data(&self, request: Request, info: info::CancelFetchData) {
         let unwanted = info.file_range();
-        for (range, task) in lock(&self.fetching).get(&request.file_id()).into_iter().flatten() {
+        for (range, task) in self.fetching.lock().get(&request.file_id()).into_iter().flatten() {
             if unwanted.start <= range.start && range.start < unwanted.end {
                 task.abort();
             }

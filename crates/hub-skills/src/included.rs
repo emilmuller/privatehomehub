@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use hub_agent_files::skill;
-use hub_protocol::skills::Lead;
+use hub_protocol::skills::{INCLUDED, Lead};
 
 use crate::{
     Error, From,
@@ -12,8 +12,6 @@ use crate::{
     unpack::Folder,
 };
 
-/// Everybody can see them there, and what has changed. The hub has them itself, so it works without the internet.
-const HOME: &str = "https://github.com/emilmuller/privatehomehub/tree/main/crates/hub-skills/included";
 const PUBLISHER: &str = "Private Home Hub";
 /// By their folders.
 const ALL: [(&str, &str); 1] = [("orchestrator", include_str!("../included/orchestrator/SKILL.md"))];
@@ -22,7 +20,7 @@ static LEADS: LazyLock<Vec<Lead>> = LazyLock::new(|| {
     let lead = |(folder, text): (&str, &str)| Lead {
         name: hub_connectors::words(folder),
         about: skill::read(text, folder).expect("a test reads this file").about,
-        link: format!("{HOME}/{folder}"),
+        link: format!("{INCLUDED}{folder}"),
         publisher: PUBLISHER.into(),
         is_collection: false,
     };
@@ -36,7 +34,7 @@ pub fn leads() -> &'static [Lead] {
 /// The one that this link leads to.
 pub fn at(link: &str) -> Option<Result<(From, Contents), Error>> {
     let link = link.trim().trim_end_matches('/');
-    let folder = link.strip_prefix(HOME)?.strip_prefix('/')?;
+    let folder = link.strip_prefix(INCLUDED)?;
     let (_, text) = ALL.into_iter().find(|(name, _)| *name == folder)?;
     let files = Folder::from([(skill::FILE.to_owned(), text.as_bytes().to_vec())]);
     let from = From { link: Some(link.to_owned()), publisher: Some(PUBLISHER.into()), ..From::default() };

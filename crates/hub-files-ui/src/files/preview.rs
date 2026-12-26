@@ -10,16 +10,14 @@ use hub_client::protocol::{File, FileKind};
 use hub_ui::{
     ActiveStyle, Button, FileIcon, Icon, Kind, Platform, StyledText, floats,
     motion::{Moving, PHOTO_CLOSES, PHOTO_OPENS, USUAL, follow, mix},
-    on_photo, page_bounds,
+    over_photo, page_bounds,
 };
+use hub_viewer_ui::between;
 use hub_views::files::{deeds::Deed, order, places::Where, things};
 use uuid::Uuid;
 
 use super::{Explorer, as_photo, habits::View, pages::Pages};
-use crate::{
-    cover::{between, whole},
-    text::Reader,
-};
+use crate::{cover::whole, text::Reader};
 
 /// The row with the name.
 const HEAD: f32 = 46.;
@@ -242,7 +240,7 @@ impl Explorer {
                 this.act(Deed::Open, std::slice::from_ref(&file), window, cx);
             }));
         let middle = div().absolute().inset_0().flex().items_center().justify_center();
-        middle.child(on_photo(play)).into_any_element()
+        middle.child(over_photo(cx, |_| play)).into_any_element()
     }
 
     fn facts(&self, file: &File, cx: &mut Context<Self>) -> AnyElement {

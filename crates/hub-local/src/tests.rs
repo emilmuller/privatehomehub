@@ -8,6 +8,7 @@ use hub_client::protocol::ai::{
     computer::{ChangeKind, CommandState, Surroundings},
     computers::{Ask, ComputerCall, Step, Undone},
 };
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -61,7 +62,25 @@ impl Computer {
         let folder = self.folder.to_str().unwrap().to_owned();
         let in_sandbox = name == "run_python" && hub_sandbox::is_possible();
         let (id, conversation, call, name) = (Uuid::now_v7(), Uuid::nil(), call.into(), name.into());
-        self.tools.perform(ComputerCall { id, conversation, call, answer, folder, in_sandbox, name, input }).await
+        self.tools
+            .perform(ComputerCall { id, conversation, call, answer, folder, in_sandbox, elsewhere: None, name, input })
+            .await
+    }
+
+    /// Something in a folder that the person has allowed for it.
+    async fn does_elsewhere(&self, call: &str, folder: &Path, name: &str, input: Value) -> Outcome {
+        let call = ComputerCall {
+            id: Uuid::now_v7(),
+            conversation: Uuid::nil(),
+            call: call.into(),
+            answer: Uuid::nil(),
+            folder: self.folder.to_string_lossy().into_owned(),
+            in_sandbox: false,
+            elsewhere: Some(folder.to_string_lossy().into_owned()),
+            name: name.into(),
+            input,
+        };
+        self.tools.perform(call).await
     }
 
     async fn does(&self, name: &str, input: Value) -> Result<String, String> {
@@ -128,6 +147,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
         answer: Uuid::nil(),
         folder: here.folder.to_str().unwrap().into(),
         in_sandbox: false,
+        elsewhere: None,
         name: "list_files".into(),
         input: json!({}),
     };
@@ -554,4 +574,55 @@ async fn it_draws_in_the_folder_of_a_conversation() {
     assert!(here.step("", "list_files", json!({})).await.unwrap().is_all_own);
     here.put("mine.txt", "from somewhere else");
     assert!(!here.step("", "list_files", json!({})).await.unwrap().is_all_own);
+}
+
+#[tokio::test]
+async fn files_in_another_folder_that_somebody_allowed() {
+    let (here, there) = (computer(), tempfile::tempdir().unwrap());
+    let there = there.path().canonicalize().unwrap();
+    let there = PathBuf::from(there.to_string_lossy().trim_start_matches(r"\\?\"));
+    std::fs::write(there.join("bills.csv"), "may,12\n").unwrap();
+    let path = |name: &str| there.join(name).to_string_lossy().into_owned();
+
+    let refused = here.does("read_file", json!({ "path": path("bills.csv") })).await.unwrap_err();
+    assert!(refused.contains("outside"), "{refused}");
+    let read = here.does_elsewhere("1", &there, "read_file", json!({ "path": path("bills.csv") })).await.unwrap();
+    assert!(read.output.contains("may,12"), "{}", read.output);
+    let list = here.does_elsewhere("2", &there, "list_files", json!({ "path": path("") })).await.unwrap();
+    assert!(list.output.contains("bills.csv") && list.output.contains(&*there.to_string_lossy()), "{}", list.output);
+
+    // A new folder in it, and back again.
+    let new = there.join("2026");
+    let input = json!({ "path": path("2026/june.csv"), "text": "june,3\n" });
+    let written = here.does_elsewhere("3", &new, "write_file", input).await.unwrap();
+    assert_eq!(written.changes[0].path, "june.csv");
+    let step = |call: &str| vec![Step { conversation: Uuid::nil(), call: call.into() }];
+    let undo = |folder: &Path| {
+        let folder = folder.to_string_lossy().into_owned();
+        here.tools.answer(Ask::Undo { folder, steps: step("3"), again: false, anyway: false }, true)
+    };
+    assert!(undo(&there).await.is_err());
+    let undone: Undone = serde_json::from_value(undo(&new).await.unwrap()).unwrap();
+    assert_eq!(undone, Undone::Done(vec!["june.csv".into()]));
+    assert!(!new.join("june.csv").exists());
+
+    // The data of a hub stays out of reach, whatever somebody allows.
+    std::fs::create_dir_all(there.join("hub/secrets")).unwrap();
+    std::fs::create_dir_all(there.join("hub/files")).unwrap();
+    std::fs::write(there.join("hub/secrets/identity"), "secret").unwrap();
+    for (folder, name) in [("hub/secrets", "identity"), ("hub/files", "new.txt")] {
+        let input = json!({ "path": path(&format!("{folder}/{name}")), "text": "mine" });
+        let tool = if name == "identity" { "read_file" } else { "write_file" };
+        let refused = here.does_elsewhere("5", &there.join(folder), tool, input).await.unwrap_err();
+        assert!(refused.contains("belongs to the hub"), "{refused}");
+    }
+
+    // They were asked about the name that they saw.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/etc", there.join("link")).unwrap();
+        let input = json!({ "path": path("link/passwd") });
+        let refused = here.does_elsewhere("4", &there.join("link"), "read_file", input).await.unwrap_err();
+        assert!(refused.contains("leads to /etc"), "{refused}");
+    }
 }
