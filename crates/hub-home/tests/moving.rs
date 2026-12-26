@@ -2,11 +2,12 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use common::{BOOKS, all, has, open, run};
 use hub_home::{HomeError, Moving, move_between, own_tables};
 use hub_postgres::Engine;
+use sqlx::Connection;
 use uuid::Uuid;
 
 fn why<T: std::fmt::Debug>(answer: Result<T, HomeError>) -> String {
@@ -124,14 +125,22 @@ async fn what_the_ai_made_moves_with_everything_in_it() {
     assert_eq!(there, [r#"{"name": "Momo", "notes": 3, "shelf": null, "stars": 5}"#]);
     assert_eq!(all(&own, names).await, [r#"{"name": "Heidi"}"#, r#"{"name": "The shop"}"#]);
 
-    // Each of them changes what the hub noted down about the last changes. Whoever comes too late for that begins again.
-    let several = [21, 22, 23].map(Uuid::from_u128);
-    for id in several {
-        run(&own, &format!("insert into entities (id, kind, name) values ('{id}', 'pub', 'A pub')")).await;
-    }
-    let several = several.map(|id| Moving { rows: vec![("entities", "id", id)], ..Moving::default() });
-    let moved = several.iter().map(|one| move_between(&own, &family, &family, one));
-    futures::future::try_join_all(moved).await.unwrap();
-    assert_eq!(all(&family, "select from entities where kind = 'pub'").await.len(), 3);
+    // When something else changes the same at that moment, it begins again.
+    let heidi = Uuid::from_u128(12);
+    let change = format!("values (gen_random_uuid(), false, 'entities', '{{\"id\": \"{heidi}\"}}')");
+    run(&own, &format!("insert into hub.changes (deed, by_assistant, tab, became) {change}")).await;
+    let mut other = own.connection().await.unwrap();
+    let mut other = other.begin().await.unwrap();
+    sqlx::query("delete from hub.changes").execute(&mut *other).await.unwrap();
+    let in_the_way = async {
+        while all(&own, "select from pg_stat_activity where wait_event_type = 'Lock'").await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        other.commit().await.unwrap();
+    };
+    let one = Moving { rows: vec![("entities", "id", heidi)], ..Moving::default() };
+    let (moved, ()) = tokio::join!(move_between(&own, &family, &family, &one), in_the_way);
+    moved.unwrap();
+    assert_eq!(all(&own, names).await, [r#"{"name": "The shop"}"#]);
     engine.stop().await.unwrap();
 }

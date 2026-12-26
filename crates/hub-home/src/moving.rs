@@ -156,31 +156,29 @@ pub(crate) async fn run(connection: &mut PgConnection, statement: String) -> Res
     Ok(done.rows_affected())
 }
 
-/// How often to start again if something else changes the same rows meanwhile, such as whoever reads the last changes.
+/// How often it begins again when something else changes the same at that moment.
 const TRIES: u32 = 6;
-
-/// Whether PostgreSQL gave up on something because something else was faster. It works if one begins again.
-fn was_too_slow(error: &HomeError) -> bool {
-    let HomeError::Database(error) = error else { return false };
-    let code = error.as_database_error().and_then(|error| error.code());
-    code.is_some_and(|code| ["40001", "40P01"].contains(&&*code))
-}
 
 /// Moves it from one database to another. `family` is the database that knows everyone who lives here.
 pub async fn move_between(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
-    for tried in 1..TRIES {
-        match try_to_move(from, to, family, what).await {
-            Err(error) if was_too_slow(&error) => tokio::time::sleep(Duration::from_millis(20) * tried).await,
+    for tried in 1..=TRIES {
+        match move_once(from, to, family, what).await {
+            Err(HomeError::Database(error)) if is_overtaken(&error) => {
+                tracing::debug!(tried, "Moves it again: {error}")
+            }
             done => return done,
         }
+        tokio::time::sleep(Duration::from_millis(20) * tried * tried).await;
     }
-    try_to_move(from, to, family, what).await.map_err(|error| match was_too_slow(&error) {
-        true => stays("Someone is changing this right now. Try again"),
-        false => error,
-    })
+    Err(stays("Someone is changing this right now. Try again"))
 }
 
-async fn try_to_move(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
+/// Whether PostgreSQL has stopped this only because of what somebody else did at the same time.
+fn is_overtaken(error: &sqlx::Error) -> bool {
+    error.as_database_error().and_then(|error| error.code()).is_some_and(|code| code == "40001" || code == "40P01")
+}
+
+async fn move_once(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
     let everyone: BTreeSet<Uuid> = family.people().await?.into_iter().map(|person| person.id).collect();
     let (mut here, mut there) = (from.connection().await?, to.connection().await?);
     let mut here = here.begin_with("begin isolation level repeatable read").await?;
