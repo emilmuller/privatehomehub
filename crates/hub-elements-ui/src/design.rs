@@ -567,7 +567,7 @@ impl Artist<'_, '_, '_, '_> {
             _ => None,
         };
         let this = this
-            .role(if matches!(press, Act::Link(_) | Act::Screen(_)) { Kind::Link } else { Kind::Button })
+            .role(if matches!(press, Act::Link(_) | Act::Screen(_) | Act::Open(_)) { Kind::Link } else { Kind::Button })
             .aria_label(name)
             .cursor_pointer()
             .track_focus(&focus.handle)

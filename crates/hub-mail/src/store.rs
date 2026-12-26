@@ -32,6 +32,7 @@ use crate::{
     inviting::keep_said,
     looks::wants_looks,
     pictures::keep_page,
+    to_dos,
 };
 
 /// How many conversations come at once.
@@ -200,6 +201,7 @@ struct ThreadRow {
     to_do: Option<String>,
     due: Option<SqlDate>,
     is_done: bool,
+    task: Option<Uuid>,
     remind_at: Option<SqlTimestamp>,
     is_overdue: bool,
     awaits: Option<String>,
@@ -219,8 +221,8 @@ macro_rules! is_invited {
 const THREAD: &str = concat!(
     "t.id, t.mailbox, t.subject, t.shown_at as at, t.kind, t.gist, t.to_remember, t.mails, t.unread, t.flagged,
      t.has_files, t.folders, t.labels, t.snoozed_until, t.back_at is not null as is_back, t.muted, t.is_doubtful,
-     (select id from rules where id = t.rule) as rule, t.to_do, t.due, t.done_at is not null as is_done,
-     t.remind_at, t.is_overdue, t.awaits,
+     (select id from rules where id = t.rule) as rule, case when t.dropped is null then t.to_do end as to_do, t.due,
+     t.done_at is not null as is_done, case when t.told is not null then t.task end as task, t.remind_at, t.is_overdue, t.awaits,
      (t.to_answer or ",
     is_invited!(),
     ") as to_answer"
@@ -229,8 +231,11 @@ const THREAD: &str = concat!(
 /// Those that somebody has to answer.
 const WAITS: &str = concat!("(t.to_answer or ", is_invited!(), ")");
 /// Those that somebody still has to do something about, which can be to ask again.
-const HAS_TO_DO: &str =
-    concat!("(t.to_do is not null and t.done_at is null or t.is_overdue or ", is_invited!(), ") and not t.is_doubtful");
+const HAS_TO_DO: &str = concat!(
+    "(t.to_do is not null and t.done_at is null and t.dropped is null or t.is_overdue or ",
+    is_invited!(),
+    ") and not t.is_doubtful"
+);
 /// What is in the inbox: what the service has there, and what came back, without what somebody has put off.
 const IN_INBOX: &str = "((t.roles @> '{inbox}' or t.back_at is not null) and t.snoozed_until is null)";
 /// Those that somebody wants an answer to. Whoever puts one away after the reminder has dealt with it.
@@ -1196,7 +1201,12 @@ impl Store {
                 is_answered,
                 muted: row.muted,
                 is_doubtful: row.is_doubtful,
-                to_do: row.to_do.map(|text| ToDo { text, due: row.due.map(|due| due.to_jiff()), is_done: row.is_done }),
+                to_do: row.to_do.map(|text| ToDo {
+                    text,
+                    due: row.due.map(|due| due.to_jiff()),
+                    is_done: row.is_done,
+                    task: row.task,
+                }),
                 reminder: row.remind_at.zip(sent_at).map(|(at, sent_at)| Reminder {
                     at: at.to_jiff(),
                     is_due: row.is_overdue,
@@ -1481,7 +1491,7 @@ impl Store {
                  to_remember = $5 and not exists (select from invitations i join mails m on m.id = i.mail where m.thread = t.id),
                  sorted_at = now(),
                  -- What there is still to do can have changed too.
-                 wants_digest = $4 or $5 or $7 or (to_do is not null and done_at is null)
+                 wants_digest = $4 or $5 or $7 or (to_do is not null and done_at is null and dropped is null)
                      or $2 = 'for_you' and (mails >= $8
                          or (select sum(length(body)) from mails where thread = t.id) >= $9)
              where id = $1 and at <= $6 returning kind_by_person, to_answer",
@@ -1526,20 +1536,26 @@ impl Store {
         Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query)).bind(most).fetch_all(&self.pool).await?)
     }
 
-    pub async fn digested(&self, thread: Uuid, digest: &Digest, looked_at: Timestamp, by: &By) -> Result<()> {
+    /// `is_asked` if the person wanted to read a summary, so nothing new has come.
+    pub async fn digested(
+        &self,
+        thread: Uuid,
+        digest: &Digest,
+        looked_at: Timestamp,
+        is_asked: bool,
+        by: &By,
+    ) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         // Only if nothing came meanwhile.
-        let is_same = sqlx::query(
-            "update threads set to_do = $2, due = $3, done_at = null, is_reply = to_answer, wants_digest = false
-             where id = $1 and at <= $4",
+        let before: Option<(Option<String>, bool, bool)> = sqlx::query_as(
+            "update threads set wants_digest = false where id = $1 and at <= $2
+             returning to_do, done_at is not null, dropped is not null",
         )
         .bind(thread)
-        .bind(&digest.to_do)
-        .bind(digest.due.map(|due| due.to_sqlx()))
         .bind(looked_at.to_sqlx())
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
-        if is_same.rows_affected() > 0 {
+        if let Some((to_do, is_done, is_dropped)) = before {
             sqlx::query(
                 "insert into digests (thread, points, replies) values ($1, $2, $3)
                  on conflict (thread) do update set points = $2, replies = $3, made_at = now()",
@@ -1549,9 +1565,12 @@ impl Store {
             .bind(Json(&digest.replies))
             .execute(&mut *tx)
             .await?;
+            let before = to_do.map(|text| to_dos::Before { text, is_done, is_dropped });
+            let now = to_dos::Now::new(before.as_ref(), digest.to_do.as_deref(), is_asked);
+            to_dos::write_down(&mut tx, thread, &now, digest.due).await?;
             let did = [
                 (!digest.points.is_empty()).then_some(Did::Summarized),
-                digest.to_do.clone().map(Did::ToDo),
+                now.did(before.as_ref()),
                 (!digest.replies.is_empty()).then_some(Did::Suggested(digest.replies.len() as u32)),
             ];
             let did: Vec<Did> = did.into_iter().flatten().collect();
@@ -1583,7 +1602,7 @@ impl Store {
     pub async fn unread_lately(&self, newsletters: bool) -> Result<Vec<ThreadLine>> {
         let kind = if newsletters { "=" } else { "<>" };
         let what = format!(
-            "t.unread and t.at > now() - interval '3 days' and t.kind {kind} 'news' and not ({HAS_TO_DO}) and (t.to_do is null or t.is_doubtful)"
+            "t.unread and t.at > now() - interval '3 days' and t.kind {kind} 'news' and not ({HAS_TO_DO}) and (t.to_do is null or t.dropped is not null or t.is_doubtful)"
         );
         self.pick(&what, "t.at desc", 12).await
     }
@@ -1948,7 +1967,7 @@ async fn change_one(tx: &mut PgConnection, threads: &[Uuid], change: Change, by:
                      to_answer = case when $2 then false when not is_reply then to_answer
                          else not coalesce((select is_mine from mails where thread = t.id order by at desc limit 1), true)
                          end
-                 where id = any($1) and to_do is not null",
+                 where id = any($1) and to_do is not null and dropped is null",
             )
             .bind(threads)
             .bind(on)
@@ -1956,6 +1975,7 @@ async fn change_one(tx: &mut PgConnection, threads: &[Uuid], change: Change, by:
             .await?;
             set_aside(tx, threads, on).await?;
         }
+        Change::NoToDo(on) => to_dos::drop_them(tx, threads, on.then_some("wrong")).await?,
         Change::Snooze(until) => {
             sqlx::query(
                 "update threads set snoozed_until = $2, back_at = case when $2 is null then back_at end
@@ -2258,6 +2278,7 @@ async fn thread_for(
             .bind(others)
             .execute(&mut *tx)
             .await?;
+        to_dos::merge(tx, *first, others).await?;
         sqlx::query("delete from threads where id = any($1)").bind(others).execute(&mut *tx).await?;
     }
     Ok(*first)

@@ -230,6 +230,7 @@ flowchart LR
 | `hub-written` | What people write: which signs mean what, such as stars around bold words, and the same in plain words for lists and notifications |
 | `hub-talk` | Hearts and comments about anything, at home and between homes. The features bring the things. |
 | `hub-posts` | Posts of the family, and those that friends show them |
+| `hub-to-dos` | What the hub found for somebody to do, such as in an email: puts it on their list, remembers where it came from, and says when somebody has changed it |
 | `hub-notice` | The one place for what any part of the hub notices: asks them all, puts what matters first, remembers what somebody does not want to hear |
 | `hub-front` | Chooses what is on each person's Home: asks all parts of the hub what they have for it, and the assistant what of it is worth a look now |
 | `hub-day` | Each person's day: what to think of in the days ahead, and the day in one or two sentences |
@@ -912,6 +913,22 @@ A part of the hub can have trouble for a moment, or take too long, such as on a 
 
 **Home** shows it (`hub-day-ui`): the sentence is under the greeting, notices are among the other things there, each on its own, and everyone's day is a line (`day_line`): bright while the sun is up, with what is on and where it is now. A click on something opens it, and a click beside it opens the view "Family" of the calendar (`board`, with `hours` for where things go). All notices are under "Needs attention" (`Whole`). Nothing moves away under the pointer: what somebody is about to press keeps its place, better words wait until nobody is reading, and a notice keeps its column.
 
+## What there is to do
+
+Whatever somebody has to do is a task in To-do, no matter who found it: they wrote it down themselves, or the hub read it in an email. A task is a row in `to_dos`, and every other place that shows it shows that row. So a tick counts everywhere at once.
+
+**`hub-to-dos`** is how a part of the hub gets something on a list. The part picks the id, calls `find` as often as it likes, and hears with `news` when somebody has changed something.
+
+- What the hub finds goes on the list of the person who has to do it, in their private database.
+- What the person decides stays. If they give a task another name or day, a model that reads the email again doesn't change that. If they delete it, it doesn't come back.
+- “Not a task” tells the hub that there never was anything to do. The model that looks for tasks reads the last of these mistakes.
+- Where a task came from is in a table of its own, `to_do_sources`, and To-do links back to it. Nothing refers from there to the task, so when somebody shows a list to others, the source stays behind in the private database, where nobody else can see that there was an email.
+- The lists belong to people and their AI, who can change or delete them. Then the part that found something shows it by itself.
+
+**Mail** has its own copy of each task (`hub-mail/src/to_dos.rs`), because it is in another database. `threads.told` is what both sides agreed on last, so whichever differs from it has something new to say. An archived email keeps its task. An email in the trash takes it away, and restoring the email brings it back. If a new email says that something is settled, the task is done, with a line in the history of the email.
+
+**My tasks** is the first tab of To-do. It is the private program, which says `const everything = "My tasks"` and so gets the lists of the family and of every group the person is in (`Reach::elsewhere`), only to read. What somebody presses there runs in the program that the task belongs to (`Doing::at`), so the shared list is only ever changed by its own program. What a press hands over has to come from there as well. If a program puts anything else into it, people are asked first (`ask_before_telling`), because it could be private.
+
 ## Letters
 
 Somebody gives the assistant a letter: photos, a file, an email or pasted text. `hub-papers` reads it and proposes events, reminders and tasks. Nothing is added before that person says yes, and everything that was added can be taken back.
@@ -1002,12 +1019,12 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **Codes to sign in** (`codes.rs`) are found in new mail by the words around a number, in many languages, and without an AI. The hub says them with the news (`NewMail::code`) for ten minutes after the mail came, unless something speaks against its sender, and the app shows them in the pill with a button to copy them. Rather none than a wrong one, so add words there with a test for each language.
 
-**What to do about it** (`digest`). When somebody has to do something because of a mail, or a conversation is long, a small model reads it as a whole and fills in a second form: the one thing to do and by when, the points of a long conversation, and two or three replies that would fit. `Overview` puts that together for the page on which nothing is open: what to do, what is new, and the newsletters. What is due by tomorrow is also a `Notice`.
+**What to do about it** (`digest`). When somebody has to do something because of a mail, or a conversation is long, a small model reads it as a whole and fills in a second form: the one thing to do and by when, the points of a long conversation, and two or three replies that would fit. `Overview` puts that together for the page on which nothing is open: what to do, what is new, and the newsletters. To-do reminds people of what is due by tomorrow.
 
 - A reply can agree to a time. When somebody looks at it, the hub says what else they have then, from the calendars that this person sees. The suggestion only becomes a draft, and the mail always waits for the person.
 - With the mail goes the event (`DraftContent::event`), and the hub adds it to their own calendar once the mail is out. The assistant can't set or change it, because what stands in a private mail could end up in a calendar of the family that way.
 - Mail with a doubt gets none of this, so nobody has a reply ready for a scam.
-- What there is to do ends when somebody ticks it, or when they answer and a reply was all there was to do.
+- What there is to do is [a task on their list](#what-there-is-to-do). It is done when somebody ticks it, here or there, or when they answer and a reply was all there was to do.
 
 **Invitations** (`invitations`, and `ics/invited.rs` in `hub-calendar`) are mails with a file that every calendar program understands (iTIP and iMIP, RFC 5546 and 6047). The hub reads it when the mail comes in, and the app shows what it is about, who else comes, and what the person has that day.
 
@@ -1178,7 +1195,7 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 - The same goes for answers (`show`): instead of a Markdown table, the AI puts a small program into the conversation. It runs again whenever somebody looks, so what it takes from the database stays true, and ticking something changes the real thing.
 - A screen is a row in the database whose data it shows. One in `home` belongs to everybody and reaches nothing private. One in a private database can read `home` and change nothing there.
-- Screens with the same name for the home, a group and one person are one place in the app, with a switch for whose it shows (`Screen::others`). So a to-do list that two people share is under To-do, next to everyone's and their own. They are separate programs in separate databases, so nothing private can get into the shared one by mistake.
+- Screens with the same name for the home, a group and one person are one place in the app, with a switch for whose it shows (`Screen::others`). A private one can show [what all of them have](#what-there-is-to-do) (`Screen::everything`). So a to-do list that two people share is under To-do, next to everyone's and their own. They are separate programs in separate databases, so nothing private can get into the shared one by mistake.
 - **To-do** is such a screen too (`to_do.js`, `move_in`). Every home has it from the first day, once for everybody and once for each person, and the family and the AI change it like any other. As long as nobody did, a newer hub brings its newer version. All lists of things to do, buy or pack are rows of the same two tables (`to_do_lists` and `to_dos`), so a new list needs no new screen. Whatever has a day is in the calendar too. A packing list takes its dates and its place from the trip in the calendar, if it is there. What the assistant does by itself is called "Scheduled" and has nothing to do with these lists.
 - What repeats in To-do is one row that moves on to its next day when it is ticked off, and leaves a done row behind, which is the history. It repeats like an event (`TaskRepeat`, the same rules as in the calendar), or some time after it was done. A rule of the program keeps it right without anybody looking: what was missed moves to its newest day, so it is never there twice, and only what counts from its completion stays overdue. When several people take turns, the next one is whoever did it the longest ago, so it stays fair when somebody steps in.
 - Whatever a rule changes has a line in Activity, in the words that `run` returns, such as “Rescheduled a missed task: Bins”.

@@ -24,7 +24,7 @@ use hub_client::{
     },
 };
 use jiff::civil::date;
-use serde_json::{Map, json};
+use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -353,8 +353,7 @@ async fn whatever_is_shared_can_change_who_sees_it() {
 
 /// Runs what a page or a person does on it.
 async fn act(session: &Session, screen: Uuid, action: &str, with: serde_json::Value) -> Look {
-    let doing =
-        Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), values: Map::new(), of: None };
+    let doing = Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), ..Doing::default() };
     session.screen(screen, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap()
 }
 
@@ -476,7 +475,9 @@ async fn a_single_list_can_be_shared() {
     assert_eq!(titles(&anna.screen(shared, &open).await.unwrap()), ["Order the cake"]);
     let first = anna.screen(shared, &Touch::default()).await.unwrap();
     assert_eq!(titles(&first), ["Order the cake"], "the only list is open right away");
-    assert!(!titles(&emil.screen(page.mine().unwrap(), &Touch::default()).await.unwrap()).contains(&"Party"));
+    // Their own page has everything, and says who else sees it.
+    let all = emil.screen(page.mine().unwrap(), &Touch::default()).await.unwrap();
+    assert!(titles(&all).contains(&"Party") && format!("{all:?}").contains("You and Anna"), "{all:?}");
 
     // Leo cannot find it, and Anna cannot take it away from Emil.
     assert_eq!(refusal(leo.sharing(THINGS, &list).await.unwrap_err()), ProblemCode::NotFound);

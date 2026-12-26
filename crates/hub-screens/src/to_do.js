@@ -1,16 +1,35 @@
 // What to do, buy and pack, in lists. Everybody has the shared ones and some of their own, and both run this.
+//
+// Whoever has some of their own sees all of them there: what to do is one thing, wherever it is kept. A task stays where it
+// is, and what somebody does with it happens there.
+const everything = "My tasks";
+const own = everywhere[0], is_everything = everywhere.length > 1;
 const WHO = {
     home: { can: "Everyone at home can add things and check them off.", packing: "our packing list", tasks: "our list" },
     group: { can: "Everyone in the group can add things and check them off.", packing: "the packing list of our group", tasks: "the list of our group" },
-    private: { can: "Only you can see these lists.", packing: "my private packing list", tasks: "my private list" },
-}[audience];
-const calendars = shared ? [sql] : [sql, family_sql];
+    private: { can: "Only you can see these lists.", one: "Only you can see this list.", packing: "my private packing list", tasks: "my private list" },
+};
+const calendars = place => place.audience === "home" ? [place.sql] : [place.sql, family_sql];
+// Does something with a task or a list where it is kept.
+const act_on = ({ place = own }, action, input, more) => act(action, input, { at: place.at, ...more });
+const as_kept = ({ place, ...row }) => row;
 const KINDS = {
     tasks: { icon: "chores", left: "to do", open: "To do", add: "Add a task", edit: "Edit task", none: "No tasks", all: "All done", done: "Done" },
     shopping: { icon: "cart", left: "to buy", open: "To buy", add: "Add items, separated by commas", edit: "Edit item", none: "No items", all: "Nothing left to buy", done: "Bought" },
     packing: { icon: "suitcase", left: "to pack", open: "To pack", add: "Add items, separated by commas", edit: "Edit item", none: "No items", all: "All packed", done: "Packed" },
 };
 const kind = l => KINDS[l.kind] || KINDS.tasks;
+// Where the hub or the assistant found something to do, so that everybody can look at it there.
+const SOURCES = {
+    mail: { icon: "mail", from: "Mail", an: "an email from" },
+    conversation: { icon: "comment", from: "Messages", an: "a chat with" },
+    chat: { icon: "assistant", from: "the assistant", an: "a conversation about" },
+    paper: { icon: "mail-open", from: "letters", an: "a letter from" },
+    file: { icon: "file", from: "Files", an: "the file" },
+    event: { icon: "calendar", from: "Calendar", an: "the event" },
+    person: { icon: "person", from: "People", an: "the page of" },
+};
+const source = i => i.source_kind && SOURCES[i.source_kind];
 const is_trip = l => l.kind === "packing";
 const is_plain = l => !is_trip(l);
 
@@ -26,19 +45,23 @@ const after_skipping = i => following(i, i.repeat.after_done ? later(today, i.du
 const missed = i => i.repeat.after_done || i.due >= today ? i.due
     : repeat_days(i.repeat, i.first_due || i.due, add_days(i.due, 1), today).at(-1) || i.due;
 
-let family;
-const people = () => family ??= shared ? sql`select e.id, e.name from people join entities e using (id) order by e.name` : [];
+const people = (place = own) => place.people ??= place.audience === "home"
+    ? place.sql`select e.id, e.name from people join entities e using (id) order by e.name` : [];
 const options = all => all.map(one => ({ value: one.id, label: one.name }));
-const person = id => people().find(p => p.id === id);
-const named = ids => ids.map(person).filter(Boolean).map(p => p.name);
-const first_names = ids => {
-    const names = named(ids).map(name => name.split(" ")[0]), last = names.pop();
+const person = (id, place) => people(place).find(p => p.id === id);
+const named = i => for_whom(i).map(id => person(id, i.place).name);
+const first_names = i => {
+    const names = named(i).map(name => name.split(" ")[0]), last = names.pop();
     return names.length ? `${names.join(", ")} and ${last}` : last;
 };
-const doer = shared && me ? me.id : null;
+const doer_at = place => place.audience === "home" && me ? me.id : null, doer = doer_at(own);
 // Everyone it is for. Several people take turns if it repeats, and `who` is the one whose turn it is. When someone steps
 // in for once, `people` still has those that it is for.
-const for_whom = i => (i.people || [i.who]).filter(person);
+const for_whom = i => (i.people || [i.who]).filter(id => person(id, i.place));
+// Whose turn it is, or everyone it is for.
+const whose = i => i.who ? [i.who] : i.people || [];
+// Of what the family has to do, that is what somebody does themselves and what nobody does yet.
+const is_mine = i => !doer_at(i.place) || !whose(i).length || whose(i).includes(doer_at(i.place));
 // Those who take turns, the next one first. That is whoever did it the longest ago, so it is still fair after someone
 // has stepped in.
 function turns(i) {
@@ -58,8 +81,8 @@ function assign(i, chosen, repeat) {
     if (chosen.length < 2) return { who: chosen[0] || null, people: null };
     return { who: !repeat ? null : chosen.includes(i.who) ? i.who : chosen[0], people: chosen };
 }
-function lists() {
-    const all = sql`
+function lists(place = own) {
+    const all = place.sql`
         select l.id, t.name, l.kind, l.event, l.starts, l.ends, t.created_at, count(i.id)::int as things,
                count(i.done_at)::int as done, count(*) filter (where i.done_at is null and i.due < ${today}::date)::int as late,
                count(*) filter (where i.done_at is null and i.repeat is not null and i.due > ${today}::date)::int as later
@@ -67,11 +90,11 @@ function lists() {
         group by l.id, t.name, t.created_at order by t.created_at, l.id limit 500`;
     // A trip can move in the calendar, and its list goes with it.
     const events = all.map(l => l.event).filter(Boolean);
-    const found = events.length ? calendars.flatMap(run => run`
+    const found = events.length ? calendars(place).flatMap(run => run`
         select id, starts::date as starts, ends::date as ends, location from events where id = any(${events})`) : [];
     return all.map(l => {
         const event = found.find(e => e.id === l.event);
-        return event ? { ...l, ...event, event: event.id, id: l.id } : { ...l, event: null };
+        return event ? { ...l, ...event, event: event.id, id: l.id, place } : { ...l, event: null, place };
     });
 }
 const is_over = trip => Boolean(trip.starts) && days_until(trip.ends || trip.starts) < 0;
@@ -94,17 +117,40 @@ const earlier = (all, but) => all.filter(l => is_trip(l) && l.things && l.id !==
     .map(l => ({ value: l.id, label: l.name }));
 
 // What is on one list, or what has a day until then on all of them. There, what was just ticked off can still be put back.
-const things = ({ list = null, until = null }) => sql`
+const things = ({ list = null, until = null }, place = own) => place.sql`
     select i.*, p.name as person, i.done_at is not null as done,
-        (select max((d.done_at at time zone ${zone})::date) from to_dos d where d.repeat_of = i.id) as last
-    from to_dos i join to_do_lists l on l.id = i.list
+        (select max((d.done_at at time zone ${zone})::date) from to_dos d where d.repeat_of = i.id) as last,
+        s.kind as source_kind, s.source, s.title as source_title, coalesce(s.name is not null, false) as is_found
+    from to_dos i join to_do_lists l on l.id = i.list left join to_do_sources s on s.id = i.id
     left join entities p on p.id = case when i.done_at is null then i.who else coalesce(i.done_by, i.who) end
     where (i.list = ${list}::uuid and (l.kind = 'packing' or i.done_at is null or i.done_at > now() - interval '7 days'))
        or (i.due <= ${until}::date and (i.done_at is null or i.done_at > now() - interval '1 hour'))
-    order by case when l.kind = 'packing' then p.name end nulls first, i.due nulls last, i.created_at, i.id limit 1000`;
+    order by case when l.kind = 'packing' then p.name end nulls first, i.due nulls last, i.created_at, i.id limit 1000`.map(i => ({ ...i, place }));
+const by_day = (a, b) => (a.due || "9999").localeCompare(b.due || "9999");
+// The same from everywhere, for whoever has to do it.
+const my_things = things => everywhere.flatMap(things).filter(i => !is_everything || is_mine(i)).sort(by_day);
+// What the hub found by itself and nobody has to do soon. It would only be on its list otherwise, and people may not know that
+// it is there.
+const FOUND = 8;
+const found_later = place => place.sql`
+    select i.*, i.done_at is not null as done, s.kind as source_kind, s.source, s.title as source_title, true as is_found
+    from to_dos i join to_do_sources s on s.id = i.id
+    where s.name is not null and (i.due is null or i.due > ${add_days(today, 7)}::date)
+      and (i.done_at is null or i.done_at > now() - interval '1 hour')
+    order by i.due nulls last, i.created_at desc, i.id limit 200`.map(i => ({ ...i, place }));
+function found(all, state) {
+    const every = my_things(found_later), some = state.every_found ? every : every.slice(0, FOUND);
+    if (!every.length) return [];
+    const from = [...new Set(every.map(i => source(i)?.from).filter(Boolean))], last = from.pop();
+    return [
+        list(some.map(i => row_for(i, all)), { title: `From ${from.length ? `${from.join(", ")} and ${last}` : last}` }),
+        text(["The assistant found these for you.", ...every.every(i => i.place.audience === "private") ? ["Only you can see them."] : []].join(" "), { size: "small" }),
+        every.length > some.length && button(`Show all ${every.length}`, set({ every_found: true })),
+    ];
+}
 
 function view(state) {
-    const all = lists(), planned = in_the_calendar(all.map(l => l.event));
+    const all = everywhere.flatMap(lists), planned = in_the_calendar(all.map(l => l.event));
     const open = all.find(l => l.id === state.list);
     if (open && state.past) return history(open, state);
     // With a single list there is nothing to choose.
@@ -116,7 +162,7 @@ function view(state) {
 
 function overview(all, planned, state) {
     const line = l => ({
-        title: l.name, text: is_trip(l) ? about(l) : "", icon: kind(l).icon, press: set({ list: l.id, who: "" }),
+        title: l.name, text: [is_trip(l) && about(l), is_everything && l.place.name].filter(Boolean).join(" · "), icon: kind(l).icon, press: set({ list: l.id, who: "" }),
         tags: [
             l.late > 0 && { text: `${l.late} overdue`, color: "orange" },
             is_trip(l) && l.things > 0 && !left(l) && !is_over(l) && { text: "All packed", color: "green" },
@@ -127,28 +173,31 @@ function overview(all, planned, state) {
     const plain = all.filter(is_plain), trips = all.filter(is_trip);
     const coming = trips.filter(l => !is_over(l)).sort(soonest);
     const over = trips.filter(is_over).sort((a, b) => soonest(b, a)).slice(0, 50);
-    const soon = things({ until: add_days(today, 7) }), several = soon.some(i => i.list !== soon[0].list);
-    const whose = i => i.who ? [i.who] : i.people || [];
-    const busy = people().filter(p => soon.some(i => whose(i).includes(p.id)));
+    const soon = my_things(place => things({ until: add_days(today, 7) }, place)), several = soon.some(i => i.list !== soon[0].list);
+    const busy = is_everything ? [] : people().filter(p => soon.some(i => whose(i).includes(p.id)));
     const only = busy.length > 1 && busy.find(p => p.id === state.whose);
     const due = soon.filter(i => !only || whose(i).includes(only.id));
     const [now, next] = [due.filter(i => i.due <= today), due.filter(i => i.due > today)];
     return [
         plain.length > 0 && form([
             field("name", "", { placeholder: "Add a task or an item", reads: true }),
-            plain.length > 1 && field("list", "", { kind: "choice", options: options(plain), value: plain[0].id }),
+            plain.length > 1 && field("list", "", {
+                kind: "choice", value: plain[0].id,
+                options: plain.map(l => ({ value: l.id, label: is_everything ? `${l.name} (${l.place.name})` : l.name, at: l.place.at })),
+            }),
             ...DAYS,
-        ], act("add", { list: plain[0].id }), { button: "Add" }),
+        ], act_on(plain[0], "add", plain.length > 1 ? {} : { list: plain[0].id }), { button: "Add" }),
         busy.length > 1 && by_person(busy, today_of()),
         now.length > 0 && list(now.map(i => row_for(i, all, { with_list: several })), { title: "Today" }),
         next.length > 0 && list(next.map(i => row_for(i, all, { with_list: several })), { title: "Next 7 days" }),
+        found(all, state),
         plain.length > 0 && list(plain.map(line), { title: "Lists" }),
         coming.length > 0 && list(coming.map(line), { title: "Packing" }),
         planned.length > 0 && list(planned.sort(soonest).slice(0, 4).map(e => ({
-            title: e.name, text: about(e), icon: "calendar", end: "Create packing list", press: act("begin", { event: e.id }),
+            title: e.name, text: about(e), icon: "calendar", end: "Create packing list", press: act_on(e, "begin", { event: e.id }),
         })), { title: "Upcoming trips" }),
         !all.length && empty("No lists", {
-            icon: "chores", text: WHO.can,
+            icon: "chores", text: is_everything ? "Create one for yourself, everyone at home or a group." : WHO[audience].can,
         }),
         new_lists(all),
         over.length > 0 && list(over.map(line), { title: "Past trips" }),
@@ -156,11 +205,16 @@ function overview(all, planned, state) {
 }
 
 function new_lists(all) {
-    const like = earlier(all);
+    // Things are only copied from a list that the same people see.
+    const like = is_everything ? [] : earlier(all);
+    const seen_by = is_everything && field("seen_by", "Who can see it", {
+        kind: "choice", options: everywhere.map(place => ({ value: place.at || "private", label: place.name, at: place.at })), value: "private",
+    });
     return row(
         button("New list", dialog([
             field("name", "Name"),
             field("kind", "Type", { kind: "choice", options: [{ value: "tasks", label: "Tasks" }, { value: "shopping", label: "Shopping" }], value: "tasks" }),
+            seen_by,
         ], act("create"), { title: "New list", button: "Create" }), { icon: "add" }),
         button("New packing list", dialog([
             field("name", "Destination", { placeholder: "Lisbon, Grandma's…" }),
@@ -169,21 +223,23 @@ function new_lists(all) {
             like.length > 0 && field("like", "Copy items from", {
                 kind: "choice", options: [{ value: "", label: "None" }, ...like], optional: true,
             }),
+            seen_by,
         ], act("create", { kind: "packing" }), { title: "New packing list", button: "Create" }), { icon: "suitcase" }),
     );
 }
-const drop = l => act("drop", { id: l.id }, { confirm: `Delete “${l.name}”${l.things ? " and everything on it" : ""}?` });
+const drop = l => act_on(l, "drop", { id: l.id }, { confirm: `Delete “${l.name}”${l.things ? " and everything on it" : ""}?` });
 
 // Whatever lasts at least a night and is not too far away.
 // What is in the calendar of another home is their trip.
 function in_the_calendar(known) {
-    return calendars.flatMap(run => run`
+    const all = is_everything ? everywhere.map(place => [place.sql, place]) : calendars(own).map(run => [run, own]);
+    return all.flatMap(([run, place]) => run`
         select e.id, t.name, e.starts::date as starts, e.ends::date as ends, e.location
         from events e join entities t using (id) join calendars c on c.id = e.calendar_id
         where c.content->>'type' <> 'shared' and e.repeat is null and e.series_id is null and e.status <> 'cancelled'
           and e.ends - e.starts >= interval '18 hours' and e.ends::date > e.starts::date
           and e.ends::date >= ${today}::date and e.starts::date <= ${add_days(today, 120)}::date
-        order by e.starts limit 30`).filter(e => !known.includes(e.id));
+        order by e.starts limit 30`.map(e => ({ ...e, place }))).filter(e => !known.includes(e.id));
 }
 
 // Faces to pick from. The ring around each one shows how much is done.
@@ -212,48 +268,56 @@ const DAYS = [
     field("repeat", "", { kind: "repeat", optional: true, after_done: true }),
 ];
 
-function row_for(i, all, { with_list = false, with_last = false }) {
-    const on = all.find(l => l.id === i.list), others = all.filter(is_plain);
+function row_for(i, all, { with_list = false, with_last = false } = {}) {
+    const on = all.find(l => l.id === i.list), others = all.filter(l => is_plain(l) && l.place === i.place);
+    const family = people(i.place), doer = doer_at(i.place);
     const mine = [i.who, ...(i.who ? [] : for_whom(i))].includes(doer), several = !i.done && for_whom(i).length > 1;
+    // Among those of the family, what is only on a private list is for whoever sees it.
+    const alone = with_list && is_everything && i.place === own ? me?.name : undefined;
     return {
-        title: i.name, person: i.person, people: several && !i.person ? named(for_whom(i)) : [],
+        title: i.name, person: i.person || alone, people: several && !i.person ? named(i) : [],
         text: [
-            with_list && on.name, i.repeat && repeat_text(i.repeat, i.first_due || i.due || today),
-            several && i.repeat && `${first_names(for_whom(i))} take turns`,
+            with_list && on.name, with_list && is_everything && i.place.name, i.repeat && repeat_text(i.repeat, i.first_due || i.due || today),
+            several && i.repeat && `${first_names(i)} take turns`,
             with_last && i.last && `Last done ${in_a_sentence(day(i.last))}`,
         ].filter(Boolean).join(" · "),
-        checked: i.done, check: act("tick", { id: i.id, done: !i.done, due: i.due }),
-        tags: i.due && !i.done ? [{ text: day(i.due), color: i.due < today ? "red" : i.due === today ? "orange" : "gray" }] : [],
+        checked: i.done, check: act_on(i, "tick", { id: i.id, done: !i.done, due: i.due }),
+        tags: [
+            source(i) && { text: i.source_title || source(i).from, icon: source(i).icon, press: open_thing(i.source_kind, i.source) },
+            i.due && !i.done && { text: day(i.due), color: i.due < today ? "red" : i.due === today ? "orange" : "gray" },
+        ],
         press: dialog([
             field("name", "Name", { value: i.name }),
-            is_trip(on) && people().length > 1 && field("who", "For", {
-                kind: "choice", options: [{ value: "", label: "Everyone" }, ...options(people())], value: i.who || "", optional: true,
+            is_trip(on) && family.length > 1 && field("who", "For", {
+                kind: "choice", options: [{ value: "", label: "Everyone" }, ...options(family)], value: i.who || "", optional: true,
             }),
-            is_plain(on) && people().length > 1 && field("people", "Assigned to", {
-                kind: "people", options: options(people()), value: for_whom(i), optional: true, placeholder: "If it repeats, they take turns. Whoever did it longest ago is next.",
+            is_plain(on) && family.length > 1 && field("people", "Assigned to", {
+                kind: "people", options: options(family), value: for_whom(i), optional: true, placeholder: "If it repeats, they take turns. Whoever did it longest ago is next.",
             }),
             is_plain(on) && field("due", "Due date", { kind: "date", value: i.due, optional: true }),
             is_plain(on) && field("repeat", "Repeat", { kind: "repeat", value: i.repeat, optional: true, after_done: true }),
             is_plain(on) && others.length > 1 && field("list", "List", { kind: "choice", options: options(others), value: i.list }),
-        ], act("change", { id: i.id }), { title: kind(on).edit, button: "Save" }),
+        ], act_on(i, "change", { id: i.id }), { title: kind(on).edit, button: "Save" }),
         buttons: [
-            shared && doer && is_plain(on) && !i.done && !mine && take(i),
+            doer && is_plain(on) && !i.done && !mine && take(i),
             i.repeat && !i.done && skip(i),
-            button("Delete", act("remove", { id: i.id }), { icon: "delete", undo: act("restore", i) }),
+            i.is_found && !i.done && button("Not a task", act_on(i, "dismiss", { id: i.id }), { icon: "not-allowed", undo: back(i) }),
+            button("Delete", act_on(i, "remove", { id: i.id }), { icon: "delete", undo: back(i) }),
         ],
     };
 }
 const in_a_sentence = day => ["Today", "Tomorrow", "Yesterday"].includes(day) ? day.toLowerCase() : day;
-const take = i => button("I'll do it", act("take", { id: i.id, who: doer }), { icon: "hand", undo: act("restore", i) });
-const skip = i => button("Skip", act("skip", { id: i.id, due: i.due }), { icon: "skip-next", undo: act("restore", i) });
+const back = i => act_on(i, "restore", as_kept(i));
+const take = i => button("I'll do it", act_on(i, "take", { id: i.id, who: doer_at(i.place || own) }), { icon: "hand", undo: back(i) });
+const skip = i => button("Skip", act_on(i, "skip", { id: i.id, due: i.due }), { icon: "skip-next", undo: back(i) });
 
 // Who did what, for a list of tasks.
 function history(l, state) {
-    const all = sql`
+    const all = l.place.sql`
         select i.id, i.name, p.id as who, p.name as person, (i.done_at at time zone ${zone})::date as day
         from to_dos i left join entities p on p.id = coalesce(i.done_by, i.who)
         where i.list = ${l.id}::uuid and i.done_at is not null order by i.done_at desc, i.id limit 300`;
-    const doers = people().filter(p => all.some(i => i.who === p.id));
+    const doers = people(l.place).filter(p => all.some(i => i.who === p.id));
     const only = doers.length > 1 && doers.find(p => p.id === state.whose);
     const months = Object.groupBy(all.filter(i => !only || i.who === only.id), i => i.day.slice(0, 7));
     return [
@@ -261,29 +325,30 @@ function history(l, state) {
         heading(`History of ${l.name}`),
         by_person(doers),
         all.length ? Object.values(months).map(some => list(some.map(i => ({
-            title: i.name, person: i.person, end: day(i.day), buttons: [button("Not done", act("tick", { id: i.id, done: false }), { icon: "undo" })],
+            title: i.name, person: i.person, end: day(i.day), buttons: [button("Not done", act_on(l, "tick", { id: i.id, done: false }), { icon: "undo" })],
         })), { title: month(some[0].day) })) : empty("No completed tasks", { icon: "history" }),
     ];
 }
 const month = day => `${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][day.slice(5, 7) - 1]} ${day.slice(0, 4)}`;
 
 function content(l, all, state, is_only = false) {
-    const { add, none, open: to_do, all: finished, done: ticked, icon } = kind(l), every = things({ list: l.id });
-    const whose = is_trip(l) && people().length > 1 && [{ value: "", label: "Everyone" }, ...options(people())];
-    const packers = whose ? people().filter(p => every.some(i => i.who === p.id)) : [];
+    const { add, none, open: to_do, all: finished, done: ticked, icon } = kind(l), every = things({ list: l.id }, l.place);
+    const family = people(l.place), whom = WHO[l.place.audience];
+    const for_one = is_trip(l) && family.length > 1 && [{ value: "", label: "Everyone" }, ...options(family)];
+    const packers = for_one ? family.filter(p => every.some(i => i.who === p.id)) : [];
     const who = packers.some(p => p.id === state.who) ? state.who : "";
     const seen = every.filter(i => !who || i.who === who), done = seen.filter(i => i.done);
     const is_later = i => i.repeat && i.due > today;
     const open = seen.filter(i => !i.done && !is_later(i)), upcoming = seen.filter(i => !i.done && is_later(i));
-    const like = earlier(all, l.id), details = [when(l), l.location].filter(Boolean).join(", ");
+    const like = earlier(all.filter(other => other.place === l.place), l.id), details = [when(l), l.location].filter(Boolean).join(", ");
     return [
         row(
             !is_only && button("All lists", set({ list: null }), { icon: "back" }),
             is_trip(l) && button("Suggest items", ask(
-                `Suggest what to pack for “${l.name}”${details && ` (${details})`} and put it on ${WHO.packing}. `
+                `Suggest what to pack for “${l.name}”${details && ` (${details})`} and put it on ${whom.packing}. `
                 + "Consider the destination, the weather there, who is coming and what we took on past trips."), { icon: "assistant" }),
             l.kind === "tasks" && button("Suggest tasks", ask(
-                `Suggest tasks that come up regularly for ${WHO.tasks} “${l.name}”, such as cleaning and maintenance. `
+                `Suggest tasks that come up regularly for ${whom.tasks} “${l.name}”, such as cleaning and maintenance. `
                 + "Consider our home and what is on our lists already, and say how often each should repeat. Add the ones I choose."), { icon: "assistant" }),
             l.kind === "tasks" && l.done > 0 && button("History", set({ past: true }), { icon: "history" }),
             button("Edit", dialog([
@@ -291,17 +356,18 @@ function content(l, all, state, is_only = false) {
                 // The calendar says when it is, for a trip that is there.
                 is_trip(l) && !l.event && field("starts", "From", { kind: "date", value: l.starts, optional: true }),
                 is_trip(l) && !l.event && field("ends", "Until", { kind: "date", value: l.ends, optional: true }),
-            ], act("rename", { id: l.id }), { title: "Edit list", button: "Save" }), { icon: "edit" }),
+            ], act_on(l, "rename", { id: l.id }), { title: "Edit list", button: "Save" }), { icon: "edit" }),
             button("Share", share(l.id, l.name), { icon: "share" }),
         ),
         is_trip(l) ? progress(l.things ? l.done / l.things : 0, {
             label: [l.name, when(l)].filter(Boolean).join(", "), end: l.things ? `${l.done} of ${l.things} packed` : "", color: "green",
         }) : heading(l.name),
+        is_everything && text(whom.one || whom.can, { size: "small" }),
         form([
             field("name", "", { placeholder: add, reads: is_plain(l) }),
             ...(l.kind === "tasks" ? DAYS : []),
-            whose && field("who", "", { kind: "choice", options: whose, value: who }),
-        ], act("add", { list: l.id }), { button: "Add" }),
+            for_one && field("who", "", { kind: "choice", options: for_one, value: who }),
+        ], act_on(l, "add", { list: l.id }), { button: "Add" }),
         packers.length > 0 && faces("who", packers, "All", id => {
             const some = every.filter(i => !id || i.who === id);
             return [some.filter(i => i.done).length, some.length];
@@ -312,7 +378,7 @@ function content(l, all, state, is_only = false) {
                 icon, text: is_trip(l) ? "Add items above, or let the assistant suggest some." : "",
                 button: is_trip(l) && like.length ? button("Copy from another list", dialog([
                     field("like", "List", { kind: "choice", options: like, value: like[0].value }),
-                ], act("copy", { list: l.id }), { title: "Copy from another list", button: "Copy" }), { icon: "copy" }) : null,
+                ], act_on(l, "copy", { list: l.id }), { title: "Copy from another list", button: "Copy" }), { icon: "copy" }) : null,
             }),
         upcoming.length > 0 && list(upcoming.map(i => row_for(i, all, { with_last: true })), { title: "Upcoming" }),
         done.length > 0 && list(done.map(i => row_for(i, all, { with_last: true })), { title: ticked }),
@@ -385,7 +451,7 @@ const actions = {
     },
     begin({ event }, state) {
         const [known] = sql`select id from to_do_lists where event = ${event}::uuid`;
-        const [trip] = calendars.flatMap(run => run`
+        const [trip] = calendars(own).flatMap(run => run`
             select t.name, e.starts::date as starts, e.ends::date as ends from events e join entities t using (id) where e.id = ${event}::uuid`);
         if (!known && !trip) throw new Error("This trip is no longer in the calendar");
         state.list = known ? known.id : make({ ...trip, event, kind: "packing" });
@@ -486,6 +552,12 @@ const actions = {
         const [gone] = sql`delete from to_dos where id = ${id}::uuid returning name, repeat is not null and done_at is null as goes_on`;
         if (gone) return `“${gone.name}” ${gone.goes_on ? "and all future dates " : ""}deleted`;
     },
+    // The hub found something that is nothing to do. The model that looks for tasks gets to read what it was.
+    dismiss({ id }) {
+        const [gone] = sql`delete from to_dos where id = ${id}::uuid returning name`;
+        sql`update to_do_sources set is_wrong = true where id = ${id}::uuid`;
+        if (gone) return `“${gone.name}” removed because it isn't a task`;
+    },
     // Undoes one of the buttons. If it is still there, only when it is and whose turn it is go back to what they were.
     restore(was) {
         sql`insert into to_dos (id, list, name, who, people, due, repeat, first_due, moved_from, repeat_of, done_at, done_by, created_at)
@@ -493,6 +565,7 @@ const actions = {
             from jsonb_populate_record(null::to_dos, ${was}::jsonb)
             on conflict (id) do update set who = excluded.who, people = excluded.people, due = excluded.due,
                 first_due = excluded.first_due, moved_from = excluded.moved_from`;
+        sql`update to_do_sources set is_wrong = false where id = ${was.id}::uuid and is_wrong`;
     },
 };
 
@@ -502,20 +575,30 @@ const rules = { when: ["to_dos"], every: "day", run: catch_up };
 // what is on.
 function notices() {
     const open = sql`
-        select i.*, i.who is null and coalesce(i.people, '{}') = '{}' as is_open from to_dos i
+        select i.*, i.who is null and coalesce(i.people, '{}') = '{}' as is_open,
+            s.kind as source_kind, s.source, s.title as source_title, s.name is not null as is_found
+        from to_dos i left join to_do_sources s on s.id = i.id
         where i.done_at is null and i.due <= ${add_days(today, 1)}::date
           and (i.who is null and (coalesce(i.people, '{}') = '{}' or ${doer}::uuid = any(i.people)) or i.who = ${doer}::uuid)
         order by i.due, i.name limit 50`;
     const done = i => button("Done", act("tick", { id: i.id, done: true, due: i.due }), { undo: act("tick", { id: i.id, done: false }) });
     const since = i => days_until(i.due) === -1 ? "Was due yesterday" : `Was due ${day(i.due)}`;
     const late = open.filter(i => days_until(i.due) < 0), soon = shared ? open.filter(i => i.is_open && days_until(i.due) >= 0) : [];
+    // Nobody wrote these down themselves, so they may not know of them.
+    const found = shared ? [] : open.filter(i => i.is_found && days_until(i.due) >= 0);
+    const from = i => source(i) && i.source_title ? `. From ${source(i).an} ${i.source_title}` : "";
+    const look = i => source(i) && open_thing(i.source_kind, i.source);
     const overdue = late.length > 2
         ? [{ id: `late-${late.map(i => i.id).join("-")}`, kind: "late", title: `${late.length} tasks are overdue`, text: late.map(i => i.name).join(", ") }]
         : late.map(i => ({
-            id: `late-${i.id}-${i.due}`, kind: "late", title: i.name, text: since(i), day: i.due,
+            id: `late-${i.id}-${i.due}`, kind: "late", title: i.name, text: since(i) + from(i), day: i.due, press: look(i),
             buttons: [done(i), i.repeat ? skip(i) : shared && i.is_open && take(i)],
         }));
-    return [...leaving(), ...overdue, ...soon.map(i => ({
+    return [...leaving(), ...overdue, ...found.map(i => ({
+        // Whoever puts it off the day before should hear of it on the last day.
+        id: `found-${i.id}-${i.due}-${days_until(i.due)}`, kind: "due", weight: i.due === today ? "urgent" : "matters", day: i.due,
+        title: i.name, text: `Due ${day(i.due).toLowerCase()}${from(i)}`, press: look(i), buttons: [done(i)],
+    })), ...soon.map(i => ({
         id: `nobody-${i.id}-${i.due}`, kind: "nobody", title: i.name, text: `Due ${day(i.due).toLowerCase()}. Not assigned to anyone.`, day: i.due, buttons: [take(i)],
     }))];
 }
@@ -557,7 +640,7 @@ function calendar(from, to) {
         join to_do_lists l on l.id = i.list left join entities p on p.id = case when i.done_at is null then i.who else coalesce(i.done_by, i.who) end
         where i.due <= ${to}::date and (i.due >= ${from}::date or i.repeat is not null and i.done_at is null) order by i.name limit 500`;
     const shown = (i, day, person) => ({
-        title: i.name, day, person, people: i.repeat || i.who ? [] : named(for_whom(i)), icon: kind(i).icon, checked: i.done,
+        title: i.name, day, person, people: i.repeat || i.who ? [] : named(i), icon: kind(i).icon, checked: i.done,
     });
     // The times after the next one are only to be seen. When something is due again after completion, nobody knows yet.
     const ahead = i => {

@@ -248,22 +248,25 @@ impl Render for ChoosePeople {
             (_, true) => "You leave the group and can't see what is in it any more.".into(),
             (_, false) => SharedString::from(format!("Visible to: {seen}. Hidden from everyone else.")),
         };
-        let (hint, button, is_ready) = match self.wanted {
-            Wanted::People => (
-                "Optional. With a name, you can use the group again and add or remove people later.",
-                "Done",
-                count > 1,
-            ),
-            Wanted::NewGroup => ("You can add or remove people later.", "Create", count > 1 && !name.is_empty()),
+        let missing = match (&self.wanted, count) {
+            (Wanted::People | Wanted::NewGroup, 0 | 1) => Some("Select at least one other person"),
+            (Wanted::Group(_), 0) => Some("Select at least one person"),
+            (Wanted::NewGroup | Wanted::Group(_), _) if name.is_empty() => Some("Enter a name"),
+            _ => None,
+        };
+        let (hint, button) = match self.wanted {
+            Wanted::People => {
+                ("Optional. With a name, you can use the group again and add or remove people later.", "Done")
+            }
+            Wanted::NewGroup => ("You can add or remove people later.", "Create"),
             Wanted::Group(_) => (
                 "Someone you add can see everything in the group. Someone you remove can't see any of it any more.",
                 "Save",
-                count > 0 && !name.is_empty(),
             ),
         };
         let done = Button::new("done", button)
             .kind(Kind::Primary)
-            .disabled(!is_ready || self.is_saving)
+            .needs(missing)
             .busy(self.is_saving)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
