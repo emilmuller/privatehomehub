@@ -84,6 +84,15 @@ pub(crate) fn draw_next_frame(window: &mut Window) {
     }
 }
 
+/// The same for every window.
+pub(crate) fn draw_next_frames(cx: &mut App) {
+    for window in cx.windows.values_mut() {
+        if let Some(window) = window.as_deref_mut() {
+            draw_next_frame(window);
+        }
+    }
+}
+
 /// Prepares `window` for an element drawn outside of its frames, as
 /// [`crate::VisualTestContext::draw`] draws one. What tells retained subtrees
 /// what changed since they were drawn is the window's frames, so nothing is
