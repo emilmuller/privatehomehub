@@ -8,6 +8,8 @@
 mod moves;
 
 #[cfg(windows)]
+mod in_pixels;
+#[cfg(windows)]
 mod on_direct3d;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod on_wgpu;
@@ -23,6 +25,8 @@ use bytemuck::{Pod, Zeroable};
 pub use moves::{AT_REST, Mood, PICTURE};
 use moves::{Light, Pose, Rest, SETTLES, voice};
 
+#[cfg(windows)]
+pub use in_pixels::Pixels;
 #[cfg(windows)]
 pub use on_direct3d::Painter;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]

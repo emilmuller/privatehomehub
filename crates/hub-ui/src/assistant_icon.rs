@@ -261,7 +261,7 @@ impl Light {
 }
 
 /// In seconds, until nobody can see that it still moves.
-const FLIES: f32 = 0.7;
+const FLIES: f32 = 0.8;
 
 /// It gets there across a little earlier than up or down, so it comes in a curve.
 fn on_the_way(from: Bounds<Pixels>, to: Bounds<Pixels>, gone: f32) -> Bounds<Pixels> {
@@ -307,6 +307,12 @@ static COLORS: LazyLock<[[[f32; 3]; 2]; 3]> = LazyLock::new(|| {
     let parts = hub_icons::parts(NAME);
     std::array::from_fn(|part| parts[part].colors.each_ref().map(|color| read(color)))
 });
+
+/// How it looks where gpui doesn't draw it.
+#[cfg_attr(not(target_os = "windows"), expect(dead_code, reason = "only Windows has such a place"))]
+pub(crate) fn look(is_dark: bool, is_still: bool) -> Look {
+    Look { colors: *COLORS, is_dark, has_picture: false, is_still }
+}
 
 /// In the selected row of a list, the big light has the color of the words there. That is how it is on the tile of the app.
 fn on_selected(c: &Colors) -> [[[f32; 3]; 2]; 3] {
@@ -357,6 +363,7 @@ mod tests {
             assert!(part.colors.iter().all(|color| Rgba::try_from(color.as_str()).is_ok()));
         }
     }
+
     #[test]
     fn flies_from_one_place_to_the_other() {
         let from = bounds(point(px(400.), px(300.)), size(px(72.), px(72.)));

@@ -131,7 +131,8 @@ pub use drawer::{
     start_without_list, toggle_list, with_list,
 };
 pub use effects::{
-    AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_choice, init_effects,
+    AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_anywhere, effects_choice,
+    init_effects, when_effects_change,
 };
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use face_tabs::{FaceTab, FaceTabs};
