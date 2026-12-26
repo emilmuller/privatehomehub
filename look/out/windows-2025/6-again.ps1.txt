@@ -1,0 +1,87 @@
+remote: False
+100fe [Progman] 1920x1080 at 0,0 style 96000000 ex 200080
+  10104 [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 80000
+    10106 [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+  4006c [WorkerW] 1920x1080 at 0,0 style 58000000 ex 0
+
+there after 5
+7006e [HomeHubWallpaper] 0x0 at 0,0 style 84000000 ex 80 hidden
+100fe [Progman] 1920x1080 at 0,0 style 96000000 ex 200080
+  10104 [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 80000
+    10106 [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+  500c4 [HomeHubWallpaper] 1920x1080 at 0,0 style 54000000 ex 80800a4
+  4006c [WorkerW] 1920x1080 at 0,0 style 58000000 ex 0
+
+load: 332.5 % of one processor, 298 MB
+> moon
+Error: ﻿moon is no scene and no photo
+
+Caused by:
+    The system cannot find the file specified. (os error 2)
+100fe [Progman] 1920x1080 at 0,0 style 96000000 ex 200080
+  10104 [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 80000
+    10106 [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+  4006c [WorkerW] 1920x1080 at 0,0 style 58000000 ex 0
+
+> behind look\out/windows-2025
+exit 1
+2.2s changed
+2026-12-26T14:52:47.795026Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.6393182873725891
+2026-12-26T14:52:50.497957Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.6452483534812927
+2026-12-26T14:52:53.138429Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.6320711970329285
+
+100fe [Progman] 1920x1080 at 0,0 style 96000000 ex 200080
+  10104 [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 80000
+    10106 [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+  4006c [WorkerW] 1920x1080 at 0,0 style 58000000 ex 0
+
+--- with a window over it, and the screen in another size
+Start-Process : This command cannot be run completely because the system cannot find all the information required.
+At D:\a\privatehomehub\privatehomehub\look\do\6-again.ps1:31 char:6
++ $n = Start-Process notepad -PassThru -WindowStyle Maximized; Wait 3
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [Start-Process], InvalidOperationException
+    + FullyQualifiedErrorId : InvalidOperationException,Microsoft.PowerShell.Commands.StartProcessCommand
+ 
+load: 375.9 % of one processor, 297 MB
+Stop-Process : Cannot bind argument to parameter 'Id' because it is null.
+At D:\a\privatehomehub\privatehomehub\look\do\6-again.ps1:34 char:18
++ Stop-Process -Id $n.Id; Wait 2
++                  ~~~~~
+    + CategoryInfo          : InvalidData: (:) [Stop-Process], ParameterBindingValidationException
+    + FullyQualifiedErrorId : ParameterArgumentValidationErrorNullNotAllowed,Microsoft.PowerShell.Commands.StopProcess 
+   Command
+ 
+load: 370.6 % of one processor, 297 MB
+30226 [HomeHubWallpaper] 0x0 at 0,0 style 84000000 ex 80 hidden
+100fe [Progman] 1280x800 at 0,0 style 96000000 ex 200080
+  10104 [SHELLDLL_DefView] 1280x800 at 0,0 style 56010000 ex 80000
+    10106 [SysListView32] 1280x800 at 0,0 style 56003a40 ex 0
+  10244 [HomeHubWallpaper] 1280x800 at 0,0 style 54000000 ex 80800a4
+  4006c [WorkerW] 1280x800 at 0,0 style 58000000 ex 0
+
+30226 [HomeHubWallpaper] 0x0 at 0,0 style 84000000 ex 80 hidden
+100fe [Progman] 1920x1080 at 0,0 style 96000000 ex 200080
+  10104 [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 80000
+    10106 [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+  9006e [HomeHubWallpaper] 1920x1080 at 0,0 style 54000000 ex 80800a4
+  4006c [WorkerW] 1920x1080 at 0,0 style 58000000 ex 0
+
+Error: ﻿ is no scene and no photo
+
+Caused by:
+    The system cannot find the file specified. (os error 2)
+exit 1
+2.2s changed
+2026-12-26T14:53:05.812169Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.6765651702880859
+2026-12-26T14:53:08.523283Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.6558007001876831
+2026-12-26T14:53:11.233148Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.6847196221351624
+2026-12-26T14:53:13.970057Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.6527628898620605
+2026-12-26T14:53:16.659975Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.6588689684867859
+2026-12-26T14:53:19.357761Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.6597437858581543
+2026-12-26T14:53:21.752645Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.6747987866401672
+20.3s changed
+2026-12-26T14:53:23.221101Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.33707526326179504
+2026-12-26T14:53:24.686377Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.34297049045562744
+23.9s changed
+
