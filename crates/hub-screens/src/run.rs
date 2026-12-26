@@ -1157,6 +1157,8 @@ pub(crate) fn evaluate<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, name: &str
 
 #[cfg(test)]
 mod tests {
+    use hub_protocol::screens::Part;
+
     use super::*;
 
     fn composed(strings: &[&str], values: &[Value]) -> std::result::Result<String, String> {
@@ -1195,7 +1197,7 @@ mod tests {
     }
 
     /// Everything it shows, as the hub writes it and as an app reads it.
-    fn all_parts(code: &str) -> std::result::Result<(Value, Vec<hub_protocol::screens::Part>, Vec<String>), String> {
+    fn all_parts(code: &str) -> std::result::Result<(Value, Vec<Part>, Vec<String>), String> {
         let seen = alone(code, "{}", &Task::Look)?;
         let mut look = seen.looks[0].clone();
         let zone = TimeZone::UTC;
@@ -1290,6 +1292,31 @@ mod tests {
                 Err(problem) => println!("{}: {problem}", file.display()),
             }
         }
+    }
+
+    #[test]
+    fn a_program_can_send_another_one_to_the_device() {
+        let code = r#"on_device(async hub => {
+            // A comment with <!-- in it, and `${words}` that belong to the device.
+            hub.box.innerHTML = `<p>${hub.data.name}</p>`;
+            const end = "</script>";
+            await hub.act.save({ score: 3 });
+        }, { data: { name: 'Emma', link: 'x' }, acts: { save: act('save', { game: 1 }), none: null },
+             html: '<canvas id="c"></canvas>', css: 'canvas { width: 100% }', about: 'A game' })"#;
+        let (parts, read, doubts) =
+            all_parts(&format!("[{code}, html`<div class=\"p-4\">${{{code}}}</div>`]")).unwrap();
+        let mut lost = vec![];
+        hub_design::compare(&parts, &serde_json::to_value(&read).unwrap(), "", &mut lost);
+        assert_eq!(lost, [""; 0]);
+        assert_eq!(doubts, [""; 0]);
+        let Part::OnDevice(program) = &read[0] else { panic!("{read:?}") };
+        assert!(program.page.starts_with("<style>canvas { width: 100% }</style><canvas id=\"c\"></canvas><script"));
+        assert!(program.page.contains("`<p>${hub.data.name}</p>`") && program.page.contains(r"<\/script>"));
+        assert_eq!(program.page.matches("</script>").count(), 1);
+        assert_eq!(program.data, r#"{"name":"Emma","link":"x"}"#);
+        assert_eq!((program.acts.len(), &*program.acts[0].name, program.ratio), (1, "save", Some(1.6)));
+        let Part::Design(design) = &read[1] else { panic!("{read:?}") };
+        assert!(matches!(design.inside[0].part.as_deref(), Some(Part::OnDevice(_))), "{design:?}");
     }
 
     #[test]

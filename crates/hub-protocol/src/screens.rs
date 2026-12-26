@@ -408,9 +408,43 @@ pub enum Part {
     },
     /// Something that the AI designed itself, see [`crate::design`].
     Design(Box<Node>),
+    /// A program that runs on the device of whoever looks, such as a game.
+    OnDevice(Box<OnDevice>),
     /// Made for a newer app than this one.
     #[serde(other)]
     Unknown,
+}
+
+/// A program of the AI that runs on the device of whoever looks, in a web page that reaches nothing else, see `hub-sealed`.
+/// It gets `data`, and all it can do outside is one of `acts`. A device without a web engine shows a picture of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnDevice {
+    /// Which one in the screen, so that it goes on running when the screen is drawn again.
+    pub id: String,
+    /// HTML with all scripts and styles in it. Never show it in a page that is not sealed.
+    pub page: String,
+    /// What there is to see and do, for people who don't see it and for devices that can't run it.
+    pub about: String,
+    /// JSON. As a text, because nothing in it means anything to anybody but the program.
+    pub data: String,
+    pub acts: Vec<NamedAct>,
+    /// How wide it is for its height.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<f32>,
+    /// In points. Without this and a ratio, it is as tall as what is in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+    /// Only begins once somebody says so, because it comes from another home.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
+}
+
+/// What a program can do under this name. What it says about it is in `values`, like what somebody types into a form.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NamedAct {
+    pub name: String,
+    pub act: Act,
 }
 
 /// One thing in a list or on a board.

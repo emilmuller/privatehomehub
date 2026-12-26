@@ -70,6 +70,24 @@
         ({ ...more, fields: fields.filter(Boolean).map(f => isPlain(f) ? f : field(f)), done: press(done) });
     const field = (name, label = '', more = {}) => ({ name, label, ...more });
 
+    /// The page of a program that runs on a device. A function goes there as it is written, so nothing around it exists
+    /// there.
+    const page_of = (what, { html = '', css = '' }) => {
+        if (typeof what !== 'function') return String(what ?? '');
+        const code = Function.prototype.toString.call(what).replace(/<\/(script)/gi, '<\\/$1').replaceAll('<!--', '<\\!--');
+        return `${css && `<style>${css}</style>`}${html}<script type="module">await (${code})(hub);</script>`;
+    };
+    const on_device = (what, { data = null, acts = {}, html, css, ratio, height, about = '', key = '' } = {}) => ({
+        part: 'on_device',
+        id: String(key),
+        page: page_of(what, { html, css }),
+        about,
+        data: json(data ?? null),
+        acts: Object.entries(acts).filter(([, act]) => act).map(([name, act]) => ({ name, act: press(act) })),
+        ratio: ratio ?? (height ? null : 16 / 10),
+        height: height === 'auto' ? null : height,
+    });
+
     const found = which => Array.isArray(which) ? { ids: which } : { search: which };
 
     // Dates are texts such as 2026-12-24. The time of day of a longer one does not matter here.
@@ -129,6 +147,7 @@
         files: (which, more) => ({ part: 'files', ...found(which), ...more }),
         devices: (which = {}, more) => ({ part: 'devices', ...(Array.isArray(which) ? { ids: which } : which), ...more }),
         drawing: (svg, about = '') => ({ part: 'drawing', svg, about }),
+        on_device,
 
         field,
         act: act_,
