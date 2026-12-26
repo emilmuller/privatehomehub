@@ -46,3 +46,16 @@ No internet access (SystemTrayIcon)
 \Microsoft\Windows\Start Menu\Programs\Private Home Hub\Private Home Hub.lnk
 \Microsoft\Windows\Start Menu\Programs\Private Home Hub\Smart home.lnk
 \Microsoft\Windows\Start Menu\Programs\Private Home Hub\To-do.lnk
+\Microsoft\Windows\Start Menu\Programs\Private Home Hub\Weather.lnk
+\Microsoft\Windows\Start Menu\Programs\Private Home Hub\Wiki.lnk
+\Microsoft\Windows\Start Menu\Programs\System Tools\Command Prompt.lnk
+\Microsoft\Windows\Start Menu\Programs\System Tools\Control Panel.lnk
+\Microsoft\Windows\Start Menu\Programs\System Tools\Run.lnk
+\Microsoft\Windows\Start Menu\Programs\Windows PowerShell\Windows PowerShell 5.1 (x86).lnk
+\Microsoft\Windows\Start Menu\Programs\Windows PowerShell\Windows PowerShell 5.1.lnk
+
+  Id Path                                                                  
+  -- ----                                                                  
+3184 C:\Users\runneradmin\AppData\Local\Programs\PrivateHomeHub\homehub.exe
+
+
