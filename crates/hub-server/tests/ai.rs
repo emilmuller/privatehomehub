@@ -6461,6 +6461,13 @@ async fn it_adds_changes_and_deletes_events() {
     assert!(text.contains(&event.id.to_string()), "{text}");
     assert_eq!(event.created_by, Some(emil.me().await.unwrap().person.id));
 
+    // Whoever gets the year wrong hears of it. What repeats goes on.
+    assert!(!text.contains("over already"), "{text}");
+    for (day, is_over) in [("2026-01-08", true), ("2126-01-08T10:00", false)] {
+        let (text, failed) = save(json!({ "calendar": "Personal", "title": "Flu shot", "start": day })).await;
+        assert_eq!((failed, text.contains("\nIt is over already: now it is ")), (false, is_over), "{text}");
+    }
+
     // One time is later, and another one does not happen. The rest stays.
     let later = json!({ "id": event.id, "occurrence": "2026-01-13T16:00", "start": "2026-01-13T18:00" });
     let (text, failed) = save(later).await;

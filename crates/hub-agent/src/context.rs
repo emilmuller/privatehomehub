@@ -752,7 +752,8 @@ impl Seen {
         for message in &mut self.messages {
             match message {
                 Message::User { content } => {
-                    for content in content.iter_mut().filter(|content| matches!(content, hub_ai::Content::Image { .. })) {
+                    for content in content.iter_mut().filter(|content| matches!(content, hub_ai::Content::Image { .. }))
+                    {
                         *content = hub_ai::Content::Text { text: UNSEEN.into() };
                     }
                 }
@@ -907,7 +908,7 @@ fn message(body: &Body) -> Option<Message> {
         Body::Background { topics } => {
             let topics = topics.iter().map(|(name, text)| format!("## {name}\n{text}")).collect::<Vec<_>>();
             Some(Message::user(format!(
-                "[For you to know, as of now. Not from the person.]\n\n{}",
+                "[For you to know, as of now. It is not from the person and needs no answer.]\n\n{}",
                 topics.join("\n\n")
             )))
         }
