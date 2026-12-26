@@ -10,8 +10,8 @@ use hub_client::protocol::{
     contacts::{ContactsFile, ImportContacts},
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Scrolls, StyledText, close_dialog, dialog_buttons, dialog_content, high,
-    open_dialog,
+    ActiveStyle, Avatar, Button, CARD_EDGE, FORM_PICTURE, FormGroup, Icon, Scrolls, StyledText, close_dialog,
+    dialog_buttons, dialog_content, form_item, high, open_dialog,
 };
 
 use super::{Here, PEOPLE, People, ways};
@@ -67,46 +67,27 @@ struct Import {
 impl Render for Import {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
-        let rows =
-            self.file.contacts.iter().map(|contact| {
-                let reach = contact.ways.phones.iter().chain(&contact.ways.emails).map(|way| way.value.clone()).next();
-                div().flex().items_center().gap(px(10.)).child(Avatar::new(contact.name.clone()).size(px(32.))).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_body(&style).truncate().child(contact.name.clone()))
-                        .children(reach.map(|reach| {
-                            div().text_caption(&style).text_color(c.text_secondary).truncate().child(reach)
-                        })),
-                )
-            });
+        let rows = self.file.contacts.iter().map(|contact| {
+            let reach = contact.ways.phones.iter().chain(&contact.ways.emails).map(|way| way.value.clone()).next();
+            let face = Avatar::new(contact.name.clone()).size(FORM_PICTURE);
+            form_item(face, contact.name.clone(), reach.unwrap_or_default(), cx)
+        });
         let rows: Vec<_> = rows.collect();
         let more = self.file.count - self.file.contacts.len();
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .pb(px(12.))
-            .child(
-                div()
-                    .id("contacts")
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .max_h(high(340.))
-                    .scrolls()
-                    .children(rows)
-                    .when(more > 0, |this| this.child(div().text_caption(&style).child(format!("And {more} more")))),
-            )
-            .child(
-                div()
-                    .text_caption(&style)
-                    .text_color(c.text_secondary)
-                    .child("Only you see them. Contacts you already have are updated."),
-            );
+        let content =
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(div().id("contacts").max_h(high(340.)).scrolls().child(
+                    FormGroup::new().children(rows).when(more > 0, |this| this.note(format!("And {more} more"))),
+                ))
+                .child(
+                    div()
+                        .px(CARD_EDGE)
+                        .text_note(&style)
+                        .child("Only you see them. Contacts you already have are updated."),
+                );
         let import = cx.listener(|this, _, window, cx| {
             let text = std::mem::take(&mut this.text);
             close_dialog(window, cx);
@@ -118,6 +99,7 @@ impl Render for Import {
         });
         let main = Button::new("import", format!("Import {} contacts", self.file.count)).primary().on_click(import);
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
-        div().flex().flex_col().child(dialog_content(content, window, cx)).child(dialog_buttons(main, cancel, None, cx))
+        let buttons = dialog_buttons(main, cancel, None, cx);
+        div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(buttons)
     }
 }

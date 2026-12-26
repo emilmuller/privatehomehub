@@ -19,10 +19,11 @@ use hub_protocol::{
     connectors::{CONNECTORS, ConnectorState, Does, Form, Right},
     screens::Look,
 };
+use hub_words::shortened;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{Failure, Output, Request, Shown, Tool, Work, consent, cut, first_words};
+use super::{Failure, Output, Request, Shown, Tool, Work, consent, cut};
 use crate::{
     account::{Account, WorksFor, lock},
     books::{Body, Talk, text_of},
@@ -116,11 +117,11 @@ impl Kit {
     pub fn about(&self) -> String {
         let Offered { name, site, about, .. } = &*self.connector;
         let does = match about {
-            Some(about) => first_words(about, LONGEST_ABOUT),
+            Some(about) => shortened(about, LONGEST_ABOUT),
             None if self.connector.needs_sign_in => "They sign in when you open it".into(),
             None => {
                 let titles: Vec<_> = self.tools.iter().map(|tool| tool.tool.title.as_str()).collect();
-                first_words(&titles.join(", "), LONGEST_ABOUT)
+                shortened(&titles.join(", "), LONGEST_ABOUT)
             }
         };
         format!("a connector of the person, {name} ({site}). {does}")
@@ -270,6 +271,7 @@ impl Served {
         let judged = format!("connector:{id}:{}:{what}", work.talk.shown.id);
         let known = lock(&work.account.judged_requests).get(&judged).copied();
         let is_wanted = match known {
+            _ if work.press.is_some() => false,
             Some(is_wanted) => is_wanted,
             None => {
                 let plan = consent::Plan { who: &who, what: &what, is_question: false, knows_more: true };
@@ -356,6 +358,17 @@ impl Served {
         }
         let text = if text.trim().is_empty() { "Done. There is nothing to show.".into() } else { text };
         Ok(Output::new(text, self.secrecy()))
+    }
+}
+
+/// Whether nobody learns anything from this: only ids, yes and no.
+pub fn says_nothing(input: &Value) -> bool {
+    match input {
+        Value::Null | Value::Bool(_) => true,
+        Value::Number(_) => false,
+        Value::String(text) => text.is_empty() || text.parse::<Uuid>().is_ok(),
+        Value::Array(all) => all.iter().all(says_nothing),
+        Value::Object(all) => all.values().all(says_nothing),
     }
 }
 

@@ -11,8 +11,9 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The assistant can handle new email automatically, mark as read what you don't have to look at, and notify you only when it matters. Set a mailbox to “Works freely” for that, in Mail under Autonomy.
 - The assistant can use websites as you, such as your health service, a shop or your bank. It asks before you have to sign in, and next time you only approve in your app. Choose in Settings what it can do on each website, and which AI model reads it.
 - Helpers for big jobs: the assistant can hand parts of a job to several helpers at the same time. The chat lists what each one is doing, with its model and cost.
-- Connectors: let your assistant use other services, such as Notion or Todoist. Add a service by its name or a link in Settings > Connectors, sign in to it, and choose what the assistant can do there without asking. Every service with an MCP server works.
+- Connectors: let your assistant use other services, such as Notion or Todoist. Add a service by its name or a link in Settings > Connections, sign in to it, and choose what the assistant can do there without asking. Every service with an MCP server works.
 - In a code project, the assistant follows the instructions that are in the folder for other AI apps too, such as CLAUDE.md, AGENTS.md, Copilot instructions and skills.
+- One page for everything your hub is connected to: accounts, photo libraries, your smart home, services for the assistant, and the apps that use your hub. “Add connection” in Settings > Connections finds all of them by name, address or code.
 - Choose how hard the assistant thinks, from Low to Max, in the menu with the models.
 - Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
 - Everything shows who can see it. The assistant asks before you share something with more people than it seems meant for, and Settings > Privacy shows what the owner of the hub can and can't see.
@@ -22,8 +23,9 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Feature requests: what the assistant can't do yet is added to a list in Settings > Customize. You get a notification when it's available, and you can create a GitHub issue from it or send it to a friend's home.
 - Transcripts of voice messages, below the message in the chat. Recordings and videos in Files can be found by what people say in them. The hub transcribes them itself, so nothing is sent to the cloud.
 - Meeting links, so that people without an account can join a call in their browser.
-- Backgrounds for Home and the sign-in, such as falling snow around a church, or a photo of your own. Choose one in Settings > Background.
-- Widgets on the desktop, and every page as an app in the Start menu.
+- Backgrounds for the start window, Home and the sign-in, such as falling snow around a church, or a photo of your own. Choose one in Settings > Background, or None.
+- One field to search, add or ask: type “Dentist on Friday at 14:00” for an event, “Buy milk” for a task, or a question for the assistant. It opens over any program with a keyboard shortcut.
+- Widgets on the desktop, and every page as an app in the Start menu. The same widgets are on Home, where you can choose what is shown and how large.
 - Notifications for messages, reminders and questions from the assistant while every window is closed. The app starts with Windows for that, unless you turn it off in Settings.
 - Reply to messages right in the notification on Windows.
 - Automatic updates for the hub and the app.

@@ -120,6 +120,8 @@ pub enum ThingKind {
     AddOn,
     /// Something that another home would like to have, see [`HomeRequest`](crate::add_ons::HomeRequest).
     HomeRequest,
+    /// Something that is left to set up: `location` or `family`.
+    SetUp,
     /// Something that a later hub knows about.
     #[serde(other)]
     Other,

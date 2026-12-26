@@ -32,7 +32,7 @@ use uuid::Uuid;
 use crate::{
     Guest, Row, ScreenError,
     handed::{Drawer, Writer, everyone_in, unsign},
-    run::{Answer, Ask, Failure, Links, Reach, evaluate},
+    run::{Answer, Ask, Failure, Links, Reach, USES, evaluate},
     versions,
 };
 
@@ -207,10 +207,10 @@ pub(crate) async fn act(
     }
     let mut world = about_for(about, one.audience);
     world["state"] = Value::Object(remembered(&about["state"], &of.copy));
-    let (code, shelf, doing, told) = (one.row.code.clone(), one.shelf, json!(doing), world);
+    let (one, doing, told) = (one.clone(), json!(doing), world);
     let done = links.run(move |ask| {
         let engine = Engine::new(ask)?;
-        let world = engine.world(&code, shelf, &told)?;
+        let world = engine.world(&one, &told)?;
         let act = format!("__hub.act({doing}, typeof actions === 'undefined' ? null : actions)");
         let answer: String = engine.evaluate(&world, &act)?;
         let state: String = engine.evaluate(&world, "__hub.state()")?;
@@ -438,7 +438,7 @@ fn draw(jobs: Vec<Job>, about: &Value, ask: Ask) -> Vec<(Job, Result<Drawn, Stri
     let one = |job: Job| {
         let drawn = match (&engine, &job.saved) {
             (Ok(engine), Some(saved)) => {
-                let new = || engine.world(&saved.row.code, saved.shelf, &about_for(about, saved.audience));
+                let new = || engine.world(saved, &about_for(about, saved.audience));
                 let world = worlds.entry(saved.row.id).or_insert_with(new);
                 let drawn = |world: &World| Ok((engine.draw(world, &job)?, world.actions.clone()));
                 world.as_ref().map_err(Clone::clone).and_then(drawn)
@@ -474,10 +474,10 @@ impl Engine {
         Ok(Self { runtime, started, ask })
     }
 
-    fn world(&self, code: &str, shelf: Shelf, about: &Value) -> Result<World, String> {
+    fn world(&self, saved: &Saved, about: &Value) -> Result<World, String> {
         let context = Context::full(&self.runtime).map_err(|error| error.to_string())?;
         let ask = self.ask.clone();
-        let begun = context.with(|ctx| begin(&ctx, code, about, ask, shelf).catch(&ctx).map_err(|e| e.to_string()));
+        let begun = context.with(|ctx| begin(&ctx, saved, about, ask).catch(&ctx).map_err(|e| e.to_string()));
         begun.map_err(|error| self.said(error))?;
         let mut world = World { context, actions: vec![] };
         let actions = "JSON.stringify(typeof actions === 'undefined' ? [] : Object.keys(actions ?? {}))";
@@ -504,17 +504,22 @@ impl Engine {
     }
 }
 
-fn begin<'js>(ctx: &Ctx<'js>, code: &str, about: &Value, ask: Ask, shelf: Shelf) -> rquickjs::Result<()> {
+fn begin<'js>(ctx: &Ctx<'js>, saved: &Saved, about: &Value, ask: Ask) -> rquickjs::Result<()> {
+    let (shelf, by) = (saved.shelf, format!("{USES}:{}", saved.audience));
     let call = move |ctx: Ctx<'js>, place: String, input: String| -> rquickjs::Result<String> {
         // The family has nothing but itself to read, and an element of it cannot see where the program is.
-        let place = if shelf == Shelf::Family && place == "own" { "family".into() } else { place };
+        let place = match &*place {
+            "own" if shelf == Shelf::Family => "family".into(),
+            USES => by.clone(),
+            _ => place,
+        };
         ask.for_program(place, input).map_err(|problem| Exception::throw_message(&ctx, &problem))
     };
     ctx.globals().set("__call", Function::new(ctx.clone(), call)?)?;
     evaluate::<()>(ctx, "hub", include_str!("prelude.js"))?;
     evaluate::<()>(ctx, "hub", include_str!("design.js"))?;
     evaluate::<()>(ctx, "hub", &format!("__hub.begin({about})"))?;
-    evaluate::<()>(ctx, "element", code)
+    evaluate::<()>(ctx, "element", &saved.row.code)
 }
 
 #[cfg(test)]

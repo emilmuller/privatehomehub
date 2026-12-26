@@ -4,6 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 use hub_client::protocol::calendar::SpecialDay;
 use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText};
+use hub_views::calendar::repeats::special_days;
 
 type OnPick = Rc<dyn Fn(&SpecialDay, &mut Window, &mut App)>;
 
@@ -19,17 +20,9 @@ pub fn list(
     let style = cx.style();
     let c = &style.colors;
     let on_pick: OnPick = Rc::new(on_pick);
-    let wanted = search.trim().to_lowercase();
-    let fits = |day: &&SpecialDay| {
-        wanted.is_empty()
-            || [&day.name, &day.tradition, &day.about].iter().any(|text| text.to_lowercase().contains(&wanted))
-    };
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut tradition = None;
-    // Days that are called that, and after them the ones that have to do with it.
-    let mut found: Vec<_> = days.iter().filter(fits).collect();
-    found.sort_by_key(|day| !wanted.is_empty() && !day.name.to_lowercase().contains(&wanted));
-    for day in found {
+    for day in special_days(days, search) {
         if tradition != Some(&day.tradition) {
             tradition = Some(&day.tradition);
             rows.push(

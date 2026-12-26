@@ -34,14 +34,17 @@ mod initiative;
 mod instructions;
 mod journal;
 mod knowledge;
+mod lessons;
 mod mcp;
 mod minutes;
 mod moving;
+mod notes;
 mod own;
 mod parcels;
 mod people;
 mod plans;
 mod post;
+mod presses;
 mod previews;
 mod programs;
 mod projects;
@@ -52,9 +55,9 @@ mod saved;
 mod secrecy;
 mod settings;
 mod show;
-mod skills;
 mod spending;
 mod standins;
+mod taken_back;
 mod tasks;
 mod tidy;
 mod timer;
@@ -145,6 +148,8 @@ pub struct Setup {
     pub private_homes: PrivateHomes,
     /// Where the databases say that something in them has changed.
     pub live: Live,
+    /// Where it writes down what the AI does.
+    pub journal: Journal,
     /// False lets the AI open web pages on this computer and in the network at home. Only for tests.
     pub only_public_web: bool,
     /// Where browsers may leave their things while they run. It is emptied.
@@ -453,7 +458,7 @@ impl Agents {
             engines: Engines::new()?,
             programs: programs::Programs::new(browsers.clone(), setup.libraries),
             browsers,
-            journal: Journal::new(setup.home.clone(), setup.private_homes.clone()),
+            journal: setup.journal,
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,
             ties: setup.ties,
@@ -775,6 +780,15 @@ impl Agents {
         Ok(cell.get_or_try_init(|| self.open(group, works_for())).await?.clone())
     }
 
+    /// Whoever looks after what a group shares, or after what everybody at home does. None if there is nothing yet.
+    async fn who_looks_after(&self, group: Option<Uuid>) -> anyhow::Result<Option<Arc<Account>>> {
+        match group {
+            Some(group) => self.keeper_if_needed(group).await,
+            None if self.0.books.is_there(FAMILY).await? => Ok(Some(self.keeper().await?)),
+            None => Ok(None),
+        }
+    }
+
     /// The same, as long as there is something to look after. Most groups only share a photo or an event.
     async fn keeper_if_needed(&self, group: Uuid) -> anyhow::Result<Option<Arc<Account>>> {
         let is_needed = self.0.books.is_there(group).await? || self.0.shared.wikis.is_there(group).await?;
@@ -805,6 +819,11 @@ impl Agents {
     /// Tells somebody something that no conversation is about.
     pub async fn tell(&self, user: Uuid, person: Uuid, title: &str, text: &str) -> anyhow::Result<()> {
         Ok(self.account(user, person).await?.notify(None, title, text, false).await?)
+    }
+
+    /// Somebody has given one of their devices another name.
+    pub async fn devices_renamed(&self, user: Uuid, person: Uuid) -> anyhow::Result<()> {
+        self.account(user, person).await?.names_of_computers().await
     }
 
     /// Says when somebody has to put money into the account with a provider, or a new key into the settings.

@@ -1,0 +1,26 @@
+[package]
+name = "hub-tables"
+description = "The tables of the databases as people read and change them: a list of them, their rows, and what a value looks like"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-home.workspace = true
+hub-protocol.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+hub-live.workspace = true
+hub-postgres.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

@@ -10,7 +10,7 @@ use hub_ui::{Button, Icon, Notice, Tone, close_dialog, dialog_buttons, dialog_co
 
 use crate::{
     add::Add,
-    finder::{Chosen, Finder, For, Hit},
+    finder::{Chosen, Finder, Found, Hit},
     package::{Review, WIDTH},
 };
 
@@ -34,14 +34,14 @@ pub fn add_skill(window: &mut Window, cx: &mut App) {
 
 impl Start {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let finder = cx.new(|cx| Finder::new(For::Skills, window, cx));
+        let finder = cx.new(|cx| Finder::for_skills(window, cx));
         cx.subscribe_in(&finder, window, |this, _, Chosen(hit): &Chosen, window, cx| match hit.clone() {
-            Hit::Package(package) => this.review(*package, cx),
-            Hit::Server(offer) => {
+            Hit::Found(Found::Package(package)) => this.review(*package, cx),
+            Hit::Found(Found::Server(offer)) => {
                 this.next = Some(cx.new(|cx| Add::new(*offer, window, cx)).into());
                 cx.notify();
             }
-            Hit::Lead(_) => {}
+            Hit::Found(Found::Lead(_)) | Hit::Other(_) => {}
         })
         .detach();
         Self { finder, next: None, is_opening: false, trouble: None }

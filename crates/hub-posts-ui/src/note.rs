@@ -2,28 +2,31 @@
 //!
 //! People read notes in passing, so the words are as large as fits. It is all in the color of the note, or on its photo.
 
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, Hsla, Pixels, Role, Size, Window, black, div, linear_color_stop, linear_gradient,
-    px, white,
+    px, size, white,
 };
 use hub_app::tint::Tint;
 use hub_client::protocol::Post;
 use hub_files_ui::{Shelf, Shot};
-use hub_ui::{ActiveStyle, Avatar, Icon, Letters, Style, StyledText, high, region, wide};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, HomeTile, Icon, Kind, Letters, Style, StyledText, TILE_RADIUS, emoji_row, high,
+    region, wide,
+};
 use hub_views::{
     emoji::only_emoji,
     notes::{self, lines, plain},
 };
 use jiff::ZonedDateTime;
 
-use crate::{feed::show_newest, widget::add_button};
-
 /// From the edges to what is on it.
 const ASIDE: Pixels = px(14.);
 const ABOVE: Pixels = px(12.);
 /// The line at the bottom that says from whom it is.
-const FOOT: f32 = 20.;
+pub const FOOT: f32 = 20.;
 /// Between the words and that line.
 const UNDER: Pixels = px(8.);
 
@@ -40,7 +43,7 @@ enum Voice {
 
 impl Voice {
     fn of(words: &str, room: Size<Pixels>, from_afar: bool, style: &Style) -> Self {
-        if let Some(count) = only_emoji(words) {
+        if let Some(count) = only_emoji(words).map(|all| all.len()) {
             return Self::Picture((room.width / count as f32 * 0.7).min(room.height * 0.7).min(px(96.)));
         }
         let metrics = &style.metrics;
@@ -67,13 +70,16 @@ pub fn is_long(note: &Post, width: Pixels, height: Pixels, style: &Style) -> boo
     lines(&words, (width - ASIDE * 2.).into(), reading.size.into()) as f32 * reading.line > room
 }
 
+/// What a press on something in that line does.
+pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// What the line at the bottom has besides from whom the note is and when.
 #[derive(Default)]
 pub struct Foot {
-    /// How many notes there are that don't fit.
-    pub more: usize,
-    /// Whether somebody can write another one there.
-    pub adds: bool,
+    /// How many notes there are that don't fit, and what shows them.
+    pub more: Option<(usize, OnPress)>,
+    /// Lets somebody write another one there.
+    pub adds: Option<OnPress>,
     /// What the assistant offers to do about it, or did. There is no room for much else then.
     pub offer: Option<AnyElement>,
 }
@@ -86,6 +92,14 @@ pub struct Place {
     /// Whether people read it from a few steps away. The words are as large as fits then, and not as large as those of
     /// the notes next to it.
     pub from_afar: bool,
+}
+
+impl Place {
+    /// How much of it stays empty along its edges, both sides together. A note that is a whole pane keeps its words as far
+    /// from them as the panes beside it.
+    fn around(self) -> Size<Pixels> {
+        if self.radius < TILE_RADIUS { size(ASIDE * 2., ABOVE * 2.) } else { HomeTile::around() }
+    }
 }
 
 pub fn paper(
@@ -104,12 +118,13 @@ pub fn paper(
 pub fn paper_with(
     note: &Post,
     shots: &[Shot],
-    Place { room, radius, from_afar }: Place,
+    place: Place,
     foot: impl FnOnce(Hsla, &mut App) -> AnyElement,
     shelf: &Shelf,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
+    let (Place { room, radius, from_afar }, around) = (place, place.around());
     let style = cx.style();
     let color = note.note.as_ref().map(|note| note.color.as_str()).unwrap_or_default();
     let tint = Tint::of(color, &style);
@@ -117,13 +132,13 @@ pub fn paper_with(
     let photo = shots.first();
     let is_on_photo = photo.is_some();
     let ink = if is_on_photo { white() } else { tint.text };
-    let inside = gpui_kit::size(room.width - ASIDE * 2., room.height - ABOVE * 2. - high(FOOT) - UNDER);
+    let inside = size(room.width - around.width, room.height - around.height - high(FOOT) - UNDER);
     // On a photo the words are below what it shows.
-    let inside = if is_on_photo { gpui_kit::size(inside.width, inside.height * 0.6) } else { inside };
+    let inside = if is_on_photo { size(inside.width, inside.height * 0.6) } else { inside };
     let voice = Voice::of(&words, inside, from_afar, &style);
     let text = div().text_color(ink).child(words.clone());
     let text = match voice {
-        Voice::Picture(size) => div().text_emoji(size).child(words.clone()),
+        Voice::Picture(size) => emoji_row(only_emoji(&words).unwrap_or_default(), size),
         Voice::Large(size) => text.heading(&style, size).text_color(ink),
         Voice::Subtitle => text.text_subtitle(&style).text_color(ink),
         Voice::Reading(lines) => {
@@ -153,8 +168,8 @@ pub fn paper_with(
         div()
             .relative()
             .size_full()
-            .px(ASIDE)
-            .py(ABOVE)
+            .px(around.width / 2.)
+            .py(around.height / 2.)
             .flex()
             .flex_col()
             .when(is_on_photo, |this| this.justify_end())
@@ -175,7 +190,7 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot,
     let is_free = offer.is_none();
     // With little room, the name says enough.
     let has_face = width >= wide(170.);
-    let has_talk = (more == 0 && is_free) || !has_face || width >= wide(290.);
+    let has_talk = (more.is_none() && is_free) || width >= wide(290.);
     let sign = |icon: Icon, count: usize| {
         (count > 0 && has_talk).then(|| {
             div()
@@ -187,7 +202,7 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot,
                 .child(count.to_string())
         })
     };
-    let has_signs = more > 0 || adds || !note.talk.hearts.is_empty() || !note.talk.comments.is_empty();
+    let has_signs = more.is_some() || adds.is_some() || !note.talk.hearts.is_empty() || !note.talk.comments.is_empty();
     let words = match has_face || !has_signs {
         true => format!("{} · {}", note.author.first_name(), notes::when(note, &ZonedDateTime::now(), region())),
         false => note.author.first_name().to_owned(),
@@ -208,14 +223,21 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot,
         })
         .children(sign(Icon::Loved, note.talk.hearts.len()))
         .children(sign(Icon::Comment, note.talk.comments.len()))
-        .when(more > 0, |this| {
+        .when_some(more, |this, (more, show)| {
             let all = div().id("more").role(Role::Button).flex_none().cursor_pointer().hover(|this| this.underline());
-            let open = |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let show = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 cx.stop_propagation();
-                show_newest(cx);
+                show(window, cx);
             };
-            this.child(all.on_click(open).child(format!("{more} more")))
+            this.child(all.on_click(show).child(format!("{more} more")))
         })
-        .when(adds, |this| this.child(add_button()))
+        .children(adds.map(|add| {
+            Button::icon_only("new-note", Icon::Add, "New note").small().kind(Kind::Subtle).on_click(
+                move |_, window, cx| {
+                    cx.stop_propagation();
+                    add(window, cx);
+                },
+            )
+        }))
         .into_any_element()
 }

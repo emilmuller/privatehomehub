@@ -1,9 +1,9 @@
 //! Does what people do in the app, see [`deeds`].
 
-use hub_protocol::{Audience, ai::Area};
+use hub_protocol::{Audience, ai::Area, notices::Thing};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{
     Exactly, Failure, Job, Output, Request, Sent, Work,
@@ -14,11 +14,14 @@ use super::{
 };
 use crate::{
     account::WorksFor,
-    deeds::{self, Deed, Effect, HubRequest, Tells},
+    deeds::{self, Deed, Effect, HubRequest, SEEN_BY, Tells},
     secrecy::Secrecy,
 };
 
 const LONGEST_ANSWER: usize = 24_000;
+/// The deed that ticks off a task, and the one that knows which tasks are about something.
+const TICK: &str = "to_dos.tick";
+const TASKS_OF: &str = "to_dos.list";
 
 #[derive(Deserialize, JsonSchema)]
 pub struct UseHubInput {
@@ -33,7 +36,10 @@ pub struct UseHubInput {
 
 fn deed(input: &UseHubInput) -> Result<&'static Deed, Failure> {
     let found = deeds::find(&input.action);
-    found.ok_or_else(|| Failure(format!("There is no action called {}. Take one from the list", input.action)))
+    let deed =
+        found.ok_or_else(|| Failure(format!("There is no action called {}. Take one from the list", input.action)))?;
+    deed.check(&input.input).map_err(Failure)?;
+    Ok(deed)
 }
 
 /// One of the [`deeds::PARTS`].
@@ -47,8 +53,12 @@ impl<const PART: usize> Job for Use<PART> {
     const UNASKED: Option<Area> = Some(Area::Plans);
 
     fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
-        let is_open = deeds::find(&input.action).is_none_or(|deed| deed.is_harmless);
-        (!is_open).then(|| format!("The hub cannot undo {}", input.action))
+        let deed = deeds::find(&input.action)?;
+        match deed.effect {
+            _ if deed.is_harmless || deed.only_adds(&input.input) => None,
+            Effect::Final => Some(format!("The hub cannot undo {}", deed.name)),
+            _ => Some(format!("{} changes what is there already", deed.name)),
+        }
     }
 
     fn about() -> String {
@@ -82,12 +92,12 @@ impl<const PART: usize> Job for Use<PART> {
             (Effect::Final, _) => true,
         };
         let what = input.what.trim_end_matches(['.', '?', '!']);
-        let seen_by = match &to {
-            Some(to) => Some(to.who(account).await?),
+        let seen_by = match &told {
+            Some(told) => Some(told.who(account).await?),
             None => None,
         };
         let question = match &seen_by {
-            Some(who) if deed.effect == Effect::Shared => format!("Share this with {who}? {what}"),
+            Some(who) if to.is_some() && deed.effect == Effect::Shared => format!("Share this with {who}? {what}"),
             _ => format!("{what}?"),
         };
         let Exactly { details, code } = exactly(work, deed, &input.input, seen_by).await?;
@@ -120,32 +130,83 @@ impl<const PART: usize> Job for Use<PART> {
         Ok(if is_sent { vec![sent()] } else { vec![] })
     }
 
-    async fn run(work: &Work, mut input: Self::Input) -> Result<Output, Failure> {
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let deed = deed(&input)?;
-        if let Some((name, spot)) = audience(work, &input.input).await? {
-            input.input.insert(name.into(), spot.made(&work.account).await?.to_string().into());
-        }
-        let WorksFor::Person { user, .. } = &work.account.works_for else { return Err(Failure("Not here".into())) };
-        let zone = work.account.time_zone().await?;
-        if let Some(path) = deed.onto {
-            let now = look(work, deed, path, &input.input).await?.ok_or("There is no such thing")?;
-            let Value::Object(now) = now else { return Err(did_not_work(&now)) };
-            input.input = now.into_iter().chain(input.input).collect();
-        }
-        let request = deed.request(input.input, &zone).map_err(Failure)?;
-        let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
-        let (status, answer) = hands.ask(*user, request).await?;
-        if !(200..300).contains(&status) {
-            return Err(did_not_work(&answer));
-        }
-        let secrecy = match deed.private {
-            true if deed.says_who => known_to(&answer),
-            private => private.into(),
-        };
-        let answer = deed.shorten.map_or_else(|| answer.clone(), |shorten| shorten(answer.clone()));
+        let (answer, secrecy) = answer(work, deed, input.input).await?;
         let text = if answer.is_null() && deed.effect != Effect::Looks { "Done.".into() } else { answer.to_string() };
         Ok(Output::new(cut(&text, LONGEST_ANSWER), secrecy))
     }
+}
+
+/// Does it, and returns what the hub answers with who may know that.
+pub async fn answer(work: &Work, deed: &Deed, mut input: Map<String, Value>) -> Result<(Value, Secrecy), Failure> {
+    deed.check(&input).map_err(Failure)?;
+    if let Some((name, spot)) = audience(work, &input).await? {
+        input.insert(name.into(), spot.made(&work.account).await?.to_string().into());
+    }
+    let WorksFor::Person { user, .. } = &work.account.works_for else { return Err(Failure("Not here".into())) };
+    let zone = work.account.time_zone().await?;
+    if let Some(path) = deed.onto {
+        let now = look(work, deed, path, &input).await?.ok_or("There is no such thing")?;
+        let Value::Object(now) = now else { return Err(did_not_work(&now)) };
+        input = now.into_iter().chain(input).collect();
+    }
+    let request = deed.request(input, &zone).map_err(Failure)?;
+    let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
+    let (status, answer) = hands.ask(*user, request).await?;
+    if !(200..300).contains(&status) {
+        return Err(did_not_work(&answer));
+    }
+    let secrecy = match deed.private {
+        true if deed.says_who => known_to(&answer),
+        private => private.into(),
+    };
+    Ok((deed.shorten.map_or_else(|| answer.clone(), |shorten| shorten(answer.clone())), secrecy))
+}
+
+/// What it would do, in the words of the hub, for whoever has to say yes.
+pub async fn described(work: &Work, deed: &Deed, input: &Map<String, Value>) -> Result<Exactly, Failure> {
+    deed.check(input).map_err(Failure)?;
+    let seen_by = match audience(work, input).await? {
+        Some((_, spot)) => Some(spot),
+        None => told(work, deed, input).await?,
+    };
+    let seen_by = match seen_by {
+        Some(spot) => Some(spot.who(&work.account).await?),
+        None => None,
+    };
+    exactly(work, deed, input, seen_by).await
+}
+
+/// Whether this needs no yes although something that came in is the reason. That is so if it changes nothing that anybody
+/// would want to undo, if it only adds something, or if it ticks off what there was to do because of just that. The deed
+/// itself has asked before if others would see it, but only if the hub knows who does.
+pub async fn goes_on(work: &Work, input: &Value, came: Option<&Thing>) -> Result<bool, Failure> {
+    let input = UseHubInput::deserialize(input)?;
+    let deed = deed(&input)?;
+    if deed.is_harmless {
+        return Ok(true);
+    }
+    let is_small = deed.only_adds(&input.input) || is_done_with(work, deed, &input.input, came).await?;
+    Ok(is_small && (audience(work, &input.input).await?.is_some() || told(work, deed, &input.input).await?.is_some()))
+}
+
+/// Whether this ticks off something that there is to do because of what came in. The hub knows which tasks those are, and
+/// what came in has no say in it.
+async fn is_done_with(
+    work: &Work,
+    deed: &Deed,
+    input: &Map<String, Value>,
+    came: Option<&Thing>,
+) -> Result<bool, Failure> {
+    let Some(came) = came.filter(|_| deed.name == TICK && input.get("is_done") == Some(&true.into())) else {
+        return Ok(false);
+    };
+    let list = deeds::find(TASKS_OF).expect("it is in the list");
+    let Value::Object(of) = json!({ "kind": came.kind, "id": came.id }) else { return Ok(false) };
+    let tasks = look(work, list, list.path, &of).await?.unwrap_or_default();
+    let is_it = |task: &Value| task["id"].as_str().is_some() && Some(&task["id"]) == input.get("id");
+    Ok(tasks.as_array().is_some_and(|tasks| tasks.iter().any(is_it)))
 }
 
 /// Who gets to see what a deed is about, if it says so. The AI can name people and groups here as everywhere else.
@@ -219,9 +280,6 @@ fn known_to(answer: &Value) -> Secrecy {
     let audiences: Option<Vec<Audience>> = all.iter().map(audience_of).collect();
     audiences.map_or(Secrecy::Own, |all| all.into_iter().collect())
 }
-
-/// Where the input says who gets to see something.
-const SEEN_BY: [&str; 2] = ["audience", "space"];
 
 /// What would happen, for whoever has to say yes. The AI wrote the question, and the hub writes this.
 async fn exactly(

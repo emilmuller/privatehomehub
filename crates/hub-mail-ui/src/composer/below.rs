@@ -3,12 +3,10 @@
 
 use hub_app::words::day;
 use hub_ui::fold_arrow;
+use hub_views::mail::links::Sender;
 
 use super::*;
-use crate::{
-    designed::{Designed, Did},
-    links::Sender,
-};
+use crate::designed::{Designed, Did};
 
 impl Composer {
     /// The mail below the text looks the way whoever gets it will see it.

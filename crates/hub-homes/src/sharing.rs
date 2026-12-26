@@ -369,19 +369,6 @@ impl Homes {
         Ok(by.map(|by| Given { access: share.access.0, by, shows: share.shows }))
     }
 
-    /// Everything of one area that a home may see, with what it may do there.
-    pub async fn all_given(&self, home: Uuid, area: &str) -> Result<Vec<(String, Given)>> {
-        let sharers = self.sharers().await?;
-        let shares = self.0.store.shares().await?.into_iter();
-        let shares = shares.filter(|share| share.home == home && share.area == area);
-        Ok(shares
-            .filter_map(|share| {
-                let given = Given { access: share.access.0, by: *sharers.get(&share.by)?, shows: share.shows };
-                Some((share.item, given))
-            })
-            .collect())
-    }
-
     /// Everything of one area that any connected home may see.
     pub async fn all_shared(&self, area: &str) -> Result<Vec<Shared>> {
         let (sharers, connected) = (self.sharers().await?, self.connected());

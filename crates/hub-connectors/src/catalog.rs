@@ -7,6 +7,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use data_encoding::HEXLOWER;
 use hub_protocol::connectors::Does;
+use hub_words::cut;
 use jiff::Timestamp;
 use rmcp::{ServiceError, model::Tool};
 use serde::{Deserialize, Serialize};
@@ -149,11 +150,4 @@ pub fn words(name: &str) -> String {
         before = c;
     }
     words
-}
-
-fn cut(text: &str, longest: usize) -> String {
-    match text.char_indices().nth(longest) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_owned(),
-    }
 }

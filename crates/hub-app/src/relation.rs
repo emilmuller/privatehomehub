@@ -29,11 +29,6 @@ const USUAL: [&str; 12] = [
     "doctor",
 ];
 
-/// Such as `Your mother`, or nothing if nobody has said what they are.
-pub fn your(relation: &str) -> Option<String> {
-    (!relation.is_empty()).then(|| format!("Your {relation}"))
-}
-
 /// A line for what somebody is, with the usual words under it. They are a row of a [`FormGroup`].
 pub struct Relation {
     field: Entity<InputState>,

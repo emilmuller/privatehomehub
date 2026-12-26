@@ -4,12 +4,13 @@ use hub_protocol::{
     calendar::When,
     mail::{self, Answer, AnswerInvitation, Invitation, InvitationState, Mailbox, Thread},
 };
+use hub_words::shortened;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
+    Failure, Job, Output, Request, Sent, Work, is_helper,
     mail::{get, may_send, post},
 };
 use crate::{backs::Back, books::Talk, secrecy::Secrecy};
@@ -74,7 +75,7 @@ pub(super) fn show(one: &Invitation) -> String {
         InvitationState::Hosts => "the person has invited the others to it".into(),
     };
     let mut lines = vec![
-        format!("Event: “{}”, {state}", first_words(&one.details.title, 200)),
+        format!("Event: “{}”, {state}", shortened(&one.details.title, 200)),
         format!(
             "When: {}{}",
             told(&one.when),
@@ -83,19 +84,19 @@ pub(super) fn show(one: &Invitation) -> String {
     ];
     lines.extend(one.repeats.iter().map(|repeats| format!("Repeats: {repeats}")));
     if !one.details.location.trim().is_empty() {
-        lines.push(format!("Where: {}", first_words(&one.details.location, 200)));
+        lines.push(format!("Where: {}", shortened(&one.details.location, 200)));
     }
     if !one.guests.is_empty() {
         let guest = |guest: &mail::Guest| {
             let said = guest.answer.map(|answer| format!(" ({})", answer.name().to_lowercase())).unwrap_or_default();
-            format!("{}{said}", first_words(guest.party.called(), 60))
+            format!("{}{said}", shortened(guest.party.called(), 60))
         };
         lines.push(format!("Guests: {}", one.guests.iter().take(30).map(guest).collect::<Vec<_>>().join(", ")));
     }
     if one.plans.is_some() {
         lines.push(one.clash().map_or_else(
             || "The person has nothing else then.".into(),
-            |clash| format!("The person already has “{}” then.", first_words(clash, 100)),
+            |clash| format!("The person already has “{}” then.", shortened(clash, 100)),
         ));
     }
     lines.iter().map(|line| format!("{line}\n")).collect()
@@ -158,7 +159,7 @@ impl Job for SayWhetherTheyCome {
         // Then it stays between the person and their calendar.
         let Some(to) = one.from.as_ref().filter(|_| one.state == InvitationState::Asks) else { return Ok(None) };
         may_send(&mailbox)?;
-        let (title, whom) = (first_words(&one.details.title, 100), first_words(to.called(), 60));
+        let (title, whom) = (shortened(&one.details.title, 100), shortened(to.called(), 60));
         let question = match input.answer {
             Says::Yes => format!("Tell {whom} that you're coming to “{title}”?"),
             Says::Maybe => format!("Tell {whom} that you might come to “{title}”?"),
@@ -187,7 +188,7 @@ impl Job for SayWhetherTheyCome {
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
         let (one, _) = find(work, input.mail).await?;
         let to = one.from.filter(|_| one.state == InvitationState::Asks);
-        let what = format!("{} to “{}”", Answer::from(input.answer).name(), first_words(&one.details.title, 100));
+        let what = format!("{} to “{}”", Answer::from(input.answer).name(), shortened(&one.details.title, 100));
         Ok(to.into_iter().map(|to| Sent { to: to.address, what: what.clone() }).collect())
     }
 

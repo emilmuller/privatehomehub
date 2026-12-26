@@ -10,6 +10,7 @@
 use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::customize::SCREEN;
 
@@ -30,6 +31,21 @@ impl HomeThing {
         Self { kind, id: id.to_string() }
     }
 
+    /// One of the widgets that a program brings. The id is the one of the program, and behind an `@` the one of the widget.
+    pub fn of_widget(screen: Uuid, widget: &str) -> Self {
+        Self::new(HomeKind::Screen, format!("{screen}@{widget}"))
+    }
+
+    /// The program that it belongs to, and which of its widgets it is. Without one, it is what the program says in a few
+    /// words.
+    pub fn widget(&self) -> Option<(Uuid, Option<&str>)> {
+        if self.kind != HomeKind::Screen {
+            return None;
+        }
+        let (screen, widget) = self.id.split_once('@').map_or((&*self.id, None), |(id, widget)| (id, Some(widget)));
+        Some((screen.parse().ok()?, widget))
+    }
+
     /// The page that it is a part of, by its key in [`customize`](crate::customize).
     pub fn page(&self) -> Option<Cow<'static, str>> {
         Some(match self.kind {
@@ -38,7 +54,7 @@ impl HomeThing {
             HomeKind::House => "house".into(),
             HomeKind::Photo => "photos".into(),
             HomeKind::Wall => "posts".into(),
-            HomeKind::Screen => format!("{SCREEN}{}", self.id).into(),
+            HomeKind::Screen => format!("{SCREEN}{}", self.widget()?.0).into(),
             _ => return None,
         })
     }
@@ -73,7 +89,8 @@ pub enum HomeKind {
     Weather,
     /// The devices in the house.
     House,
-    /// What a screen of the assistant says in a few words. The id is the one of the screen.
+    /// What a screen of the assistant says in a few words, or one of the widgets that it brings, see
+    /// [`HomeThing::widget`]. The id begins with the one of the screen.
     Screen,
     /// The notes on the wall.
     Wall,
@@ -81,8 +98,6 @@ pub enum HomeKind {
     Photo,
     /// What they chose for behind everything else, see [`Background`](crate::background::Background).
     Background,
-    /// Something that is left to set up: `location` or `family`.
-    SetUp,
     /// Something that a later hub knows about.
     #[serde(other)]
     Other,
@@ -165,6 +180,9 @@ pub struct Wish {
     /// Always when there is something to show, or never.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show: Option<bool>,
+    /// How large it is when it is there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<HomeSize>,
 }
 
 impl Wish {
@@ -204,9 +222,19 @@ mod tests {
     }
 
     #[test]
+    fn a_widget_belongs_to_the_page_of_its_program() {
+        let program = Uuid::from_u128(7);
+        let list = HomeThing::of_widget(program, "groceries@home");
+        assert_eq!(list.widget(), Some((program, Some("groceries@home"))));
+        assert_eq!(list.page().unwrap(), format!("{SCREEN}{program}"));
+        assert_eq!(HomeThing::new(HomeKind::Screen, program).widget(), Some((program, None)));
+        assert_eq!(HomeThing::from(HomeKind::Weather).widget(), None);
+    }
+
+    #[test]
     fn a_wish_says_only_what_somebody_decided() {
         let thing = HomeThing::from(HomeKind::Weather);
-        let wish = HomeWish { thing, wish: Wish { show: Some(true) } };
+        let wish = HomeWish { thing, wish: Wish { show: Some(true), ..Wish::default() } };
         let said = serde_json::to_string(&wish).unwrap();
         assert_eq!(said, r#"{"thing":{"kind":"weather"},"show":true}"#);
         assert_eq!(serde_json::from_str::<HomeWish>(&said).unwrap(), wish);

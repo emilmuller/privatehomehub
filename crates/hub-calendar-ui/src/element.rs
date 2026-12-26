@@ -14,7 +14,7 @@ use hub_ui::{ActiveStyle, Icon, Style, StyledText, pt, region};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{TOPICS, details::Details, layout, page::Known, quick::faces, tint::Tint, words};
+use crate::{TOPICS, details::Details, layout, page::Known, tint::Tint, to_add::faces, words};
 
 /// How far ahead the next one of a repeating event is looked for.
 const AHEAD: i32 = 400;
@@ -198,7 +198,7 @@ impl Seen {
         let mut last = None;
         for (index, (day, one)) in coming.into_iter().enumerate() {
             if last.replace(day) != Some(day) {
-                let color = if day == self.known.today { c.accent_text } else { c.text_secondary };
+                let color = if day == self.known.today { c.today } else { c.text_secondary };
                 let heading = div()
                     .px(px(10.))
                     .pt(px(if index == 0 { 4. } else { 12. }))
@@ -225,7 +225,7 @@ impl Seen {
         let c = &style.colors;
         let when = if layout::is_bar(occurrence) {
             let (_, last) = layout::days(occurrence, &self.known.zone);
-            if last > day { format!("until {}", last.strftime("%-d %b")) } else { "All day".into() }
+            if last > day { format!("Until {}", last.strftime("%-d %b")) } else { "All day".into() }
         } else {
             region().time(self.known.zone.to_datetime(occurrence.starts_at).time())
         };

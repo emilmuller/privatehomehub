@@ -8,7 +8,6 @@ publish.workspace = true
 
 [dependencies]
 base64.workspace = true
-dirs.workspace = true
 gpui-kit.workspace = true
 futures.workspace = true
 hub-accounts-ui.workspace = true

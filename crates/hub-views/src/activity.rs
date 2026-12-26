@@ -9,6 +9,8 @@ use hub_words::{Region, many};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
+use crate::kinds::kind_in_words;
+
 /// What it does, waits for or why it failed, and when it goes on. Nothing for what is simply done.
 pub fn status(item: &Item, now: &ZonedDateTime, region: &Region) -> Option<String> {
     let words = match item.state {
@@ -67,7 +69,7 @@ pub fn sentence(change: &Change, me: Option<Uuid>, assistant: &str) -> String {
         _ if change.by_assistant => assistant,
         (Some(by), _) => name_of(Some(by), me),
         (None, Some(home)) => home,
-        (None, None) => "Someone in another home",
+        (None, None) => name_of(None, me),
     };
     let things = &change.things;
     let all = things.len() + change.more;
@@ -85,7 +87,7 @@ pub fn sentence(change: &Change, me: Option<Uuid>, assistant: &str) -> String {
         How::Changed => "changed",
         How::Deleted => "deleted",
     };
-    let kind = &first.kind;
+    let kind = &kind_in_words(&first.kind).to_lowercase();
     let what = match (all, first.name.as_str()) {
         (1, "") => format!("the {kind}"),
         // Everybody knows who that is.
@@ -150,9 +152,14 @@ mod tests {
         assert_eq!(said(&change(list.to_vec())), "Anna deleted the list Groceries and 1 more");
         assert_eq!(said(&change(vec![thing("person", "Leo", How::Changed)])), "Anna changed the details of Leo");
         assert_eq!(said(&change(vec![thing("app menu", "", How::Changed)])), "Anna changed the app menu");
+        assert_eq!(said(&change(vec![thing("wiki", "Boiler", How::Changed)])), "Anna changed the wiki page Boiler");
+        let pages = [thing("wiki", "Boiler", How::Added), thing("wiki", "Paint", How::Added)];
+        assert_eq!(said(&change(pages.to_vec())), "Anna added 2 wiki pages");
         let theirs =
             Change { by: None, home: Some("The Hansens".into()), ..change(vec![thing("event", "Hike", How::Added)]) };
         assert_eq!(said(&theirs), "The Hansens added the event Hike");
+        let cabin = Change { by: None, ..change(vec![thing("wiki", "Cabin", How::Changed)]) };
+        assert_eq!(said(&cabin), "Someone changed the wiki page Cabin");
         assert_eq!(
             did("You", "Shared the album Summer with The Hansens"),
             "You shared the album Summer with The Hansens"

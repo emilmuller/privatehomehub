@@ -13,7 +13,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{CalendarError, Calendars, Viewer, dav, import, preview, special_days};
+use crate::{CalendarError, Calendars, Viewer, dav, import, special_days};
 
 /// Years of a busy calendar are a few megabytes.
 const LARGEST_FILE: usize = 32 * 1024 * 1024;
@@ -44,7 +44,6 @@ pub fn router(gate: Gate, calendars: Calendars) -> Router {
         .route("/calendar/events/{id}/guests/{contact}/reply", put(say_reply))
         .route("/calendar/undo/{id}", post(undo))
         .route("/calendar/read", post(read))
-        .route("/calendar/preview", post(show_preview))
         .route("/calendar/special-days", get(list_special_days))
         .route("/calendar/providers", get(providers))
         .route("/calendar/find", post(find))
@@ -334,14 +333,6 @@ async fn read(
     Body(typed): Body<ReadText>,
 ) -> Result<Json<EventDraft>> {
     Ok(Json(calendars.read(viewer(&me), &typed, &gate.household().await?).await?))
-}
-
-async fn show_preview(
-    _: SignedIn,
-    Query(place): Query<Place>,
-    Body(repeat): Body<PreviewRepeat>,
-) -> Result<Json<RepeatPreview>> {
-    Ok(Json(preview(&repeat, &place.zone()?)?))
 }
 
 async fn list_special_days(_: SignedIn, Query(place): Query<Place>) -> Result<Json<Vec<SpecialDay>>> {

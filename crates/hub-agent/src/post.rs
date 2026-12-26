@@ -11,6 +11,7 @@ use bytes::Bytes;
 use futures::future::BoxFuture;
 use hub_ai::{Part, Reply, Stop, ToolCall, Usage};
 use hub_protocol::ai::{AiEvent, Effects};
+use hub_words::shortened;
 use jiff::Timestamp;
 use serde_json::json;
 use sqlx::PgConnection;
@@ -249,7 +250,7 @@ impl Post {
             // Whoever works on it finds the question, and asks it.
             account.nudge(talk);
         } else {
-            account.point_to(talk, &title, &tools::first_words(text, 240), true).await?;
+            account.point_to(talk, &title, &shortened(text, 240), true).await?;
         }
         Ok(())
     }

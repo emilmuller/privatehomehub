@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Pixels, Role, SharedString,
     Size, Subscription, Window, black, div, px, relative, size, white,
 };
-use hub_app::{AccessChip, Fact, tint::Tint};
+use hub_app::{AccessChip, Fact, OnDesktop, is_on_desktop, show_on_desktop, show_on_desktop_words, tint::Tint};
 use hub_client::protocol::{Audience, DAYS_NOTES_ARE_KEPT, Post};
 use hub_day_ui::{Today, offered_about};
 use hub_files_ui::{Shelf, Shot};
@@ -276,6 +276,18 @@ impl WallView {
         }
     }
 
+    /// Hangs it where everybody at this computer sees it, as long as it isn't there.
+    fn to_desktop(&self, cx: &mut Context<Self>) -> Option<Button> {
+        if is_on_desktop(&OnDesktop::Wall, cx) {
+            return None;
+        }
+        let button = Button::icon_only("wall-on-desktop", Icon::Named("computer"), show_on_desktop_words(cx));
+        Some(button.kind(Kind::Subtle).on_click(cx.listener(|_, _, _, cx| {
+            show_on_desktop(&OnDesktop::Wall, true, cx);
+            cx.notify();
+        })))
+    }
+
     fn head(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let history = Button::icon_only("history", Icon::History, "Note history").kind(Kind::Subtle);
@@ -295,6 +307,7 @@ impl WallView {
             .when(count > 0, |this| this.child(div().text_caption(&style).child(count.to_string())))
             .child(access.plain())
             .child(div().flex_1())
+            .children(self.to_desktop(cx))
             .child(history.on_click(|_, window, cx| history::open(window, cx)))
             .child(new.on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::New))))
             .into_any_element()

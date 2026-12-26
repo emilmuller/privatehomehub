@@ -6,12 +6,15 @@ use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, failure, online};
 use hub_client::protocol::homes::{HomeLink, Homes, OtherHome};
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, heading,
+    Asked, Button, FORM_PICTURE, Field, FormGroup, Icon, Notice, Tone, close_dialog, dialog_buttons, form_item,
     home_sign, open_dialog, smooth,
 };
 use uuid::Uuid;
 
-use crate::{invite::connected, look::who_is_found};
+use crate::{
+    invite::{connected, find_whom},
+    look::who_is_found,
+};
 
 /// Uses an invitation that somebody from another home sent.
 pub struct Accept {
@@ -101,37 +104,17 @@ impl Render for Accept {
         if let Some(home) = &self.home {
             return connected(home, &self.number, cx);
         }
-        let style = cx.style();
-        let c = &style.colors;
         let trouble = self.trouble.clone();
         let invitation = match &self.link {
-            Some(link) => div()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .p(px(14.))
-                .rounded(style.metrics.control_radius + px(4.))
-                .bg(c.selected)
-                .child(home_sign(&link.name, px(44.)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_subtitle(&style).truncate().child(link.name.clone()))
-                        .child(
-                            div()
-                                .text_caption(&style)
-                                .text_color(c.text_secondary)
-                                .child("wants to connect with your home"),
-                        ),
-                )
-                .children((!self.is_busy).then(|| {
+            Some(link) => {
+                let sign = home_sign(&link.name, FORM_PICTURE);
+                let other = (!self.is_busy).then(|| {
                     Button::icon_only("other", Icon::Close, "Use a different invitation")
                         .on_click(cx.listener(|this, _, window, cx| this.forget(window, cx)))
-                }))
-                .into_any_element(),
+                });
+                let home = form_item(sign, link.name.clone(), "Wants to connect with your home", cx);
+                FormGroup::new().child(home.children(other)).into_any_element()
+            }
             None => Field::new(&self.text, "Invitation message")
                 .hint("Paste the whole message here.")
                 .error(trouble.clone())
@@ -150,17 +133,8 @@ impl Render for Accept {
         };
         let has_link = self.link.is_some();
         let finds = has_link.then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(14.))
-                .pt(px(18.))
-                .child(heading(
-                    "Who can they find?",
-                    "They only see the name and picture. Everyone can change this for themselves later.",
-                    cx,
-                ))
-                .child(who_is_found(&self.decides_for, &self.found, false, Rc::new(choose), cx))
+            let people = who_is_found(&self.decides_for, &self.found, false, Rc::new(choose), cx);
+            div().pt(px(18.)).child(find_whom(people))
         });
         let trouble = trouble.filter(|_| has_link);
         div()

@@ -23,6 +23,8 @@ use crate::look::host;
 
 /// Where a dialog with a sign-in has its buttons and fields.
 pub const WIDTH: f32 = 480.;
+/// What the hub is, for a service that wants to know that.
+const WEBSITE: &str = "https://github.com/emilmuller/privatehomehub";
 
 pub struct SignIn {
     connector: Uuid,
@@ -46,6 +48,7 @@ enum Step {
     Register {
         site: String,
         go_back_to: String,
+        page: Option<String>,
     },
 }
 
@@ -134,8 +137,8 @@ impl SignIn {
         let call = async move { session.sign_in_to_connector(id, client).await };
         let done = |this: &mut Self, page, window: &mut Window, cx: &mut Context<Self>| match page {
             ConnectorPage::Open(page) => this.wait(page, window, cx),
-            ConnectorPage::Register { site, go_back_to } => {
-                this.step = Step::Register { site, go_back_to };
+            ConnectorPage::Register { site, go_back_to, page } => {
+                this.step = Step::Register { site, go_back_to, page };
                 this.client.focus_handle(cx).focus(window, cx);
             }
         };
@@ -209,12 +212,15 @@ impl SignIn {
             .into_any_element()
     }
 
-    fn registering(&self, site: &str, go_back_to: &str, cx: &App) -> AnyElement {
+    fn registering(&self, site: &str, go_back_to: &str, knows_page: bool, cx: &App) -> AnyElement {
         let style = cx.style();
         let steps = [
-            format!("Open the developer settings of {site} and create an OAuth app."),
-            "Enter the address below as its redirect URL, which is also called callback URL.".into(),
-            "Copy the client ID and the client secret from there.".into(),
+            match knows_page {
+                true => format!("Open {site} and create an OAuth app. The form may be filled in already."),
+                false => format!("Open the developer settings of {site} and create an OAuth app."),
+            },
+            "Enter the website and the redirect URL below. The redirect URL is also called callback URL.".into(),
+            "Create a client secret there, and copy it and the client ID.".into(),
         ];
         let steps = steps.into_iter().enumerate().map(|(index, step)| {
             div()
@@ -243,6 +249,7 @@ impl SignIn {
             )
             .child(
                 FormGroup::new()
+                    .child(Copyable::new("website", "Website", WEBSITE.to_owned()))
                     .child(Copyable::new("redirect", "Redirect URL", go_back_to.to_owned()))
                     .child(Field::new(&self.client, "Client ID"))
                     .child(Field::new(&self.secret, "Client secret").password()),
@@ -256,10 +263,16 @@ impl SignIn {
             this.busy = None;
             cx.emit(Signed::Left);
         }));
-        let main = match self.step {
-            Step::Register { .. } => Button::new("register", "Continue")
-                .busy(is_busy)
-                .on_click(cx.listener(|this, _, window, cx| this.register(window, cx))),
+        let main = match &self.step {
+            Step::Register { site, page, .. } => {
+                let there = page.clone().map(|page| {
+                    let button = Button::new("open-page", format!("Open {site}")).icon(Icon::Globe);
+                    button.on_click(move |_, _, cx| cx.open_url(&page)).into_any_element()
+                });
+                let go_on = Button::new("register", "Continue").busy(is_busy);
+                let go_on = go_on.on_click(cx.listener(|this, _, window, cx| this.register(window, cx)));
+                return dialog_buttons(go_on.primary(), leave, there, cx).into_any_element();
+            }
             _ if is_busy => {
                 let again = match &self.step {
                     Step::Waiting { address } => Some(address.clone()),
@@ -313,7 +326,7 @@ impl Render for SignIn {
         let (turn, content) = match &self.step {
             Step::Opening => (0_usize, self.opening(cx)),
             Step::Waiting { address } => (0, self.waiting(address, cx)),
-            Step::Register { site, go_back_to } => (1, self.registering(site, go_back_to, cx)),
+            Step::Register { site, go_back_to, page } => (1, self.registering(site, go_back_to, page.is_some(), cx)),
         };
         div()
             .flex()

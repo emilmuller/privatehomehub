@@ -1,4 +1,5 @@
-//! What the hub keeps about pages for one person alone.
+//! What pages need from the assistant of whoever looks: what it can do for them, see [`Uses`], and what it keeps about the
+//! page for this person alone.
 //!
 //! - What they allow for good: that an element may save what a page or an answer hands it, where more people can see it.
 //!   The assistant keeps these permissions with all others that people gave it, so they stand in the settings and can be
@@ -9,14 +10,30 @@
 use std::collections::HashMap;
 
 use futures::future::BoxFuture;
-use hub_protocol::screens::{Keep, Look, OnDevice};
+use hub_protocol::{
+    Audience,
+    screens::{Agreed, Keep, Look, OnDevice},
+};
 use uuid::Uuid;
 
-use crate::{ScreenError, check::each_on_device};
+use crate::{Asking, ScreenError, Uses, check::each_on_device};
 
 const BEGINS: &str = "share:";
 
-/// Where all of this is kept.
+/// The page that somebody uses.
+pub struct OnThePage {
+    /// Tells this version from every other one: its id, or its whole code. What they allow is not for what it does later.
+    pub version: String,
+    pub name: String,
+    /// Who has it.
+    pub audience: Audience,
+    /// What they have said yes to.
+    pub agreed: Option<Agreed>,
+    /// They try it out before it is there, so nothing happens for real.
+    pub is_preview: bool,
+}
+
+/// The assistant of somebody, as far as pages go.
 pub trait Personal: Send + Sync {
     /// The keys of everything that this account allows for good and that begins like this.
     fn beginning_with<'a>(
@@ -32,6 +49,9 @@ pub trait Personal: Send + Sync {
     fn kept<'a>(&'a self, user: Uuid, person: Uuid, on: &'a str) -> BoxFuture<'a, anyhow::Result<Programs>>;
 
     fn keep(&self, user: Uuid, person: Uuid, on: String, keep: Keep) -> BoxFuture<'_, anyhow::Result<()>>;
+
+    /// What a page can do with the app for whoever looks. Nobody does while the hub reads it as text.
+    fn uses(&self, asking: Option<Asking>, page: OnThePage) -> Box<dyn Uses>;
 }
 
 /// What each program wants to find again, by its name.

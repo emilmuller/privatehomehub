@@ -59,6 +59,14 @@ pub enum Side {
     Before,
 }
 
+/// How wide the words of something are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Words {
+    pub name: f32,
+    /// With the time before it.
+    pub with_time: f32,
+}
+
 /// Where something goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
@@ -67,22 +75,24 @@ pub struct Place {
     pub left: f32,
     pub width: f32,
     pub words: Side,
+    /// Whether the time stands before the name. The bar shows it as well, so the name is what stays.
+    pub has_time: bool,
     /// The room for the words beside it.
     pub room: f32,
 }
 
-/// Finds a place for everything, given from when to when it is and how wide its words are. Words that are too long for
+/// Finds a place for everything, given from when to when it is and how wide its words are. Names that are too long for
 /// their bar stand beside it, and nothing ever covers something else.
-pub fn arrange(things: &[((f32, f32), f32)], scale: Scale) -> (Vec<Place>, usize) {
+pub fn arrange(things: &[((f32, f32), Words)], scale: Scale) -> (Vec<Place>, usize) {
     let mut lanes: Vec<Vec<(f32, f32)>> = Vec::new();
     let places = things.iter().map(|&((from, until), words)| {
         let left = scale.x(from);
         let width = (scale.x(until) - left).max(LEAST);
         let after = scale.width - left - width - GAP;
         let (side, room) = match () {
-            () if words <= width => (Side::Within, 0.),
-            () if words <= after => (Side::After, words),
-            () if words <= left - GAP => (Side::Before, words),
+            () if words.name <= width => (Side::Within, 0.),
+            () if words.with_time <= after => (Side::After, words.with_time),
+            () if words.with_time <= left - GAP => (Side::Before, words.with_time),
             // Nowhere is enough room, so they are cut off where there is most.
             () if width >= after.max(left) => (Side::Within, 0.),
             () if after >= left => (Side::After, after),
@@ -94,7 +104,8 @@ pub fn arrange(things: &[((f32, f32), f32)], scale: Scale) -> (Vec<Place>, usize
             Side::Before => (left - GAP - room, left + width),
         };
         let lane = into_lane(&mut lanes, taken);
-        Place { lane, left, width, words: side, room }
+        let has_time = side != Side::Within || words.with_time <= width;
+        Place { lane, left, width, words: side, has_time, room }
     });
     let places = places.collect();
     (places, lanes.len())
@@ -117,11 +128,22 @@ mod tests {
 
     const DAY: Scale = Scale { first: 7, last: 22, width: 1500. };
 
+    fn words(with_time: f32) -> Words {
+        Words { name: with_time - 40., with_time }
+    }
+
     #[test]
     fn words_stand_where_there_is_room_for_them() {
         // Two hours are 200 wide. In the evening there is only room before it.
-        let (places, lanes) =
-            arrange(&[((8., 10.), 150.), ((12., 12.5), 150.), ((21., 21.5), 150.), ((0., 24.), 90.)], DAY);
+        let (places, lanes) = arrange(
+            &[
+                ((8., 10.), words(150.)),
+                ((12., 12.5), words(150.)),
+                ((21., 21.5), words(150.)),
+                ((0., 24.), words(90.)),
+            ],
+            DAY,
+        );
         let sides: Vec<_> = places.iter().map(|place| place.words).collect();
         assert_eq!(sides, [Side::Within, Side::After, Side::Before, Side::Within]);
         assert_eq!((places[1].left, places[1].width), (500., 50.));
@@ -130,9 +152,18 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_with_little_room_shows_only_the_name() {
+        let (places, _) =
+            arrange(&[((8., 9.), words(130.)), ((12., 13.), words(100.)), ((16., 17.), words(150.))], DAY);
+        let shown: Vec<_> = places.iter().map(|place| (place.words, place.has_time)).collect();
+        assert_eq!(shown, [(Side::Within, false), (Side::Within, true), (Side::After, true)]);
+    }
+
+    #[test]
     fn nothing_covers_something_else() {
         // The words of the first reach into the second.
-        let (places, lanes) = arrange(&[((8., 8.5), 200.), ((9., 10.), 60.), ((11., 12.), 60.)], DAY);
+        let (places, lanes) =
+            arrange(&[((8., 8.5), words(200.)), ((9., 10.), words(60.)), ((11., 12.), words(60.))], DAY);
         assert_eq!((lanes, places[0].lane, places[1].lane, places[2].lane), (2, 0, 1, 0));
     }
 
