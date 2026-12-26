@@ -145,16 +145,24 @@ impl BackgroundPage {
     }
 
     /// Who else sees it.
-    fn who_sees_it(cx: &App) -> Option<&'static str> {
+    fn who_sees_it(cx: &App) -> &'static str {
         match HomeBackground::get(cx) {
-            Background::PhotoOfTheDay => {
-                Some("The sign-in screen shows the Earth instead, so your photos stay private.")
-            }
+            Background::PhotoOfTheDay => "The sign-in screen shows the Earth instead, so your photos stay private.",
             Background::Photo(_) => {
-                Some("The sign-in screen shows this photo too. Anyone who uses this computer can see it.")
+                "The sign-in screen shows this photo too. Anyone who uses this computer can see it."
             }
-            Background::Scene(_) => None,
+            Background::Scene(_) => "The sign-in screen shows the same scene.",
         }
+    }
+
+    /// How to see the scenes move, or why they don't. The page says both in the same place, because whatever comes in
+    /// above them moves the scene away that somebody points at.
+    fn how_they_move(cx: &App) -> SharedString {
+        if cx.reduce_motion() {
+            return "Scenes don't move because animation effects are turned off in the settings of this computer."
+                .into();
+        }
+        Trouble::now(cx).map_or("Point at one to see it move.".into(), |trouble| trouble.text)
     }
 }
 
