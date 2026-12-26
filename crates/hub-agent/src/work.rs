@@ -15,6 +15,7 @@ use hub_protocol::ai::{
     Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Instead, LIMIT_REACHED, Made, WaitsFor,
     computers::{ComputerCall, ComputerEvent, ComputerResult},
     record::Record,
+    signed_out_of,
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
@@ -560,9 +561,7 @@ impl Thread {
                 (format!("Your {provider} plan has reached its usage limit"), None)
             }
             Error::NoCredit(_) => (format!("{provider} is out of credit"), None),
-            Error::NotAllowed(_) if who.choice.plan => {
-                (format!("You need to sign in to {provider} again under Settings > Assistant > Models"), None)
-            }
+            Error::NotAllowed(_) if who.choice.plan => (signed_out_of(provider), None),
             Error::NotAllowed(_) => (format!("{provider} rejected the API key"), None),
             Error::Unreachable(_) => (format!("{provider} can't be reached"), Some(None)),
             Error::Unavailable { message, retry_after } => {

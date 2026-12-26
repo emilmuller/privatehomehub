@@ -578,6 +578,20 @@ pub const NOT_NOW: &str = "Not now";
 /// The [problem](Conversation::problem) of a conversation that goes on once the owner allows more money for the month.
 pub const LIMIT_REACHED: &str = "Monthly AI limit reached";
 
+const SIGNED_OUT: (&str, &str) = ("You need to sign in to ", " again");
+
+/// The [problem](Conversation::problem) of a conversation whose plan the hub can't use until somebody signs in again.
+pub fn signed_out_of(provider: &str) -> String {
+    let (before, after) = SIGNED_OUT;
+    format!("{before}{provider}{after}")
+}
+
+/// The name of the provider if that is the problem.
+pub fn is_signed_out_of(problem: &str) -> Option<&str> {
+    let (before, after) = SIGNED_OUT;
+    problem.strip_prefix(before)?.strip_suffix(after)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IdeaOutcome {

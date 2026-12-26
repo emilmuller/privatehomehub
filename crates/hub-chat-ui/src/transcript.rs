@@ -17,7 +17,7 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, ObjectFit, SharedString, Stateful,
     Subscription, Task, Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{Account, Loaded, failure, go_to_part, go_to_screen_called, kept, online};
+use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to_part, go_to_screen_called, kept, online};
 use hub_client::{
     Session,
     protocol::{
@@ -25,6 +25,7 @@ use hub_client::{
             AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
             ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, WaitsFor,
             computer::{CommandState, RunningCommand},
+            is_signed_out_of,
         },
         projects::Project,
         screens::{Look, Touch},
@@ -53,6 +54,7 @@ use crate::{
     motion::{FOLDING, appear, quick},
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
+    setup::OWN_MODELS,
     take_over,
     talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
@@ -1844,6 +1846,32 @@ impl Transcript {
         .detach();
     }
 
+    /// Opens the sign-in over the chat, where "Try again" is waiting afterwards.
+    fn sign_in_again(&mut self, provider: String, window: &mut Window, cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        let settings = online(cx, async move { ai.own_settings().await });
+        cx.spawn_in(window, async move |this, cx| {
+            let settings = settings.await;
+            this.update_in(cx, |this, window, cx| match settings {
+                Ok(settings) => {
+                    let provider = settings.providers.into_iter().find(|one| one.name == provider);
+                    match provider.and_then(|provider| provider.account) {
+                        Some(account) => {
+                            hub_accounts_ui::look_at(account.id, hub_accounts_ui::Look::SignIn, window, cx);
+                        }
+                        // It has been removed since, and can be added there.
+                        None => go_to_part(ASSISTANT_MAY, OWN_MODELS, cx),
+                    }
+                }
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    cx.notify();
+                }
+            })
+        })
+        .detach();
+    }
+
     fn problem(&mut self, problem: SharedString, cx: &mut Context<Self>) -> AnyElement {
         let has_stopped = self.conversation().is_some_and(|c| c.state == ConversationState::Failed);
         if !has_stopped {
@@ -1859,6 +1887,11 @@ impl Transcript {
         };
         let raise = Button::new("raise", "Raise the limit")
             .on_click(|_, _, cx| go_to_part("ai-models", "Usage and limits", cx));
+        let sign_in = is_signed_out_of(&problem).map(|provider| {
+            let provider = provider.to_owned();
+            Button::new("sign-in", "Sign in again")
+                .on_click(cx.listener(move |this, _, window, cx| this.sign_in_again(provider.clone(), window, cx)))
+        });
         let others = others.into_iter().enumerate().map(|(place, name)| {
             Button::new(("other", place), format!("Continue with {name}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.go_on_with(name.clone(), cx)))
@@ -1872,6 +1905,7 @@ impl Transcript {
                     .gap(px(8.))
                     .pt(px(8.))
                     .children((is_limit && may_raise).then_some(raise))
+                    .children(sign_in)
                     .child(Button::new("go-on", "Try again").on_click(cx.listener(|this, _, _, cx| this.go_on(cx))))
                     .children(others),
             )
