@@ -86,7 +86,7 @@ pub fn costs(made: &[Made]) -> Vec<SharedString> {
 fn thousands(count: u64) -> String {
     let digits = count.to_string();
     let parts: Vec<&str> = digits.as_bytes().rchunks(3).rev().filter_map(|part| str::from_utf8(part).ok()).collect();
-    parts.join("\u{202f}")
+    parts.join("\u{a0}")
 }
 
 pub fn price(dollars: f64) -> String {

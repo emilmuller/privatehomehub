@@ -44,15 +44,8 @@ const LETTERS: [&[u8]; 3] = [
 pub fn picture(parts: &[Part], outline: &dyn Fn(&Part) -> String) -> Option<Vec<u8>> {
     let now = Timestamp::now();
     let sides = [(COMPUTER, false), (PHONE, true)].map(|(width, dark)| {
-        let page = page::write(parts, &Scheme::usual(dark), (width, EDGE), now, outline);
-        let look = Look {
-            width: width + 2. * EDGE,
-            scale: SCALE,
-            text: 1.,
-            reading: Reading { size: hub_design::BODY, line: width, font: None },
-            paper: Paper::White,
-            hides_earlier: false,
-        };
+        let page = page::write(parts, &Scheme::usual(dark), (width, EDGE), now, Some(outline));
+        let look = place(width, SCALE);
         std::thread::spawn(move || hub_page::whole(page.html, look, page.pictures, LETTERS.to_vec(), HIGHEST))
     });
     let [day, night] = sides.map(|side| side.join().ok().flatten());
@@ -76,6 +69,62 @@ pub fn picture(parts: &[Part], outline: &dyn Fn(&Part) -> String) -> Option<Vec<
     let mut png = Vec::new();
     PngEncoder::new(&mut png).write_image(&pixels, width, height, ExtendedColorType::Rgb8).ok()?;
     Some(png)
+}
+
+/// The words in designs that nobody can read, because there is no room for them or they are cut off, in words for the AI.
+/// It takes some milliseconds, because nothing is drawn.
+pub fn unread(parts: &[Part]) -> Vec<String> {
+    if !parts.iter().any(page::has_design) {
+        return vec![];
+    }
+    let now = Timestamp::now();
+    let [computer, phone] = [COMPUTER, PHONE]
+        .map(|width| {
+            let page = page::write(parts, &Scheme::usual(false), (width, EDGE), now, None);
+            std::thread::spawn(move || hub_page::unread(page.html, place(width, 1.), LETTERS.to_vec()))
+        })
+        .map(|side| side.join().ok().flatten().unwrap_or_default());
+    let on_both: Vec<_> = computer.iter().filter(|words| phone.contains(words)).cloned().collect();
+    let only = |all: Vec<String>| all.into_iter().filter(|words| !on_both.contains(words)).collect::<Vec<_>>();
+    let (computer, phone) = (only(computer), only(phone));
+    [("", on_both), (" on a computer", computer), (" on a phone", phone)]
+        .into_iter()
+        .filter(|(_, words)| !words.is_empty())
+        .map(|(place, mut words)| {
+            words.dedup();
+            let more = words.len().saturating_sub(MOST_NAMED);
+            let named: Vec<_> = words.iter().take(MOST_NAMED).map(|words| format!("“{}”", start(words))).collect();
+            let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+            format!(
+                "Nobody can read {}{more}{place}, because there is no room for it or it is cut off. Look at the widths \
+                 around it, or let it wrap",
+                named.join(", ")
+            )
+        })
+        .collect()
+}
+
+/// So many texts are enough to find what is wrong.
+const MOST_NAMED: usize = 4;
+
+fn start(words: &str) -> String {
+    const LONGEST: usize = 40;
+    match words.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}…", &words[..end]),
+        None => words.to_owned(),
+    }
+}
+
+/// Where a design is shown that is this wide.
+fn place(width: f32, scale: f32) -> Look {
+    Look {
+        width: width + 2. * EDGE,
+        scale,
+        text: 1.,
+        reading: Reading { size: hub_design::BODY, line: width, font: None },
+        paper: Paper::White,
+        hides_earlier: false,
+    }
 }
 
 /// The same ones, to measure words.
@@ -110,6 +159,38 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    fn parts(html: serde_json::Value) -> Vec<Part> {
+        let mut parts = json!([{ "part": "html", "inside": [html] }]);
+        settle(&mut parts, &mut Reader::new(&TimeZone::UTC)).unwrap();
+        serde_json::from_value(parts).unwrap()
+    }
+
+    #[test]
+    fn words_without_room_are_found() {
+        let words = |class: &str, text: &str| json!({ "tag": "div", "attrs": { "class": class }, "inside": [text] });
+        let around = |class: &str, inside: Vec<serde_json::Value>| json!({ "tag": "div", "attrs": { "class": class }, "inside": inside });
+        let row = |name: &str| {
+            around(
+                "flex items-center gap-4",
+                vec![words("w-10 shrink-0", "31"), words("min-w-0 flex-1 truncate", name), words("shrink-0", "3 min")],
+            )
+        };
+        // As wide as it may be, so everything has room.
+        assert_eq!(unread(&parts(around("mx-auto max-w-md p-5", vec![row("Fornebu")]))), Vec::<String>::new());
+        assert_eq!(unread(&parts(row(&"A very long name of a stop ".repeat(9)))), Vec::<String>::new());
+        // As narrow as what is in it, and the name says that it needs nothing.
+        let narrow = unread(&parts(around("flex flex-col items-center", vec![row("Fornebu")])));
+        assert!(matches!(&narrow[..], [one] if one.starts_with("Nobody can read “Fornebu”, because")), "{narrow:?}");
+        let wide = around(
+            "overflow-hidden",
+            vec![around("w-[500px] flex justify-between", vec![words("", "Left"), words("", "Right")])],
+        );
+        let wide = unread(&parts(wide));
+        assert!(matches!(&wide[..], [one] if one.starts_with("Nobody can read “Right” on a phone")), "{wide:?}");
+        let scrolls = around("overflow-x-auto", vec![words("w-[900px] text-right", "Far away")]);
+        assert_eq!(unread(&parts(scrolls)), Vec::<String>::new());
+    }
 
     /// `KEEP=folder` keeps the picture, to look at it.
     #[test]
