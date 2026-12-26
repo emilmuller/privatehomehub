@@ -83,9 +83,8 @@ async fn judged(work: &Work, question: String) -> Counts {
     if let Some(counts) = lock(known).get(&question) {
         return *counts;
     }
-    let occasion = work.account.part_of(&work.talk.shown, "Checked whether a step needs approval");
-    let answer =
-        chat::ask_small(&work.account, "whether a step needs a yes", &occasion, DOES_IT_COUNT, question.clone());
+    let (job, title) = ("whether a step needs a yes", "Checked whether a step needs approval");
+    let answer = chat::ask_beside(&work.account, &work.talk.shown, job, title, DOES_IT_COUNT, question.clone());
     let counts = match answer.await {
         Ok(answer) => match answer.trim_matches(|c: char| !c.is_alphabetic()) {
             "no" => Counts::Not,

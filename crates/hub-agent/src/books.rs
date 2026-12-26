@@ -618,7 +618,18 @@ impl Books {
         .bind(secrecy.groups())
         .fetch_one(&self.pool)
         .await?;
+        if let Some(parent) = parent {
+            self.knows_from(id, parent.shown.id).await?;
+        }
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// A conversation gets to know what was said in another one. If that used a website for which an AI was chosen, it is
+    /// this AI that goes on here as well, see [`Account::chosen_for_websites`](crate::account::Account).
+    pub async fn knows_from(&self, id: Uuid, other: Uuid) -> Result<()> {
+        let visits = "insert into website_visits (conversation_id, website_id)
+             select $1, website_id from website_visits where conversation_id = $2 on conflict do nothing";
+        sqlx::query(visits).bind(id).bind(other).execute(&self.pool).await.map(drop)
     }
 
     /// Where a conversation works from now on, unless its project decides that.

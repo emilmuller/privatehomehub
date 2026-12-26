@@ -166,9 +166,8 @@ async fn ask_each(work: &Work, input: &Value) -> Result<String, Failure> {
         let question = format!("The question: {question}\n{only}\n\n<texts>\n{}\n</texts>", texts.join("\n\n"));
         let answers = &answers;
         async move {
-            let occasion = work.account.part_of(&work.talk.shown, "Asked the same question about many things");
-            let job = "the same question about many things";
-            let said = chat::ask_small(&work.account, job, &occasion, EACH, question).await?;
+            let (job, title) = ("the same question about many things", "Asked the same question about many things");
+            let said = chat::ask_beside(&work.account, &work.talk.shown, job, title, EACH, question).await?;
             anyhow::Ok(read(&said, part.len(), answers))
         }
     };

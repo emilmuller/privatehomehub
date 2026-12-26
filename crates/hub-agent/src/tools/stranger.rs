@@ -165,8 +165,8 @@ async fn do_they_want_it(tool: &dyn Tool, work: &Work, input: &Value) -> Result<
         consent::plain(&tool.title(input)),
         consent::plain(&super::cut(&in_words(input), 2000)),
     );
-    let occasion = account.part_of(&work.talk.shown, "Checked whether instructions ask for this");
-    match chat::ask_small(account, "whether a step needs a yes", &occasion, DO_THEY_WANT_IT, question).await {
+    let (job, title) = ("whether a step needs a yes", "Checked whether instructions ask for this");
+    match chat::ask_beside(account, &work.talk.shown, job, title, DO_THEY_WANT_IT, question).await {
         Ok(answer) => Ok(answer.trim_matches(|c: char| !c.is_alphabetic()).eq_ignore_ascii_case("yes")),
         Err(error) => {
             tracing::info!("Nobody knows whether instructions ask for something, so the person is asked: {error:#}");

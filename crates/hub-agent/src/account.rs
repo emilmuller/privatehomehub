@@ -406,7 +406,7 @@ impl Account {
         self.line_in(talk, AiUse::Small).await
     }
 
-    async fn line_in(&self, talk: &Conversation, what: AiUse) -> sqlx::Result<Vec<Candidate>> {
+    pub async fn line_in(&self, talk: &Conversation, what: AiUse) -> sqlx::Result<Vec<Candidate>> {
         let reader = self.chosen_for_websites(talk.id).await?;
         // Nobody else gets to read what was meant for one that is gone.
         if reader.is_some_and(|name| !self.models().iter().any(|one| one.choice.name == name)) {

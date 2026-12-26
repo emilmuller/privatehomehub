@@ -322,6 +322,25 @@ impl Account {
         Ok(at_home.or_else(|| readers.into_iter().next()))
     }
 
+    /// The AI at home that a conversation stays with. Whatever becomes of it, such as something planned for later, stays
+    /// with that one as well.
+    pub async fn stays_with(&self, talk: &Conversation) -> sqlx::Result<Option<String>> {
+        let chosen = self.chosen_for_websites(talk.id).await?.or_else(|| talk.model.clone());
+        Ok(chosen.filter(|name| self.is_at_home(name)))
+    }
+
+    /// The conversations that must not come up in this one, because an AI outside reads it, and another one at home was
+    /// chosen for a website that was used there. If the AI opens one of them on purpose, it is the one at home that goes on.
+    pub async fn stays_out_of(&self, talk: &Conversation) -> sqlx::Result<Vec<Uuid>> {
+        if self.reads_outside(talk, None).await?.is_none() {
+            return Ok(Vec::new());
+        }
+        let at_home = self.models().into_iter().filter(|one| one.choice.at_home).map(|one| one.choice.name);
+        let those = "select distinct v.conversation_id from website_visits v join websites w on w.id = v.website_id
+             where w.reader = any($1)";
+        sqlx::query_scalar(those).bind(at_home.collect::<Vec<_>>()).fetch_all(&self.books.pool).await
+    }
+
     pub async fn change_website(&self, id: Uuid, change: ChangeWebsite) -> Result<Website> {
         let row = self.website(id).await?;
         if let Some(reader) = &change.reader {
