@@ -1,10 +1,10 @@
-//! Windows are one pane of glass each. What is behind them comes through softly, and the round edge is clear and bends
-//! it, as the edge of thick glass does.
+//! Windows look like those of macOS: a page is solid, and what is beside it is frosted, with a hint of the colors that are
+//! behind the window. Whoever likes to see through all of it can choose that, see [`Transparency::High`].
 //!
 //! The system puts that together below what a window draws, live and also while the window moves, and the app never gets
-//! to see it. All that a window does is not to cover it: its [`ground`](crate::ground) is only a tone, with the light on
-//! the edge. Sidebars, toolbars and tabs stand right on it, and what people read lies on a [`page_fill`], where less
-//! comes through. Glass on glass would only be hard to look at.
+//! to see it. All that a window does is not to cover it: its [`ground`](crate::ground) is only a tone. Sidebars and tabs
+//! stand right on it, and what people read lies on a [`page_fill`]. Clear glass that bends light is for what floats, see
+//! `glass.rs`.
 
 use std::{
     collections::HashMap,
@@ -13,7 +13,10 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Corners, Global, Hsla, Pixels, RenderImage, Window, WindowId, canvas, fill};
+use gpui_kit::{
+    App, BorderStyle, Bounds, Corners, Global, Hsla, Pixels, RenderImage, Window, WindowId, black, canvas, fill, px,
+    quad, white,
+};
 use hub_glass::{Behind, Edge, Light, Range, Shadow, Through};
 use serde::{Deserialize, Serialize};
 
@@ -22,8 +25,10 @@ use crate::{ActiveStyle, Style, colors::clear_tone, glass::paint_material, syste
 /// How much comes through windows. People can always turn it off for their whole system as well.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Transparency {
-    #[default]
+    /// One sees through the whole window, also where people read.
     High,
+    /// As in macOS.
+    #[default]
     Medium,
     Low,
     Off,
@@ -33,37 +38,36 @@ impl Global for Transparency {}
 
 impl Transparency {
     /// How much of the tone of the theme lies in front, and what the glass behind that lets through. Little of light and
-    /// dark, because of the words, and most of the colors. Words are checked against every color, see `colors.rs`.
+    /// dark, because of the words, and more of the colors. Words are checked against every color, see `colors.rs`.
     pub(crate) fn of_glass(self, dark: bool) -> (f32, Through) {
         // Not black itself, so that a dark desktop doesn't make a dark window black.
-        let toward = if dark { 0.12 } else { 1. };
+        let toward = if dark { 0.13 } else { 1. };
         let (tone, light, color) = match (self, dark) {
             (Self::High, true) => (0.4, 0.45, [2.1, 0.9, 2.3]),
-            (Self::Medium, true) => (0.7, 0.32, [2., 0.9, 2.1]),
-            (Self::Low, true) => (0.82, 0.3, [1.8, 0.9, 1.8]),
             (Self::High, false) => (0.42, 0.5, [1.7; 3]),
-            (Self::Medium, false) => (0.58, 0.4, [1.4; 3]),
-            (Self::Low, false) => (0.75, 0.38, [1.1; 3]),
+            // Measured on macOS 27.
+            (Self::Medium, true) => (0.62, 0.37, [1.05; 3]),
+            (Self::Medium, false) => (0.75, 0.4, [1.6; 3]),
+            (Self::Low, true) => (0.85, 0.3, [1.; 3]),
+            (Self::Low, false) => (0.88, 0.3, [1.2; 3]),
             (Self::Off, _) => (1., 0., [0.; 3]),
         };
         (tone, Through { light, color, toward })
     }
 
+    /// How soft what is behind becomes. Nobody should make out any shapes next to what they read, unless they want to.
+    fn blur(self) -> f32 {
+        if self == Self::High { 10. } else { 50. }
+    }
+
     /// How much of its own color a page has, where people read and work, see [`page_fill`].
     pub(crate) fn of_page(self) -> f32 {
-        match self {
-            Self::High => 0.5,
-            Self::Medium => 0.6,
-            Self::Low | Self::Off => 0.66,
-        }
+        if self == Self::High { 0.5 } else { 1. }
     }
 }
 
 /// How round the corners of a window are, as in macOS 27.
-pub(crate) const RADIUS: f32 = 20.;
-/// The edge of a window. The glass is thick and only a little round, so what is behind the edge looks larger there, as
-/// through a lens, and nothing is turned over.
-const EDGE: Edge = Edge { width: 26., height: 10., base: 40., apart: 0.06, shine: 0.85, sky: 0.55 };
+pub(crate) const RADIUS: f32 = 17.;
 
 /// How much comes through windows now, or `None` if nothing does.
 pub(crate) fn seen_through(cx: &App) -> Option<Transparency> {
@@ -106,16 +110,29 @@ pub(crate) fn paint_window(
     // A window that nobody uses steps back: there is less light on it, and a little less comes through.
     let (tone, through) = clear_tone(style.colors.window, style.dark, much);
     let tone = Hsla { a: if is_active { tone.a } else { tone.a + 0.2 * (1. - tone.a) }, ..tone };
-    if !crate::glass::is_glass(window, cx) {
+    let Some(picture) = behind_windows().filter(|_| crate::glass::is_glass(window, cx)) else {
         return window.paint_quad(fill(bounds, tone));
-    }
-    let behind = behind_windows();
-    if let Some(picture) = &behind {
-        let whole = Bounds { origin: Default::default(), size: window.viewport_size() };
-        let _ = window.paint_image(whole, whole, Corners::default(), picture.clone(), 0, false);
-    }
-    let behind = if behind.is_some() { Behind::Drawn } else { Behind::Screen };
-    paint_material(material(behind, tone, through, style.dark, window), bounds, window);
+    };
+    // The system does this otherwise.
+    let whole = Bounds { origin: Default::default(), size: window.viewport_size() };
+    let _ = window.paint_image(whole, whole, Corners::default(), picture, 0, false);
+    let (unit, tint) = (window.scale_factor(), tone.to_rgb());
+    let material = hub_glass::Glass {
+        behind: Behind::Drawn,
+        unit,
+        corners: [0.; 4],
+        blur: much.blur() * unit,
+        tint: [tint.r, tint.g, tint.b, tint.a],
+        ground: [tint.r, tint.g, tint.b, 1.],
+        range: Range::Whole,
+        through,
+        edge: Edge::default(),
+        outline: 0.,
+        sides: 0.,
+        shadow: Shadow::default(),
+        light: Light::default(),
+    };
+    paint_material(material, bounds, window);
 }
 
 /// The style that decides what a window is made of.
@@ -124,43 +141,28 @@ fn style_of(by_night: bool, cx: &App) -> Arc<Style> {
     if by_night && !own.dark { Arc::new(own.by_night(cx)) } else { own }
 }
 
-/// What a whole window is made of.
-fn material(behind: Behind, tone: Hsla, through: Through, dark: bool, window: &Window) -> hub_glass::Glass {
-    let unit = window.scale_factor();
-    let is_round = is_round(window);
-    let edge = if is_round { EDGE.times(unit) } else { Edge::default() };
-    let shine = edge.shine * if window.is_window_active() { 1. } else { 0.45 } * if dark { 0.8 } else { 1. };
-    let tint = tone.to_rgb();
-    hub_glass::Glass {
-        behind,
-        unit,
-        corners: [if is_round { RADIUS * unit } else { 0. }; 4],
-        blur: BLUR * unit,
-        tint: [tint.r, tint.g, tint.b, tint.a],
-        ground: [tint.r, tint.g, tint.b, 1.],
-        range: Range::Whole,
-        through,
-        edge: Edge { shine, ..edge },
-        outline: 0.,
-        shadow: Shadow::default(),
-        light: Light::default(),
-    }
-}
-
-/// The light on the edge of a window alone, for one that is filled with a picture. Put it in after the picture, which then
-/// looks as if it was behind the same glass as everything else.
-pub fn edge_light() -> impl IntoElement {
-    let paint = |bounds, (), window: &mut Window, cx: &mut App| {
-        if seen_through(cx).is_some() && is_round(window) && crate::glass::is_glass(window, cx) {
+/// The thin line around a window, which sets it off from one behind it. Every window has it once, as the last thing in it.
+/// The system draws one only around corners that are less round than ours.
+pub fn window_line() -> impl IntoElement {
+    let paint = |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
+        if !has_glass(window, cx) || !is_round(window) {
+            return;
+        }
+        let thin = px(1. / window.scale_factor());
+        let mut line = |inset: Pixels, color: Hsla| {
+            let corners = Corners::all(px(RADIUS) - inset);
             let nothing = gpui_kit::transparent_black();
-            paint_material(material(Behind::Screen, nothing, Through::WHOLE, true, window), bounds, window);
+            window.paint_quad(quad(bounds.inset(inset), corners, nothing, thin, color, BorderStyle::Solid));
+        };
+        if cx.style().dark {
+            line(px(0.), black().opacity(0.55));
+            line(thin, white().opacity(0.12));
+        } else {
+            line(px(0.), black().opacity(0.23));
         }
     };
     canvas(|_, _, _| {}, paint).absolute().inset_0()
 }
-
-/// How soft what is behind becomes.
-const BLUR: f32 = 7.;
 
 /// Where people read and work: a calmer place on the glass of the window. Put it in like [`ground`](crate::ground).
 pub fn page_fill(radius: Pixels) -> impl IntoElement {
@@ -168,6 +170,19 @@ pub fn page_fill(radius: Pixels) -> impl IntoElement {
         window.paint_quad(fill(bounds, cx.style().colors.page).corner_radii(radius));
     };
     canvas(|_, _, _| {}, paint).absolute().inset_0()
+}
+
+/// Whether a window has glass of ours behind it, and not what the system has for everybody.
+fn has_glass(window: &Window, cx: &App) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let panes = cx.try_global::<Panes>();
+        panes.and_then(|all| all.0.get(&window.window_handle().window_id())).is_some_and(|pane| pane.glass.is_some())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        behind_windows().is_some() && crate::glass::is_glass(window, cx)
+    }
 }
 
 /// Whether a window has round corners. One that fills the screen has none.
@@ -256,15 +271,12 @@ mod windows_11 {
         Window,
         WindowBackgroundAppearance::{Blurred, Opaque, Transparent},
     };
-    use hub_glass::{
-        Edge,
-        screen::{Look, ScreenGlass},
-    };
+    use hub_glass::screen::{Look, ScreenGlass};
     use windows::Win32::Graphics::Dwm::{
         DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE, DwmSetWindowAttribute,
     };
 
-    use super::{BLUR, EDGE, NOTE, Pane, RADIUS, is_round};
+    use super::{NOTE, Pane, RADIUS, is_round};
     use crate::{Style, colors::clear_tone};
 
     pub fn fit(pane: &mut Pane, is_new: bool, style: &Style, window: &mut Window) {
@@ -277,11 +289,9 @@ mod windows_11 {
             return;
         };
         let unit = window.scale_factor();
-        let (radius, edge) = if is_round(window) { (RADIUS, EDGE) } else { (0., Edge::default()) };
         let look = Look {
-            radius: (radius * unit).round(),
-            edge: edge.times(unit),
-            blur: BLUR * unit,
+            radius: if is_round(window) { (RADIUS * unit).round() } else { 0. },
+            blur: much.blur() * unit,
             through: clear_tone(style.colors.window, style.dark, much).1,
             shadow: if window.is_window_active() { 1. } else { 0.6 },
         };

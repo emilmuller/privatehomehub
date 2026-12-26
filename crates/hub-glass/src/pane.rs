@@ -25,6 +25,8 @@ pub struct Glass {
     pub edge: Edge,
     /// How dark the thin line around the glass is, which it needs in front of something as light as itself.
     pub outline: f32,
+    /// How dark that line is at the sides, where no light falls on the edge. It counts if it is darker than `outline`.
+    pub sides: f32,
     pub shadow: Shadow,
     pub light: Light,
 }
@@ -46,52 +48,29 @@ pub enum Behind {
     /// Nothing. There is only its tint, with the light on its edge and its shadow, and nobody has to look at anything.
     /// That costs next to nothing, however large the pane is.
     Nothing,
-    /// What is behind the window. Whoever puts the screen together has made it soft and bent already, so this only adds
-    /// the tint and the light, and costs as little as `Nothing`.
-    Screen,
 }
 
-/// The round edge of a pane. Its shape alone decides how far it bends the light that comes through, as with real glass:
-/// a lot where it begins and is steep, and not at all where it is flat.
+/// The round edge of a pane. It bends the light that comes through as thick glass does whose edge is a quarter of a circle.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Edge {
-    /// How far the round part reaches.
+    /// How far the round part reaches. It is narrower on a pane that is not at least five times as large.
     pub width: f32,
-    /// How much higher the flat middle is than where the edge begins.
-    pub height: f32,
-    /// How far what is behind the glass is from where the edge begins.
-    pub base: f32,
-    /// How much more the glass slows down blue light than red. That takes the colours of light apart. For a window it is
-    /// about 0.01, and for a prism 0.05.
+    /// How far it moves light where the glass has a slope of 45 degrees. The thicker the glass, the farther.
+    pub bends: f32,
+    /// How much farther it moves blue light than red. That takes the colours of light apart.
     pub apart: f32,
-    /// How much it shines, from 0 to 1.
+    /// How much light it catches from above and from below, from 0 to 1.
     pub shine: f32,
-    /// How much of the sky above it reflects, from 0 to 1.
-    pub sky: f32,
 }
 
 impl Edge {
     /// The same in glass that is this many times as large.
     pub fn times(self, scale: f32) -> Self {
-        Self { width: self.width * scale, height: self.height * scale, base: self.base * scale, ..self }
-    }
-
-    /// How far light moves towards the middle that comes through `far` from where the edge begins, in glass that slows it
-    /// down by `index`. The same as in `glass.wgsl`, for whoever has to bend something without that shader.
-    ///
-    /// The surface is a parabola. One that begins upright shows what is behind it upside down there, and people take that
-    /// for a reflection of something that is not where they see it.
-    pub fn bend(&self, far: f32, index: f32) -> f32 {
-        let left = 1. - (far / self.width.max(0.001)).clamp(0., 1.);
-        let falls = (2. * self.height / self.width.max(0.001) * left).atan();
-        (self.base + self.height * (1. - left * left)) * (falls - (falls.sin() / index).asin()).tan()
+        Self { width: self.width * scale, bends: self.bends * scale, ..self }
     }
 }
 
-/// How much glass slows down light.
-pub const INDEX: f32 = 1.5;
-
-/// What the frosted part of a pane does to what is behind it. Words are read by light and dark, so there a pane has to be
+/// What a pane does to what is behind it. Words are read by light and dark, so there a pane has to be
 /// calm. Colours can stay, and those are what tells people that they are looking through something.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Through {
@@ -118,15 +97,6 @@ impl Through {
         let grey: f32 = color.iter().zip(LUMINANCE).map(|(part, share)| part * share).sum();
         let calm = self.toward + (grey - self.toward) * self.light;
         std::array::from_fn(|i| (calm + (color[i] - grey) * self.color[i]).clamp(0., 1.))
-    }
-
-    /// What is left of it right at the edge. Goes with `CALM_AT_EDGE` in `glass.wgsl`.
-    pub fn at_edge(&self) -> Self {
-        const CALM_AT_EDGE: f32 = 0.6;
-        let less = |whole: f32, calm: f32| whole + (calm - whole) * CALM_AT_EDGE;
-        let light = less(1., self.light);
-        // What is held back goes along with `1 - light`, so it is as far from black as before.
-        Self { light, color: self.color.map(|color| less(1., color)), toward: self.toward }
     }
 
     /// The same as numbers for someone who mixes colours: how much of each part goes into red, into green and into blue,
@@ -214,11 +184,11 @@ impl Pane {
             ground: glass.ground,
             tone: [most, least, through.light, halved(glass.blur)],
             through: [through.color[0], through.color[1], through.color[2], through.toward],
-            edge: [edge.width.max(0.001), edge.height, edge.base, edge.shine],
+            edge: [edge.width.max(0.001), edge.bends, 0., edge.shine],
             shadow: [down, blur.max(0.001), dark, glass.outline],
             light: [at[0], at[1], reach, bright],
             glow: [color[0], color[1], color[2], opacity],
-            unit: [glass.unit, glass.behind as u8 as f32, edge.apart, edge.sky],
+            unit: [glass.unit, glass.behind as u8 as f32, edge.apart, glass.sides],
             room: [0.; 4],
         }
     }
@@ -247,9 +217,8 @@ impl Pane {
     /// The part of the window that can be seen through it, as left, top, right and bottom.
     pub(crate) fn sees(&self) -> [f32; 4] {
         let ([left, top, right, bottom], clip) = (self.place, self.clip);
-        // The edge of something very small can show what is beyond its other end.
-        let over = (self.edge[1] + self.edge[2] - self.edge[0]).max(0.) + 1.;
-        [left.max(clip[0]) - over, top.max(clip[1]) - over, right.min(clip[2]) + over, bottom.min(clip[3]) + over]
+        // The edge of glass shows what is behind its middle, and nothing beyond its other end.
+        [left.max(clip[0]) - 1., top.max(clip[1]) - 1., right.min(clip[2]) + 1., bottom.min(clip[3]) + 1.]
     }
 }
 
@@ -264,29 +233,6 @@ pub(crate) struct Step {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The edge of a window in the app, with 1.5 pixels for each unit.
-    #[test]
-    fn a_thick_edge_is_a_lens_and_turns_nothing_over() {
-        let edge = Edge { width: 39., height: 15., base: 60., ..Edge::default() };
-        for index in [INDEX - 0.03, INDEX, INDEX + 0.03] {
-            let shows = |far: f32| far + edge.bend(far, index);
-            assert!(shows(0.) > 10. && (shows(39.) - 39.).abs() < 0.01);
-            for step in 0..390 {
-                let [from, to] = [step, step + 1].map(|step| shows(step as f32 / 10.));
-                assert!((0.02..0.1).contains(&(to - from)), "at {} it goes from {from} to {to}", step as f32 / 10.);
-            }
-        }
-    }
-
-    #[test]
-    fn the_edge_is_between_nothing_and_the_middle() {
-        let through = Through { light: 0.4, color: [0.9, 0.6, 1.1], toward: 0.2 };
-        let color = [0.3, 0.5, 0.2];
-        for (part, (edge, middle)) in through.at_edge().of(color).into_iter().zip(through.of(color)).enumerate() {
-            assert!((edge - (color[part] + 0.6 * (middle - color[part]))).abs() < 1e-5);
-        }
-    }
 
     #[test]
     fn the_numbers_of_what_comes_through_say_the_same() {

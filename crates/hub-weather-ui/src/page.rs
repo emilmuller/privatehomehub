@@ -22,7 +22,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Icon, Kind, ListKey, ListKeys, Notice, Picked, Rows, Scrolls, Segmented,
-    Side, StyledText, Tone, Toolbar, close_list, edge_light, high, menu, open_menu, over_photo, progress_ring, region,
+    Side, StyledText, Tone, Toolbar, close_list, high, menu, open_menu, over_photo, progress_ring, region,
     screen, side, side_heading, with_list,
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -662,7 +662,7 @@ impl Render for WeatherPage {
             .relative()
             .size_full()
             .on_key_down(cx.listener(Self::on_other_key))
-            .children(sky.map(|sky| div().absolute().inset_0().child(sky).child(edge_light())))
+            .children(sky.map(|sky| div().absolute().inset_0().child(sky)))
             .child(whole)
     }
 }
