@@ -798,7 +798,7 @@ impl Page {
             (Shown::Chat(_), _) => "Write a message".into(),
             _ => "Ask anything".into(),
         };
-        let has_nothing_else = is_start && self.assistant.read(cx).waiting().next().is_none();
+        let has_nothing_else = is_start && self.assistant.read(cx).lists().waiting().next().is_none();
         composer::Now {
             place: self.writing_place(),
             computer: self.computer(cx),

@@ -81,6 +81,21 @@ pub struct ProjectChange {
     pub archived: Option<bool>,
 }
 
+impl ProjectChange {
+    /// What an app shows until the hub says it too.
+    pub fn apply_to(&self, known: &mut Project) {
+        let Self { name, icon, about, audience, computer, archived } = self.clone();
+        known.name = name.unwrap_or(std::mem::take(&mut known.name));
+        known.icon = icon.unwrap_or(std::mem::take(&mut known.icon));
+        known.about = about.unwrap_or(std::mem::take(&mut known.about));
+        known.audience = audience.unwrap_or(known.audience);
+        known.archived = archived.unwrap_or(known.archived);
+        if let Some(computer) = computer {
+            known.computer = Some(computer).filter(|computer| !computer.folder.is_empty());
+        }
+    }
+}
+
 /// Something that belongs to a project: a file, a photo, an event, a person, or whatever else the hub knows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectThing {

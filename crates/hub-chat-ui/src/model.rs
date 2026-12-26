@@ -9,7 +9,10 @@ use hub_client::{
     protocol::ai::{AiChoice, AiEffort},
 };
 use hub_ui::{Button, Icon, Kind, Picked, Tools, menu};
-use hub_views::models::{self, EFFORTS, effort_name, sources::OWN_COMPUTER, where_it_runs};
+use hub_views::{
+    conversations::model_in_use,
+    models::{self, EFFORTS, sources::OWN_COMPUTER, where_it_runs},
+};
 
 use crate::{
     assistant::Assistant,
@@ -96,10 +99,7 @@ impl Render for ModelInUse {
         }
         options.push(Picked::from("Manage models").icon(Icon::Chip).divided());
         let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
-        let name = match status.effort {
-            AiEffort::Medium => now.name.clone(),
-            effort => format!("{}, {}", now.name, effort_name(effort)),
-        };
+        let name = model_in_use(status).unwrap_or_default();
         let trigger = Button::new("model", name).icon(icon).kind(Kind::Subtle).opens_menu();
         let trigger = match &self.trouble {
             Some(trouble) => trigger.hint(trouble.clone()),

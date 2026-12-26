@@ -7077,6 +7077,7 @@ dependencies = [
  "hub-extras",
  "hub-release",
  "hub-ui",
+ "hub-views",
  "hub-words",
  "jiff 1.1.1",
  "keepawake",
@@ -8309,6 +8310,7 @@ dependencies = [
  "hub-client",
  "hub-features-ui",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "uuid",
 ]
@@ -9909,6 +9911,7 @@ dependencies = [
  "hub-map",
  "hub-messenger",
  "hub-protocol",
+ "hub-sky",
  "hub-words",
  "hub-written",
  "imagesize",

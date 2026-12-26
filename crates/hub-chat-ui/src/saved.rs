@@ -17,6 +17,7 @@ use hub_client::protocol::{
     changes::{CHANGES, Change, How},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText, high, paper};
+use hub_views::conversations::undoable;
 use hub_views::kinds::{kind_in_words, places_in_words};
 use uuid::Uuid;
 
@@ -62,14 +63,7 @@ impl SavedCard {
 
     /// Those that can go back, and whether all of them have.
     fn undoable(&self) -> Option<(Vec<Uuid>, bool)> {
-        let changes = self.changes.ready()?.iter().filter(|change| change.can_undo);
-        let (undone, there): (Vec<_>, Vec<_>) = changes.partition(|change| change.undone.is_some());
-        let ids = |all: Vec<&Change>| all.into_iter().map(|change| change.id).collect::<Vec<_>>();
-        match (there.is_empty(), undone.is_empty()) {
-            (true, true) => None,
-            (true, false) => Some((ids(undone), true)),
-            (false, _) => Some((ids(there), false)),
-        }
+        undoable(self.changes.ready()?)
     }
 
     fn turn(&mut self, cx: &mut Context<Self>) {

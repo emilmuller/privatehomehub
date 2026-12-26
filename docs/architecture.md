@@ -17,6 +17,7 @@ flowchart LR
     ui --> gpu
     app --> client[hub-client]
     screens --> views[hub-views]
+    app --> views
     views --> protocol
     import[hub-import] --> client
     client --> tls[hub-tls]

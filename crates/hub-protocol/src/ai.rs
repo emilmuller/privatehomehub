@@ -818,6 +818,21 @@ pub struct ConversationChange {
     pub archived: Option<bool>,
 }
 
+impl ConversationChange {
+    /// What an app shows until the hub says it too.
+    pub fn apply_to(&self, known: &mut Conversation) {
+        if let Some(title) = &self.title {
+            known.title.clone_from(title);
+        }
+        if let Some(archived) = self.archived {
+            known.archived = archived;
+        }
+        if let Some(project) = self.project {
+            known.project = Some(project).filter(|project| !project.is_nil());
+        }
+    }
+}
+
 /// A helper of a conversation, and how far it is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Helper {

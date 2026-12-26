@@ -15,8 +15,7 @@ use gpui_kit::{
 use hub_dates::sun_height;
 use hub_sky::{Glass, Shot, Sky, Weather};
 use hub_ui::live::{Beat, Began, DRIFTING, Good, Live};
-
-use crate::track::timestamp;
+use hub_views::weather::timestamp;
 
 /// While it stands still, for the sun.
 const STILL: Duration = Duration::from_secs(60);
