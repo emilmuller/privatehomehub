@@ -1,13 +1,14 @@
 //! The lines of a chat: who speaks for how long, days, and what happened in between.
 
-use hub_messenger::{Address, AiMark, Body, CallEnd, ChatKind, ChatView, Delivery, Event, Kept, Message};
+use hub_messenger::{Address, AiMark, AiModels, Body, CallEnd, ChatKind, ChatView, Delivery, Event, Kept, Message};
 use hub_protocol::HubKey;
-use hub_words::{Region, capital, day_name, length};
+use hub_words::{Region, and, capital, day_name, length};
 use hub_written::in_words;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use super::{Whose, Writer, called, first_name, label, others};
+use crate::conversation::made::name_of;
 
 /// Somebody who writes again within this time goes on with what they were saying.
 pub const SAME_BREATH: SignedDuration = SignedDuration::from_mins(5);
@@ -86,7 +87,16 @@ pub fn rows(
         }
         let event = match &message.body {
             Body::Event(event) => {
-                rows.extend(words(event, message, chat).map(|words| Row::Happened(words)));
+                rows.extend(words(event, message, chat).map(Row::Happened));
+                continue;
+            }
+            Body::AiModels { models, by } => {
+                let by = models
+                    .by
+                    .and_then(|who| chat.member(who))
+                    .filter(|who| who.is_me)
+                    .map_or(by.as_deref(), |_| Some("You"));
+                rows.push(Row::Happened(other_models(models, by, message, chat)));
                 continue;
             }
             _ if is_aside(message) => {
@@ -150,7 +160,7 @@ pub fn rows(
 }
 
 fn is_said(message: &Message) -> bool {
-    !matches!(message.body, Body::Event(_))
+    !matches!(message.body, Body::Event(_) | Body::AiModels { .. })
 }
 
 pub fn is_same_day(a: Timestamp, b: Timestamp, zone: &TimeZone) -> bool {
@@ -211,6 +221,18 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
     })
 }
 
+/// Says that an assistant uses other models now, and who reads what is written here because of that.
+fn other_models(models: &AiModels, by: Option<&str>, message: &Message, chat: &ChatView) -> String {
+    let assistant = called(&message.name, Whose::new(message.home.as_deref(), chat));
+    match by {
+        Some(who) => format!("{} switched {assistant} to {}", first_name(who), name_of(&models.model)),
+        None => match and(&models.sends_to) {
+            Some(outside) => capital(&format!("{assistant} now sends messages to {outside}")),
+            None => capital(&format!("{assistant} now runs locally and no longer sends messages to an AI service")),
+        },
+    }
+}
+
 /// Over a message, and before it in a list.
 pub fn writer_of(message: &Message) -> String {
     match message.is_ai {
@@ -221,7 +243,7 @@ pub fn writer_of(message: &Message) -> String {
 
 /// The last thing somebody said, with who it was.
 pub fn last_words(chat: &ChatView) -> Option<String> {
-    let last = chat.messages.iter().rfind(|message| !matches!(message.body, Body::Event(_)))?;
+    let last = chat.messages.iter().rfind(|message| is_said(message))?;
     let words = in_short(last);
     // A call belongs to everybody who was in it.
     if matches!(last.body, Body::Call { .. }) {
@@ -259,7 +281,7 @@ pub fn in_short(message: &Message) -> String {
         Body::TakenBack => "Deleted message".into(),
         Body::Unreadable => "Unreadable message".into(),
         Body::Unknown => "Unsupported message".into(),
-        Body::Event(_) => String::new(),
+        Body::Event(_) | Body::AiModels { .. } => String::new(),
     }
 }
 
@@ -309,6 +331,8 @@ pub fn find(rows: &[Row], message: Uuid) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use hub_protocol::ai::AiChoice;
+
     use super::*;
     use crate::chat::tests::{address, chat};
 
@@ -417,5 +441,42 @@ mod tests {
                 "named alone (09:30) And bread",
             ]
         );
+    }
+
+    #[test]
+    fn everybody_sees_who_switched_the_assistant_and_who_reads_along() {
+        let now = "2026-12-22T21:40[Europe/Oslo]".parse().unwrap();
+        let (opus, qwen) = (
+            AiChoice { name: "Opus".into(), provider: "Claude".into(), ..AiChoice::default() },
+            AiChoice { name: "Qwen".into(), at_home: true, ..AiChoice::default() },
+        );
+        let says = |number, model: &AiChoice, sends_to: &[&str], by: Option<(Address, &str)>| {
+            let sends_to = sends_to.iter().map(ToString::to_string).collect();
+            let by_whom = by.map(|(_, name)| name.to_owned());
+            let models = AiModels {
+                model: model.clone(),
+                sends_to,
+                by: by.map(|(who, _)| who),
+                text: "The same in words".into(),
+            };
+            let body = Body::AiModels { models, by: by_whom };
+            Message { is_ai: true, name: "Assistant".into(), ..message(number, 1, "22T08:00", body) }
+        };
+        let chat = chat(vec![
+            says(1, &opus, &["Claude"], Some((address(1), "Alice Berg"))),
+            says(2, &qwen, &[], Some((address(0), "Bob Berg"))),
+            says(3, &opus, &["Claude", "OpenAI"], None),
+            says(4, &qwen, &[], None),
+        ]);
+        assert_eq!(
+            in_words(&rows(&chat, Vec::new(), None, &now, &Region::from_locale("nb-NO")))[2..],
+            [
+                "Alice switched the assistant to Opus (Claude, cloud)",
+                "You switched the assistant to Qwen (local)",
+                "The assistant now sends messages to Claude and OpenAI",
+                "The assistant now runs locally and no longer sends messages to an AI service",
+            ]
+        );
+        assert_eq!(last_words(&chat), None);
     }
 }

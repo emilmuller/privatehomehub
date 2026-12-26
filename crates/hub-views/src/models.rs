@@ -1,6 +1,7 @@
 //! Which of the many models of a provider are worth showing, and which one to suggest.
 
 pub mod costs;
+pub mod picker;
 pub mod sources;
 pub mod troubles;
 pub mod uses;

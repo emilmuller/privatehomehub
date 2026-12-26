@@ -316,6 +316,30 @@ pub async fn change(
     Ok(row.into())
 }
 
+/// Chooses the model for one task, also for what takes care of something that comes in. None for the one that does all tasks
+/// without their own. Whatever the task does right now goes on with it.
+pub async fn set_model(account: &Arc<Account>, id: Uuid, name: Option<&str>) -> anyhow::Result<Schedule> {
+    let is_known = |name| account.models().iter().any(|one| one.choice.name == name);
+    ensure!(name.is_none_or(is_known), "There is no such model");
+    let pool = &account.books.pool;
+    let row = sqlx::query_as("update schedules set model = $2 where id = $1 and own returning *").bind(id).bind(name);
+    let row: Option<Row> = row.fetch_optional(pool).await?;
+    let row = row.context("There is no such schedule")?;
+    let talks = "update conversations set model = $2
+                 where (schedule_id = $1 or id = $3) and model is distinct from $2 returning id";
+    let mut talks: Vec<Uuid> =
+        sqlx::query_scalar(talks).bind(id).bind(name).bind(row.conversation_id).fetch_all(pool).await?;
+    talks.sort_unstable();
+    // Nobody looks at more of them than that.
+    for talk in talks.into_iter().rev().take(20) {
+        if let Some(talk) = account.books.talk(talk).await? {
+            account.show(talk.shown);
+        }
+    }
+    account.emit(AiEvent::SchedulesChanged);
+    Ok(row.into())
+}
+
 /// Does one thing of a task in a conversation of its own.
 pub async fn give_away(
     account: &Arc<Account>,

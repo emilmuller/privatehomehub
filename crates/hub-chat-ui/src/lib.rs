@@ -90,7 +90,7 @@ pub use computers::COMPUTERS;
 pub use glance::AtHand;
 pub use hub_elements_ui::{links, look, written};
 pub use mind::MIND;
-pub use model::{ModelInUse, where_it_goes};
+pub use model::where_it_goes;
 pub use naming::Naming;
 pub use page::{AtField, PANEL, PANEL_RADIUS, Page, at_field, begin, panel, show, when_at_field};
 pub use setup::MODELS;
