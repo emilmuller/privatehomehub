@@ -1,0 +1,39 @@
+--- messages
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+12120 996x728 at 0,304 [GpuiFast::Window] Test copy: Messages   <- in front
+12120 656x788 at 632,101 [GpuiFast::Window] Test copy: Private Home Hub
+7696 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+2432 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+2432 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+12120 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+12120 362x172 at 1548,200 [GpuiFast::Window] Weather
+12120 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+12120 362x172 at 1548,564 [GpuiFast::Window] For you
+7696 1920x1080 at 0,0 [Progman] Program Manager
+
+Cannot index into a null array.
+At D:\a\privatehomehub\privatehomehub\look\do\10-messages.ps1:5 char:1
++ [Win]::Click($r[0] + 145, $r[1] + 337); Wait 2.5; Shot 10-chat
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : NullArray
+ 
+Cannot index into a null array.
+At D:\a\privatehomehub\privatehomehub\look\do\10-messages.ps1:6 char:1
++ [Win]::Click($r[0] + 400, $r[1] + 26); Wait 2; Shot 10-members; Names ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : NullArray
+ 
+--- members
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+12120 996x728 at 0,304 [GpuiFast::Window] Test copy: Messages   <- in front
+12120 656x788 at 632,101 [GpuiFast::Window] Test copy: Private Home Hub
+7696 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+2432 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+2432 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+12120 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+12120 362x172 at 1548,200 [GpuiFast::Window] Weather
+12120 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+12120 362x172 at 1548,564 [GpuiFast::Window] For you
+7696 1920x1080 at 0,0 [Progman] Program Manager
