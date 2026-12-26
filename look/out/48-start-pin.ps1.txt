@@ -1,0 +1,22 @@
+closed: 
+field: 1556 1040 1732 1072
+536-581 Start (StartButton)
+583-803 Search (SearchButton)
+805-849 Task View (TaskViewButton)
+849-893 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+893-937 Microsoft Edge pinned (Appid: MSEdge)
+937-981 Messages pinned (Appid: PrivateHomeHub.Test.messages)
+981-1161 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 2 running windows (Window: 0x20176)
+1161-1341 C:\Users\runneradmin\AppData\Local\Programs\PrivateHomeHub\homehub.exe - 2 running windows (Window: 0x4902dc)
+1341-1385 Photos pinned (Appid: PrivateHomeHub.Test.photos)
+1742-1774 Show Hidden Icons (SystemTrayIcon)
+1774-1802 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1802-1830 Volume No audio device is installed (SystemTrayIcon)
+1830-1908 Clock 5:59 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
+button: 1341-1385 Photos pinned (Appid: PrivateHomeHub.Test.photos)
