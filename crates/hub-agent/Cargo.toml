@@ -45,6 +45,7 @@ hub-sites.workspace = true
 hub-snapshot.workspace = true
 hub-web.workspace = true
 hub-wiki.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true
 regex-lite.workspace = true

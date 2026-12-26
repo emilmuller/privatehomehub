@@ -83,6 +83,10 @@ One thing has one name, everywhere.
 
 Pages and settings are called: Home, Assistant, Calendar, Messages, Mail, Photos, Files, Posts, People, Map, Weather, Wiki, Smart home and Other homes; under Settings the groups You, This computer, AI and Your hub, with Appearance, Customize, Sign-in and security, Accounts, Notifications, File Explorer, Your home (with remote access), AI models, Plugins, Connected apps, Storage and backup (with the restore points), Import, Export and Updates.
 
+## Lists, times and amounts
+
+Never put these together yourself. `hub-words` has them for the hub and all apps, and `hub_app::words` has them for the screens, on the clock of the computer: `listed` ("Alice, Bob and Leo"), `capital`, `count`, `many` ("3 photos"), `size`, `length`, `ago`, `at`, `until`, `time`, `short_time` and `day_name`. A time written with `%H:%M` is wrong for everyone whose clock counts to 12. What an error says is `Error::explain` in `hub-client`.
+
 ## The assistant
 
 Its prompts carry the same rules in short (`hub-agent`, the part about how to write). When you write a tool, its title is what people see as a step in the chat: a verb and the thing, such as "Searching your mail" or "Creating an event".

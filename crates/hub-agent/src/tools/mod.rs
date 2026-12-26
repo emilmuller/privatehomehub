@@ -83,6 +83,7 @@ use hub_protocol::{
     ai::{Area, Autonomy, ConversationKind, WaitsFor},
     screens::Look,
 };
+use hub_words::{capital, listed};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -91,9 +92,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor, lock},
     books::{Extras, Origin, Talk},
-    deeds,
-    groups::listed,
-    hidden,
+    deeds, hidden,
     previews::Planned,
     secrecy::Secrecy,
 };
@@ -808,12 +807,6 @@ pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> 
         return Ok(Some(Request { keys: vec![], can_always: false, always: None, ..request }));
     }
     still_asks(work, request).await
-}
-
-/// Starts a text with a capital, for where it stands on its own.
-fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
 }
 
 /// The same request, unless everything that it asks for was allowed before.

@@ -21,10 +21,10 @@ use gpui_kit::{
     StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
 use hub_app::{
-    Account, HomeAssistant, Loaded, failure, go_to_screen_called, on_change, online, online_aside, open, words::ago,
+    Account, HomeAssistant, Loaded, failure, go_to_screen_called, on_change, online, online_aside, open,
+    words::{ago, capital, short_time},
 };
 use hub_chat_ui::{
-    days::short_time,
     links::{is_meant, safe_links},
     look,
 };
@@ -1155,7 +1155,7 @@ impl Reading {
                     )
                     .child(div().flex().child(details)),
             )
-            .child(div().flex_none().text_caption(&style).child(hub_app::words::capital(&ago(mail.at))))
+            .child(div().flex_none().text_caption(&style).child(capital(&ago(mail.at))))
             .children(trackers)
             .child(more);
         // Its words are there at once, and the page may not be.

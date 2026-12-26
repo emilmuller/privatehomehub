@@ -10,9 +10,9 @@ use gpui_kit::{
 };
 use hub_app::{
     BRING, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept, own_window, show,
-    show_and, words::capital,
+    show_and,
+    words::{capital, short_time},
 };
-use hub_chat_ui::days::short_time;
 use hub_client::{
     Source,
     messenger::{Address, Body, ChatKind, ChatView, Emblem, MemberRole, MemberView, Message},

@@ -9,7 +9,7 @@ use hub_client::protocol::{
     File, FileKind, PreviewSize,
     homes::{Access, FILES},
 };
-use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Scrolls, Side, StyledText, high, side, side_width};
+use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Scrolls, Side, StyledText, high, region, side, side_width};
 use jiff::{Timestamp, tz::TimeZone};
 
 use super::{ASIDE, Explorer, as_photo, order, places::Where, things};
@@ -303,5 +303,5 @@ fn facts_of(facts: Vec<(&'static str, SharedString)>, cx: &gpui_kit::App) -> gpu
 }
 
 fn moment(moment: Timestamp) -> SharedString {
-    moment.to_zoned_datetime(TimeZone::system()).strftime("%-d %B %Y, %H:%M").to_string().into()
+    region().exactly(TimeZone::system().to_datetime(moment)).into()
 }

@@ -182,11 +182,13 @@ flowchart LR
     home --> postgres[hub-postgres]
     crypto --> protocol[hub-protocol]
     tls --> protocol
+    protocol --> words[hub-words]
 ```
 
 | Crate | Job |
 |---|---|
 | `hub-protocol` | Messages between app and hub, invitation links, rules for names. No I/O. |
+| `hub-words` | How every part says lists, amounts, sizes, distances and times, on the clock and in the units of whoever reads it. No I/O. |
 | `hub-crypto` | Sign-in protocol, device keys, account key |
 | `hub-passkey` | Asks the system for passkeys: Windows Hello, a phone or a security key |
 | `hub-safe` | Keys and passwords that people gave the hub for other services, sealed |

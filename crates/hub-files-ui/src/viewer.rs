@@ -31,7 +31,7 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, OnGlass, Picked, Scrolls, Style, StyledText, TitleBar, Tools, details_row,
     floats, glass, high, menu_at,
     motion::{INSPECTOR, Moving, PHOTO_CLOSES, PHOTO_OPENS, USUAL, follow, mix},
-    on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
+    on_photo, open_menu, page_bounds, progress_ring_on, region, smooth, window_menu_button,
 };
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -1189,7 +1189,7 @@ impl Viewer {
             // When it was made nobody knows.
             Some(within) if within.about.is_empty() => (within.name.clone(), within.place.clone()),
             Some(within) => (within.about.clone(), within.written()),
-            None => (taken.strftime("%A %-d %B %Y").to_string(), taken.strftime("%H:%M").to_string()),
+            None => (taken.strftime("%A %-d %B %Y").to_string(), region().time(taken.time())),
         };
         let detail = match (detail.as_str(), self.photos.len()) {
             (_, 1) if photo.within.is_some() => detail,

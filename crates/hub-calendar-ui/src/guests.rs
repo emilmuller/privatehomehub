@@ -5,7 +5,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Div, Hsla, Role, SharedString, Stateful, component::tooltip::Tooltip, div, px,
 };
-use hub_app::{Account, Go, Reference, did_not_work, online, seen_by, seen_by_icon, seen_by_whom, who_can_see};
+use hub_app::{
+    Account, Go, Reference, did_not_work, online, seen_by, seen_by_icon, seen_by_whom, who_can_see, words::listed,
+};
 use hub_client::protocol::{
     Audience,
     calendar::{Calendar, Guest, Reply},
@@ -208,16 +210,6 @@ fn given_away<'a>(title: &str, name: &'a str) -> Option<&'a str> {
     }
 }
 
-/// `Kari`, `Kari and Ola`, `Kari, Ola and Per`.
-pub fn listed(names: &[impl AsRef<str>]) -> String {
-    let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
-    match &names[..] {
-        [] => String::new(),
-        [one] => (*one).into(),
-        [before @ .., last] => format!("{} and {last}", before.join(", ")),
-    }
-}
-
 /// Who is in an event, as short as it fits into a line.
 pub fn in_short<'a>(names: impl Iterator<Item = &'a str>) -> String {
     let names: Vec<&str> = names.collect();
@@ -254,7 +246,5 @@ mod tests {
     fn names_as_people_write_them() {
         assert_eq!(in_short(["Kari", "Ola"].into_iter()), "Kari and Ola");
         assert_eq!(in_short(["Kari", "Ola", "Per"].into_iter()), "3 people");
-        assert_eq!(listed(&["Kari", "Ola", "Per"]), "Kari, Ola and Per");
-        assert_eq!(listed(&[] as &[&str]), "");
     }
 }

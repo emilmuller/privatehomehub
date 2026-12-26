@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Focusable, SharedString, Task, Window, div, px};
 use hub_app::{
     Account, HomeAssistant, Loaded, did_not_work, failure, gone, on_change, online,
-    words::{ago, many},
+    words::{ago, capital, many},
 };
 use hub_client::{
     Session,
@@ -153,10 +153,6 @@ impl Rules {
             .child(Card::new().child(div().flex().flex_wrap().gap(px(6.)).children(chips)))
             .into_any_element()
     }
-}
-
-fn capital(text: &str) -> String {
-    hub_app::words::capital(text)
 }
 
 /// What a rule does, in a few words.

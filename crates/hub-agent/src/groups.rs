@@ -191,20 +191,11 @@ impl Named {
     }
 
     fn for_people(&self) -> String {
-        let others = listed(&self.others);
+        let others = hub_words::listed(&self.others);
         match &self.name {
             Some(name) if others.is_empty() => name.clone(),
             Some(name) => format!("{name} ({others})"),
             None => others,
         }
-    }
-}
-
-/// Such as "Alice, Emma and Rose".
-pub fn listed(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [only] => only.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
 }

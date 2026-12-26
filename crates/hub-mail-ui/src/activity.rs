@@ -5,8 +5,11 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Window, div, px};
-use hub_app::{Account, HomeAssistant, Loaded, failure, on_change, online};
-use hub_chat_ui::{days::day_name, model_input};
+use hub_app::{
+    Account, HomeAssistant, Loaded, failure, on_change, online,
+    words::{capital, day_name},
+};
+use hub_chat_ui::model_input;
 use hub_client::{
     Error, Session,
     protocol::{
@@ -220,7 +223,7 @@ impl Activity {
                     Author::Assistant | Author::Sorter => assistant(),
                     Author::Rule { .. } => (sign(&deed.by), "Rule".into()),
                     Author::Hub => (sign(&deed.by), "Hub".into()),
-                    Author::Service => (sign(&deed.by), hub_app::words::capital(&service())),
+                    Author::Service => (sign(&deed.by), capital(&service())),
                     Author::Elsewhere => (sign(&deed.by), "Another app or device".into()),
                     Author::ToDo => (sign(&deed.by), "To-do".into()),
                 };
@@ -287,7 +290,7 @@ impl Activity {
             _ => deed.why.clone(),
         };
         let fits = match &deed.by {
-            Author::Rule { fits, .. } => Some(hub_app::words::capital(&words::fitting(fits))),
+            Author::Rule { fits, .. } => Some(capital(&words::fitting(fits))),
             _ => None,
         };
         if why.is_none() && fits.is_none() && deed.model.is_none() {

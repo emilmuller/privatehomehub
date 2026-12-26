@@ -1,6 +1,8 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Role, SharedString, WeakEntity, Window, div, px};
-use hub_app::{Account, Loaded, OtherHomes, failure, go_to_screen, on_change, online, seen_by_whom, show, thing};
+use hub_app::{
+    Account, Loaded, OtherHomes, failure, go_to_screen, on_change, online, seen_by_whom, show, thing, words::listed,
+};
 use hub_astronomy_ui::SkyPicture;
 use hub_calls_ui::MeetingLink;
 use hub_client::{
@@ -213,7 +215,7 @@ impl Details {
             let send = Button::new("send-update", send).small().primary().on_click(tell(false));
             let leave = Button::new("leave-guests", "Don't send").small().on_click(tell(true));
             let buttons = div().flex().gap(px(8.)).pt(px(8.)).child(send).child(leave);
-            let words = format!("{} {miss} yet.", guests::listed(&names));
+            let words = format!("{} {miss} yet.", listed(&names));
             div().pt(px(6.)).child(Notice::new(Tone::Caution, words).child(buttons))
         });
         let can_invite = self.inviting.as_ref().is_some_and(|inviting| inviting.read(cx).can_invite());
