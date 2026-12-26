@@ -9,6 +9,7 @@ use hub_ui::{
     ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_PICTURE, TILE_ROW, high, menu, open_menu, over_photo,
     smooth, tile_picture, tile_row,
 };
+use hub_views::notices::in_short;
 
 use crate::{Today, open};
 
@@ -132,21 +133,6 @@ pub fn notice_choices(today: &Entity<Today>, id: &str, cx: &App) -> Option<(Vec<
 }
 
 type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-
-/// The first sentence of a text that has more to say than there is room for. One alone is no text any more, and has no
-/// full stop.
-fn in_short(text: &str) -> &str {
-    /// What fits on one line, beside a button.
-    const FITS: usize = 38;
-    /// Shorter than this it is an abbreviation, or says too little.
-    const LEAST: usize = 12;
-    let mut ends = text.match_indices(". ").map(|(at, _)| at).filter(|at| *at >= LEAST);
-    match ends.next() {
-        Some(_) if text.chars().count() <= FITS => text,
-        Some(end) => &text[..end],
-        None => text.strip_suffix('.').unwrap_or(text),
-    }
-}
 
 /// All of them side by side. Each one keeps its column for as long as it is there, so that nothing jumps when another one
 /// is settled: what is below glides into its place.
@@ -360,17 +346,6 @@ fn with_menu(content: Div, today: &Entity<Today>, notice: &Notice) -> gpui_kit::
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_long_text_becomes_its_first_sentence() {
-        assert_eq!(in_short("Until 20:00."), "Until 20:00");
-        assert_eq!(in_short("Sunday at 15:00. Rose asks you."), "Sunday at 15:00. Rose asks you.");
-        assert_eq!(in_short("Sunday at 15:00. Rose asks if you are coming."), "Sunday at 15:00");
-        let long = "10 GB of 271 GB left. When it's full, nothing new can be saved. Delete what you don't need.";
-        assert_eq!(in_short(long), "10 GB of 271 GB left");
-        let long = "Dr. Holm has time on Monday, on Tuesday and on Friday. Which of these days is best for all of you?";
-        assert_eq!(in_short(long), "Dr. Holm has time on Monday, on Tuesday and on Friday");
-    }
 
     fn notices(names: &str) -> Vec<Notice> {
         let notice = |name: char| Notice {

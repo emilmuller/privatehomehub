@@ -2,54 +2,9 @@
 
 use gpui_kit::{Anchor, App, Window};
 use hub_app::moments;
-use hub_client::protocol::{Note, NoteEnd, NoteStays};
+use hub_client::protocol::NoteStays;
 use hub_ui::{Button, Icon, Menu, Picked};
-use hub_views::moments::to_be_removed;
-use jiff::Timestamp;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ends {
-    /// The assistant reads it from the words.
-    Automatically,
-    At(Timestamp),
-    /// Until somebody removes it.
-    Never,
-}
-
-impl Ends {
-    pub fn of(stays: NoteStays, has_assistant: bool) -> Self {
-        match stays {
-            NoteStays::Automatically if has_assistant => Self::Automatically,
-            NoteStays::Automatically | NoteStays::UntilRemoved => Self::Never,
-            NoteStays::Until(until) => Self::At(until),
-        }
-    }
-
-    pub fn of_note(note: &Note) -> Self {
-        match (note.chosen_by, note.until) {
-            (NoteEnd::Person, Some(until)) => Self::At(until),
-            (NoteEnd::Person, None) => Self::Never,
-            (NoteEnd::Assistant | NoteEnd::Undecided, _) => Self::Automatically,
-        }
-    }
-
-    /// On the button that opens the menu.
-    pub fn in_words(self) -> String {
-        match self {
-            Self::Automatically => "Remove automatically".into(),
-            Self::At(until) => format!("Remove {}", moments::until(until)),
-            Self::Never => "Keep until removed".into(),
-        }
-    }
-
-    pub fn icon(self) -> Icon {
-        match self {
-            Self::Automatically => Icon::Assistant,
-            Self::At(_) => Icon::Clock,
-            Self::Never => Icon::Named("pin"),
-        }
-    }
-}
+use hub_views::{moments::to_be_removed, notes::Ends};
 
 /// Lets somebody choose. `then` hears what they chose.
 pub fn menu(
