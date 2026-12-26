@@ -54,7 +54,7 @@ use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use crate::{
-    bring::save,
+    bring::{open_by_id, save},
     pictures::{Pictures, open_file},
     uploads::Uploads,
     viewer::{Viewer, ViewerEvent},
@@ -585,18 +585,6 @@ pub fn as_photo(file: &File) -> Option<WallPhoto> {
 /// What stands for a file among others: the photo itself, or the first page of a document.
 fn picture_of(file: &File) -> Option<WallPhoto> {
     file.has_preview.then(|| WallPhoto::first_page(file))
-}
-
-/// Opens a file of which only the id is known.
-fn open_by_id(file: Uuid, cx: &mut App) {
-    let session = Account::session(cx);
-    let answer = online(cx, async move { session.file(file).await });
-    cx.spawn(async move |cx| {
-        if let Ok(file) = answer.await {
-            cx.update(|cx| open_from_anywhere(&file, cx));
-        }
-    })
-    .detach();
 }
 
 /// A file as a task knows it that is about it.
