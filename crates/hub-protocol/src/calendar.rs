@@ -505,7 +505,7 @@ pub struct EditEvent {
     pub details: EventDetails,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DeleteEvent {
     #[serde(default)]
     pub scope: Scope,
