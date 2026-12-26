@@ -1,0 +1,13 @@
++ date
+Sat Dec 26 14:52:32 CUT 2026
++ cargo build --locked -p hub-wallpaper --example show
++ tail -40
+   Compiling hub-gpu v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-gpu)
+   Compiling hub-earth v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-earth)
+   Compiling hub-scenes v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-scenes)
+   Compiling hub-wallpaper v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-wallpaper)
+    Finished `dev` profile [unoptimized] target(s) in 4.26s
++ date
+Sat Dec 26 14:52:37 CUT 2026
++ ls -la target/debug/examples/show.exe
+-rwxr-xr-x 2 runneradmin 197121 72656384 Dec 26 14:52 target/debug/examples/show.exe
