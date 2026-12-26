@@ -2339,7 +2339,7 @@ fn sign_in_facts(sign_in: &SignIn, has_home: bool) -> Vec<(Icon, SharedString)> 
     facts.push(match &sign_in.reader {
         Some(who) => {
             let words = format!("{who} reads the pages that your assistant opens there.");
-            let how = "To use an AI at home instead, go to Settings > Assistant > Websites.";
+            let how = "To use an AI at home instead, go to Settings > Connections.";
             (Icon::Eye, if has_home { format!("{words} {how}").into() } else { words.into() })
         }
         None => (Icon::Home, "An AI at home reads the pages, so they don't leave your home.".into()),

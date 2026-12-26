@@ -1479,7 +1479,7 @@ pub static DEEDS: &[Deed] = &[
         Looks,
         "",
         "The connectors of the person: servers elsewhere such as GitHub's that you can use, what each can do, what you may \
-         do there and what is wrong with it. Only people add and change them, in Settings › Connectors.",
+         do there and what is wrong with it. Only people add and change them, in Settings › Connections.",
     ),
     deed(
         "connectors.refresh",

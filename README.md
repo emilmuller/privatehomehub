@@ -94,15 +94,17 @@ Connect a project to a folder on your computer, and the assistant works there. D
 
 For each folder you choose the assistant's permissions, from read only to full access. You can view and undo every change. The assistant runs on the hub, so it continues when you leave the page, and your data is only sent to the AI provider you chose.
 
-### Connected apps
+### Connections
 
-To use a program such as Thunderbird, open **Settings**, then **Connected apps**, create an app password and enter it in the program with the address shown there. Calendar programs with CalDAV support can also add and change events if you allow it. Each app only has the permissions you give it, and you can disconnect it at any time.
+**Settings**, then **Connections** shows everything your hub is connected to, what it's used for and who can use it: your email and calendar accounts, photo libraries, smart home devices, services and websites for the assistant, and the apps that use your hub. Choose **Add connection** and type what you want to connect.
+
+To use a program such as Thunderbird, choose **Add connection**, then **App that needs a password**. Create an app password and enter it in the program with the address shown there. Calendar programs with CalDAV support can also add and change events if you allow it. Each app only has the permissions you give it, and you can disconnect it at any time.
 
 To see your files in File Explorer, open **Settings**, then **File Explorer**, and turn on **Show in File Explorer**. Files are downloaded when you open them, and changes sync to everyone with access.
 
 On a Mac, on Linux and on a phone, files and photos are available as a network drive (WebDAV) for Finder, file managers and apps that upload photos. Finder only accepts addresses that start with `https://`.
 
-AI apps that support MCP need the address that ends in `/mcp`. The app opens a page with a code. Enter the code under **Connected apps**.
+AI apps that support MCP need the address that ends in `/mcp`. The app opens a page with a code. Choose **Add connection** and enter the code there.
 
 These addresses only work on the hub's computer. To use them on other devices, put a proxy with a certificate in front, for example `tailscale serve 7480`, and start the hub with `--apps-address https://<name>.ts.net`. AI apps that run on external servers, such as Claude or ChatGPT on the web, need an address that is reachable from the internet, for example with `tailscale funnel 7480`.
 

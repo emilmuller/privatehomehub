@@ -317,7 +317,7 @@ impl Render for TakeOver {
             (Whose::Website(_), _) if !is_there => "Opening the website. Your assistant can't see this page.",
             (Whose::Website(_), _) if self.looks => {
                 "Your assistant can use this website as you. It can't see what you do in this window. You can sign out in \
-                 Settings > Assistant > Websites."
+                 Settings > Connections."
             }
             (Whose::Website(_), _) => {
                 "Sign in as you always do, and select Done. Your hub remembers the steps for next time, but not your \
