@@ -1,0 +1,47 @@
+press The Hansens at 942 645
+--- what it says
+[People]
+TitleBar "People" at 832,16 1080x23
+MenuBar "System Menu Bar" at 832,16 22x22
+MenuItem "System" at 832,16 22x22
+Button "Menu" at 845,19 30x30
+Button "Hide sidebar" at 1008,16 36x36
+ListItem "Everyone" at 840,60 204x32
+ListItem "Alice Berg" at 840,93 204x32
+ListItem "Bob Berg" at 840,126 204x32
+ListItem "Emma Berg" at 840,159 204x32
+ListItem "Leo Berg" at 840,192 204x32
+ListItem "Rose Hill" at 840,225 204x32
+ListItem "Contacts" at 840,258 204x32
+ListItem "Family" at 840,328 204x32
+ListItem "New Year's Eve" at 840,361 204x32
+ListItem "Parents" at 840,394 204x32
+ListItem "Rose's birthday" at 840,427 204x32
+ListItem "Summer house" at 840,460 204x32
+ListItem "Weekend at the cabin" at 840,493 204x32
+ListItem "New group" at 840,526 204x32
+ListItem "All homes" at 840,596 204x32
+ListItem "The Hansens" at 840,629 204x32
+Button "Message" at 1769,-829 112x30
+Button "Message" at 1769,-785 112x30
+Button "Message" at 1769,-741 112x30
+Button "Hide" at 1822,-587 59x30
+Button "Hide" at 1822,-543 59x30
+Button "Hide" at 1822,-499 59x30
+Button "Hide" at 1822,-455 59x30
+Button "Hide" at 1822,-411 59x30
+Button "Change" at 1801,-257 80x30
+Button "Change" at 1801,-213 80x30
+Button "Stop sharing" at 1768,-169 113x30
+Button "Visible" at 1737,-11 144x22
+Button "Hidden" at 1737,33 144x22
+Button "Hidden" at 1737,77 144x22
+Button "Request" at 1812,354 69x24
+Button "Request" at 1812,398 69x24
+Button "Details" at 1072,712 820x40
+Button "More" at 1728,16 36x36
+Button "Minimize" at 1774,8 46x52
+Button "Maximize" at 1820,8 46x52
+Button "Close" at 1866,8 46x52
+
+

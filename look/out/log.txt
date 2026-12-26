@@ -20,3 +20,4 @@
 20:25:14 did 17-build-it.ps1: 0 after 10 s
 20:25:54 did 18-allow.ps1: 0 after 24 s
 20:26:24 did 19-hansens.ps1: 0 after 10 s
+20:26:50 did 20-hansens.ps1: 0 after 10 s
