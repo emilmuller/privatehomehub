@@ -118,8 +118,7 @@ impl Files {
         if self.0.ears.folder.is_none() {
             return Err(FilesError::BadRequest("The hub can't listen to recordings".into()));
         }
-        let still =
-            || FilesError::BadRequest("The hub is still listening to it. Open it again in a few minutes".into());
+        let still = || FilesError::BadRequest("The hub is still listening to it. Open it again in a few minutes".into());
         let files = self.clone();
         // It goes on when nobody waits any more.
         let listens = tokio::spawn(async move { files.listen_to(&job).await });
@@ -131,8 +130,7 @@ impl Files {
 
     pub(crate) async fn listen_to_job(&self, job: &Job) -> Result<Reading> {
         let Some(hearing) = self.hearing().await? else { return Ok(Reading::default()) };
-        let reader =
-            BlobReader::new(self.clone(), blob_id(&job.source)?, self.key(job.audience).await?, job.len as u64);
+        let reader = BlobReader::new(self.clone(), blob_id(&job.source)?, self.key(job.audience).await?, job.len as u64);
         let (whole, name) = (Whole(reader, job.len as u64), job.name.clone());
         let sound = tokio::task::spawn_blocking(move || Sound::open(whole, &name)).await?;
         let Some(sound) = sound else { return Ok(Reading::default()) };
@@ -201,8 +199,12 @@ mod tests {
     use super::*;
 
     fn said(words: &[(&str, f32)]) -> Heard {
-        let word =
-            |(text, begins): &(&str, f32)| Word { text: (*text).into(), begins: *begins, ends: begins + 0.4, sure: 1. };
+        let word = |(text, begins): &(&str, f32)| Word {
+            text: (*text).into(),
+            begins: *begins,
+            ends: begins + 0.4,
+            sure: 1.,
+        };
         Heard { words: words.iter().map(word).collect(), is_cut: false }
     }
 
@@ -213,10 +215,11 @@ mod tests {
         assert_eq!((page.name.as_deref(), page.text.as_str()), (None, "Hei du.\nHa det."));
         let long = written(&said(&[("Hei.", 3.), ("Midt", 65.), ("inni.", 65.5), ("Slutt.", 725.)]));
         let pages: Vec<_> = long.pages.iter().map(|page| (page.name.as_deref().unwrap(), page.text.as_str())).collect();
-        assert_eq!(
-            pages,
-            [("From 0:00", "0:03 Hei.\n1:05 Midt inni."), ("From 5:00", ""), ("From 10:00", "12:05 Slutt.")]
-        );
+        assert_eq!(pages, [
+            ("From 0:00", "0:03 Hei.\n1:05 Midt inni."),
+            ("From 5:00", ""),
+            ("From 10:00", "12:05 Slutt.")
+        ]);
         assert!(written(&said(&[])).pages.is_empty());
     }
 }

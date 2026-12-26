@@ -36,7 +36,9 @@ impl ChatAi {
             let chat = self.chat(chat.id);
             chat.is_some_and(|chat| unheard(&chat, after).any(|(_, file)| others.contains(&file.id)))
         };
-        let all = async { while is_waiting() && view.changed().await.is_ok() {} };
+        let all = async {
+            while is_waiting() && view.changed().await.is_ok() {}
+        };
         _ = tokio::time::timeout(LONGEST / 2, all).await;
     }
 
