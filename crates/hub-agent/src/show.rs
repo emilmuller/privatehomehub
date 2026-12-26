@@ -46,6 +46,7 @@ const IS_DUE: &str = "” is due.\n";
 
 const ARRIVED: &str = "This has arrived: “";
 
+const PRESSED: &str = "A button was used in “";
 const GIVEN: &str = "They have given you a task, in their own words: “";
 const REWORDED: &str = "They have changed the words of your task to: “";
 const END_OF_WORDS: &str = "”\n\n";
@@ -87,6 +88,20 @@ pub fn not_noted(is_run: bool, was_told: bool) -> String {
     )
 }
 
+/// Whether the hub tells the AI something about its last answer there.
+pub fn is_remark(text: &str) -> bool {
+    [NOTHING_CHANGED, NOT_NOTED].iter().any(|remark| text.starts_with(remark))
+}
+
+/// Goes before the task of a helper. It would not know otherwise that nothing else of its work is seen.
+const HELPS: &str = "[You do this as the helper of another assistant. It only gets your last answer and nothing else that you \
+write, so put everything that it asks for into that one answer.]\n\n";
+
+/// How a helper hears what it should do.
+pub fn helps(task: &str) -> String {
+    format!("{HELPS}{task}")
+}
+
 /// How the AI hears that it has something to do now. `about` is everything that it needs to know.
 pub fn due(title: &str, about: &str) -> String {
     format!("{TASK}{title}{IS_DUE}{about}")
@@ -102,6 +117,11 @@ pub fn given(words: &str, orders: &str) -> String {
     format!("{GIVEN}{words}{END_OF_WORDS}{orders}")
 }
 
+/// Somebody has pressed something of the AI, and this is what it did with the app.
+pub fn pressed(name: &str, what: &str) -> String {
+    format!("{PRESSED}{name}{END_OF_WORDS}{what}")
+}
+
 /// The same for a task that it has already.
 pub fn reworded(words: &str, orders: &str) -> String {
     format!("{REWORDED}{words}{END_OF_WORDS}{orders}")
@@ -115,6 +135,7 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
     {
         return EntryBody::Person { content: vec![Content::Text { text: words.into() }] };
     }
+    let text = text.strip_prefix(HELPS).unwrap_or(text);
     let folded = |headline: String, rest: &str| EntryBody::Notice {
         text: headline,
         report: Some(hidden::text(rest)),
@@ -125,6 +146,9 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
     }
     if let Some((what, about)) = text.strip_prefix(ARRIVED).and_then(|text| text.split_once(END_OF_WORDS)) {
         return folded(what.into(), about);
+    }
+    if let Some((name, what)) = text.strip_prefix(PRESSED).and_then(|text| text.split_once(END_OF_WORDS)) {
+        return folded(format!("{PRESSED}{name}”"), what);
     }
     if let Some(helper) = text.strip_prefix(HELPER)
         && let Some((headline, report)) = helper.split_once(".\n\n")

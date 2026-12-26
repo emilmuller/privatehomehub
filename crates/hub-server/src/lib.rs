@@ -15,7 +15,6 @@ mod databases;
 mod diary;
 mod emergency;
 mod erase;
-mod for_home;
 mod hands;
 mod install;
 mod jobs;
@@ -30,6 +29,7 @@ mod programs;
 mod restore;
 mod run;
 mod secrets;
+mod set_up;
 mod space;
 mod start_by_itself;
 mod throttle;
@@ -576,6 +576,7 @@ impl Hub {
         notices.add(plugins.clone());
         notices.add(weather.clone());
         notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
+        notices.add(set_up::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         notices.add(emergency::EmergencyRequests { vault: databases.vault.clone(), home: databases.home.clone() });
         notices.add(hub_backup::Watch { backups: backups.clone(), vault: databases.vault.clone() });
         let crashes = Crashes::new(live.clone());
@@ -668,7 +669,6 @@ impl Hub {
         fronts.add(screens.clone());
         fronts.add(files.clone());
         fronts.add(posts.clone());
-        fronts.add(for_home::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         resting.iter().for_each(|(user, _)| sources.set_resting(*user, true));
         // Last, because it leaves out what the others tell about.

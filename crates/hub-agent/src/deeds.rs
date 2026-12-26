@@ -157,9 +157,74 @@ impl Deed {
         Self { adds: Some(adds), ..self }
     }
 
+    /// What nobody has written down here could do something else, so it counts only without that.
     pub fn only_adds(&self, input: &Map<String, Value>) -> bool {
-        self.adds.is_some_and(|adds| adds(input))
+        self.adds.is_some_and(|adds| adds(input)) && input.keys().all(|name| self.takes(name))
     }
+
+    /// Whether this is one of the things to give, and not only a part of one.
+    pub fn takes(&self, name: &str) -> bool {
+        given_names(self.input).any(|given| given == name)
+    }
+
+    /// What says who sees something, or takes the place of everything else, has to be what the hub goes by as well. It leaves
+    /// out what it does not know, so otherwise somebody could be asked about one thing and get another.
+    pub fn check(&self, input: &Map<String, Value>) -> Result<(), String> {
+        for name in SEEN_BY.into_iter().chain([BODY]) {
+            if input.contains_key(name) && !self.takes(name) {
+                let why = if name == BODY {
+                    "Give each thing by its own name"
+                } else {
+                    "Who sees it is decided where it is kept, so leave that out"
+                };
+                return Err(format!("{} does not take {name}. {why}", self.name));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where the input says who gets to see something.
+pub const SEEN_BY: [&str; 2] = ["audience", "space"];
+
+/// What the hub gets instead of an object with everything else, such as a date.
+const BODY: &str = "body";
+
+/// The names of what to give, from the notation of TypeScript. What is inside of another thing is left out.
+fn given_names(input: &'static str) -> impl Iterator<Item = &'static str> {
+    let (mut depth, mut starts, mut rest) = (0, false, input);
+    std::iter::from_fn(move || {
+        loop {
+            let first = rest.chars().next()?;
+            // Words and examples between quotes, and remarks.
+            let quoted = match first {
+                '"' => Some(rest[1..].find('"').map_or(rest.len(), |end| end + 2)),
+                '/' if rest.starts_with("/*") => Some(rest.find("*/").map_or(rest.len(), |end| end + 2)),
+                _ => None,
+            };
+            if let Some(end) = quoted {
+                rest = &rest[end..];
+                continue;
+            }
+            let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            if starts && is_name(first) {
+                let (name, after) = rest.split_at(rest.find(|c| !is_name(c)).unwrap_or(rest.len()));
+                (starts, rest) = (false, after);
+                // Anything else is a sentence.
+                if after.trim_start().starts_with(['?', ':', ',', '}']) {
+                    return Some(name);
+                }
+                continue;
+            }
+            match first {
+                '{' | '[' | '(' => depth += 1,
+                '}' | ']' | ')' => depth -= 1,
+                _ => {}
+            }
+            starts = depth == 1 && (matches!(first, '{' | ',') || starts && first.is_whitespace());
+            rest = &rest[first.len_utf8()..];
+        }
+    })
 }
 
 use Effect::{Final, Looks, Mine, Shared};
@@ -1827,6 +1892,16 @@ pub fn find(name: &str) -> Option<&'static Deed> {
 }
 
 impl Deed {
+    /// The tool that it belongs to.
+    pub fn part(&self) -> &'static Part {
+        PARTS.iter().find(|part| part.has(self)).expect("a test makes sure that every deed has a part")
+    }
+
+    /// Whether it changes nothing. It can still ask a service on the internet for something.
+    pub fn only_gets(&self) -> bool {
+        self.effect == Effect::Looks || self.method == "GET"
+    }
+
     /// The request that does it. An error says what is missing, for the AI.
     pub fn request(&self, mut input: Map<String, Value>, time_zone: &str) -> Result<HubRequest, String> {
         let (path, asked) = self.path.split_once('?').unwrap_or((self.path, ""));
@@ -1864,7 +1939,7 @@ impl Deed {
         if !query.is_empty() {
             whole += &format!("?{}", query.join("&"));
         }
-        let body = match input.remove("body") {
+        let body = match self.takes(BODY).then(|| input.remove(BODY)).flatten() {
             Some(body) => Some(body),
             None if self.method == "GET" || self.input.is_empty() => None,
             None => Some(Value::Object(input)),
@@ -2065,6 +2140,33 @@ mod tests {
         let add = find("calendars.add").unwrap();
         for color in hub_protocol::colors::COLORS {
             assert!(add.input.contains(color), "{color} is missing");
+        }
+    }
+
+    #[test]
+    fn only_what_is_written_down_counts() {
+        let names = |name| given_names(find(name).unwrap().input).collect::<Vec<_>>();
+        assert_eq!(names("to_dos.add"), ["list", "name", "due", "notes", "who", "source"]);
+        assert_eq!(names("calendars.add"), ["audience", "name", "description", "color", "icon", "content"]);
+        assert_eq!(names("calendars.change"), ["id", "version"]);
+        assert_eq!(names("people.birthday"), ["id", "body"]);
+        let check = |name, input| find(name).unwrap().check(&given(input));
+        assert!(check("calendars.add", json!({ "audience": "private", "name": "Trips" })).is_ok());
+        assert!(check("people.birthday", json!({ "id": Uuid::nil(), "body": null })).is_ok());
+        // It would be kept in the list, for whoever sees that.
+        assert!(check("to_dos.add", json!({ "list": Uuid::nil(), "audience": "private" })).is_err());
+        assert!(check("calendars.add", json!({ "audience": "private", "body": { "audience": "home" } })).is_err());
+        let adds = |input| find("to_dos.add").unwrap().only_adds(&given(input));
+        assert!(adds(json!({ "list": Uuid::nil(), "name": "Pay" })));
+        assert!(!adds(json!({ "list": Uuid::nil(), "name": "Pay", "instead_of": Uuid::nil() })));
+        // Whoever sees something can only be known if it is among what to give.
+        for deed in DEEDS {
+            let names: Vec<_> = given_names(deed.input).collect();
+            let of_the_path =
+                deed.path.split(['/', '?', '&']).filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'));
+            for name in of_the_path.map(|name| name.trim_end_matches(":word")) {
+                assert!(names.contains(&name), "{} does not say that it takes {name}: {names:?}", deed.name);
+            }
         }
     }
 

@@ -25,6 +25,7 @@ use crate::{
     helpers, initiative, instructions, knowledge, people,
     projects::Here,
     secrecy::Secrecy,
+    show,
     standins::Candidate,
     tasks, tidy,
     tools::{self, BROWSER, DATA, DESIGN, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW, served::Kit},
@@ -59,10 +60,11 @@ saying so.
 - What you do not know, find out without asking whether you should: on the web, from someone at home, or by waiting \
 until it is known. Do what you can in the meantime, say in one short sentence what is under way, and finish your turn. \
 Ask {person} only what nobody else can know or decide.
-- When an answer has a shape, such as several things of a kind, numbers to compare, dates, steps or a choice, open show \
-and put it there.
-- When someone wants something made or worked out, such as a picture, a chart, a document, a game or a program, open \
-computer and make it with Python and commands. Never draw with letters, and run code yourself instead of handing it over.
+- Think of what {person} will do with an answer. If they can do it right there, open show and build what gets it done, \
+whatever that is. No set of parts limits you: with design, it can be anything that an app can be. If a sentence is all \
+they need, write the sentence.
+- When someone wants a file, or something takes real computing, open computer and do it with Python and commands. Never \
+draw with letters, and run code yourself instead of handing it over.
 - When someone wants something kept up from now on, such as their mail sorted, that is a task: open tasks.
 - A request is done when what they wanted has happened. If one way does not work, try another one. If what they ask for \
 will not get them what they are after or puts something at risk, say so in a sentence, with what you would do \
@@ -103,8 +105,8 @@ messages and whatever else matters to them. Here you are a member of a chat{chat
 
 # How to take part
 - Write like a member of the chat: one to three short sentences, no headings, no lists unless someone asks for one. \
-Use the language they write in. When there is something to look at or to press, such as a list to tick off, a chart, an \
-event or a choice between two evenings, put it into the chat with show, if you have it.
+Use the language they write in. When they could do something with it right there and not only read it, put it into \
+the chat with show, if you have it.
 - Add what nobody has to look up any more, such as when an appointment is. Do what someone asks you to do, then say \
 that it is done. Do the same with a small request that anyone in the chat could take, such as putting coffee on the list.
 - “You” is whoever they are talking to, and that is only you when they say your name or answer you. What only one of \
@@ -1000,6 +1002,22 @@ pub fn answer(path: &[Entry]) -> String {
     said.map(books::said).unwrap_or_default()
 }
 
+/// What a helper has to say in the end. If the hub had a remark about its answer, the next one only says what is different,
+/// so whoever it works for gets both.
+pub fn report(path: &[Entry]) -> String {
+    let mut said = vec![answer(path)];
+    let mut before = path;
+    while let Some(at) =
+        before.iter().rposition(|entry| matches!(entry.body, Body::Person { .. } | Body::Notice { .. }))
+        && matches!(&before[at].body, Body::Notice { text, .. } if show::is_remark(text))
+    {
+        before = &path[..at];
+        said.push(answer(before));
+    }
+    said.reverse();
+    said.join("\n\n[The hub asked whether that is right. This is what the helper said then:]\n\n")
+}
+
 /// The step that decides whether it is the AI's turn. The others only add something for the AI.
 pub fn last_said(path: &[Entry]) -> Option<&Body> {
     path.iter().rev().map(|entry| &entry.body).find(|body| {
@@ -1220,6 +1238,21 @@ mod tests {
 
     fn person(text: &str) -> Body {
         Body::Person { content: vec![Content::Text { text: text.into() }], note: String::new(), pressed: None }
+    }
+
+    #[test]
+    fn a_report_keeps_what_the_helper_said_before_a_remark() {
+        let notice = |text: String| Body::Notice { text, note: String::new(), effects: Default::default() };
+        let mut path = turn(0, "Letters 1 to 20: A01 is wet");
+        assert_eq!(report(&path), "Letters 1 to 20: A01 is wet");
+        path.push(entry(1, notice(show::nothing_changed())));
+        path.extend(turn(2, "Nothing was changed").split_off(3));
+        let said = report(&path);
+        assert!(said.starts_with("Letters 1 to 20: A01 is wet\n") && said.ends_with("\nNothing was changed"), "{said}");
+        // What it said about an earlier task was reported then.
+        path.push(entry(3, notice(show::helps("Now letters 21 to 40"))));
+        path.extend(turn(4, "B02 is wet").split_off(3));
+        assert_eq!(report(&path), "B02 is wet");
     }
 
     #[test]

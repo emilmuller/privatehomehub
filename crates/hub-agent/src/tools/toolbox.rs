@@ -15,8 +15,8 @@ use hub_protocol::ai::ConversationKind;
 
 use super::{
     ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element,
-    event, feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page,
-    piece, places, plugin, project, schedule, screen, script, served, visit, whereabouts,
+    event, feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page, piece,
+    places, plugin, project, schedule, screen, script, served, visit, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -180,16 +180,15 @@ const GROUPS: &[Group] = &[
     Group {
         // Called like the tool in it.
         name: piece::SHOW,
-        about: "a chart, table, list to tick off, event, form or choices in your answer",
+        about: "an answer that people can use and not only read: to see, compare, change, fill in, choose or do something",
         tools: &[<piece::Show as Job>::NAME],
         guides: &[],
         kinds: &[],
     },
     Group {
         name: DESIGN,
-        about: "with show: draw something the way people picture it, such as a boarding pass, a timer, a score or a \
-            seating plan, or make a program that runs right in the conversation: a game, an animation, 3D, sound, a \
-            simulation or any other thing to play with. Save it to use it again",
+        about: "with show: build whatever no ready-made part does, as a design of your own or as a program that runs right \
+            in the conversation and can do what any app can. Save it to use it again",
         tools: &[<element::PreviewDesign as Job>::NAME, <element::SaveElement as Job>::NAME],
         guides: &[Guide::Designing, Guide::Programming],
         kinds: &[],

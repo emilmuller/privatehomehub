@@ -218,8 +218,7 @@ fn in_words(change: &Change) -> Option<String> {
     let name = ["name", "title", "text", "what"].iter().find_map(|column| either.get(*column)?.as_str());
     let table =
         either.get("kind").and_then(Value::as_str).filter(|_| change.table == "entities").unwrap_or(&change.table);
-    let called =
-        name.map(|name| format!("{table} “{}”", shortened(name, 80))).unwrap_or_else(|| table.to_owned());
+    let called = name.map(|name| format!("{table} “{}”", shortened(name, 80))).unwrap_or_else(|| table.to_owned());
     let (was, became) = match (&was, &became) {
         (Some(was), Some(became)) => (was, became),
         (Some(_), None) => return Some(format!("{called}, deleted")),
