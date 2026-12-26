@@ -278,11 +278,10 @@ impl Features {
         Self(Arc::new(Inner { setup, look: Notify::new() }))
     }
 
-    /// Every database that somebody may see, the family's first.
+    /// Every database that somebody may see, the family's last.
     async fn homes(&self, me: Asking) -> Result<Vec<(Audience, Home)>> {
         let setup = &self.0.setup;
-        let mut all = vec![(Audience::Home, setup.home.clone())];
-        all.extend(setup.private.reach(me.user, me.person).await?.into_iter().map(|(of, own)| (of, own.home)));
+        let all = setup.private.everywhere(&setup.home, me.user, me.person).await?;
         for (_, home) in &all {
             furnish(home).await?;
         }

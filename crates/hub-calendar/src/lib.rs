@@ -124,6 +124,11 @@ impl Stores {
         std::iter::once(&self.family).chain(&self.own)
     }
 
+    /// The same in the order in which to look for something by its id, see [`PrivateHomes::everywhere`].
+    fn for_one(&self) -> impl Iterator<Item = &Store> {
+        self.own.iter().chain([&self.family])
+    }
+
     /// Whoever is not in a circle does not hear that there is one.
     fn of(&self, audience: Audience) -> Result<&Store> {
         self.all().find(|store| store.audience == audience).ok_or(CalendarError::NotFound)
@@ -138,7 +143,7 @@ impl Stores {
     }
 
     async fn calendar(&self, id: Uuid) -> Result<Calendar> {
-        let found = try_join_all(self.all().map(|store| store.calendar(id))).await?;
+        let found = try_join_all(self.for_one().map(|store| store.calendar(id))).await?;
         found.into_iter().flatten().next().ok_or(CalendarError::NotFound)
     }
 
@@ -191,7 +196,7 @@ impl Stores {
     }
 
     async fn event(&self, id: Uuid) -> Result<(&Store, Row)> {
-        for store in self.all() {
+        for store in self.for_one() {
             if let Some(row) = store.event(id).await? {
                 return Ok((store, row));
             }

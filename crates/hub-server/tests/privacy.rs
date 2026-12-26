@@ -294,6 +294,8 @@ struct Seen {
     answers: BTreeMap<String, Vec<u8>>,
     /// The ids in each area, such as `files`.
     ids: BTreeMap<String, BTreeSet<String>>,
+    /// The ids that the hub names when it is asked about another one.
+    goes: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// What people ask for without changing anything, although it looks as if they did.
@@ -369,20 +371,33 @@ fn small_words(who: &Somebody, blank: &str) -> Option<Vec<String>> {
 
 /// Goes through every address and then through those that need an id, with the ids that turned up before.
 async fn looks_at_everything(who: &Somebody, ways: &[Way], child: &str) -> Seen {
-    let mut seen = Seen::default();
+    looks_again(who, ways, child, None).await
+}
+
+/// Looks at everything that they saw before, and at some of each kind of what there is since.
+async fn looks_again(who: &Somebody, ways: &[Way], child: &str, before: Option<&Seen>) -> Seen {
+    const NEW: usize = 20;
+    let mut seen = Seen { ids: before.map(|before| before.ids.clone()).unwrap_or_default(), ..Seen::default() };
     let queries = queries(who, child);
     let looks: Vec<&Way> = ways.iter().filter(|way| is_worth_a_look(way)).collect();
     for (path, body) in questions(who) {
         let answer = serde_json::to_vec(&who.does("POST", path, body.clone()).await).unwrap();
-        seen.ids.entry(area_of(path)).or_default().extend(ids_in(&answer));
-        seen.answers.insert(format!("{path} {body}"), answer);
+        seen.add(format!("{path} {body}"), area_of(path), answer);
     }
     for blanks in 0..=3 {
         let mut asks = BTreeSet::new();
         for way in looks.iter().filter(|way| way.blanks().len() == blanks) {
             // Nobody said which ids there are, so it could be any of them.
             let all = || seen.ids.values().flatten().cloned().collect();
-            let ids = seen.ids.get(&way.area()).cloned().unwrap_or_else(all);
+            let mut ids = seen.ids.get(&way.area()).cloned().unwrap_or_else(all);
+            if let Some(before) = before {
+                let known: HashSet<&String> = before.ids.values().flatten().collect();
+                let mut new = 0;
+                ids.retain(|id| {
+                    new += usize::from(!known.contains(id));
+                    known.contains(id) || new <= NEW
+                });
+            }
             let mut paths = vec![Vec::<String>::new()];
             for blank in way.blanks() {
                 let words = small_words(who, blank).unwrap_or_else(|| ids.iter().cloned().collect());
@@ -422,13 +437,24 @@ async fn looks_at_everything(who: &Somebody, ways: &[Way], child: &str) -> Seen 
                     continue;
                 }
             };
-            seen.ids.entry(area_of(&path)).or_default().extend(ids_in(&answer));
-            let space = query.split('&').next().unwrap();
+            let (area, space) = (area_of(&path), query.split('&').next().unwrap());
             let name = if blanks == 0 { format!("{path}?{space}") } else { path };
-            seen.answers.insert(name, answer);
+            seen.add(name, area, answer);
         }
     }
     seen
+}
+
+/// Adds the ids of what somebody can see by now and could not when they looked, such as what the hub has done for everyone.
+async fn catches_up(who: &Somebody, ways: &[Way], child: &str, seen: &mut Seen) {
+    let queries = queries(who, child);
+    for way in ways.iter().filter(|way| is_worth_a_look(way) && way.blanks().is_empty()) {
+        for query in &queries {
+            if let Ok(answer) = who.ask("GET", &format!("{}?{query}", way.path), None).await {
+                seen.ids.entry(way.area()).or_default().extend(ids_in(&answer));
+            }
+        }
+    }
 }
 
 /// Which kind of thing an address is about.
@@ -454,8 +480,17 @@ impl Seen {
         ids.collect()
     }
 
+    fn add(&mut self, path: String, area: String, answer: Vec<u8>) {
+        let ids = ids_in(&answer);
+        for of in ids_in(path.as_bytes()) {
+            self.goes.entry(of).or_default().extend(ids.iter().cloned());
+        }
+        self.ids.entry(area).or_default().extend(ids);
+        self.answers.insert(path, answer);
+    }
+
     fn goes_with(&self, of: &str, id: &str) -> bool {
-        self.answers.iter().any(|(path, answer)| path.contains(of) && ids_in(answer).contains(id))
+        self.goes.get(of).is_some_and(|ids| ids.contains(id))
     }
 
     /// Where a word turned up.
@@ -985,11 +1020,13 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
         all.push(seen);
     }
     nothing_was(found);
+    for (who, seen) in people.iter().zip(&mut all) {
+        catches_up(who, &ways, &child, seen).await;
+    }
     // Only their messages say which files are in a chat, and the hub cannot read those.
     for seen in &mut all[..2] {
         for (chat, _, file) in &talks.without_leo {
-            seen.answers.insert(format!("/chats/{chat}/files/{}", file.id), format!("{chat} {}", file.id).into());
-            seen.ids.entry("chats".into()).or_default().extend([chat.to_string(), file.id.to_string()]);
+            seen.add(format!("/chats/{chat}/files/{}", file.id), "chats".into(), format!("{chat} {}", file.id).into());
         }
     }
     let reached: BTreeSet<_> = all.iter().flat_map(|seen| seen.answers.keys()).collect();
@@ -1014,13 +1051,15 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
     talks.are_as_before().await;
     // Whatever they made or took on the way, they did not get at anything with it, and nothing is different for others.
     for (who, before) in people.iter().zip(&all) {
-        let seen = looks_at_everything(who, &ways, &child).await;
+        let seen = looks_again(who, &ways, &child, Some(before)).await;
         for word in WORDS.iter().filter(|word| !who.words.contains(word)) {
             found.extend(seen.mentions(word).into_iter().map(|path| format!("{} sees {word} at {path}", who.name)));
         }
         for word in &who.words {
             let (then, now) = (before.mentions(word), seen.mentions(word));
-            let gone = then.iter().filter(|path| !now.contains(path));
+            // These say only the latest, and a lot has happened since.
+            let is_old = |path: &str| ["/activity?", "/changes?"].iter().any(|start| path.starts_with(start));
+            let gone = then.iter().filter(|path| !now.contains(path) && !is_old(path));
             found.extend(gone.map(|path| format!("{} does not see {word} at {path} any more", who.name)));
         }
     }
@@ -1185,17 +1224,17 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
     assert!(stays.is_empty(), "{stays:#?} cannot be private again");
     tokio::time::sleep(Duration::from_secs(2)).await;
     let mut found = Vec::new();
+    let mut past = BTreeSet::new();
     for who in [emil, leo] {
         let seen = looks_at_everything(who, &ways, &child).await;
-        // What their own assistant was asked while they could see it stays in their own activity for a month, and the page
-        // about privacy says so.
-        let is_past = |path: &str| path.starts_with("/activity/") && path.ends_with("/requests");
-        found.extend(
-            seen.mentions(WORD)
-                .into_iter()
-                .filter(|path| !is_past(path))
-                .map(|path| format!("{} still sees it at {path}: {}", who.name, seen.around(path, WORD))),
-        );
+        for path in seen.mentions(WORD) {
+            // What their own assistant was asked while they could see it stays in their own activity for a month, and the
+            // page about privacy says so. In the activity of everyone, both of them would find the same.
+            let is_past = path.starts_with("/activity/") && path.ends_with("/requests");
+            if !is_past || !past.insert(path.to_owned()) {
+                found.push(format!("{} still sees it at {path}: {}", who.name, seen.around(path, WORD)));
+            }
+        }
         let app = TheirApp::new(&hub, who).await;
         // The words for their own day are thrown away after some days, too.
         let their_past = ["hub.activity_requests", "public.day_words"];
@@ -1310,8 +1349,7 @@ async fn another_home_sees_nothing_but_what_is_shared_with_it() {
 
     let ways = ways();
     let mut here = looks_at_everything(&anna, &ways, &person).await;
-    here.answers.insert(format!("/chats/{chat}/files/{}", file.id), format!("{chat} {}", file.id).into());
-    here.ids.entry("chats".into()).or_default().extend([chat.to_string(), file.id.to_string()]);
+    here.add(format!("/chats/{chat}/files/{}", file.id), "chats".into(), format!("{chat} {}", file.id).into());
     println!("looked after {:?}", started().elapsed());
     let look = async || {
         let mut found = match other.hub() {

@@ -69,6 +69,17 @@ impl PrivateHomes {
         try_join_all(all.map(async |(audience, owner)| Ok((audience, self.open(owner).await?)))).await
     }
 
+    /// Every database that this person may see, beginning with the one that the fewest people see: their own, those of
+    /// their circles, and that of the family.
+    ///
+    /// Whoever looks for something by its id goes through them in this order, because the same id can be in two of them:
+    /// a restore point brings back what has moved since, and somebody can make up an id. This way, a change goes to where
+    /// fewer people see it, and nobody learns anything by putting something with the same id where everyone sees it.
+    pub async fn everywhere(&self, family: &Home, user: Uuid, person: Uuid) -> Result<Vec<(Audience, Home)>> {
+        let own = self.reach(user, person).await?.into_iter().map(|(audience, own)| (audience, own.home));
+        Ok(own.chain([(Audience::Home, family.clone())]).collect())
+    }
+
     /// `user` is the id of the account, not of the person it belongs to, or that of a circle.
     pub async fn open(&self, user: Uuid) -> Result<PrivateHome> {
         self.databases.open(user, async |database| self.make(user, database).await).await

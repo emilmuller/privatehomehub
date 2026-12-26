@@ -375,11 +375,9 @@ impl Screens {
         Ok(())
     }
 
-    /// Every database with screens that somebody may see: that of the family, their own and those of their circles.
+    /// Every database with screens that somebody may see: their own, those of their circles and that of the family.
     async fn databases(&self, asking: Asking) -> Result<Vec<(Audience, Home)>, ScreenError> {
-        let own = self.private.reach(asking.user, asking.person).await?.into_iter();
-        let family = (Audience::Home, self.family.clone());
-        Ok(std::iter::once(family).chain(own.map(|(audience, own)| (audience, own.home))).collect())
+        Ok(self.private.everywhere(&self.family, asking.user, asking.person).await?)
     }
 
     /// Everything that somebody may see, by where it is kept.
