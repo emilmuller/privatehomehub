@@ -325,6 +325,7 @@ mod tests {
             const { ok, said } = await hub.act.save({ words: hub.box.textContent });
             console.log(`${ok} ${said}`);
             hub.keep({ score: 3 });
+            throw new Error('It broke');
         </script>"#;
         let Some((browsers, sealed, mut says, _folder)) = start(page).await else { return };
         let mut heard = Vec::new();
@@ -334,6 +335,9 @@ mod tests {
                 sealed.tell(&Tell::Done { number: *number, ok: true, said: Some("Saved".into()) });
             }
             let is_last = matches!(said, Said::Keep { .. });
+            if let Said::Broke { problem } = &said {
+                assert_eq!(problem, "Error: It broke (line 7)");
+            }
             heard.push(said);
             if is_last {
                 break;

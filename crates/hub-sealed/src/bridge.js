@@ -10,10 +10,17 @@ begin => {
         }
     };
 
+    // Counted from where the program begins, because whoever wrote it knows nothing of the rest. The line that called a
+    // library says more than the one inside of it.
+    const place = stack => {
+        const all = [...stack.matchAll(/(?:program\.invalid\/|<anonymous>|about:srcdoc)([^:\s)]*):(\d+):\d+/g)];
+        const own = all.find(([, file, line]) => !file && line > begin.above);
+        if (own) return ` (line ${own[2] - begin.above})`;
+        return all[0]?.[1] ? ` (in ${all[0][1].replace('library/', '')})` : '';
+    };
     const words = value => {
         if (value instanceof Error) {
-            const place = /(?:program\.invalid\/|<anonymous>|about:srcdoc)[^:]*:(\d+):(\d+)/.exec(value.stack ?? '');
-            return `${value.name}: ${value.message}${place ? ` (line ${place[1]})` : ''}`;
+            return `${value.name}: ${value.message}${place(value.stack ?? '')}`;
         }
         if (typeof value === 'string') return value;
         try {

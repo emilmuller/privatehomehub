@@ -20,8 +20,8 @@ use hub_client::{
 };
 use hub_runner_ui::Runner;
 use hub_ui::{
-    ActiveStyle, Asked, Button, Icon, Kind, Notice, OnGlass, PAGE_EDGE, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
-    motion::Appears, open_dialog, page_column,
+    ActiveStyle, Asked, Button, Icon, Kind, Notice, OnGlass, PAGE_EDGE, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone,
+    glass, motion::Appears, open_dialog, page_column,
 };
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -588,7 +588,8 @@ impl Live {
             .pt(px(8.))
             .child(Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix))
             .child(Button::new("details", "Details").unfolds(self.shows_problem).kind(Kind::Subtle).on_click(unfold));
-        let notice = Notice::new(Tone::Caution, what).text("The assistant can fix it.").child(buttons).children(details);
+        let notice =
+            Notice::new(Tone::Caution, what).text("The assistant can fix it.").child(buttons).children(details);
         // What somebody just pressed stays where it is, so it comes below, unless nobody would see it there.
         let line = match self.program.room {
             Room::Page => div().pb(px(18.)),
