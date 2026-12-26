@@ -127,11 +127,16 @@ async fn one_file(internet: &Internet, at: &Repository, version: &str, path: &st
         if missing.is_empty() || asked.len() + missing.len() > MOST_REFERRED {
             return Ok(Some(contents));
         }
-        let found: Vec<_> = stream::iter(&missing).map(|path| get(path)).buffered(AT_ONCE).collect().await;
-        for (path, found) in missing.iter().zip(found) {
+        let get = &get;
+        let found = missing.iter().cloned().map(|path| async move {
+            let found = get(&path).await;
+            (path, found)
+        });
+        let found: Vec<_> = stream::iter(found).buffered(AT_ONCE).collect().await;
+        for (path, found) in found {
             // What isn't there stays a word in the text, as in an archive.
             if let Ok(Some(bytes)) = found {
-                files.insert(path.clone(), bytes);
+                files.insert(path, bytes);
             }
         }
         asked.extend(missing);
