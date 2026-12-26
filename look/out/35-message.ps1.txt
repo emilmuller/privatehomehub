@@ -1,0 +1,13 @@
+window: 924 8 996 728
+--- chat
+12576 1920x48 at 0,1032 [Shell_TrayWnd] 
+4768 476x531 at 1184,94 [GpuiFast::Window] New chat   <- in front
+4768 996x728 at 924,8 [GpuiFast::Window] Messages
+12576 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4092 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+4768 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+4768 362x172 at 1548,200 [GpuiFast::Window] Weather
+4768 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+4768 362x172 at 1548,564 [GpuiFast::Window] For you
+12576 1920x1080 at 0,0 [Progman] Program Manager
+closed: New chat; Messages; 
