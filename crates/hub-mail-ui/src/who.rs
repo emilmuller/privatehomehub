@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Entity, Focusable, Hsla, Pixels, SharedString, Window, div, px,
 };
-use hub_app::{Account, Entered, HomePeople, Loaded, Relation, did_not_work, failure, on_change, online};
+use hub_app::{Account, AskHub, Entered, HomePeople, Loaded, Relation, did_not_work, failure, on_change, online};
 use hub_client::protocol::{
     contacts::{CONTACTS, Contacts, Introduce, KNOWN, Known, Whom},
     mail::{AboutAddress, Doubt, MAIL, Mail, Party},
@@ -542,17 +542,13 @@ impl WhoForm {
     fn tell(&mut self, said: Introduce, window: &mut Window, cx: &mut Context<Self>) {
         (self.busy, self.trouble) = (true, None);
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.introduce(&said).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(_) => close_dialog(window, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask_in(window, async move { session.introduce(&said).await }, |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(_) => close_dialog(window, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

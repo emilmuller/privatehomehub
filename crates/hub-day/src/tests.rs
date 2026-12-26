@@ -341,6 +341,8 @@ fn a_day_fits_into_a_sentence() {
     assert_eq!(three.brief(), "Three events today, from a private event at 09:00 to Movie night at 19:30.");
     let without = known(BOB, "08:00").with(FAMILY, "Swimming", 0, "15:00-16:00", &[LEO]);
     assert_eq!(without.brief(), "Nothing planned for you today. Leo has Swimming at 15:00.");
+    let both = without.with(FAMILY, "Coffee", 0, "13:00-14:00", &[BOB]);
+    assert_eq!(both.brief(), "Coffee at 13:00 is your only event today. Leo has Swimming at 15:00.");
     let late = known(BOB, "17:05").with(OWN, "Run", 0, "09:00-09:45", &[]);
     let late = late.with(FAMILY, "Football with Leo", 0, "16:30-17:45", &[LEO]);
     assert_eq!(late.brief(), "Nothing more planned for you today. Football with Leo is on until 17:45.");

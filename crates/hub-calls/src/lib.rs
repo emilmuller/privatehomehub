@@ -38,7 +38,7 @@ use std::{
     net::IpAddr,
     path::PathBuf,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc,
         atomic::{AtomicUsize, Ordering::Relaxed},
         mpsc,
     },
@@ -47,6 +47,7 @@ use std::{
 
 use hub_call::relay::Wish;
 use hub_sound::Wanted;
+use parking_lot::Mutex;
 
 pub use hub_audio::{Choice, microphones, speakers};
 pub use hub_call::{
@@ -307,7 +308,7 @@ struct Views {
 
 impl Views {
     fn seen(&self, place: Place) -> Seen {
-        self.seen.lock().unwrap_or_else(PoisonError::into_inner).entry(place).or_default().clone()
+        self.seen.lock().entry(place).or_default().clone()
     }
 
     #[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
@@ -317,7 +318,7 @@ impl Views {
 
     #[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
     fn look(&self) -> Look {
-        self.look.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.look.lock().clone()
     }
 
     fn previews(&self) -> bool {
@@ -326,7 +327,7 @@ impl Views {
 
     /// The size of a place, or `None` if nobody said it yet.
     fn drawn(&self, place: Place) -> Option<(u32, u32)> {
-        self.drawn.lock().unwrap_or_else(PoisonError::into_inner).get(&place).copied()
+        self.drawn.lock().get(&place).copied()
     }
 
     /// The size for a picture of this shape: no larger than it is drawn.
@@ -478,7 +479,7 @@ impl Caller {
 
     /// From now on, others see the person like this.
     pub fn use_look(&self, look: Look) {
-        *self.views.look.lock().unwrap_or_else(PoisonError::into_inner) = look;
+        *self.views.look.lock() = look;
         self.tell(Input::Preview);
     }
 
@@ -534,7 +535,7 @@ impl Caller {
     /// How large a place is drawn, in pixels. Pictures come no larger than that, scaled by the graphics card. In a group,
     /// those that are drawn small need less of the line, and those that are not drawn at all (zero) nothing.
     pub fn drawn_at(&self, place: Place, width: u32, height: u32) {
-        self.views.drawn.lock().unwrap_or_else(PoisonError::into_inner).insert(place, (width, height));
+        self.views.drawn.lock().insert(place, (width, height));
     }
 }
 

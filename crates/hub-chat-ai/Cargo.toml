@@ -22,6 +22,7 @@ hub-protocol.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
+parking_lot.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid = { workspace = true, features = ["v8"] }

@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Role, SharedString, Window, div, px};
 use hub_app::{
-    AccessChip, Account, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to_screen, on_change, online, show,
+    AccessChip, Account, AskHub, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to_screen, on_change, show,
     thing, words::listed,
 };
 use hub_astronomy_ui::SkyPicture;
@@ -153,17 +153,13 @@ impl Details {
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.busy = true;
-        let call = online(cx, tasks::tick(&Account::session(cx), self.shown()));
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(()) => close_dialog(window, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask_in(window, tasks::tick(&Account::session(cx), self.shown()), |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(()) => close_dialog(window, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

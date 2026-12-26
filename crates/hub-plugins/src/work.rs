@@ -1,9 +1,6 @@
 //! Keeps a plugin going: starts its program, and starts it again when it ends or fails.
 
-use std::{
-    sync::{Arc, PoisonError},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use hub_live::Changed;
 use hub_protocol::plugins::PluginState;
@@ -54,7 +51,7 @@ pub(crate) async fn rest(added: Arc<Added>) {
 }
 
 fn is_now(plugins: &Plugins, added: &Added, state: PluginState) {
-    let mut known = added.state.write().unwrap_or_else(PoisonError::into_inner);
+    let mut known = added.state.write();
     if *known != state {
         *known = state;
         drop(known);

@@ -87,10 +87,10 @@ pub fn face(picture: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// The same for somebody in a photo, whose face is at this place: left, top, width and height, as shares of the photo.
-/// Around it is as much room as the face takes itself.
+/// Around it is enough room for their hair, also when the app shows it as a circle.
 pub fn face_at(photo: &DynamicImage, [left, top, wide, high]: [f32; 4]) -> Result<Vec<u8>> {
     let (width, height) = photo.dimensions();
-    let side = (wide * width as f32).max(high * height as f32) * 2.;
+    let side = (wide * width as f32).max(high * height as f32) * 2.6;
     let side = (side.round() as u32).clamp(1, width.min(height).max(1));
     let start = |middle: f32, whole: u32| ((middle * whole as f32 - side as f32 / 2.).max(0.) as u32).min(whole - side);
     let (x, y) = (start(left + wide / 2., width), start(top + high / 2., height));

@@ -320,6 +320,7 @@ GET,POST,PUT /features/{id}/issue
 GET /features/{id}/similar
 POST /packages/look
 POST /packages/open
+POST /packages/{id}/add
 GET /packages/{id}
 GET /packages/{id}/file
 GET,POST /passkeys

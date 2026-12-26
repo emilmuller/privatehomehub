@@ -49,7 +49,7 @@ mod text;
 
 use std::{
     sync::{
-        Arc, OnceLock, PoisonError, RwLock,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -61,6 +61,7 @@ use hub_internet::Internet;
 use hub_live::{Live, To};
 use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
 use hub_protocol::{self as protocol, changes::CHANGES};
+use parking_lot::RwLock;
 use sqlx::PgPool;
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -68,7 +69,7 @@ use uuid::Uuid;
 pub use activity::Edited;
 pub use check::{has_id, says};
 pub use data::{Data, OnPage, Viewing, Visit, Wrong};
-pub use files::{Brought, PageFile};
+pub use files::{Brought, Known, PageFile};
 pub use finds::{MEMOS, PAGES, add_to};
 pub use instructions::{FOLDER as INSTRUCTIONS, Told, Topics};
 pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};
@@ -77,7 +78,7 @@ pub use overtaken::{Changed, Overtaken};
 pub use page::Sight;
 pub use person::Person;
 pub use questions::Ask;
-pub use routes::router;
+pub use routes::{person, router};
 pub use share::SharedPages;
 pub use sources::{For, Kept, KeptFrom, NewMemo, Origin};
 pub use text::links;
@@ -165,13 +166,13 @@ impl Own {
     }
 
     fn person(&self) -> Option<Uuid> {
-        *self.person.read().unwrap_or_else(PoisonError::into_inner)
+        *self.person.read()
     }
 
     async fn belongs_to(&self, person: Uuid) -> Result<()> {
         if self.person() != Some(person) {
             sqlx::query("update this_wiki set person = $1").bind(person).execute(&self.pool).await?;
-            *self.person.write().unwrap_or_else(PoisonError::into_inner) = Some(person);
+            *self.person.write() = Some(person);
         }
         Ok(())
     }

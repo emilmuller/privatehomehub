@@ -4,11 +4,11 @@ use std::{
     collections::BTreeMap,
     io::{self, Read, Seek, SeekFrom},
     ops::Range,
-    sync::{Arc, Condvar, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
-use crate::lock;
+use parking_lot::{Condvar, Mutex};
 
 const CHUNK: u64 = 512 << 10;
 /// How many chunks are read ahead, and how many are kept that were played already.
@@ -67,17 +67,17 @@ impl Lines {
 
     /// What went wrong, for as long as it does. It is tried again and again.
     pub fn trouble(&self) -> Option<String> {
-        lock(&self.state).trouble.clone()
+        self.state.lock().trouble.clone()
     }
 
     pub fn stop(&self) {
-        lock(&self.state).stopped = true;
+        self.state.lock().stopped = true;
         self.changed.notify_all();
     }
 
     /// From here on, chunks are read ahead.
     pub fn play_from(&self, place: u64) {
-        let mut state = lock(&self.state);
+        let mut state = self.state.lock();
         if state.now != place / CHUNK {
             state.now = place / CHUNK;
             let window = state.window();
@@ -89,7 +89,7 @@ impl Lines {
 
     /// Up to where everything is here, counted from what is played now.
     pub fn loaded(&self) -> u64 {
-        let state = lock(&self.state);
+        let state = self.state.lock();
         let mut next = state.now;
         while state.chunks.get(&next).is_some_and(Option::is_some) {
             next += 1;
@@ -101,7 +101,7 @@ impl Lines {
     pub fn read_ahead(&self) {
         loop {
             let next = {
-                let mut state = lock(&self.state);
+                let mut state = self.state.lock();
                 loop {
                     if state.stopped {
                         return;
@@ -110,7 +110,7 @@ impl Lines {
                     if let Some(next) = (state.now..end).find(|chunk| !state.chunks.contains_key(chunk)) {
                         break next;
                     }
-                    state = self.changed.wait(state).unwrap_or_else(|broken| broken.into_inner());
+                    self.changed.wait(&mut state);
                 }
             };
             if self.chunk(next).is_err() {
@@ -121,14 +121,14 @@ impl Lines {
 
     /// Only fails when everything stops.
     fn chunk(&self, chunk: u64) -> io::Result<Arc<[u8]>> {
-        let mut state = lock(&self.state);
+        let mut state = self.state.lock();
         loop {
             if state.stopped {
                 return Err(io::Error::other("nobody watches any more"));
             }
             match state.chunks.get(&chunk) {
                 Some(Some(data)) => return Ok(data.clone()),
-                Some(None) => state = self.changed.wait(state).unwrap_or_else(|broken| broken.into_inner()),
+                Some(None) => self.changed.wait(&mut state),
                 None => break,
             }
         }
@@ -143,22 +143,19 @@ impl Lines {
                 Err(error) => error.to_string(),
             };
             tries += 1;
-            let mut state = lock(&self.state);
+            let mut state = self.state.lock();
             if tries >= PATIENCE {
                 state.trouble = Some(wrong);
             }
             let wait = Duration::from_millis(250 << tries.min(4));
-            let (mut state, _) = self
-                .changed
-                .wait_timeout_while(state, wait, |state| !state.stopped)
-                .unwrap_or_else(|broken| broken.into_inner());
+            self.changed.wait_while_for(&mut state, |state| !state.stopped, wait);
             if state.stopped {
                 state.chunks.remove(&chunk);
                 return Err(io::Error::other("nobody watches any more"));
             }
         };
         let data: Arc<[u8]> = data.into();
-        let mut state = lock(&self.state);
+        let mut state = self.state.lock();
         state.trouble = None;
         state.chunks.insert(chunk, Some(data.clone()));
         self.changed.notify_all();

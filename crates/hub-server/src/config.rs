@@ -1,6 +1,6 @@
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use anyhow::Context;
@@ -170,6 +170,11 @@ impl Config {
         };
         let servers = if self.guests_only_here { Vec::new() } else { SERVERS.map(Into::into).to_vec() };
         ForGuests { key, relays, servers, page: self.guest_page.clone() }
+    }
+
+    /// Where the models are that the hub runs itself.
+    pub(crate) fn models(&self, data: &Path) -> PathBuf {
+        self.models.clone().unwrap_or_else(|| data.join("models"))
     }
 
     pub(crate) fn updates_from(&self) -> anyhow::Result<Source> {

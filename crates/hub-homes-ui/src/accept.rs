@@ -3,7 +3,7 @@ use std::{collections::HashSet, rc::Rc};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, failure, online};
+use hub_app::{Account, AskHub, failure};
 use hub_client::protocol::homes::{HomeLink, Homes, OtherHome};
 use hub_ui::{
     Asked, Button, FORM_PICTURE, Field, FormGroup, Icon, Notice, Tone, close_dialog, dialog_buttons, form_item,
@@ -82,17 +82,13 @@ impl Accept {
         let Some(link) = self.link.as_ref().filter(|_| !self.is_busy) else { return };
         (self.is_busy, self.trouble) = (true, None);
         let (session, link, find) = (Account::session(cx), link.to_string(), self.found.iter().copied().collect());
-        let call = online(cx, async move { session.connect_home(link, find).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok(home) => this.home = Some(home),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.connect_home(link, find).await }, |this, answer, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok(home) => this.home = Some(home),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

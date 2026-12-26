@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{
-    AccessChip, Account, Connected, Fact, IsFor, Loaded, Meant, ToConnect, failure, icon_on_plate, online,
+    AccessChip, Account, AskHub, Connected, Fact, IsFor, Loaded, Meant, ToConnect, failure, icon_on_plate,
     words::{ago, capital},
 };
 use hub_client::protocol::{
@@ -51,16 +51,12 @@ impl Websites {
         }
         self.trouble = None;
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.forget_website(id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if let Err(error) = answer {
-                    this.trouble = Some(failure(&error, cx));
-                    this.load(cx);
-                }
-                cx.notify();
-            })
+        cx.ask(async move { ai.forget_website(id).await }, |this, answer, cx| {
+            if let Err(error) = answer {
+                this.trouble = Some(failure(&error, cx));
+                this.load(cx);
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -162,16 +158,12 @@ impl Options {
 
     fn change(&mut self, change: ChangeWebsite, cx: &mut Context<Self>) {
         let (ai, id) = (Account::session(cx).ai(), self.website.id);
-        let answer = online(cx, async move { ai.change_website(id, &change).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(website) => (this.website, this.trouble) = (website, None),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { ai.change_website(id, &change).await }, |this, answer, cx| {
+            match answer {
+                Ok(website) => (this.website, this.trouble) = (website, None),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

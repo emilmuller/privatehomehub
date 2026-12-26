@@ -83,6 +83,7 @@ if-addrs.workspace = true
 interprocess.workspace = true
 jiff.workspace = true
 mdns-sd.workspace = true
+parking_lot.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true

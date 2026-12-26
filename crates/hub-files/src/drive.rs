@@ -11,7 +11,7 @@ use std::{
     fmt,
     io::SeekFrom,
     pin::Pin,
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
@@ -40,6 +40,7 @@ use hub_protocol::{Audience, Destination, FileKind, NewFolder, NewUpload, photos
 use hub_web::{ApiError, Area, Gate, OutsideApp};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::ToSqlx;
+use parking_lot::Mutex;
 use uuid::Uuid;
 use xmltree::Element;
 
@@ -115,11 +116,11 @@ pub(crate) struct Shared {
 
 impl Shared {
     fn locks_of(&self, audience: Uuid) -> Box<MemLs> {
-        self.locks.lock().unwrap_or_else(PoisonError::into_inner).entry(audience).or_insert_with(MemLs::new).clone()
+        self.locks.lock().entry(audience).or_insert_with(MemLs::new).clone()
     }
 
-    fn clutter(&self) -> std::sync::MutexGuard<'_, HashMap<(Folder, String), Clutter>> {
-        self.clutter.lock().unwrap_or_else(PoisonError::into_inner)
+    fn clutter(&self) -> parking_lot::MutexGuard<'_, HashMap<(Folder, String), Clutter>> {
+        self.clutter.lock()
     }
 }
 
@@ -899,7 +900,7 @@ impl DavFile for Reading {
     fn read_bytes(&mut self, count: usize) -> FsFuture<'_, Bytes> {
         Box::pin(async move {
             while self.waiting.is_empty() && self.at < self.about.len {
-                let stream = self.stream.get_mut().unwrap_or_else(PoisonError::into_inner);
+                let stream = self.stream.get_mut();
                 if stream.is_none() {
                     let range = self.at..self.about.len;
                     *stream =

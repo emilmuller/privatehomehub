@@ -3,7 +3,7 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, can_undo, failure, online, seen_by_means, visible_to};
+use hub_app::{Account, AskHub, can_undo, failure, seen_by_means, visible_to};
 use hub_client::{
     Session,
     protocol::{
@@ -85,15 +85,15 @@ impl Form {
         (self.busy, self.trouble) = (true, None);
         let (session, before) = (Account::session(cx), self.before.clone());
         let id = before.as_ref().map(|request| request.id);
-        let answer = online(cx, async move {
-            match id {
-                Some(id) => session.change_feature(id, &written).await,
-                None => session.add_feature(&written).await,
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                match id {
+                    Some(id) => session.change_feature(id, &written).await,
+                    None => session.add_feature(&written).await,
+                }
+            },
+            |this, answer, window, cx| {
                 this.busy = false;
                 match answer {
                     Ok(now) => {
@@ -107,8 +107,8 @@ impl Form {
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            });
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

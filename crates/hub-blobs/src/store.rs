@@ -3,12 +3,13 @@ use std::{
     ops::Range,
     path::PathBuf,
     pin::pin,
-    sync::{Arc, PoisonError, RwLock},
+    sync::Arc,
     time::Duration,
 };
 
 use bytes::Bytes;
 use futures::{Stream, StreamExt, TryStreamExt};
+use parking_lot::RwLock;
 use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
 
@@ -141,11 +142,11 @@ impl Store {
     }
 
     fn main(&self) -> Spot {
-        self.0.places.read().unwrap_or_else(PoisonError::into_inner).main.clone()
+        self.0.places.read().main.clone()
     }
 
     fn leaving(&self) -> Option<Spot> {
-        self.0.places.read().unwrap_or_else(PoisonError::into_inner).leaving.clone()
+        self.0.places.read().leaving.clone()
     }
 
     /// Whether reading everything again costs nothing.
@@ -199,7 +200,7 @@ impl Store {
     /// read all the time. While that is going on, the only other place to move to is back.
     pub async fn move_to(&self, config: &PlaceConfig) -> Result<()> {
         let main = quick(config).await?.into();
-        let mut places = self.0.places.write().unwrap_or_else(PoisonError::into_inner);
+        let mut places = self.0.places.write();
         let before = std::mem::replace(&mut places.main, main);
         places.leaving = Some(before);
         Ok(())
@@ -212,7 +213,7 @@ impl Store {
         // One that a new move has made pointless must be over before the next begins.
         let _only_one = self.0.carrying.lock().await;
         let (old, new) = {
-            let places = self.0.places.read().unwrap_or_else(PoisonError::into_inner);
+            let places = self.0.places.read();
             let Some(old) = places.leaving.clone() else { return Ok(0) };
             (old, places.main.clone())
         };
@@ -253,7 +254,7 @@ impl Store {
                 }
                 old.place.delete(&path(id)).await?;
             }
-            let mut places = self.0.places.write().unwrap_or_else(PoisonError::into_inner);
+            let mut places = self.0.places.write();
             places.leaving.take_if(|leaving| Arc::ptr_eq(&leaving.writers, &old.writers));
             return Ok(damaged.len());
         }
