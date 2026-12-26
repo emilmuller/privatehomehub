@@ -1,11 +1,15 @@
 //! Pages as Markdown, the way people and other programs read and change them.
 //!
 //! A page is a list of lines. A footnote behind a line says where it is known from. The texts of the footnotes stand at the
-//! end and are made anew every time, so whatever somebody writes there does not count.
+//! end and are made anew every time, so whatever somebody writes there does not count. A block of code is one line, however
+//! long it is, because no part of it means anything alone.
 
 use std::collections::BTreeSet;
 
-use hub_protocol::wiki::with_notes;
+use hub_protocol::{
+    wiki::with_notes,
+    wiki_data::{LiveBlock, Shows, closes, fence, live_values},
+};
 use markdown::{ParseOptions, mdast::Node};
 
 /// A line of a page as somebody wrote it.
@@ -32,26 +36,66 @@ pub fn heading(text: &str) -> Option<usize> {
 pub fn read(text: &str) -> Vec<Written> {
     let mut lines: Vec<Written> = Vec::new();
     let mut gap = false;
-    let mut in_code = false;
-    for line in text.lines() {
+    let mut all = text.lines();
+    while let Some(line) = all.next() {
         let line = line.trim_end();
         if line.is_empty() {
             gap = true;
             continue;
         }
-        if !in_code && is_definition(line) {
+        if is_definition(line) {
             continue;
         }
-        if line.trim_start().starts_with("```") {
-            in_code = !in_code;
+        let is_apart = gap && !lines.is_empty();
+        if let Some(signs) = fence(line) {
+            lines.push(Written { text: block(line, signs, &mut all), gap: is_apart, notes: Vec::new() });
+            gap = false;
+            continue;
         }
         let (text, notes) = without_notes(line);
         if !text.trim().is_empty() {
-            lines.push(Written { text, gap: gap && !lines.is_empty(), notes });
+            lines.push(Written { text, gap: is_apart, notes });
             gap = false;
+        } else if let Some(block) = lines.last_mut().filter(|before| is_code(&before.text)) {
+            // There is no room for them behind the last line of code, so they stand below it.
+            let new: Vec<u32> = notes.into_iter().filter(|note| !block.notes.contains(note)).collect();
+            block.notes.extend(new);
         }
     }
     lines
+}
+
+/// A block of code with the line that begins it, up to the one that ends it.
+fn block<'a>(first: &str, signs: (char, usize), rest: &mut impl Iterator<Item = &'a str>) -> String {
+    let mut text = first.to_owned();
+    let mut is_closed = false;
+    while !is_closed && let Some(line) = rest.next() {
+        text.push('\n');
+        text += line.trim_end();
+        is_closed = closes(line, signs);
+    }
+    if !is_closed {
+        // Otherwise what comes next on the page would be code as well.
+        let (sign, count) = signs;
+        text = format!("{}\n{}", text.trim_end(), sign.to_string().repeat(count));
+    }
+    text
+}
+
+/// Whether the line is a block of code. Nothing in it is a link or the name of something.
+pub fn is_code(line: &str) -> bool {
+    fence(line).is_some()
+}
+
+/// The text without what it shows from the databases, which is a query and not something to read.
+pub fn without_values(line: &str) -> String {
+    let mut text = String::with_capacity(line.len());
+    let mut done = 0;
+    for (at, _) in live_values(line) {
+        text += &line[done..at.start];
+        done = at.end;
+    }
+    text + &line[done..]
 }
 
 /// `[^1]: where it is known from`
@@ -219,6 +263,10 @@ fn pair(before: &[Written], next: usize, gone: &mut Vec<usize>, new: &mut Vec<Wr
 
 /// What a text links to, written as `[[name]]` or `[[name|other words]]`.
 pub fn links(text: &str) -> BTreeSet<String> {
+    if is_code(text) {
+        return BTreeSet::new();
+    }
+    let text = without_values(text);
     let inside = text.split("[[").skip(1).filter_map(|rest| rest.split_once("]]").map(|(inside, _)| inside));
     let names = inside.map(|inside| inside.split('|').next().unwrap_or_default().trim());
     names.filter(|name| !name.is_empty() && name.len() <= 120 && !name.contains('\n')).map(str::to_owned).collect()
@@ -246,6 +294,15 @@ pub fn without_links(text: &str) -> String {
 
 /// A line without any signs, for where it stands alone. A row of a table is its cells beside each other.
 pub fn plain(line: &str) -> String {
+    if let Some(block) = LiveBlock::read(line) {
+        let shows = match block.shows {
+            _ if !block.is_query() => "Live content",
+            Shows::Table => "Live table",
+            Shows::List => "Live list",
+            Shows::Line | Shows::Bar | Shows::Donut => "Live chart",
+        };
+        return format!("{shows}: {}", block.code.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
     let line = without_links(line);
     if let Some(row) = line.trim().strip_prefix('|') {
         let cells = row.split('|').map(str::trim);
@@ -298,6 +355,50 @@ Size 38 since the autumn. [^1][^2]
         assert!(lines[3].gap && !lines[4].gap);
         let definitions = ["“38 now”, Anna, 3 October 2026", "An invoice", "Anna"].map(str::to_owned);
         assert_eq!(write(&lines, &definitions), PAGE);
+    }
+
+    #[test]
+    fn a_block_of_code_is_one_line() {
+        let page = "\
+How it is done: [^1]
+```live
+select day
+
+from boiler_services
+[^1]: is no footnote here
+```
+[^2]
+Below it
+
+~~~text
+```
+~~~
+
+[^1]: A letter
+[^2]: Another one
+";
+        let lines = read(page);
+        let texts: Vec<_> = lines.iter().map(|line| (line.text.as_str(), line.gap, &line.notes[..])).collect();
+        assert_eq!(
+            texts,
+            [
+                ("How it is done:", false, &[1][..]),
+                (
+                    "```live\nselect day\n\nfrom boiler_services\n[^1]: is no footnote here\n```",
+                    false,
+                    &[2][..]
+                ),
+                ("Below it", false, &[][..]),
+                ("~~~text\n```\n~~~", true, &[][..]),
+            ]
+        );
+        assert_eq!(write(&lines, &["A letter", "Another one"].map(str::to_owned)), page);
+        // Whoever forgets its end still gets a page that others can read.
+        assert_eq!(read("```live\nselect 1\n\n")[0].text, "```live\nselect 1\n```");
+
+        assert_eq!(links("```\n[[Emma]]\n```"), BTreeSet::new());
+        let line = "Due `= '[[Leo]]'` for [[Emma]]";
+        assert_eq!((links(line).into_iter().collect::<Vec<_>>(), without_values(line)), (vec!["Emma".into()], "Due  for [[Emma]]".into()));
     }
 
     /// Does what the changes say, as somebody would who has only them.
@@ -357,6 +458,7 @@ Size 38 since the autumn. [^1][^2]
             ("| E04 | Too little *water* | 1.5 bar |", "E04, Too little *water*, 1.5 bar"),
             ("|---|:-:|", ""),
             ("Costs 2 * 3 kr", "Costs 2 * 3 kr"),
+            ("```live bar\nselect year,\n  sum(paid) from bills\n```", "Live chart: select year, sum(paid) from bills"),
         ] {
             assert_eq!(plain(line), words);
         }

@@ -32,6 +32,7 @@ mod space;
 mod start_by_itself;
 mod throttle;
 mod trial;
+mod wiki_data;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -401,6 +402,7 @@ impl Hub {
             pretend: config.mail_service.clone(),
         })?;
         wikis.add_topics(Arc::new(mail.clone()));
+        wikis.show_data(Arc::new(wiki_data::OnPages(screens.clone())));
         let posts = Posts::open(
             databases.posts.clone(),
             databases.home.clone(),

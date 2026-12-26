@@ -53,6 +53,7 @@ mod talk;
 pub mod updates;
 pub mod weather;
 pub mod wiki;
+pub mod wiki_data;
 
 pub use audience::{Audience, Circle, EditCircle, NewCircle, NoAudience};
 pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};

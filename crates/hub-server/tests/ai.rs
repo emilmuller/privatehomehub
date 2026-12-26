@@ -1567,7 +1567,7 @@ async fn what_somebody_asks_for_becomes_an_instruction() {
     assert!(answer.last().contains("Remembered as "), "{}", answer.last());
     let page = all().await.unwrap();
     assert_eq!((page.lines.len(), page.lines[0].text.as_str()), (1, "Answer Emil in French"));
-    assert_eq!((page.sources[0].kind.as_str(), page.sources[0].by.as_deref()), ("memo", Some("Emil")));
+    assert_eq!((page.sources[0].kind.as_str(), page.sources[0].by.as_deref()), ("memo", Some("Emil Müller")));
     let first = tell("Thanks").await;
     assert!(Seen::text(&first.messages()[0]).contains("Answer Emil in French"));
     assert!(anna.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap().is_none());

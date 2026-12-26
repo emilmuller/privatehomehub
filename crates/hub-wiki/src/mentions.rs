@@ -5,7 +5,7 @@ use std::{collections::HashMap, ops::Range};
 use hub_search::Folded;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::{page::PageRow, text::heading};
+use crate::{page::PageRow, text::{heading, is_code}};
 
 /// Shorter names are too often something else.
 const SHORTEST: usize = 3;
@@ -57,11 +57,8 @@ impl<T: Copy> Names<T> {
 
     /// The names in each of these lines, which are one page in their order. Not in headings, links and code.
     pub fn in_lines<'a>(&self, lines: impl IntoIterator<Item = &'a str>) -> Vec<Vec<Mention<T>>> {
-        let mut is_code = false;
         let in_line = |line: &str| {
-            let is_fence = line.trim_start().starts_with("```");
-            let is_prose = !is_code && !is_fence && heading(line).is_none();
-            is_code ^= is_fence;
+            let is_prose = !is_code(line) && heading(line).is_none();
             if is_prose { self.in_line(line) } else { Vec::new() }
         };
         lines.into_iter().map(in_line).collect()
