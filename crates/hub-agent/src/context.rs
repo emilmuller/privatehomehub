@@ -218,7 +218,7 @@ const IMAGE_TOKENS: usize = 1600;
 
 /// Stands where a picture was, for a model that can't look at any.
 const UNSEEN: &str = "[There is a picture here, but this model can't look at pictures. If it matters, say so and that \
-another model can, which somebody can choose at the top of the chat]";
+another model can, which someone can choose at the top of the chat]";
 
 /// What a list says that has nothing in it.
 pub const NONE: &str = "None yet.";
