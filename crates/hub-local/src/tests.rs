@@ -192,20 +192,32 @@ async fn it_finds_its_way_around() {
 }
 
 #[tokio::test]
-async fn it_reads_long_files_in_parts_and_learns_the_rules_on_the_way() {
+async fn steps_at_a_file_bring_the_rules_for_it() {
     let here = computer();
     here.put("AGENTS.md", "For everything");
     here.put("app/AGENTS.md", "Only tabs here");
+    for (name, input) in
+        [("write_file", json!({ "path": "app/a.txt", "text": "a" })), ("read_file", json!({ "path": "app/a.txt" }))]
+    {
+        let result = here.step("", name, input).await.unwrap();
+        let rules: Vec<_> = result.rules.iter().map(|rules| (&*rules.path, &*rules.text)).collect();
+        assert_eq!(rules, [("app/AGENTS.md", "Only tabs here")], "{name}");
+    }
+    here.put("b.txt", "b");
+    assert_eq!(here.step("", "read_file", json!({ "path": "b.txt" })).await.unwrap().rules, []);
+}
+
+#[tokio::test]
+async fn it_reads_long_files_in_parts() {
+    let here = computer();
     here.put("app/long.txt", &(1..=9000).map(|line| format!("line {line}\n")).collect::<String>());
     let first = here.does("read_file", json!({ "path": "app/long.txt" })).await.unwrap();
     assert!(first.starts_with("1\tline 1\n2\t") && first.len() < 30_000, "{}", first.len());
-    assert!(first.contains("[Rules for everything in app, from app/AGENTS.md:]\nOnly tabs here"));
-    assert!(!first.contains("For everything"));
     let next: usize =
         first.split("Continue with from_line ").nth(1).unwrap().split(']').next().unwrap().parse().unwrap();
     let second =
         here.does("read_file", json!({ "path": "app/long.txt", "from_line": next, "lines": 1 })).await.unwrap();
-    assert!(second.starts_with(&format!("{next}\tline {next}\n[")) && !second.contains("Only tabs"), "{second}");
+    assert!(second.starts_with(&format!("{next}\tline {next}\n[")), "{second}");
     assert!(
         here.does("read_file", json!({ "path": "app/long.txt", "from_line": 9001 }))
             .await

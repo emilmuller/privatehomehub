@@ -811,7 +811,17 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::Folder { .. }), _) => return Err(ApiError::bad_request("Choose a folder")),
         (Some(WaitsFor::Preview { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
         (Some(WaitsFor::Preview { .. }), _) => return Err(ApiError::bad_request("Apply or discard this change")),
-        (Some(WaitsFor::TakeOver { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
+        (
+            Some(WaitsFor::TakeOver { .. } | WaitsFor::Connect { .. }),
+            Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. },
+        ) => {}
+        (Some(WaitsFor::Form { form }), Answer::Filled { answers }) => {
+            if let Some(field) = form.missing(answers) {
+                return Err(ApiError::bad_request(format!("Fill in “{field}”")));
+            }
+        }
+        (Some(WaitsFor::Form { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
+        (Some(WaitsFor::Form { .. }), _) => return Err(ApiError::bad_request("Fill in the form or choose Skip")),
         // It is one question for everything that needs the same sign-in, so one answer is enough.
         (Some(WaitsFor::SignIn(sign_in)), Answer::Deny { .. }) if !sign_in.site.is_empty() => {
             mine.account.stay_out(&sign_in.site, &answer).await?;

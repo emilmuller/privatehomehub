@@ -20,6 +20,7 @@ use crate::{
     commands::{Commands, Tell, cannot_start},
     desk::Desk,
     files::{self, Place},
+    folder::rules_at,
     folders::Folders,
     history::{self, History},
     lock,
@@ -77,6 +78,10 @@ impl Tools {
         let desk = self.desk(call.conversation);
         let (step, answer) = (Step { conversation: call.conversation, call: call.call }, call.answer);
         let (input, in_sandbox) = (call.input, call.in_sandbox);
+        // These are about one file, and the project may want something for that one.
+        let about = matches!(call.name.as_str(), "read_file" | "write_file" | "edit_file")
+            .then(|| input["path"].as_str().map(str::to_owned))
+            .flatten();
         let work: fn(&Place, serde_json::Value) -> Outcome = match call.name.as_str() {
             "list_files" => |here, input| files::list(here, &read(input)?),
             "read_file" => |here, input| files::read(here, &read(input)?),
@@ -106,8 +111,11 @@ impl Tools {
         };
         // Files can take a while, so they are not for the threads that everything else runs on.
         let (history, conversation, here) = (self.history.clone(), step.conversation, folder.to_owned());
-        let work =
-            move || work(&Place { folder: &here, desk: &desk, history: history.as_deref(), step, answer }, input);
+        let work = move || {
+            let result = work(&Place { folder: &here, desk: &desk, history: history.as_deref(), step, answer }, input)?;
+            let rules = about.map(|path| rules_at(&here, &path)).unwrap_or_default();
+            Ok::<_, String>(ComputerResult { rules, ..result })
+        };
         let result = tokio::task::spawn_blocking(work).await.map_err(|error| error.to_string())??;
         if !result.changes.is_empty() {
             self.pages.changed(conversation, folder).await;
@@ -145,7 +153,7 @@ impl Tools {
                 pictures = pictures_among(folder, &changes);
             }
         }
-        Ok(ComputerResult { output, failed, changes, pictures, is_all_own: false })
+        Ok(ComputerResult { output, failed, changes, pictures, ..Default::default() })
     }
 
     /// In a sandbox it only reaches the folder, so nobody had to allow it.

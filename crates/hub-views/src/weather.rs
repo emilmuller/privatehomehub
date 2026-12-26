@@ -1,9 +1,16 @@
 //! What the weather is like, in words: what comes in the next hours, and everything that is known about a moment.
+//! [`Track`] is the way through all hours of a forecast, and says what the sky looks like on it.
 
 use hub_dates::{is_dark, night_lights, sun_on};
-use hub_protocol::weather::{Forecast, More, Sea, Sky, SunDay, Turn, Warning, WeatherHour};
+use hub_protocol::weather::{Conditions, Forecast, LaterDay, More, Sea, Sky, SunDay, Turn, Warning, WeatherHour};
 use hub_words::Region;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
+
+mod sky;
+mod track;
+
+pub use sky::{in_the_sky, with_radar};
+pub use track::{HOUR, Step, Track, seconds, timestamp};
 
 /// In percent. Below that, thunder hardly ever comes.
 const THUNDER: f64 = 10.;
@@ -20,6 +27,23 @@ pub struct Clock<'a> {
 impl Clock<'_> {
     pub fn time(&self, moment: Timestamp) -> String {
         self.region.time(self.zone.to_datetime(moment).time())
+    }
+}
+
+/// The name of the icon of a sky, one of `hub-icons`.
+pub fn icon(sky: Conditions, night: bool) -> &'static str {
+    match sky.kind {
+        Sky::Rain | Sky::Sleet | Sky::Snow if sky.thunder => "storm",
+        Sky::Clear if night => "moon",
+        Sky::Clear => "sun",
+        Sky::Fair | Sky::PartlyCloudy if night => "weather-night",
+        Sky::Fair | Sky::PartlyCloudy => "weather",
+        Sky::Cloudy => "cloud",
+        Sky::Fog => "fog",
+        Sky::Rain if sky.showers && !night => "showers",
+        Sky::Rain => "rain",
+        Sky::Sleet => "sleet",
+        Sky::Snow => "snowfall",
     }
 }
 
@@ -269,9 +293,78 @@ pub fn about(hour: &WeatherHour, clock: Clock) -> String {
     lines.join("\n")
 }
 
+/// The same about a day of the next weeks, of which nobody knows much.
+pub fn about_later(day: &LaterDay, today: Date, region: &Region) -> String {
+    let degrees = |celsius| region.temperature(celsius);
+    let name = if day.day == today { "Today".into() } else { day.day.strftime("%A %-d %B").to_string() };
+    let mut lines = vec![name, format!("{} to {}", degrees(day.low), degrees(day.high))];
+    lines.push(format!("80 % chance of {} to {}", degrees(day.range.0), degrees(day.range.1)));
+    let chance = day.chance.map(|chance| format!("{chance:.0} % chance of precipitation"));
+    let amount = (day.precipitation >= 0.05).then(|| millimetres(day.precipitation));
+    let falls: Vec<_> = amount.into_iter().chain(chance).collect();
+    if !falls.is_empty() {
+        lines.push(falls.join(", "));
+    }
+    lines.extend(
+        day.frost.filter(|frost| (5. ..95.).contains(frost)).map(|frost| format!("{frost:.0} % chance of frost")),
+    );
+    lines.join("\n")
+}
+
+/// The weather right now, for a widget or a line in a list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Now {
+    pub sky: Conditions,
+    pub is_night: bool,
+    pub degrees: String,
+    /// When it turns, or else what it is like.
+    pub said: String,
+    /// Such as `High 4°  Low −2°`.
+    pub today: Option<String>,
+}
+
+impl Now {
+    pub fn of(forecast: &Forecast, now: Timestamp, clock: Clock) -> Option<Self> {
+        let hour = forecast.at(now)?;
+        let degrees = |celsius| clock.region.temperature(celsius);
+        let today = clock.zone.to_datetime(now).date();
+        let today = forecast.days.iter().find(|day| day.day == today);
+        let coming = coming(forecast, now, clock).unwrap_or_default();
+        let coming = coming.trim_end_matches('.');
+        Some(Self {
+            sky: hour.sky,
+            is_night: hour.night,
+            degrees: degrees(hour.temperature),
+            said: if coming.is_empty() { hour.sky.words().to_owned() } else { coming.to_owned() },
+            today: today.map(|day| format!("High {}  Low {}", degrees(day.high), degrees(day.low))),
+        })
+    }
+}
+
+/// `Now, 14:05`, or `Now, 14:05 local time` for a place where the clocks say something else than in `here`.
+pub fn right_now(now: Timestamp, clock: Clock, here: &TimeZone) -> String {
+    let is_elsewhere = clock.zone.to_offset(now) != here.to_offset(now);
+    format!("Now, {}{}", clock.time(now), if is_elsewhere { " local time" } else { "" })
+}
+
+/// The day and the time that are shown, such as `Tomorrow, 14:00` or `Friday 1 January, 13:00 to 19:00`.
+pub fn when(at: Timestamp, hour: &WeatherHour, now: Timestamp, clock: Clock) -> String {
+    let (day, today) = (clock.zone.to_datetime(at).date(), clock.zone.to_datetime(now).date());
+    let day = match today.until(day).map_or(0, |ahead| ahead.get_days()) {
+        0 => "Today".into(),
+        1 => "Tomorrow".into(),
+        -1 => "Yesterday".into(),
+        _ => day.strftime("%A %-d %B").to_string(),
+    };
+    match hour.hours {
+        1 => format!("{day}, {}", clock.time(hour.from)),
+        _ => format!("{day}, {} to {}", clock.time(hour.from), clock.time(hour.until())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use hub_protocol::weather::{Conditions, Soon, Strength};
+    use hub_protocol::weather::{Soon, Strength};
     use jiff::SignedDuration;
 
     use super::*;
@@ -315,5 +408,20 @@ mod tests {
         };
         assert_eq!(seen(&[true, false, false], &[0., 0., 0., 0.6, 0.6]), "Snow starts in 15 min.");
         assert_eq!(seen(&[true, false, false, false], &[0.4, 0.4, 0., 0., 0.]), "Stops in 10 min.");
+    }
+    #[test]
+    fn a_moment_says_which_day_it_is_on() {
+        let now: Timestamp = "2026-12-23T18:20:00Z".parse().unwrap();
+        let say = |ahead: i64, hours: u8| {
+            let from = "2026-12-23T18:00:00Z".parse::<Timestamp>().unwrap() + SignedDuration::from_hours(ahead);
+            let hour = WeatherHour::new(from, hours, Sky::Cloudy, 0.);
+            at(now, |now, clock| when(from, &hour, now, clock))
+        };
+        assert_eq!(say(1, 1), "Today, 19:00");
+        assert_eq!(say(6, 1), "Tomorrow, 00:00");
+        assert_eq!(say(66, 6), "Saturday 26 December, 12:00 to 18:00");
+        let elsewhere = TimeZone::fixed(jiff::tz::offset(1));
+        assert_eq!(at(now, |now, clock| right_now(now, clock, &TimeZone::UTC)), "Now, 18:20");
+        assert_eq!(at(now, |now, clock| right_now(now, clock, &elsewhere)), "Now, 18:20 local time");
     }
 }

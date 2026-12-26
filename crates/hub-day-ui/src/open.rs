@@ -6,7 +6,7 @@ use hub_app::{Account, go_to, go_to_part, go_to_screen, online, show, thing as t
 use hub_calendar_ui::{open_event_of, show_day};
 use hub_client::protocol::notices::{Thing, ThingKind};
 use hub_features_ui::{open_by_id, open_from_home};
-use hub_files_ui::BACKUPS;
+use hub_files_ui::{BACKUPS, open_by_id as open_file};
 use hub_mail_ui::{open_draft, show_place, show_thread};
 use hub_messages_ui::show_message;
 use hub_weather_ui::WEATHER;
@@ -73,7 +73,7 @@ fn open_window(thing: &Thing, cx: &mut App) {
         (ThingKind::Contacts, _) => go_to_part("people", "Contacts", cx),
         (ThingKind::Wiki, _) if id.is_empty() => go_to("wiki", cx),
         (ThingKind::Wiki, _) => show_key(&format!("wiki:page/{id}"), cx),
-        (ThingKind::File, _) => show_key(&format!("photos:{id}"), cx),
+        (ThingKind::File, Some(file)) => open_file(file, cx),
         (ThingKind::Person, _) => show_key(&format!("people:{id}"), cx),
         (ThingKind::Post, _) => show_key(&format!("posts:{id}"), cx),
         (ThingKind::Chat, _) => show_key(&format!("{}:{id}", hub_chat_ui::ASSISTANT.id), cx),

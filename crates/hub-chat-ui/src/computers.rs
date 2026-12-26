@@ -19,6 +19,7 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Card, CodeField, Copyable, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog,
     on_off, open_dialog, page, row, section, smooth,
 };
+use hub_views::conversations::{programs_in_short, system_name};
 use uuid::Uuid;
 
 use crate::{
@@ -145,7 +146,7 @@ impl Computers {
         if !computer.about.is_shared {
             words.push(format!("To use it, turn on “{SHARE}” there"));
         }
-        words.extend(Some(shown(&computer.about.programs)).filter(|programs| !programs.is_empty()));
+        words.extend(Some(programs_in_short(&computer.about.programs)).filter(|programs| !programs.is_empty()));
         words.retain(|word| !word.is_empty());
         let color = if computer.is_on { c.accent_text } else { c.text_tertiary };
         // The app there is a device like any other. The helper is only for this.
@@ -171,7 +172,7 @@ impl Computers {
                 .primary()
                 .on_click(cx.listener(move |_, _, window, cx| connect(&one, window, cx)));
             let front = Icon::Laptop.size(px(24.)).text_color(color);
-            let words = format!("{}, ready to connect", system(&computer.platform));
+            let words = format!("{}, ready to connect", system_name(&computer.platform));
             row(front, computer.name.clone(), words, vec![connect.into_any_element()], index == 0, cx)
         });
         let rows = rows.collect::<Vec<_>>();
@@ -189,25 +190,6 @@ impl Computers {
         let rows = (!rows.is_empty()).then(|| Card::new().flush().children(rows));
         let all = section("Add a computer", words, cx);
         Some(all.child(smooth("found").children(rows)).children(command).into_any_element())
-    }
-}
-
-/// Such as `Xcode 26.2, swift, git`. Only what says what the computer is good for.
-fn shown(programs: &[String]) -> String {
-    const TELLING: [&str; 14] = [
-        "swift", "flutter", "adb", "node", "bun", "python3", "cargo", "go", "java", "dotnet", "docker", "godot",
-        "blender", "git",
-    ];
-    let is_telling = |program: &&String| program.starts_with("Xcode") || TELLING.contains(&program.as_str());
-    programs.iter().filter(is_telling).cloned().collect::<Vec<_>>().join(", ")
-}
-
-fn system(platform: &str) -> &str {
-    match platform {
-        "windows" => "Windows",
-        "macos" => "Mac",
-        "linux" => "Linux",
-        other => other,
     }
 }
 

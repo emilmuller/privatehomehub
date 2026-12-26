@@ -9,12 +9,10 @@ use std::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui_kit::{Image, ImageFormat, SharedString};
 use hub_app::for_a_moment;
-use hub_client::{Error, Session, protocol::ai::Content};
+use hub_client::protocol::ai::Content;
+use hub_views::conversation::begin::{is_picture, picture_type};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
-
-/// What the largest models accept. Larger pictures go along as files.
-const LARGEST_PICTURE: u64 = 5_000_000;
 
 #[derive(Debug, Clone)]
 pub enum Attached {
@@ -82,20 +80,9 @@ impl Attached {
     }
 }
 
-/// Whether models can look at it as it is.
-pub fn is_picture(name: &str, size: u64) -> bool {
-    format_of(Path::new(name)).is_some() && size <= LARGEST_PICTURE
-}
-
 /// What kind of picture it is, if models can look at that kind.
 pub fn format_of(path: &Path) -> Option<ImageFormat> {
-    match path.extension()?.to_str()?.to_lowercase().as_str() {
-        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
-        "png" => Some(ImageFormat::Png),
-        "gif" => Some(ImageFormat::Gif),
-        "webp" => Some(ImageFormat::Webp),
-        _ => None,
-    }
+    ImageFormat::from_mime_type(picture_type(path.file_name()?.to_str()?)?)
 }
 
 /// Reads files from this computer. Takes a moment.
@@ -135,14 +122,10 @@ pub fn pasted(image: &Image) -> Option<Found> {
     Some(Found::File(path))
 }
 
-/// Brings one to the hub, to where the originals of letters are.
-pub async fn upload(session: Session, path: PathBuf) -> Result<Uuid, Error> {
-    let place = session.papers_place().await?;
-    Ok(session.upload(&path, place.space, place.parent, |_| {}).await?.id)
-}
-
 #[cfg(test)]
 mod tests {
+    use hub_views::conversation::begin::LARGEST_PICTURE;
+
     use super::*;
 
     #[test]
