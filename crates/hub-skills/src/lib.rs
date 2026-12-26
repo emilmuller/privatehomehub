@@ -10,6 +10,7 @@
 //! there, and [`picked`] makes pages of it.
 
 mod fetch;
+mod included;
 mod leads;
 mod link;
 mod picked;
@@ -120,6 +121,8 @@ impl Skills {
         // Whoever copies a whole file begins with its first line.
         let found = if text.trim_start().starts_with("---") {
             Some((From::default(), read::text("", text)?))
+        } else if let Some(included) = included::at(text) {
+            Some(included?)
         } else {
             match link::read(text) {
                 Some(Place::Repository(at)) => Some(self.repository(&at).await?),
