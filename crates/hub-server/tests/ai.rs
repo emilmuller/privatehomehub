@@ -4760,11 +4760,21 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
         let told = ai.notifications().await.unwrap();
         told.into_iter().filter(|told| told.title == "Sign in to clinic.localhost?").collect::<Vec<_>>()
     };
+    // They hear of it right after the conversation has begun to wait.
+    let hears_of = async |many: usize| {
+        for _ in 0..100 {
+            if questions().await.len() >= many {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
 
     // Two jobs need the same sign-in. They hear of it once, and nothing begins before they say so.
     let (letter, (call, asked)) = begins("Read the letter at the clinic").await;
     let (hello, _) = begins("Say hello at the clinic").await;
     assert_eq!((asked.is_new, asked.their_part, asked.through.len()), (true, TheirPart::All, 0));
+    hears_of(1).await;
     let told = questions().await;
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(told[0].text.contains("Read the letter at the clinic") && told[0].urgent, "{told:?}");
@@ -4790,6 +4800,7 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
     let (chat, (call, asked)) = begins("Read the letter at the clinic").await;
     assert_eq!((asked.is_new, asked.their_part), (false, TheirPart::Approval));
     assert_eq!(asked.through, ["id.localhost"]);
+    hears_of(2).await;
     assert_eq!((questions().await.len(), clinic.requests.load(Ordering::SeqCst)), (2, 1));
     let page = ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap().id;
     let live = ai.browser(page).await.unwrap();
