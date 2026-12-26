@@ -120,6 +120,10 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_SIGN_IN_SERVICE", global = true, hide = true, value_name = "URL")]
     pub sign_in_service: Option<String>,
 
+    /// Look for issues at this address instead of at GitHub. It has to answer in the same way.
+    #[arg(long, env = "HOMEHUB_ISSUE_SERVICE", global = true, hide = true, value_name = "URL")]
+    pub issue_service: Option<String>,
+
     /// Use these mail servers, as `127.0.0.1:1143/127.0.0.1:1587`, for made-up addresses such as `me@post.example`, and
     /// without encryption. The first one speaks IMAP and the second one SMTP. All other mailboxes are where they really
     /// are.
@@ -191,6 +195,7 @@ impl Config {
             kept: _,
             weather_service,
             sign_in_service,
+            issue_service,
             mail_service,
             map,
         } = self;
@@ -215,6 +220,7 @@ impl Config {
         }
         arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
         arguments.extend(sign_in_service.iter().map(|address| format!("--sign-in-service={address}")));
+        arguments.extend(issue_service.iter().map(|address| format!("--issue-service={address}")));
         arguments.extend(mail_service.iter().map(|servers| format!("--mail-service={servers}")));
         arguments.extend(map.iter().map(|address| format!("--map={address}")));
         let switches = [

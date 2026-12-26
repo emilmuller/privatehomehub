@@ -17,6 +17,7 @@ mod detail;
 mod element;
 mod elsewhere;
 mod event;
+mod feature;
 mod find;
 mod house;
 mod hub;
@@ -66,7 +67,9 @@ pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words}
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
-pub use toolbox::{BROWSER, DATA, DESIGN, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
+pub use toolbox::{
+    BROWSER, DATA, DESIGN, FEATURES, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by,
+};
 pub use words::Words;
 
 use std::{
@@ -85,6 +88,7 @@ use hub_protocol::{
     ai::{Area, Autonomy, ConversationKind, WaitsFor},
     screens::Look,
 };
+use hub_words::{capital, listed};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -93,9 +97,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor, lock},
     books::{Extras, Origin, Talk},
-    deeds,
-    groups::listed,
-    hidden,
+    context, deeds, hidden,
     previews::Planned,
     saved::{self, Told},
     secrecy::Secrecy,
@@ -145,6 +147,14 @@ impl Work {
 
     pub fn secrecy(&self) -> Secrecy {
         lock(&self.secrecy).clone()
+    }
+
+    /// How many characters of a result there is room for, if it may have `longest`. Whoever steps in for the model has to be
+    /// able to read it as well.
+    pub async fn room(&self, longest: usize) -> sqlx::Result<usize> {
+        let line = self.account.line(&self.talk.shown).await?;
+        let room = line.iter().map(|one| context::room(&one.model) * 3 / 4).min();
+        Ok(room.map_or(longest, |room| longest.min(room)))
     }
 
     /// Whether it contains something that not everyone at home may know.
@@ -281,6 +291,9 @@ trait Job: Send + Sync + 'static {
     const CHANGES: bool = false;
     /// The app on the person's computer does it, one after another when something changes there.
     const IS_ON_THE_COMPUTER: bool = false;
+    /// So many characters of the result reach the AI. The rest is cut off, so a tool that can say more says itself what is
+    /// missing, see [`Work::room`].
+    const LONGEST: usize = 30_000;
 
     /// What the AI reads about it.
     fn about() -> String {
@@ -337,6 +350,7 @@ pub trait Tool: Send + Sync {
     fn name(&self) -> &'static str;
     fn changes(&self) -> bool;
     fn is_on_the_computer(&self) -> bool;
+    fn longest(&self) -> usize;
     fn is_offered(&self, talk: &Talk) -> bool;
     fn definition(&self) -> ToolDefinition;
     /// Empty when the input makes no sense.
@@ -458,6 +472,10 @@ impl<J: Job> Tool for Hidden<J> {
         J::IS_ON_THE_COMPUTER
     }
 
+    fn longest(&self) -> usize {
+        J::LONGEST
+    }
+
     fn is_offered(&self, talk: &Talk) -> bool {
         J::is_offered(talk)
     }
@@ -532,6 +550,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<page::WritePage>(),
         hidden::<detail::SaveDetail>(),
         hidden::<left_out::LeaveOut>(),
+        hidden::<feature::RequestFeature>(),
         hidden::<skill::SaveSkill>(),
         hidden::<skill::RemoveSkill>(),
         hidden::<piece::Show>(),
@@ -652,6 +671,7 @@ const IN_A_FOLDER: &[&str] = &[
     <page::WritePage as Job>::NAME,
     <project::SaveProject as Job>::NAME,
     <skill::SaveSkill as Job>::NAME,
+    <feature::RequestFeature as Job>::NAME,
     <ask::Notify as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
@@ -660,12 +680,14 @@ const IN_A_FOLDER: &[&str] = &[
 
 /// What the AI may always do for an idea of its own besides reading. Nobody has asked for it, so everything else is up to
 /// [`Job::UNASKED`], and to how much of that people want.
-const FOR_IDEAS: &[&str] = &[SUGGEST, REPORT, <memory::Remember as Job>::NAME, <script::RunScript as Job>::NAME];
+const FOR_IDEAS: &[&str] =
+    &[SUGGEST, REPORT, REQUEST_FEATURE, <memory::Remember as Job>::NAME, <script::RunScript as Job>::NAME];
 
 /// What is no change that people want to read about afterwards.
 const NO_DEEDS: &[&str] = &[
     SUGGEST,
     REPORT,
+    REQUEST_FEATURE,
     <memory::Remember as Job>::NAME,
     <script::RunScript as Job>::NAME,
     <ask::Notify as Job>::NAME,
@@ -708,6 +730,7 @@ pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
 
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
 pub const REPORT: &str = <suggest::Report as Job>::NAME;
+pub const REQUEST_FEATURE: &str = <feature::RequestFeature as Job>::NAME;
 
 /// The permission to write where everybody at home can read.
 pub const WRITE_HOME: &str = "home:write";
@@ -844,12 +867,6 @@ pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> 
         return Ok(Some(Request { keys: vec![], can_always: false, always: None, ..request }));
     }
     still_asks(work, request).await
-}
-
-/// Starts a text with a capital, for where it stands on its own.
-fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
 }
 
 /// The same request, unless everything that it asks for was allowed before.
@@ -1012,6 +1029,7 @@ mod tests {
         "change_files",
         "arrange_photos",
         "remember",
+        "request_feature",
         "write_page",
         "save_skill",
         "show",

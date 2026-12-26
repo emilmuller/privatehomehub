@@ -255,6 +255,7 @@ mod tests {
             urgent: true,
             conversation: None,
             repeats: true,
+            about: None,
             created_at: Timestamp::from_second(at).unwrap(),
             read,
         }

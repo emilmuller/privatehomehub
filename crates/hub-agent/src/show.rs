@@ -60,6 +60,21 @@ pub fn nothing_changed() -> String {
     )
 }
 
+/// Goes before what the AI should do about it.
+pub const NOT_NOTED: &str =
+    "This answer says that something can't be done here, but no feature request was added for it.";
+
+/// How the AI hears that it left out to write down what is missing.
+pub fn not_noted() -> String {
+    format!(
+        "{NOT_NOTED}\nIf this app or your tools lack something for it, open {} now and note it with {}. Then say in one \
+         short sentence that it is noted. If nothing would have to be built for it, say in one sentence what they can do \
+         instead. Leave out everything that you have already said.",
+        tools::FEATURES,
+        tools::REQUEST_FEATURE
+    )
+}
+
 /// How the AI hears that it has something to do now. `about` is everything that it needs to know.
 pub fn due(title: &str, about: &str) -> String {
     format!("{TASK}{title}{IS_DUE}{about}")
@@ -103,6 +118,9 @@ fn notice(text: &str) -> EntryBody {
     }
     if let Some(orders) = text.strip_prefix(NOTHING_CHANGED) {
         return folded(NOTHING_CHANGED.into(), orders.trim_start());
+    }
+    if let Some(orders) = text.strip_prefix(NOT_NOTED) {
+        return folded(NOT_NOTED.into(), orders.trim_start());
     }
     if let Some(news) = text.strip_prefix(COMPUTER) {
         let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));
@@ -231,7 +249,8 @@ mod tests {
         for (text, headline, rest) in [
             (due("New mail", "Its id is 1.\nSort it."), "Task “New mail” started", "Its id is 1.\nSort it."),
             (arrived("New email from Lars", "The car is ready."), "New email from Lars", "The car is ready."),
-            (report("Trains", "At 9."), "Helper “Trains” finished", "At 9."),
+            (report("Trains", Ending::Finished, "At 9."), "Helper “Trains” finished", "At 9."),
+            (report("Trains", Ending::Stopped, "By Kari."), "Helper “Trains” was stopped", "By Kari."),
         ] {
             let EntryBody::Notice { text, report } = notice(&text) else { panic!("{text}") };
             assert_eq!((&*text, report.as_deref()), (headline, Some(rest)));
