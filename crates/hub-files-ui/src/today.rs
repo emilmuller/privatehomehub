@@ -1,15 +1,18 @@
-//! The photo on Home.
+//! The photo of the day, as a widget and as the background.
 
-use std::{sync::Arc, time::Duration};
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, ClickEvent, Context, Corners, Entity, Pixels, SharedString, Size, Task, Window,
     black, canvas, div, linear_color_stop, linear_gradient, point, px, white,
 };
-use hub_app::{Account, Loaded, can_undo, did_not_work, failure, gone, online, show};
-use hub_client::protocol::{HomePhoto, HomePhotos, HomeReason, PreviewSize};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, Scene, StyledText, TILE_RADIUS, menu};
+use hub_app::{Account, HomeBackground, Loaded, can_undo, did_not_work, failure, gone, keep, on_change, online, show};
+use hub_client::{
+    Session,
+    protocol::{HomePhoto, HomePhotos, HomeReason, PreviewSize, WallPhoto, background::Background},
+};
+use hub_ui::{ActiveStyle, BackdropPhoto, Button, Icon, Kind, Picked, StyledText, TILE_RADIUS, menu};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -18,8 +21,14 @@ use crate::{
     viewer::Viewer,
 };
 
-/// One photo at a time for Home, of those that the hub finds best for whoever is signed in. Every day it is another one.
+/// One photo at a time, of those that the hub finds best for whoever is signed in. Every day it is another one, unless they
+/// keep one.
 pub struct PhotoOfTheDay {
+    /// Whether it is the [background](HomeBackground). Then there is none while that is a scene. Otherwise it is a picture
+    /// among other things, and they keep another one there.
+    is_behind: bool,
+    /// Asks the hub for the photos again.
+    ask: Rc<dyn Fn(&mut Context<Self>)>,
     home: Loaded<HomePhotos>,
     pictures: Entity<Pictures>,
     chosen: Option<HomePhoto>,
@@ -42,14 +51,57 @@ enum Deed {
     Keep(Option<Uuid>),
 }
 
+/// As wide as the large preview of a photo that is wider than high.
+const LARGE: f32 = 1600.;
+
+/// Whether there is a sharper preview than the large one.
+fn has_more(photo: &WallPhoto) -> bool {
+    photo.width.max(photo.height).is_some_and(|side| side as f32 > LARGE)
+}
+
 impl PhotoOfTheDay {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Loaded::follow(
-            cx,
-            &["home_photos", "files"],
+        Self::of(false, cx)
+    }
+
+    /// The one that is the background, which is the same wherever that shows.
+    pub fn background(cx: &mut App) -> Entity<Self> {
+        struct Shared(Entity<PhotoOfTheDay>);
+        keep(cx, |cx| Shared(cx.new(|cx| Self::of(true, cx)))).read(cx).0.clone()
+    }
+
+    fn of(is_behind: bool, cx: &mut Context<Self>) -> Self {
+        let kept = Rc::new(Cell::new(None));
+        let wants = kept.clone();
+        let fetch = Loaded::fetcher(
             |this: &mut Self| &mut this.home,
-            async |session| session.home_photos().await,
+            move |session: Session| {
+                let kept = wants.get();
+                async move { if is_behind { session.photos_of_the_day(kept).await } else { session.home_photos().await } }
+            },
         );
+        let ask: Rc<dyn Fn(&mut Context<Self>)> = Rc::new(move |cx| {
+            match HomeBackground::mine(cx).filter(|_| is_behind) {
+                // Nobody sees any.
+                Some(Background::Scene(_)) => return,
+                Some(Background::Photo(photo)) => kept.set(Some(photo)),
+                Some(Background::PhotoOfTheDay) | None => kept.set(None),
+            }
+            fetch(cx);
+        });
+        ask(cx);
+        on_change(cx, &["home_photos", "files"], |this, cx| this.ask.clone()(cx));
+        if is_behind {
+            cx.observe_global::<HomeBackground>(|this, cx| {
+                // What was there stays until the new one has arrived.
+                if !this.is_right(cx) {
+                    this.home = Loaded::Loading;
+                    this.ask.clone()(cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         let pictures = Pictures::of(cx);
         cx.subscribe(&pictures, |this, _, event, cx| {
             if let PictureEvent::Changed(id) = event
@@ -71,6 +123,8 @@ impl PhotoOfTheDay {
             }
         });
         Self {
+            is_behind,
+            ask,
             home: Loaded::Loading,
             pictures,
             chosen: None,
@@ -86,13 +140,25 @@ impl PhotoOfTheDay {
         let today = ZonedDateTime::now().date();
         if std::mem::replace(&mut self.day, today) != today {
             // Another day has other memories.
-            let session = Account::session(cx);
-            Loaded::fetch(cx, |this: &mut Self| &mut this.home, async move { session.home_photos().await });
+            self.ask.clone()(cx);
         }
         cx.notify();
     }
 
+    /// Whether the photos are those for the background that this person has now.
+    fn is_right(&self, cx: &App) -> bool {
+        let kept = self.home.ready().map(|home| home.kept);
+        match HomeBackground::mine(cx).filter(|_| self.is_behind) {
+            Some(Background::Photo(photo)) => kept == Some(Some(photo)),
+            Some(Background::PhotoOfTheDay) => kept == Some(None),
+            Some(Background::Scene(_)) | None => true,
+        }
+    }
+
     fn choose(&mut self, cx: &mut Context<Self>) {
+        if !self.is_right(cx) {
+            return;
+        }
         let Some(home) = self.home.ready() else { return };
         let turn = Some((home.kept, self.day));
         if let Some((id, is_gone)) = self.away {
@@ -124,12 +190,18 @@ impl PhotoOfTheDay {
         }
     }
 
-    /// The picture, as good as it is there by now, for a window that is this many pixels wide.
-    pub fn scene(&self, pixels: f32, cx: &mut App) -> Option<Scene> {
-        /// As wide as the large preview of a photo that is wider than high.
-        const LARGE: f32 = 1600.;
+    /// The picture at its best, as soon as that is there.
+    pub fn sharp(&self, cx: &mut App) -> Option<BackdropPhoto> {
         let HomePhoto { photo, faces, .. } = self.chosen.as_ref()?;
-        let has_more = photo.width.max(photo.height).is_some_and(|side| side as f32 > LARGE);
+        let best = if has_more(photo) { PreviewSize::Screen } else { PreviewSize::Large };
+        let picture = self.pictures.aside(cx, |pictures, cx| pictures.get(photo.id, best, cx))?.image;
+        Some(BackdropPhoto { photo: photo.id, picture, people: *faces })
+    }
+
+    /// The picture, as good as it is there by now, for a window that is this many pixels wide.
+    pub fn scene(&self, pixels: f32, cx: &mut App) -> Option<BackdropPhoto> {
+        let HomePhoto { photo, faces, .. } = self.chosen.as_ref()?;
+        let has_more = has_more(photo);
         let picture = self.pictures.aside(cx, |pictures, cx| {
             let large = pictures.get(photo.id, PreviewSize::Large, cx);
             // It takes a moment longer, so it only follows.
@@ -140,7 +212,7 @@ impl PhotoOfTheDay {
             let picture = sharp.or(large).map(|picture| picture.image);
             picture.or_else(|| pictures.glimpse(photo.id, photo.glimpse.as_ref()?.as_ref()))
         });
-        Some(Scene { photo: photo.id, picture: picture?, people: *faces })
+        Some(BackdropPhoto { photo: photo.id, picture: picture?, people: *faces })
     }
 
     /// When it was taken, seen from today.
@@ -185,8 +257,7 @@ impl PhotoOfTheDay {
             let answer = answer.await;
             cx.update(|cx| match answer {
                 Ok(()) => {
-                    let back =
-                        move |session: hub_client::Session| async move { session.never_on_home(id, false).await };
+                    let back = move |session: Session| async move { session.never_on_home(id, false).await };
                     gone("This photo won't be shown again", back, cx);
                 }
                 Err(error) => drop(failure(&error, cx)),
@@ -197,10 +268,14 @@ impl PhotoOfTheDay {
 
     /// Keeps a photo there, or lets the hub choose again.
     fn keep(&mut self, photo: Option<Uuid>, cx: &mut Context<Self>) {
+        if self.is_behind {
+            return HomeBackground::choose(photo.map_or(Background::PhotoOfTheDay, Background::Photo), cx);
+        }
         let Loaded::Ready(home) = &mut self.home else { return };
         let before = std::mem::replace(&mut home.kept, photo);
         // Whoever does not want to keep it any more wants to see another one.
         self.turn = photo.map(|_| (photo, self.day));
+        cx.notify();
         let session = Account::session(cx);
         let answer = online(cx, async move { session.keep_on_home(photo).await });
         cx.spawn(async move |_, cx| {
@@ -211,7 +286,6 @@ impl PhotoOfTheDay {
             });
         })
         .detach();
-        cx.notify();
     }
 
     /// Everything there is to do with the photo.
@@ -319,7 +393,7 @@ impl PhotoOfTheDay {
 }
 
 /// Paints as much of a photo as there is room for, with the people in it.
-fn fill(scene: &Scene, bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window) {
+fn fill(scene: &BackdropPhoto, bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window) {
     let size = scene.picture.size(0);
     let (wide, high) = ((size.width.0 as f32).max(1.), (size.height.0 as f32).max(1.));
     let (width, height) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());

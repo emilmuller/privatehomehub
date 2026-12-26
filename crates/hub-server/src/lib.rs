@@ -568,7 +568,6 @@ impl Hub {
         fronts.add(screens.clone());
         fronts.add(files.clone());
         fronts.add(posts.clone());
-        fronts.add(for_home::Earth);
         fronts.add(for_home::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         resting.iter().for_each(|(user, _)| sources.set_resting(*user, true));

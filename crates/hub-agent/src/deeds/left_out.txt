@@ -112,6 +112,7 @@ GET /photos
 GET /photos/apart
 GET /photos/apart/{sort}
 GET /photos/contacts
+GET /photos/day
 GET /photos/home
 GET /photos/map
 GET /photos/map/all
