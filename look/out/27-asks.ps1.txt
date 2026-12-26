@@ -1,2 +1,55 @@
 press New chat at 810 75
 press Message at 1430 409
+--- choices
+[Can you plan a birthday? - Assistant]
+TitleBar "Can you plan a birthday? - Assistant" at 672,16 1240x23
+MenuBar "System Menu Bar" at 672,16 22x22
+MenuItem "System" at 672,16 22x22
+Button "Menu" at 685,19 30x30
+Button "Hide sidebar" at 904,16 36x36
+Button "New chat" at 682,60 256x30
+Edit "Search chats" at 717,99 210x28
+Button "New project" at 916,138 24x24
+Image "Visible to: Private" at 844,171 13x13
+Button "New chat" at 885,166 24x24
+Button "More" at 911,166 24x24
+Image "Visible to: Everyone at home" at 839,204 13x13
+Button "New chat" at 885,199 24x24
+Button "More" at 911,199 24x24
+Image "Visible to: Everyone at home" at 848,237 13x13
+Button "New chat" at 885,232 24x24
+Button "More" at 911,232 24x24
+Button "More" at 911,300 24x24
+Button "More" at 911,331 24x24
+Button "More" at 911,362 24x24
+Button "More" at 911,393 24x24
+Button "More" at 911,424 24x24
+Button "More" at 911,455 24x24
+Button "More" at 911,486 24x24
+Button "More" at 911,517 24x24
+Button "More" at 911,548 24x24
+Button "More" at 911,579 24x24
+Button "More" at 911,610 24x24
+Button "More" at 911,641 24x24
+Button "More" at 911,672 24x24
+Button "More" at 911,703 24x24
+Button "More" at 911,734 24x24
+Button "More" at 911,765 24x24
+Button "More" at 911,796 24x24
+Button "More" at 911,827 24x24
+Button "More" at 911,858 24x24
+Button "More" at 911,889 24x24
+TabItem "Scheduled" at 680,788 260x32
+Button "Copy" at 1224,165 30x30
+Button "Add photos, files or a folder" at 1046,776 36x36
+Edit "Message" at 1104,772 652x40
+Button "Send" at 1778,776 36x36
+Button "Visible to: Private" at 1514,23 75x22
+Button "Pretend" at 1597,19 123x30
+Button "More" at 1728,16 36x36
+Button "Minimize" at 1774,8 46x52
+Button "Maximize" at 1820,8 46x52
+Button "Close" at 1866,8 46x52
+
+nothing is called Swimming with friends
+press New chat at 810 75
