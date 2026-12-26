@@ -75,8 +75,13 @@ pub fn programs_folder() -> io::Result<PathBuf> {
     Ok(known_folder(&FOLDERID_ProgramFiles)?.join(TITLE))
 }
 
-pub fn usual_data_folder() -> io::Result<PathBuf> {
+/// What the hub has to itself, also for what is next to its data.
+fn own_folder() -> io::Result<PathBuf> {
     Ok(known_folder(&FOLDERID_ProgramData)?.join(NAME))
+}
+
+pub fn usual_data_folder() -> io::Result<PathBuf> {
+    Ok(own_folder()?.join("data"))
 }
 
 /// Not from the environment, which other programs can change.
@@ -240,6 +245,12 @@ pub fn give_programs(folder: &Path) -> anyhow::Result<()> {
 
 /// Nobody but the hub gets to its data, apart from the system and administrators, whom nothing can keep out.
 pub fn give_data(folder: &Path) -> anyhow::Result<()> {
+    let own = own_folder()?;
+    close(if folder.starts_with(&own) { &own } else { folder })?;
+    Ok(fs::create_dir_all(folder)?)
+}
+
+fn close(folder: &Path) -> anyhow::Result<()> {
     let hub = sid(&account())?;
     // Everybody may make folders in some places. Whoever did would stay the owner of what they put in there.
     if folder.exists() {

@@ -784,12 +784,13 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 | | Windows | Linux |
 |---|---|---|
 | Programs | `C:\Program Files\Private Home Hub` | `/opt/private-home-hub/bin` |
-| Data, only for the hub | `C:\ProgramData\PrivateHomeHub` | `/var/lib/private-home-hub` |
+| Data, only for the hub | `C:\ProgramData\PrivateHomeHub\data` | `/var/lib/private-home-hub/data` |
 | What every app may read | `public` next to the programs | the same |
 
 - Only the hub, the system and its administrators get to the data. Nothing can keep out an administrator, who can change every program on the computer.
 - The hub may replace its own programs, so an update asks nobody. Everything else about it takes an administrator: installing, removing and stopping it, and whether it starts with the computer. On Windows, whoever sits at the computer may start it, so the app can do that when the hub doesn't start by itself.
 - The hub gets to nothing that is for one person alone, such as a folder on their desktop or a network drive that they connected. Whoever wants backups there makes a folder that the hub may write to.
+- Disks that somebody plugs in are for the hub as well. Windows shows them to everybody. On Linux, only the user who asks for one gets to it, so the hub asks itself, through udisks (`disks.rs`). It does so when the owner looks for a disk, and whenever one that it knows is missing. If the desktop of that computer has the disk, the hub takes it when the owner chooses it.
 - `recover`, `restore` and `restore-points` work on the data. On Linux, `sudo homehub-server restore-points` becomes the user of the hub first, so that everything stays its own. On Windows they take a terminal that was opened as administrator.
 - On Windows, the keeper ends with an error when a newer one is to take its place, and Windows starts that one a second later. The firewall lets in the hub and nothing else.
 

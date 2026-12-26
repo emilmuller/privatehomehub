@@ -36,6 +36,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # For the test, which uses the parts of the app that talk to the hub.
+      - name: Get the libraries for the app
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig-dev libasound2-dev libgdk-pixbuf-2.0-dev
+
       # Where the account of the hub can read it as well.
       - name: Make a folder and a key that is only for this
         run: |
@@ -60,17 +68,49 @@ jobs:
       - name: Build the test
         run: HOMEHUB_VERSION=0.0.2 cargo test --release --locked -p hub-server --test service --no-run
 
+      # As if somebody plugged it in: by default, udisks takes it for one that belongs to the computer.
+      - name: Add a disk
+        if: runner.os == 'Linux'
+        run: |
+          echo 'SUBSYSTEM=="block", KERNEL=="loop*", ENV{ID_FS_LABEL}=="Backup", ENV{UDISKS_SYSTEM}="0"' |
+            sudo tee /etc/udev/rules.d/99-try.rules
+          sudo udevadm control --reload
+          truncate -s 5G "$RUNNER_TEMP/disk"
+          mkfs.ext4 -q -L Backup "$RUNNER_TEMP/disk"
+          sudo losetup -f "$RUNNER_TEMP/disk"
+          systemctl status udisks2 polkit --no-pager | head -20 || true
+
       - name: Install, update, break and remove the hub
         run: HOMEHUB_VERSION=0.0.2 cargo test --release --locked -p hub-server --test service -- --ignored --nocapture
+
+      # Nobody is signed in there, and it has no screen.
+      - name: Use web pages from such an account
+        run: |
+          test="$(cargo test --release --locked -p hub-browser --test browser --no-run 2>&1 | tee /dev/stderr |
+            sed -n 's/.*Executable .*(\(.*\))/\1/p')"
+          cp "$test" "$HOMEHUB_TRY_SERVICE/browser.exe"
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo systemd-run --uid=homehub --pipe --wait -p PrivateTmp=yes "$HOMEHUB_TRY_SERVICE/browser.exe" --nocapture
+          else
+            # Windows ends the service, because it does not know what to answer. What it has started goes on.
+            printf 'browser.exe --nocapture > browser.log 2>&1\r\necho Ended with %%errorlevel%% >> browser.log\r\n' > C:/try/browser.cmd
+            export MSYS_NO_PATHCONV=1
+            sc.exe create HomeHubTry binPath= 'cmd.exe /c cd /d C:\try && start /b cmd /c browser.cmd' obj= 'NT SERVICE\HomeHubTry'
+            icacls.exe 'C:\try' /grant 'NT SERVICE\HomeHubTry:(OI)(CI)M'
+            sc.exe start HomeHubTry || true
+            for second in $(seq 300); do ! grep -q "Ended with" C:/try/browser.log || break; sleep 1; done
+            cat C:/try/browser.log
+            grep -q "Ended with 0" C:/try/browser.log
+          fi
 
       - name: Show what the hub wrote down
         if: failure()
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             sudo journalctl -u private-home-hub --no-pager | tail -50
-            sudo sh -c 'ls -la /var/lib/private-home-hub /opt/private-home-hub/bin; tail -n 300 /var/lib/private-home-hub/logs/*'
+            sudo sh -c 'ls -la /var/lib/private-home-hub/data /opt/private-home-hub/bin; tail -n 300 /var/lib/private-home-hub/data/logs/*'
           else
-            ls -la /c/ProgramData/PrivateHomeHub "/c/Program Files/Private Home Hub"
+            ls -la /c/ProgramData/PrivateHomeHub/data "/c/Program Files/Private Home Hub"
             sc.exe query PrivateHomeHub || true
-            tail -n 300 /c/ProgramData/PrivateHomeHub/logs/*
+            tail -n 300 /c/ProgramData/PrivateHomeHub/data/logs/*
           fi
