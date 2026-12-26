@@ -6,7 +6,7 @@ use hub_protocol::{
     notices::{Notice, Thing, ThingKind, Weight},
 };
 
-use crate::{Connections, Who};
+use crate::{Connections, OTHER, Who, web::again};
 
 impl Lookout for Connections {
     fn id(&self) -> &'static str {
@@ -27,13 +27,16 @@ fn notice(account: &ConnectedAccount) -> Option<Notice> {
         PartState::SignIn { reason } => Some(reason),
         _ => None,
     });
-    let reason = reasons.next()?;
+    let (reason, service) = (reasons.next()?, &account.service);
     Some(Notice {
         id: account.id.to_string(),
         kind: "sign-in".into(),
         icon: "🔑".into(),
-        title: format!("Sign in to {} again", account.username),
-        text: format!("Your hub no longer has access to this account. {reason}"),
+        title: format!("Sign in to {} again", if service.id == OTHER { &account.username } else { &service.name }),
+        text: match *reason == again().to_string() {
+            true => format!("Your hub no longer has access to {}.", account.username),
+            false => format!("Your hub no longer has access to {}. {reason}", account.username),
+        },
         weight: Weight::Matters,
         at: None,
         people: vec![],

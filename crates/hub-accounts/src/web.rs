@@ -161,7 +161,7 @@ fn random() -> String {
     BASE64URL_NOPAD.encode(&bytes)
 }
 
-fn again() -> Error {
+pub fn again() -> Error {
     Error::SignIn("The hub needs to sign in to this account again".into())
 }
 
@@ -415,19 +415,20 @@ impl Accounts {
         let Login::Tokens(tokens) = &account.login else { return };
         let mut form = vec![("token", tokens.refresh.as_str()), ("token_type_hint", "refresh_token")];
         form.extend(tokens.client.as_deref().map(|client| ("client_id", client)));
-        if let Err(error) = self.post(&self.really(revoke), &form).await {
+        if let Err(error) = self.post(&account.service, revoke, &form).await {
             tracing::info!("A service was not told that an account is not used any more: {error}");
         }
     }
 
-    async fn post(&self, address: &str, form: &[(&str, &str)]) -> Result<(StatusCode, Vec<u8>)> {
+    async fn post(&self, service: &str, address: &str, form: &[(&str, &str)]) -> Result<(StatusCode, Vec<u8>)> {
         let later = |problem: hub_internet::Problem| {
             tracing::debug!("A service does not answer: {problem}");
-            Error::Later("It can't be reached right now".into())
+            Error::Later(format!("{} can't be reached right now", services::name(service)))
         };
         let body = form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/x-www-form-urlencoded"));
+        let address = &self.really(address);
         let request = Request { method: Method::POST, address, headers, body: body.into(), key: None };
         let response = self.internet.send(request).await.map_err(later)?;
         let status = response.status();
@@ -444,9 +445,10 @@ impl Accounts {
         form.push(("client_id", client));
         form.extend(secret.as_deref().map(|secret| ("client_secret", secret)));
         form.extend(web.everywhere);
-        let (status, body) = self.post(&self.really(web.token), &form).await?;
+        let (status, body) = self.post(service, web.token, &form).await?;
         if status.is_success() {
-            return serde_json::from_slice(&body).map_err(|_| Error::Later("It sent an invalid response".into()));
+            return serde_json::from_slice(&body)
+                .map_err(|_| Error::Later(format!("{} sent an invalid response", services::name(service))));
         }
         let error: Value = serde_json::from_slice(&body).unwrap_or_default();
         // Usually it is only a word, and at OpenAI sometimes an object with a code.

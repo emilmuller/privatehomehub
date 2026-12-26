@@ -486,6 +486,11 @@ impl Setup {
                 .child(div().text_body(&style).text_color(c.text_secondary).child("Don't have a key?"))
                 .child(Link::new("keys", "Get one", move |_, _, cx| cx.open_url(page)))
         });
+        // Anthropic does not allow it, and many people who have one would look for it here.
+        let plans = (adding.source == Source::Claude).then(|| {
+            let words = "Claude subscriptions, such as Pro and Max, can't be used in other apps.";
+            div().text_caption(&style).child(words)
+        });
         div()
             .flex()
             .flex_col()
@@ -494,7 +499,7 @@ impl Setup {
             .children(name)
             .children(address)
             .children(language)
-            .child(div().flex().flex_col().items_start().gap(px(8.)).child(key).children(link))
+            .child(div().flex().flex_col().items_start().gap(px(8.)).child(key).children(link).children(plans))
             .children(model)
     }
 

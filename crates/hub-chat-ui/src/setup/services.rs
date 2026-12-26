@@ -2,6 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, Context, div, px};
+use hub_accounts_ui::service_tile;
 use hub_app::{Account, online, words::capital};
 use hub_client::protocol::ai::{Absence, AiProvider, AiSettings};
 use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, in_order, menu, row};
@@ -41,10 +42,12 @@ impl Setup {
                 None if runs_at_home(provider) => Icon::Home,
                 _ => Icon::Cloud,
             };
-            let front =
-                div().flex().items_center().justify_center().size(px(26.)).child(
-                    icon.size(px(18.)).text_color(if trouble.is_some() { c.waiting_text } else { c.accent_text }),
-                );
+            let icon = icon.size(px(18.)).text_color(if trouble.is_some() { c.waiting_text } else { c.accent_text });
+            let front = match self.service_of(provider).filter(|_| trouble.is_none()) {
+                Some(service) => service_tile(service, px(20.), cx).into_any_element(),
+                None => icon.into_any_element(),
+            };
+            let front = div().flex().items_center().justify_center().size(px(26.)).child(front);
             let is_locked_out = trouble.is_some_and(|trouble| trouble.why == Absence::SignedOut);
             let ask_again = trouble.is_some().then(|| match is_locked_out {
                 true => {

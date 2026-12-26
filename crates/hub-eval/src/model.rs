@@ -111,6 +111,7 @@ impl ModelArgs {
                 address: self.address.clone(),
                 has_key: key.is_some(),
                 key: key.clone(),
+                account: None,
             }],
             models: std::iter::once(("Tested", &self.model))
                 .chain(self.small.as_ref().map(|small| ("Small", small)))

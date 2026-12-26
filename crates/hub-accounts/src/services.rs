@@ -222,6 +222,10 @@ fn known(id: &str) -> Option<&'static Known> {
     KNOWN.iter().find(|known| known.id == id)
 }
 
+pub fn name(id: &str) -> &'static str {
+    known(id).map_or("The service", |known| known.name)
+}
+
 fn service(known: &Known, registered: &[String]) -> Service {
     let setup = known.web.as_ref().and_then(|web| web.registration.as_ref()).map(|by_hand| Setup {
         about: by_hand.about.into(),
