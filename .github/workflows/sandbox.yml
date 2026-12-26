@@ -1,0 +1,22 @@
+name: Sandbox
+on:
+  push:
+    branches: [claude/project-thread-ax1ige]
+permissions:
+  contents: read
+jobs:
+  sandbox:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: none
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo test --no-run -p hub-shell
+      - run: cargo test -p hub-shell --no-fail-fast -- --nocapture --test-threads 1 --include-ignored
+        if: ${{ !cancelled() }}
