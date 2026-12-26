@@ -1924,6 +1924,8 @@ People connect their home with those of friends. Everything between homes builds
 
 What the thing looks like from the other side is up to the feature. It adds routes to `between_homes`. Everybody at the other home sees what was shared with it. Whoever does not want to see it there hides it for that home, and nothing changes at the home it is from.
 
+When a shared thing is deleted, or whoever shared it doesn't see it any more, the share ends by itself. `ended_shares` keeps it for 30 days. Whoever restores the thing shares it again with the same homes (`Homes::share_again`, which "Undo" in Activity calls for everything). That only counts for shares that ended when the thing was deleted, not for those that somebody ended before.
+
 **Ending it** deletes everything the home may see before anything else happens, then tells the other hub, then hangs up. A home that is away finds out when it calls and is turned away. The old link does not bring it back.
 
 What a feature gets from `Homes`:

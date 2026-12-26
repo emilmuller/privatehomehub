@@ -387,6 +387,7 @@ impl App {
                     Arc::new(Deleted { trash: files.clone(), family: databases.home.clone() }),
                     Arc::new(Deleted { trash: mail.clone(), family: databases.home.clone() }),
                 ],
+                homes.clone(),
             ),
             facts: Facts::new(databases.home.clone(), databases.private_homes.clone()),
             skills: Skills::new(internet, connectors.clone())?,

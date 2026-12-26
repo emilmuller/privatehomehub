@@ -160,21 +160,22 @@ impl Files {
         Ok(Some(by.deed))
     }
 
-    /// Restores an album with the photos that were in it. False if it is not in the trash any more, or if they do not see
+    /// Restores an album with the photos that were in it, for everyone who saw it, also in other homes. False if it is not in the trash any more, or if they do not see
     /// any more what is where it was.
     pub async fn restore_album(&self, viewer: &Viewer, album: Uuid) -> Result<bool> {
         let mut tx = self.0.pool.begin().await?;
-        match trash::restore(&mut tx, album, viewer.person).await {
-            Ok(Some(_)) => {}
+        let deleted = match trash::restore(&mut tx, album, viewer.person).await {
+            Ok(Some(deleted)) => deleted,
             Ok(None) | Err(sqlx::Error::RowNotFound) => return Ok(false),
             Err(error) => return Err(error.into()),
-        }
+        };
         let audience: Uuid =
             sqlx::query_scalar("select audience from albums where id = $1").bind(album).fetch_one(&mut *tx).await?;
         if !viewer.audiences().contains(&audience) {
             return Ok(false);
         }
         tx.commit().await?;
+        self.0.homes.share_again(&[album], deleted.at.to_jiff()).await?;
         viewer.touched(album, audience, Touch::Added);
         self.show_deleted(viewer);
         self.home_changed();

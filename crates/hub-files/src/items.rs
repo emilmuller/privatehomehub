@@ -769,20 +769,22 @@ impl Files {
         };
         let all: Vec<Uuid> = [id].into_iter().chain(self.video_in_trash(viewer, &item).await?).collect();
         let mut tx = self.0.pool.begin().await?;
-        sqlx::query(
+        let restored: Vec<Uuid> = sqlx::query_scalar(
             "with recursive tree as (
                  select unnest($1::uuid[]) as id union select c.id from items c join tree on c.parent = tree.id
              ) update items set trashed_at = null, parent = case when id = any($1) then $3 else parent end
-               where id in (select id from tree) and trashed_at = $2",
+               where id in (select id from tree) and trashed_at = $2 returning id",
         )
         .bind(all)
         .bind(trashed_at)
         .bind(parent)
-        .execute(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
         // Whoever deleted it sees in Activity that it was restored.
         trash::restore(&mut tx, id, viewer.person).await?;
         tx.commit().await?;
+        // Folders in it can be shared too.
+        self.0.homes.share_again(&restored, trashed_at.to_jiff()).await?;
         viewer.touched(id, item.audience, Touch::Added);
         self.show_deleted(viewer);
         self.file(viewer, id).await

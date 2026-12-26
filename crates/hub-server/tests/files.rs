@@ -188,12 +188,18 @@ async fn deleted_files_are_in_activity() {
     for photo in &photos[..2] {
         emil.move_to_trash(*photo).await.unwrap();
     }
-    let all = emil.recent_changes(None).await.unwrap().changes;
+    // Not what the hub puts in order meanwhile.
+    let deletions = async |session: &Session| {
+        let mut all = session.recent_changes(None).await.unwrap().changes;
+        all.retain(|change| change.things[0].how == How::Deleted);
+        all
+    };
+    let all = deletions(&emil).await;
     let names = |change: &Change| change.things.iter().map(|thing| thing.name.clone()).collect::<Vec<_>>();
     assert_eq!((all.len(), names(&all[0])), (1, vec!["Boat.jpg".into(), "Beach.jpg".into()]));
     assert!(all[0].things.iter().all(|thing| thing.how == How::Deleted && thing.kind == "photo") && all[0].can_undo);
     // Nobody else hears who deleted what, but they see it in the trash.
-    assert_eq!(anna.recent_changes(None).await.unwrap().changes, []);
+    assert_eq!(deletions(&anna).await, []);
     assert_eq!(refusal(anna.undo_change(all[0].id).await.unwrap_err()), ProblemCode::NotFound);
     assert_eq!(anna.trash().await.unwrap().len(), 2);
 
@@ -202,7 +208,7 @@ async fn deleted_files_are_in_activity() {
     assert_eq!((here(&anna).await, anna.trash().await.unwrap().len()), (3, 0));
     assert!(emil.change(deleted).await.unwrap().undone.is_some());
     emil.redo_change(deleted).await.unwrap();
-    assert_eq!((here(&anna).await, emil.recent_changes(None).await.unwrap().changes.len()), (1, 1));
+    assert_eq!((here(&anna).await, deletions(&emil).await.len()), (1, 1));
     // Somebody else may be faster, and what is deleted for good is not there any more.
     anna.bring_back(photos[0]).await.unwrap();
     emil.erase(photos[1]).await.unwrap();

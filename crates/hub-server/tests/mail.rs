@@ -726,7 +726,7 @@ async fn labels_show_everywhere_if_the_service_knows_them() {
     emil.redo_change(gone).await.unwrap();
     letters(&service, "Barna", 0).await;
     emil.add_mail_label(&new_label("barna")).await.unwrap();
-    assert_eq!(emil.undo_change(gone).await.unwrap().stayed, 1);
+    assert_eq!(refusal(emil.undo_change(gone).await.unwrap_err()), ProblemCode::Refused);
     hub.running.stop().await.unwrap();
 }
 
