@@ -133,6 +133,7 @@ fn paint(scene: &mut Scene, rng: &mut StdRng) -> Vec<Painted> {
                     bounds: b,
                     content_mask,
                     corner_radii: Corners::all(ScaledPixels(id as f32)),
+                    background: crate::black().into(),
                     ..Default::default()
                 });
                 painted.push(Painted {

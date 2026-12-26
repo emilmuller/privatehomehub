@@ -12,7 +12,7 @@ use crate::{
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
-    motion::{GLIDE, Late, Warm, blend, hovered, moves_in_lists},
+    motion::{GLIDE, Late, Lights, moves_in_lists},
     pt,
     style::own,
 };
@@ -309,9 +309,9 @@ impl RenderOnce for Door {
         let c = style.colors.clone();
         let radius = style.metrics.control_radius + px(5.);
         let focus = KeyboardFocus::of(&self.id, window, cx);
-        let hovered = hovered(&self.id, window, cx);
         let opens = self.on_click.is_some();
-        let lit = opens && *hovered.read(cx);
+        let rest = (c.control, c.card_border);
+        let lit = if opens { (c.selected, c.selected_border) } else { rest };
         let lamp = div()
             .flex()
             .flex_none()
@@ -345,23 +345,11 @@ impl RenderOnce for Door {
             .when_some(self.on_click, |this, on_click| {
                 this.role(Role::Button)
                     .track_focus(&focus.handle)
-                    .on_hover(move |over, _, cx| {
-                        hovered.update(cx, |hovered, cx| {
-                            *hovered = *over;
-                            cx.notify();
-                        });
-                    })
                     .on_click(move |event, window, cx| on_click(event, window, cx))
                     .child(Icon::ChevronRight.size(px(16.)).text_color(c.text_secondary))
                     .children(focus.ring(radius, &style))
             })
-            .warm(&self.id, lit, move |this, light| {
-                this.bg(blend(c.control, c.selected, light)).border_color(blend(
-                    c.card_border,
-                    c.selected_border,
-                    light,
-                ))
-            })
+            .lights(false, [rest, lit])
     }
 }
 

@@ -12,7 +12,7 @@ use hub_ui::{ActiveStyle, Style, StyledText};
 use uuid::Uuid;
 
 use crate::{
-    cover::{follow, photo},
+    cover::photo,
     files::{as_photo, date_of, icon_of, open_from_anywhere},
     mosaic::{Room, open_photos},
     pictures::Pictures,
@@ -30,7 +30,7 @@ pub fn element(part: &Part, _: &mut Window, cx: &mut Context<Live>) -> Option<An
     Some(Live::with(cx, |cx| {
         let fetch = move |session| fetch(session, ids.clone(), search.clone());
         Loaded::follow(cx, &["files"], |this: &mut Shown| &mut this.files, fetch);
-        Shown { title: title.map(Into::into), is_photos, files: Loaded::Loading, pictures: follow(cx) }
+        Shown { title: title.map(Into::into), is_photos, files: Loaded::Loading, pictures: Pictures::of(cx) }
     }))
 }
 
@@ -39,7 +39,7 @@ pub fn photos_of(person: Uuid, cx: &mut App) -> Entity<Shown> {
     cx.new(|cx| {
         let fetch = move |session: Session| async move { session.photos_of(person, 0).await };
         Loaded::follow(cx, &["files"], |this: &mut Shown| &mut this.files, fetch);
-        Shown { title: None, is_photos: true, files: Loaded::Loading, pictures: follow(cx) }
+        Shown { title: None, is_photos: true, files: Loaded::Loading, pictures: Pictures::of(cx) }
     })
 }
 

@@ -2239,7 +2239,8 @@ mod decisions {
             .bg(rgb(0x100000 + index as u32 * 0x10));
         if hover {
             row.id(("row", index))
-                .hover(|style| style.bg(rgb(0x00ff00)))
+                // If only its color changed, nothing would be built.
+                .hover(|style| style.bg(rgb(0x00ff00)).opacity(0.9))
                 .into_any_element()
         } else {
             row.into_any_element()
@@ -4133,11 +4134,10 @@ mod input {
         dispatch(cx, window, [mouse_move(point(px(40.), px(70.)), false)]);
         assert_eq!(rebuilds(cx, window), 1);
         // Outside the viewport, a move after a scroll does not rebuild. (The
-        // first scroll moves the pointer off the rows, a hover change.)
+        // first scroll moves the pointer off the rows. They don't look any
+        // different for it, so they stay in their layer.)
         scroll(cx, window, -20.);
-        // Repeated broad repaints now fall back rather than keeping the
-        // expensive overscan alive.
-        assert_eq!(scroll(cx, window, -20.), Some(Decision::Bypass));
+        assert_eq!(scroll(cx, window, -20.), Some(Decision::Composite));
         dispatch(cx, window, [mouse_move(point(px(300.), px(300.)), false)]);
         assert_eq!(rebuilds(cx, window), 1);
     }

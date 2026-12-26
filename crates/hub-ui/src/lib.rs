@@ -17,6 +17,7 @@
 //! `macos` or `gnome` shows how it looks on another system.
 
 mod ambience;
+mod apart;
 mod arranged;
 mod assistant_icon;
 mod busy;
@@ -99,6 +100,7 @@ mod window_glass;
 mod window_icon;
 
 pub use ambience::screen_about;
+pub use apart::{Alone, Apart, Does, alone, apart};
 pub use arranged::{Arranged, set_arranged};
 pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};

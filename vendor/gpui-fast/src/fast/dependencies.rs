@@ -654,6 +654,35 @@ impl App {
             || self.globals_or_states_changed(dependencies)
     }
 
+    /// What of `dependencies` changed, in words, as [`Self::dependencies_changed`] finds it.
+    #[cfg(feature = "profiler")]
+    pub(crate) fn first_changed(
+        &self,
+        dependencies: &RenderDependencies,
+        inside_notified: bool,
+    ) -> Option<String> {
+        let log = &self.entities.access_log;
+        let entities = dependencies.entities.iter();
+        let mut one_by_one = entities.map(std::slice::from_ref);
+        if let Some([entity]) = one_by_one.find(|entity| {
+            log.changed_since(entity, dependencies.updates, inside_notified)
+                || log.written_since(entity, &dependencies.writes)
+        }) {
+            return Some(crate::fast::why::notified_from(*entity));
+        }
+        let changed_at = &self.dependencies.global_changed_at;
+        let mut globals = dependencies.globals.iter();
+        let is_newer = |global: &&TypeId| {
+            changed_at.get(*global).is_some_and(|at| *at > dependencies.generation)
+        };
+        if let Some(global) = globals.find(is_newer) {
+            return Some(format!("it read {}", crate::fast::why::name_of(*global)));
+        }
+        let mut states = dependencies.states.iter();
+        let is_other = states.any(|read| read.version.get() != read.at);
+        is_other.then(|| "it read the state of a list or something that scrolls".into())
+    }
+
     fn globals_or_states_changed(&self, dependencies: &RenderDependencies) -> bool {
         dependencies.globals.iter().any(|global| {
             self.dependencies
@@ -726,6 +755,8 @@ pub(crate) struct EntityAccessLog {
     /// The entity being asked something through [`Entity::query`], whose
     /// update is not counted as a change unless it notifies.
     queried: Option<EntityId>,
+    /// The entity lent through [`Entity::aside`], which nobody depends on for it.
+    pub(crate) aside: Option<EntityId>,
 }
 
 impl EntityAccessLog {
@@ -854,7 +885,7 @@ impl EntityMap {
 /// accessed.
 #[inline(always)]
 pub(crate) fn note_access(entities: &EntityMap, entity_id: EntityId) {
-    if entities.access_log.recordings.get() > 0 {
+    if entities.access_log.recordings.get() > 0 && entities.access_log.aside != Some(entity_id) {
         let mut log = entities.access_log.access_log.borrow_mut();
         // A view reads the same entity many times in a row as it renders;
         // one mention is all its dependencies need.
@@ -911,7 +942,7 @@ pub(crate) fn note_update(entities: &mut EntityMap, entity_id: EntityId) {
             return;
         }
     }
-    if log.queried == Some(entity_id) {
+    if log.queried == Some(entity_id) || log.aside == Some(entity_id) {
         return;
     }
     if log.recordings.get() == 0 {

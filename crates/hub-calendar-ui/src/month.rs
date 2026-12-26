@@ -410,7 +410,7 @@ fn chip(
             .bg(tint.solid)
             .text_color(tint.on_solid)
             .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .hover(|this| this.opacity(0.88))
+            .hover(|this| this.bg(tint.solid_hover))
             .shadow_xs()
             .child(crate::tint::name(&occurrence.title))
             .into_any_element();
