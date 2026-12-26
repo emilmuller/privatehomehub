@@ -35,6 +35,7 @@ Something that goes together with a posed element around it doesn't go in its ow
 - `window.rs` keeps the poses of a frame in `Frame::poses`, and looks for what was taken away before it paints and before each deferred draw.
 - `src/fast/hover_look.rs` calls it, because both change the paint operations of a frame and put them back.
 - `src/scene.rs` and `src/path_winding.rs` let pictures and paths have another size after they were painted.
+- A box that somebody scrolls keeps its content as a picture that is only moved (`src/fast/layers`). An element in there is painted in its pose right away, and the box goes without that picture while one of them moves. The test is in `src/fast/tests/layers.rs`.
 - In a window with round corners, timed pictures such as a spinner turn now, and a frame with a pose is put in order again. That is in `src/fast/rounded_clip_scene.rs` and `src/fast/layers/scene.rs`.
 
 ## When the words about something come
