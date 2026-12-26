@@ -621,8 +621,13 @@ impl<P: Post> Messenger<P> {
     }
 
     async fn fetch_chats(&self) -> Result<(), PostError> {
-        let chats = self.0.post.chats().await?;
+        let mut chats = self.0.post.chats().await?;
         let mut core = lock(&self.0.core);
+        // The hub hears next of what somebody chose while it answered, and until then it says what was before.
+        let chosen = lock(&self.0.news).options.clone();
+        for chat in &mut chats {
+            chat.options = chosen.get(&chat.id).copied().unwrap_or(chat.options);
+        }
         internal(core.set_chats(chats))?;
         self.show(&mut core);
         Ok(())

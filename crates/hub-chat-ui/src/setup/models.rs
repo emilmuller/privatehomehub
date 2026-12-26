@@ -42,7 +42,9 @@ pub(super) fn in_words(why: Absence) -> &'static str {
     match why {
         Absence::Unreachable | Absence::Failed => "isn't responding",
         Absence::NoCredit => "is out of credit",
+        Absence::PlanUsedUp => "has reached its usage limit",
         Absence::KeyRefused => "rejected the API key",
+        Absence::SignedOut => "needs you to sign in again",
         Absence::LimitReached => "is paused until next month because you've reached the limit",
     }
 }
@@ -65,8 +67,8 @@ impl Setup {
                 false => format!("{}. {}", model.provider, jobs.join(" ")),
             };
             if let Some(trouble) = trouble(model, &self.troubles) {
-                about =
-                    format!("{} {}. {about}", trouble.provider.as_ref().unwrap_or(&model.name), in_words(trouble.why));
+                let who = trouble.provider.as_ref().unwrap_or(&model.name);
+                about = format!("{who} {}. {about}", in_words(trouble.why));
             }
             let actions = [
                 (index > 0 && !is_own).then_some((Icon::Check, "Make default", 0)),

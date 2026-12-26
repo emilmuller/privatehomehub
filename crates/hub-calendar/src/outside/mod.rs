@@ -1,5 +1,6 @@
 //! Calendars in accounts that people have at other services, such as iCloud.
 //!
+//! - [`account`] gets into an account, for whoever signs in, and lets go of it.
 //! - [`caldav`] speaks with the service.
 //! - [`book`] remembers each event as it was when both sides were last in line, and [`merge`] works out from that what
 //!   changed on which side.
@@ -10,6 +11,7 @@
 //!
 //! What other homes share works the same way, see [`homes`](super::homes). There the hub remembers what belongs to what.
 
+mod account;
 mod book;
 mod caldav;
 mod merge;
@@ -18,10 +20,9 @@ mod work;
 
 use std::collections::BTreeMap;
 
-use hub_accounts::{Account, Part, typed_name, typed_passwords};
+use hub_accounts::Account;
 use hub_protocol::{
     Audience,
-    accounts::{BeginSignIn, FinishSignIn, NewAccount, Registration, SignIn, SignInPage},
     calendar::{
         AccountCalendars, AgendaRequest, Calendar, CalendarContent, CalendarDetails, ConnectCalendars, FoundCalendar,
         Occurrence, OutsideCalendar,
@@ -38,6 +39,7 @@ use crate::{
     CalendarError, Calendars, Result, Viewer, agenda, follow, invalid,
     store::{Change, Store},
 };
+use account::{PLACES, Places};
 use caldav::{Client, Found, Trouble};
 
 /// The part of the hub this is, for [`Account::used_for`].
@@ -63,7 +65,7 @@ impl Calendars {
     /// Finds out what somebody typed or pasted to add a calendar.
     pub async fn find(&self, text: &str, zone: &TimeZone) -> Result<FoundCalendar> {
         let text = text.trim();
-        if let Some(service) = self.accounts.service_of(text, Part::Calendars) {
+        if let Some(service) = self.accounts.service_of(text) {
             return Ok(FoundCalendar::Account { service, username: text.into() });
         }
         if !is_link(text) {
@@ -78,105 +80,20 @@ impl Calendars {
         Ok(FoundCalendar::Link { address, name, events, next: next_ones(found.file.rows, zone) })
     }
 
-    /// The services that people can choose from.
-    pub fn services(&self) -> Vec<hub_protocol::accounts::Service> {
-        self.accounts.services(Part::Calendars)
-    }
-
-    /// Lets everybody sign in on the page of a service, now that the service knows this hub.
-    pub fn register(&self, service: &str, registration: Option<&Registration>) -> Result<()> {
-        let is_empty = |text: &str| text.trim().is_empty() || text.contains(char::is_whitespace);
-        if registration.is_some_and(|new| is_empty(&new.id) || new.secret.as_deref().is_some_and(is_empty)) {
-            return invalid("These aren't valid. A client ID and secret have no spaces");
+    /// What is in an account of a person right now.
+    pub async fn look_into_account(&self, viewer: Viewer, id: Uuid) -> Result<AccountCalendars> {
+        let account = self.accounts.get(viewer.user, id)?;
+        if !account::is_in(&account) {
+            return Err(CalendarError::NotFound);
         }
-        Ok(self.accounts.register(service, registration)?)
-    }
-
-    pub fn begin_sign_in(&self, viewer: Viewer, wanted: &BeginSignIn) -> Result<SignInPage> {
-        Ok(self.accounts.begin(viewer.user, Part::Calendars, wanted)?)
-    }
-
-    /// Somebody signed in on the page of a service.
-    pub async fn finish_sign_in(&self, viewer: Viewer, finish: &FinishSignIn) -> Result<AccountCalendars> {
-        let account = self.accounts.finish(viewer.user, finish).await?;
-        let places = self.accounts.place_for_calendars(&account).into_iter().collect();
-        let found = self.look_into(&account, &places).await.map_err(told)?;
-        self.keep_account(viewer, account, places, found).await
-    }
-
-    /// Signs in to an account, or again to one that is here already.
-    pub async fn add_account(&self, viewer: Viewer, new: NewAccount) -> Result<AccountCalendars> {
-        let username = &typed_name(&new.username);
-        let passwords = typed_passwords(&new.password);
-        if username.is_empty() || passwords.is_empty() {
-            return invalid("Enter a username and a password");
-        }
-        match self.accounts.service(&new.service, Part::Calendars).map(|service| service.sign_in) {
-            Some(SignIn::Password { .. }) => {}
-            Some(_) => return invalid("This provider doesn't allow signing in with a password"),
-            None => return invalid("The hub doesn't support this provider"),
-        }
-        let places = hub_accounts::places_for_calendars(&new.service, new.address.as_deref(), username);
-        if places.is_empty() {
-            return invalid("Enter the CalDAV address of the calendar. You can find it on the provider's help pages");
-        }
-        let mut refused = None;
-        for password in passwords {
-            let account = Account::new(viewer.user, &new.service, username, &password);
-            match self.look_into(&account, &places).await {
-                Ok(found) => return self.keep_account(viewer, account, places, found).await,
-                Err(trouble @ Trouble::SignIn(_)) => refused = Some(trouble),
-                Err(other) => return Err(told(other)),
-            }
-        }
-        Err(refused.map_or(CalendarError::NotFound, told))
+        let found = self.calendars_in(&account).await;
+        self.described(viewer, &account, found).await
     }
 
     async fn look_into(&self, account: &Account, places: &Places) -> std::result::Result<Vec<Found>, Trouble> {
         Client::Internet { internet: &self.internet, key: self.accounts.key(account).await? }.calendars(places).await
     }
 
-    /// Keeps an account if there are calendars in it. If it is here already, this is a new way into it.
-    async fn keep_account(
-        &self,
-        viewer: Viewer,
-        mut account: Account,
-        places: Places,
-        found: Vec<Found>,
-    ) -> Result<AccountCalendars> {
-        let known = self.accounts.of(viewer.user)?.into_iter().find(|known| {
-            (&known.service, &known.username) == (&account.service, &account.username)
-                && known.used_for::<Places>(PLACES) == places
-        });
-        match known {
-            Some(known) => {
-                account = self.accounts.change(viewer.user, known.id, |known| {
-                    known.sign_in_like(&account);
-                    known.clone()
-                })?;
-                self.worker.start_over(account.used_for::<Uses>(PART).into_keys());
-            }
-            None => {
-                account.use_for(PLACES, &places);
-                self.accounts.add(&account)?;
-            }
-        }
-        self.described(viewer, &account, Ok(found)).await
-    }
-
-    /// The accounts of a person, with what is in them right now.
-    pub async fn accounts(&self, viewer: Viewer) -> Result<Vec<AccountCalendars>> {
-        let mut accounts = self.accounts.of(viewer.user)?;
-        // The others are for something else, such as mail.
-        accounts.retain(|account| !account.used_for::<Places>(PLACES).is_empty());
-        let looks = accounts.iter().map(async |account| {
-            let found = self.calendars_in(account).await;
-            self.described(viewer, account, found).await
-        });
-        futures::future::try_join_all(looks).await
-    }
-
-    /// What is in an account that is here already.
     async fn calendars_in(&self, account: &Account) -> std::result::Result<Vec<Found>, Trouble> {
         let places = account.used_for::<Places>(PLACES);
         match self.look_into(account, &places).await {
@@ -221,11 +138,7 @@ impl Calendars {
             color: found.color.unwrap_or_else(&mut free),
             can_write: found.can_write,
         });
-        Ok(AccountCalendars {
-            account: self.accounts.about(account, Part::Calendars),
-            calendars: calendars.collect(),
-            problem,
-        })
+        Ok(AccountCalendars { calendars: calendars.collect(), problem })
     }
 
     /// Connects calendars of an account. Their events arrive a moment later.
@@ -235,7 +148,7 @@ impl Calendars {
         let described = self.described(viewer, &account, Ok(found)).await?;
         let stores = self.stores(viewer).await?;
         let store = stores.of(wanted.audience)?;
-        let service = self.accounts.about(&account, Part::Calendars).service;
+        let service = self.accounts.service_with(&account);
         let mut added = vec![];
         for found in described.calendars {
             if found.calendar.is_some() || !wanted.addresses.contains(&found.address) {
@@ -263,25 +176,6 @@ impl Calendars {
         }
         self.worker.wake();
         Ok(added)
-    }
-
-    /// Lets go of an account. Its calendars disappear here, and nothing changes there.
-    pub async fn remove_account(&self, viewer: Viewer, id: Uuid) -> Result<()> {
-        let account = self.accounts.get(viewer.user, id)?;
-        // First, so that nothing can take the end of a calendar for the end of its events.
-        self.accounts.remove(viewer.user, id)?;
-        self.accounts.give_back(&account).await;
-        for (calendar, used) in account.used_for::<Uses>(PART) {
-            let _turn = self.worker.turn(calendar).await;
-            // Also in a circle that they are not in any more.
-            let store = self.store_of(viewer.user, used.audience).await?;
-            let is_connected =
-                |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Connected { .. });
-            if store.calendar(calendar).await?.as_ref().is_some_and(is_connected) {
-                store.delete_calendar(calendar).await?;
-            }
-        }
-        Ok(())
     }
 
     /// Forgets that a calendar here has another side, whoever connected it.
@@ -360,10 +254,6 @@ impl Calendars {
         Store::open(home, audience).await
     }
 }
-
-/// Where to look for the calendars of an account, also kept with it.
-type Places = Vec<String>;
-const PLACES: &str = "calendar places";
 
 fn told(trouble: Trouble) -> CalendarError {
     CalendarError::Invalid(trouble.to_string())

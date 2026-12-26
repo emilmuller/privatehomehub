@@ -24,6 +24,9 @@ pub async fn embed(http: &Http, endpoint: &Endpoint, model: &str, texts: &[Strin
 
 pub async fn models(http: &Http, endpoint: &Endpoint) -> Result<Vec<OfferedModel>> {
     let list = http.get(endpoint, "/models").await?;
+    if let Some(models) = list["models"].as_array().filter(|_| endpoint.plan) {
+        return Ok(models.iter().filter_map(of_a_plan).collect());
+    }
     let models = list["data"].as_array().map(Vec::as_slice).unwrap_or_default();
     Ok(models
         .iter()
@@ -47,6 +50,18 @@ pub async fn models(http: &Http, endpoint: &Endpoint) -> Result<Vec<OfferedModel
             })
         })
         .collect())
+}
+
+/// ChatGPT has a list of its own for each plan, best first, and says which ones are for people to choose.
+fn of_a_plan(model: &Value) -> Option<OfferedModel> {
+    let number = |name: &str| model[name].as_u64().and_then(|number| number.try_into().ok());
+    (model["visibility"].as_str().unwrap_or("list") == "list").then_some(OfferedModel {
+        name: model["slug"].as_str()?.into(),
+        title: model["display_name"].as_str().filter(|title| !title.is_empty()).map(Into::into),
+        context_window: number("context_window"),
+        max_output: number("max_output_tokens"),
+        price: None,
+    })
 }
 
 /// OpenRouter says in dollars for one token what a model costs, as text.

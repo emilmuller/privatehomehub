@@ -1,5 +1,6 @@
 //! What others see of somebody at each look, from a made-up camera that sees a photo, and how many pictures a second that
 //! gives: `cargo run --release -p hub-calls --example look_check -- photo.jpg folder-for-results`. Opens no real camera.
+//! Built with `HOMEHUB_EXTRAS`, it gets the models from there when a look needs them, the way a released app does.
 
 use std::{
     error::Error,
@@ -7,7 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures::FutureExt;
 use hub_calls::{Behind, Caller, Chats, Ending, Look, Place, Scene, Setup};
+use hub_release::{Source, version};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -28,6 +31,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     tracing_subscriber::fmt().init();
     let mut words = std::env::args_os().skip(1).map(PathBuf::from);
     let (photo, folder) = (words.next().ok_or("which photo?")?, words.next().ok_or("where to?")?);
+    let runtime = tokio::runtime::Runtime::new()?;
+    if hub_extras::APART {
+        let packages = PathBuf::from(std::env::var_os("HOMEHUB_EXTRAS").ok_or("where are the packages?")?);
+        hub_extras::keep_in(folder.join("extras"));
+        hub_extras::fetch_with(runtime.handle().clone(), move |download, file, heard| {
+            println!("downloads {}", download.file);
+            let from = Source::Folder(packages.clone());
+            async move { from.fetch(&version(), &download, &file, heard).await.map_err(|error| error.to_string()) }
+                .boxed()
+        });
+    }
     let caller = Caller::start(Setup { pretend: true, pretend_view: Some(photo), ..Setup::default() }, Nobody)?;
     let (mut pictures, trouble) = (caller.pictures(Place::Preview), caller.preview_trouble());
     caller.drawn_at(Place::Preview, 1280, 720);

@@ -2,13 +2,13 @@
 //! here, and are smaller than events, so that they do not crowd them.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Role, SharedString, div, px};
+use gpui_kit::{AnyElement, App, Context, Window, px};
 use hub_app::{Account, can_undo, failure, online};
 use hub_client::{
     Session,
     protocol::calendar::{Calendar, CalendarContent, Look, Occurrence, TouchProvided, When},
 };
-use hub_ui::{Avatar, Icon};
+use hub_ui::{ActiveStyle, Avatar, Tick};
 use uuid::Uuid;
 
 use crate::{
@@ -48,43 +48,20 @@ pub fn tick(session: &Session, task: &Occurrence) -> impl Future<Output = Result
     async move { session.touch_provided(calendar, &touch).await }
 }
 
-/// The circle in front of something to do. A click ticks it off.
+/// The circle in front of something to do, in the color of its calendar. A click ticks it off.
 pub fn circle(task: &Occurrence, size: f32, tint: Tint, cx: &mut Context<CalendarPage>) -> Option<AnyElement> {
     let done = done(task)?;
-    let color = tint.solid;
-    let name = SharedString::from(if done { "Mark as not done" } else { "Mark as done" });
-    let inner = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(size))
-        .rounded_full()
-        .border(px(1.5))
-        .border_color(color)
-        .when(done, |this| this.bg(color).child(Icon::Check.size(px(size * 0.7))).text_color(tint.on_solid));
+    let name = if done { "Mark as not done" } else { "Mark as done" };
+    let shown = if done { tint.faded(&cx.style()) } else { tint };
+    let circle = Tick::new("tick", name, done).size(px(size)).color(shown.solid, shown.on_solid).sparks(tint.solid);
     if task.check.is_none() {
-        return Some(inner.flex_none().into_any_element());
+        return Some(circle.into_any_element());
     }
-    let ticked = task.clone();
-    Some(
-        div()
-            .id("tick")
-            .role(Role::CheckBox)
-            .aria_label(name)
-            .flex()
-            .flex_none()
-            // Easier to hit than it looks.
-            .p(px(3.))
-            .m(px(-3.))
-            .rounded_full()
-            .hover(|this| this.bg(color.opacity(0.25)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.tick_off(&ticked, cx);
-            }))
-            .child(inner)
-            .into_any_element(),
-    )
+    let (page, ticked) = (cx.weak_entity(), task.clone());
+    let tick = move |_, _: &mut Window, cx: &mut App| {
+        let _ = page.update(cx, |page, cx| page.tick_off(&ticked, cx));
+    };
+    Some(circle.on_change(tick).into_any_element())
 }
 
 /// The faces of those who do it.

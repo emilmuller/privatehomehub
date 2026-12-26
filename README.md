@@ -99,11 +99,11 @@ These addresses only work on the hub's computer. To use them on other devices, p
 
 ### Other calendars
 
-To add an external calendar, select **+** in the calendar. Paste the link of a published calendar, such as a school calendar, or sign in to iCloud, Fastmail, Yahoo, Zoho or another CalDAV provider. Changes sync both ways. Only you can see the calendar until you share it. Google and Outlook calendars are available as read-only calendars through their secret or published link. To edit Google calendars, the owner has to register the hub with Google once. The app shows the steps.
+To add an external calendar, select **+** in the calendar. Paste the link of a published calendar, such as a school calendar, or sign in to iCloud, Google, Fastmail, Yahoo, Zoho or another CalDAV provider. Changes sync both ways. Only you can see the calendar until you share it. Outlook calendars are read-only and use their published link.
 
 ### Mail
 
-Open **Mail** and add a mailbox from Gmail, Outlook, iCloud or another IMAP provider. Your mail stays with your provider, and changes sync both ways. The assistant sorts newsletters, summarizes messages, drafts replies and adds dates and bills to your calendar. Nobody else at home can see your mail, not even through the assistant.
+Open **Mail** and add a mailbox from Gmail, Outlook, iCloud or another IMAP provider. Your mail stays with your provider, and changes sync both ways, drafts included. If you want your calendars from the same account as well, turn on **Calendar** when you sign in. **Settings**, then **Accounts** shows all your accounts and what each is used for. The assistant sorts newsletters, summarizes messages, drafts replies and adds dates and bills to your calendar. Nobody else at home can see your mail, not even through the assistant.
 
 ### Plugins
 

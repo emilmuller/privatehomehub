@@ -7,6 +7,7 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Global, Task};
 use hub_client::protocol::Changed;
+use hub_ui::Coming;
 use jiff::Timestamp;
 
 use crate::{Account, SignedOut, copies_of, faces, facts::TheFacts, let_go, nudge::hush, online::follow};
@@ -187,8 +188,12 @@ impl<F> Turns<F> {
             return self.0.again.set(true);
         }
         let turn = self.0.clone();
+        // The view may only just be in the making, so the question comes a moment later. A page that turns now waits for it
+        // already.
+        let mut coming = Some(Coming::new(cx));
         cx.spawn(async move |view, cx| {
             while let Ok(work) = view.update(cx, |view, cx| (*turn.work.borrow_mut())(view, cx)) {
+                coming.take();
                 work.await;
                 if !turn.again.take() {
                     break;

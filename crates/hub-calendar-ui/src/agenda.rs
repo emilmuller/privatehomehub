@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
 use hub_client::protocol::calendar::Occurrence;
-use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, pt, region, wide};
+use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, page_column, pt, region, wide};
 use jiff::civil::Date;
 
 use crate::{
@@ -65,7 +65,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
                     ),
             )
         })
-        .child(div().flex().flex_col().gap(px(10.)).max_w(PAGE_WIDTH).px(px(20.)).py(px(16.)).children(
+        .child(page_column().gap(px(10.)).px(px(20.)).py(px(16.)).children(
             days.into_iter().map(|(day, list)| draw_day(page, day, list, &tints, window, cx)).collect::<Vec<_>>(),
         ))
         .into_any_element()
@@ -171,7 +171,7 @@ fn row(
                 .items_center()
                 .gap(px(8.))
                 .children(match done(occurrence) {
-                    Some(_) => circle(occurrence, 18., tint, cx),
+                    Some(_) => circle(occurrence, 18., tints.of(occurrence, cx), cx),
                     None => page.icon(occurrence, 20.).map(IntoElement::into_any_element),
                 })
                 .child(

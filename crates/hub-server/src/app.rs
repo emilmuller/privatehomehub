@@ -6,6 +6,7 @@ use axum::{
     middleware,
     routing::get,
 };
+use hub_accounts::Connections;
 use hub_agent::Agents;
 use hub_apps::Apps;
 use hub_atlas::Atlas;
@@ -63,6 +64,8 @@ pub struct App {
     pub files: Files,
     pub backups: Backups,
     pub calendars: Calendars,
+    /// The accounts that people have elsewhere, with everything the hub does with them.
+    pub connections: Connections,
     pub contacts: Contacts,
     pub facts: Facts,
     pub history: History,
@@ -189,6 +192,7 @@ pub fn router(app: &App) -> Router {
         .merge(hub_updates::open_router(app.updates.clone()))
         .merge(hub_papers::router(gate.clone(), app.papers.clone()))
         .merge(hub_notice::router(gate.clone(), app.notices.clone()))
+        .merge(hub_accounts::router(gate.clone(), app.connections.clone()))
         .merge(hub_look::router(gate.clone(), app.looks.clone()))
         .merge(hub_front::router(gate.clone(), app.fronts.clone()))
         .merge(hub_day::router(gate.clone(), app.days.clone()))

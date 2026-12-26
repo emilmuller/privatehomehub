@@ -97,6 +97,7 @@ impl Job for SaveSkill {
             text,
             why: input.why,
             removed: false,
+            learned_in: account.opens(&work.talk.shown),
         };
         skills::save(account, change).await?;
         Ok("Saved.".into())

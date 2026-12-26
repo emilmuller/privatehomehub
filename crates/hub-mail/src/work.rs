@@ -1,6 +1,14 @@
 //! One task for each mailbox stays connected to its service, for as long as the hub runs.
 
-use std::{collections::BTreeSet, panic::AssertUnwindSafe, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    panic::AssertUnwindSafe,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use async_imap::extensions::idle::IdleResponse;
 use futures::FutureExt;
@@ -19,9 +27,11 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    Mail, MailError, Result, lock,
+    Mail, MailError, Result,
+    drafts::Tries,
+    lock,
     server::{PATIENCE, Trouble},
-    store::FolderRow,
+    store::{FolderRow, Store},
     sync::{Looked, Stopped, Visit},
 };
 
@@ -37,6 +47,8 @@ const LONGEST_WAIT: Duration = Duration::from_secs(10 * 60);
 const LOCKED_OUT: Duration = Duration::from_secs(12 * 60 * 60);
 /// Every how many rounds everything is compared where the service does not count changes.
 const CLOSELY: u32 = 12;
+/// While somebody has their drafts open, the hub looks for what another program did with them after this long.
+const FRESH: Duration = Duration::from_secs(5);
 
 pub enum Job {
     /// Stay connected to a mailbox.
@@ -59,6 +71,7 @@ async fn until(at: Timestamp) {
 
 /// What the rest of the hub sees of the task for a mailbox. The task ends with it.
 pub struct Worker {
+    user: Uuid,
     signals: Arc<Signals>,
     task: AbortHandle,
 }
@@ -85,6 +98,9 @@ struct Signals {
     errand: Notify,
     /// Somebody wants it to try again now.
     again: Notify,
+    /// Somebody changed a draft, or looks at them.
+    drafts: Notify,
+    looks_at_drafts: AtomicBool,
 }
 
 impl Mail {
@@ -155,9 +171,11 @@ impl Mail {
                         state: MailboxState::Fetching { done: 0, all: 0 }.into(),
                         errand: Notify::new(),
                         again: Notify::new(),
+                        drafts: Notify::new(),
+                        looks_at_drafts: AtomicBool::new(false),
                     });
                     let task = working.spawn(self.clone().keep_up(user, mailbox, signals.clone()));
-                    lock(&self.0.workers).insert(mailbox, Worker { signals, task });
+                    lock(&self.0.workers).insert(mailbox, Worker { user, signals, task });
                 }
                 Job::Send(user, draft, at) => {
                     let mail = self.clone();
@@ -166,7 +184,7 @@ impl Mail {
                         if let Err(error) = mail.deliver(user, draft).await {
                             tracing::error!("A mail could not be sent: {error}");
                         }
-                        mail.tell(user, DRAFTS);
+                        mail.drafts_changed(user);
                     });
                 }
                 Job::BringBack(user, at) => {
@@ -220,6 +238,45 @@ impl Mail {
         mailboxes.iter().filter_map(|id| workers.get(id)).for_each(|worker| worker.signals.errand.notify_one());
     }
 
+    /// Somebody changed their drafts here, and the services should have them like that.
+    pub(crate) fn drafts_changed(&self, user: Uuid) {
+        self.tell(user, DRAFTS);
+        self.signal_drafts(user, false);
+    }
+
+    /// Somebody looks at their drafts, so they should be up to date.
+    pub(crate) fn looks_at_drafts(&self, user: Uuid) {
+        self.signal_drafts(user, true);
+    }
+
+    fn signal_drafts(&self, user: Uuid, looks: bool) {
+        for worker in lock(&self.0.workers).values().filter(|worker| worker.user == user) {
+            worker.signals.looks_at_drafts.fetch_or(looks, Ordering::Relaxed);
+            worker.signals.drafts.notify_one();
+        }
+    }
+
+    /// Waits until there is something to do about the drafts of a mailbox.
+    async fn until_drafts(&self, store: &Store, mailbox: Uuid, signals: &Signals, tries: &Tries, looked: Instant) {
+        loop {
+            if looked.elapsed() >= FRESH && signals.looks_at_drafts.swap(false, Ordering::Relaxed) {
+                return;
+            }
+            let due = self.drafts_due(store, mailbox, tries).await.unwrap_or_else(|error| {
+                tracing::error!("The hub does not know which drafts have to go to a service: {error}");
+                None
+            });
+            let wait = match due {
+                Some(due) => tokio::time::sleep(Duration::from_secs_f64(due)),
+                None => tokio::time::sleep(LISTEN),
+            };
+            tokio::select! {
+                () = signals.drafts.notified() => {}
+                () = wait => if due.is_some() { return },
+            }
+        }
+    }
+
     /// Tries a mailbox again right away, or for the first time.
     pub(crate) fn start_over(&self, user: Uuid, mailbox: Uuid) {
         let workers = lock(&self.0.workers);
@@ -235,16 +292,23 @@ impl Mail {
     }
 
     fn set_state(&self, user: Uuid, signals: &Signals, state: MailboxState) {
-        let changed = std::mem::replace(&mut *lock(&signals.state), state.clone()) != state;
-        if changed {
-            self.tell(user, MAIL);
+        let before = std::mem::replace(&mut *lock(&signals.state), state.clone());
+        if before == state {
+            return;
+        }
+        self.tell(user, MAIL);
+        // How far it is with something is no news to anybody else.
+        if !matches!((before, state), (MailboxState::Fetching { .. }, MailboxState::Fetching { .. })) {
+            hub_accounts::tell(&self.0.setup.live, user);
         }
     }
 
     async fn keep_up(self, user: Uuid, mailbox: Uuid, signals: Arc<Signals>) {
         let mut failures = 0;
+        let mut tries = Tries::default();
         loop {
-            let stays = AssertUnwindSafe(self.stay(user, mailbox, &signals, &mut failures)).catch_unwind().await;
+            let stay = self.stay(user, mailbox, &signals, &mut failures, &mut tries);
+            let stays = AssertUnwindSafe(stay).catch_unwind().await;
             let Err(stopped) = stays.unwrap_or_else(|_| Err(Stopped::Here(MailError::Invalid("it crashed".into()))))
             else {
                 return;
@@ -282,7 +346,14 @@ impl Mail {
     }
 
     /// Stays at the service until something goes wrong.
-    async fn stay(&self, user: Uuid, mailbox: Uuid, signals: &Signals, failures: &mut u32) -> Result<(), Stopped> {
+    async fn stay(
+        &self,
+        user: Uuid,
+        mailbox: Uuid,
+        signals: &Signals,
+        failures: &mut u32,
+        tries: &mut Tries,
+    ) -> Result<(), Stopped> {
         let store = self.store(user).await?;
         let row = store.mailbox(mailbox).await?;
         let account = self.accounts().get(user, mailbox).map_err(MailError::from)?;
@@ -298,9 +369,11 @@ impl Mail {
             (*missing, all) = (there.saturating_sub(here), all + there);
         }
 
+        let mut drafts_looked = Instant::now();
         let mut is_new = folders.iter().any(|folder| folder.next_uid.is_none());
         let mut round = 0;
         let mut looks_at_all = true;
+        let mut looks_at_drafts = true;
         loop {
             let mut index = 0;
             while index < folders.len() {
@@ -354,6 +427,11 @@ impl Mail {
                 }
                 false => {}
             }
+            if looks_at_all || looks_at_drafts {
+                // What they answer has to be here first.
+                self.sync_drafts(user, &mut visit, tries).await?;
+                drafts_looked = Instant::now();
+            }
             *failures = 0;
             self.set_state(user, signals, MailboxState::Current);
             if looks_at_all {
@@ -369,14 +447,16 @@ impl Mail {
                 if is_other {
                     self.tell(user, MAIL);
                 }
-                looks_at_all = false;
+                (looks_at_all, looks_at_drafts) = (false, false);
                 continue;
             }
 
             let inbox = folders.iter().find(|folder| folder.role() == Some(FolderRole::Inbox)).cloned();
-            let (back, news) = visit.wait(inbox, &signals.errand).await?;
+            let drafts = self.until_drafts(&store, mailbox, signals, tries, drafts_looked);
+            let (back, news) = visit.wait(inbox, &signals.errand, drafts).await?;
             visit = back;
-            looks_at_all = news != News::InInbox;
+            looks_at_all = matches!(news, News::FromHere | News::Nothing);
+            looks_at_drafts = news == News::Drafts;
             if news == News::Nothing {
                 round += 1;
                 let before = folders;
@@ -395,6 +475,8 @@ impl Mail {
 enum News {
     InInbox,
     FromHere,
+    /// The drafts are not the same here and there.
+    Drafts,
     /// It is just time to look again.
     Nothing,
 }
@@ -408,7 +490,12 @@ impl Visit {
     }
 
     /// Waits until something comes, or somebody does something here.
-    async fn wait(mut self, inbox: Option<FolderRow>, errand: &Notify) -> Result<(Self, News), Stopped> {
+    async fn wait(
+        mut self,
+        inbox: Option<FolderRow>,
+        errand: &Notify,
+        drafts: impl Future<Output = ()>,
+    ) -> Result<(Self, News), Stopped> {
         if let Some(inbox) = &inbox
             && self.has_changed(inbox).await?
         {
@@ -417,6 +504,7 @@ impl Visit {
         if !self.can.idle || inbox.is_none() {
             let news = tokio::select! {
                 () = errand.notified() => News::FromHere,
+                () = drafts => News::Drafts,
                 () = tokio::time::sleep(ROUND) => News::Nothing,
             };
             return Ok((self, news));
@@ -435,6 +523,10 @@ impl Visit {
                 () = errand.notified() => {
                     drop(stop);
                     News::FromHere
+                }
+                () = drafts => {
+                    drop(stop);
+                    News::Drafts
                 }
             }
         };

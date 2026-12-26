@@ -258,6 +258,7 @@ async fn change_own_settings(mine: Mine, new: Sent<AiSettings>) -> Reply<AiSetti
     let shared = &mine.account.hub;
     let of_the_home = shared.settings.get().models.iter().map(|model| model.name.clone()).collect();
     own.change(new?.0, &of_the_home).map_err(ApiError::bad_request)?;
+    own.sign_out_of_the_rest().await;
     shared.standins.forget(Some(own.person()));
     mine.account.go_on().await?;
     mine.account.emit(AiEvent::Reload);
@@ -268,7 +269,8 @@ async fn own_models(mine: Mine, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer
     let own = mine.own()?;
     let provider = own.settings.with_known_key(provider?.0);
     own.check(&provider).map_err(ApiError::bad_request)?;
-    offers(&mine.account.hub, &provider).await
+    let endpoint = own.endpoint(&provider).await.map_err(|error| ApiError::bad_request(error.to_string()))?;
+    offers(&mine.account.hub, &endpoint).await
 }
 
 async fn own_troubles(mine: Mine) -> Reply<Vec<AiTrouble>> {
@@ -292,7 +294,10 @@ async fn forget_troubles(State(agents): State<Agents>, _: Administrator) -> Repl
 }
 
 async fn change_settings(State(agents): State<Agents>, _: Administrator, new: Sent<AiSettings>) -> Reply<AiSettings> {
-    agents.0.shared.settings.change(new?.0).map_err(ApiError::bad_request)?;
+    let mut new = new?.0;
+    // Nobody's subscription pays for the others.
+    new.providers.iter_mut().for_each(|provider| provider.account = None);
+    agents.0.shared.settings.change(new).map_err(ApiError::bad_request)?;
     agents.start_keepers().await;
     agents.go_on_everywhere().await?;
     for account in agents.opened() {
@@ -305,11 +310,11 @@ async fn change_settings(State(agents): State<Agents>, _: Administrator, new: Se
 /// Asks a provider what it offers. This also shows whether the address and the key are right.
 async fn models(State(agents): State<Agents>, _: Administrator, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
     let shared = &agents.0.shared;
-    offers(shared, &shared.settings.with_known_key(provider?.0)).await
+    offers(shared, &settings::endpoint(&shared.settings.with_known_key(provider?.0))).await
 }
 
-async fn offers(shared: &Shared, provider: &AiProvider) -> Reply<Vec<AiOffer>> {
-    let models = shared.spending.client().models(&settings::endpoint(provider)).await;
+async fn offers(shared: &Shared, endpoint: &hub_ai::Endpoint) -> Reply<Vec<AiOffer>> {
+    let models = shared.spending.client().models(endpoint).await;
     let models = models.map_err(|error| ApiError::bad_request(error.to_string()))?;
     Ok(Json(
         models
@@ -341,6 +346,7 @@ async fn at_home(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiP
             address: Some(format!("http://127.0.0.1:{port}/v1")),
             key: None,
             has_key: false,
+            account: None,
         };
         let ai = agents.0.shared.spending.client();
         async move {

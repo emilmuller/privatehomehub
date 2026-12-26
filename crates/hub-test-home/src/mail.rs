@@ -391,12 +391,12 @@ pub async fn fill(family: &Family, post: &PretendMail, samples: &Path) -> anyhow
     connect(&family.bob, BOB.1).await?;
     connect(&family.alice, ALICE.1).await?;
     wait_for_sorting(&family.bob).await?;
-    arrange(&family.bob, &now).await
+    arrange(&family.bob, post, &now).await
 }
 
 /// What somebody has who uses mail every day: labels, rules, templates, and something that waits. Only in a new home:
 /// these would also touch a real mailbox that somebody has added.
-async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
+async fn arrange(bob: &Session, post: &PretendMail, now: &ZonedDateTime) -> anyhow::Result<()> {
     let all = bob.mail_threads(&FindThreads::default()).await?.threads;
     let about = |subject: &str| {
         let found = all.iter().find(|line| line.subject.ends_with(subject));
@@ -482,13 +482,21 @@ async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
             bob.send_mail(draft.id, &SendDraft { at, ..SendDraft::default() }).await?;
         }
     }
+    // This one was begun on a phone.
+    let raw = format!(
+        "From: Bob Berg <{}>\nTo: Kari Holm <kari@holm.example>\nSubject: Shopping list for the cabin\n\
+         Date: {}\nMessage-ID: <cabin@phone.example>\nMIME-Version: 1.0\nContent-Type: text/html; charset=utf-8\n\n\
+         <div>Hi Kari,</div><div><br></div><div>we bring <b style=\"color: #b3261e\">the big pot</b> and:</div>\
+         <ul><li>Oranges</li><li>Cocoa</li><li><span style=\"background: #ffe082\">Candles</span></li></ul>\n",
+        BOB.1,
+        now.strftime("%a, %d %b %Y %H:%M:%S %z"),
+    );
+    post.put(BOB.1, "Drafts", &raw, &["\\Draft", "\\Seen"], now.timestamp()).context("there are no drafts")?;
     Ok(())
 }
 
 async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
-    let account =
-        NewAccount { service: "other".into(), address: None, username: address.into(), password: PASSWORD.into() };
-    let mailbox = person.add_mailbox(&NewMailbox { account, sends: None }).await?;
+    let mailbox = person.add_mailbox(&NewAccount::mailbox(address, PASSWORD)).await?;
     person.change_mailbox(mailbox.id, &MailboxDetails { access: MailAccess::Organize, ..mailbox.details }).await?;
     Ok(())
 }

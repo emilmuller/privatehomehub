@@ -38,6 +38,7 @@ pub struct Row {
     /// Written by somebody who knew something private.
     pub private: bool,
     created_at: SqlTimestamp,
+    learned_in: Option<Uuid>,
     #[sqlx(skip)]
     pub shared: bool,
 }
@@ -54,8 +55,10 @@ impl From<Row> for Skill {
     }
 }
 
-const OWN: &str = "id, name, about, text, always, why, removed, private, created_at";
-const SHARED: &str = "id, name, about, text, always, why, removed, false as private, created_at";
+const OWN: &str = "id, name, about, text, always, why, removed, private, created_at, learned_in";
+/// A conversation is somebody's own, so the others do not hear which one it was.
+const SHARED: &str =
+    "id, name, about, text, always, why, removed, false as private, created_at, null::uuid as learned_in";
 
 fn newest(columns: &str, key: &str) -> sqlx::AssertSqlSafe<String> {
     sqlx::AssertSqlSafe(format!(
@@ -121,6 +124,7 @@ pub async fn versions(account: &Account, skill: &SkillName) -> anyhow::Result<Ve
         id: row.id,
         removed: row.removed,
         why: row.why.clone(),
+        learned_in: row.learned_in,
         skill: Row { shared: skill.shared, ..row }.into(),
     });
     Ok(versions.collect())
@@ -133,6 +137,7 @@ pub struct Change {
     pub always: bool,
     pub why: String,
     pub removed: bool,
+    pub learned_in: Option<Uuid>,
 }
 
 pub async fn save(account: &Account, change: Change) -> anyhow::Result<()> {
@@ -167,22 +172,24 @@ pub async fn save(account: &Account, change: Change) -> anyhow::Result<()> {
 }
 
 async fn insert(connection: &mut PgConnection, change: &Change) -> sqlx::Result<()> {
-    // Nothing private gets into the shared ones, so only the person's own have a mark for it.
-    let marked = change.name.private && !change.name.shared;
-    let (column, value) = if marked { (", private", ", true") } else { ("", "") };
+    // Nothing private gets into the shared ones, so only the person's own say more about where they come from.
+    let is_own = !change.name.shared;
+    let (columns, values) = if is_own { (", private, learned_in", ", $7, $8") } else { ("", "") };
     let statement = format!(
-        "insert into skills (name, about, text, always, why, removed{column})
-         values ($1, $2, $3, $4, $5, $6{value})"
+        "insert into skills (name, about, text, always, why, removed{columns})
+         values ($1, $2, $3, $4, $5, $6{values})"
     );
-    sqlx::query(sqlx::AssertSqlSafe(statement))
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(statement))
         .bind(change.name.name.trim())
         .bind(change.about.trim())
         .bind(change.text.trim())
         .bind(change.always)
         .bind(change.why.trim())
-        .bind(change.removed)
-        .execute(connection)
-        .await?;
+        .bind(change.removed);
+    if is_own {
+        query = query.bind(change.name.private).bind(change.learned_in);
+    }
+    query.execute(connection).await?;
     Ok(())
 }
 
@@ -192,7 +199,7 @@ pub async fn go_back(account: &Account, name: &SkillName, version: Uuid) -> anyh
     let Some(earlier) = known.into_iter().find(|known| known.id == version) else { return Ok(false) };
     let why = format!("Restored the version from {}", earlier.skill.changed_at);
     let Skill { name, about, text, always, .. } = earlier.skill;
-    save(account, Change { name, about, text, always, why, removed: earlier.removed }).await?;
+    save(account, Change { name, about, text, always, why, removed: earlier.removed, learned_in: None }).await?;
     Ok(true)
 }
 
@@ -200,6 +207,6 @@ pub async fn go_back(account: &Account, name: &SkillName, version: Uuid) -> anyh
 pub async fn remove(account: &Account, name: &SkillName, why: String) -> anyhow::Result<bool> {
     let known = list(account).await?.into_iter().map(Skill::from).find(|skill| skill.name == *name);
     let Some(Skill { name, about, text, always, .. }) = known else { return Ok(false) };
-    save(account, Change { name, about, text, always, why, removed: true }).await?;
+    save(account, Change { name, about, text, always, why, removed: true, learned_in: None }).await?;
     Ok(true)
 }

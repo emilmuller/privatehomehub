@@ -3,9 +3,11 @@
 use std::cell::Cell;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, DragMoveEvent, Pixels, Point, Render, SharedString, Stateful, WeakEntity, Window, div, px};
+use gpui_kit::{
+    App, Context, DragMoveEvent, Pixels, Point, Render, SharedString, Stateful, WeakEntity, Window, div, px,
+};
 use hub_client::protocol::calendar::{Occurrence, When};
-use hub_ui::{ActiveStyle, Picture, StyledText};
+use hub_ui::{ActiveStyle, Picture, Settling, StyledText, settling};
 use jiff::{
     ToSpan, Unit,
     civil::{Date, DateTime},
@@ -108,6 +110,27 @@ pub struct Landing {
 }
 
 impl CalendarPage {
+    /// Lets the events on this page glide to where they are now. `keys` are those of `shown`.
+    pub fn settling<'a>(
+        &self,
+        shown: impl IntoIterator<Item = &'a Occurrence>,
+        keys: &[u64],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Settling {
+        let spots = settling("spots", (self.view as usize, self.range().0), window, cx);
+        let dropped = self.dropped.take().and_then(|(dropped, pointer)| {
+            let is_it = |it: &Occurrence| {
+                (it.event, it.original, &it.title) == (dropped.event, dropped.original, &dropped.title)
+            };
+            Some((keys[shown.into_iter().position(is_it)?], pointer))
+        });
+        match dropped {
+            Some((key, pointer)) => spots.dropped(key, pointer),
+            None => spots,
+        }
+    }
+
     /// The moment under the pointer in the week or the day.
     fn moment_at(&self, pointer: Point<Pixels>) -> Option<DateTime> {
         let shown = self.hours.bounds();
@@ -153,6 +176,7 @@ pub fn take(hours: Stateful<gpui_kit::Div>, cx: &mut Context<CalendarPage>) -> S
         .on_drop(cx.listener(|this, dragged: &Dragged, window, cx| {
             this.drag_to(None, cx);
             if let Some(landing) = this.landing(dragged, window.mouse_position()) {
+                this.dropped.set(Some((dragged.occurrence.clone(), None)));
                 this.move_to(&dragged.occurrence, landing.from, window, cx);
             }
         }))

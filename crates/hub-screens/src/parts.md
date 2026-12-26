@@ -25,7 +25,7 @@ An action can also switch something in the house: `use_device(id, "on")`, `use_d
 - `event(id, { day })` one event of the calendar, which people open and change right there. `day` says which one of those that repeat. `agenda(from, until, { calendars, text })` is what is on between two days. Both are always up to date, so do not write events out by hand.
 - `photos([ids], { title })` or `photos("Emma on the beach")`, which finds them by what is on them, by names and by places. `files(…)` does the same with other files. Everyone only sees what they may see.
 - `devices([ids])`, `devices({ room: "Kitchen" })` or `devices({ kind: "light" })` shows devices of the house as they are right now, with everything to switch and set them. ids are from house_devices in home. Do not build switches yourself.
-- `tabs(name, [options])` and `search(name, placeholder)` keep their value in `state[name]`, and `state[name]` is undefined until someone uses them. `slider(name, { least, most, value, label, step, unit })` does the same with a number, and what depends on it moves along while someone slides.
+- `tabs(name, [options])` and `search(name, placeholder)` keep their value in `state[name]`, and `state[name]` is undefined until someone uses them. An option of tabs can be `{ value, label, person, progress: [done, all] }`: with a `person` in any of them, the tabs are faces, and a ring around each face shows how much is done. `slider(name, { least, most, value, label, step, unit })` does the same with a number, and what depends on it moves along while someone slides.
 - ``html`…` `` for everything that you design yourself, with HTML, Tailwind classes and `<svg>`.
 
 ## What a press does

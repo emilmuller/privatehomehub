@@ -18,7 +18,7 @@ pub use default_apps::DEFAULT_APPS;
 pub use files::FILES_HERE;
 pub use home_screen::HOME_SCREEN;
 pub use notifications::NOTIFICATIONS;
-pub use people::PEOPLE;
+pub use people::{PEOPLE, person};
 pub use quick_add::QUICK_ADD;
 pub use security::SECURITY;
 pub use updates::UPDATES;

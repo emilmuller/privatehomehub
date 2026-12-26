@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fs::{self, File},
     io::{BufWriter, Write},
     path::{Path, PathBuf},
     pin::pin,
@@ -8,13 +8,14 @@ use std::{
 };
 
 use bytes::Bytes;
-use futures::{Stream, StreamExt};
+use futures::{Stream, StreamExt, TryStreamExt, stream::BoxStream};
 use reqwest::{Client, Response, StatusCode};
 use semver::Version;
+use tempfile::TempPath;
 use tokio_util::io::ReaderStream;
 use url::Url;
 
-use crate::{Error, Package, Release, Result, Sealed, package::Check};
+use crate::{Download, Error, Result, Sealed, package::Check};
 
 /// The name of the file that says what is in a release.
 pub const RELEASE_FILE: &str = "release.json";
@@ -116,57 +117,92 @@ impl Source {
         serde_json::from_slice(&text).map_err(|_| Error::Damaged)
     }
 
-    /// Gets a package, see [`save`].
+    /// Gets a file of the release of a certain version, see [`save`].
     pub async fn fetch(
         &self,
-        release: &Release,
-        package: &Package,
+        version: &Version,
+        download: &Download,
         file: &Path,
         heard: impl FnMut(u64) + Send,
     ) -> Result<()> {
+        save(download, file, self.open(version, download).await?, heard).await
+    }
+
+    /// The pieces of a download as they come. Nobody has checked them, see [`save`].
+    pub async fn open(&self, version: &Version, download: &Download) -> Result<BoxStream<'static, Result<Bytes>>> {
         let url = match self {
             Self::Folder(folder) => {
                 // Only a file that is really in there, whatever the name says.
-                let name = Path::new(&package.file).file_name().ok_or(Error::Damaged)?;
-                let from = tokio::fs::File::open(folder.join(name)).await?;
-                return save(package, file, ReaderStream::with_capacity(from, 1 << 20), heard).await;
+                let name = Path::new(&download.file).file_name().ok_or(Error::Damaged)?;
+                let file = tokio::fs::File::open(folder.join(name)).await?;
+                return Ok(ReaderStream::with_capacity(file, 1 << 20).err_into().boxed());
             }
-            Self::Web(url) => at(url, &package.file)?,
-            Self::GitHub(url) => at(url, &format!("releases/download/v{}/{}", release.version, package.file))?,
+            Self::Web(url) => at(url, &download.file)?,
+            Self::GitHub(url) => at(url, &format!("releases/download/v{version}/{}", download.file))?,
         };
-        save(package, file, get(url).await?.bytes_stream(), heard).await
+        Ok(get(url).await?.bytes_stream().err_into().boxed())
     }
 }
 
-/// Writes a package into `file` and checks that it is the one that the release means. The file is there only if it is.
+/// Writes a download into `file` and checks that it is the one that the release means. The file is there only if it is.
 /// `heard` hears how many bytes have come.
 pub async fn save<E>(
-    package: &Package,
+    download: &Download,
     file: &Path,
     pieces: impl Stream<Item = Result<Bytes, E>>,
-    mut heard: impl FnMut(u64) + Send,
+    heard: impl FnMut(u64) + Send,
 ) -> Result<()>
 where
     Error: From<E>,
 {
-    let folder = file.parent().ok_or_else(|| std::io::Error::other("a download needs a folder"))?;
-    fs::create_dir_all(folder)?;
-    let (part, path) = tempfile::Builder::new().prefix("download-").tempfile_in(folder)?.into_parts();
-    let mut check = Check::new(BufWriter::new(part));
-    let mut pieces = pin!(pieces);
-    while let Some(piece) = pieces.next().await {
-        check.write_all(&piece?)?;
-        heard(check.written);
-        if check.written > package.size {
+    Saving::begin(download, file)?.all(pieces, heard).await
+}
+
+/// A download on its way into its file, for those who want to see what has come so far.
+pub struct Saving<'a> {
+    download: &'a Download,
+    file: &'a Path,
+    part: TempPath,
+    check: Check<BufWriter<File>>,
+}
+
+impl<'a> Saving<'a> {
+    pub fn begin(download: &'a Download, file: &'a Path) -> Result<Self> {
+        let folder = file.parent().ok_or_else(|| std::io::Error::other("a download needs a folder"))?;
+        fs::create_dir_all(folder)?;
+        let (into, part) = tempfile::Builder::new().prefix("download-").tempfile_in(folder)?.into_parts();
+        Ok(Self { download, file, part, check: Check::new(BufWriter::new(into)) })
+    }
+
+    /// Where it is until all of it has come.
+    pub fn part(&self) -> &Path {
+        &self.part
+    }
+
+    pub async fn all<E>(
+        self,
+        pieces: impl Stream<Item = Result<Bytes, E>>,
+        mut heard: impl FnMut(u64) + Send,
+    ) -> Result<()>
+    where
+        Error: From<E>,
+    {
+        let Self { download, file, part, mut check } = self;
+        let mut pieces = pin!(pieces);
+        while let Some(piece) = pieces.next().await {
+            check.write_all(&piece?)?;
+            heard(check.written);
+            if check.written > download.size {
+                return Err(Error::Damaged);
+            }
+        }
+        check.flush()?;
+        if check.finish() != (download.fingerprint.clone(), download.size) {
             return Err(Error::Damaged);
         }
+        part.persist(file).map_err(|error| error.error)?;
+        Ok(())
     }
-    check.flush()?;
-    if check.finish() != (package.fingerprint.clone(), package.size) {
-        return Err(Error::Damaged);
-    }
-    path.persist(file).map_err(|error| error.error)?;
-    Ok(())
 }
 
 fn at(base: &Url, file: &str) -> Result<Url> {
@@ -190,7 +226,7 @@ async fn get(url: Url) -> Result<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Part, ReleaseKey, TARGET, fingerprint, pack};
+    use crate::{Package, Part, Release, ReleaseKey, TARGET, fingerprint, pack};
 
     #[test]
     fn places_are_told_apart() {
@@ -214,24 +250,24 @@ mod tests {
         fs::write(here.join("homehub-server"), "new").unwrap();
         pack(&[&here.join("homehub-server")], &here.join("hub.tar.zst")).unwrap();
         let (print, size) = fingerprint(&here.join("hub.tar.zst")).unwrap();
-        let package =
-            Package { part: Part::Hub, target: TARGET.into(), file: "hub.tar.zst".into(), size, fingerprint: print };
+        let download = Download { file: "hub.tar.zst".into(), size, fingerprint: print };
+        let package = Package { part: Part::Hub, target: TARGET.into(), download };
         let (version, made) = (Version::new(2, 0, 0), jiff::Timestamp::now());
-        let release = Release { version, made, news: vec![], packages: vec![package] };
+        let release = Release { version, made, news: vec![], packages: vec![package], extras: vec![] };
         let key = ReleaseKey::new(&[3; 32]).unwrap();
         fs::write(here.join(RELEASE_FILE), serde_json::to_vec(&release.seal(&key).unwrap()).unwrap()).unwrap();
 
         let source = Source::Folder(here.to_owned());
         let release = source.newest().await.unwrap().open_from(&[key.fingerprint()]).unwrap();
-        let package = release.package(Part::Hub).unwrap();
+        let package = &release.package(Part::Hub).unwrap().download;
         let mut last = 0;
-        source.fetch(&release, package, &here.join("got/hub"), |bytes| last = bytes).await.unwrap();
+        source.fetch(&release.version, package, &here.join("got/hub"), |bytes| last = bytes).await.unwrap();
         assert_eq!(last, size);
 
         let mut bytes = fs::read(here.join("hub.tar.zst")).unwrap();
         *bytes.last_mut().unwrap() ^= 1;
         fs::write(here.join("hub.tar.zst"), bytes).unwrap();
-        let again = source.fetch(&release, package, &here.join("got/again"), |_| {}).await;
+        let again = source.fetch(&release.version, package, &here.join("got/again"), |_| {}).await;
         assert!(matches!(again, Err(Error::Damaged)));
         assert!(!here.join("got/again").exists());
         assert_eq!(fs::read_dir(here.join("got")).unwrap().count(), 1, "nothing half is left");

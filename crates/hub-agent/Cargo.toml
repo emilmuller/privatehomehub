@@ -14,6 +14,7 @@ axum.workspace = true
 croner.workspace = true
 data-encoding.workspace = true
 futures.workspace = true
+hub-accounts.workspace = true
 hub-ai.workspace = true
 hub-atlas.workspace = true
 hub-browser.workspace = true

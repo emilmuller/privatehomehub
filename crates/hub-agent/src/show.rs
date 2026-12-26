@@ -28,6 +28,17 @@ const GIVEN: &str = "They have given you a task, in their own words: “";
 const REWORDED: &str = "They have changed the words of your task to: “";
 const END_OF_WORDS: &str = "”\n\n";
 
+/// Goes before what the AI should do about it.
+pub const NOTHING_CHANGED: &str = "This answer says that something was done, but nothing was changed.";
+
+/// How the AI hears that something it said is not true.
+pub fn nothing_changed() -> String {
+    format!(
+        "{NOTHING_CHANGED}\nIf you can do it, do it now with your tools and tell them the result. Otherwise say plainly \
+         that it was not done, and why. Leave out everything else that you have already said."
+    )
+}
+
 /// How the AI hears that it has something to do now. `about` is everything that it needs to know.
 pub fn due(title: &str, about: &str) -> String {
     format!("{TASK}{title}{IS_DUE}{about}")
@@ -57,6 +68,9 @@ fn notice(text: &str) -> EntryBody {
     }
     if let Some((title, report)) = text.strip_prefix(HELPER).and_then(|text| text.split_once(IS_DONE)) {
         return folded(format!("{HELPER}{title}” finished"), report);
+    }
+    if let Some(orders) = text.strip_prefix(NOTHING_CHANGED) {
+        return folded(NOTHING_CHANGED.into(), orders.trim_start());
     }
     if let Some(news) = text.strip_prefix(COMPUTER) {
         let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));

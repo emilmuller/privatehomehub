@@ -223,7 +223,9 @@ impl Render for DialogWindow {
                 let to_come = take_to_come();
                 let wanted = (bounds.size.height + to_come).ceil().min(most);
                 let now = window.viewport_size();
-                if to_come >= px(0.) && (now.height - wanted).abs() > px(1.) {
+                // Nobody sees a pixel too many, but one too few already shows a scroll bar.
+                let is_off = now.height - wanted > px(1.) || wanted - now.height > px(0.5);
+                if to_come >= px(0.) && is_off {
                     cx.default_global::<Heights>().0.insert(title, wanted);
                     window.defer(cx, move |window, _| window.resize(size(now.width, wanted)));
                 }

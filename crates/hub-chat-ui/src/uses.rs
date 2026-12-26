@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online};
-use hub_client::protocol::ai::{AiEvent, AiUse, AiUseNow, AiUses, ChooseForUse, ChosenBy};
+use hub_client::protocol::ai::{AiChoice, AiEvent, AiUse, AiUseNow, AiUses, ChooseForUse, ChosenBy};
 use hub_ui::{ActiveStyle, Card, Choice, Icon, Notice, Picked, Tone, row};
 
 use crate::assistant::Assistant;
@@ -55,6 +55,26 @@ fn icon(what: AiUse) -> Icon {
     }
 }
 
+/// Who pays for a model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pays {
+    Home,
+    /// This person, for what they use.
+    Person,
+    /// This person has a subscription there that includes it.
+    Plan(String),
+}
+
+impl From<&AiChoice> for Pays {
+    fn from(choice: &AiChoice) -> Self {
+        match (choice.own, choice.plan) {
+            (true, true) => Self::Plan(choice.provider.clone()),
+            (true, false) => Self::Person,
+            (false, _) => Self::Home,
+        }
+    }
+}
+
 /// What the list shows, and what happens with a choice.
 pub struct Shown<'a> {
     pub uses: &'a AiUses,
@@ -62,8 +82,8 @@ pub struct Shown<'a> {
     pub now: &'a [AiUseNow],
     /// Whose own choice counts as one here.
     pub by: ChosenBy,
-    /// The names of all models, and whether this person pays for it themselves.
-    pub models: Vec<(String, bool)>,
+    /// The names of all models.
+    pub models: Vec<(String, Pays)>,
     /// This month, in dollars. Only for those who may know.
     pub spent: Option<&'a BTreeMap<AiUse, f64>>,
     /// None is for the usual choice.
@@ -89,9 +109,13 @@ pub fn list(shown: Shown, cx: &App) -> Card {
             true => "Model for small tasks",
             false => "Default model",
         });
-        let options = models.iter().map(|(name, is_own)| {
+        let options = models.iter().map(|(name, pays)| {
             let cost = uses.hundred.get(name).map_or("Free".into(), |dollars| cost_in_words(*dollars));
-            Picked::from(name.clone()).note(if *is_own { format!("Your account. {cost}") } else { cost })
+            Picked::from(name.clone()).note(match pays {
+                Pays::Home => cost,
+                Pays::Person => format!("Your account. {cost}"),
+                Pays::Plan(of) => format!("Your {of} plan"),
+            })
         });
         let options = std::iter::once(default).chain(options).collect();
         let place = model.as_ref().filter(|_| is_chosen);
@@ -160,7 +184,7 @@ impl OwnUses {
 
     fn shown(&self, uses: &AiUses, cx: &Context<Self>) -> AnyElement {
         let models = self.assistant.read(cx).status().map(|status| &status.models);
-        let models = models.into_iter().flatten().map(|model| (model.name.clone(), model.own)).collect();
+        let models = models.into_iter().flatten().map(|model| (model.name.clone(), Pays::from(model))).collect();
         let this = cx.weak_entity();
         let on_pick = move |what, model, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.choose(what, model, cx));

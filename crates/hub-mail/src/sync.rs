@@ -75,6 +75,8 @@ pub struct Can {
     pub counts: bool,
     /// It only removes the mails somebody asked it to.
     pub expunges_some: bool,
+    /// Its folders are labels, and one of them has every mail. So a draft is not only in the folder for drafts.
+    pub labels: bool,
 }
 
 /// How a look at a folder ended.
@@ -96,6 +98,7 @@ impl Visit {
             moves: said.has_str("MOVE"),
             counts: said.has_str("CONDSTORE") || said.has_str("QRESYNC"),
             expunges_some: said.has_str("UIDPLUS"),
+            labels: false,
         };
         Ok(Self { room, store, mailbox, can, open: None, fetched: 0 })
     }
@@ -112,7 +115,9 @@ impl Visit {
                 marks: name.attributes().iter().map(mark_of).collect(),
             })
             .collect();
-        self.store.set_folders(self.mailbox.id, &folders(there)).await?;
+        let there = folders(there);
+        self.can.labels = there.iter().any(|folder| folder.has_all);
+        self.store.set_folders(self.mailbox.id, &there).await?;
         let mut folders = self.store.folders(self.mailbox.id).await?;
         // What people look at first comes first.
         folders.sort_by_key(|folder| match folder.role() {
@@ -122,12 +127,12 @@ impl Visit {
             Some(FolderRole::Spam | FolderRole::Trash) => 4,
             _ => 2,
         });
-        // What somebody began to write in another program is theirs alone.
+        // What somebody writes is no conversation yet. See `drafts`.
         folders.retain(|folder| folder.path.is_some() && folder.role() != Some(FolderRole::Drafts));
         Ok(folders)
     }
 
-    async fn enter(&mut self, path: &str) -> Result<async_imap::types::Mailbox, Stopped> {
+    pub async fn enter(&mut self, path: &str) -> Result<async_imap::types::Mailbox, Stopped> {
         self.open = None;
         let enter = async {
             match self.can.counts {
@@ -176,8 +181,9 @@ impl Visit {
             self.store.copies(folder.id).await?.into_iter().map(|copy| (copy.uid, copy)).collect();
         let (mut fresh, mut gone) = (vec![], vec![]);
         if !is_same || known.len() != there as usize {
-            // What another program marked to be deleted is as good as gone.
-            let all = async { self.room.uid_search("UNDELETED").await };
+            // What another program marked to be deleted is as good as gone. And whoever only began to answer has not answered.
+            let ask = if self.hides_drafts(folder) { "UNDELETED UNDRAFT" } else { "UNDELETED" };
+            let all = async { self.room.uid_search(ask).await };
             let all = match there {
                 0 => HashSet::new(),
                 _ => tokio::time::timeout(PATIENCE * 3, all).await??,
@@ -188,7 +194,8 @@ impl Visit {
                 known.keys().copied().filter(|uid| !u32::try_from(*uid).is_ok_and(|uid| all.contains(&uid))).collect();
         }
 
-        let marks = self.marks(folder.state.filter(|_| state.is_some()), &known, &mut gone).await?;
+        let hides_drafts = self.hides_drafts(folder);
+        let marks = self.marks(folder.state.filter(|_| state.is_some()), hides_drafts, &known, &mut gone).await?;
         if !self.store.take_over(self.mailbox.id, folder.id, &marks, &gone).await? {
             return Ok(Looked::Interrupted);
         }
@@ -211,10 +218,16 @@ impl Visit {
         Ok(Looked::Same { nothing_new: marks.is_empty() && gone.is_empty() && fresh.is_empty() })
     }
 
+    /// Whether drafts turn up in a folder among the mails.
+    fn hides_drafts(&self, folder: &FolderRow) -> bool {
+        self.can.labels && folder.role() != Some(FolderRole::Trash)
+    }
+
     /// What was read or flagged elsewhere, by number.
     async fn marks(
         &mut self,
         since: Option<i64>,
+        hides_drafts: bool,
         known: &HashMap<i64, crate::store::CopyRow>,
         gone: &mut Vec<i64>,
     ) -> Result<Vec<(i64, bool, bool)>, Stopped> {
@@ -230,7 +243,7 @@ impl Visit {
         while let Some(one) = tokio::time::timeout(PATIENCE, said.next()).await? {
             let one = one?;
             let Some(uid) = one.uid.map(i64::from) else { continue };
-            if one.flags().any(|flag| flag == Flag::Deleted) {
+            if one.flags().any(|flag| flag == Flag::Deleted || hides_drafts && flag == Flag::Draft) {
                 if known.contains_key(&uid) {
                     gone.push(uid);
                 }
@@ -312,17 +325,7 @@ impl Visit {
         // The small ones together, and each of the large ones alone.
         let mut contents = HashMap::new();
         let (small, large): (Vec<_>, Vec<_>) = sizes.iter().partition(|(_, size)| *size <= WHOLE);
-        let mut groups: Vec<(u32, Vec<i64>)> = vec![];
-        for &(uid, size) in small {
-            match groups.last_mut().filter(|(all, _)| all + size <= MOST_AT_ONCE) {
-                Some((all, uids)) => {
-                    *all += size;
-                    uids.push(uid.into());
-                }
-                None => groups.push((size, vec![uid.into()])),
-            }
-        }
-        for (_, uids) in groups {
+        for uids in groups(&small) {
             self.each(&set(uids), "(UID BODY.PEEK[])", |one| {
                 if let (Some(uid), Some(content)) = (one.uid, one.body().and_then(content::read)) {
                     contents.insert(uid, content);
@@ -330,7 +333,7 @@ impl Visit {
             })
             .await?;
         }
-        for &(uid, _) in large {
+        for (uid, _) in large {
             let ask = format!("(UID BODYSTRUCTURE BODY.PEEK[]<0.{BEGINNING}>)");
             self.each(&uid.to_string(), &ask, |said| {
                 let Some(mut content) = said.body().and_then(content::read) else { return };
@@ -376,7 +379,7 @@ impl Visit {
         Ok(Some(is_other))
     }
 
-    async fn each(&mut self, uids: &str, ask: &str, mut take: impl FnMut(&Fetch)) -> Result<(), Stopped> {
+    pub async fn each(&mut self, uids: &str, ask: &str, mut take: impl FnMut(&Fetch)) -> Result<(), Stopped> {
         let mut said = tokio::time::timeout(PATIENCE, self.room.uid_fetch(uids, ask)).await??;
         while let Some(one) = tokio::time::timeout(PATIENCE * 3, said.next()).await? {
             take(&one?);
@@ -403,7 +406,7 @@ impl Visit {
     }
 
     /// The number of a mail in the open folder.
-    async fn number(&mut self, known: Option<i64>, message_id: &str) -> Result<Option<i64>, Stopped> {
+    pub async fn number(&mut self, known: Option<i64>, message_id: &str) -> Result<Option<i64>, Stopped> {
         if known.is_some() {
             return Ok(known);
         }
@@ -438,7 +441,7 @@ impl Visit {
     }
 
     /// Deletes mails in the open folder permanently.
-    async fn erase(&mut self, uids: &[i64]) -> Result<(), Stopped> {
+    pub async fn erase(&mut self, uids: &[i64]) -> Result<(), Stopped> {
         let uids = set(uids.iter().copied());
         if self.can.expunges_some {
             self.store_flags(&uids, "+FLAGS.SILENT (\\Deleted)").await?;
@@ -559,8 +562,23 @@ fn flags(one: &Fetch) -> (bool, bool) {
         .fold((false, false), |(seen, flagged), flag| (seen || flag == Flag::Seen, flagged || flag == Flag::Flagged))
 }
 
+/// Mails that are small enough to get them together, by their numbers and sizes.
+pub fn groups(sizes: &[(u32, u32)]) -> Vec<Vec<i64>> {
+    let mut groups: Vec<(u32, Vec<i64>)> = vec![];
+    for &(uid, size) in sizes {
+        match groups.last_mut().filter(|(all, _)| all.saturating_add(size) <= MOST_AT_ONCE) {
+            Some((all, uids)) => {
+                *all += size;
+                uids.push(uid.into());
+            }
+            None => groups.push((size, vec![uid.into()])),
+        }
+    }
+    groups.into_iter().map(|(_, uids)| uids).collect()
+}
+
 /// Numbers in the shortest form, such as `1:3,7`.
-fn set(uids: impl IntoIterator<Item = i64>) -> String {
+pub fn set(uids: impl IntoIterator<Item = i64>) -> String {
     let mut uids: Vec<i64> = uids.into_iter().collect();
     uids.sort_unstable();
     let mut ranges: Vec<(i64, i64)> = vec![];

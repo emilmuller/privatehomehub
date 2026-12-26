@@ -8,7 +8,7 @@ use hub_calendar::{CalendarError, Viewer};
 use hub_protocol::{
     calendar::{EventDetails, When},
     mail::{
-        Author, Begins, DRAFTS, Did, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, MailAccess, NewDraft, Party,
+        Author, Begins, Did, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, MailAccess, NewDraft, Party,
         SendDraft, Wish,
     },
 };
@@ -31,6 +31,7 @@ use crate::{
     server::Trouble,
     store::{DraftRow, MailRow, MailboxRow, Store},
     sync::Stopped,
+    typed,
 };
 
 /// What a file is when nobody says.
@@ -102,6 +103,20 @@ fn introduction(mail: &MailRow, zone: &TimeZone) -> String {
     format!("{}, {}:", zone.to_datetime(mail.at.to_jiff()).strftime("%Y-%m-%d %H:%M"), mail.sender.0)
 }
 
+/// What a mail is made for.
+#[derive(Clone, Copy)]
+pub(crate) enum As<'a> {
+    /// It goes out.
+    Sent,
+    /// The service keeps it as a draft with this id.
+    Draft(&'a str),
+}
+
+/// What stands below everything that somebody writes in a mailbox.
+pub(crate) fn signature_page(mailbox: &MailboxRow) -> String {
+    format!("<div>-- <br>{}</div>", hub_format::to_page(&mailbox.signature))
+}
+
 fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
@@ -128,6 +143,9 @@ impl Mail {
     pub async fn drafts(&self, reader: Reader) -> Result<Vec<Draft>> {
         if !self.is_used_by(reader.user) {
             return Ok(vec![]);
+        }
+        if !reader.is_assistant {
+            self.looks_at_drafts(reader.user);
         }
         let mut drafts = self.open(reader).await?.drafts().await?;
         if !drafts.is_empty() {
@@ -195,7 +213,7 @@ impl Mail {
         for (file, content) in files {
             store.add_draft_file(id, &file.name, &file.mime, &content).await?;
         }
-        self.tell(reader.user, DRAFTS);
+        self.drafts_changed(reader.user);
         self.shown(reader, &store, id).await
     }
 
@@ -218,7 +236,7 @@ impl Mail {
             store.note(&[thread], &By::from(reader).did(vec![Did::Drafted])).await?;
         }
         self.takes_over(reader.user, &row).await;
-        self.tell(reader.user, DRAFTS);
+        self.drafts_changed(reader.user);
         self.shown(reader, &store, id).await
     }
 
@@ -228,7 +246,7 @@ impl Mail {
         self.allow(reader, &store, &[row.mailbox], MailAccess::Organize).await?;
         store.remove_draft(id).await?;
         self.takes_over(reader.user, &row).await;
-        self.tell(reader.user, DRAFTS);
+        self.drafts_changed(reader.user);
         store.let_drafts_go().await
     }
 
@@ -249,7 +267,7 @@ impl Mail {
         if let DraftState::Waiting { until, .. } = draft.state {
             self.send_later(reader.user, id, until);
         }
-        self.tell(reader.user, DRAFTS);
+        self.drafts_changed(reader.user);
         Ok(draft)
     }
 
@@ -272,7 +290,7 @@ impl Mail {
         let name: String =
             name.chars().map(|c| if c.is_control() || c == '/' || c == '\\' { '_' } else { c }).collect();
         store.add_draft_file(id, if name.trim().is_empty() { "File" } else { &name }, &mime, content).await?;
-        self.tell(reader.user, DRAFTS);
+        self.drafts_changed(reader.user);
         self.shown(reader, &store, id).await
     }
 
@@ -286,7 +304,7 @@ impl Mail {
         let store = self.open(reader).await?;
         self.allow(reader, &store, &[store.draft_row(id).await?.mailbox], MailAccess::Organize).await?;
         store.remove_draft_file(id, index.into()).await?;
-        self.tell(reader.user, DRAFTS);
+        self.drafts_changed(reader.user);
         self.shown(reader, &store, id).await
     }
 
@@ -323,7 +341,7 @@ impl Mail {
             store.is_sent_by(id, reader, until > soon).await?;
             self.send_later(reader.user, id, until);
             self.takes_over(reader.user, &row).await;
-            self.tell(reader.user, DRAFTS);
+            self.drafts_changed(reader.user);
         }
         self.shown(reader, &store, id).await
     }
@@ -336,7 +354,7 @@ impl Mail {
             return invalid("It's too late to undo. The message is being sent");
         }
         self.takes_over(reader.user, &row).await;
-        self.tell(reader.user, DRAFTS);
+        self.drafts_changed(reader.user);
         self.shown(reader, &store, id).await
     }
 
@@ -352,10 +370,10 @@ impl Mail {
         if until > Timestamp::now() || !store.set_draft_state(id, &["waiting"], &DraftState::Sending).await? {
             return Ok(());
         }
-        self.tell(user, DRAFTS);
+        self.drafts_changed(user);
         let give = async {
             let mailbox = store.mailbox(row.mailbox).await?;
-            let raw = self.compose(&store, &row, &mailbox).await?;
+            let raw = self.compose(&store, &row, &mailbox, As::Sent).await?;
             let content = row.content();
             let everybody: Vec<String> =
                 [content.to, content.cc, content.bcc].into_iter().flatten().map(|party| party.address).collect();
@@ -493,10 +511,22 @@ impl Mail {
         Ok(self.give(user, mailbox, &[to.to_owned()], &raw).await?)
     }
 
-    async fn compose(&self, store: &Store, row: &DraftRow, mailbox: &MailboxRow) -> Result<Vec<u8>> {
+    pub(crate) async fn compose(
+        &self,
+        store: &Store,
+        row: &DraftRow,
+        mailbox: &MailboxRow,
+        what: As<'_>,
+    ) -> Result<Vec<u8>> {
         let zone = self.zone().await;
         let content = row.content();
         let (mut text, mut page) = (hub_format::to_plain(content.text.trim_end()), hub_format::to_page(&content.text));
+        // Nobody changed what another program made of it, so it goes out like that.
+        let ready = store.draft_page(row.id).await?;
+        if let Some(ready) = &ready {
+            text = hub_format::to_plain(&typed::whole(ready));
+            page = ready.clone();
+        }
         let mut answer = None;
         if let (Some(says), Some(id)) = (content.answer, row.answers)
             && let Some((words, file)) = self.answer_in_full(store, mailbox, id, says, &text).await?
@@ -505,12 +535,17 @@ impl Mail {
             page = format!("<p>{}</p>", escaped(&words).replace("\n\n", "</p><p>").replace('\n', "<br>"));
             text = words;
             answer = Some(file);
-        } else if !mailbox.signature.is_empty() {
+        } else if !mailbox.signature.is_empty() && row.signs && ready.is_none() {
             text += &format!("\n\n-- \n{}", hub_format::to_plain(&mailbox.signature));
-            page += &format!("<div>-- <br>{}</div>", hub_format::to_page(&mailbox.signature));
+            page += &signature_page(mailbox);
         }
+        let quotes = answer.is_none() && row.quotes && ready.is_none();
+        let id = match what {
+            As::Sent => new_id(mailbox),
+            As::Draft(id) => id.to_owned(),
+        };
         let mut mail = MessageBuilder::new()
-            .message_id(new_id(mailbox))
+            .message_id(id)
             .from((mailbox.name.clone(), mailbox.address.clone()))
             .to(addresses(&content.to))
             .subject(content.subject.clone())
@@ -518,12 +553,16 @@ impl Mail {
         if !content.cc.is_empty() {
             mail = mail.cc(addresses(&content.cc));
         }
+        // Whoever gets it must not see these.
+        if matches!(what, As::Draft(_)) && !content.bcc.is_empty() {
+            mail = mail.bcc(addresses(&content.bcc));
+        }
         // The original can have gone meanwhile.
         if let Some(Ok(original)) = match row.answers {
             Some(id) => Some(store.mail(id).await),
             None => None,
         } {
-            if answer.is_none() {
+            if quotes {
                 let above = introduction(&original, &zone);
                 let quoted: Vec<_> = original.body.lines().map(|line| format!("> {line}")).collect();
                 text += &format!("\n\n{above}\n{}", quoted.join("\n"));
@@ -549,12 +588,19 @@ impl Mail {
                 format!("Subject: {}", original.subject),
                 format!("To: {}", to.join(", ")),
             ];
-            let whole = [original.body.as_str(), original.quoted.as_str()].join("\n\n");
-            text += &format!("\n\n{}\n\n{}", head.join("\n"), whole.trim());
-            let head: Vec<_> = head.iter().map(|line| escaped(line)).collect();
-            page += &format!("<p>{}</p>{}", head.join("<br>"), from_markdown(&whole));
+            if quotes {
+                let whole = [original.body.as_str(), original.quoted.as_str()].join("\n\n");
+                text += &format!("\n\n{}\n\n{}", head.join("\n"), whole.trim());
+                let head: Vec<_> = head.iter().map(|line| escaped(line)).collect();
+                page +=
+                    &format!("<div class=\"gmail_quote\"><p>{}</p>{}</div>", head.join("<br>"), from_markdown(&whole));
+            }
+            // So that whoever goes on with it still knows what it passes on.
+            if matches!(what, As::Draft(_)) {
+                mail = mail.references(original.message_id);
+            }
         }
-        let page = format!("<!doctype html><html><body>{page}</body></html>");
+        let page = if ready.is_some() { page } else { format!("<!doctype html><html><body>{page}</body></html>") };
         mail = match answer {
             None => mail.text_body(text).html_body(page),
             // The calendars of others only look for it here (RFC 6047, 2.4). The last one is what a program should prefer.
@@ -565,8 +611,11 @@ impl Mail {
                 mail.body(MimePart::new("multipart/alternative", all))
             }
         };
-        for (name, mime, content) in store.draft_files(row.id).await? {
-            mail = mail.attachment(mime, name, content);
+        for (name, mime, cid, content) in store.draft_files(row.id).await? {
+            mail = match cid.filter(|_| ready.is_some()) {
+                Some(cid) => mail.inline(ContentType::new(mime).attribute("name", name), cid, content),
+                None => mail.attachment(mime, name, content),
+            };
         }
         mail.write_to_vec().map_err(|_| MailError::Invalid("This message can't be sent".into()))
     }
@@ -698,7 +747,7 @@ impl Mail {
         if let Some(thread) = row.thread {
             store.note(&[thread], &By::sorter_for(reader).asked(&answered).did(vec![Did::Drafted])).await?;
         }
-        self.tell(reader.user, DRAFTS);
+        self.drafts_changed(reader.user);
         self.shown(reader, &store, id).await
     }
 }

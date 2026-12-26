@@ -21,13 +21,17 @@ pub fn small(theme: &str) -> Option<&'static [u8]> {
     })
 }
 
-/// A scene for a computer that cannot draw it: the photograph as it is, or else the small picture.
+/// A scene for a computer that cannot draw it, or not yet: the photograph as it is, or else the small picture.
 pub fn still(scene: &Scene) -> Option<Picture> {
-    let file = match scene {
-        Scene::Photo(photo) => crate::photo::file(photo.name)?,
-        scene => small(themes().iter().find(|theme| theme.scene == *scene)?.id)?,
+    let photo = match scene {
+        Scene::Photo(photo) => crate::photo::file(photo.name),
+        _ => None,
     };
-    let mut picture = image::load_from_memory_with_format(file, ImageFormat::Jpeg).ok()?.into_rgba8();
+    let file = match photo {
+        Some(photo) => photo,
+        None => small(themes().iter().find(|theme| theme.scene == *scene)?.id)?.into(),
+    };
+    let mut picture = image::load_from_memory_with_format(&file, ImageFormat::Jpeg).ok()?.into_rgba8();
     // Blue comes first in a window.
     picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
     let size = picture.dimensions();

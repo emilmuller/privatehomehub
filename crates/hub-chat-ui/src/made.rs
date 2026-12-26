@@ -116,9 +116,17 @@ pub fn in_full(made: &[Made]) -> Vec<SharedString> {
     }
     let words = |(sum, times): (Made, usize)| {
         let place = if sum.by.at_home { "local" } else { "cloud" };
-        let place = if sum.by.own { format!("{place}, your account") } else { place.to_owned() };
+        let place = match (sum.by.own, sum.by.plan) {
+            (true, true) => format!("{place}, your plan"),
+            (true, false) => format!("{place}, your account"),
+            (false, _) => place.to_owned(),
+        };
         let times = if times == 1 { "1 request".to_owned() } else { format!("{times} requests") };
-        let cost = if sum.dollars > 0. { in_parts_of_a_cent(sum.dollars) } else { "free".into() };
+        let cost = match sum.dollars {
+            dollars if dollars > 0. => in_parts_of_a_cent(dollars),
+            _ if sum.by.plan => "included in your plan".into(),
+            _ => "free".into(),
+        };
         format!(
             "{} ({}), {}, {place}. {times}. Input: {} tokens ({} cached). Output: {} tokens. Cost: {cost}.",
             sum.by.name,
@@ -144,6 +152,8 @@ fn why_absent(Instead { of, why }: &Instead) -> SharedString {
     match why {
         Absence::Unreachable => format!("{of} didn't respond."),
         Absence::NoCredit => format!("The account for {of} is out of credit."),
+        Absence::PlanUsedUp => format!("Your plan for {of} has reached its usage limit."),
+        Absence::SignedOut => format!("{of} needs you to sign in to its provider again."),
         Absence::KeyRefused => format!("The provider of {of} rejected the API key."),
         Absence::LimitReached => format!("{of} is paused because you've reached this month's limit."),
         Absence::Failed => format!("{of} couldn't continue this chat."),

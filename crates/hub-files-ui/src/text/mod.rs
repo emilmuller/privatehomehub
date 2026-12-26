@@ -10,8 +10,8 @@ use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::text::{TaskToggleEvent, TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, SharedString, StyleRefinement, Subscription,
-    Task, Window, div, px, relative,
+    Anchor, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, SharedString, StyleRefinement,
+    Subscription, Task, Window, div, px, relative,
 };
 use hub_app::{Account, InTab, Thing, failure, on_change, online, online_at_quit, open, show, words::ago};
 use hub_client::{
@@ -97,7 +97,7 @@ enum State {
     Not(SharedString),
 }
 
-struct Reader {
+pub struct Reader {
     id: Uuid,
     name: SharedString,
     from: From,
@@ -117,6 +117,8 @@ struct Reader {
     is_outdated: bool,
     is_copied: bool,
     trouble: Option<SharedString>,
+    /// How wide it is as a part of a page. In a window of its own it's as wide as that.
+    within: Option<Pixels>,
     /// Saves after a pause.
     waits: Option<Task<()>>,
     session: Session,
@@ -124,6 +126,17 @@ struct Reader {
 }
 
 impl Reader {
+    /// Only the text, for a look into a file. It's as wide as somebody says with [`Reader::fit`].
+    pub fn glance(file: &File, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(file.id, file.title().to_owned().into(), From::Hub, cx);
+        this.within = Some(px(0.));
+        this
+    }
+
+    pub fn fit(&mut self, width: Pixels) {
+        self.within = Some(width);
+    }
+
     fn new(id: Uuid, name: SharedString, from: From, cx: &mut Context<Self>) -> Self {
         let quits = cx.on_app_quit(|this, cx| {
             let saved = this.unsaved().filter(|_| !this.is_saving).map(|(file, there)| {
@@ -152,6 +165,7 @@ impl Reader {
             is_outdated: false,
             is_copied: false,
             trouble: None,
+            within: None,
             waits: None,
             session: Account::session(cx),
             _quits: quits,
@@ -440,7 +454,8 @@ impl Reader {
     fn body(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let beside = ((page_width(window, cx) - style.metrics.measure) / 2.).max(px(28.));
+        let width = self.within.unwrap_or_else(|| page_width(window, cx));
+        let beside = ((width - style.metrics.measure) / 2.).max(px(28.));
         match &self.state {
             State::Loading => {
                 let ring = progress_ring("loading", px(28.), cx);
@@ -571,10 +586,16 @@ impl Render for Reader {
             self.is_new = true;
         }
         if std::mem::take(&mut self.is_new) {
-            let kind = if matches!(self.from, From::Hub) { TEXT } else { SENT };
-            InTab::here(window, cx).shows(format!("{kind}:{}", self.id), self.name.clone(), Icon::Notes, window, cx);
+            if self.within.is_none() {
+                let kind = if matches!(self.from, From::Hub) { TEXT } else { SENT };
+                let key = format!("{kind}:{}", self.id);
+                InTab::here(window, cx).shows(key, self.name.clone(), Icon::Notes, window, cx);
+            }
             self.is_copied = false;
             self.bring_in(window, cx);
+        }
+        if self.within.is_some() {
+            return self.body(window, cx);
         }
         let trouble = self.trouble.clone().map(|words| {
             let title = if self.unsaved().is_some() { "Couldn't save your changes" } else { "Something went wrong" };
@@ -592,7 +613,7 @@ impl Render for Reader {
             }))
             .child(smooth("trouble").children(trouble))
             .child(div().flex_1().min_h_0().w_full().child(self.body(window, cx)));
-        screen(self.bar(cx), body, cx)
+        screen(self.bar(cx), body, cx).into_any_element()
     }
 }
 

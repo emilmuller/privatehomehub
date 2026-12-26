@@ -9,15 +9,15 @@ use std::time::Duration;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, Context, Entity, KeyBinding, Pixels, Role, ScrollHandle, SharedString, Task,
-    Window, actions, div, px, size,
+    AnyElement, AnyWindowHandle, App, Context, Div, Entity, KeyBinding, Pixels, Role, ScrollHandle, SharedString,
+    Stateful, Task, Window, actions, div, px, size,
 };
 use hub_app::{Account, Hit, bring_back, gather, go_to_and, online, open_window_set, show_twice, window_sets};
 use hub_client::protocol::search::{Find, Found};
 use hub_files_ui::Shelf;
-use hub_find_ui::hit;
+use hub_find_ui::{PICTURE_GAP, hit};
 use hub_screens_ui::Screens;
-use hub_ui::{ActiveStyle, Follows, Icon, Scrolls, Style, StyledText, high, shortcut};
+use hub_ui::{ActiveStyle, Follows, Icon, Scrolls, Style, StyledText, high, shortcut, smooth};
 
 use crate::{
     anywhere, desk, dock, floating, quick_add,
@@ -25,7 +25,7 @@ use crate::{
     window_menu,
 };
 
-actions!(finder, [Up, Down, Take, Leave, NextFilter, LastFilter]);
+actions!(finder, [Up, Down, Left, Right, Take, Leave, NextFilter, LastFilter]);
 
 /// Where the keys of the search count.
 const CONTEXT: &str = "Finder";
@@ -44,6 +44,14 @@ const FROM_SECTION: usize = 4;
 /// How many there are at first, and how many more each time.
 const AT_FIRST: u32 = 10;
 const MORE: u32 = 20;
+
+/// How many photos there are next to each other.
+const PICTURES: usize = 5;
+/// How high the field is, and the line with the kinds under it.
+const HEAD: f32 = 54.;
+const FILTERS_HIGH: Pixels = px(35.);
+/// Left and right of everything in the list.
+const BESIDE: f32 = 6.;
 
 /// What stands over everything that the hub found.
 const RESULTS: &str = "Results";
@@ -72,6 +80,8 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", Up, Some(&keys)),
         KeyBinding::new("down", Down, Some(&keys)),
+        KeyBinding::new("left", Left, Some(&keys)),
+        KeyBinding::new("right", Right, Some(&keys)),
         KeyBinding::new("enter", Take, Some(&keys)),
         KeyBinding::new("escape", Leave, Some(&keys)),
         KeyBinding::new("tab", NextFilter, Some(&keys)),
@@ -92,6 +102,44 @@ pub fn open(cx: &mut App) {
 struct Group {
     name: SharedString,
     hits: Vec<Hit>,
+    /// Photos stand next to each other, so many in a line.
+    columns: usize,
+    /// More of the same comes with the next page of the hub.
+    is_from_hub: bool,
+}
+
+impl Group {
+    fn new(name: impl Into<SharedString>, hits: Vec<Hit>) -> Self {
+        Self { name: name.into(), hits, columns: 1, is_from_hub: false }
+    }
+
+    fn shape(&self) -> Shape {
+        Shape { count: self.hits.len(), columns: self.columns }
+    }
+}
+
+/// How the things of one group stand.
+#[derive(Debug, Clone, Copy)]
+struct Shape {
+    count: usize,
+    columns: usize,
+}
+
+/// Which one is above or below another one, counted through all groups. After the last line comes the first one again.
+fn next_line(shapes: &[Shape], chosen: usize, down: bool) -> usize {
+    let lines: Vec<(usize, usize)> = {
+        let mut first = 0;
+        let mut lines = Vec::new();
+        for Shape { count, columns } in shapes {
+            lines.extend((0..*count).step_by(*columns).map(|at| (first + at, (*columns).min(count - at))));
+            first += count;
+        }
+        lines
+    };
+    let Some(now) = lines.iter().position(|(first, count)| (*first..first + count).contains(&chosen)) else { return 0 };
+    let next = if down { (now + 1) % lines.len() } else { (now + lines.len() - 1) % lines.len() };
+    let (first, count) = lines[next];
+    first + (chosen - lines[now].0).min(count - 1)
 }
 
 /// What the hub found, the best first.
@@ -177,7 +225,7 @@ impl Finder {
             let name = section.name_here(cx);
             let hits = before.iter().find(|group| group.name == name).map(|group| group.hits.clone());
             let at = self.sections.len();
-            self.sections.push(Group { name, hits: hits.unwrap_or_default() });
+            self.sections.push(Group::new(name, hits.unwrap_or_default()));
             let words = small.clone();
             self.asking.push(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(PAUSE).await;
@@ -271,16 +319,21 @@ impl Finder {
     /// whole sentence, because that is what Enter does.
     fn groups(&self, cx: &App) -> Vec<Group> {
         let words = self.words.read(cx).value().trim().to_owned();
-        let mut groups = vec![Group { name: "Go to".into(), hits: self.known.clone() }];
+        let mut groups = vec![Group::new("Go to", self.known.clone())];
         if words.is_empty() {
             return groups;
         }
-        let results = self.results.finds.iter().map(|found| hit(found, cx)).collect();
+        let results: Vec<Hit> = self.results.finds.iter().map(|found| hit(found, cx)).collect();
+        // People know a photo when they see it. The photos come first if the best result is one, or if somebody says so.
+        let photos_first = names_photos(&words) || results.first().is_some_and(|hit| hit.picture.is_some());
+        let (photos, results): (Vec<Hit>, Vec<Hit>) = results.into_iter().partition(|hit| hit.picture.is_some());
+        let photos = Group { columns: PICTURES, is_from_hub: true, ..Group::new("Photos", photos) };
+        let results = Group { is_from_hub: true, ..Group::new(RESULTS, results) };
         let others = self.sections.iter().map(|group| {
             let hits = group.hits.iter().take(FROM_SECTION).cloned().collect();
-            Group { name: group.name.clone(), hits }
+            Group::new(group.name.clone(), hits)
         });
-        groups.push(Group { name: RESULTS.into(), hits: results });
+        groups.extend(if photos_first { [photos, results] } else { [results, photos] });
         groups.extend(others);
         groups.retain(|group| !group.hits.is_empty());
 
@@ -290,7 +343,7 @@ impl Finder {
             hub_chat_ui::ask(words.clone(), cx);
         });
         ask.color = Some(cx.style().colors.accent_text);
-        groups.insert(at, Group { name: "".into(), hits: vec![ask] });
+        groups.insert(at, Group::new("", vec![ask]));
         groups
     }
 
@@ -298,25 +351,39 @@ impl Finder {
         self.groups(cx).into_iter().flat_map(|group| group.hits).collect()
     }
 
-    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let count = self.hits(cx).len() as isize;
-        if count > 0 {
-            self.has_moved = true;
-            self.chosen = (self.chosen as isize + by).rem_euclid(count) as usize;
-            // The words over each group are lines in the list too.
-            let mut left = self.chosen;
-            let mut line = 0;
-            for group in self.groups(cx) {
-                line += usize::from(!group.name.is_empty());
-                if left < group.hits.len() {
-                    break;
-                }
-                left -= group.hits.len();
-                line += group.hits.len();
-            }
-            self.scroll.scroll_to_item(if self.chosen == 0 { 0 } else { line + left });
-            cx.notify();
+    fn step(&mut self, down: bool, cx: &mut Context<Self>) {
+        let shapes: Vec<Shape> = self.groups(cx).iter().map(Group::shape).collect();
+        self.choose(next_line(&shapes, self.chosen, down), cx);
+    }
+
+    /// Goes to the next photo in a line. Anywhere else these keys are for the words that somebody types.
+    fn step_aside(&mut self, by: isize, cx: &mut Context<Self>) {
+        let hits = self.hits(cx);
+        let is_photo = |at: usize| hits.get(at).is_some_and(|hit| hit.picture.is_some());
+        if !self.has_moved || !is_photo(self.chosen) {
+            return cx.propagate();
         }
+        if let Some(next) = self.chosen.checked_add_signed(by).filter(|next| is_photo(*next)) {
+            self.choose(next, cx);
+        }
+    }
+
+    fn choose(&mut self, chosen: usize, cx: &mut Context<Self>) {
+        (self.chosen, self.has_moved) = (chosen, true);
+        // The words over each group are lines in the list too, and so are those under photos.
+        let mut left = chosen;
+        let mut line = 0;
+        for group in self.groups(cx) {
+            line += usize::from(!group.name.is_empty());
+            if left < group.hits.len() {
+                line += left / group.columns;
+                break;
+            }
+            left -= group.hits.len();
+            line += group.hits.len().div_ceil(group.columns) + usize::from(group.columns > 1);
+        }
+        self.scroll.scroll_to_item(if chosen == 0 { 0 } else { line });
+        cx.notify();
     }
 
     fn take(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -332,8 +399,33 @@ impl Finder {
         });
     }
 
-    fn line(&self, index: usize, hit: &Hit, cx: &mut Context<Self>) -> AnyElement {
-        hub_find_ui::line(("hit", index), hit, index == self.chosen, &self.shelf, cx)
+    /// The lines of a group of which the first thing is `first` among all.
+    fn lines(&self, group: &Group, first: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (shelf, chosen) = (&self.shelf, self.chosen);
+        if group.columns == 1 {
+            let lines = group.hits.iter().zip(first..).map(|(hit, index)| {
+                let line = hub_find_ui::line(("hit", index), hit, index == chosen, shelf, cx);
+                self.answers(line, index, cx).into_any_element()
+            });
+            return lines.collect();
+        }
+        let gaps = PICTURE_GAP * (group.columns - 1) as f32;
+        let side = ((WIDTH.as_f32() - 2. * BESIDE - 12. - gaps) / group.columns as f32).floor();
+        let mut lines = Vec::new();
+        for (row, hits) in group.hits.chunks(group.columns).enumerate() {
+            let pictures = hits.iter().zip(first + row * group.columns..).filter_map(|(hit, index)| {
+                let picture = hub_find_ui::picture(("hit", index), hit, side, index == chosen, shelf, cx)?;
+                Some(self.answers(picture, index, cx))
+            });
+            lines.push(hub_find_ui::picture_line(pictures.collect()).into_any_element());
+        }
+        let about = chosen.checked_sub(first).and_then(|at| group.hits.get(at)).or(group.hits.first());
+        lines.extend(about.map(|hit| hub_find_ui::about_picture(hit, cx).into_any_element()));
+        lines
+    }
+
+    fn answers(&self, element: Stateful<Div>, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        element
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.chosen != index {
                     (this.chosen, this.has_moved) = (index, true);
@@ -341,7 +433,6 @@ impl Finder {
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.take(index, window, cx)))
-            .into_any_element()
     }
 
     /// Fetches the next page, and leaves the list as it is.
@@ -411,23 +502,23 @@ fn is_said_to_somebody(words: &str) -> bool {
 /// that nobody has asked anything of yet.
 fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
     let mut known = Vec::new();
-    known.push(Hit::new(Icon::Home, "Home", shortcut("Ctrl+1"), |_, cx| desk::show_home(cx)));
+    known.push(Hit::new(Icon::Home, "Home", shortcut("Ctrl+1"), |_, cx| desk::show_home(cx)).place());
     // The first ones have a number. The others say what they are for.
     for (index, entry) in dock::all(cx).into_iter().enumerate() {
         let note = if index < 8 { shortcut(&format!("Ctrl+{}", index + 2)).into() } else { entry.about };
         let key = entry.key;
-        known.push(Hit::new(entry.icon, entry.name, note, move |_, cx| desk::open(&key, cx)));
+        known.push(Hit::new(entry.icon, entry.name, note, move |_, cx| desk::open(&key, cx)).place());
     }
     // What is hidden can still be found.
     for place in all_places(cx).into_iter().filter(|place| place.is_hidden) {
         let key = place.key;
-        known.push(Hit::new(place.icon, place.name, "Hidden", move |_, cx| desk::open(&key, cx)));
+        known.push(Hit::new(place.icon, place.name, "Hidden", move |_, cx| desk::open(&key, cx)).place());
     }
     let mine: Vec<_> = sections().filter(|section| section.is_for_me(cx)).collect();
     for section in mine.iter().filter(|section| section.unlisted) {
         let id = section.id;
         let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(id, cx);
-        known.push(Hit::new(section.icon, section.name, "", go));
+        known.push(Hit::new(section.icon, section.name, "", go).place());
     }
     for section in &mine {
         let Some(create) = creates(section, cx) else { continue };
@@ -458,7 +549,7 @@ fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
     for section in mine.iter().filter(|section| section.setting) {
         let id = section.id;
         let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(id, cx);
-        known.push(Hit::new(section.icon, section.name, "Settings", go));
+        known.push(Hit::new(section.icon, section.name, "Settings", go).place());
     }
     for name in window_sets(cx) {
         let title = format!("Open “{name}”");
@@ -482,7 +573,9 @@ impl Render for Finder {
         let c = &style.colors;
         let mut lines = Vec::new();
         let mut index = 0;
-        for group in self.groups(cx) {
+        let groups = self.groups(cx);
+        let last_from_hub = groups.iter().rposition(|group| group.is_from_hub);
+        for (at, group) in groups.iter().enumerate() {
             let name = (!group.name.is_empty()).then(|| {
                 div()
                     .flex_none()
@@ -495,12 +588,10 @@ impl Render for Finder {
                     .into_any_element()
             });
             lines.extend(name);
-            for hit in &group.hits {
-                lines.push(self.line(index, hit, cx));
-                index += 1;
-            }
+            lines.extend(self.lines(group, index, cx));
+            index += group.hits.len();
             let left = self.results.total.saturating_sub(self.results.finds.len() as u32);
-            if group.name == RESULTS && left > 0 {
+            if last_from_hub == Some(at) && left > 0 {
                 lines.push(self.more(left, cx));
             }
         }
@@ -508,12 +599,15 @@ impl Render for Finder {
         let filters = has_words.then(|| {
             let names = FILTERS.iter().enumerate().map(|(at, filter)| self.filter_named(at, filter.name, cx));
             let names: Vec<_> = names.collect();
-            div().relative().flex().flex_none().gap(px(4.)).px(px(12.)).pt(px(8.)).children(names)
+            div().flex().flex_none().items_end().gap(px(4.)).h(FILTERS_HIGH).px(px(12.)).children(names)
         });
+        let room = HEIGHT - high(HEAD) - if has_words { FILTERS_HIGH } else { px(0.) };
         let card = floating::card(size(WIDTH, HEIGHT), cx)
             .key_context(CONTEXT)
-            .on_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
+            .on_action(cx.listener(|this, _: &Up, _, cx| this.step(false, cx)))
+            .on_action(cx.listener(|this, _: &Down, _, cx| this.step(true, cx)))
+            .on_action(cx.listener(|this, _: &Left, _, cx| this.step_aside(-1, cx)))
+            .on_action(cx.listener(|this, _: &Right, _, cx| this.step_aside(1, cx)))
             .on_action(cx.listener(|this, _: &Take, window, cx| this.take(this.chosen, window, cx)))
             .on_action(cx.listener(|_, _: &Leave, window, cx| floating::close(SEARCH, window, cx)))
             .on_action(cx.listener(|this, _: &NextFilter, _, cx| {
@@ -528,7 +622,7 @@ impl Render for Finder {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(high(54.))
+                    .h(high(HEAD))
                     .px(px(12.))
                     .border_b_1()
                     .border_color(c.divider)
@@ -544,26 +638,57 @@ impl Render for Finder {
                             .letters(style.metrics.reading),
                     ),
             )
-            .children(filters)
+            .child(smooth("filters").children(filters))
+            // It gets higher and lower with what is found, and glides there.
             .child(
-                div()
-                    .id("hits")
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .p(px(6.))
-                    .scrolls()
-                    .track_scroll(&self.scroll)
-                    .children(lines),
+                smooth("found").child(
+                    div()
+                        .id("hits")
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .max_h(room)
+                        .p(px(BESIDE))
+                        .scrolls()
+                        .track_scroll(&self.scroll)
+                        .children(lines),
+                ),
             );
         floating::around(SEARCH, card, cx)
     }
 }
 
+/// Whether somebody says that they look for a photo: "photos of leo", "video from the cabin".
+fn names_photos(words: &str) -> bool {
+    const PHOTOS: [&str; 7] = ["photo", "foto", "picture", "image", "bild", "video", "selfie"];
+    let words = words.to_lowercase();
+    words.split_whitespace().any(|word| PHOTOS.iter().any(|photo| word.starts_with(photo)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_arrows_go_through_photos_line_by_line() {
+        // Two lines, seven photos next to each other in two lines, and one more line.
+        let shapes = [(2, 1), (7, 5), (1, 1)].map(|(count, columns)| Shape { count, columns });
+        let down = |chosen| next_line(&shapes, chosen, true);
+        let up = |chosen| next_line(&shapes, chosen, false);
+        assert_eq!([down(0), down(1), down(2), down(6), down(8), down(9)], [1, 2, 7, 8, 9, 0]);
+        assert_eq!([up(0), up(1), up(4), up(8), up(9)], [9, 0, 1, 3, 7]);
+        assert_eq!(next_line(&[], 0, true), 0);
+    }
+
+    #[test]
+    fn photos_come_first_for_who_asks_for_them() {
+        for words in ["photos of leo", "leo Photo", "bilder fra hytta", "the video from the cabin"] {
+            assert!(names_photos(words), "{words}");
+        }
+        for words in ["leo", "phone", "imagine"] {
+            assert!(!names_photos(words), "{words}");
+        }
+    }
 
     #[test]
     fn what_begins_with_the_words_comes_first() {

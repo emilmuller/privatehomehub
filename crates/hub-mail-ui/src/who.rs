@@ -166,9 +166,9 @@ fn letterhead(mail: &Letterhead, window: &mut Window, cx: &mut App) -> AnyElemen
 fn checked(is_proven: Option<bool>, address: &str) -> String {
     let site = address.rsplit_once('@').map_or(address, |(_, site)| site);
     match is_proven {
-        Some(true) => format!("Your mail service confirmed that this was sent from {site}."),
-        Some(false) => format!("Your mail service couldn't confirm that this was sent from {site}."),
-        None => format!("Your mail service doesn't say whether this was really sent from {site}."),
+        Some(true) => format!("Your email provider confirmed that this was sent from {site}."),
+        Some(false) => format!("Your email provider couldn't confirm that this was sent from {site}."),
+        None => format!("Your email provider doesn't say whether this was really sent from {site}."),
     }
 }
 

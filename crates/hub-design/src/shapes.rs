@@ -11,7 +11,7 @@ use crate::{
     classes::Turn,
     look::{Display, Look},
     read::Reader,
-    values::{color, exact_times, points, split},
+    values::{call, color, exact_times, points, split},
 };
 
 /// All words and numbers of one drawing together.
@@ -203,12 +203,18 @@ pub fn drawing(reader: &mut Reader, value: &Value, look: &Look) -> Result<Drawin
     dressed(look, &mut all);
     let mut shapes = Vec::new();
     for inside in value["inside"].as_array().into_iter().flatten() {
-        shapes.extend(shape(reader, inside, false, 0)?);
+        shapes.extend(shape(reader, inside, view, false, 0)?);
     }
     Ok(Drawing { view, stretch: false, all, shapes })
 }
 
-fn shape(reader: &mut Reader, value: &Value, in_text: bool, depth: usize) -> Result<Option<Shape>, String> {
+fn shape(
+    reader: &mut Reader,
+    value: &Value,
+    view: [f32; 4],
+    in_text: bool,
+    depth: usize,
+) -> Result<Option<Shape>, String> {
     if depth > DEEPEST {
         return Err("The shapes of an <svg> are too deep in each other".into());
     }
@@ -241,8 +247,9 @@ fn shape(reader: &mut Reader, value: &Value, in_text: bool, depth: usize) -> Res
         });
         return Ok(None);
     };
-    let mut look =
-        reader.look(&serde_json::json!({ "tag": "svg", "attrs": only_look(&value["attrs"]) }), Turn::default())?;
+    let mut attrs = only_look(&value["attrs"]);
+    let transform = transform(&mut attrs, view);
+    let mut look = reader.look(&serde_json::json!({ "tag": "svg", "attrs": attrs }), Turn::default())?;
     if look.display == Display::None {
         return Ok(None);
     }
@@ -257,6 +264,9 @@ fn shape(reader: &mut Reader, value: &Value, in_text: bool, depth: usize) -> Res
             _ => reader.doubt(format!("{name}=… does nothing on <{tag}>")),
         }
     }
+    if let Some(transform) = transform {
+        with(reader, &mut shape.with, "transform", &transform)?;
+    }
     dressed(&look, &mut shape.with);
     counted(kind, &mut shape.with);
     let is_text = matches!(kind, "text" | "tspan");
@@ -264,7 +274,7 @@ fn shape(reader: &mut Reader, value: &Value, in_text: bool, depth: usize) -> Res
         if inside["tag"] == "title" {
             shape.about = inside["inside"][0].as_str().map(str::to_owned);
         } else {
-            shape.inside.extend(self::shape(reader, inside, is_text, depth + 1)?);
+            shape.inside.extend(self::shape(reader, inside, view, is_text, depth + 1)?);
         }
     }
     Ok(Some(shape))
@@ -279,6 +289,80 @@ fn only_look(attrs: &Value) -> Value {
     Value::Object(
         attrs.filter(|(name, _)| LOOKS[..5].contains(&name.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect(),
     )
+}
+
+/// Takes what a style says about where a shape is, how large and how turned, and writes it like the attribute of the same
+/// name. None if it says nothing about that, or something that only the style can say.
+fn transform(attrs: &mut Value, view: [f32; 4]) -> Option<String> {
+    let style = attrs["style"].as_str()?.to_owned();
+    let mut origin = [0.; 2];
+    let mut written = None;
+    let mut rest = Vec::new();
+    for one in split(&style, |letter| letter == ';') {
+        match one.split_once(':').map(|(name, value)| (name.trim(), value.trim())) {
+            Some(("transform", value)) => match as_attribute(value, view) {
+                Some(value) => written = Some(value),
+                None => rest.push(one),
+            },
+            Some(("transform-origin", value)) => origin = from_where(value, view),
+            // Without it, a middle is that of the whole drawing.
+            Some(("transform-box", "view-box")) => {}
+            _ => rest.push(one),
+        }
+    }
+    attrs["style"] = rest.join(";").into();
+    let written = written?;
+    let [x, y] = origin;
+    Some(if origin == [0.; 2] { written } else { format!("translate({x} {y}) {written} translate({} {})", -x, -y) })
+}
+
+/// `translateX(4px) scaleY(1.2)` as `translate(4 0) scale(1 1.2)`.
+fn as_attribute(value: &str, [_, _, width, height]: [f32; 4]) -> Option<String> {
+    let place = |given: &str, whole: f32| match given.strip_suffix('%') {
+        Some(share) => share.parse::<f32>().ok().map(|share| (share / 100. * whole).to_string()),
+        None => Some(given.trim_end_matches("px").to_owned()),
+    };
+    let each = split(value, char::is_whitespace).into_iter().map(|one| {
+        let (name, inside) = call(one)?;
+        let given = split(inside, |letter| letter == ',');
+        let (first, second) = (*given.first()?, given.get(1).copied());
+        Some(match name {
+            "translate" => format!("translate({} {})", place(first, width)?, place(second.unwrap_or("0"), height)?),
+            "translateX" => format!("translate({} 0)", place(first, width)?),
+            "translateY" => format!("translate(0 {})", place(first, height)?),
+            "scale" => format!("scale({first} {})", second.unwrap_or(first)),
+            "scaleX" => format!("scale({first} 1)"),
+            "scaleY" => format!("scale(1 {first})"),
+            "rotate" => format!("rotate({})", first.strip_suffix("deg").or((first == "0").then_some("0"))?),
+            _ => return None,
+        })
+    });
+    each.collect::<Option<Vec<_>>>().map(|all| all.join(" "))
+}
+
+/// The point that stays where it is, across and down.
+fn from_where(value: &str, [left, top, width, height]: [f32; 4]) -> [f32; 2] {
+    let mut point = [None, None];
+    for one in value.split_whitespace() {
+        let (axis, share) = match one {
+            "left" => (Some(0), 0.),
+            "right" => (Some(0), 1.),
+            "top" => (Some(1), 0.),
+            "bottom" => (Some(1), 1.),
+            "center" => (None, 0.5),
+            _ => match one.strip_suffix('%').and_then(|share| share.parse::<f32>().ok()) {
+                Some(share) => (None, share / 100.),
+                None => {
+                    point[usize::from(point[0].is_some())] = points(one);
+                    continue;
+                }
+            },
+        };
+        let axis = axis.unwrap_or(usize::from(point[0].is_some()));
+        point[axis] = Some(if axis == 0 { left + share * width } else { top + share * height });
+    }
+    let [x, y] = point;
+    [x.unwrap_or(left + width / 2.), y.unwrap_or(top + height / 2.)]
 }
 
 /// Keeps one attribute, if there is nothing in it that points outside.
@@ -369,6 +453,24 @@ fn dressed(look: &Look, all: &mut BTreeMap<String, String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_style_moves_a_shape_like_the_attribute() {
+        let moved = |style: &str| {
+            let mut attrs = serde_json::json!({ "style": style });
+            (transform(&mut attrs, [0., 0., 200., 100.]), attrs["style"].as_str().unwrap().to_owned())
+        };
+        let (rises, rest) =
+            moved("opacity: 0.5; transform: scaleY(during(0,9,0.5,1)); transform-origin: center bottom");
+        assert_eq!(rises.unwrap(), "translate(100 100) scale(1 during(0,9,0.5,1)) translate(-100 -100)");
+        assert_eq!(rest, "opacity: 0.5");
+        assert_eq!(moved("transform: translateX(50%) rotate(45deg)").0.unwrap(), "translate(100 0) rotate(45)");
+        assert_eq!(moved("transform: rotate(9deg); transform-origin: 20px 30px").0.unwrap(), {
+            "translate(20 30) rotate(9) translate(-20 -30)"
+        });
+        // The AI hears that nobody draws this.
+        assert_eq!(moved("transform: skewX(3deg)"), (None, "transform: skewX(3deg)".into()));
+    }
 
     #[test]
     fn dashes_are_counted_in_shares_of_a_line() {

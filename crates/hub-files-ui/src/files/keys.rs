@@ -130,6 +130,7 @@ impl Explorer {
         let columns = self.columns as isize;
         match event.keystroke.key.as_str() {
             "escape" if give_up_lasso(self, cx) => {}
+            "escape" if self.is_previewing() => self.end_preview(cx),
             "escape" if self.hold_nothing(cx) => {}
             "escape" if !self.chosen.is_empty() => self.chosen.clear(),
             "enter" if keys.alt => self.act(Deed::About, &self.all_chosen(), window, cx),
@@ -160,7 +161,7 @@ impl Explorer {
                     self.rename(file, window, cx);
                 }
             }
-            "space" if self.letters.1.elapsed() > PAUSE => self.turn_aside(cx),
+            "space" if self.letters.1.elapsed() > PAUSE => self.turn_preview(window, cx),
             "left" => self.step(-1, keys.shift, cx),
             "right" => self.step(1, keys.shift, cx),
             "up" => self.step(-columns, keys.shift, cx),

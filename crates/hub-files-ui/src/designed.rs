@@ -63,7 +63,7 @@ impl Render for Designed {
             return place.rounded_bl(bottom_left).children(sign).into_any_element();
         };
         let picture = if self.photo.whole {
-            whole(&it, self.corners, &self.pictures, window, cx)
+            whole(&it, false, self.corners, &self.pictures, window, cx)
         } else {
             photo(&it, self.width.get() > LARGE, self.corners, 1., &self.pictures, window, cx)
         };
