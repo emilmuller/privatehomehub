@@ -524,8 +524,7 @@ async fn arrange(bob: &Session, post: &PretendMail, now: &ZonedDateTime) -> anyh
 }
 
 async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
-    let mailbox = person.add_mailbox(&NewAccount::mailbox(address, PASSWORD)).await?;
-    person.change_mailbox(mailbox.id, &MailboxDetails { access: MailAccess::Organize, ..mailbox.details }).await?;
+    person.add_mailbox(&NewAccount::mailbox(address, PASSWORD)).await?;
     Ok(())
 }
 

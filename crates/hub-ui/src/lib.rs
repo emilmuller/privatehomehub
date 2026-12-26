@@ -184,7 +184,7 @@ pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene};
 pub use page::{
     CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, intro, note_width, offer, page,
-    page_column, row, section,
+    page_column, row, row_within, section,
 };
 pub use painting::Painting;
 pub use parts::{
