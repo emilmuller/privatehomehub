@@ -1,0 +1,4 @@
+SUCCESS: The process "cargo.exe" with PID 10252 has been terminated.
+ERROR: The process "cargo.exe" with PID 7664 could not be terminated.
+Reason: There is no running instance of the task.
+ERROR: The process "rustc.exe" not found.
