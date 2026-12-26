@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, Context, ObjectFit, PathPromptOptions, Role, SharedString, Window, div, img, px};
-use hub_app::{Account, open, words::size};
+use gpui_kit::{Anchor, AnyElement, Context, ObjectFit, Role, SharedString, Window, div, img, px};
+use hub_app::{Account, ask_folder, open, words::size};
 use hub_client::{
     Error,
     protocol::{
@@ -117,16 +117,11 @@ impl Reading {
                 cx.spawn(async move |_, _| Some(vec![asked.await.ok()?.ok()??]))
             }
             files => {
-                let names: Vec<_> = files.iter().map(|file| open::safe_name(&file.name)).collect();
-                let asked = cx.prompt_for_paths(PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: Some("Download here".into()),
-                });
+                let names: Vec<_> = files.iter().map(|file| file.name.clone()).collect();
+                let asked = ask_folder("Download here", window);
                 cx.spawn(async move |_, _| {
-                    let folder = asked.await.ok()?.ok()??.into_iter().next()?;
-                    Some(free_paths(&folder, &names))
+                    let folder = asked.await?;
+                    Some(open::free_paths(&folder, names.iter().map(String::as_str)))
                 })
             }
         };
@@ -321,37 +316,5 @@ fn said_of(names: &[String]) -> String {
     match names {
         [name] => format!("“{name}”"),
         names => format!("{} attachments", names.len()),
-    }
-}
-
-/// A place for each of them in a folder, without writing over anything.
-fn free_paths(folder: &std::path::Path, names: &[String]) -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for name in names {
-        let (stem, ending) = match name.rsplit_once('.') {
-            Some((stem, ending)) => (stem, format!(".{ending}")),
-            None => (name.as_str(), String::new()),
-        };
-        let others = (2..).map(|count| folder.join(format!("{stem} ({count}){ending}")));
-        let free =
-            std::iter::once(folder.join(name)).chain(others).find(|path| !path.exists() && !paths.contains(path));
-        paths.extend(free);
-    }
-    paths
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn files_with_the_same_name_do_not_replace_each_other() {
-        let folder = std::env::temp_dir().join(format!("hub-mail-files-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("photo.jpg"), "there already").unwrap();
-        let names = ["photo.jpg", "photo.jpg", "README"].map(str::to_owned);
-        let paths = free_paths(&folder, &names);
-        assert_eq!(paths, ["photo (2).jpg", "photo (3).jpg", "README"].map(|name| folder.join(name)));
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 }
