@@ -14,6 +14,7 @@ mod mosaic;
 mod moving;
 mod on_desktop;
 mod order;
+mod organizer;
 mod photos;
 mod pick;
 mod pictures;

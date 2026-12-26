@@ -12,6 +12,7 @@ mod chats;
 mod clinic;
 mod coding;
 mod companies;
+mod computers;
 mod connectors;
 mod contacts;
 mod day;
@@ -20,6 +21,7 @@ mod facts;
 mod family;
 mod features;
 mod files;
+mod filing;
 mod fork;
 mod friends;
 mod groups;
@@ -90,8 +92,8 @@ struct Arguments {
     /// The second half: restore the home from such a folder on this computer.
     #[arg(long, value_name = "FOLDER", conflicts_with = "practice_backup")]
     practice_restore_from: Option<PathBuf>,
-    /// Let browsers and other homes in from the internet, through the relays that every home uses. Everybody knows the
-    /// passwords here, so this is only for a moment.
+    /// Let devices, browsers and other homes in from the internet, through the relay that is chosen in the app. Everybody
+    /// knows the passwords here, so this is only for a moment.
     #[arg(long)]
     online: bool,
     #[command(flatten)]
@@ -183,6 +185,7 @@ async fn start() -> anyhow::Result<()> {
         return is_same(differences);
     }
     chats::stay(hub.address, &data).await;
+    computers::stay(hub.address, &data).await;
     if hub.setup_link.is_some() || ai.is_wanted() {
         ai.take_over(hub.address).await?;
     }
@@ -261,6 +264,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
         tracing::warn!("The wiki is not complete: {error:#}");
     }
     mail::arrivals::fill(family, post, &samples).await?;
+    filing::fill(&family.bob, &data.join("papers")).await?;
     pretend_ai::move_in(&family.bob).await
 }
 

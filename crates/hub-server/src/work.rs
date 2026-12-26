@@ -25,7 +25,7 @@ use hub_weather::WeatherService;
 use hub_wiki::Wikis;
 use jiff::SignedDuration;
 
-use crate::{app::App, circles, databases::Databases, emergency, erase, jobs::Jobs, meetings, with_ai};
+use crate::{app::App, circles, databases::Databases, emergency, erase, jobs::Jobs, meetings, relay::Relay, with_ai};
 
 /// Begins all of it. The first ones stop first, while the rest can still take what they have.
 pub async fn begin(
@@ -58,6 +58,12 @@ pub async fn begin(
     first_jobs.keep("Assistant", (app.agents.clone(), accounts), |(agents, accounts)| agents.resume(accounts));
     first_jobs.keep("Assistant", app.clone(), |app| with_ai::tell_about_models(app.agents, app.vault));
     first_jobs.keep("Assistant", app.agents.clone(), Agents::listen_to_what_happens);
+    first_jobs.keep("Assistant", (app.agents.clone(), app.vault.clone()), |(agents, vault)| {
+        agents.put_files_away(move || {
+            let vault = vault.clone();
+            Box::pin(async move { Ok(vault.owners().await?) })
+        })
+    });
     first_jobs.keep("Assistant", app.chat_ai.clone(), ChatAi::work);
     let mut jobs = Jobs::new(&app.crashes);
     jobs.keep("Storage and backup", app.backups.clone(), Backups::work);
@@ -79,6 +85,7 @@ pub async fn begin(
     jobs.keep("Wiki", app.wikis.clone(), Wikis::work);
     jobs.keep("Sign-in and security", app.vault.clone(), emergency::count_hours);
     jobs.keep("People", app.clone(), circles::sweep);
+    jobs.keep("Remote access", app.relay.clone(), Relay::work);
     jobs.keep("Sign-in and security", app, erase::go_on);
     Ok((first_jobs, jobs))
 }

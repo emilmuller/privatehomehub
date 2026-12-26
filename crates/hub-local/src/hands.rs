@@ -2,13 +2,14 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
 use futures::{StreamExt, future::Either, poll};
 use hub_client::{
-    Error,
+    Error, Worker,
     protocol::{
         ProblemCode,
         ai::computers::{
@@ -36,6 +37,7 @@ use crate::{
     folders::Folders,
     history::{History, Trouble},
     line::Line,
+    others::Others,
     pages::Pages,
     parcels,
     tools::Tools,
@@ -81,6 +83,8 @@ pub struct Hands {
     is_busy: watch::Sender<bool>,
     /// Another computer than this one, see [`Self::stand_for`].
     stands_for: OnceLock<String>,
+    /// Those who borrow this computer, see [`Self::take_others`].
+    others: OnceLock<Others>,
 }
 
 impl Hands {
@@ -94,10 +98,20 @@ impl Hands {
         python: impl Into<Arc<Python>>,
         runner: Runner,
     ) -> Arc<Self> {
+        Self::with(worker, folders, history, book.map(Arc::new), pages, python.into(), Arc::new(runner))
+    }
+
+    pub(crate) fn with(
+        worker: impl Line,
+        folders: Arc<Folders>,
+        history: Option<Arc<History>>,
+        book: Option<Arc<Calls>>,
+        pages: Pages,
+        python: Arc<Python>,
+        runner: Arc<Runner>,
+    ) -> Arc<Self> {
         let (tell, happened) = mpsc::unbounded_channel();
-        let book = book.map(Arc::new);
         let commands = Commands::new(tell, book.clone());
-        let (python, runner) = (python.into(), Arc::new(runner));
         let tools = Tools { folders, history, commands, pages, python, runner, desks: Mutex::default() };
         Arc::new(Self {
             worker: Box::new(worker),
@@ -110,7 +124,15 @@ impl Hands {
             changes: watch::Sender::default(),
             is_busy: watch::Sender::default(),
             stands_for: OnceLock::new(),
+            others: OnceLock::new(),
         })
+    }
+
+    /// Lets this computer work for others at home too, as soon as its owner says so on the hub. Each of them has a folder
+    /// in `place` for everything that is theirs. Has to be called before the work begins, with the line of its owner.
+    pub fn take_others(&self, worker: Worker, place: PathBuf) {
+        let (machine, changes) = (self.stands_for.get().cloned(), self.changes.clone());
+        let _ = self.others.set(Others::new(worker, place, &self.tools, machine, changes));
     }
 
     /// Lets these hands stand for another computer than the one they are on, so that a test can have several.
@@ -122,6 +144,7 @@ impl Hands {
     /// it does.
     pub async fn work(self: Arc<Self>) {
         let _stop = StopOnDrop(self.taken.clone());
+        let _others = OthersEndToo(&self);
         let Some(happened) = self.happened.lock().take() else { return };
         self.take_up_earlier().await;
         tokio::select! {
@@ -155,7 +178,8 @@ impl Hands {
         let mut changes = self.changes.subscribe();
         let mut last = None::<Instant>;
         loop {
-            if !self.taken.lock().working.is_empty() || self.tools.commands.are_at_work(RESTS_AFTER) {
+            let is_borrowed = self.others.get().is_some_and(Others::are_busy);
+            if is_borrowed || !self.taken.lock().working.is_empty() || self.tools.commands.are_at_work(RESTS_AFTER) {
                 last = Some(Instant::now());
             }
             let is_busy = last.is_some_and(|last| last.elapsed() < RESTS_AFTER);
@@ -226,6 +250,11 @@ impl Hands {
                     self.tools.pages.close(conversation).await;
                     self.tools.folders.forget_own(conversation);
                 }
+                Some(ComputerEvent::OpenTo { people }) => {
+                    if let Some(others) = self.others.get() {
+                        others.open_to(&people);
+                    }
+                }
                 Some(ComputerEvent::Unknown) => {}
                 None => return,
             }
@@ -272,6 +301,9 @@ impl Hands {
                 has_sandbox_for_commands: hub_shell::has_sandbox(),
                 is_for_every_chat: folders.is_for_every_chat(),
                 is_shared: folders.is_shared(),
+                takes_others: self.others.get().is_some(),
+                // The hub knows.
+                is_lent: false,
             },
             folders: folders.all().iter().map(|folder| folder.to_string_lossy().into_owned()).collect(),
         };
@@ -400,6 +432,16 @@ impl Hands {
         &self.tools.pages
     }
 
+    /// Ends what would go on without this program: all commands and browsers, also those of others.
+    pub async fn stop(&self) {
+        self.tools.commands.stop_all();
+        self.tools.pages.stop().await;
+        if let Some(others) = self.others.get() {
+            // They have none themselves.
+            Box::pin(others.stop()).await;
+        }
+    }
+
     /// What somebody at this computer asks for in the app that runs here. Each [`Ask`] says what it is answered with.
     pub async fn answer<T: DeserializeOwned>(&self, ask: Ask) -> Result<T, String> {
         serde_json::from_value(self.tools.answer(ask, true).await?).map_err(|error| error.to_string())
@@ -413,6 +455,17 @@ impl Drop for StopOnDrop {
         let mut taken = self.0.lock();
         let Taken { working, done, .. } = &mut *taken;
         working.drain().chain(done.drain()).for_each(|(_, task)| task.abort());
+    }
+}
+
+/// Whoever signs out takes along everybody who works here because of them.
+struct OthersEndToo<'a>(&'a Hands);
+
+impl Drop for OthersEndToo<'_> {
+    fn drop(&mut self) {
+        if let Some(others) = self.0.others.get() {
+            others.open_to(&[]);
+        }
     }
 }
 

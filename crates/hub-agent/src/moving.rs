@@ -93,8 +93,8 @@ async fn add(
     let added = sqlx::query(
         "insert into conversations
              (id, kind, parent_id, calls, title, title_by_person, project_id, private, archived, head_id, tidied_entry,
-              created_at, updated_at)
-         values ($1, $2, $3, $4, $5, $5 <> '', $6, true, $7, $8, $8, $9, $10)
+              seen_back_to, created_at, updated_at)
+         values ($1, $2, $3, $4, $5, $5 <> '', $6, true, $7, $8, $8, $8, $9, $10)
          on conflict (id) do nothing",
     )
     .bind(copy.id)

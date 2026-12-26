@@ -11,12 +11,13 @@ use std::{
 
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
 use hub_app::{
-    Account, AskHub, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, on_change, online, run_with,
+    Account, AskHub, InTab, Loaded, can_restore, failure, is_somebody_here, keep, on_ai_news, on_change, online,
     set_badges,
 };
 use hub_client::{
     Error,
     protocol::{
+        Audience,
         ai::{
             AiEvent, AiStatus, Conversation, ConversationChange, ConversationState, Notification,
             computers::KnownComputer,
@@ -72,19 +73,10 @@ impl EventEmitter<Trouble> for Assistant {}
 impl Assistant {
     pub fn listening(cx: &mut App) -> Entity<Self> {
         keep(cx, |cx| {
-            let mut events = follow(cx, Account::session(cx).ai().events());
-            let hears = cx.spawn(async move |this, cx| {
-                while let Some(event) = events.recv().await {
-                    let heard = this.update(cx, |this: &mut Self, cx| {
-                        this.apply(event.clone(), cx);
-                        cx.emit(event);
-                    });
-                    if heard.is_err() {
-                        break;
-                    }
-                }
+            on_ai_news(cx, |this: &mut Self, event, cx| {
+                this.apply(event.clone(), cx);
+                cx.emit(event.clone());
             });
-            run_with(hears, cx);
             Loaded::follow(
                 cx,
                 projects::TOPICS,
@@ -175,7 +167,13 @@ impl Assistant {
             AiEvent::ComputersChanged => return self.load_computers(cx),
             AiEvent::Notification { notification } => return self.hear(notification.clone(), cx),
             AiEvent::NotificationsRead { ids } => return self.news_read(ids, cx),
-            AiEvent::Conversation { conversation } => self.put(conversation.clone(), cx),
+            AiEvent::Conversation { conversation } => {
+                // The hub says of each computer what it is used for.
+                if self.begins_or_ends(conversation) {
+                    self.load_computers(cx);
+                }
+                self.put(conversation.clone(), cx);
+            }
             AiEvent::ConversationDeleted { conversation } => {
                 if let Loaded::Ready(all) = &mut self.conversations {
                     all.retain(|other| other.id != *conversation);
@@ -188,6 +186,22 @@ impl Assistant {
     }
 
     /// Puts a conversation where it belongs by its time.
+    /// Whether something on a computer begins or ends with this.
+    fn begins_or_ends(&self, now: &Conversation) -> bool {
+        let works = |talk: &Conversation| talk.state == ConversationState::Working;
+        let known = self.conversations.ready().and_then(|all| all.iter().find(|known| known.id == now.id));
+        now.places().next().is_some()
+            && known.is_none_or(|known| works(known) != works(now) || !known.places().eq(now.places()))
+    }
+
+    /// Shows who can use a computer before the hub says it too.
+    pub(crate) fn computer_is_open_to(&mut self, id: Uuid, to: Audience, cx: &mut Context<Self>) {
+        if let Some(known) = self.computers.ready_mut().and_then(|all| all.iter_mut().find(|known| known.id == id)) {
+            known.open_to = to;
+        }
+        cx.notify();
+    }
+
     pub(crate) fn put(&mut self, conversation: Conversation, cx: &mut Context<Self>) {
         let about = conversation.id;
         let is_seen = self.is_seen(InView::Chat(about), cx);

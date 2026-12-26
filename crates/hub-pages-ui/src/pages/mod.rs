@@ -5,6 +5,7 @@ mod home_screen;
 mod licenses;
 mod people;
 mod privacy;
+mod relay;
 mod security;
 mod your_home;
 

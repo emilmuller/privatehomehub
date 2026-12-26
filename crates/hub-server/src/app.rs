@@ -61,6 +61,7 @@ use crate::{
     circles, data, emergency,
     jobs::Crashes,
     live, manage, passkeys, place,
+    relay::{self, Relay},
     restore::{self, Restore},
     start_by_itself::{self, StartByItself},
 };
@@ -100,6 +101,7 @@ pub struct App {
     pub skills: Skills,
     pub homes: Homes,
     pub away: Away,
+    pub relay: Relay,
     pub apps: Apps,
     pub live: Live,
     pub map: place::Map,
@@ -192,6 +194,7 @@ pub fn router(app: &App) -> Router {
         .merge(place::router())
         .merge(start_by_itself::router())
         .merge(away::router())
+        .merge(relay::router())
         .merge(live::router())
         .merge(restore::router())
         .with_state(app.clone());

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::place::is_in_a_hub;
+use crate::place::{inside, is_in_a_hub};
 
 /// What one account has chosen. Several people may use this computer.
 pub struct Folders {
@@ -31,7 +31,15 @@ pub struct Folders {
     inside: Mutex<HashMap<PathBuf, usize>>,
     /// Where new folders go when nobody says anything else.
     documents: PathBuf,
-    is_the_hub: bool,
+    whose: Whose,
+}
+
+/// Whose computer it is, for whoever has these folders.
+enum Whose {
+    TheirOwn,
+    /// It belongs to somebody else at home. Everything of theirs is in this folder, and they can choose none outside of it.
+    Borrowed(PathBuf),
+    TheHub,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -138,17 +146,37 @@ impl Folders {
         let text = fs::read_to_string(&file).unwrap_or_default();
         let kept = Mutex::new(serde_json::from_str(&text).unwrap_or_default());
         let (changed, inside) = (Notify::new(), Mutex::default());
-        Self { file, account, kept, changed, inside, documents: documents(), is_the_hub: false }
+        Self { file, account, kept, changed, inside, documents: documents(), whose: Whose::TheirOwn }
+    }
+
+    /// For somebody who only borrows this computer. It is as open to their devices as it can be, because there is nothing
+    /// in this space besides what is theirs.
+    pub fn of_somebody_else(file: PathBuf, person: Uuid, space: PathBuf) -> Self {
+        Self { documents: space.clone(), whose: Whose::Borrowed(space), ..Self::open(file, person) }
     }
 
     /// The folders of an account on the hub itself. Nobody sits there, and everything else on it belongs to the hub or to
     /// others. So there are only the folders of conversations, and each one is gone together with its conversation.
     pub fn on_the_hub(place: &Path, account: Uuid) -> Self {
-        Self { is_the_hub: true, ..Self::open(place.join("folders.json"), account).with_documents(place.to_owned()) }
+        let folders = Self::open(place.join("folders.json"), account).with_documents(place.to_owned());
+        Self { whose: Whose::TheHub, ..folders }
     }
 
     pub(crate) fn is_the_hub(&self) -> bool {
-        self.is_the_hub
+        matches!(self.whose, Whose::TheHub)
+    }
+
+    /// The only folder that they can get to, for somebody who only borrows this computer.
+    pub(crate) fn space(&self) -> Option<&Path> {
+        match &self.whose {
+            Whose::Borrowed(space) => Some(space),
+            _ => None,
+        }
+    }
+
+    /// Whether whoever this is may get to a folder at all.
+    pub(crate) fn is_in_reach(&self, folder: &Path) -> bool {
+        self.space().is_none_or(|space| inside(space, &folder.to_string_lossy()).is_ok())
     }
 
     /// Makes new folders in another place than where people keep their documents.
@@ -178,7 +206,7 @@ impl Folders {
 
     /// Whether the other devices of this person may choose folders here, and say how freely the AI works in them.
     pub fn is_shared(&self) -> bool {
-        self.kept.lock().shared.contains(&self.account)
+        self.space().is_some() || self.kept.lock().shared.contains(&self.account)
     }
 
     /// Only for somebody who sits at this computer.
@@ -194,7 +222,7 @@ impl Folders {
 
     /// Whether every conversation can get a folder here, not only those for which the person has chosen one.
     pub fn is_for_every_chat(&self) -> bool {
-        !self.kept.lock().only_chosen.contains(&self.account)
+        self.space().is_some() || !self.kept.lock().only_chosen.contains(&self.account)
     }
 
     /// Only for somebody who sits at this computer.
@@ -211,8 +239,11 @@ impl Folders {
     /// Goes into a folder for as long as something happens there. The one of a conversation is made for that if it is not
     /// there.
     pub(crate) fn enter(&self, folder: PathBuf) -> io::Result<Inside<'_>> {
+        if !self.is_in_reach(&folder) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         // On the hub itself there are only folders that it has made for conversations.
-        if !self.is_the_hub && is_in_a_hub(&folder) {
+        if !self.is_the_hub() && is_in_a_hub(&folder) {
             return Err(io::Error::other("This folder belongs to the hub itself"));
         }
         let is_own = self.is_own(&folder);
@@ -221,7 +252,7 @@ impl Folders {
             fs::create_dir_all(&folder)?;
             *inside.entry(folder.clone()).or_default() += 1;
         }
-        if self.is_the_hub {
+        if self.is_the_hub() {
             self.is_used(&folder, Timestamp::now());
         }
         Ok(Inside { folders: self, folder, is_own, stays: false })
@@ -334,9 +365,9 @@ impl Folders {
         let mut kept = self.kept.lock();
         let Some(own) = kept.own.get_mut(&self.account).and_then(|own| own.remove(&conversation)) else { return };
         let folder = own.place.folder;
-        let removed = if self.is_the_hub { fs::remove_dir_all(&folder) } else { fs::remove_dir(&folder) };
+        let removed = if self.is_the_hub() { fs::remove_dir_all(&folder) } else { fs::remove_dir(&folder) };
         if let Err(error) = removed.or_else(|error| if folder.exists() { Err(error) } else { Ok(()) })
-            && self.is_the_hub
+            && self.is_the_hub()
         {
             tracing::error!("What a deleted conversation has made cannot be deleted: {error}");
         }
@@ -346,6 +377,14 @@ impl Folders {
     }
 
     fn change(&self, folder: &Path, freedom: impl FnOnce(Option<&Chosen>) -> Freedom) -> io::Result<Chosen> {
+        if !self.is_in_reach(folder) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let freedom = |known: Option<&Chosen>| match freedom(known) {
+            // That is up to whoever owns the computer.
+            Freedom::Everything if self.space().is_some() => Freedom::Files,
+            freedom => freedom,
+        };
         let mut kept = self.kept.lock();
         let mut own = kept.own.get_mut(&self.account).into_iter().flat_map(BTreeMap::values_mut);
         if let Some(own) = own.find(|own| own.place.folder == folder) {
@@ -418,6 +457,30 @@ mod tests {
         of(bob).forget(Path::new("/shop")).unwrap();
         of(bob).share(false).unwrap();
         assert!(of(bob).mine().is_empty() && !of(bob).is_shared() && of(ann).mine().len() == 1);
+    }
+
+    #[test]
+    fn somebody_else_never_gets_out_of_their_space() {
+        let place = tempfile::tempdir().unwrap();
+        let (space, elsewhere) = (place.path().join("space"), place.path().join("elsewhere"));
+        for folder in [space.join("a"), elsewhere.join("b")] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let theirs = Folders::of_somebody_else(place.path().join("folders.json"), Uuid::now_v7(), space.clone());
+        assert!(theirs.is_shared() && theirs.is_for_every_chat() && theirs.documents() == space);
+        assert_eq!(theirs.set_freedom(&space.join("a"), Freedom::Everything).unwrap().freedom, Freedom::Files);
+        for outside in [elsewhere.clone(), elsewhere.join("b"), space.join("../elsewhere"), "/".into(), "".into()] {
+            let is_space = outside.as_os_str().is_empty();
+            assert_eq!(theirs.choose(&outside).is_ok(), is_space, "{outside:?}");
+            assert_eq!(theirs.enter(outside.clone()).is_ok(), is_space, "{outside:?}");
+        }
+        #[cfg(unix)]
+        {
+            // Not even when a folder that they had chosen leads elsewhere by now.
+            fs::remove_dir(space.join("a")).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, space.join("a")).unwrap();
+            assert!(theirs.freedom(&space.join("a")).is_some() && theirs.enter(space.join("a")).is_err());
+        }
     }
 
     #[test]

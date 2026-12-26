@@ -500,7 +500,12 @@ impl Ai {
         self.0.post(&format!("/ai{path}"), body).await
     }
 
-    async fn with<T: DeserializeOwned>(&self, method: Method, path: &str, body: &impl Serialize) -> Result<T, Error> {
+    pub(crate) async fn with<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, Error> {
         read(self.0.send(method, &format!("/ai{path}"), |request| request.json(body)).await?).await
     }
 }

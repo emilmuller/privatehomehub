@@ -115,6 +115,52 @@ impl Computer {
     }
 }
 
+/// Whatever the hub says that somebody has allowed: the computer itself keeps those who borrow it to their own place.
+#[tokio::test]
+async fn whoever_borrows_a_computer_gets_nowhere_else_with_a_yes() {
+    let mut here = computer();
+    here.put("a.md", "one\n");
+    let space = here.place.path().join("people/anna/files");
+    let theirs = space.join("Poster");
+    std::fs::create_dir_all(&theirs).unwrap();
+    let file = here.place.path().join("people/anna/folders.json");
+    let folders = Folders::of_somebody_else(file, Uuid::now_v7(), space);
+    folders.choose(&theirs).unwrap();
+    here.tools.folders = Arc::new(folders);
+    let owners = std::mem::replace(&mut here.folder, theirs);
+
+    let written = json!({ "path": "b.md", "text": "two\n" });
+    here.does("write_file", written).await.unwrap();
+    let path = owners.join("a.md");
+    for (name, input) in [
+        ("read_file", json!({ "path": path })),
+        ("list_files", json!({ "path": owners })),
+        ("write_file", json!({ "path": path, "text": "three\n" })),
+    ] {
+        let refused = here.does_elsewhere("1", &owners, name, input).await.unwrap_err();
+        assert!(refused.contains("belongs to someone else"), "{refused}");
+    }
+    let folder = here.folder.to_string_lossy().into_owned();
+    let call = ComputerCall {
+        id: Uuid::now_v7(),
+        conversation: Uuid::nil(),
+        call: String::new(),
+        answer: Uuid::nil(),
+        folder,
+        in_sandbox: false,
+        elsewhere: None,
+        name: "run_command".into(),
+        input: json!({ "command": "echo hello", "description": "Say hello" }),
+    };
+    let refused = here.tools.perform(call).await.unwrap_err();
+    assert!(refused.contains("only run in the sandbox"), "{refused}");
+    let step = Step { conversation: Uuid::nil(), call: "1".into() };
+    let folder = owners.to_string_lossy().into_owned();
+    let undo = Ask::Undo { folder, steps: vec![step], again: false, anyway: false };
+    assert!(here.tools.answer(undo, true).await.is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "one\n");
+}
+
 /// One change, with `first` and `last` as the file says it.
 fn lines(from: usize, to: usize, first: &str, last: &str, text: &str) -> Value {
     json!({ "from": from, "to": to, "first": first, "last": last, "text": text })

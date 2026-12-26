@@ -40,6 +40,7 @@ use hub_protocol::{
     chats::Address,
     meet::{Decision, GuestStage},
 };
+use hub_reach::Relays;
 use hub_relay::{Calls, Joining};
 use hub_sockets::Sockets;
 use hub_sound::{FRAME, RATE, SILENCE};
@@ -200,8 +201,14 @@ async fn main() {
     let (changed, mut calls_changed) = unbounded_channel();
     let calls = Calls::start(changed, Some(here())).unwrap();
     let (changed, mut guests_changed) = unbounded_channel();
-    let setup =
-        Setup { secret: [5; 32], relays: vec![RELAY.into()], servers: Vec::new(), calls: calls.clone(), changed };
+    let setup = Setup {
+        secret: [5; 32],
+        chosen: Relays::Own(vec![RELAY.into()]).into(),
+        public: Vec::new(),
+        servers: Vec::new(),
+        calls: calls.clone(),
+        changed,
+    };
     let guests = Guests::start(setup);
     let link = Link { secret: new_secret(), door: guests.key(), relay: RELAY.into() };
     let Keys { id, door, room } = link.keys();

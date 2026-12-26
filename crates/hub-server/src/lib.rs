@@ -27,6 +27,7 @@ mod passkeys;
 mod place;
 mod program;
 mod programs;
+mod relay;
 mod restore;
 mod run;
 mod secrets;

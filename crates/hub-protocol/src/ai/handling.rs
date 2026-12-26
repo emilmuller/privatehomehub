@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{AiChoice, TaskRun};
-use crate::notices::Thing;
+use crate::{File, notices::Thing};
 
 /// How the assistant handles what comes in at one place, such as a mailbox.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -26,6 +26,10 @@ pub struct Handling {
     /// What has come in lately, the newest first.
     #[serde(default)]
     pub handled: Vec<Handled>,
+    /// The files among them, as they are now, so that people see where each one is. Those that are gone for good are
+    /// missing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<File>,
 }
 
 /// Something that came in, and what became of it.

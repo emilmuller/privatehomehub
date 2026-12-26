@@ -12,6 +12,7 @@ hub-line.workspace = true
 hub-meet.workspace = true
 hub-protocol.workspace = true
 hub-relay.workspace = true
+hub-reach.workspace = true
 iroh.workspace = true
 iroh-relay.workspace = true
 jiff.workspace = true

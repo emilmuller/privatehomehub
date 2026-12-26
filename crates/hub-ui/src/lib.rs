@@ -125,7 +125,7 @@ pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, hue, legible};
-pub use copyable::Copyable;
+pub use copyable::{CopyButton, Copyable};
 pub use details::{DetailRows, Details};
 pub use dialog::{
     AROUND_DIALOG, Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content,

@@ -204,6 +204,8 @@ impl Plan {
             says: Some(format!("{done}\n{details}{id}")),
             details,
             mode,
+            sources: Vec::new(),
+            from_page: None,
             is_small: true,
         };
         Ok(Self { planner, planned, change })

@@ -75,7 +75,7 @@ use uuid::Uuid;
 
 pub use activity::{Content, Gave, Parcel};
 pub use door::{About, FromHome, Told, between_homes};
-pub use hub_bridge::{Flow, FlowSender, Reach as HowFar, Relays};
+pub use hub_bridge::{Chosen, Flow, FlowSender, Reach as HowFar, Relays, is_relay};
 pub use routes::router;
 pub use sharing::{Around, Extent, Given, Got, Shareable, Shared, Sharer, Thing, stays_here};
 
