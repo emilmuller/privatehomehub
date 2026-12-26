@@ -45,11 +45,12 @@ pub struct Visit {
 
 /// Runs what pages ask the databases for.
 pub trait Data: Send + Sync {
-    /// What a block shows now, after doing something if somebody has pressed something in it.
+    /// What a block shows now, after doing something if somebody has pressed something in it. `name` is that of the page.
     fn look<'a>(
         &'a self,
         viewing: &'a Viewing,
         visit: Visit,
+        name: &'a str,
         block: LiveBlock<'a>,
         touch: Touch,
     ) -> BoxFuture<'a, Result<Look, ApiError>>;
@@ -225,7 +226,8 @@ impl Wiki {
         let (data, viewing) = self.data(Some(visit.person), touch.time_zone.clone()).map_err(wrong_for_apps)?;
         let line = self.line_ever(visit.page, line, Sight::All).await?.ok_or_else(ApiError::not_found)?;
         let block = LiveBlock::read(&line.text).ok_or_else(ApiError::not_found)?;
-        data.look(&viewing, visit, block, touch).await
+        let name = self.page_row(visit.page).await?.cover.name;
+        data.look(&viewing, visit, &name, block, touch).await
     }
 
     /// The lines of a page that show data, by their numbers, with what they say now for whoever reads the page as a text.
