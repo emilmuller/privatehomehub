@@ -17,7 +17,11 @@ use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, 
 use uuid::Uuid;
 
 use super::{Explorer, Renaming, keys::keys, open_document, places::Where, things};
-use crate::{on_home::show_on_home, pictures::open_elsewhere, uploads::Target};
+use crate::{
+    on_home::{self, show_on_home},
+    pictures::open_elsewhere,
+    uploads::Target,
+};
 
 /// What can be done with something that is chosen.
 #[derive(Clone, Copy, PartialEq)]
@@ -56,7 +60,7 @@ pub enum Deed {
 }
 
 impl Deed {
-    pub fn looks(self) -> (Icon, &'static str, &'static str) {
+    pub fn looks(self, cx: &App) -> (Icon, &'static str, &'static str) {
         match self {
             Self::Preview => (Icon::Eye, "Preview", "Space"),
             Self::Open => (Icon::File, "Open", "Enter"),
@@ -74,7 +78,10 @@ impl Deed {
             Self::Rename => (Icon::Named("rename"), "Rename", "F2"),
             Self::Share => (Icon::Named("share"), "Share", ""),
             Self::Dismiss => (Icon::Named("eye-off"), "Hide", "Delete"),
-            Self::OnHome => (Icon::Home, "Use on Home", ""),
+            Self::OnHome => {
+                let (icon, name) = on_home::offer(cx);
+                (icon, name, "")
+            }
             Self::OutOfPhotos => (Icon::Named("eye-off"), "Hide from Photos", ""),
             Self::IntoPhotos => (Icon::Photos, "Show in Photos", ""),
             Self::About => (Icon::Named("properties"), "Details", "Alt+Enter"),
@@ -84,8 +91,8 @@ impl Deed {
         }
     }
 
-    pub fn picked(self) -> Picked {
-        let (icon, text, shortcut) = self.looks();
+    pub fn picked(self, cx: &App) -> Picked {
+        let (icon, text, shortcut) = self.looks(cx);
         let picked = Picked::from(text).icon(icon);
         let picked = if shortcut.is_empty() { picked } else { picked.keys(keys(shortcut)) };
         let first_of_group =

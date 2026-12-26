@@ -471,12 +471,19 @@ pub struct Profile {
     id: ElementId,
     name: SharedString,
     person: Uuid,
+    is_named: bool,
     open: bool,
 }
 
 impl Profile {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, person: Uuid) -> Self {
-        Self { id: id.into(), name: name.into(), person, open: false }
+        Self { id: id.into(), name: name.into(), person, is_named: false, open: false }
+    }
+
+    /// With the name next to the picture, where there is room for it.
+    pub fn named(mut self) -> Self {
+        self.is_named = true;
+        self
     }
 }
 
@@ -505,10 +512,12 @@ impl RenderOnce for Profile {
             .flex()
             .items_center()
             .justify_center()
-            .size(px(36.))
+            .h(px(36.))
+            .map(|this| if self.is_named { this.gap(px(8.)).px(px(6.)) } else { this.w(px(36.)) })
             .rounded(radius)
             .track_focus(&focus.handle)
             .child(Avatar::new(self.name.clone()).of(self.person).size(px(26.)))
+            .when(self.is_named, |this| this.child(div().text_body(&style).child(self.name.clone())))
             .children(focus.ring(radius, &style))
             .lights(self.open, [(none, none), (style.colors.subtle_hover, none)])
     }
