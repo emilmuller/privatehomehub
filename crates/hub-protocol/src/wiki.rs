@@ -243,6 +243,24 @@ pub enum WikiValueNow {
 }
 
 impl WikiPage {
+    /// A change of it that changes nothing yet.
+    pub fn unchanged(&self) -> SaveWikiPage {
+        SaveWikiPage {
+            of: self.card.of,
+            id: Some(self.card.id),
+            folder: self.card.folder.clone(),
+            name: self.card.name.clone(),
+            about: self.card.about.clone(),
+            always: self.card.always,
+            applies_to: self.card.applies_to.clone(),
+            private: false,
+            text: self.text.clone(),
+            version: self.version,
+            shown: self.lines.iter().map(|line| line.number).collect(),
+            sources: self.sources.iter().map(|source| source.id).collect(),
+        }
+    }
+
     /// A line of this page as somebody reads it: words, links to other pages, and what comes from the databases.
     pub fn parts<'a>(&'a self, line: &'a WikiLine) -> Vec<LinePart<'a>> {
         if fence(&line.text).is_some() {

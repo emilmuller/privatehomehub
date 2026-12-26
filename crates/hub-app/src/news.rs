@@ -192,25 +192,25 @@ pub fn every_minute<V: 'static>(cx: &mut Context<V>) {
 }
 
 /// Does the same thing again and again, but never twice at the same time.
-pub(crate) struct Turns<F>(Rc<Turn<F>>);
+pub struct Turns<V>(Rc<Turn<V>>);
 
-struct Turn<F> {
-    work: RefCell<F>,
+struct Turn<V> {
+    work: RefCell<Work<V>>,
     is_busy: Cell<bool>,
     /// Somebody wanted it while it was being done.
     again: Cell<bool>,
 }
 
-impl<F> Turns<F> {
-    pub(crate) fn new(work: F) -> Self {
-        Self(Rc::new(Turn { work: RefCell::new(work), is_busy: Cell::default(), again: Cell::default() }))
+type Work<V> = Box<dyn FnMut(&mut V, &mut Context<V>) -> Task<()>>;
+
+impl<V: 'static> Turns<V> {
+    /// `work` is done when its task is, so a pause at the end of that keeps the next one away for as long.
+    pub fn new(work: impl FnMut(&mut V, &mut Context<V>) -> Task<()> + 'static) -> Self {
+        Self(Rc::new(Turn { work: RefCell::new(Box::new(work)), is_busy: Cell::default(), again: Cell::default() }))
     }
 
     /// Now, or as soon as the last one is done. Everybody who comes in between shares that one.
-    pub(crate) fn take<V: 'static>(&self, cx: &mut Context<V>)
-    where
-        F: FnMut(&mut V, &mut Context<V>) -> Task<()> + 'static,
-    {
+    pub fn take(&self, cx: &mut Context<V>) {
         if self.0.is_busy.replace(true) {
             return self.0.again.set(true);
         }

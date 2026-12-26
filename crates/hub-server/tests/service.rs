@@ -311,7 +311,7 @@ fn logs() -> String {
         let files = fs::read_dir(logs).into_iter().flatten().flatten();
         return files.filter_map(|file| fs::read_to_string(file.path()).ok()).collect();
     }
-    administrator(Path::new("sh"), &["-c", &format!("tail -n 200 {}/*", logs.display())])
+    administrator(Path::new("sh"), &["-c", &format!("tail -n 200 {}/* || true", logs.display())])
 }
 
 fn done(output: Output) -> String {

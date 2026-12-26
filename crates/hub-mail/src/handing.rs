@@ -49,6 +49,10 @@ pub struct Handed {
     pub thread: Uuid,
     /// Whom it is from, for people.
     pub from: String,
+    /// Where it came from. They can choose any name for themselves.
+    pub address: String,
+    /// The same for a model, with what the hub knows about them.
+    pub written_by: String,
     pub subject: String,
     pub text: String,
     /// What the hub knows about it, each in a line.
@@ -77,11 +81,11 @@ impl New {
     fn handed(self, mailbox: &MailboxRow, known: &Who) -> Handed {
         let New { mail, kind, gist, has_wrote, has_invitation, .. } = self;
         let kind = from_word(&kind).unwrap_or(Kind::ForYou);
-        let mut facts = vec![format!("Whoever wrote it, as the hub knows them: {}", known.wrote(&mail))];
-        facts.push(match (mail.receivers.len() + mail.copied.len()).saturating_sub(1) {
+        let written_by = known.wrote(&mail);
+        let mut facts = vec![match (mail.receivers.len() + mail.copied.len()).saturating_sub(1) {
             0 => format!("It came to {}.", mailbox.address),
             others => format!("It came to {} and {others} others.", mailbox.address),
-        });
+        }];
         if !mail.files.is_empty() {
             let id = |file: &MailFile| format!("{}/{}", mail.id, file.index);
             let files = mail.files.iter().map(|file| format!("{} ({}, id {})", file.name, file.mime, id(file)));
@@ -123,6 +127,8 @@ impl New {
         Handed {
             mail: mail.id,
             thread: mail.thread,
+            address: sender.address.clone(),
+            written_by,
             // Whoever may be somebody else gets no name.
             from: if is_doubtful { sender.address } else { sender.called().to_owned() },
             subject: mail.subject,

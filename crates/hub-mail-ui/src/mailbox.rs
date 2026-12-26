@@ -15,7 +15,7 @@ use hub_client::{
         mail::{Mailbox, MailboxDetails},
     },
 };
-use hub_ui::{Field, FormGroup, LongField, form_words, switch};
+use hub_ui::{Field, FormGroup, LongField, form_words, smooth, switch};
 use hub_views::{
     autonomy::{Level, about_mail},
     mail,
@@ -150,7 +150,7 @@ impl MailboxSettings {
                 cx.notify();
             });
         });
-        div().child(switch).child(form_words(words, cx)).into_any_element()
+        div().w_full().child(switch).child(form_words(words, cx)).into_any_element()
     }
 
     /// How much the assistant does by itself, as somebody has chosen it here or before.
@@ -167,6 +167,7 @@ impl Render for MailboxSettings {
             waiting => return waiting.show(cx, |_| div().into_any_element()),
         };
         let mut own = FormGroup::new().child(Field::new(&self.name, "Your name").hint("Shown to recipients."));
+        let mut mails = None;
         if !self.is_new {
             let why = "Your hub gets them when an email arrives, so senders can't see when you read it.";
             let load = |this: &mut Self, on| this.loads_pictures = on;
@@ -178,12 +179,13 @@ impl Render for MailboxSettings {
             );
             let sync = |this: &mut Self, on| this.syncs_drafts = on;
             let drafts = self.switch("Sync drafts", why, self.syncs_drafts, sync, cx);
-            own = own.child(LongField::new(&self.signature, "Signature")).child(pictures).child(drafts);
+            own = own.child(LongField::new(&self.signature, "Signature"));
+            mails = Some(FormGroup::new().child(pictures).child(drafts));
         }
 
         let see = |this: &mut Self, on| this.assistant = on;
         let access = self.switch(ACCESS, format!("{}.", about_access(self.assistant)), self.assistant, see, cx);
-        let mut assistant = FormGroup::new().title(HomeAssistant::name(cx)).child(access);
+        let (mut autonomy, mut follow) = (None, None);
         if let Some(level) = self.level(&mailbox, cx).filter(|_| self.assistant) {
             let this = cx.weak_entity();
             let steps = level.steps("Personal", |level| about_mail(level).into());
@@ -198,16 +200,21 @@ impl Render for MailboxSettings {
                 about_mail(level.now()),
                 HomeAssistant::name(cx)
             );
-            assistant = assistant.child(div().child(menu.label(AUTONOMY)).child(form_words(words, cx)));
+            autonomy = Some(div().w_full().child(menu.label(AUTONOMY)).child(form_words(words, cx)));
             // It reads new mail for that, which nobody has asked for.
             if level.now() > Autonomy::OnlyWhenAsked {
                 let why = "If no one has replied to an email you sent by the next day, the assistant checks whether you \
                            asked for something. If you did, the email comes back to your inbox after a few days.";
-                let follow = |this: &mut Self, on| this.follows_up = on;
+                let turn = |this: &mut Self, on| this.follows_up = on;
                 let name = "Remind me about missing replies";
-                assistant = assistant.child(self.switch(name, why.into(), self.follows_up, follow, cx));
+                follow = Some(self.switch(name, why.into(), self.follows_up, turn, cx));
             }
         }
-        div().flex().flex_col().gap(px(18.)).child(own).child(assistant).into_any_element()
+        let assistant = FormGroup::new()
+            .title(HomeAssistant::name(cx))
+            .child(access)
+            .child(smooth("autonomy").children(autonomy))
+            .child(smooth("follow-ups").children(follow));
+        div().flex().flex_col().gap(px(16.)).child(own).children(mails).child(assistant).into_any_element()
     }
 }
