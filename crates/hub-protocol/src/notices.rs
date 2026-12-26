@@ -108,6 +108,8 @@ pub enum ThingKind {
     ///
     /// [`ConnectedAccount`]: crate::accounts::ConnectedAccount
     Account,
+    /// Something that is missing in the hub. The id is the one of a [`FeatureRequest`](crate::features::FeatureRequest).
+    FeatureRequest,
     /// Something that a later hub knows about.
     #[serde(other)]
     Other,
