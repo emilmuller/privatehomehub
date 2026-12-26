@@ -2400,7 +2400,11 @@ async fn long_conversations_are_shortened() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
     let model = model(&emil, 16_000, |seen| match seen.last() {
-        last if last.contains("Write the notes now.") => say("## Goal\nThe magic word is Rumpelstilzchen."),
+        last if last.contains("replaced by notes that you write now") => {
+            assert!(seen.messages().len() > 10 && seen.all().contains("Round 0"), "it writes them with all in view");
+            say("## Goal\nThe magic word is Rumpelstilzchen.")
+        }
+        last if last.contains("Write the notes now.") => say("## Goal\nThe trouble is solved."),
         last if last.contains("trouble") && seen.messages().len() < 100 => {
             Say { error: Some((400, "prompt is too long")), ..Say::default() }
         }

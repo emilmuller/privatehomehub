@@ -33,7 +33,7 @@ use crate::{
         text_of,
     },
     claims,
-    context::{self, Scene, Seen},
+    context::{self, Notes, Scene, Seen},
     finds::CONVERSATIONS,
     handling, hidden, ideas, initiative, journal,
     previews::consequences,
@@ -383,12 +383,20 @@ impl Thread {
             seen.leave_out_pictures();
         }
         let just_shortened = context::is_just_shortened(self.path());
-        if seen.size() > context::most(model, after_a_pause) && !just_shortened && self.shorten(talk, run, who).await? {
-            return Ok(Next::Again);
-        }
-
         // There is a tool for it. With the provider's own, everything else would have to carry that along.
         let who = Candidate { model: Model { web_search: false, ..model.clone() }, ..who.clone() };
+        let conversation = id.to_string();
+        if seen.size() > context::most(model, after_a_pause) && !just_shortened {
+            let how = if after_a_pause || self.shift.blind.contains(&who.choice.name) {
+                Notes::Told { in_short: after_a_pause }
+            } else {
+                Notes::Itself { conversation: &conversation, in_chat: account.chat().is_some() }
+            };
+            if self.shorten(talk, run, &who, how).await? {
+                return Ok(Next::Again);
+            }
+        }
+
         let job = match talk.shown.kind {
             _ if account.chat().is_some() => "chat",
             _ if account.work_of(&talk.shown) == AiUse::Coding => "coding",
@@ -398,7 +406,6 @@ impl Thread {
             ConversationKind::Tidying => "tidying",
             ConversationKind::Idea => "idea",
         };
-        let conversation = id.to_string();
         // In a chat others see what it thinks about, and nobody can open its thoughts.
         let request = seen.request(job, &conversation, account.chat().is_some());
         let draft = std::sync::Mutex::new(String::new());
@@ -560,7 +567,7 @@ impl Thread {
         tracing::warn!(model = who.choice.name, "The model didn't respond: {error}");
         if matches!(error, Error::TooLong)
             && !context::is_just_shortened(self.path())
-            && self.shorten(talk, run, who).await?
+            && self.shorten(talk, run, who, Notes::Told { in_short: false }).await?
         {
             return Ok(Next::Again);
         }
@@ -641,9 +648,9 @@ impl Thread {
     }
 
     /// Makes room in a long conversation. Returns whether that was possible.
-    async fn shorten(&mut self, talk: &Talk, run: &Run, who: &Candidate) -> Result<bool> {
+    async fn shorten(&mut self, talk: &Talk, run: &Run, who: &Candidate, how: Notes<'_>) -> Result<bool> {
         let began = Instant::now();
-        let summary = context::summarise(&self.account.hub, who, self.path()).await;
+        let summary = context::summarise(&self.account.hub, who, self.path(), how).await;
         let (body, reply) = match summary {
             Ok(Some(summary)) => summary,
             Ok(None) => return Ok(false),
