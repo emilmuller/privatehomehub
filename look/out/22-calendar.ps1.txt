@@ -1,0 +1,140 @@
+[Calendar]
+TitleBar "Calendar" at 8,292 1080x23
+MenuBar "System Menu Bar" at 8,292 22x22
+MenuItem "System" at 8,292 22x22
+Button "Menu" at 21,295 30x30
+Button "Calendar settings" at 158,292 36x36
+Button "Hide sidebar" at 200,292 36x36
+Button "Search, add or ask" at 18,336 216x36
+Button "Previous month" at 176,384 30x30
+Button "Next month" at 206,384 30x30
+CheckBox "Family" at 16,631 220x28
+Button "More" at 205,630 30x30
+CheckBox "Birthdays" at 16,660 220x28
+Button "More" at 205,659 30x30
+CheckBox "Holidays" at 16,689 220x28
+Button "More" at 205,688 30x30
+CheckBox "To-do" at 16,718 220x28
+Button "More" at 205,717 30x30
+CheckBox "Night sky" at 16,747 220x28
+Button "More" at 205,746 30x30
+CheckBox "Photos" at 16,776 220x28
+Button "More" at 205,775 30x30
+CheckBox "Kids" at 16,805 220x28
+Button "More" at 205,804 30x30
+CheckBox "Alice's work" at 16,834 220x28
+Button "More" at 205,833 30x30
+CheckBox "Moon and feasts" at 16,863 220x28
+Button "More" at 205,862 30x30
+CheckBox "Weather" at 16,892 220x28
+Button "More" at 205,891 30x30
+CheckBox "Weather in Lisboa" at 16,921 220x28
+Button "More" at 205,920 30x30
+CheckBox "Weather in Longyearbyen" at 16,950 220x28
+Button "More" at 205,949 30x30
+CheckBox "Holidays in Rajasthan" at 16,979 220x28
+Button "More" at 205,978 30x30
+CheckBox "Flag days" at 16,1008 220x28
+Button "More" at 205,1007 30x30
+CheckBox "Personal" at 16,1073 220x28
+Button "More" at 205,1072 30x30
+CheckBox "To-do" at 16,1102 220x28
+Button "More" at 205,1101 30x30
+CheckBox "To-do" at 16,1167 220x28
+Button "More" at 205,1166 30x30
+CheckBox "Rose's birthday" at 16,1232 220x28
+Button "More" at 205,1231 30x30
+CheckBox "Family and kids" at 16,1297 220x28
+Button "More" at 205,1296 30x30
+CheckBox "Cabin bookings" at 16,1362 220x28
+Button "More" at 205,1361 30x30
+TabItem "Add calendar" at 16,1406 220x32
+Button "Hanukkah" at 975,398 113x20
+Button "Run" at 391,398 109x20
+Button "Team meeting" at 391,420 109x20
+Button "Piano lesson with Emma" at 391,442 109x20
+Button "Swimming with Emma" at 508,398 109x20
+Button "Parents' evening" at 625,398 108x20
+Button "Run" at 741,398 109x20
+Button "Football with Leo" at 741,420 109x20
+Button "Pizza night" at 858,398 109x20
+Button "Hanukkah" at 270,524 814x20
+Button "New moon" at 625,546 108x20
+Button "Run" at 391,546 109x20
+Button "Team meeting" at 391,568 109x20
+Button "Piano lesson with Emma" at 391,590 109x20
+Button "Swimming with Emma" at 508,546 109x20
+Button "Run" at 741,546 109x20
+Button "Football with Leo" at 741,568 109x20
+Button "Pizza night" at 858,546 109x20
+Button "Clean the house" at 975,546 109x20
+Button "Conference in Lisbon" at 508,651 342x20
+Button "Dinner with Rose" at 274,651 109x20
+Button "Run" at 391,651 109x20
+Button "Team meeting" at 391,673 109x20
+Button "Piano lesson with Emma" at 391,695 109x20
+Button "Swimming with Emma" at 508,673 109x20
+Button "Night shift" at 625,673 108x20
+Button "Run" at 741,673 109x20
+Button "Plumber" at 741,695 109x20
+Button "Football with Leo" at 741,717 109x20
+Button "Leo's class trip" at 858,651 109x20
+Button "Pizza night" at 858,673 109x20
+Button "Full moon" at 741,777 109x20
+Button "Hansens" at 858,777 230x20
+Button "Christmas" at 858,799 109x20
+Button "Run" at 391,777 109x20
+Button "Team meeting" at 391,799 109x20
+Button "Piano lesson with Emma" at 391,821 109x20
+Button "Boiler service" at 508,777 109x20
+Button "Review" at 508,799 109x20
+Button "Swimming with Emma" at 508,821 109x20
+Button "Lunch with Priya" at 625,777 108x20
+Button "Dentist with Leo" at 625,799 108x20
+Button "Pick up Alice's present" at 625,821 108x20
+Button "Run" at 741,799 109x20
+Button "Football with Leo" at 741,821 109x20
+Button "Pizza night" at 858,821 109x20
+Button "Clean the house" at 975,799 109x20
+Button "Movie night" at 975,821 109x20
+Button "Vacuum the stairs" at 741,843 109x20
+CheckBox "Mark as done" at 744,843 21x20
+Button "Hansens" at 270,904 113x20
+Button "Project deadline" at 741,904 109x20
+Button "Playdate with Leo" at 274,926 109x20
+Button "Call with Boston" at 274,948 109x20
+Button "Run" at 391,904 109x20
+Button "Team meeting" at 391,926 109x20
+Button "Coffee with Bob" at 391,948 109x20
+Button "Piano lesson with Emma" at 391,970 109x20
+Button "Doctor" at 508,904 109x20
+Button "Order the cake" at 508,926 109x20
+Button "Swimming with Emma" at 508,948 109x20
+Button "Ice skating with Emma and Leo" at 625,904 108x20
+Button "Run" at 741,926 109x20
+Button "Football with Leo" at 741,948 109x20
+Button "Pizza night" at 858,904 109x20
+Button "Babysitting with Selma" at 975,904 109x20
+Button "Board game night" at 975,926 109x20
+Button "Water the plants" at 508,970 109x20
+CheckBox "Mark as done" at 511,970 21x20
+Button "Clean the toilet" at 975,948 109x20
+CheckBox "Mark as done" at 978,948 21x20
+Button "Take out the bins" at 975,970 109x20
+CheckBox "Mark as done" at 978,970 21x20
+Button "Month" at 651,295 90x30
+Button "Previous" at 749,292 36x36
+Button "Today" at 788,295 69x30
+Button "Next" at 860,292 36x36
+Button "New event" at 904,292 36x36
+Button "Minimize" at 950,284 46x52
+Button "Maximize" at 996,284 46x52
+Button "Close" at 1042,284 46x52
+
+press Night sky at 126 761
+[Calendar]
+CheckBox "Moon and feasts" at 16,863 220x28
+Button "New moon" at 625,546 108x20
+Button "Full moon" at 741,777 109x20
+
+press Full moon at 795 787
