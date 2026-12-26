@@ -114,7 +114,7 @@ async fn a_page_goes_to_those_who_may_see_it_and_back() {
     let shared = seen.sources.iter().find(|source| source.kind == "shared").unwrap();
     assert_eq!((shared.by.as_deref(), shared.text.as_str(), shared.thing), (Some("Emil"), "", None));
     assert!(seen.lines.iter().all(|line| !line.private));
-    assert_eq!(hers.history(Some(id), 10, Sight::All).await.unwrap().len(), 1, "not how it was before");
+    assert_eq!(hers.history(id, 10, Sight::All).await.unwrap().len(), 1, "not how it was before");
     for words in ["pay badly", "between us", "Contract of employment", "Your balance"] {
         assert_eq!(kit.who_has(words).await, only_emil, "{words}");
     }
@@ -125,7 +125,7 @@ async fn a_page_goes_to_those_who_may_see_it_and_back() {
     let there = |cards: Vec<protocol::wiki::WikiCard>| cards.iter().any(|card| card.id == id);
     assert!(!there(mine.cards(Sight::All).await.unwrap()));
     assert_eq!(page(&mine, "Work").await.links, [WikiLink { name: "Customers".into(), of: group, page: id }]);
-    let before = mine.history(Some(id), 10, Sight::All).await.unwrap();
+    let before = mine.history(id, 10, Sight::All).await.unwrap();
     assert!(before.len() == 2 && before.iter().all(|edit| edit.of == group && !edit.is_gone), "{before:?}");
     assert!(matches!(mine.go_back(&emil(), id, 1).await, Err(WikiError::NotFound)));
 
@@ -144,7 +144,7 @@ async fn a_page_goes_to_those_who_may_see_it_and_back() {
     as_first(&page(&mine, "Customers").await);
     for wiki in [&home, &hers] {
         assert!(!there(wiki.cards(Sight::All).await.unwrap()));
-        assert!(wiki.history(Some(id), 10, Sight::All).await.unwrap().is_empty());
+        assert!(wiki.history(id, 10, Sight::All).await.unwrap().is_empty());
     }
     for words in ["Their boat cost", "a dog", "They like coffee"] {
         let found = kit.who_has(words).await;

@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, Context, Entity, Subscription, Window, div, px};
 use hub_client::messenger::{Address, Sharing};
 use hub_map_ui::{MapEvent, MapView, Names};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, flyout};
+use hub_ui::{ActiveStyle, Button, CARD_EDGE, Icon, StyledText, flyout};
 use hub_views::chat::first_name;
 use uuid::Uuid;
 
@@ -67,12 +67,13 @@ impl Render for WhereIs {
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(8.))
             .child(
                 div()
                     .flex()
                     .items_baseline()
                     .gap(px(10.))
+                    .px(CARD_EDGE)
                     .child(div().flex_none().text_strong(&style).child(title))
                     .child(div().min_w_0().truncate().text_caption(&style).child(words)),
             )

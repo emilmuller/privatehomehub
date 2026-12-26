@@ -8,13 +8,14 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
+    sync::Arc,
 };
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, AsyncWindowContext, Context, Entity, ExternalPaths, Pixels, SharedString, Subscription, Task, WeakEntity,
-    Window, div, px,
+    App, AsyncWindowContext, Context, Entity, ExternalPaths, Pixels, SharedString, StyleRefinement, Subscription, Task,
+    WeakEntity, Window, div, px,
 };
 use hub_app::{
     Account, DraggedFiles, InTab, Loaded, Thing, failure, go_to_and, keep_in, online, own_window, show as show_thing,
@@ -22,7 +23,7 @@ use hub_app::{
 use hub_client::protocol::{
     ai::{
         AiEvent, Answer, Begun, Computer, Content, ConversationChange, ConversationState, NewConversation, NewMessage,
-        Notification,
+        Notification, computer::RunningCommand,
     },
     projects::{Project, ProjectChange},
 };
@@ -31,13 +32,13 @@ use hub_ui::{
     motion::{MOVES, Moves as _, USUAL},
     on_page, page_bounds, page_width, screen, smooth as smooth_box, stays_above, tools_height, wide, with_list,
 };
-use hub_views::conversation::Doing;
+use hub_views::conversation::{Doing, Talk, conversation_of};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use crate::{
     ASSISTANT, access,
-    assistant::{Assistant, InView, Trouble, conversation_of},
+    assistant::{Assistant, InView, Trouble},
     composer::{self, Composer, Said, WIDEST},
     details::Details,
     hands::{self, Where},
@@ -72,6 +73,8 @@ pub struct Page {
     /// Those that were opened since the window is there, so that going back to one is instant.
     known: HashMap<Uuid, Entity<Transcript>>,
     pub(crate) composer: Option<Entity<Composer>>,
+    /// What the field was told last.
+    told: Option<composer::Now>,
     jobs: Option<Entity<Jobs>>,
     /// Open while the owner chooses the AI, or as long as there is none.
     setup: Option<Entity<Setup>>,
@@ -129,9 +132,46 @@ enum Top {
 }
 
 pub(crate) struct Open {
-    pub transcript: Entity<Transcript>,
+    transcript: Entity<Transcript>,
     timeline: Entity<Timeline>,
     notes: Vec<Notification>,
+    pub shows: Shows,
+    /// What the assistant does in it, for its icon.
+    doing: (Doing, usize),
+    /// How high it is. The small window is as high as that.
+    height: Option<Pixels>,
+}
+
+/// What there is to see of a chat around it.
+///
+/// With every word of an answer the chat is something else, and gpui draws whatever has read it again. So the page never
+/// reads the chat while it is drawn. It goes by this, which only changes now and then, and next to an answer that grows
+/// it stands still.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Shows {
+    pub id: Option<Uuid>,
+    title: Option<SharedString>,
+    project: Option<Uuid>,
+    computer: Option<Computer>,
+    pub is_working: bool,
+    /// It waits for an answer from the person.
+    asks: bool,
+    pub in_background: Vec<Arc<RunningCommand>>,
+}
+
+impl Shows {
+    fn of(chat: &Transcript) -> Self {
+        let conversation = chat.conversation();
+        Self {
+            id: chat.id,
+            title: conversation.map(|it| it.title.trim()).filter(|title| !title.is_empty()).map(SharedString::new),
+            project: conversation.and_then(|it| it.project),
+            computer: conversation.and_then(|it| it.computer.clone()),
+            is_working: chat.is_working(),
+            asks: chat.question().is_some(),
+            in_background: chat.talk().ready().map(Talk::in_background).unwrap_or_default(),
+        }
+    }
 }
 
 /// Shows a chat, in its own window if it has one, and otherwise in that of the assistant.
@@ -173,6 +213,7 @@ impl Page {
             shown: Shown::Start(None),
             known: HashMap::new(),
             composer: None,
+            told: None,
             jobs: None,
             setup: None,
             model: None,
@@ -195,7 +236,7 @@ impl Page {
                     cx.notify();
                 }),
                 cx.observe(&assistant, |this, _, cx| this.hear(cx)),
-                cx.observe_self(|this, cx| this.write_down(cx)),
+                cx.observe_self(|this, _| this.write_down()),
             ],
             assistant,
         };
@@ -220,7 +261,7 @@ impl Page {
             (Place::Alone(only), _) => (window_of(only), assistant.title_of(only)),
             (_, Shown::Chat(_)) => {
                 // It has no name of its own before the hub has made it.
-                let Some(id) = self.open_id(cx) else { return };
+                let Some(id) = self.open_id() else { return };
                 (Left::Chat(id).key(), assistant.title_of(id))
             }
             (_, Shown::Start(Some(project))) => {
@@ -268,8 +309,16 @@ impl Page {
         }
     }
 
-    pub(crate) fn open_id(&self, cx: &App) -> Option<Uuid> {
-        self.open()?.read(cx).id
+    /// What there is to see of the open chat around it.
+    pub(crate) fn shows(&self) -> Option<&Shows> {
+        match &self.shown {
+            Shown::Chat(open) => Some(&open.shows),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn open_id(&self) -> Option<Uuid> {
+        self.shows()?.id
     }
 
     pub(crate) fn in_view(&self) -> InView {
@@ -277,10 +326,10 @@ impl Page {
     }
 
     /// Writes down what is in view, so that nobody is told about what they are looking at.
-    fn write_down(&self, cx: &App) {
+    fn write_down(&self) {
         self.in_view.set(match &self.shown {
             Shown::Start(None) => InView::News,
-            Shown::Chat(open) => open.transcript.read(cx).id.map_or(InView::Nothing, InView::Chat),
+            Shown::Chat(open) => open.shows.id.map_or(InView::Nothing, InView::Chat),
             _ => InView::Nothing,
         });
     }
@@ -289,7 +338,7 @@ impl Page {
     pub(crate) fn project(&self, cx: &App) -> Option<Project> {
         let id = match &self.shown {
             Shown::Start(project) => *project,
-            Shown::Chat(open) => open.transcript.read(cx).conversation()?.project,
+            Shown::Chat(open) => open.shows.project,
             Shown::Tasks => None,
         }?;
         self.assistant.read(cx).project(id).cloned()
@@ -298,7 +347,7 @@ impl Page {
     /// Where the AI works in the open chat, or in one that begins here.
     pub(crate) fn computer(&self, cx: &App) -> Option<Computer> {
         match &self.shown {
-            Shown::Chat(open) => open.transcript.read(cx).conversation()?.computer.clone(),
+            Shown::Chat(open) => open.shows.computer.clone(),
             _ => self.project(cx)?.computer,
         }
     }
@@ -306,7 +355,7 @@ impl Page {
     pub fn show(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let assistant = self.assistant.read(cx);
         let project = assistant.conversation(id).and_then(|chat| chat.project);
-        if let Some(project) = project.filter(|_| self.open_id(cx) != Some(id)) {
+        if let Some(project) = project.filter(|_| self.open_id() != Some(id)) {
             self.list.unfolded.insert(project);
         }
         self.assistant.update(cx, |assistant, cx| assistant.was_seen(id, cx));
@@ -323,10 +372,11 @@ impl Page {
         let light = (self.place != Place::Panel).then(|| self.light.clone());
         let timeline = cx.new(|cx| Timeline::of(transcript.clone(), notes.clone(), light, cx));
         if self.place == Place::Panel {
-            // It is as high as what is in the chat.
-            cx.observe(&timeline, |_, _, cx| cx.notify()).detach();
+            cx.observe(&timeline, Self::follow_height).detach();
         }
-        self.shown = Shown::Chat(Open { transcript, timeline, notes });
+        let chat = transcript.read(cx);
+        let (shows, doing, height) = (Shows::of(chat), chat.doing(), timeline.read(cx).height());
+        self.shown = Shown::Chat(Open { transcript, timeline, notes, shows, doing, height });
         self.watched = None;
         self.trouble = None;
     }
@@ -390,7 +440,38 @@ impl Page {
     }
 
     fn watch(&mut self, transcript: &Entity<Transcript>, cx: &mut Context<Self>) {
-        self.subscriptions.push(cx.observe(transcript, |_, _, cx| cx.notify()));
+        self.subscriptions.push(cx.observe(transcript, Self::follow));
+    }
+
+    /// The chat is something else now, mostly by a word.
+    fn follow(&mut self, transcript: Entity<Transcript>, cx: &mut Context<Self>) {
+        let Shown::Chat(open) = &mut self.shown else { return };
+        if open.transcript != transcript {
+            return;
+        }
+        let chat = transcript.read(cx);
+        let shows = Shows::of(chat);
+        open.doing = chat.doing();
+        if open.shows != shows {
+            open.shows = shows;
+            cx.notify();
+        }
+        if self.place == Place::Panel
+            && let Some(composer) = &self.composer
+        {
+            let doing = open.doing;
+            composer.update(cx, |composer, cx| composer.show_icon(doing, cx));
+        }
+    }
+
+    /// The small window is as high as what is in the chat.
+    fn follow_height(&mut self, timeline: Entity<Timeline>, cx: &mut Context<Self>) {
+        let Shown::Chat(open) = &mut self.shown else { return };
+        let height = timeline.read(cx).height();
+        if open.timeline == timeline && open.height != height {
+            open.height = height;
+            cx.notify();
+        }
     }
 
     /// What the AI told somebody about a conversation by itself.
@@ -402,7 +483,7 @@ impl Page {
     /// The assistant knows something new.
     fn hear(&mut self, cx: &mut Context<Self>) {
         self.come_back(cx);
-        let notes = self.notes_of(self.open_id(cx), cx);
+        let notes = self.notes_of(self.open_id(), cx);
         if let Shown::Chat(open) = &mut self.shown
             && open.notes != notes
         {
@@ -414,7 +495,7 @@ impl Page {
         let is_gone = match &self.shown {
             _ if !assistant.is_loaded() || matches!(self.place, Place::Alone(_)) => false,
             Shown::Start(Some(project)) => assistant.project(*project).is_none(),
-            Shown::Chat(_) => self.open_id(cx).is_some_and(|id| assistant.conversation(id).is_none()),
+            Shown::Chat(_) => self.open_id().is_some_and(|id| assistant.conversation(id).is_none()),
             _ => false,
         };
         if is_gone {
@@ -431,7 +512,7 @@ impl Page {
                 }
             }
             AiEvent::ConversationDeleted { conversation } => {
-                if self.open_id(cx) == Some(*conversation) && !matches!(self.place, Place::Alone(_)) {
+                if self.open_id() == Some(*conversation) && !matches!(self.place, Place::Alone(_)) {
                     let project = self.project(cx).map(|project| project.id);
                     self.shown = Shown::Start(project);
                 }
@@ -498,7 +579,7 @@ impl Page {
                         this.shown = Shown::Start(project);
                         this.trouble = Some(words);
                         // The field is still that of the chat, and gets the words with the next picture.
-                        let place = this.writing_place(cx);
+                        let place = this.writing_place();
                         if let Some(composer) = &this.composer {
                             composer.update(cx, |composer, cx| {
                                 composer.stand_at(place, window, cx);
@@ -517,10 +598,11 @@ impl Page {
         let id = new.conversation.id;
         let conversation = new.conversation.clone();
         begun.update(cx, |begun, cx| begun.began(new, cx));
-        self.write_down(cx);
+        self.follow(begun.clone(), cx);
+        self.write_down();
         self.assistant.update(cx, |assistant, cx| assistant.put(conversation, cx));
         // Whoever was quick has opened it from the list already.
-        let is_open_twice = self.open_id(cx) == Some(id) && self.open() != Some(begun);
+        let is_open_twice = self.open_id() == Some(id) && self.open() != Some(begun);
         self.known.insert(id, begun.clone());
         if is_open_twice {
             self.turn_to(begun.clone(), cx);
@@ -530,7 +612,7 @@ impl Page {
 
     /// Lets the AI work in a folder. That is what a project can have, so a chat without one gets one.
     pub(crate) fn work_in(&mut self, at: Where, window: &mut Window, cx: &mut Context<Self>) {
-        let (chat, project) = (self.open_id(cx), self.project(cx));
+        let (chat, project) = (self.open_id(), self.project(cx));
         match at {
             Where::Other => hands::show_computers(cx),
             Where::Existing(computer) => {
@@ -648,9 +730,9 @@ impl Page {
     // Drawing
 
     /// Where what somebody writes here belongs.
-    fn writing_place(&self, cx: &App) -> composer::Place {
+    fn writing_place(&self) -> composer::Place {
         let name = match &self.shown {
-            Shown::Chat(open) => match open.transcript.read(cx).id {
+            Shown::Chat(open) => match open.shows.id {
                 Some(id) => format!("assistant-chat-{id}").into(),
                 None => "assistant-first-words".into(),
             },
@@ -661,12 +743,12 @@ impl Page {
     }
 
     fn composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Composer> {
-        let place = self.writing_place(cx);
-        let composer = match &self.composer {
-            Some(composer) => composer.clone(),
+        let now = self.for_composer(cx);
+        let (composer, is_told) = match &self.composer {
+            Some(composer) => (composer.clone(), self.told.as_ref() == Some(&now)),
             None => {
                 let lines = if self.place == Place::Panel { 5 } else { 10 };
-                let composer = cx.new(|cx| Composer::new(place.clone(), lines, window, cx));
+                let composer = cx.new(|cx| Composer::new(now.clone(), lines, window, cx));
                 self.subscriptions.push(cx.subscribe_in(&composer, window, |this, _, said, window, cx| match said {
                     Said::Send(content) => this.say(content.clone(), window, cx),
                     Said::WorkIn(place) => this.work_in(place.clone(), window, cx),
@@ -675,7 +757,7 @@ impl Page {
                         let set = hands::set_freedom(&computer, *freedom, cx);
                         // The folder is that of the project, or else of the chat itself.
                         let project = this.project(cx).filter(|project| project.computer.is_some());
-                        match (project, this.open_id(cx)) {
+                        match (project, this.open_id()) {
                             (Some(project), _) => this.set_folder(project.id, set, cx),
                             (None, Some(chat)) => this.set_workplace(chat, set, cx),
                             (None, None) => {}
@@ -690,39 +772,49 @@ impl Page {
                 self.subscriptions.push(cx.observe(&composer, Self::listen_to));
                 self.composer = Some(composer.clone());
                 composer.update(cx, |composer, cx| composer.focus(window, cx));
-                composer
+                (composer, false)
             }
         };
-        let open = self.open().map(|open| open.read(cx));
-        let is_working = open.is_some_and(Transcript::is_working);
-        let is_answering = open.is_some_and(|open| open.question().is_some());
-        let computer = self.computer(cx);
-        let invites = match (&self.shown, self.project(cx)) {
+        // Whoever changes something while it is drawn has read it too, and would be drawn again with every letter there.
+        if !is_told {
+            let doing = (self.place == Place::Panel).then(|| self.doing());
+            composer.update(cx, |composer, cx| {
+                composer.set(now.clone(), window, cx);
+                if let Some(doing) = doing {
+                    composer.show_icon(doing, cx);
+                }
+            });
+            self.told = Some(now);
+        }
+        composer
+    }
+
+    fn for_composer(&self, cx: &App) -> composer::Now {
+        let project = self.project(cx);
+        let is_start = matches!(self.shown, Shown::Start(_));
+        let invites = match (&self.shown, &project) {
             (Shown::Start(_), Some(project)) if project.computer.is_some() => "Describe what you want to make".into(),
             (Shown::Start(_), Some(project)) => format!("New chat in {}", project.name).into(),
             (Shown::Chat(_), _) => "Write a message".into(),
             _ => "Ask anything".into(),
         };
-        let icon = (self.place == Place::Panel).then(|| self.doing(cx));
-        composer.update(cx, |composer, cx| {
-            composer.stand_at(place, window, cx);
-            if composer.icon != icon {
-                composer.icon = icon;
-                cx.notify();
-            }
-            let now = (&composer.computer, composer.is_working, composer.is_answering, &composer.invites);
-            if now != (&computer, is_working, is_answering, &invites) {
-                (composer.computer, composer.is_working) = (computer, is_working);
-                (composer.is_answering, composer.invites) = (is_answering, invites);
-                cx.notify();
-            }
-        });
-        composer
+        let has_nothing_else = is_start && self.assistant.read(cx).waiting().next().is_none();
+        composer::Now {
+            place: self.writing_place(),
+            computer: self.computer(cx),
+            is_working: self.shows().is_some_and(|chat| chat.is_working),
+            is_answering: self.shows().is_some_and(|chat| chat.asks),
+            invites,
+            is_bare: self.place == Place::Panel && has_nothing_else,
+        }
     }
 
     /// What the assistant does in the chat that is open, for its icon.
-    pub(crate) fn doing(&self, cx: &App) -> (Doing, usize) {
-        self.open().map(|open| open.read(cx).doing()).unwrap_or_default()
+    pub(crate) fn doing(&self) -> (Doing, usize) {
+        match &self.shown {
+            Shown::Chat(open) => open.doing,
+            _ => Default::default(),
+        }
     }
 
     /// The assistant listens to what somebody writes, so its icon hears every letter.
@@ -733,7 +825,10 @@ impl Page {
         }
         if self.written != written {
             self.written = written;
-            cx.notify();
+            // The icon that hears it stands over the field then.
+            if matches!(self.shown, Shown::Start(_)) {
+                cx.notify();
+            }
         }
     }
 
@@ -764,10 +859,7 @@ impl Page {
         let title: SharedString = match &self.shown {
             Shown::Tasks => jobs::NAME.into(),
             Shown::Start(_) => "".into(),
-            Shown::Chat(open) => match open.transcript.read(cx).conversation() {
-                Some(chat) if !chat.title.trim().is_empty() => chat.title.clone().into(),
-                _ => "New chat".into(),
-            },
+            Shown::Chat(open) => open.shows.title.clone().unwrap_or("New chat".into()),
         };
         let is_narrow = room < wide(NARROW);
         let is_start = matches!(self.shown, Shown::Start(_));
@@ -807,14 +899,14 @@ impl Page {
         }
         toolbar = toolbar.right(match self.shown {
             Shown::Tasks => access::of_tasks(cx),
-            _ => access::of_chat(self.open_id(cx), cx),
+            _ => access::of_chat(self.open_id(), cx),
         });
         if has_model {
             toolbar = toolbar.right(model);
         }
         let buttons = [self.preview_button(cx), self.folder_button(cx).filter(|_| !is_start)];
         toolbar = buttons.into_iter().flatten().fold(toolbar, Toolbar::right);
-        if let Some(id) = self.open_id(cx) {
+        if let Some(id) = self.open_id() {
             let more = Button::icon_only("chat-menu", Icon::More, "More").on_click(cx.listener(
                 move |this, event: &gpui_kit::ClickEvent, window, cx| this.chat_menu(id, event.position(), window, cx),
             ));
@@ -853,7 +945,7 @@ impl Render for Page {
         match self.place {
             Place::Window => {
                 let list = self.list(window, cx);
-                let (rows, here, keys) = (self.list.rows.take(), self.selected(cx), self.list.keys.clone());
+                let (rows, here, keys) = (self.list.rows.take(), self.selected(), self.list.keys.clone());
                 let rows = rows.into_iter().map(|(row, _)| row).collect();
                 let select = cx.listener(|this, row: &list::Row, window, cx| {
                     this.select(row, cx);
@@ -896,7 +988,8 @@ impl Page {
         };
         self.light.stand_at(place, cx);
         let top = top.draw(|top| match top {
-            Top::Chat(timeline) => timeline.clone().into_any_element(),
+            // Then the page isn't laid out again for what moves in it.
+            Top::Chat(timeline) => timeline.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
             Top::Project(id) => match self.assistant.read(cx).project(*id).cloned() {
                 Some(project) => stays_above(self.project_head(&project, window, cx)).into_any_element(),
                 None => div().into_any_element(),

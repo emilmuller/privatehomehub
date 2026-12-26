@@ -17,8 +17,8 @@ use hub_client::{
 };
 use hub_elements_ui::links::safe_links;
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, in_order,
-    page_column, row, screen, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Field, Icon, Kind, LineAbove, Notice, PAGE_EDGE, Scrolls, StyledText, Tone,
+    Toolbar, in_order, intro, page_column, row, screen, section, smooth,
 };
 use hub_views::wiki::{Change, heading, mark, rewritten};
 use uuid::Uuid;
@@ -247,7 +247,6 @@ impl Instructions {
 impl Render for Instructions {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
         let pages = match &self.pages {
             Loaded::Ready(pages) => pages.as_slice(),
             _ => &[],
@@ -259,7 +258,7 @@ impl Render for Instructions {
             .enumerate()
             .map(|(at, (page, line))| {
                 let key = format!("{}-{}", page.card.id, line.number).into();
-                let row = div().when(at > 0, |this| this.border_t_1().border_color(c.divider));
+                let row = div().when(at > 0, |this| this.line_above(&style));
                 (key, row.child(self.line(page, line, cx)).into_any_element())
             })
             .collect();
@@ -284,9 +283,9 @@ impl Render for Instructions {
             .flex_wrap()
             .items_end()
             .gap(px(8.))
-            .px(px(12.))
+            .px(CARD_EDGE)
             .py(px(10.))
-            .when(has_rows, |this| this.border_t_1().border_color(c.divider))
+            .when(has_rows, |this| this.line_above(&style))
             .child(div().flex_1().min_w(px(220.)).child(Field::new(&self.new, "Add an instruction").bare()))
             .children(whom)
             .child(add);
@@ -363,48 +362,37 @@ impl AllInstructions {
             .collect();
         if rows.is_empty() {
             let style = cx.style();
-            let nothing = div().px(px(16.)).py(px(18.)).text_note(&style).child("No skills yet");
+            let nothing = div().px(CARD_EDGE).py(px(12.)).text_note(&style).child("No skills yet");
             return Card::new().flush().child(nothing).into_any_element();
         }
         Card::new().flush().children(rows).into_any_element()
     }
 }
 
-fn part(title: impl Into<SharedString>, about: &'static str, content: impl IntoElement, cx: &App) -> AnyElement {
-    let style = cx.style();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(
-            div()
-                .child(div().text_strong(&style).child(title.into()))
-                .children((!about.is_empty()).then(|| div().text_caption(&style).child(about))),
-        )
-        .child(content)
-        .into_any_element()
-}
-
 impl Render for AllInstructions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let topics = self.topics.ready().cloned().unwrap_or_default();
         let general = self.about(AppliesTo::Everything, window, cx);
-        let mut parts = vec![part("Every conversation", "Your assistant always follows these.", general, cx)];
+        let mut parts = vec![section("Every conversation", "Your assistant always follows these.", cx).child(general)];
         for topic in topics {
             let about = self.about(topic.applies_to, window, cx);
-            parts.push(part(topic.name, "", about, cx));
+            parts.push(section(topic.name, "", cx).child(about));
         }
         let cards = self.pages.read(cx).cards().to_vec();
         let skills = self.skills(&cards, cx);
-        parts.push(part("Skills", "How your assistant does something. It reads a skill when it needs it.", skills, cx));
-        let style = cx.style();
-        let about = "What you want your assistant to do, and how. You can also tell it in a chat.";
-        let content = div().id("wiki-instructions").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(48.)).child(
-            page_column()
-                .gap(px(26.))
-                .child(div().text_body(&style).text_color(style.colors.text_secondary).child(about))
-                .children(parts),
+        parts.push(
+            section("Skills", "How your assistant does something. It reads a skill when it needs it.", cx)
+                .child(skills),
         );
+        let about = "What you want your assistant to do, and how. You can also tell it in a chat.";
+        let content = div()
+            .id("wiki-instructions")
+            .size_full()
+            .scrolls()
+            .px(PAGE_EDGE)
+            .pt(px(18.))
+            .pb(px(48.))
+            .child(page_column().gap(px(16.)).child(intro(about, cx)).children(parts));
         screen(Toolbar::new("Instructions").inner(), content, cx)
     }
 }

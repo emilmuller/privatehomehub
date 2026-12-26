@@ -81,7 +81,7 @@ impl Passkeys {
             let (passkey, keeper) = (passkey.clone(), keeper.clone());
             let _ = this.update(cx, |this, cx| this.remove_now(passkey, keeper, cx));
         };
-        Sure::ask(title, words, "Remove", "Cancel", act, window, cx);
+        Sure::lose(title, words, "Remove", act, window, cx);
     }
 
     fn remove_now(&mut self, passkey: Passkey, keeper: Option<Arc<dyn Authenticator>>, cx: &mut Context<Self>) {
@@ -175,6 +175,7 @@ impl Render for Passkeys {
             .flex()
             .flex_col()
             .gap(px(10.))
+            .pt(px(12.))
             .child(div().flex().items_end().gap(px(16.)).child(heading).children(create))
             .child(
                 smooth("trouble")

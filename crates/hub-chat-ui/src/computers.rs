@@ -17,7 +17,7 @@ use hub_client::{
 use hub_local::Folders;
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, CodeField, Copyable, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog,
-    heading, on_off, open_dialog, page, row, smooth,
+    on_off, open_dialog, page, row, section, smooth,
 };
 use uuid::Uuid;
 
@@ -96,7 +96,7 @@ impl Computers {
         let title = format!("Remove “{}”?", computer.name);
         let words = "The assistant can no longer work there. Files and folders on that computer stay as they are.";
         let act = move |cx: &mut App| drop(this.update(cx, |this, cx| this.sign_out(id, cx)));
-        Sure::ask(title, words, "Remove", "Cancel", act, window, cx);
+        Sure::lose(title, words, "Remove", act, window, cx);
     }
 
     fn this_one(&self, cx: &mut Context<Self>) -> Card {
@@ -128,11 +128,7 @@ impl Computers {
         let rows = others.iter().enumerate().map(|(index, computer)| self.other(computer, index == 0, cx));
         let rows = rows.collect::<Vec<_>>();
         (!rows.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(heading("Your other computers", "Choose one when you create a project or open a folder.", cx))
+            section("Your other computers", "Choose one when you create a project or open a folder.", cx)
                 .child(Card::new().flush().children(rows))
                 .into_any_element()
         })
@@ -191,7 +187,7 @@ impl Computers {
         };
         let command = command.map(|command| Card::new().flush().child(Copyable::new("helper", "Command", command)));
         let rows = (!rows.is_empty()).then(|| Card::new().flush().children(rows));
-        let all = div().flex().flex_col().gap(px(10.)).child(heading("Add a computer", words, cx));
+        let all = section("Add a computer", words, cx);
         Some(all.child(smooth("found").children(rows)).children(command).into_any_element())
     }
 }
@@ -224,11 +220,9 @@ impl Render for Computers {
             .flex_col()
             .gap(px(10.))
             .child(smooth("trouble").in_gap(px(10.)).children(trouble))
-            .child(heading("This computer", here, cx))
-            .child(self.this_one(cx))
-            .child(div().h(px(14.)))
-            .child(smooth("others").children(self.others(cx).map(|others| div().pb(px(24.)).child(others))))
-            .child(smooth("arriving").children(self.arriving(cx)));
+            .child(section("This computer", here, cx).child(self.this_one(cx)))
+            .child(smooth("others").in_gap(px(10.)).children(self.others(cx)))
+            .child(smooth("arriving").in_gap(px(10.)).children(self.arriving(cx)));
         page("computers", "Computers", "Where the assistant can create files and run programs for you.", body, cx)
     }
 }
