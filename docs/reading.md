@@ -9,7 +9,7 @@ These rules decide how text looks in the app: messages, emails, the assistant, d
 3. **What people glance at is `text_body` or `text_caption`.** Names, buttons and settings are 14 px. Times and sizes are 12 px.
 4. **A sentence that explains something is `text_note`,** as large as the name above it. It is there to be read, so it isn't small print. Only its color is quieter.
 5. **Nothing is smaller than 12 px,** and `text_fine` is only for a number or a word in little room, such as a badge. Leave something out before you make it smaller.
-6. **Grey text has a contrast of at least 7:1, and details at least 5:1.** `colors.rs` makes a grey darker, or lighter in dark mode, until that holds with every accent color, and a test checks it.
+6. **Grey text has a contrast of at least 5.5:1, and details at least 4.6:1.** `colors.rs` makes a grey darker, or lighter in dark mode, until that holds with every accent color, and a test checks it.
 7. **Everything follows the text size** that someone chose in Settings or in Windows. Use `letters` for text, `pt` for icons beside it, and `high` and `wide` for rows and lists with text in them. A fixed height cuts off larger text. A limit such as "with less room there is only one column" is `wide` too, because large text needs that room sooner.
 8. **The reading font is a choice.** It is the font of the app until someone picks another one in Settings, Appearance. Every font gets the size at which it looks as large as Inter, because people read by the height of the small letters and not by the size. `Style::matched` does that. For a size that isn't in the ramp, use `for_reading`.
 9. **The app has one look on every system,** which is that of macOS. Its font is San Francisco on a Mac and Inter everywhere else, which looks most like it. Large words and numbers use the display cut of the same font.
@@ -39,7 +39,7 @@ Size and line height belong together, so `letters` sets both. Headings in an ans
 
 **Fonts made for dyslexia don't help on average.** A review of 15 studies found no effect [7]. We say so by not offering them as a remedy. Someone who likes one can install it and choose it. Atkinson Hyperlegible Next is there because its letters are hard to mistake for each other, such as I, l and 1, and Literata because it was made for long texts.
 
-**Contrast matters for small text.** Large letters are read almost as fast at a tenth of the contrast, small ones aren't [8]. So the smaller a text is, the less we may take from its color. Text in dark mode is 93 % white, because full white looks harsh in a dark room. That one is our own judgement.
+**Contrast matters for small text.** Large letters are read almost as fast at a tenth of the contrast, small ones aren't [8]. So the smaller a text is, the less we may take from its color. Text is 85 % black, or 85 % white in dark mode, as on a Mac: full black and full white look harsh. The grey of macOS is 50 % and has a contrast of 4:1 on a white page, which is too little for small letters. Ours is the same grey, only as much darker as it takes to be above the 4.5:1 that the guidelines for accessibility ask for.
 
 **Light or dark is a preference.** People make slightly fewer mistakes with dark text on a light ground [9], but it differs from person to person and with the light in the room. The app follows the system.
 

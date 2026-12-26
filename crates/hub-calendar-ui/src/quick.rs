@@ -335,8 +335,8 @@ impl Quick {
                 .px(px(10.))
                 .rounded_full()
                 .border_1()
-                .border_color(if picked { tint.solid } else { c.control_border })
-                .when(picked, |this| this.bg(tint.solid.opacity(0.16)))
+                .border_color(if picked { tint.plain } else { c.control_border })
+                .when(picked, |this| this.bg(tint.plain.opacity(0.16)))
                 .hover(|this| this.bg(c.subtle_hover))
                 .text_caption(&style)
                 .when(picked, |this| this.text_color(c.text))
@@ -344,7 +344,7 @@ impl Quick {
                     this.calendar = Some(id);
                     cx.notify();
                 }))
-                .child(div().size(px(8.)).rounded_full().bg(tint.solid))
+                .child(div().size(px(8.)).rounded_full().bg(tint.plain))
                 .child(name_in_list(calendar, cx))
                 .into_any_element()
         });

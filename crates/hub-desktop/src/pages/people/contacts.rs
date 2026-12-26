@@ -35,7 +35,7 @@ use hub_files_ui::{Shown, photos_of};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Order, Picked, Scrolls,
     StyledText, Tone, Toolbar, Tools, chosen_bar, high, list_room, list_title, main_row, menu, motion::Rise, on_page,
-    open_menu, page_width, screen, screen_about, shortcut, side, smooth, with_bar,
+    open_menu, page_width, pt, screen, screen_about, shortcut, side, smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -542,7 +542,7 @@ impl ContactsPage {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().text_title(&style).child(contact.name.clone()))
+                .child(div().heading(&style, pt(28.)).child(contact.name.clone()))
                 .children(self.relation(contact.id).map(|words| div().text_note(&style).child(words)))
                 .children(about),
         );

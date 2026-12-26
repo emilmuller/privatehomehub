@@ -1406,7 +1406,7 @@ impl Photos {
                         .items_center()
                         .rounded_full()
                         .shadow_lg()
-                        .bg(style.colors.accent)
+                        .bg(style.colors.accent_ground)
                         .text_strong(&style)
                         .text_color(style.colors.on_accent)
                         .whitespace_nowrap()
@@ -1762,7 +1762,7 @@ impl Photos {
                         )
                         .child(
                             answer("yes", Icon::Check, format!("This is {}", person.name))
-                                .bg(c.accent)
+                                .bg(c.accent_ground)
                                 .text_color(c.on_accent)
                                 .hover(|this| this.opacity(0.88))
                                 .on_click(cx.listener(move |this, _, _, cx| this.answer(&yes, true, cx))),

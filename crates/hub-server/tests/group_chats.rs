@@ -161,6 +161,9 @@ async fn a_group_that_was_made_without_an_app_gets_its_chat() {
             })
             .await;
     }
+    // Anna's app has only heard of it later, but it is as old in both.
+    let at = |person: &Person| person.chats.view().borrow().chat(chat).unwrap().at;
+    until("the same time", || async { (at(&anna) == at(&emil)).then_some(()) }).await;
     until("the hub to know", || async {
         let known = emil.session.circles().await.unwrap();
         (known.len() == 1 && known[0].name.as_deref() == Some("Garden")).then_some(())

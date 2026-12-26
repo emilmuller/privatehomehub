@@ -328,7 +328,7 @@ impl Details {
             lines.push(line(Icon::Notes, text(notes.clone())));
         }
         if let Some(calendar) = self.known.calendars.iter().find(|calendar| calendar.id == o.calendar) {
-            let dot = div().size(px(10.)).rounded_full().bg(Tint::of(&calendar.details.color, &style).solid);
+            let dot = div().size(px(10.)).rounded_full().bg(Tint::of(&calendar.details.color, &style).plain);
             let name = calendar.details.name.clone();
             // What nobody can open is there because of its calendar.
             let which = Named::thing(o.event.unwrap_or(calendar.id));

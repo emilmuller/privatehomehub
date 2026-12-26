@@ -414,6 +414,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("birthday page") || about("pocket money") => coding::title(&question),
             () if about("birthday") => "Planning a birthday",
             () if about("boarding pass") => "The flight to Lisbon",
+            () if about("game of snake") => "Snake and other programs",
             () if about("bread") => "Bread in the oven",
             () if about("personal number") => "Emma's personal number",
             () if about("next bus") => "The next bus",

@@ -57,7 +57,7 @@ impl Composer {
         let event = self.draft.content.event.as_ref()?;
         let style = cx.style();
         let c = &style.colors;
-        let tint = |calendar: &Calendar| Tint::of(&calendar.details.color, &style).solid;
+        let tint = |calendar: &Calendar| Tint::of(&calendar.details.color, &style).plain;
         let its = self.calendars.iter().find(|calendar| calendar.id == event.calendar);
         let calendar = its.map(|its| {
             let options = self.calendars.iter().map(|one| Picked::from(one.details.name.clone()).color(tint(one)));

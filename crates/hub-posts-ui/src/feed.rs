@@ -368,7 +368,7 @@ impl Feed {
             .pl(px(12.))
             .pr(px(16.))
             .rounded_full()
-            .bg(c.accent)
+            .bg(c.accent_ground)
             .shadow_lg()
             .hover(|this| this.bg(c.accent_hover))
             .active(|this| this.bg(c.accent_pressed))

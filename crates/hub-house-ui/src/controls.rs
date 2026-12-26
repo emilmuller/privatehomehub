@@ -2,14 +2,13 @@
 //! says it understands, so it fits devices that nobody has thought of yet.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Entity, Hsla, MouseDownEvent, Role, SharedString, Window, div, hsla, px, rgb,
-};
+use gpui_kit::{AnyElement, App, Context, Entity, Hsla, MouseDownEvent, SharedString, Window, div, hsla, px, rgb};
 use hub_app::words::ago;
 use hub_client::protocol::house::{Command, Device, DeviceKind};
+use hub_colors::Hue;
 use hub_ui::{
-    ActiveStyle, Button, Choice, Icon, Kind, Notice, Picked, Segmented, Slider, StyledText, Tone, open_beside, smooth,
-    switch,
+    ActiveStyle, Button, Choice, Icon, Kind, Notice, Picked, Segmented, Slider, StyledText, Swatch, Swatches, Tone,
+    open_beside, smooth, switch,
 };
 use uuid::Uuid;
 
@@ -21,7 +20,7 @@ use crate::{
 };
 
 /// Colors that lamps look good in.
-const COLORS: [u32; 8] = [0xff5a4d, 0xff9a3d, 0xffd84d, 0x6fdc6b, 0x45d4d0, 0x4c9dff, 0x9a6bff, 0xff6fb5];
+const COLORS: [Hue; 8] = [Hue::Red, Hue::Orange, Hue::Yellow, Hue::Green, Hue::Cyan, Hue::Blue, Hue::Purple, Hue::Pink];
 /// More of them than this need a list.
 const SIDE_BY_SIDE: usize = 4;
 
@@ -64,7 +63,7 @@ fn button(device: &Device, name: &'static str, label: &'static str, icon: &'stat
 }
 
 /// How bright, how warm and which color.
-fn light(device: &Device, cx: &App) -> Vec<AnyElement> {
+fn light(device: &Device) -> Vec<AnyElement> {
     let details = &device.details;
     let mut parts = Vec::new();
     let (warmest, coolest) = (details.warmest.unwrap_or(2000.), details.coolest.unwrap_or(6500.));
@@ -85,32 +84,20 @@ fn light(device: &Device, cx: &App) -> Vec<AnyElement> {
         parts.push(warmth.into_any_element());
     }
     if device.can("color") {
-        let ring = cx.style().colors.text;
         let hue = details.color.as_ref().map(|_| words::glow(device).h);
         let rainbow = (0..=12).map(|part| hsla(part as f32 / 12., 0.9, 0.62, 1.)).collect();
         let to = |share: f32| Command::to("color", code(hsla(share.min(0.999), 1., 0.6, 1.)));
         parts.push(
             Slider::new("color", "Color", hue.unwrap_or(0.), sends(device, to)).between(rainbow).into_any_element(),
         );
-        let now = details.color.clone();
-        let dots = COLORS.map(|color| {
-            let (of, name) = (device.clone(), format!("#{color:06x}"));
-            let is_now = now.as_ref().is_some_and(|now| now.eq_ignore_ascii_case(&name));
-            div()
-                .id(SharedString::from(name.clone()))
-                .role(Role::Button)
-                .aria_label(name.clone())
-                .flex_none()
-                .size(px(28.))
-                .rounded_full()
-                .border_2()
-                .border_color(if is_now { ring } else { gpui_kit::transparent_black() })
-                .p(px(2.))
-                .hover(|this| this.opacity(0.8))
-                .on_click(move |_, window, cx| act(&of, Command::to("color", name.clone()), window, cx))
-                .child(div().size_full().rounded_full().bg(rgb(color)))
+        let now = details.color.as_deref().and_then(Hue::written);
+        let selected = COLORS.iter().position(|hue| Some(*hue) == now);
+        let dots = COLORS.map(|hue| Swatch { color: rgb(hue.fill(false)).into(), name: hue.name().into(), icon: None });
+        let of = device.clone();
+        let dots = Swatches::new("colors", "Color", dots.into(), selected, move |index, window, cx| {
+            act(&of, Command::to("color", COLORS[index].hex()), window, cx);
         });
-        parts.push(div().flex().justify_between().children(dots).into_any_element());
+        parts.push(dots.into_any_element());
     }
     parts
 }
@@ -274,7 +261,7 @@ impl Render for Controls {
         });
         // Somebody has to say yes to every step then, which is no way to drag.
         let level = level.filter(|_| !device.needs_care("level"));
-        let lamp = if device.kind == DeviceKind::Light { light(&device, cx) } else { Vec::new() };
+        let lamp = if device.kind == DeviceKind::Light { light(&device) } else { Vec::new() };
         let deeds = deeds(&device);
         let deeds = (!deeds.is_empty()).then(|| div().flex().flex_wrap().justify_center().gap(px(8.)).children(deeds));
         let trouble = self.house.read(cx).trouble(self.id);
