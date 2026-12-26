@@ -23,7 +23,7 @@ impl Posts {
     /// Deletes a post with everything that was said about it. The photos stay among the photos. The owner of the hub can
     /// do that too, because somebody has to be able to. Returns the change that restores it.
     pub async fn remove(&self, me: &Me, id: Uuid) -> Result<Uuid> {
-        if !self.post(me, id).await?.is_mine && !me.is_owner {
+        if self.author_for(me, id).await?.ok_or(PostsError::NotFound)? != me.person && !me.is_owner {
             return Err(PostsError::NotAllowed("Only the author of a post can delete it"));
         }
         let item = id.to_string();

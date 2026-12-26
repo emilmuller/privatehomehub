@@ -436,6 +436,15 @@ impl Posts {
         Ok(posts.collect())
     }
 
+    /// Who wrote it, for somebody who sees it, also if nothing is left in it. None if they don't, and for one of another home.
+    pub(crate) async fn author_for(&self, me: &Me, post: Uuid) -> sqlx::Result<Option<Uuid>> {
+        sqlx::query_scalar("select author from posts where id = $1 and (circle is null or circle = any($2))")
+            .bind(post)
+            .bind(self.circles_of(me))
+            .fetch_optional(&self.0.pool)
+            .await
+    }
+
     /// Also of one that whoever asks does not see.
     async fn author(&self, post: Uuid) -> Result<Uuid> {
         let author = sqlx::query_scalar("select author from posts where id = $1").bind(post);

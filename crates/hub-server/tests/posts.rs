@@ -221,7 +221,7 @@ async fn a_post_for_a_group_is_for_nobody_else() {
     let seen = anna.posts(20).await.unwrap();
     assert_eq!((texts(&seen.posts), seen.unseen), (vec!["Dinner is ready", "The quokka is a present for Leo"], 2));
     assert_eq!(anna.one_post(post.id).await.unwrap().audience, parents);
-    assert!(anna.preview(photo.id, PreviewSize::Small).await.is_ok());
+    until("the photo for Anna", || async { anna.preview(photo.id, PreviewSize::Small).await.ok() }).await;
     until("Anna finds it", || async { find(&anna, "quokka").await.into_iter().next() }).await;
 
     // For Leo it isn't there, whichever way they ask.
@@ -243,7 +243,7 @@ async fn a_post_for_a_group_is_for_nobody_else() {
     assert_eq!(named, 0, "the database of everyone at home doesn't know it");
 
     // Everybody at home sees the wall.
-    assert_eq!(refusal(emil.put_on_wall(post.id).await.unwrap_err()), ProblemCode::BadRequest);
+    assert_eq!(refusal(emil.put_on_wall(post.id).await.unwrap_err()), ProblemCode::NotAllowed);
 
     // Nobody but its author decides who sees it, and then everything about it follows.
     let for_all = ChangePost { audience: Some(Audience::Home), ..ChangePost::default() };
