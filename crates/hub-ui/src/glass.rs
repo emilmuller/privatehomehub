@@ -175,10 +175,14 @@ impl Glass {
         // Something that has left its window lies on nothing that can be seen here. It gets the ground of the window, which
         // is what glass this thick would show anyway.
         let is_beyond = window.beyond_window_area().is_some();
+        let mut material = self.material(window.scale_factor(), style);
         if is_beyond && !self.is_clear {
+            // What is drawn beyond a window gets as much room as gpui knows about, and it doesn't know about the shadow that
+            // belongs to the glass.
+            material.shadow.dark = 0.;
+            self.paint_shadow(bounds, style, window);
             window.paint_quad(fill(bounds, style.colors.window).corner_radii(self.corners));
         }
-        let mut material = self.material(window.scale_factor(), style);
         if !bends(window, cx) {
             material.edge = Edge { bends: 0., apart: 0., ..material.edge };
         }
@@ -188,6 +192,13 @@ impl Glass {
         paint_material(material, bounds, window);
     }
 
+    /// The shadow as gpui draws it, for what one doesn't see through.
+    fn paint_shadow(&self, bounds: Bounds<Pixels>, style: &Style, window: &mut Window) {
+        let Shadow { down, blur, dark } = self.shadow(1., style.dark);
+        let shadow = BoxShadow::new(px(0.), px(down), black().opacity(dark)).blur_radius(px(blur));
+        window.paint_drop_shadows(bounds, self.corners, &[shadow]);
+    }
+
     /// The same without anything to see through it.
     fn paint_paper(self, bounds: Bounds<Pixels>, style: &Style, window: &mut Window) {
         let c = &style.colors;
@@ -195,9 +206,7 @@ impl Glass {
             let edge = white().opacity(0.3);
             return window.paint_quad(quad(bounds, self.corners, c.selected, px(1.), edge, BorderStyle::Solid));
         }
-        let Shadow { down, blur, dark } = self.shadow(1., style.dark);
-        let shadow = BoxShadow::new(px(0.), px(down), black().opacity(dark)).blur_radius(px(blur));
-        window.paint_drop_shadows(bounds, self.corners, &[shadow]);
+        self.paint_shadow(bounds, style, window);
         let ground = Hsla { a: 1., ..c.flyout };
         let color = match self.tint {
             Some(tint) => blend(ground, Hsla { a: 1., ..tint }, tint.a),
