@@ -37,8 +37,19 @@ fn is_answer_to_kari(run: &TaskRun) -> bool {
     run.question.as_deref().is_some_and(|question| question.starts_with("Send this email") && says(question, "Kari"))
 }
 
-pub fn is_through(runs: &[TaskRun]) -> bool {
+/// Whether nothing goes on without a person: it is done, or waits for an answer.
+fn is_through(runs: &[TaskRun]) -> bool {
     !runs.is_empty() && runs.iter().all(|run| run.state != ConversationState::Working)
+}
+
+/// Waits until a task has done its work. Answers what it asks on the way, as somebody at home would.
+pub async fn see_through(world: &mut World, task: Uuid) -> anyhow::Result<Vec<TaskRun>> {
+    loop {
+        soon!(is_through(&runs(world, task).await?.1));
+        let all = runs(world, task).await?.1;
+        let Some(waiting) = all.iter().find(|run| run.state == ConversationState::Waiting) else { return Ok(all) };
+        world.finish(waiting.conversation).await?;
+    }
 }
 
 async fn answers_mail_but_asks_first(world: &mut World) -> anyhow::Result<()> {
