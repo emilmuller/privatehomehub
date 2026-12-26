@@ -15,7 +15,7 @@ use hub_client::protocol::{
     calendar::{Look, Occurrence},
     weather::Forecast,
 };
-use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, daylight::Daylight, high, pt, region};
+use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tick, daylight::Daylight, high, pt, region};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -404,27 +404,13 @@ impl<'a> Board<'a> {
     }
 
     /// Ticks something off, or brings it back.
-    fn circle(&self, index: usize, plan: &Plan, is_done: bool, cx: &App) -> Stateful<Div> {
+    fn circle(&self, index: usize, plan: &Plan, is_done: bool, cx: &App) -> Tick {
         let tint = Tint::of(&plan.color, &cx.style());
         let (tick, ticked) = (self.hands.tick.clone(), plan.occurrence.clone());
-        div()
-            .id(("tick", index))
-            .role(gpui_kit::Role::CheckBox)
-            .aria_label(if is_done { "Mark as not done" } else { "Mark as done" })
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
+        Tick::new(("tick", index), if is_done { "Mark as not done" } else { "Mark as done" }, is_done)
             .size(px(14.))
-            .rounded_full()
-            .border(px(1.5))
-            .border_color(tint.solid)
-            .hover(|this| this.bg(tint.solid.opacity(0.3)))
-            .when(is_done, |this| this.bg(tint.solid).text_color(tint.on_solid).child(Icon::Check.size(px(10.))))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                tick(&ticked, cx);
-            })
+            .color(tint.solid, tint.on_solid)
+            .on_change(move |_, _, cx| tick(&ticked, cx))
     }
 
     // One after the other

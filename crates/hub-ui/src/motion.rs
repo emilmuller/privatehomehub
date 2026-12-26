@@ -246,6 +246,11 @@ pub fn mix(from: f32, to: f32, share: f32) -> f32 {
     from + (to - from) * share
 }
 
+/// How large something is that pops up, at any time from 0 to 1: from nearly nothing to larger than it is, and back.
+pub fn pop(t: f32) -> f32 {
+    1. - (-5. * t).exp() * (7. * t).cos() * 0.8 * (1. - t)
+}
+
 /// Follows a target with a spring and gives its current value. For what is worked out before anything is drawn. An
 /// element that can wait uses `with_spring` instead.
 pub fn spring(id: impl Into<ElementId>, target: f32, window: &mut Window, cx: &mut App) -> f32 {

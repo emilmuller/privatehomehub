@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     ops::Range,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use gpui_kit::base::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
@@ -12,8 +13,8 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, ClipboardEntry, ClipboardItem, Context, EntityId, EventEmitter, ExternalPaths, Focusable,
-    Pixels, Role, SharedString, Subscription, Task, Window, div, img, px, white,
+    Anchor, Animation, AnimationExt, AnyElement, ClipboardEntry, ClipboardItem, Context, EntityId, EventEmitter,
+    ExternalPaths, Focusable, Pixels, Role, SharedString, Subscription, Task, Window, div, img, px, white,
 };
 use hub_app::{Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, online, seen_by_icon};
 use hub_client::protocol::{
@@ -21,7 +22,9 @@ use hub_client::protocol::{
     ai::{Computer, Content, Freedom, computers::Ask},
 };
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Kind, Picked, StyledText, go_on_with, high, menu, progress_ring, smooth, well,
+    ActiveStyle, Button, FileIcon, Icon, Kind, Picked, StyledText, go_on_with, halo, high, menu,
+    motion::{mix, settle},
+    progress_ring, smooth, well,
 };
 
 use uuid::Uuid;
@@ -30,7 +33,7 @@ use crate::{
     attached::{self, Attached, AttachedFile, Found},
     hands::{self, Where, name},
     mention::{self, Mention},
-    motion::quick,
+    motion::{quick, smooth as smooth_motion},
     transcript::WIDTH,
     workplace::Workplace,
 };
@@ -758,6 +761,30 @@ const LEVELS: [(Freedom, Icon, &str, &str); 4] = [
     ),
 ];
 
+impl Composer {
+    /// Where a new chat begins, a light goes around the field once and stays there faintly.
+    fn light(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        const GOES_AROUND: Duration = Duration::from_millis(1900);
+        /// How long it takes until it's the brightest, as a part of that, and how much of it stays.
+        const RISES: f32 = 0.3;
+        const STAYS: f32 = 0.55;
+        let is_new = if self.place.is.is_none() { 1.0_f32 } else { 0. };
+        let light = transition("light", is_new, smooth_motion(), window, cx);
+        let is_still = cx.reduce_motion();
+        (light > 0.).then(|| {
+            let whole = div().absolute().inset_0();
+            whole.with_animation("goes-around", Animation::new(GOES_AROUND), move |this, t| {
+                let t = if is_still { 1. } else { t };
+                let bright = match t < RISES {
+                    true => settle(t / RISES),
+                    false => mix(1., STAYS, (t - RISES) / (1. - RISES)),
+                };
+                this.child(halo(RADIUS, light * bright, settle(t) * 0.7))
+            })
+        })
+    }
+}
+
 impl Focusable for Composer {
     fn focus_handle(&self, cx: &gpui_kit::App) -> gpui_kit::FocusHandle {
         self.text.focus_handle(cx)
@@ -832,6 +859,7 @@ impl Render for Composer {
             .w_full()
             .max_w(px(WIDEST))
             .rounded(RADIUS)
+            .children(self.light(window, cx))
             .child(well(RADIUS, lit))
             .flex()
             .flex_col()

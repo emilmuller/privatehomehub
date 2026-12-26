@@ -4,7 +4,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, EventEmitter, SharedString, Stateful, Window, anchored, deferred, div, px};
 use hub_app::{Account, HubIs, failure, online, seen_by, seen_by_icon};
-use hub_client::protocol::{Audience, Person, calendar::*};
+use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Picture, Style, StyledText, fitting_icon, high, motion::Opens, progress_ring,
     region,
@@ -12,7 +12,7 @@ use hub_ui::{
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
-use crate::{guests, tint::Tint, words};
+use crate::{editor::name_in_list, guests, tint::Tint, words};
 
 pub enum QuickEvent {
     Added(Box<Event>),
@@ -324,8 +324,6 @@ impl Quick {
         let calendars = self.offered().map(|calendar| {
             let (id, tint) = (calendar.id, Tint::of(&calendar.details.color, &style));
             let picked = target.is_some_and(|target| target.id == id);
-            // Everyone at home and each person can have one with the same name, such as To-do.
-            let limited = (calendar.audience != Audience::Home).then(|| seen_by_icon(calendar.audience));
             div()
                 .id(SharedString::from(format!("into-{id}")))
                 .flex()
@@ -345,8 +343,7 @@ impl Quick {
                     cx.notify();
                 }))
                 .child(div().size(px(8.)).rounded_full().bg(tint.solid))
-                .child(calendar.details.name.clone())
-                .children(limited.map(|icon| icon.size(px(12.)).text_color(c.text_tertiary)))
+                .child(name_in_list(calendar, cx))
                 .into_any_element()
         });
         let calendars: Vec<_> = calendars.collect();
