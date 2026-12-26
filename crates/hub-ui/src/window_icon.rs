@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, SvgRenderer, Task, Window, WindowId};
-use hub_icons::{Layer, Lead};
+use hub_icons::Layer;
 use image::{ImageFormat, RgbaImage};
 use uuid::Uuid;
 
@@ -194,7 +194,7 @@ pub fn icon_png(name: &str, pixels: u32, painter: &SvgRenderer) -> Option<Vec<u8
 
 /// The icon with this name as an SVG in its own colors.
 pub(crate) fn drawing(name: &str, pixels: u32) -> Option<String> {
-    hub_icons::svg(name, pixels, Layer::Colors(Lead::default()))
+    hub_icons::svg(name, pixels, Layer::Colors)
 }
 
 /// A color as SVG writes it.

@@ -1,8 +1,7 @@
 //! The look and feel of the desktop apps.
 //!
-//! The app is at home on the system it runs on: its font, its corners and its window buttons come from there. Its colours
-//! come from the theme that somebody chose, see [`wear`]. A plain one takes them from the system as well, together with the
-//! material behind its windows.
+//! The app is at home on the system it runs on: its font, its corners and its window buttons come from there. Whether
+//! it is light or dark, its accent color and the material behind its windows come from there as well.
 //!
 //! - What each colour means is written down in [`Colors`]. Pages never make up their own.
 //! - Colours, sizes and fonts come from `cx.style()`. Text gets them with [`StyledText`].
@@ -77,7 +76,6 @@ mod people;
 mod picture;
 mod pull;
 mod region;
-mod scene;
 mod scroll;
 mod search;
 mod settle;
@@ -92,7 +90,6 @@ mod system;
 mod taskbar;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only Windows has such a taskbar"))]
 mod taskbar_field;
-mod theme_preview;
 mod tick;
 mod travel;
 mod turn;
@@ -165,7 +162,7 @@ pub use name::AskName;
 pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, main_row, on_photo, over_photo};
 pub use order::{Branch, Order, branches, in_order};
-pub use outside::{Backdrop, Place, Scene, Sky, Weather};
+pub use outside::{Backdrop, Place, Scene, Sky, Weather, expect_earth};
 pub use page::{PAGE_WIDTH, heading, note_width, page, page_column, row};
 pub use painting::Painting;
 pub use parts::{
@@ -178,7 +175,6 @@ pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_s
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
-pub use scene::expect_scene;
 pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
 pub use search::search_key;
 pub use settle::{Settles, Settling, settling};
@@ -190,8 +186,7 @@ pub use smooth::{JustClosed, Smooth, smooth};
 pub use spring::{Spring, Springs};
 pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TEXT_FONTS,
-    TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place, set_weather,
-    small_letters, wear, wide, worn,
+    TextSize, font_for_pictures, high, home_place, outlook, pt, set_night, set_place, set_weather, small_letters, wide,
 };
 pub use system::lets_through;
 pub use taskbar::{
@@ -199,7 +194,6 @@ pub use taskbar::{
     set_taskbar_marks, set_taskbar_tasks,
 };
 pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
-pub use theme_preview::ThemePreview;
 pub use tick::Tick;
 pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};

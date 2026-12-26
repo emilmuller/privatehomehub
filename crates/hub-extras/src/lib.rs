@@ -1,5 +1,4 @@
-//! What an app needs only now and then, such as the pictures of a background or the model that takes noise out of a
-//! call. Everybody would have to download and keep it with the app, and most people never use most of it.
+//! What an app needs only now and then, such as the model that takes noise out of a call. Everybody would have to download and keep it with the app, and most people never use most of it.
 //!
 //! - Every folder in `files` is an [`Extra`], and so is the program that draws diagrams.
 //! - An app that somebody builds from source has all of it inside.
@@ -173,10 +172,10 @@ mod tests {
         assert_eq!(Extra::named("diagrams").is_some(), APART);
         assert_eq!(Extra::named("something else"), None);
         if !APART {
-            let files = Extra::named("moon").and_then(Extra::files).unwrap();
-            assert!(files.has("moon-east.jpg") && !files.has("mars.jpg"));
-            assert!(files.read("moon.jpg").unwrap().starts_with(&[0xff, 0xd8]));
-            assert!(files.read("mars.jpg").is_err());
+            let files = Extra::BACKGROUND_EFFECTS.files().unwrap();
+            assert!(files.has("medium.bin") && !files.has("small.bin"));
+            assert!(!files.read("medium.bin").unwrap().is_empty());
+            assert!(files.read("small.bin").is_err());
         }
     }
 }

@@ -183,11 +183,7 @@ impl Writer<'_> {
                 words.iter().for_each(|span| self.span(span, &inner, use_));
             }
             Node { icon: Some(name), .. } => {
-                let layer = if is_plain_icon(&on, inner.ink) {
-                    Layer::Shape
-                } else {
-                    Layer::Colors(hub_icons::Lead::default())
-                };
+                let layer = if is_plain_icon(&on, inner.ink) { Layer::Shape } else { Layer::Colors };
                 let size = self.pixels(node, 16.);
                 let svg = hub_icons::svg(name, size as u32, layer).unwrap_or_default();
                 // Lines are drawn in black, and nothing in the painted ones is.

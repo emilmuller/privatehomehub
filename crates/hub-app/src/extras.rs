@@ -1,4 +1,4 @@
-//! What the app downloads only when somebody needs it, such as the pictures of a background, see `hub-extras`. This says
+//! What the app downloads only when somebody needs it, such as the model that takes noise out of a call, see `hub-extras`. This says
 //! where it comes from, and what people read about it.
 
 use std::{
@@ -89,23 +89,17 @@ fn show(now: Vec<Coming>, cx: &mut App) {
 }
 
 /// What an extra is called in the middle of a sentence.
-fn name(extra: Extra) -> String {
+fn name(extra: Extra) -> &'static str {
     match extra {
-        Extra::NOISE_CANCELLATION => "noise cancellation".into(),
-        Extra::BACKGROUND_EFFECTS | Extra::SMALL_BACKGROUND_EFFECTS => "background effects".into(),
-        Extra::DIAGRAMS => "the diagram viewer".into(),
-        background => {
-            let theme = hub_themes::themes().iter().find(|theme| theme.id == background.name());
-            theme.map_or_else(|| "a background".into(), |theme| format!("the background “{}”", theme.name))
-        }
+        Extra::NOISE_CANCELLATION => "noise cancellation",
+        Extra::DIAGRAMS => "the diagram viewer",
+        _ => "background effects",
     }
 }
 
 /// What needs something that may have to be downloaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum For {
-    /// The scene of the theme with this id.
-    Background(&'static str),
     Calls,
     Diagrams,
 }
@@ -113,16 +107,14 @@ pub enum For {
 impl For {
     fn of(extra: Extra) -> Self {
         match extra {
-            Extra::NOISE_CANCELLATION | Extra::BACKGROUND_EFFECTS | Extra::SMALL_BACKGROUND_EFFECTS => Self::Calls,
             Extra::DIAGRAMS => Self::Diagrams,
-            background => Self::Background(background.name()),
+            _ => Self::Calls,
         }
     }
 
     /// The [`Section::id`](crate::Section::id) of where it is.
     fn place(self) -> &'static str {
         match self {
-            Self::Background(_) => "appearance",
             Self::Calls => "calls",
             Self::Diagrams => "assistant",
         }

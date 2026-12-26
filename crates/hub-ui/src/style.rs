@@ -14,8 +14,6 @@ use gpui_kit::{
     App, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription, TextSystem, Window,
     WindowAppearance, font, px,
 };
-use hub_icons::Lead;
-use hub_themes::{Scene, Theme as Look, Tones};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -157,24 +155,6 @@ fn grown(size: f32, scale: f32) -> Pixels {
     px((size * (1. + (scale - 1.) * part) * 2.).round() / 2.)
 }
 
-/// The theme that the app wears.
-pub(crate) struct Worn(&'static Look);
-
-impl Global for Worn {}
-
-/// Gives the whole app another theme, in every window at once.
-pub fn wear(theme: &'static Look, cx: &mut App) {
-    if cx.global::<Worn>().0 != theme {
-        cx.set_global(Worn(theme));
-        every_window(cx);
-    }
-}
-
-/// The theme that the app wears right now.
-pub fn worn(cx: &App) -> &'static Look {
-    cx.global::<Worn>().0
-}
-
 /// What is outside the home, as soon as the app knows.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Outside {
@@ -209,11 +189,6 @@ pub fn outlook(cx: &App) -> Outlook {
         notable: Sky::at(&now, place).has_full_moon().then_some("Full moon tonight"),
         sun: place.map(|place| Sky::sun(&now, place)),
     }
-}
-
-/// Whether there is something to see behind the sign-in and behind Home. Otherwise they are pages like all others.
-pub fn has_scene(cx: &App) -> bool {
-    worn(cx).scene != Scene::None
 }
 
 /// Where the home is, if the app knows.
@@ -324,12 +299,9 @@ pub struct Style {
     pub dark: bool,
     /// Whether a picture is behind all of it, see [`over_photo`](crate::over_photo).
     pub on_photo: bool,
-    pub theme: &'static Look,
     /// How much comes through windows, if anything does.
     pub(crate) through: Option<Transparency>,
     pub colors: Colors,
-    /// The color that leads in painted icons.
-    pub lead: Lead,
     pub metrics: Metrics,
     pub text_font: SharedString,
     /// The one that the app starts with, also when somebody has chosen another one for all text.
@@ -416,7 +388,6 @@ pub(crate) fn init(cx: &mut App) {
     cx.set_global(Appearance::default());
     cx.set_global(TextSize::default());
     cx.set_global(ReadingFont::default());
-    cx.set_global(Worn(&hub_themes::themes()[0]));
     cx.set_global(Outside::default());
     cx.set_global(Night::default());
     cx.set_global(Transparency::default());
@@ -479,7 +450,6 @@ impl Style {
         platform: Platform,
         dark: bool,
         accent: Accent,
-        theme: &'static Look,
         through: Option<Transparency>,
         fonts: &[String],
     ) -> Self {
@@ -497,9 +467,7 @@ impl Style {
             dark,
             on_photo: false,
             through,
-            colors: Colors::new(platform, dark, accent, theme.tones.as_ref(), through),
-            lead: lead(theme.tones.as_ref()),
-            theme,
+            colors: Colors::new(platform, dark, accent, through),
             metrics: Metrics::of(1.),
             reading_font: text_font.clone(),
             reading_scale: 1.,
@@ -522,11 +490,6 @@ const MOST_LARGER: f32 = 1.25;
 pub fn small_letters(name: &SharedString, size: Pixels, cx: &App) -> Pixels {
     let system = cx.text_system();
     system.x_height(system.resolve_font(&font(name.clone())), size)
-}
-
-/// Painted icons go with the theme. Without one of our own they stay blue, whatever color the system has.
-fn lead(tones: Option<&Tones>) -> Lead {
-    tones.map(|tones| Lead::like(tones.accent.0)).unwrap_or_default()
 }
 
 impl Style {
@@ -585,25 +548,18 @@ impl Style {
 
     /// The same style when it is dark.
     pub(crate) fn by_night(&self, cx: &App) -> Self {
-        self.wearing(self.theme, true, cx)
-    }
-
-    /// The same style with another theme.
-    pub(crate) fn wearing(&self, theme: &'static Look, dark: bool, cx: &App) -> Self {
-        let accent = cx.global::<System>().accent;
-        let colors = Colors::new(self.platform, dark, accent, theme.tones.as_ref(), self.through);
-        Self { dark, colors, lead: lead(theme.tones.as_ref()), theme, ..self.clone() }
+        let colors = Colors::new(self.platform, true, cx.global::<System>().accent, self.through);
+        Self { dark: true, colors, ..self.clone() }
     }
 }
 
-/// Whether the app shows the scene of the theme right now, which is dark.
+/// Whether the app shows the earth in space right now, which is dark.
 #[derive(Default)]
 struct Night(bool);
 
 impl Global for Night {}
 
-/// Makes the whole app dark for as long as it shows the scene of the theme, whatever people chose. Without a scene
-/// nothing changes.
+/// Makes the whole app dark for as long as it shows the earth in space, whatever people chose.
 pub fn set_night(is_night: bool, cx: &mut App) {
     if cx.global::<Night>().0 != is_night {
         cx.set_global(Night(is_night));
@@ -620,7 +576,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
     };
     let is_dark = matches!(system, WindowAppearance::Dark | WindowAppearance::VibrantDark);
     let dark = match wanted {
-        _ if cx.global::<Night>().0 && has_scene(cx) => true,
+        _ if cx.global::<Night>().0 => true,
         Appearance::Dark => true,
         Appearance::Light => false,
         Appearance::System => is_dark,
@@ -630,7 +586,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
     let scale = cx.global::<TextSize>().scale(cx);
     TEXT_SCALE.store(scale.to_bits(), Relaxed);
     let fonts = cx.text_system().all_font_names();
-    let style = Style::new(Platform::current(), dark, accent, worn(cx), wants_through(cx), &fonts)
+    let style = Style::new(Platform::current(), dark, accent, wants_through(cx), &fonts)
         .with_text(scale)
         .with_reading(cx.global::<ReadingFont>(), &fonts)
         .matched(|name| small_letters(name, px(16.), cx).into());
@@ -791,7 +747,7 @@ mod tests {
     fn a_font_that_is_not_there_changes_nothing() {
         let fonts = ["Literata".to_owned()];
         let accent = || Accent::from_one(gpui_kit::rgb(0x0067c0).into());
-        let system = || Style::new(Platform::Windows, false, accent(), &hub_themes::themes()[0], None, &fonts);
+        let system = || Style::new(Platform::Windows, false, accent(), None, &fonts);
         let chosen = |name: &str, everywhere| ReadingFont { name: Some(name.to_owned().into()), everywhere };
         assert_eq!(system().with_reading(&chosen("Papyrus", true), &fonts), system());
         let read = system().with_reading(&chosen("Literata", false), &fonts);
@@ -803,7 +759,7 @@ mod tests {
     fn every_font_looks_as_large_as_the_one_of_the_app() {
         let fonts = ["Literata".to_owned()];
         let accent = Accent::from_one(gpui_kit::rgb(0x0067c0).into());
-        let system = Style::new(Platform::Windows, false, accent, &hub_themes::themes()[0], None, &fonts);
+        let system = Style::new(Platform::Windows, false, accent, None, &fonts);
         let small = |lower: f32| move |name: &SharedString| if name == "Literata" { lower } else { 8.8 };
         let chosen = |everywhere| ReadingFont { name: Some("Literata".into()), everywhere };
         let usual = system.metrics.clone();
