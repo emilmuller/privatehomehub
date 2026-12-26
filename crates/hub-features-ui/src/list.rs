@@ -1,18 +1,25 @@
-//! All feature requests that somebody can see, the open ones first.
+//! All feature requests that somebody can see, the open ones first. Those of other homes are above them until somebody has
+//! built what they are about, or has dismissed them.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{Loaded, open_address, seen_by, words::ago};
-use hub_client::protocol::features::{FEATURES, FeatureRequest, FeatureState, Features, OnGitHub};
+use hub_client::protocol::{
+    add_ons::{ADD_ONS, HomeRequest, HomeRequests},
+    features::{FEATURES, FeatureRequest, FeatureState, Features, OnGitHub},
+};
 use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, StyledText, menu, motion::Appears, place, smooth};
+use uuid::Uuid;
 
-use crate::{ask_assistant, delete, form, issue, name, open, settle, share, state_icon, state_words, times};
+use crate::{ask_assistant, between, delete, form, issue, name, open, settle, share, state_icon, state_words, times};
 
 /// How many there are to see before somebody asks for more.
 const FEW: usize = 6;
 
 pub struct Requests {
     all: Loaded<Features>,
+    /// Everything else is there without them.
+    homes: Loaded<HomeRequests>,
     shows_all: bool,
     shows_settled: bool,
 }
@@ -24,6 +31,7 @@ enum Does {
     Ask,
     ToGitHub,
     SeeOnGitHub,
+    ToHome,
     Share,
     Edit,
     Settle(FeatureState),
@@ -34,10 +42,17 @@ impl Requests {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let topics = &["entities", FEATURES, "feature_request_reasons"];
         Loaded::follow(cx, topics, |this: &mut Self| &mut this.all, |session| async move { session.features().await });
-        Self { all: Loaded::Loading, shows_all: false, shows_settled: false }
+        let homes = &[ADD_ONS, "homes"];
+        Loaded::follow(
+            cx,
+            homes,
+            |this: &mut Self| &mut this.homes,
+            |session| async move { session.home_requests().await },
+        );
+        Self { all: Loaded::Loading, homes: Loaded::Loading, shows_all: false, shows_settled: false }
     }
 
-    fn options(request: &FeatureRequest, repository: Option<&str>) -> AnyElement {
+    fn options(request: &FeatureRequest, repository: Option<&str>, has_homes: bool) -> AnyElement {
         let mut all = vec![
             (Does::Open, Picked::from("View details").icon(Icon::Info)),
             (Does::Edit, Picked::from("Edit").icon(Icon::Edit)),
@@ -54,6 +69,9 @@ impl Requests {
                 all.push((Does::ToGitHub, Picked::from("Create GitHub issue").icon(Icon::Globe)));
             }
             _ => {}
+        }
+        if has_homes && !request.state.is_settled() {
+            all.push((Does::ToHome, Picked::from("Send to another home").icon(Icon::Named("homes"))));
         }
         if request.state.is_settled() {
             all.push((Does::Settle(FeatureState::Open), Picked::from("Reopen").icon(Icon::Undo).divided()));
@@ -76,13 +94,43 @@ impl Requests {
                     open_address(&url, cx);
                 }
             }
+            Does::ToHome => between::send(&request, window, cx),
             Does::Settle(state) => settle(&request, state, cx),
             Does::Delete => delete(&request, cx),
         };
         menu(id, button, Anchor::TopRight, options, pick).into_any_element()
     }
 
-    fn line(at: usize, request: &FeatureRequest, repository: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
+    /// What another home would like to have.
+    fn from_home(at: usize, request: &HomeRequest, cx: &App) -> AnyElement {
+        let (opened, picked) = (request.clone(), request.clone());
+        let more = Button::icon_only(name("more", request.id), Icon::More, format!("Options for {}", request.title));
+        let options = vec![
+            Picked::from("View details").icon(Icon::Info),
+            Picked::from("Build it").icon(Icon::Assistant),
+            Picked::from("Add to your requests").icon(Icon::Add),
+            Picked::from("Dismiss").icon(Icon::Close).divided(),
+        ];
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| match index {
+            0 => between::open(&picked, window, cx),
+            1 => between::build(&picked, cx),
+            2 => between::adopt(&picked, window, cx),
+            _ => between::dismiss(&picked, cx),
+        };
+        let more = menu(name("more-menu", request.id), more, Anchor::TopRight, options, pick);
+        let words = format!("From {} · {}", request.from, ago(request.at));
+        let sign = Icon::Named("homes").size(px(20.)).text_color(cx.style().colors.accent_text);
+        let on_click = move |window: &mut Window, cx: &mut App| between::open(&opened, window, cx);
+        Self::row(at, request.id, &request.title, words, sign, false, more, on_click, cx)
+    }
+
+    fn line(
+        at: usize,
+        request: &FeatureRequest,
+        repository: Option<&str>,
+        has_homes: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let mut words: Vec<SharedString> = Vec::new();
@@ -106,10 +154,32 @@ impl Requests {
             FeatureState::Done | FeatureState::Declined => c.text_tertiary,
         };
         let (opened, home) = (request.clone(), repository.map(str::to_owned));
+        let on_click = move |window: &mut Window, cx: &mut App| open(&opened, home.clone(), window, cx);
+        let words = words.iter().map(SharedString::as_ref).collect::<Vec<_>>().join(" · ");
+        let sign = state_icon(request).size(px(20.)).text_color(color);
+        let more = Self::options(request, repository, has_homes);
+        Self::row(at, request.id, &request.title, words, sign, request.state.is_settled(), more, on_click, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        at: usize,
+        id: Uuid,
+        title: &str,
+        words: String,
+        sign: impl IntoElement,
+        is_quiet: bool,
+        more: impl IntoElement,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+        cx: &App,
+    ) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let words = div().text_caption(&style).text_color(c.text_secondary).child(words);
         div()
-            .id(name("feature", request.id))
+            .id(name("feature", id))
             .role(gpui_kit::Role::Button)
-            .aria_label(request.title.clone())
+            .aria_label(title.to_owned())
             .flex()
             .items_center()
             .gap(px(14.))
@@ -118,25 +188,20 @@ impl Requests {
             .when(at > 0, |this| this.border_t_1().border_color(c.divider))
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
-            .on_click(move |_, window, cx| open(&opened, home.clone(), window, cx))
-            .child(state_icon(request).size(px(20.)).text_color(color))
+            .on_click(move |_, window, cx| on_click(window, cx))
+            .child(sign)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .when(request.state.is_settled(), |this| this.opacity(0.75))
-                    .child(div().text_strong(&style).line_clamp(2).child(request.title.clone()))
-                    .child(
-                        div()
-                            .text_caption(&style)
-                            .text_color(c.text_secondary)
-                            .child(words.iter().map(SharedString::as_ref).collect::<Vec<_>>().join(" · ")),
-                    ),
+                    .when(is_quiet, |this| this.opacity(0.75))
+                    .child(div().text_strong(&style).line_clamp(2).child(title.to_owned()))
+                    .child(words),
             )
-            .child(Self::options(request, repository))
-            .appears(name("feature-in", request.id))
+            .child(more)
+            .appears(name("feature-in", id))
             .into_any_element()
     }
 
@@ -148,7 +213,15 @@ impl Requests {
         let repository = features.repository.as_deref();
         let few = if self.shows_all { open.len() } else { FEW };
         let shown = open.iter().take(few).chain(settled.iter().filter(|_| self.shows_settled));
-        let lines: Vec<_> = shown.enumerate().map(|(at, request)| Self::line(at, request, repository, cx)).collect();
+        let homes = self.homes.ready();
+        let has_homes = homes.is_some_and(|homes| !homes.to.is_empty());
+        let mut lines: Vec<AnyElement> = Vec::new();
+        for request in homes.map(|homes| homes.arrived.clone()).unwrap_or_default() {
+            lines.push(Self::from_home(lines.len(), &request, cx));
+        }
+        for request in shown {
+            lines.push(Self::line(lines.len(), request, repository, has_homes, cx));
+        }
         let none = lines.is_empty().then(|| {
             let words = "When your assistant can't do something yet, it adds it here so that it can be built. You can add \
                          requests, too.";

@@ -40,3 +40,18 @@ create table trials (
 );
 comment on table trials is 'Who tries out which add-on. Each trial has a copy of a database for itself, whose name ends with the id.';
 comment on column trials.screen is 'Its page in the copy. Null while the copy is being made.';
+
+create table requested (
+    id           uuid primary key default uuidv7(),
+    home         uuid not null,
+    home_name    text not null,
+    request      uuid not null,
+    title        text not null,
+    missing      text not null,
+    idea         text not null,
+    at           timestamptz not null default now(),
+    dismissed_at timestamptz,
+    unique (home, request)
+);
+comment on table requested is 'What other homes would like to have.';
+comment on column requested.request is 'What it is called there, so that a newer text takes the place of an older one.';

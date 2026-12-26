@@ -1,5 +1,7 @@
 //! What somebody wanted that neither the app nor the assistant can do yet. It is kept until somebody builds it.
 
+use std::fmt;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -157,6 +159,19 @@ pub enum PrivateKind {
     Address,
     Email,
     Phone,
+}
+
+/// Such as “Leo, the name of someone at home”.
+impl fmt::Display for PrivateWord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let what = match self.is {
+            PrivateKind::Name => "the name of someone at home",
+            PrivateKind::Address => "a part of your address",
+            PrivateKind::Email => "an email address",
+            PrivateKind::Phone => "a phone number",
+        };
+        write!(f, "{}, {what}", self.word)
+    }
 }
 
 /// The private details in a text that is about to become public, in the order in which they are there: those of `known`,

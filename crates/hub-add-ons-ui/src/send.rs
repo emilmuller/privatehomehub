@@ -6,7 +6,7 @@ use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, go_to, online};
 use hub_client::protocol::{
     add_ons::{SendAddOn, Sendable},
-    features::{PrivateKind, PrivateWord},
+    features::PrivateWord,
     homes::HOMES,
 };
 use hub_ui::{
@@ -75,13 +75,7 @@ impl Send {
     }
 
     fn warning(private: &[PrivateWord]) -> Option<Notice> {
-        let what = |private: &PrivateWord| match private.is {
-            PrivateKind::Name => format!("{}, the name of someone at home", private.word),
-            PrivateKind::Address => format!("{}, a part of your address", private.word),
-            PrivateKind::Email => format!("{}, an email address", private.word),
-            PrivateKind::Phone => format!("{}, a phone number", private.word),
-        };
-        let list: Vec<String> = private.iter().map(what).collect();
+        let list: Vec<String> = private.iter().map(ToString::to_string).collect();
         (!list.is_empty()).then(|| Notice::new(Tone::Caution, "The page has private details").text(list.join("\n")))
     }
 }

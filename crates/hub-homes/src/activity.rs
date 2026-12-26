@@ -72,6 +72,10 @@ pub enum Parcel {
     AddOn {
         page: String,
     },
+    /// Something that somebody here would like to have.
+    FeatureRequest {
+        title: String,
+    },
 }
 
 /// What was said already, so that a busy day is not looked up again and again.
@@ -319,6 +323,10 @@ fn parcel_to(home: &FromHome, parcel: &Parcel) -> Entry {
         Parcel::AddOn { page } => {
             let what = format!("A copy of the page {page}, without what is saved on it");
             said("add-ons", format!("Sent a page to {name}"), &what)
+        }
+        Parcel::FeatureRequest { title } => {
+            let what = format!("The feature request “{title}”, without who requested it");
+            said("add-ons", format!("Sent a feature request to {name}"), &what)
         }
     }
 }

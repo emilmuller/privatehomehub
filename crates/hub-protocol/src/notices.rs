@@ -118,6 +118,8 @@ pub enum ThingKind {
     FeatureRequest,
     /// A page that another home has sent. The id is the one of an [`Arrived`](crate::add_ons::Arrived).
     AddOn,
+    /// Something that another home would like to have, see [`HomeRequest`](crate::add_ons::HomeRequest).
+    HomeRequest,
     /// Something that a later hub knows about.
     #[serde(other)]
     Other,

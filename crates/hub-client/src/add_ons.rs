@@ -1,6 +1,8 @@
 use hub_protocol::{
     Audience,
-    add_ons::{AddAddOn, AddOns, Added, Review, SendAddOn, Sendable, Trial},
+    add_ons::{
+        AddAddOn, AddOns, Added, DismissHomeRequest, HomeRequests, Review, SendAddOn, SendHomeRequest, Sendable, Trial,
+    },
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -38,6 +40,20 @@ impl Session {
 
     pub async fn add_add_on(&self, id: Uuid, audience: Audience) -> Result<Added, Error> {
         self.post(&format!("/add-ons/{id}/add"), &AddAddOn { audience }).await
+    }
+
+    /// What other homes would like to have, and what is needed to send them a request of this one.
+    pub async fn home_requests(&self) -> Result<HomeRequests, Error> {
+        self.get("/add-ons/requests").await
+    }
+
+    pub async fn send_home_request(&self, this: &SendHomeRequest) -> Result<(), Error> {
+        self.send(Method::POST, "/add-ons/requests", |request| request.json(this)).await.map(drop)
+    }
+
+    pub async fn dismiss_home_request(&self, id: Uuid, is_dismissed: bool) -> Result<(), Error> {
+        let this = DismissHomeRequest { is_dismissed };
+        self.send(Method::PUT, &format!("/add-ons/requests/{id}"), |request| request.json(&this)).await.map(drop)
     }
 
     pub async fn decline_add_on(&self, id: Uuid) -> Result<(), Error> {

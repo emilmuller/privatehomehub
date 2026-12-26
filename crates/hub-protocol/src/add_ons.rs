@@ -2,6 +2,8 @@
 //!
 //! A home can also share a page that keeps running where it is. An add-on is the other way: the program goes along and
 //! runs in the home that gets it, with what is there. Nothing of what the first home has kept with it goes along.
+//!
+//! Homes can also tell each other what they would like to have, see [`HomeRequest`]. Whoever builds it can send a copy.
 
 use std::fmt;
 
@@ -316,4 +318,44 @@ pub struct Added {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddAddOn {
     pub audience: Audience,
+}
+/// Something that another home would like to have. People there wrote it, and nobody here has checked it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeRequest {
+    pub id: Uuid,
+    /// The name of the home.
+    pub from: String,
+    pub title: String,
+    /// What cannot be done there today. Can be empty.
+    pub missing: String,
+    /// How it could work. Can be empty.
+    pub idea: String,
+    pub at: Timestamp,
+}
+
+/// What other homes would like to have, and where a feature request of this home can go.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeRequests {
+    pub arrived: Vec<HomeRequest>,
+    pub to: Vec<Recipient>,
+    /// What should not be in one of ours by accident, see [`crate::features::private_in`].
+    pub private: Vec<PrivateWord>,
+}
+
+/// The text that somebody has read and wants to send.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendHomeRequest {
+    pub home: Uuid,
+    /// The feature request that it is about, so that a newer text takes the place of an older one there.
+    pub request: Uuid,
+    pub title: String,
+    #[serde(default)]
+    pub missing: String,
+    #[serde(default)]
+    pub idea: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DismissHomeRequest {
+    pub is_dismissed: bool,
 }

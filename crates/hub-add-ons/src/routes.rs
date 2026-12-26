@@ -2,10 +2,13 @@ use axum::{
     Json, Router,
     extract::{FromRef, Path, State},
     http::StatusCode,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use hub_libraries::LibraryError;
-use hub_protocol::add_ons::{AddAddOn, AddOns as Overview, Added, Review, SendAddOn, Sendable, Trial};
+use hub_protocol::add_ons::{
+    AddAddOn, AddOns as Overview, Added, DismissHomeRequest, HomeRequests, Review, SendAddOn, SendHomeRequest,
+    Sendable, Trial,
+};
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use uuid::Uuid;
 
@@ -23,6 +26,8 @@ pub fn router(gate: Gate, add_ons: AddOns) -> Router {
         .route("/add-ons", get(all))
         .route("/add-ons/send", post(send))
         .route("/add-ons/send/{screen}", get(sendable))
+        .route("/add-ons/requests", get(requests).post(send_request))
+        .route("/add-ons/requests/{id}", put(dismiss_request))
         .route("/add-ons/{id}", get(review).delete(decline))
         .route("/add-ons/{id}/try", post(try_out).delete(end_trial))
         .route("/add-ons/{id}/add", post(add))
@@ -71,6 +76,30 @@ async fn send(
 ) -> Result<StatusCode, ApiError> {
     is_a_person(&me, "send something to another home")?;
     add_ons.send((&me).into(), this).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn requests(State(add_ons): State<AddOns>, _: SignedIn) -> Reply<HomeRequests> {
+    Ok(Json(add_ons.requests().await?))
+}
+
+async fn send_request(
+    State(add_ons): State<AddOns>,
+    me: SignedIn,
+    Body(this): Body<SendHomeRequest>,
+) -> Result<StatusCode, ApiError> {
+    is_a_person(&me, "send something to another home")?;
+    add_ons.send_request((&me).into(), this).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn dismiss_request(
+    State(add_ons): State<AddOns>,
+    _: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(this): Body<DismissHomeRequest>,
+) -> Result<StatusCode, ApiError> {
+    add_ons.dismiss_request(id, this.is_dismissed).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

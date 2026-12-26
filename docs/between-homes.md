@@ -212,6 +212,8 @@ Unknown parts, lines without anything that is known, and unknown colors are left
 - A hub refuses the whole package if it doesn't know a value of `area`, `holds`, `at_first` or `when_deleted`. Something new that an older hub can't ignore needs a new `format`.
 - A hub can send the same package twice.
 
+`POST /v1/add-ons/requests` with `{ "id", "title", "missing", "idea" }` says what somebody would like to have, so that people in the other home can send it if they have built it, or build it. `title` has at most 120 characters, `missing` and `idea` have at most 2000 each, and both can be empty. Another text with the same `id` replaces the first one. There is no answer to it. Whoever builds it sends an add-on.
+
 ## Chats
 
 One hub keeps each chat: the one of the person who started a group, and in a chat of two the one with the smaller key. The hubs of the others visit it.

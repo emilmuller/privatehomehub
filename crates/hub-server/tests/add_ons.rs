@@ -11,7 +11,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience, ProblemCode,
-        add_ons::{Arrived, SendAddOn},
+        add_ons::{Arrived, SendAddOn, SendHomeRequest},
         screens::{Doing, Look, Part, Touch},
     },
 };
@@ -291,4 +291,47 @@ async fn an_add_on_gets_no_further_than_somebody_allowed() {
         );
         kari.review_add_on(one.id).await.unwrap();
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_asks_another_one_for_a_feature() {
+    let friends = friends().await;
+    let Friends { emil, kari, .. } = &friends;
+    until("a home that knows add-ons", || async {
+        emil.home_requests().await.unwrap().to.iter().any(|home| home.can_take_it).then_some(())
+    })
+    .await;
+    let send = async |request: Uuid, title: &str| {
+        let (missing, idea) = ("On paper, for the fridge".into(), String::new());
+        let this = SendHomeRequest { home: friends.kari_home, request, title: title.into(), missing, idea };
+        emil.send_home_request(&this).await
+    };
+    let there = async || kari.home_requests().await.unwrap().arrived;
+    let titles = async || there().await.into_iter().map(|one| one.title).collect::<Vec<_>>();
+    let week = Uuid::now_v7();
+    assert_eq!(refusal(send(week, " ").await.unwrap_err()), ProblemCode::Refused);
+    send(week, "Print the week").await.unwrap();
+    let one = until("the request", || async { there().await.pop() }).await;
+    assert_eq!(
+        (one.title.as_str(), one.from.as_str(), one.missing.as_str()),
+        ("Print the week", "The Müllers", "On paper, for the fridge")
+    );
+    // The assistant there does not take it for something that Kari wants.
+    assert!(kari.features().await.unwrap().requests.is_empty());
+
+    // Somebody who has dismissed it does not hear of it again.
+    kari.dismiss_home_request(one.id, true).await.unwrap();
+    assert!(titles().await.is_empty());
+    send(week, "Print the week").await.unwrap();
+    send(Uuid::now_v7(), "Start the robot vacuum").await.unwrap();
+    until("the other request", || async { there().await.pop() }).await;
+    assert_eq!(titles().await, ["Start the robot vacuum"]);
+    kari.dismiss_home_request(one.id, false).await.unwrap();
+    assert_eq!(titles().await, ["Start the robot vacuum", "Print the week"]);
+
+    // Another text takes the place of what was there.
+    send(week, "Print the month").await.unwrap();
+    until("the new text", || async { there().await.into_iter().find(|one| one.title == "Print the month") }).await;
+    assert_eq!(titles().await, ["Print the month", "Start the robot vacuum"]);
+    assert_eq!(refusal(kari.dismiss_home_request(week, true).await.unwrap_err()), ProblemCode::NotFound);
 }

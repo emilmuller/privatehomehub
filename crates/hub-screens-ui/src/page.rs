@@ -147,8 +147,11 @@ impl ScreenPage {
         };
         if self.screen.home.is_none() && self.screen.page {
             all.insert(1, (Picked::from("Share").icon(Icon::Named("share")), Act::Share));
-            let send = Picked::from("Send a copy").icon(Icon::Send).note("To another home, without your data");
-            all.insert(2, (send, Act::Send));
+            // Only the home that has written it sends it.
+            if !self.screen.is_add_on {
+                let send = Picked::from("Send a copy").icon(Icon::Send).note("To another home, without your data");
+                all.insert(2, (send, Act::Send));
+            }
         }
         let (options, acts): (Vec<Picked>, Vec<Act>) = all.into_iter().unzip();
         let page = cx.weak_entity();

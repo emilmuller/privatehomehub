@@ -130,6 +130,8 @@ What other homes send you is under **Settings** > **Customize**. Select **Review
 
 When the assistant can't do something because the app doesn't support it yet, it adds a feature request under **Settings** > **Customize**. You can add your own, and ask the assistant to try again later. To suggest one to the developers, select **Create GitHub issue**. You see the exact text first, and nothing is public until you create the issue on GitHub. When an update brings the feature, you get a notification.
 
+A friend may have a page that does it already. To ask them, select **Send to another home**. They see your text in the same place and can send you a copy of their page, or have their assistant build one.
+
 ### Groups
 
 A group shares files, photos, calendars, contacts and a wiki, and has its own chat. If the assistant is in that chat, it can use what's shared with the group. To create a group, open **People** and select **New group**. You also find it in **Messages**, in **Files** and wherever you choose who something is visible to. To share something with a group, select **Share** and then the group, or drop files on the group's page. People who aren't in a group can't see that it exists. You can add friends from other homes to a group's chat, but they don't see its files or calendars. A deleted group can be restored for 30 days.

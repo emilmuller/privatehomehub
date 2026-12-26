@@ -20,6 +20,7 @@ mod install;
 mod needs;
 mod noticing;
 mod pack;
+mod requests;
 mod routes;
 mod tables;
 mod trial;

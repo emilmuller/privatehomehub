@@ -7990,6 +7990,7 @@ dependencies = [
  "hub-app",
  "hub-chat-ui",
  "hub-client",
+ "hub-elements-ui",
  "hub-ui",
  "uuid",
 ]

@@ -1,4 +1,4 @@
-//! What another home can do here: send an add-on, and nothing else.
+//! What another home can do here: send an add-on, or say what it would like to have.
 
 use axum::{
     Router,
@@ -11,7 +11,7 @@ use hub_protocol::add_ons::{LARGEST_PACKAGE, LONGEST_NOTE};
 use hub_web::{ApiError, Body};
 use uuid::Uuid;
 
-use crate::{AddOns, Result, Sent};
+use crate::{AddOns, Result, Sent, requests};
 
 /// So many of one home wait here at once.
 const MOST: i64 = 50;
@@ -25,6 +25,7 @@ struct BetweenHomes {
 pub fn between_homes(add_ons: AddOns, homes: Homes) -> Router {
     Router::new()
         .route("/add-ons", post(arrive))
+        .route("/add-ons/requests", post(requests::arrive))
         .layer(DefaultBodyLimit::max(LARGEST_PACKAGE + 64 * 1024))
         .with_state(BetweenHomes { add_ons, homes })
 }

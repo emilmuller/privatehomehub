@@ -126,6 +126,7 @@ pub fn needs(code: &str, tables: &BTreeSet<String>, kinds: &BTreeSet<String>) ->
         areas.insert(match behind.map(|behind| behind.area) {
             Some(Area::People) if has_birthday => Area::Birthdays,
             Some(area) => area,
+            None if table == "notices" => return Err("notifications".into()),
             None => return Err(table.replace('_', " ")),
         });
     }

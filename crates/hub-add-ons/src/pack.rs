@@ -6,8 +6,8 @@ use hub_home::{Asking, Home, own_tables, reads};
 use hub_protocol::{
     Audience,
     add_ons::{
-        ADD_ONS, Arrived, Contents, FORMAT, LARGEST_PACKAGE, LONGEST_NOTE, Package, PackedElement, Recipient,
-        SendAddOn, Sendable, TableWords,
+        ADD_ONS, Arrived, Contents, FORMAT, LARGEST_PACKAGE, LONGEST_NOTE, Package, PackedElement, SendAddOn, Sendable,
+        TableWords,
     },
     features::private_in,
 };
@@ -15,7 +15,7 @@ use hub_screens::Parts;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{AddOns, AddOnsError, Result, Sent, needs, tables};
+use crate::{AddOns, AddOnsError, Result, Sent, needs, requests::recipients, tables};
 
 fn refuse<T>(why: impl Into<String>) -> Result<T> {
     Err(AddOnsError::Refused(why.into()))
@@ -67,18 +67,12 @@ impl AddOns {
     /// What would leave the home if somebody sent this page.
     pub async fn sendable(&self, me: Asking, screen: Uuid) -> Result<Sendable> {
         let package = self.pack(me, screen).await?;
-        let homes = &self.0.setup.homes;
-        let to = homes.connected().into_iter().map(|home| Recipient {
-            can_take_it: homes.knows(home.id, ADD_ONS),
-            id: home.id,
-            name: home.name,
-        });
         let known = self.0.setup.features.private_words().await.map_err(AddOnsError::from)?;
         // All of it, also what the lists for people leave out.
         let written = serde_json::to_string(&package).unwrap_or_default();
         Ok(Sendable {
             contents: contents(&package),
-            to: to.collect(),
+            to: recipients(&self.0.setup.homes),
             private: private_in(&written, &known),
             mark: mark(&package),
         })

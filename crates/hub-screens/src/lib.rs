@@ -350,6 +350,15 @@ impl Screens {
         let _ = self.trials.set(trials);
     }
 
+    /// The names of these pages, and who can see each. Those that are gone or not for this person are missing.
+    pub async fn named(&self, asking: Asking, ids: &[Uuid]) -> Result<Vec<(Audience, Uuid, String)>, ScreenError> {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let all = self.all(asking).await?.into_iter().filter(|kept| ids.contains(&kept.row.screen));
+        Ok(all.map(|Kept { audience, row, .. }| (audience, row.screen, row.name)).collect())
+    }
+
     /// Everything that a page is made of, if this person can see it.
     pub async fn parts(&self, asking: Asking, screen: Uuid) -> Result<Parts, ScreenError> {
         let kept = self.find(asking, screen).await?;

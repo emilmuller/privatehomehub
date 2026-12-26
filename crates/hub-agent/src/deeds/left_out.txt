@@ -263,6 +263,8 @@ POST /accounts/finish
 GET /accounts/services
 PUT,DELETE /accounts/services/{id}
 POST /accounts/{id}/parts/{part}
+POST /add-ons/requests
+PUT /add-ons/requests/{id}
 POST /add-ons/send
 GET /add-ons/send/{screen}
 DELETE /add-ons/{id}
