@@ -191,7 +191,7 @@ impl Page {
                 this.write(window, cx);
             }));
         let elsewhere = id.map(|id| {
-            Button::icon_only("window", Icon::Apart, "Open in new window").on_click(move |_, _, cx| show(id, cx))
+            Button::icon_only("window", Icon::Apart, "Open in window").on_click(move |_, _, cx| show(id, cx))
         });
         div()
             .flex()
