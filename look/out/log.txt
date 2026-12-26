@@ -28,3 +28,4 @@
 17:15:29 did 24-field.ps1: 0 after 56 s
 17:15:57 did 25-start-pin.ps1: 0 after 22 s
 17:16:16 did 26-click.ps1: 0 after 17 s
+17:16:53 did 27-click-off.ps1: 0 after 35 s
