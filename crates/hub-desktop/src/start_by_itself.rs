@@ -6,11 +6,9 @@ use std::io;
 
 use auto_launch::{AutoLaunch, AutoLaunchBuilder, WindowsEnableMode};
 use gpui_kit::App;
+use hub_app::QUIET;
 
 use crate::{look, remember};
-
-/// How the computer starts the app.
-pub const QUIET: &str = "--quiet";
 
 /// Whether this app can do that. On Linux it needs a window, and an app to try things out is not one to keep.
 pub fn is_possible() -> bool {

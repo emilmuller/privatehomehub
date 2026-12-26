@@ -5,6 +5,7 @@ use std::time::Instant;
 use gpui_kit::{App, Context, Entity, WeakEntity};
 use hub_app::{keep, online_at_quit, own_folder};
 use hub_browser::{Browsers, Reach};
+use hub_ui::region;
 
 use crate::Runner;
 
@@ -30,7 +31,9 @@ impl Running {
             online_at_quit(cx, async move { browsers.stop().await })
         })
         .detach();
-        Self { browsers: Browsers::new(folder, Reach::PUBLIC).loud(), all: Vec::new() }
+        // The app speaks English everywhere, with the clock of the country.
+        let language = if region().clock_24 { "en-GB" } else { "en-US" };
+        Self { browsers: Browsers::new(folder, Reach::PUBLIC).speaking(language).loud(), all: Vec::new() }
     }
 
     /// Somebody looks at this one now.

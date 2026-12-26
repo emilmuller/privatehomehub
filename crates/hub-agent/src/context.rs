@@ -407,7 +407,10 @@ pub async fn news(
     }
     let open = Open::now(account, talk, in_use);
     let (mut topics, of_the_person) = match &talk.shown.computer {
-        Some(computer) if talk.is_in_a_folder => (folder::topics(computer, scene.around.as_ref()), vec![]),
+        Some(computer) if talk.is_in_a_folder => {
+            let about = account.about_computer(computer.device_id).await?;
+            (folder::topics(computer, &about, scene.around.as_ref()), vec![])
+        }
         _ => {
             let (mut shared, mut of_the_person) = data(account, secrecy, &open).await?;
             shared.extend(guides(account, &open).await?);

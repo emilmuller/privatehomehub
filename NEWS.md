@@ -21,5 +21,6 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Meeting links, so that people without an account can join a call in their browser.
 - Widgets on the desktop, and every page as an app in the Start menu.
 - Notifications for messages, reminders and questions from the assistant while every window is closed. The app starts with Windows for that, unless you turn it off in Settings.
+- Reply to messages right in the notification on Windows.
 - Automatic updates for the hub and the app.
 - Backgrounds and call effects are downloaded the first time you use them.

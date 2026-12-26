@@ -4,6 +4,7 @@
 use hub_protocol::ai::{
     Computer, Freedom,
     computer::{Rules, Surroundings},
+    computers::AboutComputer,
 };
 
 use crate::tools;
@@ -88,8 +89,8 @@ pub fn instructions(computer: &Computer, called: &str, person: &str) -> String {
 }
 
 /// What it should have in mind, by topic. Without `around`, the computer did not answer.
-pub fn topics(computer: &Computer, around: Option<&Surroundings>) -> Vec<(String, String)> {
-    let mut topics = vec![("What you may do here".to_owned(), may(computer.freedom).to_owned())];
+pub fn topics(computer: &Computer, about: &AboutComputer, around: Option<&Surroundings>) -> Vec<(String, String)> {
+    let mut topics = what_it_may(computer.freedom, about);
     let Some(around) = around else { return topics };
     let git = match &around.branch {
         Some(branch) => format!("The folder is in a git repository, on {branch}."),
@@ -140,8 +141,9 @@ pub fn system_and_programs(system: &str, programs: &[String]) -> String {
     }
 }
 
-pub fn may(freedom: Freedom) -> &'static str {
-    match freedom {
+/// What it may do on a computer without asking, and what a command reaches there.
+pub fn what_it_may(freedom: Freedom, about: &AboutComputer) -> Vec<(String, String)> {
+    let may = match freedom {
         Freedom::Look => {
             "Look at everything, and run commands that only read. The person wants to talk about it first. So change \
              nothing, find out what is needed, and tell them what you would do: what they will get, the parts of the \
@@ -151,13 +153,37 @@ pub fn may(freedom: Freedom) -> &'static str {
             "The person is asked before every change to a file, and before every command that does more than read. The \
              hub does that when you make the call, so do not ask in words as well."
         }
+        Freedom::Files if about.has_sandbox_for_commands => {
+            "Change files and run commands as you need to. The person is only asked before what needs more than the \
+             sandbox, or can't be undone. The hub does that when you make the call, so do not ask in words as well."
+        }
         Freedom::Files => {
             "Change files as you need to. The person is asked before commands that do more than read. The hub does that \
              when you make the call, so do not ask in words as well."
         }
         Freedom::Everything => {
-            "Change files and run commands as you need to. The hub only asks the person about commands that reach \
-             further than this folder, when you make the call."
+            "Change files and run commands as you need to. Commands run without a sandbox here, with all that the \
+             person can reach. The hub only asks them about commands that reach further than this folder, when you make \
+             the call."
         }
+    };
+    let mut topics = vec![("What you may do here".to_owned(), may.to_owned())];
+    if about.has_sandbox_for_commands && freedom != Freedom::Everything {
+        topics.push(("The sandbox".into(), SANDBOX.into()));
     }
+    topics
 }
+
+const SANDBOX: &str = "\
+Commands run in a sandbox. In there they can change this folder and nothing else of the person, and use all programs that \
+are installed. `~` is a folder of its own that stays for this project, so caches and what `npm install -g` or `cargo \
+install` adds are there the next time.
+- Packages can be installed, and public code can be cloned. For any other host, name it in `hosts`. What the sandbox \
+blocks says so in the output.
+- Servers on this computer can be reached at localhost, whether they run in the sandbox or not. So a server that you \
+start there works in other commands, in use_page and in the browser of the person.
+- Temporary files belong into `$TMPDIR`, because `/tmp` isn't there on every computer.
+- Sign-ins and keys of the person aren't there. So `git push`, private repositories, `ssh`, Docker and apps with windows \
+don't work inside. The settings and hooks of the repository in .git can't be changed there.
+- What can't work inside runs with `outside`. The person is asked each time, so first look for a way that works inside, \
+and never use it only to be faster.";
