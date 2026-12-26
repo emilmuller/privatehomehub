@@ -3,8 +3,9 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Role, Stateful, div, px};
-use hub_app::{Loaded, Standing, StandingKind, Standings, ThereFor};
-use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, StyledText, heading, row, smooth};
+use hub_app::{AccessChip, Fact, Loaded, Standing, StandingKind, Standings, ThereFor};
+use hub_client::protocol::Audience;
+use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, StyledText, heading_with, row, smooth};
 
 /// What is there for this, and what is there for that. It has no height if there is nothing.
 pub fn below(why: ThereFor, all: &Standings, cx: &App) -> AnyElement {
@@ -52,7 +53,7 @@ fn line(kind: StandingKind, one: &Standing, cx: &App) -> Stateful<Div> {
         .child(words)
 }
 
-/// What keeps happening without an instruction, each kind in a part of its own.
+/// What keeps happening without an instruction, each kind in a part of its own. All of it is only for whoever set it up.
 pub fn on_their_own(all: &Standings, cx: &App) -> Vec<AnyElement> {
     let part = |(at, (kind, own)): (usize, (StandingKind, Loaded<Vec<Standing>>))| {
         let rows = own.show(cx, |own| {
@@ -72,7 +73,9 @@ pub fn on_their_own(all: &Standings, cx: &App) -> Vec<AnyElement> {
             Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
         });
         let open_all = Button::new(("open-all", at), "Open all").small().on_click(move |_, _, cx| (kind.open_all)(cx));
-        let head = div().flex().items_end().gap(px(12.)).child(heading(kind.name, kind.about, cx).flex_1().min_w_0());
+        let sign = AccessChip::for_all_of(("standing-seen", at), Audience::Private, [Fact::in_the_database()], cx);
+        let head = heading_with(kind.name, Some(sign), kind.about, cx).flex_1().min_w_0();
+        let head = div().flex().items_end().gap(px(12.)).child(head);
         div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(head.child(open_all)).child(rows).into_any_element()
     };
     all.on_their_own().into_iter().enumerate().map(part).collect()

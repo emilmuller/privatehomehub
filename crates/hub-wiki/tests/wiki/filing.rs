@@ -34,7 +34,8 @@ async fn a_page_is_put_into_a_folder_until_a_person_moves_it() {
     assert_eq!((last.why.as_str(), last.by.as_deref()), ("Put into the folder “People”", None));
 
     // Anna wants it outside, or somewhere else. The keeper leaves it there, and does the rest.
-    let source = from(Evidence::Source(kit.remember(&[Audience::Home], "Mia is 9", "Mia is 9", false).await), "Mia is 9");
+    let source =
+        from(Evidence::Source(kit.remember(&[Audience::Home], "Mia is 9", "Mia is 9", false).await), "Mia is 9");
     for folder in ["", "Friends"] {
         let shown = page(&wiki, "Mia").await;
         let moved = SaveWikiPage { folder: folder.into(), ..changed(&shown, |text| text) };

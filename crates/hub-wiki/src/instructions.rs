@@ -430,11 +430,8 @@ impl Wiki {
         }
         let query = "select p.id, p.version from pages p join edits e on e.page = p.id and e.version = p.version
                      where p.gone_at is not null and p.applies_to = $1 and e.why = $2 order by p.gone_at desc limit 1";
-        let gone: Option<(Uuid, i32)> = sqlx::query_as(query)
-            .bind(applies_to.to_string())
-            .bind(NOTHING_LEFT)
-            .fetch_optional(&self.pool)
-            .await?;
+        let gone: Option<(Uuid, i32)> =
+            sqlx::query_as(query).bind(applies_to.to_string()).bind(NOTHING_LEFT).fetch_optional(&self.pool).await?;
         if let Some((page, version)) = gone {
             self.go_back(who, page, version as u32 - 1).await?;
         }

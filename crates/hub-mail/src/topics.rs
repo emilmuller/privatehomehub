@@ -18,11 +18,8 @@ impl Topics for Mail {
                 return Ok(Vec::new());
             }
             // Nobody else has a say in what happens to somebody's mail.
-            let of = |topic: Topic, name: String| WikiTopic {
-                applies_to: topic.into(),
-                name,
-                audience: Audience::Private,
-            };
+            let of =
+                |topic: Topic, name: String| WikiTopic { applies_to: topic.into(), name, audience: Audience::Private };
             let mut topics = vec![of(Topic::mail(), "All mail".into())];
             for mailbox in self.store(user).await?.mailboxes().await? {
                 if accounts.iter().any(|account| account.id == mailbox.id) {

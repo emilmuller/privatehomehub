@@ -2466,7 +2466,9 @@ async fn it_learns_right_after_something_went_wrong() {
             let about = json!({ "text": "Where the bills are" });
             call("write_page", json!({ "name": "Bills", "about": about, "how_to": how_to, "why": "Looked in a table" }))
         }
-        words if words.contains("Look up") => call("query", json!({ "database": "home", "sql": "select * from bills" })),
+        words if words.contains("Look up") => {
+            call("query", json!({ "database": "home", "sql": "select * from bills" }))
+        }
         _ => say("Fine."),
     })
     .await;
@@ -3502,8 +3504,7 @@ async fn the_keeper_turns_similar_entries_into_a_table() {
         let page = emil.wiki_page(Audience::Home, card.id).await.unwrap();
         page.lines.into_iter().map(|line| line.text).collect()
     };
-    let all_letters =
-        || -> String { model.seen.lock().iter().cloned().map(|seen| Seen(seen).all()).collect() };
+    let all_letters = || -> String { model.seen.lock().iter().cloned().map(|seen| Seen(seen).all()).collect() };
     for count in [3, 1] {
         tokio::time::sleep(Duration::from_secs(1)).await;
         emil.ai().tidy().await.unwrap();
