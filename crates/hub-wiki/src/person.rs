@@ -2,12 +2,17 @@
 
 use std::collections::HashSet;
 
-use hub_protocol::wiki::{SaveWikiPage, SavedWikiPage, WikiPage};
+use hub_protocol::{
+    wiki::{SaveWikiPage, SavedWikiPage, WikiPage},
+    wiki_data::only_code,
+};
+use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::{
     Result, Wiki, WikiError,
     edit::{Draft, MOST_LINES, NewLine, Why},
+    files::Besides,
     page::{COVER, Cited, Cover, LINE, Line, Sight},
     refused, sources,
     text::{self, Change, Written, difference, heading},
@@ -52,14 +57,27 @@ struct Work<'a> {
 impl Wiki {
     /// Works a change into the page as it is by now.
     pub async fn save(&self, who: &Person, change: &SaveWikiPage) -> Result<SavedWikiPage> {
+        self.save_with(who, change, None).await
+    }
+
+    pub(crate) async fn save_with(
+        &self,
+        who: &Person,
+        change: &SaveWikiPage,
+        besides: Option<Besides<'_>>,
+    ) -> Result<SavedWikiPage> {
         if change.text.len() > LONGEST {
             return Err(refused("The page is too long. Split it into several pages that link to each other"));
         }
-        let after = text::read(&change.text);
+        let mut after = text::read(&change.text);
+        if besides.is_some() {
+            after.iter_mut().for_each(|line| line.text = only_code(&line.text));
+        }
         if after.len() > MOST_LINES {
             return Err(refused("The page is too long. Split it into several pages that link to each other"));
         }
         let about = change.about.split_whitespace().collect::<Vec<_>>().join(" ");
+        let about = if besides.is_some() { only_code(&about) } else { about };
         let shown: HashSet<String> = match change.id {
             Some(page) => self.lines_of(page, Some(change.version as i32)).await?,
             None => Vec::new(),
@@ -71,7 +89,8 @@ impl Wiki {
         let new: Vec<&str> =
             after.iter().map(|line| line.text.as_str()).filter(|line| !shown.contains(*line)).collect();
         self.can_show(&new, true).await?;
-        let cover = Cover::new(&change.folder, &change.name).with(change.always, change.applies_to.as_ref());
+        let mut cover = Cover::new(&change.folder, &change.name).with(change.always, change.applies_to.as_ref());
+        cover.origin = besides.as_ref().and_then(|besides| besides.origin.clone()).map(Json);
         let (base, draft) = match change.id {
             Some(page) => {
                 let base = self.base(page, change).await?;
@@ -109,7 +128,13 @@ impl Wiki {
         text::begin(&mut after);
         work.apply(&base, difference(&before, &after)).await?;
         work.tell(&base, about).await?;
+        if let Some(Besides { files, .. }) = &besides {
+            work.draft.has_files(files).await?;
+        }
         if let Some(before) = &base.cover {
+            if besides.is_none() {
+                cover.origin.clone_from(&before.origin);
+            }
             // Only what this person changed. Somebody else may have moved the page meanwhile.
             work.draft.cover_with(work.draft.page.cover.clone().changed(before, cover)).await?;
         }
@@ -124,7 +149,8 @@ impl Wiki {
             sqlx::query("delete from sources where id = $1").bind(hand).execute(&mut *draft.tx).await?;
         }
         let page = draft.page.id;
-        draft.finish(self, Some(who), Why { private, ..Why::default() }).await?;
+        let says = besides.map(|besides| besides.why).unwrap_or_default();
+        draft.finish(self, Some(who), Why { says: &says, private, ..Why::default() }).await?;
         let page = self.page(page, None, Sight::All).await?;
         Ok(SavedWikiPage { page, both: both.into_iter().map(|number| number as u32).collect() })
     }
@@ -139,11 +165,15 @@ impl Wiki {
         let version = change.version as i32;
         let told: Vec<Line> = self.lines_of(page, Some(version)).await?.into_iter().filter(|line| line.about).collect();
         let about = self.seen(told, Sight::All, false).await?.lines.into_iter().next();
-        let query = format!("select {COVER} from edits where page = $1 and version = $2");
-        let cover =
-            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(page).bind(version).fetch_optional(&self.pool).await?;
         // Without it, nobody could tell what somebody changed.
-        Ok(Base { lines, about, cover: Some(cover.ok_or(WikiError::NotFound)?) })
+        Ok(Base { lines, about, cover: Some(self.cover_then(page, version).await?) })
+    }
+
+    /// What a page was called in this version, and everything else that is not on it.
+    pub(crate) async fn cover_then(&self, page: Uuid, version: i32) -> Result<Cover> {
+        let query = format!("select {COVER} from edits where page = $1 and version = $2");
+        let cover = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(page).bind(version);
+        cover.fetch_optional(&self.pool).await?.ok_or(WikiError::NotFound)
     }
 
     /// Takes a page away. Whoever wants it back finds it among the changes.
@@ -159,10 +189,7 @@ impl Wiki {
     /// Makes an earlier version the current one again, also of a page that was taken away. That is a change like any other.
     pub async fn go_back(&self, who: &Person, page: Uuid, version: u32) -> Result<WikiPage> {
         let version = version as i32;
-        let query = format!("select {COVER} from edits where page = $1 and version = $2");
-        let then: Option<Cover> =
-            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(page).bind(version).fetch_optional(&self.pool).await?;
-        let cover = then.ok_or(WikiError::NotFound)?;
+        let cover = self.cover_then(page, version).await?;
         let wanted = self.seen(self.lines_of(page, Some(version)).await?, Sight::All, false).await?;
         if wanted.lines.is_empty() {
             return Err(refused("This version is no longer available"));
@@ -183,6 +210,8 @@ impl Wiki {
                 draft.add(line.place.clone(), line_again).await?;
             }
         }
+        let files = draft.files(Some(version)).await?;
+        draft.has_files(&files).await?;
         draft.cover_with(cover).await?;
         let private = wanted.lines.iter().any(|line| line.private);
         let says = format!("Restored version {version}");
@@ -318,8 +347,9 @@ impl Work<'_> {
             .collect();
         let rests_on_private = cites.iter().any(|cite| self.private_sources.contains(&cite.source));
         let still_says_it = before.is_some_and(|line| line.text == new.text) && cites.iter().any(is_theirs);
-        // A heading says nothing that somebody would have to know from somewhere.
-        if !still_says_it && heading(&new.text).is_none() {
+        // A heading says nothing that somebody would have to know from somewhere, and neither does the rule of a table.
+        let says_something = heading(&new.text).is_none() && new.text.contains(char::is_alphanumeric);
+        if !still_says_it && says_something {
             cites.retain(|cite| !is_theirs(cite));
             cites.push(Cited { source: self.hand, quote: String::new(), version: None });
             self.needs_hand = true;

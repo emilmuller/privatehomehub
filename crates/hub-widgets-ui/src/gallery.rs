@@ -1,22 +1,26 @@
-//! The window where people choose their widgets: what there is at the left, and each of them as it will be on the desktop.
+//! The window where people choose their widgets: what there is at the left, and each of them as it will be, on the desktop or
+//! on Home. What the hub chooses itself, they can always or never want.
 
 use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Part, Section, keep_in};
-use hub_files_ui::photo_widget;
-use hub_screens_ui::Screens;
+use hub_app::{OnDesktop, Part, Section, has_widgets, keep_in};
+use hub_client::protocol::front::Wish;
+use hub_day_ui::Front;
+use hub_screens_ui::{Brought, Screens};
 use hub_ui::{
-    ActiveStyle, AfterClick, Edge, Icon, ListKey, ListKeys, Scrolls, Side, StyledText, Toolbar, Tools, Turn, on_off,
-    screen, side, side_title, with_list,
+    ActiveStyle, AfterClick, Card, Edge, Icon, ListKey, ListKeys, Scrolls, Side, StyledText, Toolbar, Tools, Turn,
+    on_desktop::has_place, on_off, screen, side, side_heading, side_title, with_list,
 };
 
 use crate::{
     face::Face,
+    for_you::is_there,
     kinds::{Extent, Kind},
     places::GAP,
     samples::sample,
+    wanted::wanted,
     widgets::Widgets,
 };
 
@@ -27,12 +31,34 @@ pub const SHOW_WIDGETS: &str = "Show widgets";
 
 pub const WIDGETS: Section =
     Section::new("widgets", "Widgets", Icon::Named("large-icons"), |window, cx| Gallery::of(window, cx).into())
-        .about("Your calendar, the weather and more on the desktop")
+        .about("Your calendar, the weather and more at a glance")
         .unlisted()
         .size(860., 760.)
         .starts(|cx| {
             Widgets::of(cx);
-            photo_widget(|cx| Widgets::of(cx).update(cx, |widgets, cx| widgets.have(Kind::Photo, cx)), cx);
+            let is_there = |what: &OnDesktop, cx: &mut App| {
+                let kind = Kind::of(what);
+                if !has_place(cx) {
+                    return kind.thing().is_some_and(|thing| Front::of(cx).read(cx).wish(&thing).show == Some(true));
+                }
+                let widgets = Widgets::of(cx).read(cx);
+                widgets.is_on() && widgets.shows(&kind)
+            };
+            let show = |what: &OnDesktop, is_shown: bool, cx: &mut App| {
+                let kind = Kind::of(what);
+                if !has_place(cx) {
+                    let Some(thing) = kind.thing() else { return };
+                    return Front::of(cx).update(cx, |front, cx| match is_shown {
+                        true => front.want(thing.clone(), Wish { show: Some(true), ..front.wish(&thing) }, cx),
+                        false => front.hide(thing, cx),
+                    });
+                }
+                Widgets::of(cx).update(cx, |widgets, cx| match is_shown {
+                    true => widgets.have(kind, cx),
+                    false => widgets.have_no(&kind, cx),
+                });
+            };
+            has_widgets(is_there, show, cx);
         })
         .parts(&[Part::of(SHOW_WIDGETS, Icon::Named("large-icons"))]);
 
@@ -51,6 +77,10 @@ impl Gallery {
             widgets.update(cx, Widgets::know);
             let screens = Screens::all(cx);
             cx.observe(&screens, |_, _, cx| cx.notify()).detach();
+            let brought = Brought::all(cx);
+            cx.observe(&brought, |_, _, cx| cx.notify()).detach();
+            let front = Front::of(cx);
+            cx.observe(&front, |_, _, cx| cx.notify()).detach();
             let keys = ListKeys::new(cx);
             keys.focus(window, cx);
             Self { widgets, kind: Kind::Events, faces: HashMap::new(), keys }
@@ -65,20 +95,28 @@ impl Gallery {
 
     fn list(&self, kinds: &[(Kind, SharedString)], window: &Window, cx: &mut Context<Self>) -> Side {
         let on_key = cx.listener(|this, key: &ListKey<Kind>, window, cx| match key {
-            ListKey::Select(kind) => this.go(*kind, cx),
+            ListKey::Select(kind) => this.go(kind.clone(), cx),
             ListKey::Open(_) => window.focus_next(cx),
             _ => {}
         });
-        let items: Vec<_> = kinds
-            .iter()
-            .enumerate()
-            .map(|(index, (kind, name))| {
-                let (kind, icon) = (*kind, kind.icon(cx));
-                self.keys
-                    .item(("kind", index), icon, name.clone(), self.kind == kind, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| this.go(kind, cx)))
-            })
-            .collect();
+        let mut items: Vec<AnyElement> = Vec::new();
+        let mut from = None;
+        for (index, (kind, name)) in kinds.iter().enumerate() {
+            // The lists of a program stand below its name, because each of them has only its own.
+            let screen = match kind {
+                Kind::Brought { screen, .. } => {
+                    Screens::all(cx).read(cx).get(*screen).map(|screen| screen.name.clone())
+                }
+                _ => None,
+            };
+            if screen != from {
+                items.extend(screen.clone().map(|name| side_heading(name, cx).into_any_element()));
+                from = screen;
+            }
+            let (kind, icon) = (kind.clone(), kind.icon(cx));
+            let item = self.keys.item(("kind", index), icon, name.clone(), self.kind == kind, cx);
+            items.push(item.on_click(cx.listener(move |this, _, _, cx| this.go(kind.clone(), cx))).into_any_element());
+        }
         let rows = kinds.to_vec();
         let widgets = self.widgets.clone();
         let is_on = widgets.read(cx).is_on();
@@ -86,7 +124,9 @@ impl Gallery {
             widgets.update(cx, |widgets, cx| widgets.turn(is_on, cx));
         });
         let words = div().flex_1().min_w_0().text_body(&cx.style()).child(SHOW_WIDGETS);
-        let turn = div().flex().flex_none().items_center().gap(px(8.)).px(px(18.)).py(px(14.)).child(words).child(turn);
+        let turn = has_place(cx).then(|| {
+            div().flex().flex_none().items_center().gap(px(8.)).px(px(18.)).py(px(14.)).child(words).child(turn)
+        });
         let content = div()
             .size_full()
             .flex()
@@ -107,8 +147,25 @@ impl Gallery {
                     .pb(px(12.))
                     .children(items),
             )
-            .child(turn);
+            .children(turn);
         side(LIST, Edge::Left, WIDE, content, cx)
+    }
+
+    /// Whether the hub may show it where it chooses: on Home, or in the widget "For you" if somebody has that.
+    fn chosen(&self, kind: &Kind, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let has_home = !has_place(cx);
+        let words = match kind {
+            Kind::Attention if has_home => "Home always shows this when something needs attention.",
+            Kind::ForYou => "To choose what it can show, open another widget here.",
+            _ => {
+                // The day in a sentence only stands in for the others there.
+                let is_possible = has_home || (*kind != Kind::Today && is_there(cx));
+                let thing = kind.thing().filter(|_| is_possible)?;
+                let name = if has_home { "Show on Home" } else { "Show in the For you widget" };
+                return Some(Card::new().flush().child(wanted(thing, kind.icon(cx), name, cx)).into_any_element());
+            }
+        };
+        Some(div().text_note(&cx.style()).child(words).into_any_element())
     }
 
     fn page(&mut self, kind: Kind, cx: &mut Context<Self>) -> AnyElement {
@@ -117,9 +174,9 @@ impl Gallery {
             .extents()
             .iter()
             .map(|extent| {
-                let face =
-                    self.faces.entry((kind, *extent)).or_insert_with(|| cx.new(|cx| Face::new(kind, *extent, cx)));
-                sample(face, extent.name().into(), cx)
+                let make = || cx.new(|cx| Face::new(kind.clone(), extent.sample(cx), cx));
+                let face = self.faces.entry((kind.clone(), *extent)).or_insert_with(make);
+                sample(face, &kind, *extent, extent.name().into(), cx)
             })
             .collect();
         let content = div().id("widget-samples").size_full().scrolls().px(px(28.)).pt(px(14.)).pb(px(32.)).child(
@@ -128,7 +185,8 @@ impl Gallery {
                 .flex_col()
                 .gap(px(20.))
                 .child(div().text_note(&style).child(kind.about(cx)))
-                .child(div().flex().flex_wrap().gap(GAP).children(samples)),
+                .child(div().flex().flex_wrap().gap(GAP).children(samples))
+                .children(self.chosen(&kind, cx)),
         );
         let name = kind.name(cx).unwrap_or_default();
         screen(Toolbar::new(name).inner(), content, cx).into_any_element()
@@ -137,14 +195,16 @@ impl Gallery {
 
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let kinds: Vec<(Kind, SharedString)> =
-            Kind::all(cx).into_iter().filter_map(|kind| Some((kind, kind.name(cx)?))).collect();
+        let mut kinds: Vec<(Kind, SharedString)> =
+            Kind::all(cx).into_iter().filter_map(|kind| Some((kind.clone(), kind.name(cx)?))).collect();
+        // Home itself is what the hub chose.
+        kinds.retain(|(kind, _)| has_place(cx) || *kind != Kind::ForYou);
         // What the assistant made can go away while somebody looks at it.
         if !kinds.iter().any(|(kind, _)| *kind == self.kind) {
             self.kind = Kind::Events;
         }
-        let turn = Turn::to("widget-kind", self.kind, window, cx);
-        let page = turn.draw(|kind| self.page(*kind, cx));
+        let turn = Turn::to("widget-kind", self.kind.clone(), window, cx);
+        let page = turn.draw(|kind| self.page(kind.clone(), cx));
         let list = self.list(&kinds, window, cx);
         with_list(list, page, AfterClick::Goes, window, cx)
     }

@@ -5,25 +5,18 @@
 
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
-    ops::Bound,
+    sync::Arc,
 };
 
+use futures::future::{try_join, try_join_all};
 use jiff::Timestamp;
-use tantivy::{
-    DocAddress, Order, Searcher, Term,
-    collector::TopDocs,
-    query::{
-        AllQuery, Bm25StatisticsProvider, BooleanQuery, BoostQuery, ConstScoreQuery, Occur, Query, RangeQuery,
-        TermQuery, TermSetQuery,
-    },
-    schema::{Field, IndexRecordOption},
-};
 
 use crate::{
-    Hit, Hits, Key, Model, Part, Question, Result, Shelf, common, meanings,
-    shelf::Card,
+    Hit, Hits, Key, Model, Question, Result, Shelf, common, meanings,
+    shelf::{Card, read_with},
     shown::{LONG, SHORT, Text, Wanted, around},
-    words::{groups, words, written},
+    suggest::Vocabulary,
+    words::words,
 };
 
 /// What counts how much. The numbers come from trying them on questions whose answers are known.
@@ -65,10 +58,6 @@ impl Default for Weights {
     }
 }
 
-/// How many pieces the words suggest from every shelf, and how many the meaning does.
-const BY_WORDS: usize = 200;
-const BY_MEANING: usize = 100;
-
 /// Whoever looks for “Road trip” wants the album and a few of its photos, but not hundreds of them before everything else
 /// that has to do with it. So many of what is only found because of where it belongs keep their place.
 const MOST_WITHIN: usize = 3;
@@ -80,17 +69,17 @@ const LEAST_OF_NEWEST: f32 = 0.7;
 /// Something longer is a text and not a question. Its first words have to do.
 const MOST_WORDS: usize = 32;
 
-/// Shorter than this, the beginning of a word is the beginning of too many.
-const SHORTEST_BEGINNING: usize = 2;
-const MOST_ENDINGS: usize = 50;
-
 /// Looks on all of these shelves, the best first. Each shelf needs the model that has read it. Without it only words count.
-pub fn search(shelves: &[&Shelf], question: &Question, models: &[&dyn Model]) -> Result<Hits> {
-    search_with(&Weights::default(), shelves, question, models)
+pub async fn search(shelves: &[&Shelf], question: &Question<'_>, models: &[Arc<dyn Model>]) -> Result<Hits> {
+    search_with(&Weights::default(), shelves, question, models).await
 }
 
-pub fn search_with(weights: &Weights, shelves: &[&Shelf], question: &Question, models: &[&dyn Model]) -> Result<Hits> {
-    let readers: Vec<Searcher> = shelves.iter().map(|shelf| shelf.searcher()).collect();
+pub async fn search_with(
+    weights: &Weights,
+    shelves: &[&Shelf],
+    question: &Question<'_>,
+    models: &[Arc<dyn Model>],
+) -> Result<Hits> {
     let mut asked = Vec::new();
     for word in words(question.text) {
         if !asked.contains(&word) && asked.len() < MOST_WORDS {
@@ -98,94 +87,37 @@ pub fn search_with(weights: &Weights, shelves: &[&Shelf], question: &Question, m
         }
     }
     if asked.is_empty() {
-        return newest(shelves, &readers, question);
+        return newest(shelves, question).await;
     }
 
+    // How rare something is counts everything that is searched, and nothing else.
+    let known = try_join_all(shelves.iter().map(|shelf| shelf.vocabulary(&asked))).await?;
     let last = asked.len() - 1;
     let ends_open = question.is_typing && question.text.ends_with(char::is_alphanumeric);
-    let all = All { shelves, readers: &readers };
     let (mut wanted, mut worth) = (Vec::new(), Vec::new());
     for (n, word) in asked.into_iter().enumerate() {
-        let known = all.with(&word)?;
-        worth.push(all.worth(&word, known)?);
-        wanted.push(Wanted::new(word, ends_open && n == last, known == 0));
+        let with = known.iter().map(|shelf| shelf.with(&word)).sum();
+        worth.push(how_telling(&word, with, known.iter().map(|shelf| shelf.pieces).sum()));
+        wanted.push(Wanted::new(word, ends_open && n == last, with == 0));
     }
 
-    let mut meant: HashMap<&str, Vec<f32>> = HashMap::new();
-
-    let mut best: HashMap<String, Found> = HashMap::new();
-    for (n, (shelf, reader)) in shelves.iter().zip(&readers).enumerate() {
-        let mut suggested: HashMap<DocAddress, Card> = HashMap::new();
-        let query = by_words(shelf, reader, question, &wanted)?;
-        let collector = TopDocs::with_limit(BY_WORDS).order_by_score();
-        for (_, address) in reader.search_with_statistics_provider(&query, &collector, &all)? {
-            suggested.insert(address, shelf.card(reader, address)?);
-        }
-        if question.is_newest_first {
-            // There can be so many with these words that the newest are not among the best.
-            let collector = TopDocs::with_limit(pieces_for(question)).order_by_fast_field::<i64>("at", Order::Desc);
-            for (_, address) in reader.search(&by_all_words(shelf, reader, question, &wanted)?, &collector)? {
-                suggested.insert(address, shelf.card(reader, address)?);
-            }
-        }
-        // While somebody types, nobody can tell what they mean, and nobody wants to wait.
-        let model = if question.is_typing { None } else { shelf.model()? };
-        let model = model.and_then(|name| models.iter().find(|model| model.name() == name));
-        let meant = match model {
-            Some(model) => match meant.entry(model.name()) {
-                Entry::Occupied(known) => Some(&*known.into_mut()),
-                Entry::Vacant(place) => {
-                    model.read(&[question.text], true)?.into_iter().next().map(|read| &*place.insert(read))
-                }
-            },
-            None => None,
-        };
-        let seen: HashMap<String, f32> = question
-            .suggested
-            .iter()
-            .filter(|(of, ..)| *of == n)
-            .map(|(_, key, fits)| (key.to_text(), *fits))
-            .collect();
-        if !seen.is_empty() {
-            let keys: Vec<&Key> =
-                question.suggested.iter().filter(|(of, ..)| *of == n).map(|(_, key, _)| key).collect();
-            for (address, card) in shelf.pieces_of(&keys)? {
-                // Somebody may ask for something else.
-                if question.is_about(&card) {
-                    suggested.insert(address, card);
-                }
-            }
-        }
-        if let Some(meant) = meant {
-            for (address, card) in by_meaning(shelf, reader, question, meant)? {
-                suggested.insert(address, card);
-            }
-        }
-        let cards: Vec<Card> = suggested.into_values().collect();
-        let numbers: Vec<Option<u64>> = cards.iter().map(Card::number).collect();
-        let close = match meant {
-            Some(meant) => meanings::closeness(&shelf.book, meant, &numbers)?,
-            None => vec![None; cards.len()],
-        };
-        for (card, close) in cards.into_iter().zip(close) {
-            let meaning = close.map_or(0.0, |close| how_close(weights, close));
-            let meaning = seen.get(&card.key).map_or(meaning, |fits| meaning.max(fits * SAME));
-            let (words, own) = how_well(weights, &card, &wanted, &worth);
-            let mut score = together(weights, words, meaning, card.when());
-            if is_called(&card.title, &wanted) {
-                score = CALLED + (1.0 - CALLED) * score;
-            }
-            let found = Found { shelf: n, score, words, meaning, is_like_the_others: own < words / 2.0, card };
-            match best.entry(format!("{n}/{}", found.card.key)) {
-                Entry::Vacant(place) => _ = place.insert(found),
-                Entry::Occupied(mut known) if known.get().score < found.score => _ = known.insert(found),
-                Entry::Occupied(_) => {}
-            }
+    // While somebody types, nobody can tell what they mean, and nobody wants to wait.
+    let meant =
+        if question.is_typing { vec![None; shelves.len()] } else { read(question.text, shelves, models).await? };
+    let look = Look { weights, question, wanted: &wanted, worth: &worth };
+    let each = shelves.iter().zip(&known).zip(&meant).enumerate();
+    let found = try_join_all(each.map(|(n, ((shelf, known), meant))| look.on(n, shelf, known, meant.as_ref()))).await?;
+    let mut best: HashMap<(usize, Key), Found> = HashMap::new();
+    for found in found.into_iter().flatten() {
+        match best.entry((found.shelf, found.card.key())) {
+            Entry::Vacant(place) => _ = place.insert(found),
+            Entry::Occupied(mut known) if known.get().score < found.score => _ = known.insert(found),
+            Entry::Occupied(_) => {}
         }
     }
 
     let mut best: Vec<Found> = best.into_values().collect();
-    best.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.card.key.cmp(&b.card.key)));
+    best.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.card.key().cmp(&b.card.key())));
     let least_of_best = if question.is_newest_first { LEAST_OF_NEWEST } else { weights.least_of_best };
     let least = best.first().map_or(0.0, |first| weights.least.max(first.score * least_of_best));
     best.retain(|found| found.score >= least);
@@ -209,20 +141,95 @@ pub fn search_with(weights: &Weights, shelves: &[&Shelf], question: &Question, m
 fn page(best: Vec<Found>, question: &Question, wanted: &[Wanted], worth: &[f32]) -> Hits {
     let total = best.len();
     let some = best.into_iter().skip(question.skip).take(question.most);
-    Hits { hits: some.filter_map(|found| found.show(wanted, worth, question.is_long)).collect(), total }
+    Hits { hits: some.map(|found| found.show(wanted, worth, question.is_long)).collect(), total }
 }
 
-impl Question<'_> {
-    fn is_about(&self, card: &Card) -> bool {
-        let at = card.when();
-        (self.kinds.is_empty() || self.kinds.contains(&card.kind.as_str()))
-            && self.from.is_none_or(|from| at.is_some_and(|at| at >= from))
-            && self.until.is_none_or(|until| at.is_some_and(|at| at <= until))
-            && self.with.iter().all(|any| card.is_with(any))
-            && !card.labels.iter().any(|label| self.without.contains(&label.as_str()))
-            && !card.key.split_once('/').is_some_and(|(source, _)| self.without_sources.contains(&source))
-            && !self.except.iter().any(|key| key.to_text() == card.key)
+/// What somebody looks for on every shelf.
+struct Look<'a> {
+    weights: &'a Weights,
+    question: &'a Question<'a>,
+    wanted: &'a [Wanted],
+    worth: &'a [f32],
+}
+
+impl Look<'_> {
+    /// What fits on this shelf. `meant` is what the question means to the model that has read it.
+    async fn on(&self, n: usize, shelf: &Shelf, known: &Vocabulary, meant: Option<&Meaning>) -> Result<Vec<Found>> {
+        let Self { weights, question, wanted, worth } = *self;
+        let words = shelf.meant(wanted, worth, known).await?;
+        let by_words = shelf.by_words(question, &words, known.pieces);
+        let by_meaning = async {
+            match meant {
+                Some((number, meaning)) => shelf.by_meaning(question, *number, meaning).await,
+                None => Ok(Vec::new()),
+            }
+        };
+        let (mut suggested, by_meaning) = try_join(by_words, by_meaning).await?;
+        if question.is_newest_first {
+            // There can be so many with these words that the newest are not among the best.
+            suggested.extend(shelf.newest_with(question, &words, known.pieces, pieces_for(question)).await?);
+        }
+        suggested.extend(by_meaning);
+        let seen: HashMap<&Key, f32> =
+            question.suggested.iter().filter(|(of, ..)| *of == n).map(|(_, key, fits)| (key, *fits)).collect();
+        if !seen.is_empty() {
+            // Somebody may ask for something else, so not all of them have to be in there.
+            let keys: Vec<&Key> = seen.keys().copied().collect();
+            suggested.extend(shelf.pieces_of(question, &keys).await?);
+        }
+
+        let mut known = HashSet::new();
+        suggested.retain(|card| known.insert(card.id));
+        let close: HashMap<i64, f32> = match meant {
+            Some((number, meaning)) => {
+                let texts: Vec<i64> = suggested.iter().filter_map(|card| card.text).collect();
+                meanings::closeness(&shelf.pool, *number, meaning, &texts).await?.into_iter().collect()
+            }
+            None => HashMap::new(),
+        };
+        let judge = |card: Card| {
+            let close = card.text.and_then(|text| close.get(&text));
+            let meaning = close.map_or(0.0, |close| how_close(weights, *close));
+            let meaning = seen.get(&card.key()).map_or(meaning, |fits| meaning.max(fits * SAME));
+            let (words, own) = how_well(weights, &card, wanted, worth);
+            let mut score = together(weights, words, meaning, card.when());
+            if is_called(&card.title, wanted) {
+                score = CALLED + (1.0 - CALLED) * score;
+            }
+            Found { shelf: n, score, words, meaning, is_like_the_others: own < words / 2.0, card }
+        };
+        Ok(suggested.into_iter().map(judge).collect())
     }
+}
+
+/// The number of a model on a shelf, and what the question means to it.
+type Meaning = (i32, Arc<Vec<f32>>);
+
+/// What the question means to the model of each shelf, if that model is here.
+async fn read(question: &str, shelves: &[&Shelf], models: &[Arc<dyn Model>]) -> Result<Vec<Option<Meaning>>> {
+    let mut known: HashMap<String, Arc<Vec<f32>>> = HashMap::new();
+    let mut all = Vec::with_capacity(shelves.len());
+    for in_use in try_join_all(shelves.iter().map(|shelf| meanings::in_use(&shelf.pool))).await? {
+        let model = in_use.and_then(|(number, name)| Some((number, models.iter().find(|model| model.name() == name)?)));
+        let Some((number, model)) = model else {
+            all.push(None);
+            continue;
+        };
+        if !known.contains_key(model.name()) {
+            let read = read_with(model.clone(), vec![question.to_owned()], true).await?;
+            known.extend(read.into_iter().next().map(|read| (model.name().to_owned(), Arc::new(read))));
+        }
+        all.push(known.get(model.name()).map(|meaning| (number, meaning.clone())));
+    }
+    Ok(all)
+}
+
+/// How much it says about a piece that it has this word, which so many of all have.
+fn how_telling(word: &str, with: u64, all: u64) -> f32 {
+    let (with, all) = (with as f32, all as f32);
+    let rare = (1.0 + (all - with + 0.5).max(0.0) / (with + 0.5)).ln();
+    // With few pieces, everything is rare.
+    if common::is_common(word) { 0.1 * rare.min(3.0) } else { 1.0 + rare }
 }
 
 struct Found {
@@ -236,24 +243,24 @@ struct Found {
 }
 
 impl Found {
-    fn show(self, wanted: &[Wanted], worth: &[f32], is_long: bool) -> Option<Hit> {
+    fn show(self, wanted: &[Wanted], worth: &[f32], is_long: bool) -> Hit {
         let Self { shelf, card, score, words, meaning, .. } = self;
-        let (text, marks) = around(&card.part.text, wanted, worth, if is_long { LONG } else { SHORT });
-        Some(Hit {
-            whole: card.text(),
+        let (text, marks) = around(&card.content, wanted, worth, if is_long { LONG } else { SHORT });
+        Hit {
+            whole: card.whole(),
             shelf,
-            key: Key::from_text(&card.key)?,
+            key: card.key(),
             at: card.when(),
+            part: card.part_with(text),
             kind: card.kind,
             title: card.title,
             within: card.within,
             labels: card.labels,
-            part: Part { text, ..card.part },
             marks,
             score,
             words,
             meaning,
-        })
+        }
     }
 }
 
@@ -275,8 +282,8 @@ fn how_well(weights: &Weights, card: &Card, wanted: &[Wanted], worth: &[f32]) ->
     let title = Text::new(&card.title);
     let in_title = title.fits(wanted);
     let within = Text::new(&card.within).fits(wanted);
-    let name = Text::new(card.part.name.as_deref().unwrap_or_default()).fits(wanted);
-    let text = Text::new(&card.part.text).fits(wanted);
+    let name = Text::new(card.name()).fits(wanted);
+    let text = Text::new(&card.content).fits(wanted);
     let (mut fits, mut own) = (0.0, 0.0);
     for (n, worth) in worth.iter().enumerate() {
         let fit = text[n].fit.max(name[n].fit * weights.within).max(in_title[n].fit * weights.title);
@@ -308,214 +315,31 @@ fn together(weights: &Weights, words: f32, meaning: f32, at: Option<Timestamp>) 
     (either + weights.recent / (1.0 + years)).min(1.0)
 }
 
-/// How rare something is counts everything that is searched, and nothing else.
-struct All<'a> {
-    shelves: &'a [&'a Shelf],
-    readers: &'a [Searcher],
-}
-
-impl All<'_> {
-    fn sum(&self, count: impl Fn(&Shelf, &Searcher) -> tantivy::Result<u64>) -> tantivy::Result<u64> {
-        self.shelves.iter().zip(self.readers).map(|(shelf, reader)| count(shelf, reader)).sum()
-    }
-
-    /// How many pieces have this word.
-    fn with(&self, word: &str) -> Result<u64> {
-        let with = |field: fn(&Shelf) -> Field| {
-            self.sum(|shelf, reader| reader.doc_freq(&Term::from_field_text(field(shelf), word)))
-        };
-        Ok(with(|shelf| shelf.fields.words)?.max(with(|shelf| shelf.fields.title)?))
-    }
-
-    /// How much it says about a piece that it has this word, which so many have.
-    fn worth(&self, word: &str, with: u64) -> Result<f32> {
-        let with = with as f32;
-        let pieces = self.total_num_docs()? as f32;
-        let rare = (1.0 + (pieces - with + 0.5).max(0.0) / (with + 0.5)).ln();
-        // With few pieces, everything is rare.
-        Ok(if common::is_common(word) { 0.1 * rare.min(3.0) } else { 1.0 + rare })
-    }
-}
-
-impl Bm25StatisticsProvider for All<'_> {
-    fn total_num_tokens(&self, field: Field) -> tantivy::Result<u64> {
-        self.sum(|_, reader| Bm25StatisticsProvider::total_num_tokens(reader, field))
-    }
-
-    fn total_num_docs(&self) -> tantivy::Result<u64> {
-        // It must not be zero, because there is something to divide.
-        Ok(self.sum(|_, reader| Bm25StatisticsProvider::total_num_docs(reader))?.max(1))
-    }
-
-    fn doc_freq(&self, term: &Term) -> tantivy::Result<u64> {
-        self.sum(|_, reader| reader.doc_freq(term))
-    }
-}
-
-/// Limits what is found to what somebody asked for.
-fn only(shelf: &Shelf, question: &Question) -> Option<Box<dyn Query>> {
-    let mut limits: Vec<Box<dyn Query>> = Vec::new();
-    if !question.kinds.is_empty() {
-        let kinds = question.kinds.iter().map(|kind| Term::from_field_text(shelf.fields.kind, kind));
-        limits.push(Box::new(TermSetQuery::new(kinds)));
-    }
-    if question.from.is_some() || question.until.is_some() {
-        let at = |at: Option<Timestamp>| {
-            let term = |at: Timestamp| Bound::Included(Term::from_field_i64(shelf.fields.at, at.as_second()));
-            at.map_or(Bound::Unbounded, term)
-        };
-        limits.push(Box::new(RangeQuery::new(at(question.from), at(question.until))));
-    }
-    for any in question.with {
-        let any = any.iter().map(|id| Term::from_field_text(shelf.fields.with, &id.to_string()));
-        limits.push(Box::new(TermSetQuery::new(any)));
-    }
-    let without = question.without.iter().map(|label| Term::from_field_text(shelf.fields.labels, label));
-    let except = question.except.iter().map(|key| Term::from_field_text(shelf.fields.key, &key.to_text()));
-    let not: Vec<Term> = without.chain(except).collect();
-    if !not.is_empty() {
-        limits.push(Box::new(BooleanQuery::new(vec![
-            (Occur::Must, Box::new(AllQuery)),
-            (Occur::MustNot, Box::new(TermSetQuery::new(not))),
-        ])));
-    }
-    if !question.without_sources.is_empty() {
-        // Keys begin with the source, and `0` comes right after the slash behind it.
-        let all_of = |source: &&str| -> (Occur, Box<dyn Query>) {
-            let at = |end: char| Term::from_field_text(shelf.fields.key, &format!("{source}{end}"));
-            (Occur::MustNot, Box::new(RangeQuery::new(Bound::Included(at('/')), Bound::Excluded(at('0')))))
-        };
-        let all: (Occur, Box<dyn Query>) = (Occur::Must, Box::new(AllQuery));
-        let but = question.without_sources.iter().map(all_of);
-        limits.push(Box::new(BooleanQuery::new(std::iter::once(all).chain(but).collect())));
-    }
-    (!limits.is_empty()).then(|| Box::new(BooleanQuery::intersection(limits)) as Box<dyn Query>)
-}
-
-fn limited(query: Box<dyn Query>, shelf: &Shelf, question: &Question) -> Box<dyn Query> {
-    match only(shelf, question) {
-        // It says yes or no and nothing about how good something is.
-        Some(only) => Box::new(BooleanQuery::new(vec![
-            (Occur::Must, query),
-            (Occur::Must, Box::new(ConstScoreQuery::new(only, 0.0))),
-        ])),
-        None => query,
-    }
-}
-
-fn by_words(shelf: &Shelf, reader: &Searcher, question: &Question, wanted: &[Wanted]) -> Result<Box<dyn Query>> {
-    let fields = shelf.fields;
-    let term = |field, word: &str, boost: f32| -> Box<dyn Query> {
-        let query = TermQuery::new(Term::from_field_text(field, word), IndexRecordOption::WithFreqs);
-        Box::new(BoostQuery::new(Box::new(query), boost))
-    };
-    let mut any: Vec<Box<dyn Query>> = Vec::new();
-    for word in wanted {
-        let whole = if common::is_common(&word.word) { 0.1 } else { 1.0 };
-        any.push(term(fields.title, &word.word, 2.0 * whole));
-        any.push(term(fields.words, &word.word, whole));
-        // The groups of a long word together count as much as the word.
-        let groups: Vec<String> = groups(&word.word).map(|group| written(group).collect()).collect();
-        let each = whole / groups.len() as f32;
-        any.extend(groups.iter().map(|group| term(fields.groups, group, each)));
-        if word.is_open && word.word.chars().count() >= SHORTEST_BEGINNING {
-            for (field, boost) in [(fields.title, 2.0), (fields.words, 1.0)] {
-                any.extend(endings(reader, field, &word.word)?.iter().map(|word| term(field, word, boost)));
-            }
-        }
-    }
-    Ok(limited(Box::new(BooleanQuery::union(any)), shelf, question))
-}
-
-/// What has all of the words that say something.
-fn by_all_words(shelf: &Shelf, reader: &Searcher, question: &Question, wanted: &[Wanted]) -> Result<Box<dyn Query>> {
-    let is_any_rare = wanted.iter().any(|word| !common::is_common(&word.word));
-    let mut all: Vec<Box<dyn Query>> = Vec::new();
-    for word in wanted.iter().filter(|word| !is_any_rare || !common::is_common(&word.word)) {
-        let mut any = vec![word.word.clone()];
-        let mut terms = Vec::new();
-        for field in [shelf.fields.title, shelf.fields.words] {
-            if word.is_open && word.word.chars().count() >= SHORTEST_BEGINNING {
-                any.extend(endings(reader, field, &word.word)?);
-            }
-            terms.extend(any.iter().map(|word| Term::from_field_text(field, word)));
-        }
-        all.push(Box::new(TermSetQuery::new(terms)));
-    }
-    Ok(limited(Box::new(BooleanQuery::intersection(all)), shelf, question))
-}
-
-/// Words that begin like this one.
-fn endings(reader: &Searcher, field: Field, beginning: &str) -> Result<Vec<String>> {
-    let mut words = HashSet::new();
-    for segment in reader.segment_readers() {
-        let index = segment.inverted_index(field)?;
-        let mut stream = index.terms().range().ge(beginning).into_stream()?;
-        let mut count = 0;
-        while stream.advance() && count < MOST_ENDINGS {
-            let Some(word) = std::str::from_utf8(stream.key()).ok().filter(|word| word.starts_with(beginning)) else {
-                break;
-            };
-            words.insert(word.to_owned());
-            count += 1;
-        }
-    }
-    words.remove(beginning);
-    Ok(words.into_iter().collect())
-}
-
-fn by_meaning(shelf: &Shelf, reader: &Searcher, question: &Question, meant: &[f32]) -> Result<Vec<(DocAddress, Card)>> {
-    let signs = shelf.signs()?;
-    let only = only(shelf, question);
-    let near = match &only {
-        Some(only) => {
-            let may = shelf.texts_of(only)?;
-            signs.closest(meant, BY_MEANING, |text| may.contains(&text))
-        }
-        None => signs.closest(meant, BY_MEANING, |_| true),
-    };
-    if near.is_empty() {
-        return Ok(Vec::new());
-    }
-    let texts = TermSetQuery::new(near.into_iter().map(|text| Term::from_field_u64(shelf.fields.text, text)));
-    let query = limited(Box::new(texts), shelf, question);
-    let found = reader.search(&query, &tantivy::collector::DocSetCollector)?;
-    found.into_iter().map(|address| Ok((address, shelf.card(reader, address)?))).collect()
-}
-
 /// Some things have many pieces.
-fn pieces_for(question: &Question) -> usize {
-    ((question.skip + question.most) * 5).max(50)
+fn pieces_for(question: &Question) -> i64 {
+    ((question.skip + question.most) * 5).max(50) as i64
 }
 
 /// The newest first.
 fn by_time(found: &mut [Found]) {
-    found.sort_by(|a, b| b.card.at.cmp(&a.card.at).then_with(|| a.card.key.cmp(&b.card.key)));
+    found.sort_by(|a, b| b.card.at.cmp(&a.card.at).then_with(|| a.card.key().cmp(&b.card.key())));
 }
 
 /// What there is of these kinds and from this time, when somebody asks for nothing else.
-fn newest(shelves: &[&Shelf], readers: &[Searcher], question: &Question) -> Result<Hits> {
-    let mut all: HashMap<String, Found> = HashMap::new();
+async fn newest(shelves: &[&Shelf], question: &Question<'_>) -> Result<Hits> {
     if question.kinds.is_empty() && question.from.is_none() && question.until.is_none() && question.with.is_empty() {
         return Ok(Hits::default());
     }
-    for (n, (shelf, reader)) in shelves.iter().zip(readers).enumerate() {
-        let Some(query) = only(shelf, question) else { continue };
-        let most = TopDocs::with_limit(pieces_for(question));
-        for (_, address) in reader.search(&query, &most.order_by_fast_field::<i64>("at", Order::Desc))? {
-            let card = shelf.card(reader, address)?;
-            let key = format!("{n}/{}", card.key);
-            all.entry(key).or_insert(Found {
-                shelf: n,
-                card,
-                score: 1.0,
-                words: 0.0,
-                meaning: 0.0,
-                is_like_the_others: false,
-            });
+    let each = try_join_all(shelves.iter().map(|shelf| shelf.newest(question, pieces_for(question)))).await?;
+    let mut known = HashSet::new();
+    let mut all = Vec::new();
+    for (shelf, cards) in each.into_iter().enumerate() {
+        for card in cards {
+            if known.insert((shelf, card.key())) {
+                all.push(Found { shelf, card, score: 1.0, words: 0.0, meaning: 0.0, is_like_the_others: false });
+            }
         }
     }
-    let mut all: Vec<Found> = all.into_values().collect();
     by_time(&mut all);
     Ok(page(all, question, &[], &[]))
 }

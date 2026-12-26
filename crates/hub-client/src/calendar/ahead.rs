@@ -2,13 +2,12 @@
 
 use hub_protocol::{Person, calendar::*};
 use jiff::{
-    ToSpan, ZonedDateTime,
+    ToSpan,
     civil::{Date, Time},
 };
 use uuid::Uuid;
 
-use super::time_zone;
-use crate::{Error, Session};
+use crate::{Error, Session, now, time_zone};
 
 /// When somebody turns how old.
 #[derive(Debug, Clone, PartialEq)]
@@ -22,7 +21,7 @@ pub struct Birthday {
 impl Session {
     /// Everything in the next `days`, with the calendars and the people that it belongs to.
     pub async fn ahead(&self, days: i32) -> Result<(Vec<Occurrence>, Vec<Calendar>, Vec<Person>), Error> {
-        let today = ZonedDateTime::now().date();
+        let today = now().date();
         let request = AgendaRequest {
             from: today,
             to: today.saturating_add(days.days()),
@@ -50,7 +49,7 @@ impl Session {
         if calendars.is_empty() {
             return Ok(Vec::new());
         }
-        let today = ZonedDateTime::now().date();
+        let today = now().date();
         let to = today.saturating_add(366.days());
         let request = AgendaRequest { from: today, to, time_zone: time_zone(), calendars };
         let agenda = self.agenda(&request).await?;
@@ -70,7 +69,7 @@ impl Session {
 
     /// Understands `text` as the day somebody was born. `None` if it does not say one.
     pub async fn read_birthday(&self, text: String) -> Result<Option<Date>, Error> {
-        let today = ZonedDateTime::now().date();
+        let today = now().date();
         let now = today.to_datetime(Time::midnight());
         let draft = self.read_event(&ReadText { text, now, time_zone: time_zone(), clock_24: true }).await?;
         // Whatever was not understood is still in the title.

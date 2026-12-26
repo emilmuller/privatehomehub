@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use hub_protocol::Audience;
+use hub_words::cut;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -14,6 +15,9 @@ use crate::finds::CONVERSATIONS;
 const LONGEST: usize = 2000;
 /// Something that the hub can't name still has to be seen, because it could be somebody who gets to see it.
 const UNKNOWN: &str = "an unnamed item";
+
+/// What the lines of a longer text begin with, except for the first one.
+pub const INSIDE: &str = "    ";
 
 /// One line for each thing that is given, such as `Name: Cabin`.
 pub async fn in_words(work: &Work, input: &Value) -> Result<String, Failure> {
@@ -81,7 +85,8 @@ fn said(value: &Value, names: &HashMap<Uuid, String>) -> Option<String> {
         Value::Number(number) => number.to_string(),
         Value::String(text) => match text.parse::<Uuid>() {
             Ok(id) => names.get(&id).map_or(UNKNOWN, String::as_str).to_owned(),
-            Err(_) => text.trim().to_owned(),
+            // Whatever a text says, nobody takes it for a line that the hub wrote.
+            Err(_) => text.trim().lines().collect::<Vec<_>>().join(&format!("\n{INSIDE}")),
         },
         Value::Array(all) => {
             let all: Vec<String> = all.iter().filter_map(|one| said(one, names)).collect();
@@ -95,11 +100,7 @@ fn said(value: &Value, names: &HashMap<Uuid, String>) -> Option<String> {
             all.collect::<Vec<_>>().join(", ")
         }
     };
-    match words.char_indices().nth(LONGEST) {
-        _ if words.is_empty() => None,
-        Some((end, _)) => Some(format!("{}…", &words[..end])),
-        None => Some(words),
-    }
+    (!words.is_empty()).then(|| cut(&words, LONGEST))
 }
 
 #[cfg(test)]

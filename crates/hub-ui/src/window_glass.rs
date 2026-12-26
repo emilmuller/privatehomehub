@@ -294,7 +294,9 @@ mod windows_11 {
                 tracing::warn!("the app ended {ended} times when windows became glass, so they are only blurred");
                 return false;
             }
-            if let Err(error) = fs::write(note, format!("{version}\n").repeat(ended + 1)) {
+            // The first time that somebody opens the app, its folder isn't there yet.
+            let folder = note.parent().map_or(Ok(()), fs::create_dir_all);
+            if let Err(error) = folder.and_then(|()| fs::write(note, format!("{version}\n").repeat(ended + 1))) {
                 tracing::warn!(%error, "nobody would know if the glass of windows ended the app");
             }
             thread::spawn(move || {

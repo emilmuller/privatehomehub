@@ -34,14 +34,14 @@ pub enum How {
 
 impl Change {
     /// What happens to a thing when it is put on this shelf. Ask before it is.
-    pub(crate) fn of(thing: &Thing, shelf: &Shelf, is_known: bool) -> hub_search::Result<Self> {
-        let how = if is_known { How::Different { before: shelf.read(&thing.key)? } } else { How::New };
+    pub(crate) async fn of(thing: &Thing, shelf: &Shelf, is_known: bool) -> hub_search::Result<Self> {
+        let how = if is_known { How::Different { before: shelf.read(&thing.key).await? } } else { How::New };
         Ok(Self { thing: thing.clone(), how })
     }
 
     /// What disappears when this is taken from the shelf. Nothing if it does not stand there.
-    pub(crate) fn end_of(key: &Key, shelf: &Shelf) -> hub_search::Result<Option<Self>> {
-        let Some(name) = shelf.name_of(key)? else { return Ok(None) };
+    pub(crate) async fn end_of(key: &Key, shelf: &Shelf) -> hub_search::Result<Option<Self>> {
+        let Some(name) = shelf.name_of(key).await? else { return Ok(None) };
         let thing = Thing {
             key: key.clone(),
             version: 0,
@@ -56,8 +56,15 @@ impl Change {
         Ok(Some(Self { thing, how: How::Gone }))
     }
 
-    /// Whether anybody hears of it. The AI listens to all news, so what is hidden from it is none.
-    pub(crate) fn is_for_all_ears(&self) -> bool {
-        !self.thing.labels.iter().any(|label| label == HIDDEN)
+    /// Whether anybody hears of it. The AI listens to all news, so what is hidden from it is none. Only that it is gone is,
+    /// without what it was, because the AI could have seen it before.
+    pub(crate) fn for_all_ears(mut self) -> Option<Self> {
+        if self.thing.labels.iter().any(|label| label == HIDDEN) {
+            if self.how != How::Gone {
+                return None;
+            }
+            self.thing.title = String::new();
+        }
+        Some(self)
     }
 }

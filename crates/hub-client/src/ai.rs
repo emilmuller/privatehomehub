@@ -7,8 +7,7 @@ use hub_protocol::{
         Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort, ChooseForUse,
         ChooseLevel, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails, FirstWords, Helper,
         HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask,
-        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
-        SkillVersion, Undone, Website,
+        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
         handling::{Handled, Handling},
     },
@@ -249,7 +248,7 @@ impl Ai {
 
     pub async fn say(&self, conversation: Uuid, text: &str) -> Result<Queued, Error> {
         let content = vec![Content::Text { text: text.into() }];
-        let time_zone = jiff::tz::TimeZone::system().iana_name().map(str::to_owned);
+        let time_zone = Some(time_zone());
         self.send(conversation, &NewMessage { content, time_zone, ..Default::default() }).await
     }
 
@@ -402,24 +401,6 @@ impl Ai {
     /// connection of [`events`](Self::events) ends.
     pub async fn looks_at(&self, conversation: Option<Uuid>) -> Result<(), Error> {
         self.with(Method::PUT, "/in-view", &InView { conversation }).await
-    }
-
-    /// How the AI does things, and how it behaves.
-    pub async fn skills(&self) -> Result<Vec<Skill>, Error> {
-        self.get("/skills").await
-    }
-
-    /// Every version there ever was, newest first.
-    pub async fn skill_history(&self, skill: &SkillName) -> Result<Vec<SkillVersion>, Error> {
-        self.post("/skills/history", skill).await
-    }
-
-    pub async fn skill_go_back(&self, to: &SkillGoBack) -> Result<(), Error> {
-        self.post("/skills/go-back", to).await
-    }
-
-    pub async fn remove_skill(&self, skill: &SkillName) -> Result<(), Error> {
-        self.post("/skills/remove", skill).await
     }
 
     /// Lets the AI put the wikis in order now, the one of this person and the one of the family, instead of waiting until it

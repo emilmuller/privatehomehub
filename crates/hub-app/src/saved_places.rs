@@ -8,37 +8,13 @@ use gpui_kit::{
     App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, Focusable, SharedString, Stateful, Window,
     anchored, div, px, size,
 };
-use hub_client::{
-    Error, Session,
-    protocol::{Location, NewPlace, PlaceShown, SavedPlace, ShowPlace, ShownIn},
-};
+use hub_client::protocol::{Location, NewPlace, SavedPlace};
 use hub_ui::{ActiveStyle, Icon, Picture, StyledText, fitting_icon, floats, in_front, wide};
 
 use crate::{HomePeople, Loaded, keep};
 
 /// What changes when somebody saves a place or chooses where they see it.
 pub const PLACE_TOPICS: &[&str] = &["places", "entities", "place_uses"];
-
-/// The saved places that whoever is signed in sees in the world clock, or in Weather.
-pub async fn places_in(session: Session, what: ShownIn) -> Result<Vec<SavedPlace>, Error> {
-    let mut all = session.saved_places().await?;
-    all.retain(|saved| saved.shown_in.has(what));
-    Ok(all)
-}
-
-/// Shows somewhere on Earth there as well.
-pub async fn show_in(session: Session, place: Location, what: ShownIn) -> Result<PlaceShown, Error> {
-    session.show_location(&ShowPlace { place, shown_in: what }).await
-}
-
-/// Takes that back, as if nobody had done it.
-pub async fn undo_show_in(session: Session, shown: PlaceShown, what: ShownIn) -> Result<(), Error> {
-    let place = shown.place;
-    match shown.is_new {
-        true => session.remove_place(place.id).await,
-        false => session.show_place(place.id, place.shown_in.without(what)).await,
-    }
-}
 
 /// More would hide what the map finds.
 const MOST: usize = 4;

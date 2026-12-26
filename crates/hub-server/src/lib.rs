@@ -15,7 +15,6 @@ mod databases;
 mod diary;
 mod emergency;
 mod erase;
-mod for_home;
 mod hands;
 mod install;
 mod jobs;
@@ -30,6 +29,7 @@ mod programs;
 mod restore;
 mod run;
 mod secrets;
+mod set_up;
 mod space;
 mod start_by_itself;
 mod throttle;
@@ -81,7 +81,7 @@ use hub_protocol::{
     ai::{Absence, Autonomy},
     normalize_username,
     notices::{Thing, ThingKind},
-    wiki::Topic,
+    wiki::{Topic, WikiSuggestion},
 };
 use hub_screens::{Screens, Things};
 use hub_skills::Skills;
@@ -91,7 +91,7 @@ use hub_updates::Updates;
 use hub_vault::{Vault, VaultError};
 use hub_weather::{NightSky, WeatherService};
 use hub_web::Gate;
-use hub_wiki::{SharedPages, Wikis};
+use hub_wiki::{Ask, SharedPages, Wikis};
 use jiff::{SignedDuration, Timestamp};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -109,7 +109,7 @@ pub use trial::{Trouble, first_questions};
 
 use across::ThroughContacts;
 use app::{About, App};
-use away::Away;
+use away::{Away, Behind};
 use databases::Databases;
 use diary::{HomeDiary, PhotoJudge};
 use jobs::{CrashNotices, Crashes, Jobs};
@@ -150,6 +150,7 @@ pub struct Hub {
     away: Away,
     chat_ai: ChatAi,
     live: Live,
+    journal: Journal,
     databases: Databases,
     inside: Arc<Inside>,
     restore: Arc<Restore>,
@@ -219,7 +220,9 @@ impl Hub {
         let from_others = hub_blobs::Folder { path: data.join("cache/from-other-homes") };
         let from_others = hub_blobs::PlaceConfig::Folder(from_others);
         let from_others = hub_blobs::Store::open(&from_others, data.join("uploads")).await?;
-        let index = Index::new(data.join("index"));
+        // What earlier versions kept outside of PostgreSQL to search in.
+        let _ = tokio::fs::remove_dir_all(data.join("index")).await;
+        let index = Index::new();
         let models = config.models.clone().unwrap_or_else(|| data.join("models"));
         let ties = Ties::open(databases.contacts.clone()).await?;
         let contacts = Contacts::new(databases.home.clone(), databases.private_homes.clone(), ties);
@@ -242,6 +245,7 @@ impl Hub {
             },
             index.clone(),
             live.clone(),
+            journal.clone(),
             era.id,
         )
         .await?;
@@ -291,6 +295,7 @@ impl Hub {
             homes.clone(),
             live.clone(),
             libraries.clone(),
+            journal.clone(),
         );
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
@@ -327,6 +332,7 @@ impl Hub {
             databases: databases.accounts.clone(),
             private_homes: databases.private_homes.clone(),
             live: live.clone(),
+            journal: journal.clone(),
             only_public_web: !config.allow_local_web,
             browser_folder: data.join("browser"),
             calendar_providers: calendar_providers.clone(),
@@ -429,6 +435,7 @@ impl Hub {
             (calendar_providers, contacts.ties().clone()),
             outside_accounts.clone(),
             live.clone(),
+            journal.clone(),
         );
 
         let papers = Papers::new(
@@ -554,6 +561,7 @@ impl Hub {
         notices.add(plugins.clone());
         notices.add(weather.clone());
         notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
+        notices.add(set_up::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         notices.add(emergency::EmergencyRequests { vault: databases.vault.clone(), home: databases.home.clone() });
         notices.add(hub_backup::Watch { backups: backups.clone(), vault: databases.vault.clone() });
         let crashes = Crashes::new(live.clone());
@@ -646,7 +654,6 @@ impl Hub {
         fronts.add(screens.clone());
         fronts.add(files.clone());
         fronts.add(posts.clone());
-        fronts.add(for_home::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         resting.iter().for_each(|(user, _)| sources.set_resting(*user, true));
         // Last, because it leaves out what the others tell about.
@@ -751,7 +758,6 @@ impl Hub {
             None => programs::write_shape(&data)?,
         }
         restore::is_proven(&data)?;
-        index.take_away_others(&audiences).await;
         homes.opens(between_homes, about_this_hub);
         homes.offers(vec![
             Arc::new(calendars.clone()),
@@ -763,7 +769,7 @@ impl Hub {
             Arc::new(SharedPages { wikis: wikis.clone(), home: databases.home.clone() }),
         ]);
         agents.give_hands(inside.clone());
-        away.start(router.clone()).await?;
+        away.start(Behind { door: router.clone(), for_browsers: passkeys::for_browsers(&app) }).await?;
         let service = router.into_make_service_with_connect_info::<SocketAddr>();
         let handle = Handle::new();
         let tls = RustlsConfig::from_config(tls);
@@ -786,7 +792,12 @@ impl Hub {
         let mut first_jobs = Jobs::new(&crashes);
         first_jobs.keep(
             "Storage and backup",
-            (databases.home.clone(), databases.restore_points.clone(), databases.private_homes.clone(), journal),
+            (
+                databases.home.clone(),
+                databases.restore_points.clone(),
+                databases.private_homes.clone(),
+                journal.clone(),
+            ),
             |(home, points, private, journal)| {
                 automatic_restore_points(PrivateHome { home, restore_points: points }, private, journal)
             },
@@ -848,6 +859,7 @@ impl Hub {
             away,
             chat_ai,
             live,
+            journal,
             databases,
             inside,
             restore,
@@ -899,6 +911,7 @@ impl Hub {
         self.away.stop().await;
         let served = self.server.await?.and(self.outside.await?);
         self.wikis.close().await;
+        self.journal.finish().await;
         self.databases.close().await?;
         served.context("the web server stopped with an error")
     }
@@ -981,6 +994,9 @@ struct MailHandler {
     wikis: Wikis,
 }
 
+/// Of an address that the hub puts into a sentence.
+const LONGEST_ADDRESS: usize = 100;
+
 impl MailHandler {
     async fn owner(&self, user: Uuid) -> anyhow::Result<(Uuid, Uuid)> {
         let owner = self.vault.owners().await?.into_iter().find(|(known, _)| *known == user);
@@ -1030,6 +1046,27 @@ impl hub_mail::Handler for MailHandler {
         Box::pin(async move {
             let (user, person) = self.owner(user).await?;
             self.agents.marked(user, person, &mails, is_read).await
+        })
+    }
+
+    fn wants_unread(&self, user: Uuid, mailbox: Uuid, address: String) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            // Whoever sends mail chooses the address, and a real one has no room for more than that.
+            let is_plain = |c: char| c.is_alphanumeric() || ".-_+@".contains(c);
+            if address.len() > LONGEST_ADDRESS || !address.chars().all(is_plain) {
+                return Ok(());
+            }
+            let (user, person) = self.owner(user).await?;
+            let question = format!(
+                "You marked several emails from {address} as unread again. Do you want the assistant to leave them unread?"
+            );
+            let instruction = WikiSuggestion {
+                applies_to: Topic::mail_account(mailbox).into(),
+                text: format!("Leave emails from {address} unread."),
+            };
+            let ask = Ask { question, instruction: Some(instruction), private: true, ..Ask::default() };
+            self.wikis.of(Audience::Private, user, person).await?.ask(&ask).await?;
+            Ok(())
         })
     }
 

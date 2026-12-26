@@ -60,6 +60,10 @@ pub struct ComputerCall {
     /// Whether it only gets to reach that folder, because nobody was asked. Only for what runs programs.
     #[serde(default)]
     pub in_sandbox: bool,
+    /// Another folder there, which somebody has allowed for this call. The path in the input is complete then. Only for
+    /// the tools for files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elsewhere: Option<String>,
     pub name: String,
     pub input: Value,
 }
@@ -98,12 +102,22 @@ pub struct ComputerResult {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AboutComputer {
+    /// The same for everything that runs on this computer, whoever is signed in to the hub there. It says nothing else.
+    /// Empty when the computer doesn't say.
+    pub machine: String,
     /// Such as `macOS 26.2`.
     pub system: String,
     /// What commands run in there, such as `Git Bash`.
     pub shell: String,
     /// Programs for making things, such as `Xcode 26.2`.
     pub programs: Vec<String>,
+    /// Such as `Apple M4 Max`. Empty when it doesn't say.
+    pub processor: String,
+    pub cores: usize,
+    /// In bytes.
+    pub memory: u64,
+    /// Such as `NVIDIA GeForce RTX 5090`. Only those that aren't a part of the processor.
+    pub graphics: Vec<String>,
     /// Whether Python can run there in a way that it only reaches the folder of its conversation. Nobody has to allow that.
     pub has_sandbox: bool,
     /// Whether commands can run there in a sandbox as well. They reach the folder, installed programs, and the places
@@ -115,6 +129,22 @@ pub struct AboutComputer {
     /// Whether the person has allowed on this computer that their other devices use it: choose folders there, and say how
     /// much the AI may do in them.
     pub is_shared: bool,
+}
+
+impl AboutComputer {
+    /// How strong it is, such as `Apple M4 Max with 16 cores, 64 GB of memory`.
+    pub fn strength(&self) -> Option<String> {
+        const GB: u64 = 1024 * 1024 * 1024;
+        let processor = match (self.processor.as_str(), self.cores) {
+            (_, 0) => return None,
+            ("", cores) => format!("{cores} cores"),
+            (processor, cores) => format!("{processor} with {cores} cores"),
+        };
+        // The system keeps a little of it for itself, and people know the size that they bought.
+        let memory = format!("{} GB of memory", (self.memory + GB / 2) / GB);
+        let parts = [processor, memory].into_iter().chain(self.graphics.iter().cloned());
+        Some(parts.collect::<Vec<_>>().join(", "))
+    }
 }
 
 /// One of the person's computers.
@@ -132,6 +162,38 @@ pub struct KnownComputer {
     pub is_on: bool,
     pub last_seen_at: Timestamp,
     pub about: AboutComputer,
+}
+
+impl KnownComputer {
+    /// Whether both are one computer. It can be there twice: it runs the app and the helper, or somebody signed in there
+    /// again without having signed out before.
+    pub fn is_same_computer(&self, other: &Self) -> bool {
+        match (self.about.machine.as_str(), other.about.machine.as_str()) {
+            // One of them was there last with an app that didn't say it yet.
+            ("", _) | (_, "") => {
+                self.name.to_lowercase() == other.name.to_lowercase() && self.platform == other.platform
+            }
+            (one, other) => one == other,
+        }
+    }
+
+    /// Each computer once. Of those that are one, the one for which `is_first` holds counts, or else the first that is on.
+    pub fn each_once(known: &[Self], is_first: impl Fn(Uuid) -> bool) -> Vec<&Self> {
+        let mut all: Vec<_> = known.iter().collect();
+        all.sort_by_key(|computer| (!is_first(computer.id), !computer.is_on));
+        let (mut each, mut seen): (Vec<&Self>, Vec<&Self>) = Default::default();
+        for computer in all {
+            let is_new = !seen.iter().any(|known| known.is_same_computer(computer));
+            if is_new {
+                each.push(computer);
+            }
+            // Two computers can have the same name, so one that is only known by its name says nothing about the others.
+            if is_new || !computer.about.machine.is_empty() {
+                seen.push(computer);
+            }
+        }
+        each
+    }
 }
 
 /// What an app can ask one of the person's computers for. The AI cannot, it has its [calls](ComputerCall).
@@ -175,7 +237,14 @@ pub enum Ask {
     /// Puts a file into a folder. Answered with what it is called there.
     AddFile { folder: String, name: String, data: Bytes },
     /// Gets a file from the hub, however large, and puts it into a folder. Answered with what it is called there.
-    Fetch { folder: String, name: String, parcel: Uuid },
+    Fetch {
+        folder: String,
+        /// The way from there to where it goes, such as `Weekly menu/scripts`. Folders that are missing are made.
+        #[serde(default)]
+        within: String,
+        name: String,
+        parcel: Uuid,
+    },
     /// Says what the hub has to know about a file before it takes it. Answered with a [`FileKnown`].
     Measure { folder: String, path: String },
     /// Sends a file to the hub, however large. Answered with nothing.
@@ -277,4 +346,36 @@ pub enum Undone {
     Done(Vec<String>),
     /// Somebody has changed these since. Nothing was touched.
     ChangedSince(Vec<String>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_computer_is_there_once() {
+        let computer = |id, name: &str, machine: &str, is_on| KnownComputer {
+            id: Uuid::from_u128(id),
+            name: name.into(),
+            platform: "windows".into(),
+            is_helper: false,
+            is_on,
+            last_seen_at: Timestamp::UNIX_EPOCH,
+            about: AboutComputer { machine: machine.into(), ..Default::default() },
+        };
+        let known = [
+            // From before somebody signed in again, with an app that didn't say yet which computer it is on.
+            computer(1, "Emil-stationary", "", false),
+            computer(2, "Emil-stationary", "a", true),
+            // Renamed since then.
+            computer(3, "The big one", "a", false),
+            computer(4, "Emil-stationary", "b", false),
+        ];
+        let ids = |first| {
+            let each = KnownComputer::each_once(&known, |id| id == Uuid::from_u128(first));
+            each.iter().map(|computer| computer.id.as_u128()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(0), [2, 4]);
+        assert_eq!(ids(3), [3, 4]);
+    }
 }

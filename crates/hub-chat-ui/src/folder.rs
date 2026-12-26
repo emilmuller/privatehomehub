@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Pixels, Window, div, px};
 use hub_client::protocol::ai::Computer;
 use hub_ui::{Beside, Button, Icon};
+use hub_views::conversation::begin::{STARTERS_IN_EMPTY_FOLDER, STARTERS_IN_FOLDER};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
@@ -137,37 +138,13 @@ impl Page {
 
     /// Something to begin with, which can be said with a click.
     pub(crate) fn things_to_make(&self, computer: &Computer, cx: &mut Context<Self>) -> AnyElement {
-        const NEW: [(Icon, &str, &str); 4] = [
-            (Icon::Globe, "Web page", "Make a beautiful web page. Ask me first what it's about and who it's for."),
-            (Icon::Play, "Game", "Make a small game that we can play here. Suggest three ideas first."),
-            (Icon::Settings, "Tool", "Make a small program that saves me time. Ask me which tasks I repeat often."),
-            (
-                Icon::Named("gift"),
-                "Surprise me",
-                "Make something small and fun that I wouldn't expect, and show it to me.",
-            ),
-        ];
-        const THERE: [(Icon, &str, &str); 4] = [
-            (Icon::Book, "Explain this project", "Explain what this project does, how it's built and how to run it."),
-            (Icon::Play, "Run it", "Run this project, and tell me how to open it."),
-            (
-                Icon::Search,
-                "Find bugs",
-                "Look for bugs in this project. Show me the most important ones before you change anything.",
-            ),
-            (
-                Icon::Idea,
-                "Suggest improvements",
-                "What would improve this project most? Suggest a few things, the best one first.",
-            ),
-        ];
         // Nothing was said about it, so whether there are files decides.
         let ideas = match Workplace::of(computer, cx).is_empty() {
-            Some(true) => &NEW[..],
-            Some(false) => &THERE[..],
+            Some(true) => &STARTERS_IN_EMPTY_FOLDER[..],
+            Some(false) => &STARTERS_IN_FOLDER[..],
             None => &[],
         };
-        let ideas = ideas.iter().map(|(icon, name, words)| self.idea(*icon, name, words, cx)).collect::<Vec<_>>();
+        let ideas = ideas.iter().map(|starter| self.idea(starter, cx)).collect::<Vec<_>>();
         div().flex().flex_wrap().gap(px(8.)).children(ideas).into_any_element()
     }
 }

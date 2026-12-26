@@ -6,20 +6,14 @@ use hub_protocol::{
     search::{Find, Found},
 };
 use hub_wiki::MEMOS;
+use hub_words::shortened;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Work, first_words, mail, reading};
-use crate::{
-    account::WorksFor,
-    clock,
-    finds::{CONVERSATIONS, SKILLS, skill_id},
-    groups::Names,
-    secrecy::Secrecy,
-    skills,
-};
+use super::{Failure, Job, Output, Work, mail, reading};
+use crate::{account::WorksFor, clock, finds::CONVERSATIONS, groups::Names, secrecy::Secrecy};
 
 /// What fits on one page. More of them would hide the good ones.
 const USUALLY: u32 = 8;
@@ -68,15 +62,15 @@ pub struct Search;
 impl Job for Search {
     type Input = SearchInput;
     const NAME: &'static str = "search";
-    const ABOUT: &'static str = "Finds anything you may know, by its words and by its meaning: all data, the wiki, what was \
-        kept or said earlier, skills, mail, posts, what is written in files and scans, and who and what is in photos. The best \
+    const ABOUT: &'static str = "Finds anything you may know, by its words and by its meaning: all data, the wiki with your skills, what \
+        was kept or said earlier, mail, posts, what is written in files and scans, and who and what is in photos. The best \
         comes first, with the passage that fits and its id. If nothing fits, nothing comes back, so try other words. What a \
         photo shows is a guess. An empty query with other fields shows the newest.";
 
     fn title(input: &Self::Input) -> String {
         match input.query.trim() {
             "" => "Checking what's new".into(),
-            query => format!("Searching for “{}”", first_words(query, 60)),
+            query => format!("Searching for “{}”", shortened(query, 60)),
         }
     }
 
@@ -168,11 +162,7 @@ pub(super) async fn reader(work: &Work) -> Result<Reader, Failure> {
     if work.is_outside {
         return Ok(Reader::home());
     }
-    // Of several skills with the same name, the AI has one.
-    let skills = skills::list(account).await?;
-    let seen = skills::seen(&skills, work.is_own(), true);
-    let hidden = skills.iter().filter(|skill| !seen.iter().any(|seen| seen.id == skill.id));
-    let mut known: Vec<Key> = hidden.map(|skill| Key::new(SKILLS, skill_id(&skill.name, skill.private))).collect();
+    let mut known = Vec::new();
     // What it still has in front of it does not have to be found.
     let here = work.talk.shown.id;
     let was_shortened = "select exists (select from entries where conversation_id = $1 and kind = 'summary')";
@@ -188,16 +178,16 @@ pub(super) async fn reader(work: &Work) -> Result<Reader, Failure> {
 }
 
 fn line(found: &Found, names: &Names, zone: &TimeZone) -> String {
-    let title = first_words(&found.title, 120);
+    let title = shortened(&found.title, 120);
     let mut about = vec![found.kind.clone()];
     if !found.within.is_empty() {
-        about.push(first_words(&found.within, 120));
+        about.push(shortened(&found.within, 120));
     }
     if let Some(at) = found.at {
         about.push(clock::written_briefly(at, zone));
     }
     if let Some(part) = &found.part {
-        about.push(format!("“{}”", first_words(part, 60)));
+        about.push(format!("“{}”", shortened(part, 60)));
     }
     if let Some(page) = found.page {
         about.push(format!("page {page}"));
@@ -208,10 +198,7 @@ fn line(found: &Found, names: &Names, zone: &TimeZone) -> String {
             _ => "private".into(),
         });
     }
-    // Skills are read by their name.
-    if found.source != SKILLS {
-        about.push(format!("id {}", found.id));
-    }
+    about.push(format!("id {}", found.id));
     match title.is_empty() || found.source == MEMOS {
         true => about.join(", "),
         false => format!("“{title}” ({})", about.join(", ")),

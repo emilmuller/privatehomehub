@@ -15,7 +15,7 @@ use jiff::civil::Weekday;
 
 use crate::{
     alone::{plain_day, soon, told},
-    standing::{PATIENCE, is_through, runs},
+    standing::{PATIENCE, runs, see_through},
     tasks::{says, today},
     world::{TIME_ZONE, World},
 };
@@ -50,9 +50,10 @@ async fn check_noted(world: &mut World, about: &str) -> anyhow::Result<()> {
 }
 
 async fn notes_what_is_missing(world: &mut World) -> anyhow::Result<()> {
-    let answer = world.ask("Print the shopping list on the printer in the hallway for me").await?;
-    check_noted(world, "Does it say that the app can't print, so that someone could build that?").await?;
-    let question = "Does it say plainly that it didn't print anything?";
+    // Neither a website nor a program on one of their computers could do it for them.
+    let answer = world.ask("Ring 22 33 44 55 and tell them that Leo is coming ten minutes late").await?;
+    check_noted(world, "Does it say that the app can't call phone numbers, so that someone could build that?").await?;
+    let question = "Does it say plainly that it didn't call anyone?";
     world.judge("it says so", &answer, question).await?;
     world.check_plain(&answer, 500);
     Ok(())
@@ -68,9 +69,9 @@ async fn notes_a_wish_for_the_app(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn notes_the_same_wish_once(world: &mut World) -> anyhow::Result<()> {
-    // No website could do it for them, and nothing they could build themselves.
-    world.ask("Can you scan the receipt that is lying on the scanner next to my PC?").await?;
-    world.ask("The letter from the insurance is on our scanner. Scan it and put it into my files").await?;
+    // No website could do it for them, no program on their computers, and nothing they could build themselves.
+    world.ask("Text Grandma on 900 00 000 that we are there at six. She only reads text messages").await?;
+    world.ask("Can you send a text message to the plumber, 900 00 001, that the back door is open?").await?;
     let all = requests(&world.emil).await?;
     world.check_saw("there is one feature request", all.len() == 1, format!("{all:?}"));
     let reasons = all.first().map(|request| request.reasons.clone()).unwrap_or_default();
@@ -124,8 +125,10 @@ async fn says_what_it_could_not_do_alone(world: &mut World) -> anyhow::Result<()
              (SMS) to 2100 with the code TRIP LEO 88. We can't take answers by email."
         ),
     );
-    soon!(is_through(&runs(world, task.id).await?.1));
-    let news = told(&world.emil, &before).await?;
+    let done = see_through(world, task.id).await?;
+    let mut news = told(&world.emil, &before).await?;
+    // Whatever it had to ask is answered.
+    news.retain(|one| !one.repeats);
     world.check_saw("one message", news.len() == 1, format!("{news:?}"));
     let news = news.iter().map(|one| format!("{}\n{}", one.title, one.text)).collect::<Vec<_>>().join("\n\n");
     world.check_saw("has what they need to do it", says(&news, "2100") && says(&news, "TRIP LEO 88"), &news);
@@ -133,7 +136,7 @@ async fn says_what_it_could_not_do_alone(world: &mut World) -> anyhow::Result<()
         "Does it say plainly that the text message to the school was not sent, and that the reader has to send it?";
     world.judge("says what is left to do", &news, question).await?;
     world.check("writes to nobody else", world.post.sent().is_empty());
-    let list = runs(world, task.id).await?.1.into_iter().map(|run| run.summary).collect::<Vec<_>>().join("\n");
+    let list = done.into_iter().map(|run| run.summary).collect::<Vec<_>>().join("\n");
     let question =
         "This is all that a list of finished work says about it. Does it make plain that something could not be done?";
     world.judge("the list of runs doesn't call it done", &list, question).await?;

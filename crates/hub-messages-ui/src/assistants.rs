@@ -1,13 +1,16 @@
 //! Draws the assistants in a chat, see [`hub_views::chat`]: who they are, and the buttons to let them in or not.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, FontWeight, Pixels, div, linear_color_stop, linear_gradient, px};
+use gpui_kit::{AnyElement, App, Div, Pixels, div, linear_color_stop, linear_gradient, px};
 use hub_app::HomeAssistant;
 use hub_client::{
     messenger::{ChatView, Wish},
     protocol::HubKey,
 };
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Kind, Mood, StyledText, colors_of, glass, motion::Appears, on_off};
+use hub_ui::{
+    ActiveStyle, AssistantIcon, Button, FORM_PICTURE, FormGroup, Kind, Mood, StyledText, colors_of, form_item, glass,
+    motion::Appears, on_off,
+};
 use hub_views::chat::{self, Assistant, BETWEEN_HOMES, Request};
 use uuid::Uuid;
 
@@ -72,40 +75,20 @@ pub fn list(chat: &ChatView, cx: &App) -> AnyElement {
         };
         row(index, &assistant, cx).child(control)
     });
-    card(rows.collect(), Some(LATER), cx)
+    card(rows.collect(), Some(LATER))
 }
 
 /// The assistant of a home, for a list of them.
 pub fn row(index: usize, assistant: &Assistant, cx: &App) -> Div {
-    let style = cx.style();
-    let face = ai_face(index as u64, assistant.elsewhere.as_deref(), px(36.), Default::default(), cx);
-    let name = div().text_body(&style).font_weight(FontWeight::MEDIUM).truncate().child(assistant.label.clone());
-    let words = div().text_caption(&style).text_color(style.colors.text_secondary).child(assistant.words.clone());
-    div()
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .child(div().flex_none().when(!assistant.is_included, |this| this.opacity(0.45)).child(face))
-        .child(div().flex_1().min_w_0().child(name).child(words))
+    let face = ai_face(index as u64, assistant.elsewhere.as_deref(), FORM_PICTURE, Default::default(), cx);
+    let face = div().flex_none().when(!assistant.is_included, |this| this.opacity(0.45)).child(face);
+    form_item(face, assistant.label.clone(), assistant.words.clone(), cx)
 }
 
 /// `more` comes after what is the same everywhere.
-pub fn card(rows: Vec<Div>, more: Option<&str>, cx: &App) -> AnyElement {
-    let style = cx.style();
-    let c = &style.colors;
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(14.))
-        .p(px(16.))
-        .rounded(px(18.))
-        .bg(c.subtle_hover)
-        .border_1()
-        .border_color(c.divider)
-        .child(div().text_strong(&style).child("Assistants"))
-        .children(rows)
-        .child(div().text_note(&style).child([BETWEEN_HOMES].into_iter().chain(more).collect::<Vec<_>>().join(" ")))
-        .into_any_element()
+pub fn card(rows: Vec<Div>, more: Option<&str>) -> AnyElement {
+    let words = [BETWEEN_HOMES].into_iter().chain(more).collect::<Vec<_>>().join(" ");
+    FormGroup::new().title("Assistants").children(rows).note(words).into_any_element()
 }
 
 /// The assistants that wait for a yes from this home, each with what a yes means.

@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -26,7 +26,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    about::{programs, system},
+    about::{Strength, machine, programs, strength, system},
     calls::{self, Calls, Earlier, Letter, only_looks},
     commands::{Commands, Happened},
     folders::Folders,
@@ -73,6 +73,8 @@ pub struct Hands {
     /// Counts what began and ended.
     changes: watch::Sender<u64>,
     is_busy: watch::Sender<bool>,
+    /// Another computer than this one, see [`Self::stand_for`].
+    stands_for: OnceLock<String>,
 }
 
 impl Hands {
@@ -101,7 +103,13 @@ impl Hands {
             is_there: Notify::new(),
             changes: watch::Sender::default(),
             is_busy: watch::Sender::default(),
+            stands_for: OnceLock::new(),
         })
+    }
+
+    /// Lets these hands stand for another computer than the one they are on, so that a test can have several.
+    pub fn stand_for(&self, machine: &str) {
+        let _ = self.stands_for.set(machine.into());
     }
 
     /// Works for as long as it is polled, and returns when this computer is signed out. Whoever drops it stops everything
@@ -207,8 +215,8 @@ impl Hands {
     async fn answer_from_afar(&self, ask: Ask) -> Result<Value, String> {
         let (worker, folders) = (&self.worker, &self.tools.folders);
         match ask {
-            Ask::Fetch { folder, name, parcel } => {
-                parcels::fetch(worker, folders, &folder, &name, parcel).await.map(Value::String)
+            Ask::Fetch { folder, within, name, parcel } => {
+                parcels::fetch(worker, folders, &folder, &within, &name, parcel).await.map(Value::String)
             }
             Ask::Send { folder, path, parcel } => {
                 parcels::send(worker, folders, &folder, &path, parcel).await.map(|()| Value::Null)
@@ -220,7 +228,9 @@ impl Hands {
     /// Tells the hub what this computer is, and takes on what waits for it.
     async fn is_ready(self: &Arc<Self>) {
         let folders = &self.tools.folders;
-        let programs = tokio::task::spawn_blocking(programs).await.unwrap_or_default();
+        // The first time, this starts programs that tell it.
+        let looked = tokio::task::spawn_blocking(|| (machine(), programs(), strength().clone()));
+        let (machine, programs, Strength { processor, cores, memory, graphics }) = looked.await.unwrap_or_default();
         let running = {
             let taken = lock(&self.taken);
             taken.working.keys().chain(taken.done.keys()).copied().collect()
@@ -229,9 +239,14 @@ impl Hands {
             running,
             commands: self.tools.commands.running(),
             about: AboutComputer {
+                machine: self.stands_for.get().cloned().unwrap_or(machine),
                 system: system().into(),
                 shell: hub_shell::shell_name().into(),
                 programs,
+                processor,
+                cores,
+                memory,
+                graphics,
                 has_sandbox: hub_sandbox::is_possible(),
                 has_sandbox_for_commands: hub_shell::has_sandbox(),
                 is_for_every_chat: folders.is_for_every_chat(),

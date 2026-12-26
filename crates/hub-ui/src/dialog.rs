@@ -12,8 +12,8 @@ use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Pose,
-    Role, SharedString, Size, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId, WindowKind,
-    WindowOptions, actions, canvas, deferred, div, point, posed, px, size,
+    Role, SharedString, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId,
+    WindowKind, WindowOptions, actions, canvas, div, point, posed, px, size,
 };
 
 use crate::{
@@ -22,6 +22,7 @@ use crate::{
     frame::{Says, drag_area},
     glide::glides,
     ground::ground,
+    in_front::foremost,
     motion::DIMS,
     smooth::{limit_to_come, take_to_come},
     style::Follows,
@@ -167,7 +168,7 @@ pub(crate) fn waiting_veil(window: &Window, cx: &App) -> Option<AnyElement> {
     });
     // This one stays, so that the veil has something to leave from.
     let place = div().id("waiting").absolute().inset_0().children(veil);
-    Some(deferred(place).with_priority(3).into_any_element())
+    Some(foremost(place, 3).into_any_element())
 }
 
 /// Opens a dialog. The window it belongs to waits until it is closed.
@@ -216,6 +217,12 @@ pub fn open_one_beside<A: Into<Asked>>(
         make(window, cx)
     };
     open(title.into(), width, Look::Beside, make, window, cx);
+}
+
+/// Says how high a dialog gets before it opens for the first time. Without that, there is only sure to be room for one of a
+/// usual height, because it opens where whatever it belongs to is and stays there.
+pub fn expect_height(title: impl Into<SharedString>, height: Pixels, cx: &mut App) {
+    cx.default_global::<Heights>().0.entry(title.into()).or_insert(height);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -326,6 +333,7 @@ struct DialogWindow {
     /// Whether it was measured and can be seen.
     is_shown: Rc<Cell<bool>>,
     _follows: Follows,
+    _returns: Subscription,
 }
 
 impl DialogWindow {
@@ -339,7 +347,9 @@ impl DialogWindow {
     ) -> Self {
         let here = cx.focus_handle();
         window.focus(focus.as_ref().unwrap_or(&here), cx);
-        Self { title, look, view, here, is_shown: Rc::default(), _follows: Style::follow_system(window, cx) }
+        // What had it may be gone after the first step. Without it, Escape would not be heard.
+        let _returns = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.here, cx));
+        Self { title, look, view, here, is_shown: Rc::default(), _follows: Style::follow_system(window, cx), _returns }
     }
 }
 
@@ -441,17 +451,24 @@ impl Render for DialogWindow {
     }
 }
 
+/// The title, the buttons and a line that says what went wrong.
+pub const AROUND_DIALOG: Pixels = px(170.);
+
 /// How much room there is for what a dialog asks: as wide as it is, and as high as the screen lets it grow.
 pub fn dialog_room(window: &Window, cx: &App) -> Size<Pixels> {
-    // The title, the buttons and a line that says what went wrong.
-    let height = most(window, cx) - px(170.);
+    let height = most(window, cx) - AROUND_DIALOG;
     let line = if cfg!(any(target_os = "windows", target_os = "macos")) { px(0.) } else { px(1.) };
     size(window.viewport_size().width - (SIDE + line) * 2., height)
 }
 
 /// What a dialog asks. Scrolls if the screen is too small for it, so that the buttons under it always stay in view.
 pub fn dialog_content(content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
-    let most = dialog_room(window, cx).height;
+    dialog_content_above(px(0.), content, window, cx)
+}
+
+/// The same if something else stays in view under it besides the buttons, which is this high.
+pub fn dialog_content_above(under: Pixels, content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
+    let most = dialog_room(window, cx).height - under;
     // What still opens in there makes the window no higher than this.
     let limit = canvas(move |bounds, _, _| limit_to_come(most - bounds.size.height), |_, (), _, _| ());
     // Rings around whatever has the focus need a little room at the sides.
@@ -669,7 +686,14 @@ impl Render for Sure {
             .gap(px(8.))
             // The words begin where the round ends of the buttons are full.
             .child(div().px(px(7.)).text_strong(&style).child(self.title.clone()))
-            .child(div().px(px(7.)).text_body(&style).child(self.words.clone()))
+            // A long list scrolls, so that the buttons stay in sight.
+            .child(
+                div()
+                    .id("words")
+                    .max_h(px(360.))
+                    .scrolls()
+                    .child(div().px(px(7.)).text_body(&style).child(self.words.clone())),
+            )
             .children(never_again.map(|is_on| {
                 let turn = Rc::new(cx.listener(|this, is_on: &bool, _, cx| {
                     this.never_again = Some(*is_on);

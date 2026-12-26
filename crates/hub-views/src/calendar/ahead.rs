@@ -1,6 +1,11 @@
 //! What is on next: over the calendar, on the page of a person, on Home and in the widget.
 
-use hub_protocol::{Audience, Person, calendar::*};
+use hub_protocol::{
+    Audience, Person,
+    calendar::*,
+    notices::{Thing, ThingKind},
+    to_dos::Source,
+};
 use hub_words::{Region, planned_day};
 use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -59,6 +64,43 @@ pub fn soon(occurrence: &Occurrence, now: &ZonedDateTime, region: &Region) -> St
     if is_long { day } else { format!("{day} {}", region.time(starts.time())) }
 }
 
+/// What a row of a widget says about an event besides its name.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Beside {
+    /// Below the name.
+    pub below: String,
+    /// At the end of the row, if there is room for it.
+    pub end: Option<String>,
+}
+
+impl Beside {
+    /// `day` is the one that it is on, if nothing above the row says so. Without room `has_end` is false, and then the
+    /// time is below the name too.
+    pub fn of(found: &Found, day: Option<Date>, has_end: bool, now: &ZonedDateTime, region: &Region) -> Self {
+        let Found { occurrence, title, .. } = found;
+        let clock = |at: Timestamp| region.time(now.time_zone().to_datetime(at).time());
+        let is_long = is_bar(occurrence);
+        let is_on = !is_long && occurrence.starts_at <= now.timestamp();
+        let time = match () {
+            () if is_long => "All day".to_owned(),
+            () if is_on => "Now".to_owned(),
+            () => clock(occurrence.starts_at),
+        };
+        // Where a private one is would tell what it is.
+        let place = occurrence.location.lines().next().filter(|place| !place.is_empty() && !is_on);
+        let place = place.filter(|_| *title == occurrence.title).map(str::to_owned);
+        if !has_end {
+            let when = if day.is_some() { soon(occurrence, now, region) } else { time };
+            let place = place.filter(|_| day.is_none());
+            let below = [Some(when), place].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
+            return Self { below, end: None };
+        }
+        let until = (!is_long && done(occurrence).is_none()).then(|| format!("Until {}", clock(occurrence.ends_at)));
+        let below = day.map(|day| near(day, now.date())).or(place).or(until).unwrap_or_default();
+        Self { below, end: Some(time) }
+    }
+}
+
 pub struct Known {
     pub occurrences: Vec<Occurrence>,
     pub calendars: Vec<Calendar>,
@@ -115,12 +157,8 @@ pub fn date(occurrence: &Occurrence, now: &ZonedDateTime) -> Date {
 }
 
 /// What is on now or comes, the first thing first. Things that take whole days are the last of their day.
-pub fn ahead<'a>(known: &'a Known, now: &ZonedDateTime, without_tasks: bool) -> Vec<&'a Occurrence> {
-    let is_left = |it: &Occurrence| match done(it) {
-        Some(is_done) => !is_done && !without_tasks,
-        None => true,
-    };
-    let counts = |it: &&Occurrence| is_ahead(it, now.timestamp()) && is_left(it);
+pub fn ahead<'a>(known: &'a Known, now: &ZonedDateTime) -> Vec<&'a Occurrence> {
+    let counts = |it: &&Occurrence| is_ahead(it, now.timestamp()) && done(it) != Some(true);
     let mut ahead: Vec<&Occurrence> = known.occurrences.iter().filter(counts).collect();
     ahead.sort_by_key(|it| (date(it, now), is_bar(it), it.starts_at));
     ahead
@@ -194,6 +232,22 @@ pub fn done(occurrence: &Occurrence) -> Option<bool> {
         Look::Task { done } => Some(done),
         _ => None,
     }
+}
+
+/// The event, or one of its days, for a task that is about it. `None` for what isn't an event of this home, such as the
+/// moon, or what is something to do already.
+pub fn source_of(occurrence: &Occurrence, calendars: &[Calendar]) -> Option<Source> {
+    if done(occurrence).is_some() {
+        return None;
+    }
+    let event = occurrence.event?;
+    let calendar = calendars.iter().find(|calendar| calendar.id == occurrence.calendar)?;
+    let day = occurrence.original.map(|original| format!("@{}", original.date())).unwrap_or_default();
+    Some(Source {
+        thing: Thing::new(ThingKind::Event, format!("{event}{day}")),
+        title: occurrence.title.clone(),
+        audience: occurrence.audience.unwrap_or(calendar.audience),
+    })
 }
 
 /// The screen that fills this calendar, if one does.
@@ -289,13 +343,37 @@ pub mod tests {
     #[test]
     fn what_is_far_away_waits() {
         let known = known();
-        let titles = |most, without_tasks| {
-            let found = coming(&known, &ahead(&known, &now(), without_tasks), &now(), most);
+        let titles = |most| {
+            let found = coming(&known, &ahead(&known, &now()), &now(), most);
             found.into_iter().map(|found| found.title).collect::<Vec<_>>()
         };
-        assert_eq!(titles(1, false), ["Dentist"]);
-        assert_eq!(titles(9, false), ["Dentist", "Chore", "Football"]);
-        assert_eq!(titles(9, true), ["Dentist", "Football"], "there is a list for the others");
+        assert_eq!(titles(1), ["Dentist"]);
+        assert_eq!(titles(9), ["Dentist", "Chore", "Football"]);
+    }
+
+    #[test]
+    fn a_row_says_the_day_with_and_without_room_at_its_end() {
+        let region = Region::from_locale("nb-NO");
+        let known = known();
+        let row = |start: &str, end: &str, place: &str, has_end| {
+            let it = Occurrence { location: place.into(), ..event(start, end) };
+            let day = Some(date(&it, &now())).filter(|day| *day != now().date());
+            let Beside { below, end } = Beside::of(&details(&known, it), day, has_end, &now(), &region);
+            (below, end.unwrap_or_default())
+        };
+        let said = |below: &str, end: &str| (below.to_owned(), end.to_owned());
+        let today = |has_end| row("2026-12-22T14:00:00Z", "2026-12-22T15:00:00Z", "Main Street 2\nOslo", has_end);
+        assert_eq!(today(true), said("Main Street 2", "14:00"));
+        assert_eq!(today(false), said("14:00  ·  Main Street 2", ""));
+        let tomorrow = |has_end| row("2026-12-23T14:00:00Z", "2026-12-23T15:00:00Z", "Main Street 2", has_end);
+        assert_eq!(tomorrow(true), said("Tomorrow", "14:00"));
+        assert_eq!(tomorrow(false), said("Tomorrow 14:00", ""));
+        let friday = |has_end| row("2026-12-25T08:00:00Z", "2026-12-25T09:00:00Z", "", has_end);
+        assert_eq!(friday(true), said("Friday", "08:00"));
+        assert_eq!(friday(false), said("Friday 08:00", ""));
+        let is_on = |has_end| row("2026-12-22T08:00:00Z", "2026-12-22T10:00:00Z", "Main Street 2", has_end);
+        assert_eq!(is_on(true), said("Until 10:00", "Now"));
+        assert_eq!(is_on(false), said("Now", ""));
     }
 
     #[test]
@@ -316,8 +394,9 @@ pub mod tests {
     #[test]
     fn days_without_anything_are_left_out() {
         let known = known();
-        let days = by_day(&known, &ahead(&known, &now(), true), &now());
+        let days = by_day(&known, &ahead(&known, &now()), &now());
         let seen: Vec<(String, usize)> = days.iter().map(|day| (day.date.to_string(), day.found.len())).collect();
-        assert_eq!(seen, [("2026-12-22".into(), 1), ("2026-12-24".into(), 1), ("2027-01-22".into(), 1)]);
+        let expected = [("2026-12-22", 1), ("2026-12-23", 1), ("2026-12-24", 1), ("2027-01-22", 1)];
+        assert_eq!(seen, expected.map(|(date, count)| (date.to_owned(), count)));
     }
 }

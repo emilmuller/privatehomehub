@@ -16,6 +16,7 @@ use hub_protocol::{
     Audience,
     ai::{AiEvent, ConversationKind, GroupWatch, Schedule, ScheduleChange, TaskRun, Watch, When},
 };
+use hub_words::shortened;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{FromRow, PgConnection, types::Json};
@@ -316,7 +317,7 @@ pub async fn give_away(
     let row = row.context("There is no such task any more")?;
     let mut tx = account.books.pool.begin().await?;
     let brief = Brief { secrecy, ..row.brief() };
-    let title = tools::first_words(title, 100);
+    let title = shortened(title, 100);
     let text = format!(
         "Take care of this one thing. The rest is done elsewhere.\n{what}\n\nThis note only says what it is about. How you do \
          it is up to you, and to what is said above."

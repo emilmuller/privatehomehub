@@ -24,7 +24,7 @@ use hub_client::{
     Session,
     protocol::{
         Audience,
-        contacts::{Contact, Contacts, ImportContacts, ImportedContacts},
+        contacts::{Contact, Contacts, ImportContacts},
         homes::CONTACTS,
         search::Named,
         wiki::WikiCard,
@@ -34,10 +34,11 @@ use hub_day_ui::{Today, noticed_by};
 use hub_files_ui::{Shown, photos_of};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Chosen, Edge, Field, FormGroup, Icon, Kind, ListKey, ListKeys, Notice,
-    Order, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, chosen_bar, empty_page, form_row, high, list_room,
-    list_title, main_row, menu, motion::Appears, on_page, open_menu, page_width, pt, screen, screen_about, shortcut,
-    side, smooth, with_bar,
+    Order, PAGE_EDGE, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, chosen_bar, empty_page, form_row, high,
+    list_room, list_title, main_row, menu, motion::Appears, on_page, open_menu, page_width, pt, screen, screen_about,
+    shortcut, side, smooth, with_bar,
 };
+use hub_views::people::{imported, relation};
 use uuid::Uuid;
 
 use super::{
@@ -184,7 +185,7 @@ impl ContactsPage {
             let _ = this.update(cx, |this, cx| {
                 this.is_importing = false;
                 match answer {
-                    Ok(counts) => this.imported = Some(what_came(counts).into()),
+                    Ok(counts) => this.imported = Some(imported(counts).into()),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
@@ -199,7 +200,7 @@ impl ContactsPage {
         let words = self.search.read(cx).value().trim().to_lowercase();
         let Some(all) = self.all.ready() else { return Vec::new() };
         let fits = |contact: &&Contact| {
-            let relation = ways::relation(contact.id, all).unwrap_or_default();
+            let relation = relation(contact.id, all).unwrap_or_default();
             relation.to_lowercase().contains(&words) || contact.words().to_lowercase().contains(&words)
         };
         all.contacts.iter().filter(fits).cloned().collect()
@@ -318,7 +319,7 @@ impl ContactsPage {
             .rounded_full()
             .border_2()
             .border_color(c.accent)
-            .bg(if is_chosen { c.accent } else { c.flyout })
+            .bg(if is_chosen { c.accent_ground } else { c.flyout })
             .child(Icon::Check.size(px(16.)).text_color(if is_chosen { c.on_accent } else { c.accent_text }))
             .when(!is_chosen, |this| this.opacity(0.).group_hover("face", |this| this.opacity(1.)));
         div()
@@ -516,19 +517,23 @@ impl ContactsPage {
         let delete = Button::icon_only("delete", Icon::Delete, "Delete")
             .on_click(move |_, _, cx| delete(vec![left.clone()], cx));
         let toolbar = toolbar.right(share).right(edit).right(delete);
-        let page = div()
-            .id(("contact", contact.id.as_u64_pair().1))
-            .track_focus(&self.page)
-            .size_full()
-            .scrolls()
-            .child(div().max_w(px(600.)).mx_auto().px(px(24.)).pt(px(8.)).pb(px(36.)).child(self.details(contact, cx)))
-            .appears(ElementId::Uuid(contact.id));
+        let page =
+            div().id(("contact", contact.id.as_u64_pair().1)).track_focus(&self.page).size_full().scrolls().child(
+                div()
+                    .max_w(px(600.))
+                    .mx_auto()
+                    .px(PAGE_EDGE)
+                    .pt(px(8.))
+                    .pb(px(36.))
+                    .child(self.details(contact, cx))
+                    .appears(ElementId::Uuid(contact.id)),
+            );
         screen_about(Some(contact.id), &contact.name, toolbar, page, cx).into_any_element()
     }
 
     /// What somebody is to whoever looks.
     fn relation(&self, contact: Uuid) -> Option<String> {
-        ways::relation(contact, self.all.ready()?)
+        relation(contact, self.all.ready()?)
     }
 
     /// Everything about one of them.
@@ -616,13 +621,6 @@ impl ContactsPage {
 
 fn picture(contact: &Contact, size: f32) -> Avatar {
     Avatar::new(contact.name.clone()).of(contact.id).size(px(size))
-}
-
-fn what_came(ImportedContacts { added, updated, known }: ImportedContacts) -> String {
-    let some = [(added, "added"), (updated, "updated"), (known, "unchanged")];
-    let some = some.into_iter().filter(|(number, _)| *number > 0);
-    let words: Vec<_> = some.map(|(number, what)| format!("{number} {what}")).collect();
-    format!("Contacts imported: {}", words.join(", "))
 }
 
 fn add_button() -> Button {

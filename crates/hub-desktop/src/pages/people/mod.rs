@@ -40,7 +40,10 @@ use hub_ui::{
     high, home_sign, list_room, motion::Appears, open_menu, options, page_width, screen, side, side_heading, side_icon,
     side_title, smooth, switch, with_list,
 };
-use hub_views::chat::Friend;
+use hub_views::{
+    chat::{Friend, first_name},
+    people::is_young,
+};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -118,11 +121,6 @@ const LIST_WIDTH: f32 = 220.;
 
 /// A birthday is worth a word from this many days before.
 const SOON: i32 = 30;
-
-/// What to call somebody whose whole name is this.
-fn first_name(name: &str) -> &str {
-    name.split_whitespace().next().unwrap_or(name)
-}
 
 /// Adds somebody, with the day they were born if `born` says one. `None` if it says something else.
 async fn add(session: &Session, name: &str, born: String) -> Result<Option<(Person, Option<Date>)>, Error> {
@@ -406,7 +404,8 @@ impl People {
                 match answer {
                     Ok(Some((person, born))) => {
                         this.asks = false;
-                        this.invites = invites.then(|| (person.id, born.is_some_and(person::is_young)));
+                        this.invites = invites
+                            .then(|| (person.id, born.is_some_and(|born| is_young(born, ZonedDateTime::now().date()))));
                         this.go(Here::Person(person.id), cx);
                     }
                     Ok(None) => this.trouble = Some(care::NO_DAY.into()),

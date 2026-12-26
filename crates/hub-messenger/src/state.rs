@@ -493,7 +493,13 @@ mod tests {
         });
         let family = Circle { id: Uuid::new_v4(), ..Circle::of(Vec::new()) };
         let fits = |chat: Uuid, kind: ChatKind, members: &[&Member], of: Option<Uuid>| {
-            let of = of.map(|id| HomeGroup { home: OURS, id, changed: Timestamp::UNIX_EPOCH, waiting: Vec::new() });
+            let of = of.map(|id| HomeGroup {
+                home: OURS,
+                id,
+                changed: Timestamp::UNIX_EPOCH,
+                waiting: Vec::new(),
+                newer: More::default(),
+            });
             let state = ChatState { kind, group: of, ..group(members.iter().copied().cloned().collect()) };
             state.is_what_its_id_says(chat, bob.address, &contacts, std::slice::from_ref(&family))
         };

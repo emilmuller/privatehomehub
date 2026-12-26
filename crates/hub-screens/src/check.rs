@@ -32,6 +32,8 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
             compare(&value["parts"], &serde_json::to_value(&look.parts).unwrap_or_default(), "", &mut doubts);
         }
         let mut look = look;
+        // Only the hub asks this.
+        look.asks = None;
         drawings(&look.parts)?;
         programs(&mut look.parts)?;
         Ok(look)
@@ -43,6 +45,11 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
             Err(problem) => Err(ScreenError::Broken(format!("What it adds to {words}: {problem}"))),
         });
         additions.push(looks.collect::<std::result::Result<Vec<_>, _>>()?);
+    }
+    let mut on_widgets = Vec::new();
+    for (name, value) in &seen.on_widgets {
+        let look = one(value).map_err(|problem| ScreenError::Broken(format!("The widget {name}: {problem}")))?;
+        on_widgets.push((name.clone(), look));
     }
     for value in seen.looks {
         let mut look = one(&value).map_err(ScreenError::Broken)?;
@@ -58,7 +65,8 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     }
     if doubt {
         doubts.extend(seen.doubts);
-        doubts.extend(looks.iter().flat_map(|look| hub_snapshot::unread(&look.parts)));
+        let all = looks.iter().chain(on_widgets.iter().map(|(_, look)| look));
+        doubts.extend(all.flat_map(|look| hub_snapshot::unread(&look.parts)));
     }
     doubts.extend(seen.missing.iter().map(|id| format!("There is no event, photo, file or device {id} here")));
     doubts.sort();
@@ -70,8 +78,12 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     let dated = dated.map_err(|error| ScreenError::Broken(format!("calendar: {error}")))?.unwrap_or_default();
     let noticed = seen.noticed.map(serde_json::from_value).transpose();
     let noticed = noticed.map_err(|error| ScreenError::Broken(format!("notices: {error}")))?.unwrap_or_default();
+    let offers = seen.offers.map(serde_json::from_value).transpose();
+    let offers = offers.map_err(|error| ScreenError::Broken(format!("widgets: {error}")))?.unwrap_or_default();
     Ok(Result {
         looks,
+        offers,
+        on_widgets,
         glance,
         dated,
         noticed,

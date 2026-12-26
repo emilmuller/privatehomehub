@@ -1,10 +1,4 @@
-use std::{
-    any::Any,
-    cmp::Ordering,
-    collections::HashMap,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{any::Any, cmp::Ordering, collections::HashMap, rc::Rc, time::Duration};
 
 use crate::{
     ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, Scrolls, Sign, Style, StyledText,
@@ -16,7 +10,6 @@ use crate::{
     knob::{Holds as _, held, knob},
     motion::{Appears, TINT},
     on_desktop::is_on_desktop,
-    on_photo::as_made,
     page_width, region, search_key,
     style::{high, wide},
 };
@@ -32,6 +25,7 @@ use gpui_kit::{
     Toggled, WeakEntity, Window, WindowId, anchored, canvas, div, outline, point, posed, px, relative, size,
 };
 use uuid::Uuid;
+use web_time::Instant;
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -308,18 +302,51 @@ pub fn menu(
 
 /// The list of a [`menu`] inside a [`flyout`], for one that stays after something was picked: because several can be, or
 /// because it asks something next.
-pub fn options(options: &[Picked], on_pick: impl Fn(usize, &mut Window, &mut App) + 'static, cx: &App) -> Div {
-    let style = cx.style();
-    let on_pick = Rc::new(on_pick);
-    let has_checks = options.iter().any(|option| option.chosen);
-    let rows = options.iter().enumerate().map(|(index, option)| {
-        let on_pick = on_pick.clone();
-        menu_row(("option", index), option, false, has_checks, option.chosen, index > 0 && option.divided, &style)
-            .hover(|this| this.bg(style.colors.subtle_hover))
-            .on_click(move |_, window, cx| on_pick(index, window, cx))
-    });
+pub fn options(options: &[Picked], on_pick: impl Fn(usize, &mut Window, &mut App) + 'static, _: &App) -> Div {
     // The rows have room of their own around their words.
-    div().flex().flex_col().mx(px(-10.)).children(rows.collect::<Vec<_>>())
+    div().mx(px(-10.)).child(MenuRows::new(options.to_vec(), on_pick))
+}
+
+/// Only the rows of a [`menu`], for a list on glass that has something else above it. The one under the pointer lights up
+/// as in every menu.
+#[derive(IntoElement)]
+pub struct MenuRows {
+    options: Vec<Picked>,
+    on_pick: OnPick,
+}
+
+impl MenuRows {
+    pub fn new(options: Vec<Picked>, on_pick: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        Self { options, on_pick: Rc::new(on_pick) }
+    }
+}
+
+impl RenderOnce for MenuRows {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        // There can be several lists on the same glass, with other things in them.
+        let name = self.options.first().map(|option| option.text.clone()).unwrap_or_default();
+        let here = window.use_keyed_state((ElementId::from("menu-rows"), name), cx, |_, _| None::<usize>);
+        let has_checks = self.options.iter().any(|option| option.chosen);
+        let rows = self.options.iter().enumerate().map(|(index, option)| {
+            let (on_pick, is_here, here) = (self.on_pick.clone(), *here.read(cx) == Some(index), here.clone());
+            let parted = index > 0 && option.divided;
+            menu_row(("option", index), option, is_here, has_checks, option.chosen, parted, &style)
+                .on_hover(move |is_over, _, cx| {
+                    here.update(cx, |here, cx| {
+                        match is_over {
+                            true => *here = Some(index),
+                            // The next one may have said it first.
+                            false if *here == Some(index) => *here = None,
+                            false => return,
+                        }
+                        cx.notify();
+                    })
+                })
+                .on_click(move |_, window, cx| on_pick(index, window, cx))
+        });
+        div().flex().flex_col().children(rows.collect::<Vec<_>>())
+    }
 }
 
 /// Opens a list with a click or from the keyboard, in the same layer as the menus of a right click.
@@ -762,7 +789,7 @@ fn list_at(
         Stage::Picked => list,
     };
     // Each one leaves by itself, also when another one opens right after it.
-    let list = as_made(list.fades_out(("menu", turn)), cx);
+    let list = list.fades_out(("menu", turn));
     let at = match *place {
         Place::At(place) | Place::Over { at: place, .. } => anchored().position(place),
         Place::By { target, anchor, .. } => {
@@ -1443,7 +1470,7 @@ impl RenderOnce for Pictured {
             let focus = KeyboardFocus::of(&id, window, cx);
             let note = self.notes.get(index).cloned();
             let dot = div().flex_none().size(px(16.)).rounded_full().map(|this| match picked {
-                true => this.border(px(4.5)).border_color(c.accent).bg(c.on_accent),
+                true => this.border(px(4.5)).border_color(c.accent_ground).bg(c.on_accent),
                 false => this.border_1().border_color(c.text_tertiary),
             });
             let button = div()

@@ -15,9 +15,8 @@ use axum::{
 };
 use hub_connectors::words;
 use hub_home::Entry;
-use hub_protocol::ai::{Content, Conversation, ConversationKind, ConversationState};
+use hub_protocol::ai::{Content, ConversationKind};
 use hub_web::{ApiError, AppUser, Area, OutsideApp};
-use jiff::Timestamp;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
@@ -211,43 +210,8 @@ impl Server {
 
     /// The tools expect a conversation. This one is not written down anywhere, because it happens in the other app.
     fn work(&self) -> Work {
-        let now = Timestamp::now();
-        let shown = Conversation {
-            id: Uuid::nil(),
-            title: String::new(),
-            kind: ConversationKind::Chat,
-            parent: None,
-            state: ConversationState::Working,
-            problem: None,
-            asks: None,
-            model: None,
-            effort: None,
-            project: None,
-            computer: None,
-            calls: vec![],
-            task: None,
-            archived: false,
-            created_at: now,
-            updated_at: now,
-        };
         // Whatever the app writes down may repeat something private it has seen.
-        let mut work = Work::new(
-            self.account.clone(),
-            Talk {
-                source: None,
-                from_outside: false,
-                shown,
-                head: None,
-                secrecy: Secrecy::Own,
-                asks_first: false,
-                for_task: None,
-                about: vec![],
-                used: vec![],
-                is_in_a_folder: false,
-                written_on: None,
-            },
-            Origin::Person,
-        );
+        let mut work = Work::new(self.account.clone(), Talk::elsewhere(Secrecy::Own), Origin::Person);
         work.is_outside = !self.user.private;
         work
     }

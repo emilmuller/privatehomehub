@@ -9,6 +9,7 @@ use hub_client::protocol::ai::{
     computer::{Edit, FileAt, FindIn, FolderAt, NewFile},
     computers::{ComputerResult, Step},
 };
+use hub_words::cut;
 use ignore::{
     WalkBuilder, WalkState,
     overrides::{Override, OverrideBuilder},
@@ -140,13 +141,6 @@ fn is_text(bytes: &[u8]) -> bool {
 
 pub fn short(line: &str) -> String {
     cut(line, LONGEST_LINE)
-}
-
-pub fn cut(line: &str, longest: usize) -> String {
-    match line.char_indices().nth(longest) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line.into(),
-    }
 }
 
 pub fn read(here: &Place, input: &FileAt) -> Outcome {

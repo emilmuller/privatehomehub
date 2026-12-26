@@ -15,7 +15,7 @@ use hub_client::{
     Error,
     protocol::{
         Audience,
-        wiki::{LinePart, WikiCard, WikiPage, WikiSource, WikiValueNow, with_notes},
+        wiki::{AppliesTo, LinePart, WikiCard, WikiPage, WikiSource, WikiValueNow, with_notes},
     },
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -47,8 +47,14 @@ impl Export<'_> {
         for (done, card) in cards.iter().enumerate() {
             self.tell(Part::Wiki, done, cards.len());
             let page = self.session.wiki_page_as_text(card.of, card.id).await?;
-            if let Some(place) = places.of(card.of, card.id) {
-                self.write(to.join(place.path()), markdown(&page, place, &places)).await?;
+            let Some(place) = places.of(card.of, card.id) else { continue };
+            self.write(to.join(place.path()), markdown(&page, place, &places)).await?;
+            // Beside the page, in a folder with its name.
+            for file in &page.files {
+                let mut path = to.join(place.path()).with_extension("");
+                path.extend(file.path.split('/').map(|step| Names::default().folder(step)));
+                let content = self.session.wiki_file(card.of, card.id, &file.path).await?;
+                self.write(path, content).await?;
             }
             pages.push(page);
         }
@@ -191,7 +197,12 @@ fn in_words(page: &WikiPage) -> Vec<&str> {
 
 fn head(page: &WikiPage, names: &[String], in_words: &[&str]) -> String {
     let card = &page.card;
-    let mut head = String::from("---\ntype: Wiki page\n");
+    let kind = match card.applies_to {
+        None => "Wiki page",
+        Some(AppliesTo::WhenItFits) => "Skill",
+        Some(_) => "Instructions",
+    };
+    let mut head = format!("---\ntype: {kind}\n");
     let mut put = |name: &str, value: &str| head += &format!("{name}: {value}\n");
     put("title", &quoted(&card.name));
     if !card.about.is_empty() {
@@ -200,6 +211,16 @@ fn head(page: &WikiPage, names: &[String], in_words: &[&str]) -> String {
     let tags: Vec<String> = card.folder.split('/').filter(|part| !part.is_empty()).map(quoted).collect();
     if !tags.is_empty() {
         put("tags", &format!("[{}]", tags.join(", ")));
+    }
+    if let Some(AppliesTo::Topic(topic)) = &card.applies_to {
+        put("applies_to", &quoted(topic.to_string()));
+    }
+    if let Some(origin) = &page.origin {
+        put("origin", &quoted(&origin.from));
+        put("version", &quoted(&origin.version));
+        if let Some(license) = &origin.license {
+            put("license", &quoted(license));
+        }
     }
     let by = card.changed_by.as_deref().map_or_else(|| ASSISTANT.to_owned(), human);
     put("generated", &format!("{{ by: {}, at: \"{}\" }}", quoted(&by), card.changed_at));
@@ -417,6 +438,8 @@ mod tests {
             text: "Leo [^1]\n\n[^1]: Invoice no. 12 (file)\n[^2]: “Ask him”, Emma Berg\n[^3]: boiler.example\n".into(),
             links: vec![WikiLink { name: "Bills".into(), of: Audience::Private, page: BILL }],
             linked_from: vec![],
+            files: vec![],
+            origin: None,
             values: vec![],
         };
         let wanted = r#"---

@@ -6,12 +6,13 @@
 //! - Words of a stranger give the assistant no rights. A skill can only ask for what the person could do anyway, and
 //!   whatever leaves the hub asks as always.
 //!
-//! [`link`] understands what people paste, [`fetch`] downloads it, [`unpack`] opens archives, and [`read`] finds out what
-//! is in there.
+//! [`link`] understands what people paste, [`fetch`] downloads it, [`unpack`] opens archives, [`read`] finds out what is in
+//! there, and [`picked`] makes pages of it.
 
 mod fetch;
 mod leads;
 mod link;
+mod picked;
 mod read;
 mod routes;
 #[cfg(test)]
@@ -24,9 +25,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use hub_agent_files::rules;
 use hub_connectors::{Connectors, Who, words};
 use hub_internet::{Internet, is_at_home, owner_of};
-use hub_protocol::skills::{FoundSkills, Package};
+use hub_protocol::skills::{FoundSkills, InstructionsOffer, Package};
+use hub_wiki::Brought;
 use url::Url;
 use uuid::Uuid;
 
@@ -74,7 +77,17 @@ struct Opened {
     user: Uuid,
     at: Instant,
     package: Package,
+    placed: Option<Placed>,
+    /// What the file is called that somebody has chosen.
+    file: Option<String>,
     files: Folder,
+}
+
+/// Where in a repository the paths of a package begin.
+struct Placed {
+    at: Repository,
+    branch: Option<String>,
+    folder: String,
 }
 
 impl Opened {
@@ -89,6 +102,7 @@ struct From {
     link: Option<String>,
     publisher: Option<String>,
     version: Option<String>,
+    placed: Option<Placed>,
 }
 
 impl Skills {
@@ -110,7 +124,7 @@ impl Skills {
                 Some(Place::Repository(at)) => Some(self.repository(&at).await?),
                 Some(Place::Web(url)) => fetch::web(self.reach(who, &url)?, &url).await?.map(|(link, contents)| {
                     let publisher = owner_of(&link);
-                    (From { link: Some(link), publisher, version: None }, contents)
+                    (From { link: Some(link), publisher, ..From::default() }, contents)
                 }),
                 None => {
                     let leads = self.0.leads.find(&self.0.internet, text).await;
@@ -137,7 +151,9 @@ impl Skills {
         let link = at.link(fetched.branch.as_deref(), &fetched.within);
         let publisher = format!("{} on {}", at.owner(), at.site.name());
         let version = fetched.contents.version.take().or(fetched.commit.map(|commit| commit.chars().take(7).collect()));
-        Ok((From { link: Some(link), publisher: Some(publisher), version }, fetched.contents))
+        let folder = read::begins(&fetched.within, &fetched.contents).to_owned();
+        let placed = Some(Placed { at: at.clone(), branch: fetched.branch, folder });
+        Ok((From { link: Some(link), publisher: Some(publisher), version, placed }, fetched.contents))
     }
 
     /// Opens a file that somebody has chosen.
@@ -164,9 +180,23 @@ impl Skills {
         Ok(std::str::from_utf8(bytes).ok().filter(|text| !text.contains('\0')).map(str::to_owned))
     }
 
+    /// Everything that somebody has picked, as pages of a wiki.
+    fn picked(&self, who: Who, id: Uuid, paths: &[String]) -> Result<Vec<Brought>, Error> {
+        picked::picked(&*self.opened(who, id)?, paths)
+    }
+
     /// `file` is the name of the file that somebody has chosen.
     fn keep(&self, who: Who, file: &str, from: From, contents: Contents) -> Result<Package, Error> {
-        let Contents { name, about, version, skills, instructions, servers, left_out, files } = contents;
+        let Contents { name, about, version, skills, mut instructions, servers, left_out, files } = contents;
+        if let Some(placed) = &from.placed {
+            let project = placed.at.name.rsplit('/').next().unwrap_or(&placed.at.name);
+            let is_named_like_others = |one: &&mut InstructionsOffer| {
+                rules::has_common_name(&one.path) && one.name == read::name_for_people(&one.path)
+            };
+            for one in instructions.iter_mut().filter(is_named_like_others) {
+                one.name = format!("{} ({})", words(project), read::name_of(&one.path));
+            }
+        }
         if skills.is_empty() && instructions.is_empty() && servers.is_empty() {
             let nothing = "There are no skills or instructions in there";
             return Err(Error::Invalid(match left_out.is_empty() {
@@ -200,7 +230,14 @@ impl Skills {
             servers: self.0.connectors.offers(who, servers),
             left_out,
         };
-        let opened = Opened { user: who.user, at: Instant::now(), package: package.clone(), files };
+        let opened = Opened {
+            user: who.user,
+            at: Instant::now(),
+            package: package.clone(),
+            placed: from.placed,
+            file: Some(file.to_owned()).filter(|file| !file.is_empty()),
+            files,
+        };
         let mut all = self.all();
         all.insert(package.id, Arc::new(opened));
         make_room(&mut all, package.id);

@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Hsla, Pixels, Role, SharedString, Toggled, Window, div, px};
+use gpui_kit::{App, Div, ElementId, Hsla, Pixels, Role, SharedString, Toggled, Window, div, px};
 
-use crate::{ActiveStyle, Cheer, Icon, cheer, focus::KeyboardFocus};
+use crate::{ActiveStyle, Cheer, Icon, Style, cheer, focus::KeyboardFocus};
 
 type OnTick = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
@@ -39,7 +39,7 @@ impl Tick {
 
     /// The plain one of a form, for what somebody only says yes to. Nothing gets done, so there are no sparks.
     pub fn square(mut self) -> Self {
-        (self.size, self.is_square) = (px(16.), true);
+        (self.size, self.is_square) = (CHECK_BOX, true);
         self
     }
 
@@ -70,22 +70,34 @@ impl Tick {
     }
 }
 
+const CHECK_BOX: Pixels = px(16.);
+const CHECK_BOX_CORNER: Pixels = px(4.5);
+
+/// How the square one looks, for a row that is clicked as a whole.
+pub(crate) fn check_box(is_on: bool, style: &Style) -> Div {
+    let c = &style.colors;
+    let mark = div().flex().flex_none().items_center().justify_center().size(CHECK_BOX).rounded(CHECK_BOX_CORNER);
+    match is_on {
+        true => mark.bg(c.accent_ground).child(Icon::Check.size(CHECK_BOX * 0.65).text_color(c.on_accent)),
+        false => mark.bg(c.control_hover),
+    }
+}
+
 impl RenderOnce for Tick {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let (on, size, c) = (self.on, self.size, &style.colors);
-        let light = if self.is_square { c.accent_ground } else { c.accent };
-        let (edge, light, ink) = self.colors.unwrap_or((c.text_disabled, light, c.on_accent));
+        let (edge, light, ink) = self.colors.unwrap_or((c.text_disabled, c.accent_ground, c.on_accent));
         // Small ones have a finer edge, and need less room around them to be easy to hit.
         let (line, room) = if size < px(20.) { (1.5, size * 0.3) } else { (1.6, size * 0.3) };
         let ticked = window.use_keyed_state((self.id.clone(), "ticked"), cx, |_, _| 0_usize);
         let times = if on && !self.is_square { *ticked.read(cx) } else { 0 };
-        let corner = if self.is_square { px(4.5) } else { size / 2. };
+        let corner = if self.is_square { CHECK_BOX_CORNER } else { size / 2. };
         let round = div().relative().flex().items_center().justify_center().size(size).rounded(corner);
         let round = match on {
+            _ if self.is_square => check_box(on, &style),
             true => round.bg(light).child(Icon::Check.size(size * 0.65).text_color(ink)),
-            false if self.is_square => round.bg(c.control_hover),
             false => round.border(px(line)).border_color(edge),
         };
         div()

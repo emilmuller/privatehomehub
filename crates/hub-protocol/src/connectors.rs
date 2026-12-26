@@ -159,6 +159,9 @@ pub enum ConnectorState {
     /// The hub tries again by itself.
     Trouble {
         reason: String,
+        /// What the server or the connection said itself. It can be anything.
+        #[serde(default)]
+        details: Option<String>,
     },
     #[serde(other)]
     Unknown,
@@ -247,6 +250,9 @@ pub enum ConnectorSignInStep {
         site: String,
         /// What to enter there as the address to go back to.
         go_back_to: String,
+        /// The page of the service where somebody does that, if the hub knows it.
+        #[serde(default)]
+        page: Option<String>,
     },
 }
 

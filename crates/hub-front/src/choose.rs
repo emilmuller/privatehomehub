@@ -16,9 +16,9 @@ pub const MOST: usize = 4;
 /// So many rows a pane with things to do has room for.
 const TO_DO: usize = 3;
 
-/// Whether somebody can do something about it. All of those share one pane, one below the other.
+/// Whether somebody can do something about it. All of those share one widget, one below the other.
 fn is_to_do(thing: &HomeThing) -> bool {
-    matches!(thing.kind, HomeKind::Notice | HomeKind::SetUp)
+    thing.kind == HomeKind::Notice
 }
 
 /// How many panes these take. The summary of the day has none, because it is the headline.
@@ -219,6 +219,8 @@ impl Table {
         let mut placed: Vec<HomePlaced> = Vec::new();
         let place = |offer: &Offer, size: Option<HomeSize>, why: &str, by: ChosenBy| {
             let size = size.filter(|size| offer.sizes.contains(size));
+            // The widgets of the app also have sizes that nobody would choose for them.
+            let size = self.wish(offer).size.filter(|_| !offer.is_behind()).or(size);
             HomePlaced {
                 thing: offer.thing.clone(),
                 name: offer.name.clone(),

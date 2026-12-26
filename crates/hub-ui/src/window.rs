@@ -1,9 +1,4 @@
-use std::{
-    collections::HashSet,
-    rc::Rc,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::{collections::HashSet, rc::Rc, sync::OnceLock, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -12,7 +7,7 @@ use gpui_kit::{
     WindowDecorations, WindowId, WindowOptions, div, point, px, rgb, white,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText, style::lend};
+use crate::{ActiveStyle, Icon, Platform, Style, StyledText};
 
 /// Takes away the shadow that Windows puts around the whole of a window, also where nothing is drawn. For small ones that
 /// float on the screen and draw a shadow of their own.
@@ -370,18 +365,11 @@ pub fn window_options() -> WindowOptions {
 #[derive(IntoElement, Default)]
 pub struct TitleBar {
     children: Vec<AnyElement>,
-    in_the_dark: bool,
 }
 
 impl TitleBar {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// For the top of something that is always dark, such as a photo that fills the window.
-    pub fn in_the_dark(mut self) -> Self {
-        self.in_the_dark = true;
-        self
     }
 }
 
@@ -393,11 +381,8 @@ impl ParentElement for TitleBar {
 
 impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let mut style = Style::clone(&cx.style());
-        if self.in_the_dark {
-            style.colors = style.colors.on_photo();
-        }
-        let buttons = lend(&Arc::new(style.clone()), cx, |cx| window_buttons(window, cx));
+        let style = cx.style();
+        let buttons = window_buttons(window, cx);
         div()
             .id("title-bar")
             .relative()
@@ -583,7 +568,8 @@ pub(crate) fn close_button(window: &Window, cx: &App) -> Option<impl IntoElement
 /// As Windows draws them, and as high as the row that they are in.
 fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     let style = cx.style();
-    if style.platform == Platform::MacOs {
+    // A tab in a browser has none of these.
+    if style.platform == Platform::MacOs || cfg!(target_family = "wasm") {
         return None;
     }
     let c = &style.colors;

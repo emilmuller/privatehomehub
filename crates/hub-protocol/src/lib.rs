@@ -58,6 +58,7 @@ pub mod skills;
 pub mod sky;
 pub mod sources;
 mod storage;
+pub mod tables;
 mod talk;
 pub mod to_dos;
 pub mod updates;
@@ -66,7 +67,7 @@ pub mod wiki;
 pub mod wiki_data;
 
 pub use audience::{Audience, Circle, DeletedCircle, EditCircle, KEEP_DELETED_CIRCLES, NewCircle, NoAudience};
-pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};
+pub use away::{AWAY, FromAnywhere, NewWay, Place, RemoteAccess, WayHome};
 pub use bytes::Bytes;
 pub use edit::{Crop, Edit, MOST_TILT};
 pub use era::{Era, PastEra};

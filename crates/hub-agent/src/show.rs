@@ -2,13 +2,15 @@
 
 use hub_ai::{Lookup, LookupKind, Part, Stop};
 use hub_protocol::ai::{
-    AiPart, Call, Content, Effects, Entry as Shown, EntryBody, WaitsFor, computer::FileChange, record::Record,
+    AiPart, Call, Content, Conversation, Effects, Entry as Shown, EntryBody, WaitsFor, computer::FileChange,
+    record::Record,
 };
+use hub_words::shortened;
 use jiff::Timestamp;
 
 use crate::{
     books::{Body, Entry, Extras, StoredCall},
-    hidden, tasks, tools,
+    hidden, tasks, tools, work,
 };
 
 const HELPER: &str = "Helper “";
@@ -45,6 +47,7 @@ const IS_DUE: &str = "” is due.\n";
 
 const ARRIVED: &str = "This has arrived: “";
 
+const PRESSED: &str = "A button was used in “";
 const GIVEN: &str = "They have given you a task, in their own words: “";
 const REWORDED: &str = "They have changed the words of your task to: “";
 const END_OF_WORDS: &str = "”\n\n";
@@ -61,14 +64,20 @@ pub fn nothing_changed() -> String {
 }
 
 /// Goes before what the AI should do about it.
-pub const NOT_NOTED: &str =
-    "This answer says that something can't be done here, but no feature request was added for it.";
+pub const NOT_NOTED: &str = "Something can't be done here, but no feature request was added for it.";
 
-/// How the AI hears that it left out to write down what is missing.
-pub fn not_noted(is_run: bool) -> String {
-    let then = match is_run {
-        true => "Do not notify them again. Then end with your sentence for the list once more.",
-        false => {
+/// How the AI hears that it left out to write down what is missing. `was_told` is whether a run has notified the person.
+pub fn not_noted(is_run: bool, was_told: bool) -> String {
+    let then = match (is_run, was_told) {
+        (true, true) => {
+            "Do not notify them again. Then end with your sentence for the list once more, and begin it with what did not work."
+        }
+        (true, false) => {
+            "They do not know about it yet, and nobody reads what you say here. So tell them with notify what you could not \
+             do, what stopped you and what they can do now, also if you have left them a to-do or a note. Then end with your \
+             sentence for the list once more, and begin it with what did not work."
+        }
+        (false, _) => {
             "Then say in one short sentence that it is noted. If nothing would have to be built for it, say in one sentence \
              what they can do instead. Leave out everything that you have already said."
         }
@@ -78,6 +87,20 @@ pub fn not_noted(is_run: bool) -> String {
         tools::FEATURES,
         tools::REQUEST_FEATURE
     )
+}
+
+/// Whether the hub tells the AI something about its last answer there.
+pub fn is_remark(text: &str) -> bool {
+    [NOTHING_CHANGED, NOT_NOTED].iter().any(|remark| text.starts_with(remark))
+}
+
+/// Goes before the task of a helper. It would not know otherwise that nothing else of its work is seen.
+const HELPS: &str = "[You do this as the helper of another assistant. It only gets your last answer and nothing else that you \
+write, so put everything that it asks for into that one answer.]\n\n";
+
+/// How a helper hears what it should do.
+pub fn helps(task: &str) -> String {
+    format!("{HELPS}{task}")
 }
 
 /// How the AI hears that it has something to do now. `about` is everything that it needs to know.
@@ -95,6 +118,11 @@ pub fn given(words: &str, orders: &str) -> String {
     format!("{GIVEN}{words}{END_OF_WORDS}{orders}")
 }
 
+/// Somebody has pressed something of the AI, and this is what it did with the app.
+pub fn pressed(name: &str, what: &str) -> String {
+    format!("{PRESSED}{name}{END_OF_WORDS}{what}")
+}
+
 /// The same for a task that it has already.
 pub fn reworded(words: &str, orders: &str) -> String {
     format!("{REWORDED}{words}{END_OF_WORDS}{orders}")
@@ -108,6 +136,7 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
     {
         return EntryBody::Person { content: vec![Content::Text { text: words.into() }] };
     }
+    let text = text.strip_prefix(HELPS).unwrap_or(text);
     let folded = |headline: String, rest: &str| EntryBody::Notice {
         text: headline,
         report: Some(hidden::text(rest)),
@@ -118,6 +147,9 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
     }
     if let Some((what, about)) = text.strip_prefix(ARRIVED).and_then(|text| text.split_once(END_OF_WORDS)) {
         return folded(what.into(), about);
+    }
+    if let Some((name, what)) = text.strip_prefix(PRESSED).and_then(|text| text.split_once(END_OF_WORDS)) {
+        return folded(format!("{PRESSED}{name}”"), what);
     }
     if let Some(helper) = text.strip_prefix(HELPER)
         && let Some((headline, report)) = helper.split_once(".\n\n")
@@ -147,12 +179,12 @@ pub fn reason(text: &str) -> Option<String> {
         let news =
             news.lines().next().filter(|line| !line.starts_with("It is time.")).map(|line| line.trim_end_matches(':'));
         return Some(match news.filter(|news| !news.is_empty()) {
-            Some(news) => format!("Task “{title}”: {}", tools::first_words(&hidden::text(news), 200)),
+            Some(news) => format!("Task “{title}”: {}", shortened(&hidden::text(news), 200)),
             None => format!("Task “{title}”, at the time it is set to"),
         });
     }
     match notice(text, &Effects::default()) {
-        EntryBody::Notice { text, .. } => Some(tools::first_words(&text, 200)),
+        EntryBody::Notice { text, .. } => Some(shortened(&text, 200)),
         // Their own words, for a task that they have just written.
         _ => Some("You asked".into()),
     }
@@ -190,6 +222,7 @@ pub fn result(call: &str, output: &str, failed: bool, extras: &Extras) -> EntryB
         pictures: extras.pictures.clone(),
         changes: changes.map(|change| FileChange { diff: hidden::text(&change.diff), ..change.clone() }).collect(),
         changed_on: extras.changed_on.clone(),
+        ran_on: extras.ran_on.clone(),
         paper: extras.paper,
         record: hidden::record(&extras.record),
         sent: extras.sent.clone(),
@@ -230,7 +263,7 @@ fn part(part: &Part) -> AiPart {
 }
 
 /// A call that is not finished. It runs when it does not wait for a person.
-pub fn call(call: &StoredCall, waits_for: Option<WaitsFor>, record: Record) -> Call {
+pub fn call(talk: &Conversation, call: &StoredCall, waits_for: Option<WaitsFor>, record: Record) -> Call {
     let is_running = matches!(waits_for, None | Some(WaitsFor::Computer { .. }));
     Call {
         id: call.id,
@@ -238,6 +271,7 @@ pub fn call(call: &StoredCall, waits_for: Option<WaitsFor>, record: Record) -> C
         call: call.call.id.clone(),
         name: call.call.name.clone(),
         title: hidden::text(&tools::title(&call.call.name, &call.call.input)),
+        runs_on: work::runs_on(talk, call, waits_for.as_ref()),
         waits_for,
         // The caller may only just have started it.
         began_at: is_running.then(|| call.began_at.unwrap_or_else(Timestamp::now)),

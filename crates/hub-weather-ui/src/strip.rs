@@ -8,18 +8,11 @@ use gpui_kit::{
     App, Background, Bounds, FontWeight, Hsla, PathBuilder, Pixels, Point, Window, canvas, div, linear_color_stop,
     linear_gradient, point, px, white,
 };
-use hub_client::protocol::weather::SunDay;
-use hub_dates::sun_on;
 use hub_ui::{ActiveStyle, StyledText, high, region};
-use hub_views::weather;
-use jiff::{Timestamp, tz::TimeZone};
+use hub_views::weather::{self, HOUR, Step, Track, seconds};
+use jiff::tz::TimeZone;
 
-use crate::{
-    front::arrow,
-    lines, notes,
-    track::{HOUR, Step, Track, seconds, timestamp},
-    words,
-};
+use crate::{front::arrow, lines, notes, words};
 
 /// How high the curve can go, and how high the bars.
 const CURVE: f32 = 58.;
@@ -68,7 +61,7 @@ pub fn draw(
     let steps = track.between(left - HOUR, right + HOUR);
     let scale = Scale::of(track.steps.iter().map(|step| step.hour.temperature));
 
-    let shades = nights(track, (left, right), zone, place).into_iter().map(|Range { start: from, end: to }| {
+    let shades = track.nights((left, right), zone, place).into_iter().map(|Range { start: from, end: to }| {
         div().absolute().top_0().bottom_0().left(px(start + from)).w(px(to - from)).bg(gpui_kit::black().opacity(0.17))
     });
     let is_midnight = |step: &&Step| zone.to_datetime(step.hour.from).hour() == 0;
@@ -103,7 +96,7 @@ pub fn draw(
             .flex_col()
             .items_center()
             .hover(|this| this.bg(white().opacity(0.06)))
-            .when(is_over, |this| this.opacity(0.5))
+            .when(is_over, |this| this.opacity(0.6))
             .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
             .child(
                 div()
@@ -215,37 +208,6 @@ pub fn draw(
         .children(bars.collect::<Vec<_>>())
         .child(curve.absolute().left_0().right_0().top(px(top())).h(px(CURVE)))
         .children(numbers)
-}
-
-/// From every sunset to the next sunrise, as places on the strip.
-fn nights(
-    track: &Track,
-    (left, right): (f32, f32),
-    zone: &TimeZone,
-    (latitude, longitude): (f64, f64),
-) -> Vec<Range<f32>> {
-    let Some((first, last)) = track.ends() else { return Vec::new() };
-    let (from, to) = (timestamp(track.moment(left).max(first)), timestamp(track.moment(right).min(last)));
-    let mut nights: Vec<Range<Timestamp>> = Vec::new();
-    let mut dark_from = Some(from);
-    let Ok(mut day) = zone.to_datetime(from).date().yesterday() else { return Vec::new() };
-    while day <= zone.to_datetime(to).date() {
-        match sun_on(day, zone, latitude, longitude) {
-            SunDay::Rises { rise, set } => {
-                nights.extend(dark_from.map(|from| from..rise));
-                dark_from = Some(set);
-            }
-            SunDay::StaysUp => dark_from = None,
-            SunDay::StaysDown => dark_from = dark_from.or(Some(from)),
-        }
-        let Ok(next) = day.tomorrow() else { break };
-        day = next;
-    }
-    nights.extend(dark_from.map(|from| from..to));
-    let seen = nights.into_iter().map(|night| night.start.max(from)..night.end.min(to));
-    seen.filter(|night| night.start < night.end)
-        .map(|night| track.across(seconds(night.start))..track.across(seconds(night.end)))
-        .collect()
 }
 
 /// From the coldest to the warmest.

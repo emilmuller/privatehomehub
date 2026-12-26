@@ -4,6 +4,7 @@
 //! Texts are [`Arc<str>`], because the rows are made anew with every word that comes.
 
 pub mod acts;
+pub mod begin;
 pub mod code;
 pub mod json;
 pub mod made;
@@ -11,7 +12,7 @@ pub mod mention;
 pub mod places;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -22,7 +23,7 @@ use hub_protocol::{
     ai::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Computer, Content, Conversation,
         ConversationDetails, ConversationKind, ConversationState, Draft, Effects, Entry, EntryBody, Made, Queued,
-        SAID_NO, STOPPED, WaitsFor,
+        RunsOn, SAID_NO, STOPPED, WaitsFor,
         computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
         record::{Did, Record, WebPage},
     },
@@ -134,6 +135,15 @@ impl From<FileChange> for ChangedFile {
 }
 
 impl Changed {
+    /// What the steps did on each computer, in the order in which they came to them.
+    pub fn on_each(steps: &[Step]) -> Vec<Self> {
+        let place = |step: &Step| step.changed_on.as_ref().map(|on| (on.device_id, on.folder.clone()));
+        let mut places: Vec<_> = steps.iter().filter(|step| !step.changes.is_empty()).map(place).collect();
+        let mut seen = HashSet::new();
+        places.retain(|one| seen.insert(one.clone()));
+        places.iter().map(|one| Self::by(steps.iter().filter(|step| place(step) == *one))).collect()
+    }
+
     pub fn by<'a>(steps: impl Iterator<Item = &'a Step>) -> Self {
         let mut calls = Vec::new();
         let mut files: BTreeMap<&str, ChangedFile> = BTreeMap::new();
@@ -312,6 +322,8 @@ pub struct Step {
     /// What it did to files on somebody's computer.
     pub changes: Arc<[FileChange]>,
     pub changed_on: Option<Computer>,
+    /// The computer that it ran on. Nothing for what the hub did.
+    pub runs_on: Option<RunsOn>,
     /// The command that it started there, while it runs.
     pub command: Option<Arc<RunningCommand>>,
     /// What left the home with it.
@@ -380,6 +392,17 @@ impl Step {
         self.state == StepState::Failed
     }
 
+    /// Whether there is more to see than its words. In a chat with others, what is behind a step comes only when somebody
+    /// wants to see it.
+    pub fn has_more(&self, is_in_chat: bool) -> bool {
+        let is_known = !(self.input.is_empty()
+            && self.output.is_empty()
+            && self.changes.is_empty()
+            && self.sent.is_empty()
+            && self.record.acts.is_empty());
+        self.kind != StepKind::Thinking && (is_known || (is_in_chat && !self.call.is_empty()))
+    }
+
     /// What it does, or did once it is over.
     pub fn words(&self) -> Arc<str> {
         match self.state {
@@ -388,6 +411,12 @@ impl Step {
             _ => self.title.clone(),
         }
     }
+}
+
+/// The computers that steps ran on, each once, in the order in which they came to them.
+pub fn computers_of(steps: &[Step]) -> Vec<&RunsOn> {
+    let mut seen = HashSet::new();
+    steps.iter().filter_map(|step| step.runs_on.as_ref()).filter(|on| seen.insert(on.device_id)).collect()
 }
 
 /// What the hub and the AI call a step while it runs, and what it is called afterwards.
@@ -565,6 +594,7 @@ struct Came {
     pictures: Arc<[Seen]>,
     changes: Arc<[FileChange]>,
     changed_on: Option<Computer>,
+    ran_on: Option<RunsOn>,
     paper: Option<Uuid>,
     sent: Arc<[Sent]>,
     deed: Option<Uuid>,
@@ -648,6 +678,7 @@ impl Talk {
             effort: None,
             project: None,
             computer: None,
+            also_on: Vec::new(),
             task: None,
             archived: false,
             created_at: at,
@@ -870,8 +901,20 @@ impl Talk {
     /// Takes in what came back from a call. The hub says it as soon as the call is done, and again as an entry when all
     /// calls that the AI made together are.
     fn done(&mut self, result: EntryBody) {
-        let EntryBody::Result { call, output, failed, pictures, changes, changed_on, paper, sent, deed, saved, record } =
-            result
+        let EntryBody::Result {
+            call,
+            output,
+            failed,
+            pictures,
+            changes,
+            changed_on,
+            ran_on,
+            paper,
+            sent,
+            deed,
+            saved,
+            record,
+        } = result
         else {
             return;
         };
@@ -879,7 +922,19 @@ impl Talk {
         let pictures = pictures.into_iter().filter_map(Seen::read).collect();
         let (changes, record) = (changes.into(), Arc::new(record));
         let (output, sent, saved) = (output.into(), sent.into(), saved.into());
-        let came = Came { output, has_failed: failed, pictures, changes, changed_on, paper, sent, deed, saved, record };
+        let came = Came {
+            output,
+            has_failed: failed,
+            pictures,
+            changes,
+            changed_on,
+            ran_on,
+            paper,
+            sent,
+            deed,
+            saved,
+            record,
+        };
         self.results.insert(call, came);
     }
 
@@ -945,6 +1000,7 @@ impl Talk {
                         pictures: came.pictures,
                         changes: came.changes,
                         changed_on: came.changed_on,
+                        runs_on: came.ran_on.or_else(|| runs?.runs_on.clone()),
                         command: self.commands.get(id).cloned(),
                         sent: came.sent,
                         saved: came.saved,
@@ -1167,8 +1223,8 @@ impl Rows {
         // It belongs to what was said last, not to what comes now.
         let at = self.dates.last().copied().unwrap_or(self.at);
         self.all.extend(self.built.drain(..).map(Row::Built));
-        let changed = Changed::by(self.did.drain(..).collect::<Vec<_>>().iter());
-        if !changed.is_empty() {
+        let did = std::mem::take(&mut self.did);
+        for changed in Changed::on_each(&did) {
             self.push(Row::Changed { number: self.turns, changed: Arc::new(changed) });
         }
         self.show_saved();
@@ -1327,8 +1383,9 @@ impl StepKind {
             "browser_open" | "browser_use" | "browser_look" | "browser_confirm" | "browser_take_over"
             | "browser_sites" | "visit_site" => Self::Browser,
             "search" => Self::Search,
-            "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember" | "forget"
-            | "use_people" | "use_history" => Self::Knowledge,
+            "write_page" | "leave_out" | "save_detail" | "remember" | "forget" | "use_people" | "use_history" => {
+                Self::Knowledge
+            }
             "create_schedule" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" | "save_element" | "preview_design" => Self::Screen,
             "show" => Self::Showing,

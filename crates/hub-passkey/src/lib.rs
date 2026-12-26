@@ -1,8 +1,11 @@
-//! Asks whatever keeps somebody's passkeys: Windows Hello, a phone nearby or a security key.
+//! Asks whatever keeps somebody's passkeys: Windows Hello, a phone nearby or a security key. A page asks its
+//! [`browser`] for that.
 //!
 //! This is only the conversation with the system, which shows its own windows for it. What a hub makes of the answers is
 //! in `hub-server`, and why all of this works without a website in `hub_protocol::passkeys`.
 
+#[cfg(target_family = "wasm")]
+pub mod browser;
 #[cfg(feature = "pretend")]
 pub mod pretend;
 #[cfg(windows)]
@@ -46,6 +49,8 @@ pub struct Ask<'a> {
     pub client_data: &'a [u8],
     /// Only these. If there are none, the person picks from all they have for this app.
     pub only: &'a [Vec<u8>],
+    /// Only a phone or a security key, because those on this computer are of other people.
+    pub is_elsewhere: bool,
     pub secret_for: &'a [u8],
 }
 
@@ -56,6 +61,12 @@ pub struct Answer {
     pub authenticator_data: Vec<u8>,
     pub signature: Vec<u8>,
     pub secret: Option<Secret>,
+}
+
+/// One that is on this very computer.
+pub struct Kept {
+    pub credential_id: Vec<u8>,
+    pub user: Vec<u8>,
 }
 
 /// The same every time for the same passkey and the same question, and nobody else can work it out.
@@ -79,6 +90,8 @@ pub enum Error {
 pub trait Authenticator: Send + Sync {
     fn create(&self, new: &New<'_>) -> Result<Created, Error>;
     fn ask(&self, ask: &Ask<'_>) -> Result<Answer, Error>;
+    /// Those on this very computer, without a question to the person. `None` if the system does not say.
+    fn kept(&self, rp_id: &str) -> Option<Vec<Kept>>;
     /// Takes one away that nobody needs any more, if it is kept on this very computer.
     fn forget(&self, credential_id: &[u8]);
 }

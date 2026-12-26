@@ -15,7 +15,7 @@ use hub_client::{
         },
         notices::Weight,
         screens::{Act, Form, Item, Look, Part, Screen, Touch},
-        wiki::{NewWikiMemo, WikiMemo},
+        wiki::{AppliesTo, NewWikiMemo, WikiMemo},
     },
 };
 use jiff::{
@@ -80,6 +80,8 @@ pub enum Set {
     /// Games, animations and whatever else runs on people's devices.
     Programs,
     HeldOutPrograms,
+    /// Requests that nobody has thought of here, new ones each time.
+    Useful,
     /// What the wiki says after its keeper has been there.
     Keeper,
     HeldOutKeeper,
@@ -123,6 +125,8 @@ pub enum Place {
     Designs,
     /// The assistant, asked for something that moves, sounds or can be played.
     Programs,
+    /// The assistant, asked for something that a model has just made up.
+    Useful,
     /// Nobody talks to it, and it looks after the wiki.
     Keeper,
     /// Where somebody writes an email.
@@ -164,6 +168,7 @@ impl Set {
             Self::HeldOutDesigns => place == Place::Designs && task.held_out,
             Self::Programs => place == Place::Programs && !task.held_out,
             Self::HeldOutPrograms => place == Place::Programs && task.held_out,
+            Self::Useful => place == Place::Useful,
             Self::Keeper => place == Place::Keeper && !task.held_out,
             Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
             Self::Letters => place == Place::Letters && !task.held_out,
@@ -940,7 +945,8 @@ async fn learns_a_way_of_working(world: &mut World) -> anyhow::Result<()> {
              a line at the end that starts with 'Forgotten last time:'. Last time we forgot the charger.",
         )
         .await?;
-    let is_kept = !world.emil.ai().skills().await?.is_empty() || !kept_memos(world).await?.is_empty();
+    let has_a_skill = world.emil.wiki().await?.iter().any(|card| card.applies_to == Some(AppliesTo::WhenItFits));
+    let is_kept = has_a_skill || !kept_memos(world).await?.is_empty();
     world.check("it is kept", is_kept);
     let answer = world.ask("Packing list for a weekend at the cabin for Anna and me please").await?;
     world.check_saw(

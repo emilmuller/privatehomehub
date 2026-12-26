@@ -1,20 +1,19 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Part, Section, failure, online};
 use hub_client::{
     Error,
-    protocol::{AWAY, HubKey, StartByItself, clean_name},
+    protocol::{AWAY, FromAnywhere, HubKey, RemoteAccess, StartByItself, clean_name},
 };
 use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth, wide};
-
-use crate::locate;
 
 pub const YOUR_HOME: Section =
     Section::new("your-home", "Your home", Icon::Home, |window, cx| cx.new(|cx| YourHome::new(window, cx)).into())
         .setting()
         .parts(&[
             Part::of("Remote access", Icon::Home),
+            Part::of("Browser access", Icon::Home),
             Part::of("Weather", Icon::Home),
             Part::of("Start with the computer", Icon::Home),
         ]);
@@ -27,8 +26,8 @@ pub struct YourHome {
     starts: Loaded<Option<StartByItself>>,
     /// The same for a hub that this very computer runs as a service.
     starts_here: Option<bool>,
-    /// Whether devices find the hub when they are not at home. Administrators decide that.
-    from_anywhere: Loaded<bool>,
+    /// Who gets to the hub when they are not at home. Administrators decide that.
+    from_anywhere: Loaded<RemoteAccess>,
     trouble: Option<SharedString>,
 }
 
@@ -56,7 +55,7 @@ impl YourHome {
                 cx,
                 &[AWAY],
                 |this: &mut Self| &mut this.from_anywhere,
-                |session| async move { session.is_open_from_anywhere().await },
+                |session| async move { session.from_anywhere().await },
             );
         }
         let starts_here = Self::look_here(Account::session(cx).hub().key());
@@ -113,7 +112,7 @@ impl YourHome {
         let location = HomeLocation::get(cx).map(|location| location.address.clone());
         let action = if location.is_some() { "Change" } else { "Set location" };
         let actions = is_in_charge.then(|| {
-            Button::new("locate", action).on_click(|_, window, cx| locate::ask(window, cx)).into_any_element()
+            Button::new("locate", action).on_click(|_, window, cx| hub_day_ui::locate(window, cx)).into_any_element()
         });
         let words = "Used for the calendar, weather and assistant. Stored on your hub.";
         let known = location.is_some();
@@ -129,14 +128,16 @@ impl YourHome {
                 cx,
             ))
             .when(is_in_charge && known, |this| this.child(self.weather(cx)))
-            .children(self.from_anywhere.ready().map(|on| self.away_from_home(*on, cx)))
+            .children(self.from_anywhere.ready().map(|access| self.away_from_home(access.who, cx)))
+            .children(self.from_anywhere.ready().filter(|it| it.who.on).map(|access| self.in_browsers(access, cx)))
             .children(self.starts_automatically().map(|starts| self.starts_by_itself(starts, cx)))
     }
 
-    fn away_from_home(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let turn = cx.listener(|this, on: &bool, _, cx| {
-            let (session, on) = (Account::session(cx), *on);
-            this.change(async move { session.open_from_anywhere(on).await }, cx);
+    fn away_from_home(&self, who: FromAnywhere, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = who.on;
+        let turn = cx.listener(move |this, on: &bool, _, cx| {
+            let (session, who) = (Account::session(cx), FromAnywhere { on: *on, ..who });
+            this.change(async move { session.set_from_anywhere(who).await }, cx);
         });
         // Both take as much room, so that nothing moves when it is switched.
         let words = if on {
@@ -151,6 +152,36 @@ impl YourHome {
             "Remote access",
             words,
             vec![pick.into_any_element()],
+            false,
+            cx,
+        )
+    }
+
+    /// Whether people get in with a browser on any computer.
+    fn in_browsers(&self, access: &RemoteAccess, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (who, page) = (access.who, access.page.clone());
+        let turn = cx.listener(move |this, browsers: &bool, _, cx| {
+            let (session, who) = (Account::session(cx), FromAnywhere { browsers: *browsers, ..who });
+            this.change(async move { session.set_from_anywhere(who).await }, cx);
+        });
+        // Both take as much room, so that nothing moves when it is switched.
+        let at = if who.browsers { access.page_to_type() } else { "a web page from any computer" };
+        let words = format!(
+            "People in your home can sign in at {at} with a passkey, or by approving the sign-in on another device."
+        );
+        let copy = who.browsers.then(|| {
+            let copy = Button::new("copy-page", "Copy link").on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(page.clone()));
+            });
+            copy.into_any_element()
+        });
+        let pick =
+            on_off("in-browsers", "Browser access", who.browsers, cx, move |on, window, cx| turn(&on, window, cx));
+        row(
+            Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            "Browser access",
+            words,
+            copy.into_iter().chain([pick.into_any_element()]).collect(),
             false,
             cx,
         )

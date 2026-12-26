@@ -14,6 +14,7 @@ pub mod consent;
 mod data;
 mod delegate;
 mod detail;
+mod edits;
 mod element;
 mod elsewhere;
 mod event;
@@ -36,6 +37,7 @@ mod memory;
 mod message;
 mod needs_yes;
 mod open;
+pub mod other_folder;
 mod page;
 mod past;
 mod piece;
@@ -47,7 +49,6 @@ mod schedule;
 pub mod screen;
 mod script;
 pub mod served;
-mod skill;
 mod stranger;
 mod suggest;
 mod toolbox;
@@ -59,10 +60,12 @@ mod words;
 pub use ask::{AnswerFor, AskWhoSees};
 pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
-pub use computer::described as described_computer;
-pub use data::{look, shape};
+pub use computer::{got as got_place, place_of, wanted as wanted_computer};
+pub use data::{look, shape, tables};
 pub use element::{known as known_elements, tag_of as element_tag};
+pub use given::{INSIDE, in_words};
 pub use house::{USE_DEVICES, known as known_devices};
+pub use hub::{answer as answer_of_deed, described as described_deed};
 pub use message::is_person;
 pub use needs_yes::Counts;
 pub use open::{addresses as opened_addresses, places};
@@ -78,10 +81,12 @@ pub use toolbox::{
 pub use visit::VisitSite;
 pub use words::Words;
 
+pub use served::{says_nothing, title as connector_title};
+
 use served::Kit;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     marker::PhantomData,
     ops::Deref,
     sync::{Arc, LazyLock, Mutex},
@@ -99,7 +104,7 @@ use hub_protocol::{
     connectors::Form,
     screens::Look,
 };
-use hub_words::{capital, listed};
+use hub_words::{capital, listed, shortened};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -108,7 +113,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor, lock},
     books::{Extras, Origin, Talk},
-    context, deeds, hidden,
+    context, deeds, hidden, presses,
     previews::Planned,
     saved::{self, Told},
     secrecy::Secrecy,
@@ -130,12 +135,26 @@ pub struct Work {
     pub doer: Doer,
     /// Who may know everything that the conversation contains by now.
     secrecy: Mutex<Secrecy>,
+    /// The [notes](crate::notes) that the AI got since it began to work.
+    heard: Mutex<HashSet<String>>,
     /// What people see with the result of a call, by the call.
     extras: Mutex<HashMap<String, Extras>>,
     /// What people see already of what it saved.
     told: Mutex<Told>,
     /// Done for an app that somebody else made and that may not see anything private.
     pub is_outside: bool,
+    /// Set if somebody has pressed something for it, see [`crate::presses`]. They are there and can say themselves what
+    /// they want, so nobody guesses it.
+    pub press: Option<Press>,
+}
+
+/// What a press does with something that others see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    /// It only says which one of the things that they see already, and whether it is on. The press is all it takes.
+    Plain,
+    /// It tells them something, which whoever presses reads first.
+    Tells,
 }
 
 impl Work {
@@ -150,9 +169,11 @@ impl Work {
             origin,
             doer: Doer::new(person, true),
             secrecy: Mutex::new(talk.secrecy.clone()),
+            heard: Mutex::default(),
             extras: Mutex::default(),
             told: Mutex::default(),
             is_outside: false,
+            press: None,
             talk,
         }
     }
@@ -197,6 +218,14 @@ impl Work {
 
     pub fn extras_of(&self, call: &str) -> Extras {
         lock(&self.extras).remove(call).unwrap_or_default()
+    }
+
+    pub fn has_heard(&self, words: &str) -> bool {
+        lock(&self.heard).contains(words)
+    }
+
+    pub fn has_heard_now(&self, words: String) {
+        lock(&self.heard).insert(words);
     }
 
     /// Without what another call of the same deed has shown already.
@@ -632,8 +661,6 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<detail::SaveDetail>(),
         hidden::<left_out::LeaveOut>(),
         hidden::<feature::RequestFeature>(),
-        hidden::<skill::SaveSkill>(),
-        hidden::<skill::RemoveSkill>(),
         hidden::<piece::Show>(),
         hidden::<element::PreviewDesign>(),
         hidden::<element::SaveElement>(),
@@ -714,13 +741,10 @@ const FOR_TIDYING: &[&str] = &[
     <page::WritePage as Job>::NAME,
     <detail::SaveDetail as Job>::NAME,
     <left_out::LeaveOut as Job>::NAME,
-    <skill::SaveSkill as Job>::NAME,
-    <skill::RemoveSkill as Job>::NAME,
 ];
 
 /// What the keeper of the wiki of the family or of a group does without. It has no conversations with anybody.
-const FOR_PEOPLE: &[&str] =
-    &[<memory::Remember as Job>::NAME, <skill::SaveSkill as Job>::NAME, <skill::RemoveSkill as Job>::NAME];
+const FOR_PEOPLE: &[&str] = &[<memory::Remember as Job>::NAME];
 
 /// What the AI of the household does without, because it takes somebody whom it is for.
 const ONLY_OF_SOMEBODY: &[&str] = &[
@@ -754,7 +778,6 @@ const IN_A_FOLDER: &[&str] = &[
     <open::Open as Job>::NAME,
     <page::WritePage as Job>::NAME,
     <project::SaveProject as Job>::NAME,
-    <skill::SaveSkill as Job>::NAME,
     <feature::RequestFeature as Job>::NAME,
     <ask::Notify as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
@@ -929,7 +952,7 @@ pub fn about_permission(key: &str) -> String {
     if let Some(key) = stranger::permission_for(key) {
         return format!("Automatic handling: {}", about_permission(key));
     }
-    if let Some(words) = hub_screens::about_permission(key) {
+    if let Some(words) = hub_screens::about_permission(key).or_else(|| presses::about_permission(key)) {
         return words.into();
     }
     if let Some((_, action)) = key.strip_prefix("plugin:").and_then(|rest| rest.split_once(':')) {
@@ -956,8 +979,14 @@ pub fn about_permission(key: &str) -> String {
         computer::OWN_FOLDERS => "chats without a folder".to_owned(),
         folder => folder.to_owned(),
     };
-    match rest.split_once(":run:") {
-        Some((folder, command)) => format!("Run `{}` in {}", first_words(command, 80), place(folder)),
+    let to = |what: &str| rest.split_once(&format!(":{what}"));
+    if let Some((folder, command)) = to("run:") {
+        return format!("Run `{}` in {}", shortened(command, 80), place(folder));
+    }
+    let to_other =
+        to(other_folder::READ).map(|found| ("Read", found)).or(to(other_folder::CHANGE).map(|it| ("Edit", it)));
+    match to_other {
+        Some((what, (folder, other))) => format!("{what} files in {other} while working in {}", place(folder)),
         None => format!("Edit files in {}", place(rest.trim_end_matches(":write"))),
     }
 }
@@ -969,6 +998,11 @@ const TO_PEOPLE: &[&str] = &[
     <mail_guests::InviteGuests as Job>::NAME,
     <message::SendMessage as Job>::NAME,
 ];
+
+/// Whether this tool writes to people, who can't forget what they have read.
+pub fn tells_people(name: &str) -> bool {
+    TO_PEOPLE.contains(&name)
+}
 
 /// The permission that this call needs, whether anybody has given it or not.
 pub async fn permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
@@ -1157,15 +1191,6 @@ pub fn cut(text: &str, longest: usize) -> String {
     }
 }
 
-/// The beginning of a text on one line.
-pub fn first_words(text: &str, longest: usize) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(longest) {
-        None => line,
-        Some((end, _)) => format!("{}…", line[..line[..end].rfind(' ').unwrap_or(end)].trim_end()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
@@ -1180,7 +1205,6 @@ mod tests {
         "remember",
         "request_feature",
         "write_page",
-        "save_skill",
         "show",
         "save_element",
         "save_screen",
@@ -1256,7 +1280,6 @@ mod tests {
         "read_file",
         "read_letter",
         "remove_screen",
-        "remove_skill",
         "report",
         "run_python",
         "save_detail",

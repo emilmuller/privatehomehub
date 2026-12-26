@@ -32,6 +32,7 @@ pub mod passages;
 mod places;
 mod previews;
 mod programs;
+mod reader;
 mod routes;
 mod search;
 mod seen;
@@ -65,8 +66,10 @@ pub use drive::{AREA, outside_router};
 pub use elsewhere::LentPhoto;
 pub use error::{FilesError, Result};
 pub use heard::is_sound;
+pub use hub_reader::Glance;
 pub use lending::{Reach, SharedAlbums, SharedFiles};
 pub use order::{Diary, DiaryDay, FREELY, Form, Judge, Judging, Look, Shown, Verdict};
+pub use reader::FileReader;
 pub use routes::{between_homes, router};
 pub use seen::{Closely, Loose, Seen, Shows};
 pub use texts::{FileText, LooseText, TextPage};
@@ -143,12 +146,12 @@ impl Files {
         models: Models,
         index: Index,
         live: Live,
+        journal: Journal,
         era: Uuid,
     ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
         tree::begin_era(&pool, era).await?;
         let said = Books::open(pool.clone(), homes.clone(), live.clone(), ALBUMS).await?;
-        let journal = Journal::new(home.clone(), private_homes.clone());
         Ok(Self(Arc::new(Inner {
             pool,
             era,

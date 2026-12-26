@@ -126,6 +126,9 @@ pub fn topics(computer: &Computer, about: &AboutComputer, around: Option<&Surrou
     topics
 }
 
+/// The topic about how commands run, which is the same on every computer that has it.
+pub const THE_SANDBOX: &str = "The sandbox";
+
 /// Rules that apply to everything in a folder, or to a file that the AI has opened.
 pub fn rules_of_a_project(rules: &Rules) -> (String, String) {
     (format!("Rules of the project, from {}", rules.path), tools::cut(&rules.text, 40_000))
@@ -140,6 +143,10 @@ pub fn system_and_programs(system: &str, programs: &[String]) -> String {
         programs => format!("{system}\nInstalled: {}", programs.join(", ")),
     }
 }
+
+const OTHER_FOLDERS: &str = "\
+For a file in another folder of this computer, give the tools for files its complete path. The hub asks the person about \
+that folder when you make the call. Only go there when the work needs it.";
 
 /// What it may do on a computer without asking, and what a command reaches there.
 pub fn what_it_may(freedom: Freedom, about: &AboutComputer) -> Vec<(String, String)> {
@@ -167,9 +174,9 @@ pub fn what_it_may(freedom: Freedom, about: &AboutComputer) -> Vec<(String, Stri
              the call."
         }
     };
-    let mut topics = vec![("What you may do here".to_owned(), may.to_owned())];
+    let mut topics = vec![("What you may do here".to_owned(), format!("{may}\n{OTHER_FOLDERS}"))];
     if about.has_sandbox_for_commands && freedom != Freedom::Everything {
-        topics.push(("The sandbox".into(), SANDBOX.into()));
+        topics.push((THE_SANDBOX.into(), SANDBOX.into()));
     }
     topics
 }

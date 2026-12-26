@@ -115,6 +115,11 @@ pub(crate) fn forget(cx: &mut App) {
     cx.set_global(Done::default());
 }
 
+/// Says something in the window where somebody just did something, for what has no place of its own to say it.
+pub fn say_here(words: SharedString, cx: &mut App) {
+    say(words, Offers::Nothing, cx);
+}
+
 fn say(words: SharedString, offers: Offers, cx: &mut App) {
     let Some(window) = last_window(cx) else { return };
     let passes = cx.spawn(async move |cx| {

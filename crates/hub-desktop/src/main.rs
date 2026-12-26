@@ -5,6 +5,7 @@ mod anywhere;
 mod as_apps;
 mod assistant_panel;
 mod at_taskbar;
+mod behind;
 mod code;
 mod commands;
 mod desk;
@@ -16,14 +17,12 @@ mod handing;
 mod home;
 mod hub_details;
 mod installing;
-mod locate;
 mod lock;
 mod look;
 mod menus;
 mod pages;
 mod passkeys;
 mod pill;
-mod quick_add;
 mod remember;
 mod screenshots;
 mod search;
@@ -82,7 +81,6 @@ fn main() {
         [hub_app::OPEN, key, ..] => Some(Ask::Thing(key.into())),
         [menus::NEW, section, ..] => Some(Ask::New(section.into())),
         [menus::SEARCH, ..] => Some(Ask::Search),
-        [menus::QUICK_ADD, ..] => Some(Ask::QuickAdd),
         [menus::ASSISTANT, ..] => Some(Ask::Assistant),
         [hub_setup::SEND_TO, ref files @ ..] => Some(Ask::SendTo(files.iter().map(Into::into).collect())),
         [hub_setup::HANDLE, handed, ..] => Some(hub_app::Handed::from_words(handed).map_or(Ask::Hub, Ask::Open)),
@@ -125,7 +123,6 @@ fn main() {
         menus::init(cx);
         as_apps::init(cx);
         search::init(cx);
-        quick_add::init(cx);
         pill::init(cx);
         send_to::init(cx);
         anywhere::init(cx);

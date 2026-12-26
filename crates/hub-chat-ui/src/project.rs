@@ -16,8 +16,9 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, AskName, Asked, AssistantIcon, Button, Field, FileIcon, FormGroup, Icon, IconChoice, Labeled,
-    LongField, Notice, Picked, Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog, dialog_buttons,
-    dialog_content, form_name, form_row, form_words, high, in_order, menu, open_dialog, open_menu, smooth,
+    LongField, Notice, PAGE_EDGE, Picked, Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog,
+    dialog_buttons, dialog_content, form_name, form_row, form_words, high, in_order, menu, open_dialog, open_menu,
+    smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -27,7 +28,7 @@ use crate::{
     assistant::{Assistant, Trouble},
     composer::WIDEST,
     details::Details,
-    hands::{self, Where, places_to_work},
+    hands::{self, Where},
     list::title,
     page::{Page, Shown},
 };
@@ -81,7 +82,9 @@ impl Page {
 
     pub(crate) fn new_project_menu(&self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let new = Picked::from("New project").icon(Icon::Add);
-        let places = places_to_work(false, cx).into_iter().map(|(option, place)| (option, Some(place)));
+        let places = hands::folders_to_pick("New project from a folder", &[], cx)
+            .into_iter()
+            .map(|(option, place)| (option, Some(place)));
         let (options, picks): (Vec<_>, Vec<_>) = std::iter::once((new, None)).chain(places).unzip();
         let this = cx.weak_entity();
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
@@ -274,7 +277,7 @@ impl Page {
             .flex_col()
             .justify_end()
             .items_center()
-            .px(px(24.))
+            .px(PAGE_EDGE)
             .pb(px(18.))
             .child(
                 div()
@@ -324,7 +327,7 @@ impl Page {
             .flex()
             .flex_col()
             .items_center()
-            .px(px(24.))
+            .px(PAGE_EDGE)
             .pt(px(18.))
             .pb(px(20.))
             .child(div().w_full().max_w(px(WIDEST)).flex().flex_col().children(choice).child(content))
@@ -332,7 +335,7 @@ impl Page {
     }
 
     fn chats_of_project(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
-        let chats: Vec<Conversation> = self.assistant.read(cx).chats_of(project.id).cloned().collect();
+        let chats: Vec<Conversation> = self.assistant.read(cx).lists().of_project(project.id).cloned().collect();
         let style = cx.style();
         let c = &style.colors;
         if chats.is_empty() {
@@ -367,7 +370,7 @@ impl Page {
         let c = &style.colors;
         let id = chat.id;
         let number = id.as_u64_pair().1;
-        let is_new = self.assistant.read(cx).is_new(chat);
+        let is_new = self.assistant.read(cx).lists().is_new(chat);
         let icon = if chat.kind == ConversationKind::Task { Icon::Clock } else { Icon::Comment };
         let icon = icon.size(px(16.)).text_color(c.text_tertiary).into_any_element();
         let time = || short_time(chat.updated_at, &ZonedDateTime::now()).into();

@@ -308,6 +308,7 @@ impl Wiki {
         let mut moving = Moving::new(self, to, who, &seen, &mut there).await?;
         let memos = moving.all(&seen, &mut there).await?;
         there.cover_with(here.page.cover.clone()).await?;
+        there.has_files(&here.files(None).await?).await?;
         // First there and then gone here, so that an interruption can only leave it twice.
         let says = if hides { "Hidden from others" } else { "Shared" };
         there.finish(to, Some(who), Why { says, private: !to.is_shared, kind: Kind::Move, ..Why::default() }).await?;

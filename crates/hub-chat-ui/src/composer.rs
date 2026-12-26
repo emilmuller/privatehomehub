@@ -21,7 +21,7 @@ use hub_app::{
 };
 use hub_client::protocol::{
     Audience, FileKind,
-    ai::{Autonomy, Computer, Content, Freedom, computers::Ask},
+    ai::{Computer, Content, Freedom, computers::Ask},
 };
 use hub_ui::{
     ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, SendButton, Sends, StyledText, go_on_with, halo, high,
@@ -29,9 +29,14 @@ use hub_ui::{
     motion::{Moves as _, USUAL, ease, mix},
     progress_ring, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
-use hub_views::conversation::{
-    Doing, listening,
-    mention::{find, typed},
+use hub_views::{
+    conversation::{
+        Doing,
+        begin::is_picture,
+        listening,
+        mention::{find, typed},
+    },
+    conversations::{FREEDOMS, freedom_in_words},
 };
 use uuid::Uuid;
 
@@ -67,13 +72,18 @@ pub struct Composer {
     _typing: Subscription,
 }
 
+#[derive(Clone)]
 pub enum Said {
     Send(Vec<Content>),
     Stop,
     /// The person wants the AI to work in a folder on one of their computers.
     WorkIn(Where),
-    /// How much the AI may do there without a question.
-    Freely(Freedom),
+    /// The same for a folder on another computer than the one where it mainly works.
+    AlsoWorkIn(Where),
+    /// Not there any more.
+    Leave(Computer),
+    /// How much the AI may do in one of its places without a question.
+    Freely(Computer, Freedom),
 }
 
 /// What somebody writes about: a chat, or one that they are about to begin.
@@ -91,6 +101,8 @@ pub struct Now {
     pub place: Place,
     /// Where the AI may work.
     pub computer: Option<Computer>,
+    /// The other computers that it uses.
+    pub also_on: Vec<Computer>,
     /// The AI is busy, so the button stops it as long as nothing is written.
     pub is_working: bool,
     /// The AI asked something, and what is written here is the answer.
@@ -403,7 +415,8 @@ impl Composer {
         let file = AttachedFile::on_its_way(&path);
         let (key, name) = (file.key, file.name.clone());
         self.attached.push(Attached::File(file));
-        let answer = online(cx, attached::upload(Account::session(cx), path));
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.attach_file(&path).await });
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             this.update_in(cx, |this, window, cx| {
@@ -482,8 +495,7 @@ impl Composer {
                     }
                 };
                 let known = known.into_iter().filter(|file| file.kind != FileKind::Folder);
-                let (pictures, files): (Vec<_>, Vec<_>) =
-                    known.partition(|file| attached::is_picture(&file.name, file.size));
+                let (pictures, files): (Vec<_>, Vec<_>) = known.partition(|file| is_picture(&file.name, file.size));
                 this.attached
                     .extend(files.into_iter().map(|file| Attached::File(AttachedFile::known(file.id, file.name))));
                 if !pictures.is_empty() {
@@ -568,15 +580,20 @@ impl Composer {
             Files,
             Mention,
             Work(Where),
+            AlsoWork(Where),
         }
         let mut options = vec![(Picked::from("Add photos and files").icon(Icon::Attach), More::Files)];
         if self.now.computer.is_some() {
             options.push((Picked::from("Mention a file").icon(Icon::Named("at")).note("Or type @"), More::Mention));
         }
         let name = if self.takes_files() {
-            "Add photos and files"
+            // The AI goes there itself when that is better. Somebody can also decide it, and in which folder.
+            let there: Vec<_> = self.places().map(|place| place.device_id).collect();
+            let others = hands::folders_to_pick("Also work in a folder", &there, cx);
+            options.extend(others.into_iter().map(|(option, place)| (option, More::AlsoWork(place))));
+            "Add photos, files or a computer"
         } else {
-            let places = hands::places_to_work(true, cx);
+            let places = hands::folders_to_pick("Work in a folder", &[], cx);
             options.extend(places.into_iter().map(|(option, place)| (option, More::Work(place))));
             "Add photos, files or a folder"
         };
@@ -584,9 +601,13 @@ impl Composer {
         let this = cx.weak_entity();
         let trigger = Button::icon_only("more", Icon::Add, name);
         menu("more", trigger, Anchor::BottomLeft, options, move |index, window, cx| {
-            if let Some(More::Work(place)) = picks.get(index) {
-                let place = place.clone();
-                let _ = this.update(cx, |_, cx| cx.emit(Said::WorkIn(place)));
+            let work = match picks.get(index) {
+                Some(More::Work(place)) => Some(Said::WorkIn(place.clone())),
+                Some(More::AlsoWork(place)) => Some(Said::AlsoWorkIn(place.clone())),
+                _ => None,
+            };
+            if let Some(said) = work {
+                let _ = this.update(cx, |_, cx| cx.emit(said));
                 return;
             }
             let mentions = matches!(picks.get(index), Some(More::Mention));
@@ -663,8 +684,13 @@ impl Composer {
         }
     }
 
+    /// The main one first.
+    fn places(&self) -> impl Iterator<Item = &Computer> {
+        self.now.computer.iter().chain(&self.now.also_on)
+    }
+
     /// Says where the AI works, for as long as it may.
-    fn place(&self, computer: &Computer, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn place(&self, at: usize, computer: &Computer, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
         let is_here = hands::is_here(computer, cx);
@@ -674,12 +700,15 @@ impl Composer {
             false => (Icon::Folder, name(&computer.folder), Some(hands::on_which(computer, cx))),
         };
         let place = if computer.is_own { "Files from this chat are in" } else { "The assistant works in" };
-        let hint = SharedString::from(format!("{place} {}", computer.folder));
-        let off = (!hands::is_on(computer.device_id, cx))
-            .then(|| div().flex_none().text_color(c.waiting_text).child(hands::OFF));
+        let is_off = !hands::is_on(computer.device_id, cx);
+        let hint = match is_off {
+            true => hands::what_helps(computer.device_id, cx).into(),
+            false => SharedString::from(format!("{place} {}", computer.folder)),
+        };
+        let off = is_off.then(|| div().flex_none().text_color(c.waiting_text).child(hands::OFF));
         let shown = computer.clone();
         div()
-            .id("place")
+            .id(("place", at))
             .flex()
             .items_center()
             .max_w_full()
@@ -703,24 +732,39 @@ impl Composer {
             .children(off)
     }
 
-    /// How much the AI may do without a question. That computer decides, so it has to be on.
-    fn freedom(&self, computer: &Computer, cx: &Context<Self>) -> AnyElement {
+    /// How much the AI may do in one of its places without a question, and the way out of those that aren't the main one.
+    /// That computer decides, so it has to be on.
+    fn freedom(&self, at: usize, computer: &Computer, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let has_sandbox = hands::has_sandbox(computer.device_id, cx);
-        let (icon, words, _) = level(computer.freedom, has_sandbox);
-        if !hands::is_on(computer.device_id, cx) {
+        let (words, _) = freedom_in_words(computer.freedom, has_sandbox);
+        let mut options = Vec::new();
+        if hands::is_on(computer.device_id, cx) {
+            options.extend(FREEDOMS.into_iter().enumerate().map(|(at, freedom)| {
+                let (name, note) = freedom_in_words(freedom, has_sandbox);
+                let one = Picked::from(name).icon(icon(freedom)).note(note).chosen(freedom == computer.freedom);
+                let one = if at == 0 { one.heading("What the assistant can do without asking") } else { one };
+                (one, Said::Freely(computer.clone(), freedom))
+            }));
+            if at > 0 {
+                let other = Picked::from("Use another folder").icon(Icon::Folder).divided();
+                options.push((other, Said::AlsoWorkIn(Where::Existing(computer.device_id))));
+            }
+        }
+        if at > 0 {
+            let leave = format!("Stop using {}", hands::name_in_text(computer, cx));
+            options.push((Picked::from(leave).icon(Icon::Close), Said::Leave(computer.clone())));
+        }
+        if options.is_empty() {
             let words = div().pl(px(6.)).text_caption(&style).text_color(style.colors.text_secondary).child(words);
             return words.into_any_element();
         }
-        let options = LEVELS.into_iter().enumerate().map(|(at, freedom)| {
-            let (icon, name, note) = level(freedom, has_sandbox);
-            let one = Picked::from(name).icon(icon).note(note).chosen(freedom == computer.freedom);
-            if at == 0 { one.heading("What the assistant can do without asking") } else { one }
-        });
+        let (options, picks): (Vec<_>, Vec<_>) = options.into_iter().unzip();
         let this = cx.weak_entity();
-        let trigger = Button::new("freedom", words).icon(icon).kind(Kind::Subtle).small().opens_menu();
-        menu("freedom-menu", trigger, Anchor::BottomLeft, options.collect(), move |index, _, cx| {
-            let _ = this.update(cx, |_, cx| cx.emit(Said::Freely(LEVELS[index])));
+        let trigger =
+            Button::new(("freedom", at), words).icon(icon(computer.freedom)).kind(Kind::Subtle).small().opens_menu();
+        menu(("freedom-menu", at), trigger, Anchor::BottomLeft, options, move |index, _, cx| {
+            let _ = this.update(cx, |_, cx| cx.emit(picks[index].clone()));
         })
         .into_any_element()
     }
@@ -751,32 +795,13 @@ fn throw_away(file: Uuid, cx: &mut gpui_kit::App) {
     .detach();
 }
 
-/// How freely the AI may work in a folder, in the words that say how much it does everywhere else.
-const LEVELS: [Freedom; 4] = [Freedom::Look, Freedom::Ask, Freedom::Files, Freedom::Everything];
-
-/// In a sandbox, a command can do no more than change files, so it needs no question of its own there.
-fn level(freedom: Freedom, has_sandbox: bool) -> (Icon, &'static str, &'static str) {
+/// How freely the AI may work in a folder.
+fn icon(freedom: Freedom) -> Icon {
     match freedom {
-        Freedom::Look => (Icon::Eye, "Read only", "Reads files and makes a plan, but changes nothing"),
-        Freedom::Ask => (Icon::Shield, Autonomy::Suggests.name(), "Asks before each change and each command"),
-        Freedom::Files if has_sandbox => (
-            Icon::Edit,
-            Autonomy::HelpsOut.name(),
-            "Edits files and runs commands in a sandbox, asks if it needs more access",
-        ),
-        Freedom::Files => {
-            (Icon::Edit, Autonomy::HelpsOut.name(), "Edits files without asking, asks before running commands")
-        }
-        Freedom::Everything if has_sandbox => (
-            Icon::Laptop,
-            Autonomy::WorksFreely.name(),
-            "Runs commands without a sandbox, asks before leaving this folder",
-        ),
-        Freedom::Everything => (
-            Icon::Laptop,
-            Autonomy::WorksFreely.name(),
-            "Edits files and runs commands, asks before leaving this folder",
-        ),
+        Freedom::Look => Icon::Eye,
+        Freedom::Ask => Icon::Shield,
+        Freedom::Files => Icon::Edit,
+        Freedom::Everything => Icon::Laptop,
     }
 }
 
@@ -849,17 +874,13 @@ impl Render for Composer {
             let icon = HomeAssistant::face("icon", px(26.), cx).mood(mood).letters(letters);
             div().flex().flex_none().items_center().h(writing_height(&style)).pl(px(8.)).child(icon)
         });
-        let place = self.now.computer.as_ref().map(|computer| {
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(4.))
-                .pt(px(6.))
-                .px(px(8.))
-                .child(self.place(computer, cx))
-                .child(self.freedom(computer, cx))
+        let places = self.places().enumerate().map(|(at, computer)| {
+            let both = div().flex().items_center().max_w_full().gap(px(4.));
+            both.child(self.place(at, computer, cx)).child(self.freedom(at, computer, cx))
         });
+        let places: Vec<_> = places.collect();
+        let places = (!places.is_empty())
+            .then(|| div().flex().flex_wrap().items_center().gap(px(4.)).pt(px(6.)).px(px(8.)).children(places));
         let trouble = self
             .trouble
             .clone()
@@ -903,7 +924,7 @@ impl Render for Composer {
                 }
             }))
             .children(self.mention.as_ref().and_then(|mention| mention.list(top, cx)))
-            .child(smooth("place").in_gap(px(10.)).children(place))
+            .child(smooth("place").in_gap(px(10.)).children(places))
             .child(smooth("attached").in_gap(px(10.)).children((!attached.is_empty()).then(|| {
                 div()
                     .flex()

@@ -4,67 +4,14 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Subscription, Task, Window, div, px};
-use hub_app::{Account, did_not_work, failure, online, words::and};
-use hub_client::protocol::{AccountRemoved, PersonSummary, Role, clean_name};
+use hub_app::{Account, did_not_work, failure, online};
+use hub_client::protocol::{PersonSummary, Role, clean_name};
 use hub_ui::{ActiveStyle, Button, Icon, Notice, Picked, StyledText, Sure, Tone, flyout, options, smooth, wide};
+use hub_views::{chat::first_name, people::Rights};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use super::{
-    first_name,
-    one_line::{OneLine, Saved},
-};
-
-/// Whether the one who uses this app decides for somebody. Nobody but the people named for it does for a child that has an
-/// account.
-pub fn decides_for(person: &PersonSummary, cx: &App) -> bool {
-    let me = &cx.global::<Account>().me;
-    let is_carer = person.carers.contains(&me.person.id);
-    person.person.id == me.person.id || is_carer || (person.account.is_none() && me.role.is_in_charge())
-}
-
-/// Whether the one who uses this app says what somebody may do on the hub.
-fn decides_role_of(person: &PersonSummary, cx: &App) -> bool {
-    let me = &cx.global::<Account>().me;
-    let role = person.account.as_ref().map(|account| account.role);
-    me.role == Role::Owner && matches!(role, Some(Role::Member | Role::Administrator))
-}
-
-/// Whether the one who uses this app can remove the account of somebody. Nobody removes the owner, and only the owner an
-/// administrator.
-fn removes_account_of(person: &PersonSummary, cx: &App) -> bool {
-    let me = &cx.global::<Account>().me;
-    let role = person.account.as_ref().map(|account| account.role);
-    person.person.id != me.person.id
-        && match role {
-            Some(Role::Member | Role::Child) => me.role.is_in_charge(),
-            Some(Role::Administrator) => me.role == Role::Owner,
-            Some(Role::Owner) | None => false,
-        }
-}
-
-/// Whether the one who uses this app can delete the removed account of somebody for good, which takes some time.
-fn deletes_account_of(person: &PersonSummary, cx: &App) -> bool {
-    let is_time = |removed: &AccountRemoved| removed.can_be_deleted_from() <= Timestamp::now();
-    cx.global::<Account>().me.role.is_in_charge() && person.removed.as_ref().is_some_and(is_time)
-}
-
-/// Whether there is something behind the three dots.
-pub fn is_offered(person: &PersonSummary, cx: &App) -> bool {
-    decides_for(person, cx)
-        || decides_role_of(person, cx)
-        || removes_account_of(person, cx)
-        || deletes_account_of(person, cx)
-}
-
-/// Such as “Looked after by you and Alice”.
-pub fn looked_after_by(person: &PersonSummary, people: &[PersonSummary], cx: &App) -> Option<String> {
-    let me = cx.global::<Account>().me.person.id;
-    let carers = people.iter().filter(|other| person.carers.contains(&other.person.id));
-    let (mine, others): (Vec<_>, Vec<_>) = carers.partition(|other| other.person.id == me);
-    let others = others.iter().map(|other| first_name(&other.person.name));
-    Some(format!("Managed by {}", and(mine.iter().map(|_| "you").chain(others))?))
-}
+use super::one_line::{OneLine, Saved};
 
 /// Asks for the day somebody was born.
 pub fn birthday(person: Uuid, window: &mut Window, cx: &mut Context<OneLine>) -> OneLine {
@@ -319,7 +266,9 @@ impl Care {
     ) -> impl IntoElement + use<> {
         let is_me = person.person.id == cx.global::<Account>().me.person.id;
         let name = first_name(&person.person.name).to_owned();
-        let decides = decides_for(&person, cx);
+        let me = cx.global::<Account>().me.clone();
+        let rights = Rights { me: &me, person: &person };
+        let decides = rights.decides();
         let role = match person.account.as_ref().map(|account| account.role) {
             Some(Role::Administrator) => {
                 (Role::Member, "Remove as administrator", "Keeps the account, but can't change the hub's settings")
@@ -330,10 +279,10 @@ impl Care {
             (decides, Change::Name, Icon::Edit, "Edit name".to_owned()),
             (decides && has_birthday, Change::Birthday, Icon::Named("birthday"), "Edit birthday".to_owned()),
             (decides && !is_me, Change::Carers, Icon::Heart, format!("Change who manages {name}")),
-            (decides_role_of(&person, cx), Change::Role(role.0), Icon::Shield, role.1.to_owned()),
-            (removes_account_of(&person, cx), Change::RemoveAccount, Icon::Delete, "Remove account".to_owned()),
+            (rights.decides_role(), Change::Role(role.0), Icon::Shield, role.1.to_owned()),
+            (rights.removes_account(), Change::RemoveAccount, Icon::Delete, "Remove account".to_owned()),
             (
-                deletes_account_of(&person, cx),
+                rights.deletes_account(Timestamp::now()),
                 Change::DeleteAccount,
                 Icon::Delete,
                 "Delete account permanently".to_owned(),

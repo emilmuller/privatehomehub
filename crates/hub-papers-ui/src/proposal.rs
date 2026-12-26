@@ -9,7 +9,7 @@ use hub_client::protocol::{
     papers::{Proposal, ProposalState, Suggested},
     to_dos::Listed,
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Style, StyledText, high, pt, wide};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Picture, Style, StyledText, high, pt, wide};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -179,7 +179,7 @@ impl Suggestions {
             Suggested::Event(details) => details.icon.clone(),
             Suggested::Task(_) => None,
         };
-        div().flex().gap(px(14.)).child(leaf(date, color.map_or(c.text_tertiary, |tint| tint.plain), &style)).child(
+        div().flex().gap(px(14.)).child(leaf(date, color, &style)).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -191,7 +191,7 @@ impl Suggestions {
                         .flex()
                         .gap(px(6.))
                         .child(div().flex_1().min_w_0().text_subtitle(&style).child(what.title().to_owned()))
-                        .children(icon.map(|icon| div().flex_none().text_emoji(pt(17.)).child(icon))),
+                        .children(icon.map(|icon| Picture::new(&icon).size(pt(20.)))),
                 )
                 .children(
                     words.into_iter().map(|words| {
@@ -272,8 +272,9 @@ fn lower(day: &str) -> String {
 }
 
 /// A page of a calendar that is torn off every day.
-fn leaf(date: Option<Date>, color: gpui_kit::Hsla, style: &Style) -> Div {
+fn leaf(date: Option<Date>, tint: Option<Tint>, style: &Style) -> Div {
     let c = &style.colors;
+    let (band, on_band) = tint.map_or((c.selected, c.text_secondary), |tint| (tint.solid, tint.on_solid));
     let leaf = div()
         .flex()
         .flex_col()
@@ -294,8 +295,8 @@ fn leaf(date: Option<Date>, color: gpui_kit::Hsla, style: &Style) -> Div {
             .flex()
             .justify_center()
             .py(px(1.))
-            .bg(color)
-            .text_color(gpui_kit::white())
+            .bg(band)
+            .text_color(on_band)
             .child(small(date.strftime("%b").to_string().to_uppercase())),
     )
     .child(

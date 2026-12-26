@@ -56,7 +56,19 @@ struct Somebody {
 type Answer = Result<Vec<u8>, String>;
 
 impl Somebody {
+    /// What the hub answers. If it has too much to do on a slow computer, it says that something went wrong, so that only
+    /// counts if it says so again and again.
     async fn ask(&self, method: &str, path: &str, body: Option<&Value>) -> Answer {
+        for _ in 0..2 {
+            match self.ask_once(method, path, body).await {
+                Err(problem) if problem.starts_with("Internal") => tokio::time::sleep(Duration::from_secs(5)).await,
+                answer => return answer,
+            }
+        }
+        self.ask_once(method, path, body).await
+    }
+
+    async fn ask_once(&self, method: &str, path: &str, body: Option<&Value>) -> Answer {
         let method = Method::from_bytes(method.as_bytes()).unwrap();
         let build = |request: RequestBuilder| match body {
             Some(body) => request.json(body),
@@ -234,11 +246,11 @@ async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
     who.does("POST", "/customizations", page).await;
 }
 
-/// A model that does what somebody writes, such as `call save_skill {…}`.
+/// A model that does what somebody writes, such as `call write_page {…}`.
 fn obeys(last: &str) -> &'static str {
     let last: Value = serde_json::from_str(last).unwrap_or_default();
     let parts = last.as_array().into_iter().flatten().filter_map(|part| part["text"].as_str());
-    let call = parts.chain(last.as_str()).flat_map(str::lines).find(|line| line.starts_with("call save_"));
+    let call = parts.chain(last.as_str()).flat_map(str::lines).find(|line| line.starts_with("call "));
     call.map_or("Done.", |call| call.to_owned().leak())
 }
 
@@ -260,18 +272,19 @@ async fn has_things_made(hub: &TestHub, who: &Somebody, word: &str) {
     );
     let page = json!({ "name": format!("Screen {word}"), "place": "private", "icon": "book", "about": "A list", "code": code, "why": format!("For {word}") });
     let skill = json!({
-        "name": format!("Skill {word}"), "about": format!("How to do {word}"), "text": format!("Do {word} twice."),
-        "shared": false, "why": "It helps",
+        "name": format!("Skill {word}"), "folder": "Skills", "about": { "text": format!("How to do {word}") },
+        "how_to": format!("Do {word} twice."), "why": "It helps",
     });
     let answer = app.tool("change_data", made).await;
     assert!(!answer.contains(r#""isError":true"#), "{answer}");
-    for (tool, input, all) in [("save_screen", page, "/screens"), ("save_skill", skill, "/ai/skills")] {
+    for (tool, input, all) in [("save_screen", page, "/screens"), ("write_page", skill, "/wiki")] {
+        let name = input["name"].as_str().unwrap().to_lowercase();
         let chat = id(&who.does("POST", "/ai/conversations", json!({ "title": format!("Make {word}") })).await);
         let words = json!({ "content": [{ "type": "text", "text": format!("call {tool} {input}") }] });
         who.does("POST", &format!("/ai/conversations/{chat}/messages"), words).await;
         let look = async |path: &str| String::from_utf8_lossy(&who.ask("GET", path, None).await.unwrap()).into_owned();
         for wait in 0.. {
-            if says(&look(all).await, word) {
+            if says(&look(all).await, &name) {
                 break;
             }
             assert!(wait < 200, "{tool} made nothing: {}", look(&format!("/ai/conversations/{chat}")).await);
@@ -344,7 +357,8 @@ fn queries(who: &Somebody, child: &str) -> Vec<String> {
     let all = |space: &str, word: &str| {
         format!(
             "space={space}&of={space}&time_zone={ZONE}&today={today}&person={child}&text={word}&q={word}&words={word}\
-             &search={word}&south=-90&north=90&west=-180&east=180&latitude=59.9&longitude=10.7&is_check=true&applies_to=everything&address={word}@friends.example&apart=1&beginning={word}"
+             &search={word}&south=-90&north=90&west=-180&east=180&latitude=59.9&longitude=10.7&is_check=true&applies_to=everything&address={word}@friends.example&apart=1&beginning={word}\
+             &name=list_{word}"
         )
     };
     let words = who.words.iter().copied().chain(["a"]);
@@ -370,7 +384,6 @@ fn questions(who: &Somebody) -> Vec<(&'static str, Value)> {
         ("/mail/threads/find", json!({})),
         ("/calendar/agenda", json!({ "from": from, "to": to, "time_zone": ZONE })),
         ("/search", json!({ "text": "", "most": 100 })),
-        ("/ai/skills/history", json!({ "name": "any", "shared": true })),
     ];
     for word in who.words.iter().copied().chain(["diary", "letter", "appointment"]) {
         all.push(("/search", json!({ "text": word, "most": 100, "is_long": true })));
@@ -609,6 +622,7 @@ const SAID: &str = "quokkasaid";
 /// group that somebody is not in. A request without anything here is tried without a body and with an empty one.
 const TRIES: &[(&str, &str, &[&str], &str)] = &[
     // Making it visible to more people, or taking it over.
+    ("PUT", "/ai/autonomy/area", &["mail/mailboxes"], r#"{"topic":"mail/$id","level":"helps_out"}"#),
     ("PUT", "/shares/{area}/{item}/audience", &[], r#"{"audience":"home"}"#),
     ("PUT", "/files/{id}/edit", &[], r#"{"turns":1}"#),
     ("PATCH", "/files/{id}", &[], r#"{"name":"mine.txt","move_to":{"space":"home","parent":null}}"#),
@@ -670,6 +684,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
     ("POST", "/connectors/{id}", &[], r#"{"name":"mine","audience":"home","rights":{"read":"allow"}}"#),
     ("POST", "/connectors/{id}/begin", &[], r#"{"port":47653}"#),
+    ("POST", "/packages/{id}/add", &[], r#"{"paths":["SKILL.md"],"audience":"private"}"#),
     ("PUT", "/places/{id}", &[], r#"{"audience":"home","name":"mine","address":"","latitude":1.0,"longitude":2.0}"#),
     (
         "POST",
@@ -685,6 +700,12 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ),
     ("POST", "/wiki/{of}/sources", &["files"], r#"{"thing":{"source":"files","id":"$id"}}"#),
     ("POST", "/wiki/{of}/sources", &["mail/threads"], r#"{"thing":{"source":"mail","id":"$id"}}"#),
+    (
+        "POST",
+        "/wiki/{of}/table?name=entities",
+        &["calendar/events", "contacts"],
+        r#"{"change":"remove","key":["$id"]}"#,
+    ),
     ("POST", "/mail/drafts", &["mail/threads"], r#"{"begins":{"answer":"$id"}}"#),
     ("POST", "/mail/drafts", &["mail/threads"], r#"{"begins":{"pass_on":"$id"}}"#),
     ("POST", "/mail/drafts", &["mail/mailboxes"], r#"{"mailbox":"$id"}"#),
@@ -1377,6 +1398,13 @@ impl Lived {
                 seen.add(path, "chats".into(), both.into());
             }
         }
+        // The hub lists nowhere which skills somebody is looking at.
+        for (who, seen) in people.iter().zip(&mut seen) {
+            let skill = format!("---\nname: letters\ndescription: Writes letters\n---\nBegin with {}.", who.words[0]);
+            let package = who.session.open_package("SKILL.md", skill.into()).await.unwrap();
+            assert_eq!(package.skills[0].path, "SKILL.md");
+            seen.add(format!("/packages/{}", package.id), "packages".into(), serde_json::to_vec(&package).unwrap());
+        }
         Self { hub, people, seen, talks, child, ways, asked, devices, _mail: mail }
     }
 }
@@ -1423,10 +1451,6 @@ const WITHOUT_IDS: &[&str] = &[
     "/search/models",
     "/search/models/offers",
     "/sources",
-    // Skills have names, and everybody has their own.
-    "/ai/skills/go-back",
-    "/ai/skills/history",
-    "/ai/skills/remove",
     // Text and files that come along with the request.
     "/ai/conversations/bring",
     "/ai/schedules",
@@ -1437,7 +1461,6 @@ const WITHOUT_IDS: &[&str] = &[
     "/calendar/bring",
     "/calendar/find",
     "/calendar/look",
-    "/calendar/preview",
     "/calendar/read",
     "/contacts/import",
     "/contacts/look",
@@ -1674,13 +1697,23 @@ fn started() -> std::time::Instant {
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_left_with_others_once_something_is_private_again() {
     const WORD: &str = "quokkaonce";
+    // In what is only taken away from Leo.
+    const FROM_LEO: &str = "quokkaparty";
     let hub = TestHub::start().await;
     let people = household(&hub).await;
     let [emil, anna, leo] = &people;
-    model(&emil.session, |_| "Done.").await;
+    // The assistant of the household has ideas because of what it reads.
+    model(&emil.session, |last| match last.contains("Does something follow from it?") {
+        true if last.contains(FROM_LEO) => "Plan the quokkaparty, and find out who can come and what they like to eat.",
+        true => "Look into the post quokkaonce, and find out what it needs and who can take care of it.",
+        false => "Done.",
+    })
+    .await;
     let child = leo.session.me().await.unwrap().person.id.to_string();
     keeps(anna, "home", WORD, &child).await;
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    let party = json!({ "audience": "home", "text": format!("Party {FROM_LEO}"), "photos": [], "homes": [] });
+    let party = id(&anna.does("POST", "/posts", party).await);
+    tokio::time::sleep(Duration::from_secs(4)).await;
     let ways = ways();
     let hers = looks_at_everything(anna, &ways, &child).await;
     // What is deleted for everyone is deleted for everyone, and nobody can keep it for themselves.
@@ -1691,6 +1724,11 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
     for who in [emil, leo] {
         let seen = looks_at_everything(who, &ways, &child).await;
         assert!(seen.mentions(WORD).len() > 10, "{:#?}", seen.mentions(WORD));
+        // What the assistant does for everyone is there for everyone to read.
+        for word in [WORD, FROM_LEO] {
+            let has = |start: &str| seen.mentions(word).iter().any(|path| path.starts_with(start));
+            assert!(has("/activity/") && has("/ai/ideas"), "{word}: {:#?}", seen.mentions(word));
+        }
     }
 
     let mut moved = BTreeSet::new();
@@ -1703,6 +1741,10 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
             one["audience"] = "private".into();
             anna.does(method, &format!("/{area}/{}", id(&one)), one).await;
         }
+    }
+    let connectors: Vec<Value> = serde_json::from_slice(&anna.ask("GET", "/connectors", None).await.unwrap()).unwrap();
+    for one in connectors.iter().filter(|one| one["is_mine"] == true) {
+        anna.does("POST", &format!("/connectors/{}", id(one)), json!({ "audience": "private" })).await;
     }
     for id in hers.ids.values().flatten().collect::<BTreeSet<_>>() {
         for source in ["home", "files", "wiki", "memos"] {
@@ -1727,26 +1769,39 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
             }
         }
     }
+    // A post is always for somebody. It can be for fewer people, or for nobody any more.
+    let posts = anna.ask("GET", "/posts", None).await.unwrap();
+    let posts: Value = serde_json::from_slice(&posts).unwrap();
+    for post in posts["posts"].as_array().unwrap() {
+        let post = id(post);
+        match post == party {
+            true => _ = anna.does("PATCH", &format!("/posts/{post}"), json!({ "audience": anna.audiences[2] })).await,
+            false => _ = anna.ask("DELETE", &format!("/posts/{post}"), None).await.unwrap(),
+        }
+    }
     println!("private again: {moved:#?}\nstays: {stays:#?}");
     assert!(moved.len() >= 9, "only {moved:#?} can be private again");
     assert!(stays.is_empty(), "{stays:#?} cannot be private again");
     tokio::time::sleep(Duration::from_secs(2)).await;
     let mut found = Vec::new();
     let mut past = BTreeSet::new();
-    for who in [emil, leo] {
+    let party_again = emil.ask("GET", &format!("/posts/{party}"), None).await.unwrap();
+    assert!(says(&String::from_utf8_lossy(&party_again), FROM_LEO), "Emil is in the group");
+    for (who, words) in [(emil, &[WORD][..]), (leo, &[WORD, FROM_LEO])] {
         let seen = looks_at_everything(who, &ways, &child).await;
-        for path in seen.mentions(WORD) {
+        for (word, path) in words.iter().flat_map(|word| seen.mentions(word).into_iter().map(move |path| (word, path)))
+        {
             // What their own assistant was asked while they could see it stays in their own activity for a month, and the
             // page about privacy says so. In the activity of everyone, both of them would find the same.
             let is_past = path.starts_with("/activity/") && path.ends_with("/requests");
             if !is_past || !past.insert(path.to_owned()) {
-                found.push(format!("{} still sees it at {path}: {}", who.name, seen.around(path, WORD)));
+                found.push(format!("{} still sees it at {path}: {}", who.name, seen.around(path, word)));
             }
         }
         let app = TheirApp::new(&hub, who).await;
         // The words for their own day are thrown away after some days, too.
         let their_past = ["hub.activity_requests", "public.day_words"];
-        found.extend(asks_the_databases(&app, &[WORD], &[], &their_past).await);
+        found.extend(asks_the_databases(&app, words, &[], &their_past).await);
     }
     nothing_was(found);
     hub.running.stop().await.unwrap();

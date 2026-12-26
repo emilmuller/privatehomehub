@@ -38,9 +38,7 @@ pub enum Ask {
     /// Something new in the section with this id.
     New(String),
     Search,
-    /// The small window that adds something.
-    QuickAdd,
-    /// The one of the assistant.
+    /// The small window of the assistant.
     Assistant,
     /// Files of this computer, which somebody wants to send somewhere.
     SendTo(Vec<PathBuf>),
@@ -57,7 +55,6 @@ impl Ask {
             Self::Thing(key) => (b'o', key.into()),
             Self::New(section) => (b'n', section.into()),
             Self::Search => (b's', "".into()),
-            Self::QuickAdd => (b'a', "".into()),
             Self::Assistant => (b'w', "".into()),
             Self::SendTo(files) => {
                 // The two do not have to be in the same folder.
@@ -78,7 +75,6 @@ impl Ask {
             b'o' => Self::Thing(words),
             b'n' => Self::New(words),
             b's' => Self::Search,
-            b'a' => Self::QuickAdd,
             b'w' => Self::Assistant,
             b'f' => Self::SendTo(words.split(BETWEEN).filter(|file| !file.is_empty()).map(Into::into).collect()),
             b'l' => Self::Open(Handed::Link(words)),
