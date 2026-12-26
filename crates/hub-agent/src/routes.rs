@@ -1,7 +1,7 @@
 use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use axum::{
-    Json, Router,
+    Json, Router, body,
     extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, State, rejection::JsonRejection},
     http::{header::CONTENT_TYPE, request::Parts},
     response::{
@@ -14,7 +14,7 @@ use futures::{StreamExt, stream::BoxStream};
 use hub_browser::{Held, Press, Size, View};
 use hub_notice::Here;
 use hub_protocol::{
-    ProblemCode, RestorePoint,
+    Audience, Destination, File, ProblemCode, RestorePoint,
     activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUse,
@@ -24,7 +24,7 @@ use hub_protocol::{
         Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
-        computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KnownComputer, Told},
+        computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens,
@@ -102,6 +102,8 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/computer/ready", post(computer_ready))
         .route("/computer/commands", post(computer_command))
         .route("/computer/news/{conversation}", post(computer_news))
+        .route("/computer/parcels/{id}", get(open_parcel).put(fill_parcel))
+        .route("/computers/{id}/keep", post(keep_file))
         .route("/schedules", get(schedules).post(add_task))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/conversations/{id}/undo", post(undo_run))
@@ -798,6 +800,17 @@ async fn computer_told(mine: Mine, Path(id): Path<Uuid>, told: Sent<Told>) -> Re
     if mine.account.computer_told(mine.who.device_id, id, told?.0) { Ok(Json(())) } else { Err(ApiError::not_found()) }
 }
 
+/// A file that this computer was told to fetch.
+async fn open_parcel(mine: Mine, Path(id): Path<Uuid>) -> Result<body::Body, ApiError> {
+    mine.account.unpack(mine.who.device_id, id).await.ok_or_else(ApiError::not_found)?.map_err(ApiError::from)
+}
+
+/// A file that this computer was told to send. It can be as large as the hub said before.
+async fn fill_parcel(mine: Mine, Path(id): Path<Uuid>, body: body::Body) -> Reply<()> {
+    mine.account.fill(mine.who.device_id, id, body).await.ok_or_else(ApiError::not_found)??;
+    Ok(Json(()))
+}
+
 // The person's computers, for their apps
 
 impl From<NotDone> for ApiError {
@@ -817,6 +830,14 @@ async fn computers(mine: Mine) -> Reply<Vec<KnownComputer>> {
 async fn ask_computer(mine: Mine, Path(id): Path<Uuid>, ask: Sent<Ask>) -> Reply<serde_json::Value> {
     in_person(&mine)?;
     Ok(Json(mine.account.ask_computer(id, ask?.0).await?))
+}
+
+/// Puts something that the AI has made among the person's own files.
+async fn keep_file(mine: Mine, Path(id): Path<Uuid>, keep: Sent<KeepFile>) -> Reply<File> {
+    let KeepFile { folder, path } = keep?.0;
+    let viewer = mine.account.hub.files.viewer(mine.who.user_id, mine.who.person_id, false).await?;
+    let to = Destination { space: Audience::Private, parent: None };
+    Ok(Json(mine.account.keep_from(id, &folder, &path, &viewer, to).await?))
 }
 
 /// What the AI may do on a computer is up to people.

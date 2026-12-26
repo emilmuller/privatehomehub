@@ -53,6 +53,7 @@ hub-vault = { path = "crates/hub-vault" }
 hub-icons = { path = "crates/hub-icons" }
 hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
+hub-autostart = { path = "crates/hub-autostart" }
 hub-away = { path = "crates/hub-away" }
 hub-bridge = { path = "crates/hub-bridge" }
 hub-python = { path = "crates/hub-python" }
@@ -235,6 +236,7 @@ merman = { version = "0.13.1", features = ["parity-svg"] }
 mail-builder = "2.0.2"
 mail-parser = "1.0.6"
 mail-send = { version = "0.7.0", default-features = false, features = ["aws_lc_rs", "tls12"] }
+keepawake = "0.6.1"
 mdns-sd = "0.23.1"
 landlock = "0.4.8"
 libc = "0.2.192"

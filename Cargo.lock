@@ -7124,6 +7124,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-autostart"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "auto-launch",
+ "dirs 7.0.0",
+ "rustix",
+ "tracing",
+]
+
+[[package]]
 name = "hub-away"
 version = "0.1.0"
 dependencies = [
@@ -7447,6 +7458,7 @@ dependencies = [
  "hub-files-ui",
  "hub-local",
  "hub-papers-ui",
+ "hub-release",
  "hub-sites",
  "hub-ui",
  "image",
@@ -7994,6 +8006,33 @@ dependencies = [
  "serde_json",
  "tokio",
  "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "hub-helper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "dirs 7.0.0",
+ "futures",
+ "hub-autostart",
+ "hub-client",
+ "hub-local",
+ "hub-postgres",
+ "hub-release",
+ "hub-server",
+ "image",
+ "keepawake",
+ "self-replace",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
  "tracing",
  "tracing-subscriber",
  "uuid",
@@ -9090,7 +9129,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-stream",
- "auto-launch",
  "aws-lc-rs",
  "axum",
  "axum-server",
@@ -9106,6 +9144,7 @@ dependencies = [
  "hub-ai",
  "hub-apps",
  "hub-atlas",
+ "hub-autostart",
  "hub-away",
  "hub-backup",
  "hub-blobs",
