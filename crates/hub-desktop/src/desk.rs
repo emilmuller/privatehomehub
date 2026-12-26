@@ -13,10 +13,10 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowBounds, WindowOptions, px, size};
 use hub_app::{
-    About, Account, Destination, Earlier, Goal, GoesOn, Nudge, Openers, Opens, Says, Section, SignedOut, Things, Ways, app_id,
-    begin_to_use, close_own_windows, count_window, follow_arrangement, go_to, had_start_window, is_opening, keep_in,
-    keep_windows_for_later, nudge, online, open::ShowText, open_thing_from_afar, own_section, reopen_windows, show, show_and, show_window,
-    shown_in, usual_place,
+    About, Account, Destination, Earlier, Goal, GoesOn, Nudge, Openers, Opens, Says, Section, SignedOut, Things, Ways,
+    app_id, begin_to_use, close_own_windows, count_window, follow_arrangement, go_to, had_start_window, is_opening,
+    keep_in, keep_windows_for_later, nudge, online, open::ShowText, open_thing_from_afar, own_section, reopen_windows,
+    show, show_and, show_window, shown_in, usual_place,
 };
 use hub_client::{
     here::{Again, Start, try_again},
@@ -40,7 +40,7 @@ use crate::{
     send_to,
     settings::Settings,
     single::Ask,
-    start_by_itself, wallpaper,
+    start_by_itself,
     welcome::Arrival,
 };
 
@@ -563,7 +563,6 @@ fn start_sections(cx: &mut App) {
     menus::fill(cx);
     as_apps::start(cx);
     at_taskbar::start(cx);
-    wallpaper::start(cx);
     screenshots::start(cx);
     start_by_itself::begin(cx);
 }
@@ -607,7 +606,6 @@ fn go_out(arrival: Arrival, ready: Task<()>, cx: &mut App) {
     floating::close_all(cx);
     start::close(cx);
     at_taskbar::stop(cx);
-    wallpaper::stop(matches!(arrival, Arrival::Locked(_)), cx);
     close_dialogs(cx);
     Account::leave(cx);
     let desk = cx.global_mut::<Desk>();

@@ -1,9 +1,9 @@
-//! How much other windows hide, so that nothing is drawn where nobody can see it. Windows tells an app when its window is
-//! minimized, but not this.
+//! Whether other windows hide all of a window, so that nothing is drawn where nobody can see it. Windows tells an app
+//! when its window is minimized, but not this.
 
-/// Whether nothing of the window with this number can be seen. Ask in the background, because it looks at every window
-/// that is open. Where the system does not tell, the answer is no.
-pub fn is_covered(window: isize) -> bool {
+/// Whether nothing of the window with this number can be seen, see [`number_of`](crate::number_of). Ask in the background,
+/// because it looks at every window that is open. Where the system does not tell, the answer is no.
+pub(crate) fn is_covered(window: isize) -> bool {
     #[cfg(windows)]
     return windows_11::is_covered(window);
     #[cfg(not(windows))]
@@ -16,26 +16,17 @@ pub fn is_covered(window: isize) -> bool {
 /// A part of the screen, in pixels.
 #[cfg_attr(not(windows), allow(dead_code, reason = "only Windows lets an app ask"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Part {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
+struct Part {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
 }
-
-/// How much of a screen shows the desktop, from 0 to 1.
-#[cfg(windows)]
-pub(crate) use windows_11::seen_of_desktop;
 
 #[cfg_attr(not(windows), allow(dead_code, reason = "only Windows lets an app ask"))]
 impl Part {
     fn is_empty(self) -> bool {
         self.left >= self.right || self.top >= self.bottom
-    }
-
-    /// How many pixels it has.
-    pub fn area(self) -> i64 {
-        i64::from(self.right - self.left) * i64::from(self.bottom - self.top)
     }
 
     fn within(self, other: Self) -> Self {
@@ -81,35 +72,16 @@ mod windows_11 {
     };
 
     use super::Part;
-    use crate::desktop::has_icons;
 
     /// A window in this many pieces can be seen.
     const MANY: usize = 40;
 
-    struct Search<'a> {
-        is_it: &'a dyn Fn(HWND) -> bool,
+    struct Search {
+        window: HWND,
         /// What can be seen of it.
         left: Vec<Part>,
         /// It comes behind all of those that lie in front of it.
         is_there: bool,
-    }
-
-    /// What can be seen of a window that takes up this part, if the window is there.
-    fn seen(whole: Part, is_it: &dyn Fn(HWND) -> bool) -> Option<Vec<Part>> {
-        let mut search = Search { is_it, left: vec![whole], is_there: false };
-        // SAFETY: Windows calls `look` with this pointer before it comes back from here, and at no other time.
-        #[allow(unsafe_code)]
-        unsafe {
-            // It also says that something went wrong when `look` has seen enough.
-            _ = EnumWindows(Some(look), LPARAM(&raw mut search as isize));
-        }
-        // In many pieces it has not got that far.
-        (search.is_there || search.left.len() >= MANY).then_some(search.left)
-    }
-
-    pub fn seen_of_desktop(screen: Part) -> f32 {
-        let area = |seen: Vec<Part>| seen.into_iter().map(Part::area).sum::<i64>() as f32 / screen.area().max(1) as f32;
-        seen(screen, &has_icons).map_or(1., area)
     }
 
     pub fn is_covered(window: isize) -> bool {
@@ -122,16 +94,22 @@ mod windows_11 {
             let (width, height) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
             Part { left, top, right: left + width, bottom: top + height }
         };
-        seen(whole.within(screens), &|other| other == window)
-            .is_some_and(|seen| seen.iter().all(|part| part.is_empty()))
+        let mut search = Search { window, left: vec![whole.within(screens)], is_there: false };
+        // SAFETY: Windows calls `look` with this pointer before it comes back from here, and at no other time.
+        #[allow(unsafe_code)]
+        unsafe {
+            // It also says that something went wrong when `look` has seen enough.
+            _ = EnumWindows(Some(look), LPARAM(&raw mut search as isize));
+        }
+        search.is_there && search.left.iter().all(|part| part.is_empty())
     }
 
     /// Gets every window, from the one in front to the last one.
     #[allow(unsafe_code)]
     unsafe extern "system" fn look(window: HWND, search: LPARAM) -> BOOL {
-        // SAFETY: it is the one that `seen` passes on, and nobody else has it meanwhile.
-        let search = unsafe { &mut *(search.0 as *mut Search<'_>) };
-        if (search.is_it)(window) {
+        // SAFETY: it is the one that `is_covered` passes on, and nobody else has it meanwhile.
+        let search = unsafe { &mut *(search.0 as *mut Search) };
+        if window == search.window {
             search.is_there = true;
             return false.into();
         }
@@ -206,6 +184,7 @@ mod tests {
         assert_eq!(left_of(whole, &[part(0, 0, 500, 1080), part(510, 0, 1920, 1080)]), [part(500, 100, 510, 700)]);
         // One that lies in the middle hides no more than itself.
         let around = left_of(whole, &[part(300, 300, 400, 400)]);
-        assert_eq!(around.into_iter().map(Part::area).sum::<i64>(), whole.area() - 100 * 100);
+        let area = |part: &Part| (part.right - part.left) * (part.bottom - part.top);
+        assert_eq!(around.iter().map(area).sum::<i32>(), area(&whole) - 100 * 100);
     }
 }
