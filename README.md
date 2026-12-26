@@ -63,6 +63,7 @@ This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose
 
 - `--fresh` starts again with new data.
 - `--friends` adds a second home that is connected to the first. Sign in there as `kari` or `nils`, for example with `HOMEHUB_SIGN_IN=kari:123@127.0.0.1:7446`.
+- `--reachable` lets devices and other homes connect from elsewhere, to try remote access. Everyone knows the password of a test home, so use a relay of your own.
 - `--friends --fork` lets this second home run a changed version, with features that the first one doesn't have. Use it to see how the app shows them.
 - `--practice-restore` backs up a new home, restores it as a new hub, and lists what is different there.
 - `--allow-local-web` lets the assistant use a sample shop. Ask it to “order the stroller” to see how it signs in and asks before it orders.

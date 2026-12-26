@@ -1935,7 +1935,7 @@ Where somebody was is nobody's business:
 - Phones write into every photo where it was taken, which is often where somebody lives. The list leaves that out, and `hub-media/src/unplaced.rs` overwrites it in the file while it is sent. Nothing moves, so any part of a video can still be sent on its own. In videos everything goes that is neither picture nor sound, because cameras have many ways to write down where they went.
 - Formats in which nobody can tell are only shown small. So are PNG files that say where they are from, because their checksums would not be right any more.
 
-`cargo test-home --friends` starts a second home on the same computer, connected with the first. Test homes only ever look for others on the same computer (`--homes-only-here`). Meeting links from them work everywhere.
+`cargo test-home --friends` starts a second home on the same computer, connected with the first. Test homes only look for others on the same computer (`--homes-only-here`), unless they are started with `--reachable`. Meeting links from them work everywhere.
 
 ## Posts and comments
 
