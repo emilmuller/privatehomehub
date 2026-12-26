@@ -6835,7 +6835,17 @@ async fn it_finds_what_is_written_in_files() {
     assert!(one_too_many.contains(&format!("so open them next: {boiler}]")), "{one_too_many}");
     let refused = ask(&emil, "open", json!({ "what": [ids[2]], "find": "garanti" })).await;
     assert!(!refused.contains("hemmelighet"), "{refused}");
-    // And so does everything else that has an id, for whoever may see it.
+    // The name of a file is enough, but not of somebody else's private one.
+    assert_eq!(ask(&emil, "open", json!({ "what": ["scan-0917.pdf"] })).await, short);
+    let refused = ask(&emil, "open", json!({ "what": ["dagbok.txt"] })).await;
+    assert!(refused.contains("There is no page called “dagbok.txt”, and no file either"), "{refused}");
+    let own = emil.upload(&write("dagbok.txt", b"Emils egen"), Audience::Private, None, |_| {}).await.unwrap().id;
+    assert!(ask(&emil, "open", json!({ "what": ["dagbok.txt"] })).await.contains("Emils egen"));
+    let again = emil.upload(&write("dagbok.txt", b"Uke to"), Audience::Home, None, |_| {}).await.unwrap().id;
+    let both = ask(&emil, "open", json!({ "what": ["dagbok.txt"] })).await;
+    assert!(both.contains("There are 2 with this name"), "{both}");
+    assert!([own, again].iter().all(|id| both.contains(&id.to_string())) && !both.contains(&ids[2].to_string()));
+    // Everything else that has an id opens too, for whoever may see it.
     let memo = |of, text: &str| NewWikiMemo { of, text: text.into() };
     let paint = emil.add_wiki_memo(&memo(Audience::Home, "The hall is painted in Egg white")).await.unwrap().id;
     let gift = anna.add_wiki_memo(&memo(Audience::Private, "Emil gets a drill for his birthday")).await.unwrap().id;
