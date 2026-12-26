@@ -88,7 +88,7 @@ With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views wer
 This is for a window that can be dragged by its background, as a dialog, and for everything else that begins on empty ground. gpui hands Windows every place on a drag area as a place to drag, also where a control lies on it, and then the control never gets its click.
 
 - `src/elements/div.rs` notes in `Interactivity::takes_press` whether an element listens for presses of the main button, and hands that on to its `Hitbox`. It has `on_background_mouse_down`, for what begins on empty ground: it isn't called where something in front takes the press.
-- `src/window.rs` has `window_control_at_pointer` for the platform and `takes_press_at_pointer`. What has a cursor of its own takes presses too, such as a scrollbar or text that can be selected, and so does everything with the role of a control, also while it is disabled.
+- `src/window.rs` has `window_control_at_pointer`, for the platform and for the menu of a window, and `takes_press_at_pointer`. What has a cursor of its own takes presses too, such as a scrollbar or text that can be selected, and so does everything with the role of a control, also while it is disabled.
 - `src/fast/misc/reentrant_window.rs` asks `window_control_at_pointer`, and `src/fast/layers/input.rs` keeps the note.
 - `src/fast/tests/front_press.rs` has the tests.
 

@@ -6538,7 +6538,7 @@ impl Window {
     /// Which control area of the window the pointer is on. What lies in front of one and does
     /// something with a press keeps that press: a button on a drag area is clicked, and doesn't
     /// move the window.
-    pub(crate) fn window_control_at_pointer(&self) -> Option<WindowControlArea> {
+    pub fn window_control_at_pointer(&self) -> Option<WindowControlArea> {
         let controls = &self.rendered_frame.window_control_hitboxes;
         if controls.is_empty() {
             return None;
