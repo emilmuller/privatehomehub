@@ -1,6 +1,9 @@
 //! Everything the harness has about one account: its databases, the work going on, and the apps that watch.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use hub_home::{Home, HomeError, PrivateHome, RestorePoints};
 use hub_index::Audience;
@@ -560,6 +563,18 @@ impl Account {
     /// Whether whoever chose this model wants what they say to stay at home.
     pub fn is_at_home(&self, name: &str) -> bool {
         self.models().iter().any(|one| one.choice.name == name && one.choice.at_home)
+            || self.hub.settings.was_at_home(name, &self.without_wishes())
+    }
+
+    /// The model that was chosen for this conversation or for everything, if it ran at home and is gone.
+    pub async fn gone_from_home(&self, talk: &Conversation) -> sqlx::Result<Option<String>> {
+        let wishes = self.wishes_in(talk).await?;
+        Ok(self.hub.settings.gone_from_home(self.work_of(talk), &wishes).map(|(name, _)| name.clone()))
+    }
+
+    /// Who goes on for the models that ran at home and are gone.
+    pub fn instead(&self) -> BTreeMap<String, Option<AiChoice>> {
+        self.hub.settings.instead(&self.without_wishes())
     }
 
     /// Work that waits for a model tries again, because somebody has changed something about the models.

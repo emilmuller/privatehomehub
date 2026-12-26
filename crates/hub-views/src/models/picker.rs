@@ -92,6 +92,8 @@ pub struct Picker {
     pub offers: Vec<Offer>,
 }
 
+const NOTHING_AT_HOME: &str = "The chosen model is no longer available, and no other one runs at home";
+
 /// What there is to know about one place.
 struct Known<'a> {
     place: Place,
@@ -120,8 +122,9 @@ impl Picker {
         let mine = &uses.own[find(&uses.own)?];
         let home = &uses.home[find(&uses.home)?];
         let own_model = own.model.as_ref().and_then(|name| uses.models.iter().find(|model| model.name == *name));
-        let of_its_own =
-            own_model.map(|model| AiUseNow { what: work, model: Some(model.clone()), chosen_by: ChosenBy::Person });
+        let instead = own.model.as_ref().and_then(|name| uses.instead.get(name));
+        let of_its_own = own_model.cloned().map(Some).or(instead.cloned());
+        let of_its_own = of_its_own.map(|model| AiUseNow { what: work, model, chosen_by: ChosenBy::Person });
         let (now, is_chosen, usual) = match place {
             Place::Mine(_) => {
                 let is_chosen = match work {
@@ -141,7 +144,9 @@ impl Picker {
                 (of_its_own.as_ref().unwrap_or(mine), of_its_own.is_some(), Some(mine))
             }
         };
-        now.model.as_ref()?;
+        if now.model.is_none() && uses.models.is_empty() {
+            return None;
+        }
         let models: Vec<AiChoice> = match place {
             // Nobody pays for what others share.
             Place::Home(_) => uses.models.iter().filter(|model| !model.own).cloned().collect(),
@@ -197,7 +202,8 @@ impl Picker {
 impl Known<'_> {
     fn picker(self, can_choose: bool, can_manage: bool) -> Picker {
         let effort_heading = self.place.effort_heading();
-        let runs = self.now.model.as_ref().map(where_it_runs).unwrap_or_default();
+        // What was meant for a model at home doesn't go anywhere else.
+        let runs = self.now.model.as_ref().map_or(NOTHING_AT_HOME.into(), where_it_runs);
         let hint = if can_choose { runs } else { format!("{runs}. Only an administrator can change this") };
         let mut offers = Vec::new();
         if can_choose {
@@ -335,6 +341,7 @@ mod tests {
             hundred: [("Opus".into(), 2.)].into(),
             models: vec![opus, qwen, mine],
             effort: AiEffort::High,
+            instead: BTreeMap::new(),
         }
     }
 
@@ -371,6 +378,21 @@ mod tests {
         assert_eq!(usual.offers[0].note.as_deref(), Some("Your default model"));
         let own = of(task, AiUse::Tasks, Own { model: Some("Opus".into()), effort: None });
         assert_eq!((own.label().as_str(), chosen(&own)), ("Opus", vec!["Opus"]));
+    }
+
+    #[test]
+    fn a_model_at_home_that_is_gone_can_be_replaced() {
+        let (opus, qwen) = (model("Opus", "Claude"), model("Qwen", "Ollama"));
+        let mut all = uses(vec![now(AiUse::Assistant, &opus, ChosenBy::Default)]);
+        let own = Own { model: Some("Llama".into()), effort: None };
+        let of = |all: &AiUses| Picker::new(Place::Conversation(Uuid::nil()), AiUse::Assistant, &own, all, false).unwrap();
+        // One that ran elsewhere: the usual one goes on.
+        assert_eq!((of(&all).label().as_str(), chosen(&of(&all))[0]), ("Opus, High", "Default: Opus"));
+        all.instead = [("Llama".into(), Some(qwen))].into();
+        assert_eq!((of(&all).label().as_str(), chosen(&of(&all))[0]), ("Qwen, High", "Qwen"));
+        all.instead = [("Llama".into(), None)].into();
+        assert_eq!((of(&all).label().as_str(), chosen(&of(&all))), ("Choose a model", vec!["High"]));
+        assert_eq!((of(&all).hint.as_str(), of(&all).offers[0].name.as_str()), (NOTHING_AT_HOME, "Default: Opus"));
     }
 
     #[test]

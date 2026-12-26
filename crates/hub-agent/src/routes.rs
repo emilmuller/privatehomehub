@@ -253,6 +253,7 @@ async fn uses(mine: Mine) -> Reply<AiUses> {
         hundred: settings::cost_of_a_hundred(&models),
         effort: first.map(|one| settings::effort_of(&one.model)).unwrap_or_default(),
         models: models.into_iter().map(|one| one.choice).collect(),
+        instead: mine.account.instead(),
     }))
 }
 
@@ -364,7 +365,8 @@ async fn own_settings(mine: Mine) -> Reply<AiSettings> {
 async fn change_own_settings(mine: Mine, new: Sent<AiSettings>) -> Reply<AiSettings> {
     let own = mine.own()?;
     let shared = &mine.account.hub;
-    let of_the_home = shared.settings.get().models.iter().map(|model| model.name.clone()).collect();
+    let home = shared.settings.get();
+    let of_the_home = home.models.iter().map(|model| &model.name).chain(&home.were_at_home).cloned().collect();
     own.change(new?.0, &of_the_home).map_err(ApiError::bad_request)?;
     own.sign_out_of_the_rest().await;
     shared.standins.forget(Some(own.person()));

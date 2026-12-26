@@ -347,6 +347,9 @@ impl Thread {
         let line = account.line(&talk.shown).await?;
         let Some(chosen) = line.first() else {
             let problem = match account.chosen_for_websites(id).await? {
+                None if let Some(name) = account.gone_from_home(&talk.shown).await? => format!(
+                    "{name} is no longer available, and no other AI model runs at home. Choose another model above the chat"
+                ),
                 Some(name) => format!(
                     "{name}, the AI that you chose for a website, isn't available any more. Choose another one in Settings \
                      > Assistant > Websites"

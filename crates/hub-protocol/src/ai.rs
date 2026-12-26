@@ -9,7 +9,10 @@ pub mod handling;
 pub mod page;
 pub mod record;
 
-use std::{borrow::Cow, collections::BTreeMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -194,6 +197,9 @@ pub struct AiSettings {
     pub people_dollars: BTreeMap<Uuid, u32>,
     /// Changed on its own, and not together with the rest.
     pub household: HouseholdAutonomy,
+    /// Names of the models that ran at home and are gone. What was meant for one of them still stays at home. The hub keeps
+    /// this list, and never gives one of these names to a model that runs somewhere else.
+    pub were_at_home: BTreeSet<String>,
 }
 
 /// A search on the web that works with every model. Claude and OpenAI have one of their own, which comes first.
@@ -371,6 +377,9 @@ pub struct AiUses {
     /// How hard it thinks about what they say.
     #[serde(default)]
     pub effort: AiEffort,
+    /// Who goes on for a model that ran at home and is gone, by its name. None if nothing else runs at home.
+    #[serde(default)]
+    pub instead: BTreeMap<String, Option<AiChoice>>,
 }
 
 /// Which models the AI of this home uses in a chat between people. Whoever lives here and is in the chat can choose. The
