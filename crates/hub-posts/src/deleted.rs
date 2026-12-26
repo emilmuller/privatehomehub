@@ -1,4 +1,4 @@
-//! Posts that somebody deleted, and comments about posts. They can restore them for some time, see
+//! Posts and notes that somebody deleted, and comments about them. They can restore them for some time, see
 //! [`hub_postgres::trash`].
 
 use futures::future::BoxFuture;
@@ -29,10 +29,11 @@ impl Posts {
         let about = serde_json::json!(About { shared: self.0.homes.shares(POSTS, &item).await? });
         let by = who_deletes(me.person);
         let mut tx = self.0.pool.begin().await?;
-        let text: Option<String> =
-            sqlx::query_scalar("select text from posts where id = $1").bind(id).fetch_optional(&mut *tx).await?;
-        let name = title(&text.ok_or(PostsError::NotFound)?);
-        let post = Unwanted { table: Some("posts"), id, kind: "post", name: &name, about: &about };
+        let there: Option<(String, bool)> =
+            sqlx::query_as("select text, is_note from posts where id = $1").bind(id).fetch_optional(&mut *tx).await?;
+        let (text, is_note) = there.ok_or(PostsError::NotFound)?;
+        let (kind, name) = (if is_note { "note" } else { "post" }, title(&text));
+        let post = Unwanted { table: Some("posts"), id, kind, name: &name, about: &about };
         if !trash::throw_away(&mut tx, by, post).await? {
             return Err(PostsError::NotFound);
         }
@@ -55,7 +56,8 @@ impl Posts {
                 tracing::info!("A restored post could not be shared with another home again: {error}");
             }
         }
-        self.0.entities_behind.notify_one();
+        // A note could have been on the wall for long enough in the meantime.
+        self.wall_is_different();
         Ok(true)
     }
 

@@ -1,4 +1,4 @@
-use hub_protocol::{ChangePost, NewPost, Post, Posts, changes::DeletedBy};
+use hub_protocol::{ChangeNote, ChangePost, NewNote, NewPost, Post, Posts, Wall, changes::DeletedBy};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -46,5 +46,36 @@ impl Session {
     /// This user has seen all posts there are.
     pub async fn saw_posts(&self) -> Result<(), Error> {
         self.send(Method::PUT, "/posts/looked", |request| request).await.map(drop)
+    }
+
+    // The wall at home
+
+    /// All that are on the wall now, the newest first.
+    pub async fn notes(&self) -> Result<Wall, Error> {
+        self.get("/wall").await
+    }
+
+    /// Everybody at home sees it, and nobody else.
+    pub async fn write_note(&self, new: &NewNote) -> Result<Post, Error> {
+        self.post("/wall", new).await
+    }
+
+    pub async fn change_note(&self, id: Uuid, change: &ChangeNote) -> Result<Post, Error> {
+        read(self.send(Method::PATCH, &format!("/wall/{id}"), |request| request.json(change)).await?).await
+    }
+
+    /// Everybody at home can do that. The note can be put back.
+    pub async fn remove_note(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/wall/{id}"), |request| request).await.map(drop)
+    }
+
+    /// Puts a note back that was removed. One's own post becomes a note, and other homes do not see it any more.
+    pub async fn put_on_wall(&self, id: Uuid) -> Result<Post, Error> {
+        read(self.send(Method::PUT, &format!("/wall/{id}"), |request| request).await?).await
+    }
+
+    /// The notes of the last weeks that are not on the wall any more, the last one first.
+    pub async fn removed_notes(&self) -> Result<Vec<Post>, Error> {
+        self.get("/wall/removed").await
     }
 }

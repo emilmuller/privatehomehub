@@ -1,4 +1,7 @@
-//! One post: who wrote it and who sees it, what they say, their photos, and what people say about it.
+//! One post: who wrote it and who sees it, what they say, their photos, and what people say about it. A note that somebody
+//! opened is the same in its color, and says when it is removed and why then.
+
+use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -6,25 +9,30 @@ use gpui_kit::{
     relative,
 };
 use hub_app::{
-    Account, failure, online,
-    words::{ago, capital},
+    Account, did_not_work, failure, online,
+    tint::Tint,
+    words::{ago, and, capital},
 };
 use hub_client::{
     Topic,
-    protocol::{Post, WallPhoto, changes::DeletedBy},
+    protocol::{ChangeNote, Note, NoteEnd, NoteStays, Post, WallPhoto, changes::DeletedBy},
 };
 use hub_elements_ui::written::Writings;
 use hub_files_ui::{Room, Shelf, Shot, show_photos};
 use hub_talk_ui::Conversation;
-use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Icon, Kind, Link, Picked, RightClickMenu, StyledText, menu, smooth,
-};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Link, Picked, RightClickMenu, StyledText, menu, smooth};
 
 use crate::{
     audience::{Friends, in_words},
     composer::Composer,
+    ends::{self, Ends},
+    note::{end_in_words, is_brief, plain},
+    notes::Notes,
     outbox::{Leaving, Load, Outbox, State},
+    wall,
 };
+
+type Run = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 /// Words that are longer than this stand behind a click.
 const LONG: usize = 900;
@@ -149,26 +157,116 @@ impl PostCard {
     }
 
     /// What somebody can do with this post. Only what is about the post itself, so nothing for those of other homes.
-    fn deeds(
-        &self,
-        cx: &Context<Self>,
-    ) -> Option<(Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + 'static + use<>)> {
+    fn deeds(&self, cx: &Context<Self>) -> Option<(Vec<Picked>, Run)> {
         let post = &self.post;
+        if let Some(note) = &post.note {
+            let (options, run) = wall::deeds(post, false);
+            return note.removed_at.is_none().then(|| (options, Rc::new(run) as Run));
+        }
         let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
         if self.leaves.is_some() || post.author.home.is_some() || !(post.is_mine || is_in_charge) {
             return None;
         }
-        let edit = post.is_mine.then(|| Picked::from("Edit").icon(Icon::Edit));
-        let deletes = usize::from(post.is_mine);
-        let options = edit.into_iter().chain([Picked::from("Delete").icon(Icon::Delete)]).collect();
+        let mine = post
+            .is_mine
+            .then(|| [Picked::from("Edit").icon(Icon::Edit), Picked::from("Add to wall").icon(Icon::Named("pin"))]);
+        let others = if post.is_mine { 0 } else { 2 };
+        let options = mine.into_iter().flatten().chain([Picked::from("Delete").icon(Icon::Delete)]).collect();
         let this = cx.weak_entity();
         let run = move |index: usize, window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| match index == deletes {
-                true => this.delete(cx),
-                false => Composer::change(this.post.clone(), window, cx),
+            let _ = this.update(cx, |this, cx| match index + others {
+                0 => Composer::change(this.post.clone(), window, cx),
+                1 => this.add_to_wall(window, cx),
+                _ => this.delete(cx),
             });
         };
-        Some((options, run))
+        Some((options, Rc::new(run)))
+    }
+
+    /// Makes a note of it. Other homes that see it lose it with that.
+    fn add_to_wall(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.post.id;
+        let act = move |cx: &mut App| {
+            let session = Account::session(cx);
+            let answer = online(cx, async move { session.put_on_wall(id).await });
+            cx.spawn(async move |cx| {
+                if let Err(error) = answer.await {
+                    cx.update(|cx| did_not_work("Couldn't add the post to the wall.", &error, cx));
+                }
+            })
+            .detach();
+        };
+        let others = and(&self.friends.read(cx).names(&self.post.homes));
+        let also = others.map(|homes| format!(" {homes} won't see it anymore.")).unwrap_or_default();
+        let words = format!("The post becomes a note on the wall that only people in your home can see.{also}");
+        Sure::ask("Add this post to the wall?", words, "Add to wall", "Cancel", act, window, cx);
+    }
+
+    /// When a note is removed, and why then. Whoever wrote it can choose another time.
+    fn end(&self, note: &Note, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let id = self.post.id;
+        let ask = move |session: hub_client::Session, stays: NoteStays| async move {
+            let change = ChangeNote { stays: Some(stays), ..ChangeNote::default() };
+            session.change_note(id, &change).await.map(drop)
+        };
+        let does = |cx: &mut App, answer: gpui_kit::Task<Result<(), hub_client::Error>>, what: &'static str| {
+            cx.spawn(async move |cx| {
+                if let Err(error) = answer.await {
+                    cx.update(|cx| did_not_work(what, &error, cx));
+                }
+            })
+            .detach();
+        };
+        let (words, button) = match note.removed_at {
+            Some(at) => {
+                let words = match &note.removed_by {
+                    Some(who) => format!("Removed by {} {}", who.first_name(), ago(at)),
+                    None => format!("Removed automatically {}", ago(at)),
+                };
+                let restore = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+                    let session = Account::session(cx);
+                    let answer = online(cx, async move { session.put_on_wall(id).await.map(drop) });
+                    does(cx, answer, "Couldn't restore the note.");
+                };
+                (words, Some(Button::new("restore", "Restore").small().on_click(restore).into_any_element()))
+            }
+            None => {
+                let has_assistant = Notes::of(cx).read(cx).has_assistant();
+                let pick = move |stays: NoteStays, _: &mut Window, cx: &mut App| {
+                    let session = Account::session(cx);
+                    let answer = online(cx, ask(session, stays));
+                    does(cx, answer, "Couldn't change the time.");
+                };
+                let button = self.post.is_mine.then(|| {
+                    let button = Button::new("ends", "Change").small().opens_menu();
+                    ends::menu(button, Ends::of_note(note), has_assistant, pick).into_any_element()
+                });
+                (end_in_words(note), button)
+            }
+        };
+        let is_removed = note.removed_at.is_some();
+        let is_chosen = note.chosen_by == NoteEnd::Assistant && note.until.is_some();
+        let why = match (is_removed, note.why.is_empty()) {
+            (false, false) => Some(note.why.clone()),
+            (false, true) => is_chosen.then(|| "The assistant chose this time".into()),
+            (true, _) => None,
+        };
+        let icon = if is_removed { Icon::History } else { Ends::of_note(note).icon() };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(icon.size(px(16.)).flex_none().text_color(style.colors.text_secondary))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_body(&style).child(words))
+                    .children(why.map(|why| div().text_caption(&style).child(why))),
+            )
+            .children(button)
+            .into_any_element()
     }
 
     // Drawing
@@ -189,7 +287,7 @@ impl PostCard {
         };
         let more = self.deeds(cx).map(|(options, run)| {
             let button = Button::icon_only("more-button", Icon::More, "More").kind(Kind::Subtle);
-            menu("more", button, Anchor::TopRight, options, run)
+            menu("more", button, Anchor::TopRight, options, move |index, window, cx| run(index, window, cx))
         });
         div()
             .flex()
@@ -240,7 +338,12 @@ impl PostCard {
         if text.is_empty() {
             return None;
         }
-        let ink = cx.style().colors.text;
+        let style = cx.style();
+        if let Some(note) = self.post.note.as_ref().filter(|_| is_brief(&text)) {
+            let words = div().text_title(&style).text_color(Tint::of(&note.color, &style).text).child(plain(&text));
+            return Some(words.into_any_element());
+        }
+        let ink = style.colors.text;
         let start = beginning(&text).filter(|_| !self.is_unfolded);
         let is_cut = start.is_some();
         let id = self.post.id.as_u64_pair().1;
@@ -257,7 +360,7 @@ impl PostCard {
         if self.shots.is_empty() {
             return None;
         }
-        let photos: std::rc::Rc<[WallPhoto]> = self.post.photos.as_slice().into();
+        let photos: Rc<[WallPhoto]> = self.post.photos.as_slice().into();
         let open = move |at: usize, _: &mut Window, cx: &mut App| {
             if let Some(photo) = photos.get(at) {
                 show_photos(photos.to_vec(), photo.id, cx);
@@ -355,16 +458,32 @@ impl Render for PostCard {
         let leaving = self.leaving(window, cx);
         let talk = leaving.is_none().then(|| self.conversation.clone());
         let trouble = self.trouble.clone();
+        let note = self.post.note.clone();
+        let end = note.as_ref().map(|note| self.end(note, cx));
+        let paper = note.map(|note| {
+            let tint = Tint::of(&note.color, &style);
+            let paper = div().absolute().inset_0().rounded(style.metrics.card_radius).bg(tint.soft);
+            paper.border_1().border_color(tint.solid.opacity(0.16))
+        });
         let card = Card::new()
+            .children(paper)
             .child(head)
             .children(words)
             .children(photos)
+            .children(end)
             // Glides from the one to the other when the post has arrived.
             .child(smooth("below").children(leaving).children(talk))
             .child(smooth("trouble").in_gap(px(12.)).children(
                 trouble.map(|words| div().text_caption(&style).text_color(style.colors.critical).child(words)),
             ));
-        div().when_some(self.deeds(cx), |this, deeds| this.right_click_menu(move |_, _| deeds.clone())).child(card)
+        div()
+            .when_some(self.deeds(cx), |this, (options, run)| {
+                this.right_click_menu(move |_, _| {
+                    let run = run.clone();
+                    (options.clone(), move |index, window: &mut Window, cx: &mut App| run(index, window, cx))
+                })
+            })
+            .child(card)
     }
 }
 

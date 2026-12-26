@@ -54,6 +54,7 @@ mod in_use;
 mod kept;
 mod live;
 mod loaded;
+pub mod moments;
 mod news;
 mod nudge;
 mod online;
