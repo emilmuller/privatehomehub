@@ -456,8 +456,8 @@ sources:
              # Everyone at home / House / Heating\n\n\
              * [Boiler: \"Old\"](Everyone%20at%20home/House/Heating/Boiler%20%20%20Old.md)\n\n\
              # Private\n\n\
-             * [Notes of the assistant](Private/Notes%20of%20the%20assistant.md) - What came up in conversations\n\
-             * [Notes of the assistant](Private/Notes%20of%20the%20assistant%20%282%29.md)\n"
+             * [Notes of the assistant](Private/Notes%20of%20the%20assistant%20%282%29.md)\n\
+             * [Notes of the assistant](Private/Notes%20of%20the%20assistant.md) - What came up in conversations\n"
         ));
     }
 }
