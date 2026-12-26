@@ -8096,6 +8096,7 @@ dependencies = [
  "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "percent-encoding",
  "serde",
  "serde_json",
  "sqlx",
@@ -8877,6 +8878,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "unicode-normalization",
@@ -9380,6 +9382,7 @@ dependencies = [
 name = "hub-talk"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "blake3",
  "hub-homes",

@@ -5,7 +5,7 @@ use axum::{
     routing::{get, put},
 };
 use hub_homes::{FromHome, Gave, Homes};
-use hub_protocol::{ChangePost, NewPost, POSTS, Post, Posts as Page};
+use hub_protocol::{ChangePost, List, NewPost, POSTS, Post, Posts as Page};
 use hub_talk::Me;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
@@ -89,19 +89,19 @@ pub fn between_homes(posts: Posts, homes: Homes) -> Router {
         .with_state(BetweenHomesState { posts, homes })
 }
 
-async fn outlines(State(posts): State<Posts>, home: FromHome) -> Reply<Vec<Outline>> {
-    Ok(Json(posts.outlines(home.id).await?))
+async fn outlines(State(posts): State<Posts>, home: FromHome) -> Reply<List<Outline>> {
+    Ok(Json(List::whole(posts.outlines(home.id).await?)))
 }
 
 async fn lent(
     State(posts): State<Posts>,
     State(homes): State<Homes>,
     home: FromHome,
-    Body(wanted): Body<Vec<Uuid>>,
-) -> Reply<Vec<LentPost>> {
+    Body(List { items: wanted, .. }): Body<List<Uuid>>,
+) -> Reply<List<LentPost>> {
     let lent = posts.lent(home.id, Some(&wanted[..wanted.len().min(BATCH)])).await?;
     for post in &lent {
         homes.gave(home.id, POSTS, &post.id.to_string(), Gave::ItsState);
     }
-    Ok(Json(lent))
+    Ok(Json(List::whole(lent)))
 }

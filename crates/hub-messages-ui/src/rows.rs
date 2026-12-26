@@ -216,6 +216,9 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
             let person = call(changed, name);
             capital(&format!("{person} {} using a new safety number after a password reset", is(&person)))
         }
+        Event::NotAllowed { .. } => {
+            format!("{who} changed this chat without permission. It's restored automatically when an admin is online")
+        }
         Event::Unknown(_) => return None,
     })
 }
@@ -255,7 +258,8 @@ pub fn last_words(chat: &ChatView) -> Option<String> {
 /// One line that stands for a message, for lists and quotes.
 pub fn in_short(message: &Message) -> String {
     match &message.body {
-        Body::Text { text, files, .. } if text.trim().is_empty() => match files.as_slice() {
+        Body::Text { text, files, unknown, .. } if text.trim().is_empty() => match files.as_slice() {
+            [] => in_words(unknown.first().map_or("", String::as_str)),
             [file] if file.is_picture() => "📷 Photo".into(),
             [file] if file.is_video() => "🎬 Video".into(),
             [file] if file.is_voice() => match file.seconds {
@@ -273,7 +277,8 @@ pub fn in_short(message: &Message) -> String {
         Body::Location { .. } => "📍 Live location".into(),
         Body::Call { .. } => call_in_words(message).map(|(_, words)| words).unwrap_or_default(),
         Body::TakenBack => "Deleted message".into(),
-        Body::Unreadable => "Unsupported message".into(),
+        Body::Unreadable => "Unreadable message".into(),
+        Body::Unknown => "Unsupported message".into(),
         Body::Event(_) => String::new(),
     }
 }
@@ -367,6 +372,7 @@ mod tests {
             answer: None,
             reactions: vec![],
             kept: vec![],
+            unknown: vec![],
             delivery: Delivery::Read,
         }
     }
@@ -399,6 +405,7 @@ mod tests {
             options: Default::default(),
             gone: false,
             is_new: false,
+            has_other_rules: false,
             keeper: address(0).home,
             waits_for: None,
             at: jiff::Timestamp::UNIX_EPOCH,

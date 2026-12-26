@@ -233,7 +233,7 @@ async fn no_news_gets_lost_between_homes() {
             async move {
                 let _busy = busy.try_lock().expect("one at a time");
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                if looks.fetch_add(1, Ordering::SeqCst) < 2 { Err("not now") } else { Ok(()) }
+                if looks.fetch_add(1, Ordering::SeqCst) < 2 { Err(anyhow::anyhow!("not now")) } else { Ok(()) }
             }
         }
     };

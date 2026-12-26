@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Talk, WallPhoto, Who};
+use crate::{Extra, Talk, WallPhoto, Who};
 
 /// The topic of posts, and their area in the list of what other homes may see.
 pub const POSTS: &str = "posts";
@@ -21,6 +21,9 @@ pub struct Post {
     pub author: Who,
     pub text: String,
     pub photos: Vec<WallPhoto>,
+    /// What else is in a post of another home that has more features than this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<Extra>,
     pub at: Timestamp,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub edited: bool,

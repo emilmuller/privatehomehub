@@ -19,7 +19,7 @@ use self::{
     computer::{FileChange, Picture, RunningCommand},
     record::Record,
 };
-use crate::{activity::Sent, changes::ChangedThing, notices::Notice, screens::Look};
+use crate::{activity::Sent, changes::ChangedThing, known_look::from_elsewhere, notices::Notice, screens::Look};
 
 /// Whether the AI can be used, and what this person may choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -918,8 +918,14 @@ pub enum AnswerPart {
     Step { call: String, name: String, title: String, state: StepState },
     /// Something to look at and use. `look` is what it showed when the AI made it, for whoever cannot reach the hub that
     /// it belongs to. `is_live` when it takes something from a database, so that it can change by itself.
-    Piece { call: String, title: String, look: Look, is_live: bool },
-    /// From a newer hub.
+    Piece {
+        call: String,
+        title: String,
+        #[serde(deserialize_with = "from_elsewhere")]
+        look: Look,
+        is_live: bool,
+    },
+    /// From a newer hub. If there is something to see, it says in a field `text` what that is.
     #[serde(untagged)]
     Unknown(Value),
 }
@@ -938,7 +944,8 @@ impl ChatAnswer {
         let parts = self.parts.iter().filter_map(|part| match part {
             AnswerPart::Text { text } => Some(text.trim()),
             AnswerPart::Piece { title, .. } => Some(title.as_str()),
-            AnswerPart::Thought { .. } | AnswerPart::Step { .. } | AnswerPart::Unknown(_) => None,
+            AnswerPart::Unknown(all) => all["text"].as_str().map(str::trim),
+            AnswerPart::Thought { .. } | AnswerPart::Step { .. } => None,
         });
         parts.filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n")
     }

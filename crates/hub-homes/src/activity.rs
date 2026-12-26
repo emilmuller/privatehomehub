@@ -256,8 +256,8 @@ fn is_doer(person: &str) -> bool {
     Doer::now().is_some_and(|doer| !doer.is_assistant && doer.person.is_some_and(|doer| doer.to_string() == person))
 }
 
-/// What every connected home has to know, so that it can find this one.
-const ADDRESS: &str = "The name of this home and its address on the internet";
+/// What every connected home has to know, so that it can find this one and knows what the two can do together.
+const ADDRESS: &str = "The name of this home, its address on the internet, and the version and features of its hub";
 
 fn updates(home: &FromHome) -> Entry {
     Entry::hub(format!("updates:{}", home.id), format!("Sent updates to {}", home.name))

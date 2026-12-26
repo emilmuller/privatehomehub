@@ -230,7 +230,7 @@ impl Messages {
     }
 
     fn is_group(&self, id: Uuid, cx: &App) -> bool {
-        self.chats.read(cx).view().chat(id).is_some_and(|chat| chat.kind == ChatKind::Group && !chat.gone)
+        self.chats.read(cx).view().chat(id).is_some_and(|chat| chat.kind == ChatKind::Group && chat.can_be_changed())
     }
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {

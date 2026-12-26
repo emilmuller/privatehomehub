@@ -21,12 +21,13 @@ use axum::{
     routing::{get, post},
 };
 use futures::{StreamExt, stream};
-use hub_homes::{FromHome, HomeNews, Homes};
+use hub_homes::{FromHome, HomeNews, Homes, HomesError, Told};
 use hub_live::{Changed, To};
 use hub_protocol::{
-    Bytes, Era,
+    Bytes, Era, List,
     chats::*,
     homes::PEOPLE,
+    known::all_known,
     meet::{GUESTS, Guest, GuestDoor},
 };
 use hub_web::{ApiError, Body};
@@ -52,8 +53,11 @@ const ENOUGH: usize = 2 * 1024 * 1024;
 /// How often files are looked for that did not come at once.
 const ANOTHER_LOOK: Duration = Duration::from_secs(10 * 60);
 
-/// Nobody lets more people be found.
-const MOST_PEOPLE: usize = 1000;
+/// Nobody lets more people be found, or has more calls and guests at the same time.
+pub(crate) const MOST_PEOPLE: usize = 1000;
+
+/// No two homes have more chats with each other.
+const MOST_CHATS: usize = 20_000;
 
 /// What a hub says to the others when something about a chat is different.
 pub(crate) fn about(chat: Uuid) -> String {
@@ -76,11 +80,33 @@ pub(crate) struct By<T> {
     pub(crate) what: T,
 }
 
+/// A chat that is kept by the hub which says this, and has somebody in it from the home that asks.
+#[derive(Serialize, Deserialize)]
+struct Visited {
+    chat: Uuid,
+    /// Grows whenever something about it changes.
+    version: i64,
+}
+
 /// Somebody who can be written to from another home.
 #[derive(Serialize, Deserialize)]
 struct Findable {
     account: Uuid,
     identity: PublicIdentity,
+}
+
+/// How far somebody has read.
+#[derive(Serialize, Deserialize)]
+struct ReadTo {
+    account: Uuid,
+    letter: i64,
+}
+
+/// A key that only the devices of this person can open.
+#[derive(Serialize, Deserialize)]
+struct KeyFor {
+    account: Uuid,
+    key: Bytes,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -90,22 +116,24 @@ struct FileNote {
     size: i64,
 }
 
-/// What a hub tells the keeper of a chat.
+/// What a hub tells the keeper of a chat. The first time it knows nothing.
 #[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct Visit {
     /// Everything up to this letter is there.
     after: i64,
     /// What it knows the chat as.
     version: i64,
     /// The era of the keeper, as it knows it.
-    #[serde(default)]
     era: Option<Uuid>,
     files_after: i64,
-    /// How far its people have read.
-    read: Vec<(Uuid, i64)>,
+    #[serde(deserialize_with = "all_known")]
+    read: Vec<ReadTo>,
     /// Devices of its people that are signed out.
+    #[serde(deserialize_with = "all_known")]
     gone: Vec<Uuid>,
     /// Files its people have sent.
+    #[serde(deserialize_with = "all_known")]
     files: Vec<FileNote>,
 }
 
@@ -113,8 +141,10 @@ struct Visit {
 struct Passed {
     letter: Letter,
     /// The same for people of the home, if they need it.
+    #[serde(default)]
     copy: Option<Bytes>,
-    keys: Vec<(Uuid, Bytes)>,
+    #[serde(default, deserialize_with = "all_known")]
+    keys: Vec<KeyFor>,
 }
 
 /// What the keeper answers.
@@ -127,10 +157,22 @@ struct Kept {
     people: Vec<Uuid>,
     /// The keeper went back to a backup. The letters after it are not true any more, and it has to be told everything
     /// again.
+    #[serde(default)]
     starts_over: bool,
+    /// The next ones, in order. Not one of them is left out, whatever is in it.
     letters: Vec<Passed>,
     /// `None` if there are more letters to fetch first.
     state: Option<KeptState>,
+}
+
+impl Kept {
+    /// Whether the letters are the next ones after that, and there is a next one until there are no more.
+    fn follows(&self, after: i64) -> bool {
+        let after = if self.starts_over { 0 } else { after };
+        let mut numbers = self.letters.iter().map(|passed| passed.letter.number);
+        let is_in_order = numbers.try_fold(after, |last, number| (number > last).then_some(number)).is_some();
+        is_in_order && (self.state.is_some() || !self.letters.is_empty())
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -140,8 +182,10 @@ struct KeptState {
     last: i64,
     door: Bytes,
     /// Opens the door, for the people of the home.
-    door_keys: Vec<(Uuid, Bytes)>,
+    #[serde(deserialize_with = "all_known")]
+    door_keys: Vec<KeyFor>,
     members: Vec<ChatMember>,
+    #[serde(deserialize_with = "all_known")]
     files: Vec<FileNote>,
     files_last: i64,
 }
@@ -233,15 +277,15 @@ impl Messages {
     /// Anything may have happened since the last time.
     async fn greet(&self, home: Uuid) -> Result<()> {
         let Some(FromHome { key, .. }) = self.connected(home) else { return Ok(()) };
-        let there: Vec<(Uuid, i64)> = self.0.homes.get(home, "/chats").await?;
+        let there: Vec<Visited> = self.0.homes.list(home, "/chats", MOST_CHATS).await?;
         let here: Vec<(Uuid, i64)> = sqlx::query_as("select id, version from chats where keeper = $1")
             .bind(&key.0[..])
             .fetch_all(&self.0.pool)
             .await?;
         // Also those where only this hub has something to say, and those that are gone.
         let known: HashMap<Uuid, i64> = here.iter().copied().collect();
-        let new = there.into_iter().filter(|(chat, _)| !known.contains_key(chat));
-        let all: Vec<Uuid> = here.iter().copied().chain(new).map(|(chat, _)| chat).collect();
+        let new = there.into_iter().map(|there| there.chat).filter(|chat| !known.contains_key(chat));
+        let all: Vec<Uuid> = here.iter().map(|(chat, _)| *chat).chain(new).collect();
         stream::iter(all)
             .for_each_concurrent(8, async |chat| {
                 // Whatever is wrong with one of them does not hold up the others.
@@ -276,8 +320,7 @@ impl Messages {
 
     /// Learns the keys of those who can be written to.
     async fn meet_people(&self, home: Uuid) -> Result<()> {
-        let mut found: Vec<Findable> = self.0.homes.get(home, "/chats/people").await?;
-        found.truncate(MOST_PEOPLE);
+        let found: Vec<Findable> = self.0.homes.list(home, "/chats/people", MOST_PEOPLE).await?;
         let Some(FromHome { key, .. }) = self.connected(home) else { return Ok(()) };
         let accounts: Vec<Uuid> = found.iter().map(|one| one.account).collect();
         let mut tx = self.0.pool.begin().await?;
@@ -402,6 +445,7 @@ impl Messages {
     }
 
     async fn catch_up_now(&self, keeper: Uuid, chat: Uuid) -> Result<()> {
+        let mut has_started_over = false;
         loop {
             let visit = self.visit(chat).await?;
             let path = format!("/chats/{chat}/visit");
@@ -412,6 +456,11 @@ impl Messages {
             };
             self.is_told(chat, &visit).await?;
             let Some(kept) = kept else { return Ok(()) };
+            // Whatever the keeper says, this comes to an end.
+            let is_again = kept.starts_over && std::mem::replace(&mut has_started_over, true);
+            if is_again || !kept.follows(visit.after) {
+                return Err(MessagesError::Homes(HomesError::Nonsense));
+            }
             if self.take_over(keeper, chat, kept).await? {
                 return Ok(());
             }
@@ -427,11 +476,13 @@ impl Messages {
                 .await?;
         let Some((after, version, files_after, era)) = known else { return Ok(Visit::default()) };
         let era = era.map(|Written(era)| era.id);
-        let read = sqlx::query_as("select account, read from members where chat = $1 and home = $2 and read > told")
-            .bind(chat)
-            .bind(here)
-            .fetch_all(&self.0.pool)
-            .await?;
+        let read: Vec<(Uuid, i64)> =
+            sqlx::query_as("select account, read from members where chat = $1 and home = $2 and read > told")
+                .bind(chat)
+                .bind(here)
+                .fetch_all(&self.0.pool)
+                .await?;
+        let read = read.into_iter().map(|(account, letter)| ReadTo { account, letter }).collect();
         let in_use: Vec<Uuid> = self.devices_in_use().await?.into_iter().collect();
         let gone = sqlx::query_scalar("select device from devices where chat = $1 and home = $2 and device <> all($3)")
             .bind(chat)
@@ -449,12 +500,12 @@ impl Messages {
     }
 
     async fn is_told(&self, chat: Uuid, visit: &Visit) -> Result<()> {
-        for (account, read) in &visit.read {
+        for ReadTo { account, letter } in &visit.read {
             sqlx::query("update members set told = $4 where (chat, home, account) = ($1, $2, $3)")
                 .bind(chat)
                 .bind(&self.0.key.0[..])
                 .bind(account)
-                .bind(read)
+                .bind(letter)
                 .execute(&self.0.pool)
                 .await?;
         }
@@ -531,12 +582,12 @@ impl Messages {
             .execute(&mut *tx)
             .await?;
         let copied = kept.letters.iter().filter(|passed| passed.copy.is_some()).flat_map(|passed| &passed.keys);
-        let copied = copied.map(|(account, _)| *account).filter(|account| mine.contains(account)).collect();
+        let copied = copied.map(|key| key.account).filter(|account| mine.contains(account)).collect();
         hold_archives(&mut tx, copied).await?;
         for Passed { letter, copy, keys } in &kept.letters {
             put_letter(&mut tx, chat, letter).await?;
             let Some(copy) = copy else { continue };
-            for (account, key) in keys.iter().filter(|(account, _)| mine.contains(account)) {
+            for KeyFor { account, key } in keys.iter().filter(|key| mine.contains(&key.account)) {
                 let item = Copied { letter: letter.id, spot: letter.spot(), data: &copy.0, key: &key.0 };
                 put_copy(&mut tx, chat, *account, letter.device, item).await?;
             }
@@ -571,7 +622,7 @@ impl Messages {
         .execute(&mut *tx)
         .await?;
         sqlx::query("delete from devices where chat = $1").bind(chat).execute(&mut *tx).await?;
-        let keys: HashMap<Uuid, &Bytes> = state.door_keys.iter().map(|(account, key)| (*account, key)).collect();
+        let keys: HashMap<Uuid, &Bytes> = state.door_keys.iter().map(|one| (one.account, &one.key)).collect();
         for ChatMember { address: Address { home, account }, read, devices } in members {
             let key = keys.get(account).filter(|_| home.0 == here).map(|key| &key.0);
             // What somebody here has read counts at once, and the keeper hears of it later.
@@ -637,7 +688,7 @@ impl Messages {
     }
 
     /// The answer of the keeper only counts once this hub has it as well, because the app asks this one next.
-    async fn settle<T>(&self, keeper: Uuid, chat: Uuid, answer: Result<T, hub_homes::HomesError>) -> Result<T> {
+    async fn settle<T>(&self, keeper: Uuid, chat: Uuid, answer: Result<T, HomesError>) -> Result<T> {
         let answer = answer.map_err(MessagesError::from);
         if !matches!(answer, Err(MessagesError::Away))
             && let Err(error) = self.catch_up(keeper, chat).await
@@ -704,7 +755,7 @@ impl Messages {
 
         // What is new with them.
         let mut changed = 0;
-        for (account, read) in &visit.read {
+        for ReadTo { account, letter } in &visit.read {
             changed += sqlx::query(
                 "update members set read = least($4, $5)
                  where (chat, home, account) = ($1, $2, $3) and read < least($4, $5)",
@@ -712,7 +763,7 @@ impl Messages {
             .bind(chat)
             .bind(there)
             .bind(account)
-            .bind(read)
+            .bind(letter)
             .bind(last)
             .execute(&mut *tx)
             .await?
@@ -766,6 +817,7 @@ impl Messages {
                 .bind(there)
                 .fetch_all(&mut *tx)
                 .await?;
+                let key_for = door_keys.into_iter().map(|(account, key)| KeyFor { account, key: key.into() });
                 let files: Vec<(Uuid, Vec<u8>, Uuid, i64, i64)> = sqlx::query_as(
                     "select id, home, account, size, running from files
                      where chat = $1 and running > $2 and home is not null order by running",
@@ -779,7 +831,7 @@ impl Messages {
                     epoch: epoch as u64,
                     last,
                     door: door.into(),
-                    door_keys: door_keys.into_iter().map(|(account, key)| (account, key.into())).collect(),
+                    door_keys: key_for.collect(),
                     members: members.collect(),
                     files_last: files.last().map_or(files_after, |file| file.4),
                     files: files
@@ -827,7 +879,7 @@ impl Messages {
         {
             let mut size = 0;
             let mut rows = sqlx::query_as::<_, Row>(
-                "select number, previous, id, kind, device, at, data, first, first_at, copy
+                "select number, previous, id, kind, device, at, data, first, first_at, more, copy
                  from letters
                  where chat = $1 and number > $2 order by number",
             )
@@ -854,9 +906,9 @@ impl Messages {
         .bind(numbers)
         .fetch_all(&mut *tx)
         .await?;
-        let mut by_letter: HashMap<i64, Vec<(Uuid, Bytes)>> = HashMap::new();
+        let mut by_letter: HashMap<i64, Vec<KeyFor>> = HashMap::new();
         for (number, account, key) in keys {
-            by_letter.entry(number).or_default().push((account, key.into()));
+            by_letter.entry(number).or_default().push(KeyFor { account, key: key.into() });
         }
         for passed in &mut letters {
             passed.keys = by_letter.remove(&passed.letter.number).unwrap_or_default();
@@ -974,12 +1026,13 @@ fn speaks_for(home: &FromHome, who: Address) -> Result<()> {
     if home.key == who.home { Ok(()) } else { Err(MessagesError::bad("This person belongs to another home")) }
 }
 
-async fn visited(State(messages): State<Messages>, home: FromHome) -> Answer<Json<Vec<(Uuid, i64)>>> {
-    Ok(Json(messages.visited(&home).await?))
+async fn visited(State(messages): State<Messages>, home: FromHome) -> Answer<Json<List<Visited>>> {
+    let chats = messages.visited(&home).await?.into_iter();
+    Ok(Json(chats.map(|(chat, version)| Visited { chat, version }).collect()))
 }
 
-async fn findable(State(messages): State<Messages>, home: FromHome) -> Answer<Json<Vec<Findable>>> {
-    Ok(Json(messages.findable(&home).await?))
+async fn findable(State(messages): State<Messages>, home: FromHome) -> Answer<Json<List<Findable>>> {
+    Ok(Json(List::whole(messages.findable(&home).await?)))
 }
 
 async fn start(
@@ -999,7 +1052,7 @@ async fn visit(
     State(messages): State<Messages>,
     home: FromHome,
     Path(chat): Path<Uuid>,
-    Body(visit): Body<Visit>,
+    Told(visit): Told<Visit>,
 ) -> Answer<Json<Option<Kept>>> {
     Ok(Json(messages.receive(&home, chat, visit).await?))
 }
@@ -1031,12 +1084,12 @@ async fn now(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn going_calls(State(messages): State<Messages>, home: FromHome) -> Answer<Json<Vec<GoingCall>>> {
-    Ok(Json(messages.going_for(&home).await?))
+async fn going_calls(State(messages): State<Messages>, home: FromHome) -> Answer<Json<List<GoingCall>>> {
+    Ok(Json(List::whole(messages.going_for(&home).await?)))
 }
 
-async fn guests(State(messages): State<Messages>, home: FromHome) -> Answer<Json<Vec<Guest>>> {
-    Ok(Json(messages.guests_for(&home).await?))
+async fn guests(State(messages): State<Messages>, home: FromHome) -> Answer<Json<List<Guest>>> {
+    Ok(Json(List::whole(messages.guests_for(&home).await?)))
 }
 
 async fn join_call(

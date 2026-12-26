@@ -101,7 +101,12 @@ impl Render for Details {
         };
         let id = chat.id;
         let is_group = chat.kind == ChatKind::Group;
-        let can_change = !chat.gone;
+        let can_change = chat.can_be_changed();
+        let other_rules = chat.has_other_rules.then(|| {
+            let words = "Some settings of this chat aren't available because this version of the app doesn't \
+                         support them. An update may add them.";
+            div().text_caption(&style).child(words)
+        });
         let who = match others(&chat).next().filter(|_| !is_group) {
             Some(other) => self.contact(other, &chat, cx).into_any_element(),
             None => {
@@ -124,24 +129,27 @@ impl Render for Details {
                 .child(div().flex_1().min_w_0().truncate().text_subtitle(&style).child(chat.title.clone()))
                 .children(can_change.then_some(rename))
         });
-        let content = div().flex().flex_col().gap(px(18.)).children(head).child(who).when(can_change, |this| {
-            let assistants = match chat.homes.as_slice() {
-                &[HomeView { key: home, .. }] => ai_switch(chat.has_ai(), cx, move |this: &mut Self, on, cx| {
-                    this.chats.read(cx).change(id, Wish::Ai { home, on });
-                })
-                .into_any_element(),
-                _ => assistants::list(&chat, cx),
-            };
-            this.child(assistants).child(MeetingLink::new(&chat))
-        });
-        let below = (is_group && can_change).then(|| {
+        let content = div().flex().flex_col().gap(px(18.)).children(head).child(who).children(other_rules).when(
+            can_change,
+            |this| {
+                let assistants = match chat.homes.as_slice() {
+                    &[HomeView { key: home, .. }] => ai_switch(chat.has_ai(), cx, move |this: &mut Self, on, cx| {
+                        this.chats.read(cx).change(id, Wish::Ai { home, on });
+                    })
+                    .into_any_element(),
+                    _ => assistants::list(&chat, cx),
+                };
+                this.child(assistants).child(MeetingLink::new(&chat))
+            },
+        );
+        let below = (is_group && !chat.gone).then(|| {
             let add = Button::new("add-people", "Add people").icon(Icon::PersonAdd);
             let go = Button::new("leave", "Leave chat").icon(Icon::SignOut).kind(Kind::Subtle);
             div()
                 .flex()
                 .items_center()
                 .pt(px(18.))
-                .child(add.on_click(move |_, window, cx| AddPeople::ask(id, window, cx)))
+                .when(can_change, |this| this.child(add.on_click(move |_, window, cx| AddPeople::ask(id, window, cx))))
                 .child(div().flex_1())
                 .child(go.on_click(move |_, window, cx| leave(id, window, cx)))
         });
@@ -169,7 +177,7 @@ fn acts(
     if !member.is_me && !chat.gone {
         all.push((Picked::from("Verify safety number").icon(Icon::Shield), Act::Check));
         let is_admin = chat.me().is_some_and(|me| me.role == MemberRole::Admin);
-        if chat.kind == ChatKind::Group && is_admin {
+        if chat.kind == ChatKind::Group && is_admin && chat.can_be_changed() {
             if member.role == MemberRole::Member {
                 all.push((Picked::from("Make admin").icon(Icon::Key), Act::MakeAdmin));
             }

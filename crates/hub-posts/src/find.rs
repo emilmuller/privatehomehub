@@ -155,6 +155,7 @@ mod tests {
             author: who(author),
             text: "The key is under the *red* stone".into(),
             photos: Vec::new(),
+            extras: Vec::new(),
             at: Timestamp::UNIX_EPOCH,
             edited: false,
             homes: Vec::new(),

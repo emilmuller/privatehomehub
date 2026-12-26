@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use hub_homes::{FromHome, Parcel};
 use hub_live::To;
-use hub_protocol::{Era, HubKey, chats::*, homes::PEOPLE};
+use hub_protocol::{Era, HubKey, chats::*, homes::PEOPLE, known::More};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{PgConnection, types::Json};
+use sqlx::{PgConnection, types::Json as Written};
 use uuid::Uuid;
 
 use crate::{Messages, MessagesError, PAGE, Result, Sender, between::about, hub_key};
@@ -107,7 +107,7 @@ impl Messages {
             .collect();
         let mut tx = self.0.pool.begin().await?;
         sqlx::query("set transaction isolation level repeatable read, read only").execute(&mut *tx).await?;
-        let chats: Vec<(Uuid, i64, i64, Vec<u8>, Vec<u8>, Option<Json<Era>>)> = sqlx::query_as(
+        let chats: Vec<(Uuid, i64, i64, Vec<u8>, Vec<u8>, Option<Written<Era>>)> = sqlx::query_as(
             "select id, epoch, last, keeper, seed, era from chats
              where id in (select chat from members where home = $1 and account = $2)",
         )
@@ -117,19 +117,19 @@ impl Messages {
         .await?;
         let ids: Vec<Uuid> = chats.iter().map(|chat| chat.0).collect();
         let members: Vec<MemberRow> = sqlx::query_as(MEMBERS).bind(ids).fetch_all(&mut *tx).await?;
-        let options: Vec<(Uuid, Json<ChatOptions>)> =
+        let options: Vec<(Uuid, Written<ChatOptions>)> =
             sqlx::query_as("select chat, options from chat_options where account = $1")
                 .bind(me.address.account)
                 .fetch_all(&mut *tx)
                 .await?;
-        let options: HashMap<Uuid, ChatOptions> = options.into_iter().map(|(chat, Json(its))| (chat, its)).collect();
+        let options: HashMap<Uuid, ChatOptions> = options.into_iter().map(|(chat, Written(its))| (chat, its)).collect();
         tx.commit().await?;
         let mut chats: HashMap<Uuid, Chat> = chats
             .into_iter()
             .map(|(id, epoch, last, keeper, seed, era)| {
                 let keeper = hub_key(keeper);
                 let away = away.contains(&keeper).then_some(keeper).into_iter().collect();
-                let era = if keeper == self.0.key { Some(self.0.era.clone()) } else { era.map(|Json(era)| era) };
+                let era = if keeper == self.0.key { Some(self.0.era.clone()) } else { era.map(|Written(era)| era) };
                 let seed = Some(seed.into());
                 let options = options.get(&id).copied().unwrap_or_default();
                 (id, Chat { id, epoch: epoch as u64, last, keeper, era, seed, away, members: Vec::new(), options })
@@ -151,8 +151,8 @@ impl Messages {
     pub async fn letters(&self, me: Sender, chat: Uuid, after: i64) -> Result<Vec<Letter>> {
         self.require_member(me, chat).await?;
         let rows: Vec<LetterRow> = sqlx::query_as(
-            "select number, previous, id, kind, device, at, data, first, first_at from letters where chat = $1 and number > $2
-             order by number limit $3",
+            "select number, previous, id, kind, device, at, data, first, first_at, more from letters
+             where chat = $1 and number > $2 order by number limit $3",
         )
         .bind(chat)
         .bind(after)
@@ -428,8 +428,8 @@ impl Messages {
             false => Spot { number, at: Timestamp::now() },
         });
         let at: SqlTimestamp = sqlx::query_scalar(
-            "insert into letters (chat, number, previous, id, kind, device, data, copy, first, first_at)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning at",
+            "insert into letters (chat, number, previous, id, kind, device, data, copy, first, first_at, more)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning at",
         )
         .bind(chat)
         .bind(number)
@@ -441,6 +441,7 @@ impl Messages {
         .bind(copy.map(|copy| &copy.data.0))
         .bind(again.map(|spot| spot.number))
         .bind(again.map(|spot| spot.at.to_sqlx()))
+        .bind(more_of(&letter.more))
         .fetch_one(&mut *tx)
         .await?;
         // Whoever writes has read what is above, unless they say otherwise.
@@ -529,7 +530,7 @@ impl Messages {
         )
         .bind(chat)
         .bind(me.address.account)
-        .bind(Json(options))
+        .bind(Written(options))
         .execute(&self.0.pool)
         .await?;
         self.0.live.tell(To::User(me.address.account), CHATS);
@@ -648,6 +649,7 @@ pub(crate) struct LetterRow {
     data: Vec<u8>,
     first: Option<i64>,
     first_at: Option<SqlTimestamp>,
+    more: Option<Written<More>>,
 }
 
 impl LetterRow {
@@ -661,14 +663,22 @@ impl LetterRow {
             at: self.at.to_jiff(),
             data: self.data.into(),
             again: self.first.zip(self.first_at).map(|(number, at)| Spot { number, at: at.to_jiff() }),
+            more: self.more.map(|Written(more)| more).unwrap_or_default(),
         }
     }
 }
 
+/// What newer versions say about a letter, unless somebody wants to use it to keep something large here.
+fn more_of(more: &More) -> Option<Written<&More>> {
+    const LARGEST: usize = 4 * 1024;
+    let is_kept = !more.is_empty() && serde_json::to_vec(more).is_ok_and(|more| more.len() <= LARGEST);
+    is_kept.then_some(Written(more))
+}
+
 pub(crate) async fn put_letter(tx: &mut PgConnection, chat: Uuid, letter: &Letter) -> Result<()> {
     sqlx::query(
-        "insert into letters (chat, number, previous, id, kind, device, at, data, first, first_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) on conflict do nothing",
+        "insert into letters (chat, number, previous, id, kind, device, at, data, first, first_at, more)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) on conflict do nothing",
     )
     .bind(chat)
     .bind(letter.number)
@@ -681,6 +691,7 @@ pub(crate) async fn put_letter(tx: &mut PgConnection, chat: Uuid, letter: &Lette
     .bind(&letter.data.0)
     .bind(letter.again.map(|spot| spot.number))
     .bind(letter.again.map(|spot| spot.at.to_sqlx()))
+    .bind(more_of(&letter.more))
     .execute(tx)
     .await?;
     Ok(())

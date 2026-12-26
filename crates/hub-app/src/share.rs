@@ -293,6 +293,7 @@ impl Share {
                     |by| format!("Shared by {by} {}", ago(with.since)),
                 ))
             }
+            _ if sharing.unsupported_by.contains(&id) => Some("Their hub doesn't support this yet".into()),
             (_, HomeState::Away { .. }) => Some("Offline".into()),
             _ => None,
         };

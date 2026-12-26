@@ -568,7 +568,7 @@ impl Hub {
             passkeys: Arc::new(passkeys),
             about,
         };
-        let between_homes = app::between_homes(&app);
+        let (between_homes, about_this_hub) = app::between_homes(&app);
         let outside = app::outside(&app).into_make_service();
         let router = app::router(&app);
         let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });
@@ -586,7 +586,7 @@ impl Hub {
         }
         restore::is_proven(&data)?;
         index.take_away_others(&audiences).await;
-        homes.opens(between_homes);
+        homes.opens(between_homes, about_this_hub);
         homes.offers(vec![
             Arc::new(calendars.clone()),
             Arc::new(SharedAlbums(files.clone())),

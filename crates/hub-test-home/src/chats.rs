@@ -95,7 +95,7 @@ impl Phone {
             let prepared = Prepared::new(&source)?;
             files.push(self.session.attach(chat, source, prepared, |_| ()).await?);
         }
-        self.say(chat, Content::Text(Text { text: text.into(), files, answers: None })).await
+        self.say(chat, Content::Text(Text { text: text.into(), files, ..Text::default() })).await
     }
 
     fn read(&self, chat: Uuid) -> anyhow::Result<()> {
@@ -167,7 +167,7 @@ fn is_there(chat: &ChatView, message: Uuid) -> bool {
 }
 
 fn answer(message: Uuid, text: &str) -> Content {
-    Content::Text(Text { text: text.into(), answers: Some(message), files: Vec::new() })
+    Content::Text(Text { text: text.into(), answers: Some(message), ..Text::default() })
 }
 
 pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {

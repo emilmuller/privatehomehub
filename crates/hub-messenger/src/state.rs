@@ -3,10 +3,9 @@
 
 use std::{collections::BTreeSet, fmt};
 
-use hub_protocol::{Bytes, HubKey, chats::PublicIdentity};
+use hub_protocol::{Bytes, HubKey, chats::PublicIdentity, known::More};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{Error, identity::Address};
@@ -34,10 +33,19 @@ pub struct ChatState {
     /// backup.
     #[serde(default)]
     pub changed: Timestamp,
-    /// What a newer app says about the chat. It stays there when this one changes something else.
+    /// Names of features that change who may do what in the group. An app that does not know one of them still follows the
+    /// chat, but it cannot judge what others do to the group, and does nothing to it itself. Only an admin decides about
+    /// them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    /// What a newer app says about the chat. It stays there when this one changes something else, and the same goes for
+    /// everything in it.
     #[serde(flatten)]
-    pub newer: Map<String, Value>,
+    pub newer: More,
 }
+
+/// The features in [`ChatState::needs`] that this version knows the rules of.
+const KNOWN_NEEDS: [&str; 0] = [];
 
 /// What stands for a chat wherever it is shown.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +66,9 @@ pub struct Photo {
     pub key: Bytes,
     /// Who gave it to the hub. Their devices delete it there when another one takes its place.
     pub from: Address,
+    /// What a newer app says about it.
+    #[serde(flatten)]
+    pub newer: More,
 }
 
 /// Somebody wants the AI of a home in the chat. It reads along on the hub of that home, so nobody else decides alone.
@@ -71,6 +82,9 @@ pub struct AskedAi {
     pub ai: Option<Member>,
     /// The homes that have agreed.
     pub agreed: Vec<HubKey>,
+    /// What a newer app says about it.
+    #[serde(flatten)]
+    pub newer: More,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +94,9 @@ pub struct MeetingLink {
     /// When it stops working. `None` if that depends on an event in the calendar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<Timestamp>,
+    /// What a newer app says about it.
+    #[serde(flatten)]
+    pub newer: More,
 }
 
 impl MeetingLink {
@@ -111,7 +128,11 @@ pub struct Member {
     #[serde(default)]
     pub home: String,
     pub identity: PublicIdentity,
+    /// There are only these. A newer app that needs another one says here which of them comes closest.
     pub role: MemberRole,
+    /// What a newer app says about it.
+    #[serde(flatten)]
+    pub newer: More,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,7 +194,7 @@ impl ChatState {
             return;
         }
         let place = self.asked.iter().position(|asked| asked.home == home).unwrap_or_else(|| {
-            self.asked.push(AskedAi { home, by, ai: None, agreed: Vec::new() });
+            self.asked.push(AskedAi { home, by, ai: None, agreed: Vec::new(), newer: More::new() });
             self.asked.len() - 1
         });
         let asked = &mut self.asked[place];
@@ -208,6 +229,11 @@ impl ChatState {
         }
     }
 
+    /// Whether this version knows who may do what in the chat.
+    pub fn has_known_rules(&self) -> bool {
+        self.needs.iter().all(|name| KNOWN_NEEDS.contains(&name.as_str()))
+    }
+
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("plain data")
     }
@@ -225,10 +251,18 @@ impl ChatState {
 
     /// Whether this member may turn the chat into `next`. Every device decides this for itself, because the hub cannot
     /// and should not. `leaving` are members who said that they want to go.
+    ///
+    /// Some of it depends on the rules of the chat ([`Self::needs`]). The rest always holds, because it is about who can
+    /// read what is said here.
     pub(crate) fn may_become(&self, next: &Self, by: Address, leaving: &[Address]) -> Result<(), Error> {
         let refuse = |why| Err(Error::Forged(why));
         let Some(author) = self.member(by) else { return refuse("a change by someone who is not in the chat") };
-        if author.role == MemberRole::Ai && self != next {
+        let is_admin = author.role == MemberRole::Admin;
+        if self.needs != next.needs && !is_admin {
+            return refuse("new rules that only an admin can make");
+        }
+        let has_known_rules = self.has_known_rules() && next.has_known_rules();
+        if author.role == MemberRole::Ai && self != next && has_known_rules {
             return refuse("a change by the AI");
         }
         if self.kind != next.kind {
@@ -243,13 +277,13 @@ impl ChatState {
             }
             match self.member(member.address) {
                 Some(_) if heir == Some(member.address) && member.role == MemberRole::Admin => {}
-                Some(before) if before.role != member.role && author.role != MemberRole::Admin => {
+                Some(before) if before.role != member.role && !is_admin && has_known_rules => {
                     return refuse("a new role that only an admin can give");
                 }
                 Some(before) if (before.role == MemberRole::Ai) != (member.role == MemberRole::Ai) => {
                     return refuse("an AI that pretends to be a person");
                 }
-                None if member.role == MemberRole::Admin && author.role != MemberRole::Admin => {
+                None if member.role == MemberRole::Admin && !is_admin && has_known_rules => {
                     return refuse("a new admin that only an admin can add");
                 }
                 None if self.kind == ChatKind::Direct && member.role != MemberRole::Ai => {
@@ -297,7 +331,7 @@ impl ChatState {
         for member in gone {
             let may = member.role == MemberRole::Ai
                 || leaving.contains(&member.address)
-                || (author.role == MemberRole::Admin && self.kind == ChatKind::Group);
+                || (self.kind == ChatKind::Group && (is_admin || !has_known_rules));
             if !may {
                 return refuse("someone removed by a member who may not do that");
             }
@@ -324,6 +358,7 @@ mod tests {
             home: "Home".into(),
             identity: PublicIdentity { signing: Bytes(vec![1]), sealing: Bytes(vec![2]) },
             role,
+            newer: More::new(),
         }
     }
 
@@ -335,7 +370,8 @@ mod tests {
             emoji,
             members,
             photo: None,
-            newer: Map::new(),
+            needs: Vec::new(),
+            newer: More::new(),
             asked: Vec::new(),
             link: None,
             changed: Timestamp::now(),

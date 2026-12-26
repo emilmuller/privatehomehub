@@ -59,7 +59,7 @@ async fn sends_file(who: &Person, chat: Uuid, text: &str, content: Vec<u8>) {
     let source = Source::Memory { name: "photo.bin".into(), content: content.into() };
     let prepared = Prepared::new(&source).unwrap();
     let file = who.session.attach(chat, source, prepared, |_| ()).await.unwrap();
-    who.chats.say(chat, Content::Text(Text { text: text.into(), answers: None, files: vec![file] })).unwrap();
+    who.chats.say(chat, Content::Text(Text { text: text.into(), files: vec![file], ..Text::default() })).unwrap();
 }
 
 async fn opens_file(who: &Person, chat: Uuid, said: &str) -> Vec<u8> {
