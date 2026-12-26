@@ -23,10 +23,9 @@ mod on_wgpu;
 pub mod screen;
 pub mod spark;
 
-use std::{
-    collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
-};
+use std::collections::HashMap;
+
+use parking_lot::{Mutex, MutexGuard};
 
 pub use pane::{Arrow, Behind, Edge, Glass, Light, Pane, Range, Shadow, Side, Through};
 
@@ -43,7 +42,7 @@ pub const IS_THERE: bool = cfg!(any(windows, target_os = "linux", target_os = "f
 static PANES: Mutex<Option<HashMap<u32, Glass>>> = Mutex::new(None);
 
 fn panes() -> MutexGuard<'static, Option<HashMap<u32, Glass>>> {
-    PANES.lock().unwrap_or_else(PoisonError::into_inner)
+    PANES.lock()
 }
 
 /// Makes the texture with this number a pane of glass, or changes the pane it is. Says whether that is something new.

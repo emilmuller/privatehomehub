@@ -23,13 +23,7 @@ mod source;
 mod touched;
 mod work;
 
-use std::{
-    collections::HashMap,
-    ops::Range,
-    path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
-    time::Duration,
-};
+use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc, time::Duration};
 
 use futures::future::join_all;
 use hub_home::{Circles, Home, PrivateHomes};
@@ -38,6 +32,7 @@ use hub_protocol::{
     search::{Find, Finds, Found},
 };
 use hub_search::{Hit, Model, Question, SearchError, Shelf, search};
+use parking_lot::{Mutex, RwLock};
 use tokio::sync::{Notify, broadcast, oneshot};
 use uuid::Uuid;
 
@@ -95,10 +90,6 @@ struct Place {
     turn: tokio::sync::Mutex<()>,
 }
 
-fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
-    what.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Index {
     pub fn new(folder: PathBuf) -> Self {
         Self(Arc::new(Inner {
@@ -118,7 +109,7 @@ impl Index {
 
     /// Adds a part of the hub that has something to find. Call it before [`work`](Self::work).
     pub fn add(&self, source: Arc<dyn Source>) {
-        self.0.sources.write().unwrap_or_else(PoisonError::into_inner).push(source);
+        self.0.sources.write().push(source);
     }
 
     /// Adds what is in the database of the family and in the private one of each person. Call it after the others, because
@@ -131,24 +122,24 @@ impl Index {
 
     /// Lets people find what is on the shelves of the circles that they are in.
     pub fn add_circles(&self, circles: Circles) {
-        *self.0.circles.write().unwrap_or_else(PoisonError::into_inner) = Some(circles);
+        *self.0.circles.write() = Some(circles);
     }
 
     /// The model that reads everything from now on. The one before it goes on answering until that is done, so it is needed
     /// for as long. Without any, only words are found.
     pub fn read_with(&self, model: Option<Arc<dyn Model>>, before: Option<Arc<dyn Model>>) {
-        *self.0.models.write().unwrap_or_else(PoisonError::into_inner) = Models { reading: model, before };
+        *self.0.models.write() = Models { reading: model, before };
         self.0.unread.notify_one();
     }
 
     /// Lets this put the best of what was found in order. Nobody does it otherwise.
     pub fn rerank_with(&self, reranker: Option<Arc<dyn Reranker>>) {
-        *self.0.reranker.write().unwrap_or_else(PoisonError::into_inner) = reranker;
+        *self.0.reranker.write() = reranker;
     }
 
     /// How many pieces of text the newest model has not read yet, and how many there are.
     pub async fn progress(&self) -> anyhow::Result<(u64, u64)> {
-        let places: Vec<Arc<Place>> = lock(&self.0.places).values().cloned().collect();
+        let places: Vec<Arc<Place>> = self.0.places.lock().values().cloned().collect();
         let Some(model) = self.reading() else { return Ok((0, 0)) };
         tokio::task::spawn_blocking(move || {
             places.iter().try_fold((0, 0), |(left, all), place| {
@@ -186,21 +177,21 @@ impl Index {
 
     /// Says that a mark is back, for a source that hears of changes in its own way. See [`Source::send_mark`].
     pub fn arrived(&self, mark: Uuid) {
-        if let Some(waits) = lock(&self.0.marks).remove(&mark) {
+        if let Some(waits) = self.0.marks.lock().remove(&mark) {
             // Whoever has given up does not hear it.
             let _ = waits.send(());
         }
     }
 
     fn note(&self, audience: Audience, note: impl FnOnce(&mut Pending)) {
-        note(lock(&self.0.pending).entry(audience).or_default());
+        note(self.0.pending.lock().entry(audience).or_default());
         self.0.news.notify_one();
     }
 
     /// Takes a shelf away with everything on it, because the account is gone or a chat has ended.
     pub async fn forget(&self, audience: Audience) -> anyhow::Result<()> {
-        lock(&self.0.pending).remove(&audience);
-        let place = lock(&self.0.places).remove(&audience);
+        self.0.pending.lock().remove(&audience);
+        let place = self.0.places.lock().remove(&audience);
         if let Some(place) = &place {
             // Whoever is writing finishes first.
             let _turn = place.turn.lock().await;
@@ -221,32 +212,32 @@ impl Index {
     }
 
     fn sources(&self) -> Vec<Arc<dyn Source>> {
-        self.0.sources.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.0.sources.read().clone()
     }
 
     fn source(&self, name: &str) -> Option<Arc<dyn Source>> {
-        self.0.sources.read().unwrap_or_else(PoisonError::into_inner).iter().find(|s| s.name() == name).cloned()
+        self.0.sources.read().iter().find(|s| s.name() == name).cloned()
     }
 
     /// The model that reads what is new.
     fn reading(&self) -> Option<Arc<dyn Model>> {
-        self.0.models.read().unwrap_or_else(PoisonError::into_inner).reading.clone()
+        self.0.models.read().reading.clone()
     }
 
     /// Those that can answer.
     fn models(&self) -> Vec<Arc<dyn Model>> {
-        let Models { reading, before } = self.0.models.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let Models { reading, before } = self.0.models.read().clone();
         reading.into_iter().chain(before).collect()
     }
 
     async fn place(&self, audience: Audience) -> anyhow::Result<Arc<Place>> {
-        if let Some(place) = lock(&self.0.places).get(&audience) {
+        if let Some(place) = self.0.places.lock().get(&audience) {
             return Ok(place.clone());
         }
         let this = self.clone();
         // Two must not open the same folder, so the list stays locked meanwhile. It takes a few milliseconds.
         tokio::task::spawn_blocking(move || {
-            let mut places = lock(&this.0.places);
+            let mut places = this.0.places.lock();
             if let Some(place) = places.get(&audience) {
                 return Ok(place.clone());
             }
@@ -265,7 +256,7 @@ impl Index {
     /// The shelves that this reader can open right now. Whoever has left a circle does not find anything of it from that
     /// moment on.
     fn audiences(&self, reader: &Reader) -> Vec<Audience> {
-        let circles = self.0.circles.read().unwrap_or_else(PoisonError::into_inner);
+        let circles = self.0.circles.read();
         let theirs = reader.person.zip(circles.as_ref()).map(|(person, circles)| circles.of(person));
         let of_the_chat = reader.circle.zip(circles.as_ref()).and_then(|(circle, circles)| circles.get(circle));
         let theirs = theirs.into_iter().flatten().chain(of_the_chat).map(|circle| Audience::Own(circle.id));
@@ -303,7 +294,7 @@ impl Index {
         };
 
         let (skip, most) = (find.skip as usize, find.most.clamp(1, MOST) as usize);
-        let reranker = self.0.reranker.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let reranker = self.0.reranker.read().clone();
         let is_for_the_best = !find.is_typing && !find.is_newest_first && !find.text.trim().is_empty();
         let reranker = reranker.filter(|_| skip < rerank::BEST && is_for_the_best);
         let (hits, total) = match reranker {

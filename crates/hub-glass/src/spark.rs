@@ -16,11 +16,11 @@ mod on_wgpu;
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
 use bytemuck::{Pod, Zeroable};
+use parking_lot::{Mutex, MutexGuard};
 
 pub use moves::{AT_REST, Mood, PICTURE};
 use moves::{Light, Pose, Rest, SETTLES, voice};
@@ -281,7 +281,7 @@ impl Drawn {
 static SPARKS: Mutex<Option<HashMap<u32, Spark>>> = Mutex::new(None);
 
 fn sparks() -> MutexGuard<'static, Option<HashMap<u32, Spark>>> {
-    SPARKS.lock().unwrap_or_else(PoisonError::into_inner)
+    SPARKS.lock()
 }
 
 /// Makes the texture with this number an icon.

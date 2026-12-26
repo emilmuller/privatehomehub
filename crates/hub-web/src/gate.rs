@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     ops::Deref,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -21,6 +21,7 @@ use hub_crypto::{device::Proof, secret::random_bytes};
 use hub_home::{Asking, Doer};
 use hub_protocol::{ProblemCode, Role, emergency::EMERGENCY_HEADER};
 use hub_vault::{SignedInDevice, Vault};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::ApiError;
@@ -128,7 +129,7 @@ impl Gate {
     /// Only called for valid signatures of signed-in devices, so strangers cannot fill the list.
     fn first_use(&self, proof_id: String) -> bool {
         let now = Instant::now();
-        let mut seen = self.0.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = self.0.seen.lock();
         if seen.len() > 10_000 {
             seen.retain(|_, used| now - *used < 2 * NONCE_PERIOD);
         }

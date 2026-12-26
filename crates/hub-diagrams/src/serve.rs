@@ -1,7 +1,7 @@
 use std::{
     io::{self, BufRead, Write},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc,
         mpsc::{self, Receiver},
     },
     thread,
@@ -9,6 +9,7 @@ use std::{
 };
 
 use hub_figures::{Order, Said, Words};
+use parking_lot::Mutex;
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::diagram;
@@ -42,8 +43,8 @@ struct App<W> {
     to: W,
 }
 
-fn lock<W>(app: &Mutex<App<W>>) -> std::sync::MutexGuard<'_, App<W>> {
-    app.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<W>(app: &Mutex<App<W>>) -> parking_lot::MutexGuard<'_, App<W>> {
+    app.lock()
 }
 
 impl<W: Write> App<W> {

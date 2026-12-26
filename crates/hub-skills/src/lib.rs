@@ -21,13 +21,14 @@ mod unpack;
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use hub_connectors::{Connectors, Who, words};
 use hub_internet::{Internet, is_at_home, owner_of};
 use hub_protocol::skills::{FoundSkills, Package};
+use parking_lot::{Mutex, MutexGuard};
 use url::Url;
 use uuid::Uuid;
 
@@ -231,7 +232,7 @@ impl Skills {
     }
 
     fn all(&self) -> MutexGuard<'_, HashMap<Uuid, Arc<Opened>>> {
-        self.0.opened.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.opened.lock()
     }
 }
 

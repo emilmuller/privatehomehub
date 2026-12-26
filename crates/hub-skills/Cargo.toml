@@ -17,6 +17,7 @@ hub-internet.workspace = true
 hub-protocol.workspace = true
 hub-web.workspace = true
 hub-words.workspace = true
+parking_lot.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
 serde.workspace = true

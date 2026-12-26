@@ -47,7 +47,7 @@ mod text;
 
 use std::{
     sync::{
-        Arc, OnceLock, PoisonError, RwLock,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -59,6 +59,7 @@ use hub_internet::Internet;
 use hub_live::{Live, To};
 use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
 use hub_protocol::{self as protocol, changes::CHANGES};
+use parking_lot::RwLock;
 use sqlx::PgPool;
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -162,13 +163,13 @@ impl Own {
     }
 
     fn person(&self) -> Option<Uuid> {
-        *self.person.read().unwrap_or_else(PoisonError::into_inner)
+        *self.person.read()
     }
 
     async fn belongs_to(&self, person: Uuid) -> Result<()> {
         if self.person() != Some(person) {
             sqlx::query("update this_wiki set person = $1").bind(person).execute(&self.pool).await?;
-            *self.person.write().unwrap_or_else(PoisonError::into_inner) = Some(person);
+            *self.person.write() = Some(person);
         }
         Ok(())
     }

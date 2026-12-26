@@ -12,6 +12,7 @@ pictures = ["dep:zstd"]
 
 [dependencies]
 emojis.workspace = true
+parking_lot.workspace = true
 zstd = { workspace = true, optional = true }
 
 [lints]

@@ -1,9 +1,6 @@
 //! What goes on without anybody asking: staying in touch, passing on what changed, and delivering what waits.
 
-use std::{
-    sync::{PoisonError, atomic::Ordering},
-    time::Duration,
-};
+use std::{sync::atomic::Ordering, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
@@ -52,14 +49,14 @@ impl Homes {
     }
 
     pub async fn stop(&self) {
-        self.0.router.write().unwrap_or_else(PoisonError::into_inner).take();
+        self.0.router.write().take();
         self.offers(Vec::new());
         let _building = self.0.building.lock().await;
         self.close_bridge().await;
     }
 
     async fn close_bridge(&self) {
-        let bridge = self.0.bridge.write().unwrap_or_else(PoisonError::into_inner).take();
+        let bridge = self.0.bridge.write().take();
         if let Some(bridge) = bridge {
             bridge.close().await;
         }
@@ -95,11 +92,11 @@ impl Homes {
         if let Ok(bridge) = self.bridge() {
             return Ok(bridge);
         }
-        let router = self.0.router.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let router = self.0.router.read().clone();
         let router = router.ok_or(BridgeError::Setup("the hub is starting or stopping".into()))?;
         let porter = std::sync::Arc::new(Porter(self.clone()));
         let bridge = Bridge::open(self.0.identity.clone(), &self.0.secret, &self.0.reach, porter, router).await?;
-        *self.0.bridge.write().unwrap_or_else(PoisonError::into_inner) = Some(bridge.clone());
+        *self.0.bridge.write() = Some(bridge.clone());
         tokio::spawn(self.clone().follow_bridge(bridge.clone()));
         for home in self.0.store.homes().await?.into_iter().filter(|home| home.ended_at.is_none()) {
             bridge.keep(home.key.0, home.place.0);
@@ -255,7 +252,7 @@ impl Homes {
 
     /// Brings a home everything that waits for it, unless somebody does already.
     pub(crate) fn deliver(&self, home: Uuid) {
-        let mut delivering = self.0.delivering.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut delivering = self.0.delivering.lock();
         if let Some(more) = delivering.get_mut(&home) {
             *more = true;
             return;
@@ -272,7 +269,7 @@ impl Homes {
                 // Once they are back, somebody begins again.
                 let is_again = failed.is_some() && homes.is_here(home);
                 {
-                    let mut delivering = homes.0.delivering.lock().unwrap_or_else(PoisonError::into_inner);
+                    let mut delivering = homes.0.delivering.lock();
                     if !delivering.insert(home, false).unwrap_or(false) && !is_again {
                         delivering.remove(&home);
                         return;

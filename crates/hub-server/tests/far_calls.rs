@@ -5,7 +5,6 @@ mod common;
 
 use std::{
     path::Path,
-    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -17,6 +16,7 @@ use hub_client::{
     messenger::{ChatKind, Wish},
     protocol::{HubLink, chats::GoingCall},
 };
+use parking_lot::Mutex;
 use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
 use uuid::Uuid;
 
@@ -36,7 +36,7 @@ impl Phone {
 
     /// How the calls ended that began here.
     fn over(&self) -> Vec<Ending> {
-        let mut ended = self.ended.lock().unwrap();
+        let mut ended = self.ended.lock();
         std::iter::from_fn(|| ended.try_recv().ok()).collect()
     }
 

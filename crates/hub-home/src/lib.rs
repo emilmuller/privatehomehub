@@ -39,7 +39,7 @@ pub use taking::{bring, rename, take};
 use std::{
     collections::{HashMap, HashSet},
     ops::{Deref, DerefMut},
-    sync::{Arc, RwLock},
+    sync::Arc,
     time::Duration,
 };
 
@@ -47,6 +47,7 @@ use hub_live::{Live, To};
 use hub_protocol::Person;
 use jiff::civil::Date;
 use jiff_sqlx::Date as SqlDate;
+use parking_lot::RwLock;
 use sqlx::{Connection, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
 use tokio::sync::OwnedRwLockReadGuard;
 use uuid::Uuid;
@@ -234,7 +235,7 @@ impl Home {
 
     /// Says that a feature relies on these columns, so that [`missing_parts`](Self::missing_parts) watches them too.
     pub fn needs(&self, parts: &'static [Part]) {
-        let mut needed = self.needed.write().unwrap_or_else(|e| e.into_inner());
+        let mut needed = self.needed.write();
         if !needed.contains(&parts) {
             needed.push(parts);
         }
@@ -242,14 +243,14 @@ impl Home {
 
     /// Says that every database has these tables, although the AI can do with them what it wants.
     pub fn brings(&self, tables: &[&'static str]) {
-        self.brought.write().unwrap_or_else(|e| e.into_inner()).extend(tables);
+        self.brought.write().extend(tables);
     }
 
     /// Whether every database has this table from the hub. All others were made by the AI, for what somebody wanted.
     pub fn is_from_hub(&self, table: &str) -> bool {
-        let needed = self.needed.read().unwrap_or_else(|e| e.into_inner());
+        let needed = self.needed.read();
         let is_needed = needed.iter().copied().flatten().any(|(one, ..)| *one == table);
-        let is_brought = || self.brought.read().unwrap_or_else(|e| e.into_inner()).contains(table);
+        let is_brought = || self.brought.read().contains(table);
         // Each feature keeps a list of what it has done, and calls it something like `_calendar_migrations`.
         is_needed || is_brought() || table.starts_with('_')
     }
@@ -269,7 +270,7 @@ impl Home {
         )
         .fetch_all(connection)
         .await?;
-        let needed = self.needed.read().unwrap_or_else(|e| e.into_inner());
+        let needed = self.needed.read();
         Ok(needed
             .iter()
             .copied()

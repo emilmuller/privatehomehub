@@ -10,8 +10,6 @@
 //! - **The AI notes what it finds out about its work.** Such a line has no source, and the AI hears apart from the rest that
 //!   nobody has asked for it. Pages about a [topic](Topic) have no such lines.
 
-use std::sync::PoisonError;
-
 use futures::future::{BoxFuture, join_all};
 use hub_index::Audience;
 use hub_protocol::wiki::{AppliesTo, Instruction, Topic, WikiCard, WikiPage, WikiTopic};
@@ -53,12 +51,12 @@ pub struct Told {
 impl Wikis {
     /// From now on, people can give instructions for these as well.
     pub fn add_topics(&self, topics: std::sync::Arc<dyn Topics>) {
-        self.0.topics.write().unwrap_or_else(PoisonError::into_inner).push(topics);
+        self.0.topics.write().push(topics);
     }
 
     /// Everything that this person can give instructions for.
     pub async fn topics(&self, user: Uuid, person: Uuid) -> Vec<WikiTopic> {
-        let parts = self.0.topics.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let parts = self.0.topics.read().clone();
         let topics = join_all(parts.iter().map(|part| part.topics(user, person))).await;
         let there = topics.into_iter().filter_map(|topics| {
             topics.inspect_err(|error| tracing::error!("Some topics for instructions are missing: {error:#}")).ok()

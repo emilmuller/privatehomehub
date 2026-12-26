@@ -24,6 +24,7 @@ file_icon_provider.workspace = true
 image.workspace = true
 jiff.workspace = true
 mime_guess.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sys-locale.workspace = true

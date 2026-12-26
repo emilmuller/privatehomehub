@@ -12,7 +12,7 @@ use hub_search::Key;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use crate::{Audience, Change, HomeSource, Index, News, PATIENCE, Place, lock};
+use crate::{Audience, Change, HomeSource, Index, News, PATIENCE, Place};
 
 /// How many things are read in one go.
 const AT_ONCE: usize = 100;
@@ -67,14 +67,14 @@ impl Index {
         // Listening comes first, or something would get lost in between.
         let rows = live.listen_to_rows();
         // After a crash it begins again, and more of them can be there by then.
-        let known: HashSet<Audience> = lock(&self.0.places).keys().copied().chain(audiences).collect();
+        let known: HashSet<Audience> = self.0.places.lock().keys().copied().chain(audiences).collect();
         for audience in known {
             self.look_at_everything_again(audience);
         }
         tokio::join!(self.take_in(), self.read_meanings(), self.tidy(), self.hear_of_rows(rows), async {
             loop {
                 tokio::time::sleep(NIGHT).await;
-                let known: Vec<Audience> = lock(&self.0.places).keys().copied().collect();
+                let known: Vec<Audience> = self.0.places.lock().keys().copied().collect();
                 known.into_iter().for_each(|audience| self.look_at_everything_again(audience));
             }
         });
@@ -111,7 +111,7 @@ impl Index {
     async fn hear_of_rows(&self, mut rows: hub_live::RowNews) {
         loop {
             let Ok(rows) = rows.next().await else {
-                let known: Vec<Audience> = lock(&self.0.places).keys().copied().collect();
+                let known: Vec<Audience> = self.0.places.lock().keys().copied().collect();
                 known.into_iter().for_each(|audience| self.look_at_everything_again(audience));
                 continue;
             };
@@ -123,7 +123,7 @@ impl Index {
                 Some(ids) => {
                     let mut waiting = Vec::new();
                     let rows: Vec<Uuid> = {
-                        let mut marks = lock(&self.0.marks);
+                        let mut marks = self.0.marks.lock();
                         let mut is_mark = |id| marks.remove(id).map(|waits| waiting.push(waits)).is_some();
                         ids.iter().filter(|id| !is_mark(id)).copied().collect()
                     };
@@ -143,7 +143,7 @@ impl Index {
         let mut last = None;
         loop {
             let busy: Vec<Audience> = {
-                let mut pending = lock(&self.0.pending);
+                let mut pending = self.0.pending.lock();
                 pending.retain(|_, pending| !pending.is_empty());
                 pending.keys().copied().collect()
             };
@@ -180,7 +180,7 @@ impl Index {
         let caught_up = tokio::spawn(async move {
             this.hear_everything(&audiences, patience).await;
             for audience in audiences {
-                let has_news = || lock(&this.0.pending).get(&audience).is_some_and(Pending::has_news);
+                let has_news = || this.0.pending.lock().get(&audience).is_some_and(Pending::has_news);
                 while has_news() && this.step(audience, true).await.unwrap_or(false) {}
             }
         });
@@ -194,7 +194,7 @@ impl Index {
         let heard = all.map(|(source, audience)| async move {
             let mark = Uuid::now_v7();
             let (arrived, waits) = oneshot::channel();
-            lock(&self.0.marks).insert(mark, arrived);
+            self.0.marks.lock().insert(mark, arrived);
             let heard = async {
                 if source.send_mark(audience, mark).await? {
                     waits.await?;
@@ -205,7 +205,7 @@ impl Index {
             if let Ok(Err(error)) = tokio::time::timeout(patience, heard).await {
                 tracing::debug!("Not waiting for news from {}: {error:#}", source.name());
             }
-            lock(&self.0.marks).remove(&mark);
+            self.0.marks.lock().remove(&mark);
         });
         futures::future::join_all(heard).await;
     }
@@ -215,7 +215,7 @@ impl Index {
         let place = self.place(audience).await?;
         let _turn = place.turn.lock().await;
         let step = {
-            let mut pending = lock(&self.0.pending);
+            let mut pending = self.0.pending.lock();
             let Some(pending) = pending.get_mut(&audience) else { return Ok(false) };
             if !pending.soon.is_empty() {
                 pending.is_reading_soon = true;
@@ -238,7 +238,7 @@ impl Index {
             Step::Read { things, is_news } => self.read(&place, audience, things, *is_news).await,
             Step::Compare(source) => self.compare(&place, audience, source).await,
         };
-        let mut pending = lock(&self.0.pending);
+        let mut pending = self.0.pending.lock();
         // Nobody else reads while it is our turn.
         pending.entry(audience).or_default().is_reading_soon = false;
         if done.is_err() {
@@ -332,7 +332,7 @@ impl Index {
             anyhow::Ok(different)
         })
         .await??;
-        if let Some(pending) = lock(&self.0.pending).get_mut(&audience) {
+        if let Some(pending) = self.0.pending.lock().get_mut(&audience) {
             pending.later.extend(different);
         }
         Ok(())
@@ -342,7 +342,7 @@ impl Index {
     async fn read_meanings(&self) {
         let mut last = None;
         loop {
-            let places: Vec<Arc<Place>> = lock(&self.0.places).values().cloned().collect();
+            let places: Vec<Arc<Place>> = self.0.places.lock().values().cloned().collect();
             let mut left = false;
             let mut error = None;
             if let Some(model) = self.reading() {
@@ -374,8 +374,8 @@ impl Index {
         let mut tidied: HashMap<Audience, Instant> = HashMap::new();
         loop {
             tokio::time::sleep(MINUTE).await;
-            let places: Vec<_> = lock(&self.0.places).iter().map(|(of, place)| (*of, place.clone())).collect();
-            let quiet = |audience: &Audience| lock(&self.0.pending).get(audience).is_none_or(Pending::is_empty);
+            let places: Vec<_> = self.0.places.lock().iter().map(|(of, place)| (*of, place.clone())).collect();
+            let quiet = |audience: &Audience| self.0.pending.lock().get(audience).is_none_or(Pending::is_empty);
             let due = |audience: &Audience| tidied.get(audience).is_none_or(|last| last.elapsed() > BETWEEN_TIDYING);
             let due: Vec<_> = places.into_iter().filter(|(audience, _)| quiet(audience) && due(audience)).collect();
             stream::iter(due)

@@ -7,10 +7,11 @@ use std::{
     collections::{BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
 };
 
 use jiff::Timestamp;
+use parking_lot::{Mutex, MutexGuard};
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
 use tantivy::{
@@ -130,7 +131,7 @@ pub struct Shelf {
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     // Nothing is left half done in there.
-    what.lock().unwrap_or_else(PoisonError::into_inner)
+    what.lock()
 }
 
 impl Shelf {

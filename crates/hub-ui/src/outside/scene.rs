@@ -3,7 +3,6 @@
 use std::{
     cell::Cell,
     rc::Rc,
-    sync::{Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -14,6 +13,7 @@ use hub_extras::Extra;
 use hub_protocol::background::Scene;
 use hub_scenes::{Pace, Shot, Spot, Stage, pace};
 use jiff::Timestamp;
+use parking_lot::Mutex;
 
 use crate::{
     home_place,
@@ -105,7 +105,7 @@ pub fn expect_scene(scene: Scene) {
         return;
     }
     let (give, take) = oneshot::channel();
-    *EXPECTED.lock().unwrap_or_else(PoisonError::into_inner) = Some((scene, take));
+    *EXPECTED.lock() = Some((scene, take));
     thread::spawn(move || {
         // If it does not work, whoever wants to see it finds that out as well.
         let Ok(stage) = Stage::new(scene, Timestamp::now(), None) else { return };
@@ -117,7 +117,7 @@ pub fn expect_scene(scene: Scene) {
 }
 
 fn expected(scene: Scene) -> Option<oneshot::Receiver<Stage>> {
-    let mut expected = EXPECTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut expected = EXPECTED.lock();
     expected.take_if(|(expected, _)| *expected == scene).map(|(_, stage)| stage)
 }
 

@@ -78,13 +78,14 @@ pub use toolbox::{
 pub use visit::VisitSite;
 pub use words::Words;
 
+use parking_lot::Mutex;
 use served::Kit;
 
 use std::{
     collections::HashMap,
     marker::PhantomData,
     ops::Deref,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock},
 };
 
 use futures::future::BoxFuture;
@@ -106,7 +107,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     books::{Extras, Origin, Talk},
     context, deeds, hidden,
     previews::Planned,
@@ -158,7 +159,7 @@ impl Work {
     }
 
     pub fn secrecy(&self) -> Secrecy {
-        lock(&self.secrecy).clone()
+        self.secrecy.lock().clone()
     }
 
     /// How many characters of a result there is room for, if it may have `longest`. Whoever steps in for the model has to be
@@ -171,7 +172,7 @@ impl Work {
 
     /// Whether it contains something that not everyone at home may know.
     pub fn is_private(&self) -> bool {
-        !lock(&self.secrecy).is_open()
+        !self.secrecy.lock().is_open()
     }
 
     /// Whether nothing from here may leave the house without a yes. What everyone at home knows is no business of a
@@ -182,7 +183,7 @@ impl Work {
 
     /// Whether it contains something that is only for whoever it works for.
     pub fn is_own(&self) -> bool {
-        *lock(&self.secrecy) == Secrecy::Own
+        *self.secrecy.lock() == Secrecy::Own
     }
 
     /// Shows something with the result of the call that is running.
@@ -192,16 +193,16 @@ impl Work {
 
     /// The same for a call that runs in another way.
     pub fn show_with(&self, call: &str, add: impl FnOnce(&mut Extras)) {
-        add(lock(&self.extras).entry(call.to_owned()).or_default());
+        add(self.extras.lock().entry(call.to_owned()).or_default());
     }
 
     pub fn extras_of(&self, call: &str) -> Extras {
-        lock(&self.extras).remove(call).unwrap_or_default()
+        self.extras.lock().remove(call).unwrap_or_default()
     }
 
     /// Without what another call of the same deed has shown already.
     pub fn not_told_yet(&self, mut saved: Vec<Saved>) -> Vec<Saved> {
-        let mut told = lock(&self.told);
+        let mut told = self.told.lock();
         saved.retain(|one| told.insert((one.source.clone(), one.id, one.how, one.audience)));
         saved
     }
@@ -228,7 +229,7 @@ impl Work {
             return Ok(());
         }
         let is_known = {
-            let mut secrecy = lock(&self.secrecy);
+            let mut secrecy = self.secrecy.lock();
             let both = secrecy.clone().and(new.clone());
             std::mem::replace(&mut *secrecy, both.clone()) == both
         };

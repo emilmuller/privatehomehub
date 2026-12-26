@@ -8,6 +8,7 @@ use hub_client::protocol::ai::{
     computer::{ChangeKind, CommandState, Surroundings},
     computers::{Ask, ComputerCall, Step, Undone},
 };
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 

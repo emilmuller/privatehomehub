@@ -1,7 +1,6 @@
 use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
-    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -20,6 +19,7 @@ use hub_protocol::{
 };
 use hub_vault::NewAccount;
 use hub_web::{ApiError, SignedIn};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::{
@@ -74,8 +74,8 @@ impl Default for Logins {
 }
 
 impl Logins {
-    fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Waiting>> {
-        self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    fn waiting(&self) -> parking_lot::MutexGuard<'_, HashMap<Uuid, Waiting>> {
+        self.waiting.lock()
     }
 
     fn add(&self, waiting: Waiting) -> Result<Uuid, ApiError> {

@@ -7,10 +7,11 @@
 use std::{
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
 };
 
 use hub_internet::find_public;
+use parking_lot::Mutex;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
     net::{TcpListener, TcpStream},
@@ -93,15 +94,15 @@ impl Gate {
     }
 
     pub fn reach(&self) -> Reach {
-        self.rules.lock().unwrap_or_else(PoisonError::into_inner).reach.clone()
+        self.rules.lock().reach.clone()
     }
 
     pub fn set_reach(&self, reach: Reach) {
-        self.rules.lock().unwrap_or_else(PoisonError::into_inner).reach = reach;
+        self.rules.lock().reach = reach;
     }
 
     pub fn take_refused(&self) -> Vec<String> {
-        std::mem::take(&mut self.rules.lock().unwrap_or_else(PoisonError::into_inner).refused)
+        std::mem::take(&mut self.rules.lock().refused)
     }
 }
 
@@ -167,7 +168,7 @@ async fn lead(mut browser: TcpStream, rules: &Mutex<Rules>) -> io::Result<()> {
 async fn connect(url: &Url, rules: &Mutex<Rules>) -> Result<TcpStream, String> {
     let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
     let port = url.port_or_known_default().unwrap_or(80);
-    let reach = rules.lock().unwrap_or_else(PoisonError::into_inner).reach.clone();
+    let reach = rules.lock().reach.clone();
     if reach.this_computer && is_this_computer(host) {
         // Some programs only listen on one of the two.
         let both =
@@ -177,7 +178,7 @@ async fn connect(url: &Url, rules: &Mutex<Rules>) -> Result<TcpStream, String> {
         return TcpStream::connect(both.as_slice()).await.map_err(nobody);
     }
     if !reach.allows(host) {
-        let mut rules = rules.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut rules = rules.lock();
         if !rules.refused.iter().any(|known| known == host) {
             rules.refused.push(host.into());
         }

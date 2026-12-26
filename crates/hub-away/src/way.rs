@@ -1,6 +1,6 @@
 use std::{
     net::{Ipv4Addr, SocketAddr},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
 };
 
 use hub_protocol::Place;
@@ -9,6 +9,7 @@ use iroh::{
     Endpoint,
     endpoint::{Connection, ConnectionError, VarInt},
 };
+use parking_lot::Mutex;
 use tokio::{
     io::copy_bidirectional_with_sizes,
     net::{TcpListener, TcpStream},
@@ -70,7 +71,7 @@ impl Way {
     /// The hub can be found here from now on.
     pub fn leads_to(&self, place: Place) {
         let is_news = {
-            let mut known = self.line.place.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut known = self.line.place.lock();
             std::mem::replace(&mut *known, place.clone()) != place
         };
         if is_news {
@@ -141,7 +142,7 @@ impl Line {
         }
         loop {
             let moved = self.moved.notified();
-            let place = self.place.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let place = self.place.lock().clone();
             let address = hub_reach::address(&place).ok_or(AwayError::Unreachable)?;
             let connecting = tokio::time::timeout(PATIENCE, self.endpoint.connect(address, PROTOCOL));
             tokio::select! {

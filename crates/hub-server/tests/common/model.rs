@@ -1,13 +1,11 @@
 //! A pretend AI model.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use axum::{Json, Router, extract::State, response::sse, routing::post};
 use futures::StreamExt;
 use hub_client::{Session, protocol::ai::*};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 type Seen = Arc<Mutex<Vec<String>>>;
@@ -22,7 +20,7 @@ pub async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mut
         let mut said = request["messages"].as_array().unwrap().iter().map(|message| message["content"].to_string());
         let last = said.rfind(|text| !text.contains("[For you to know")).unwrap();
         let say = script(&last);
-        seen.lock().unwrap().push(text);
+        seen.lock().push(text);
         let piece = json!({ "title": "The bikes", "place": "home", "last": true,
             "code": "function view() { return [list([{ title: 'Red' }])]; }" });
         let call = |id: &str, name: &str, arguments: &str| {

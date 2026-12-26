@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -27,6 +27,7 @@ use hub_pretend_mail::{PretendMail, Skills};
 use hub_sealed::Theme;
 use hub_server::{Config, Hub};
 use hub_snapshot::{Shot, Shots, Side};
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
@@ -578,18 +579,18 @@ impl World {
 
     /// Puts up a page and returns its address.
     pub fn page(&self, path: &str, html: &str) -> String {
-        let mut web = self.web.lock().unwrap_or_else(|e| e.into_inner());
+        let mut web = self.web.lock();
         web.pages.insert(path.into(), html.into());
         format!("{}{path}", self.site)
     }
 
     pub fn take_down(&self, path: &str) {
-        self.web.lock().unwrap_or_else(|e| e.into_inner()).pages.remove(path);
+        self.web.lock().pages.remove(path);
     }
 
     /// The paths and queries that were opened.
     pub fn visits(&self) -> Vec<String> {
-        self.web.lock().unwrap_or_else(|e| e.into_inner()).visits.clone()
+        self.web.lock().visits.clone()
     }
 
     // Files
@@ -709,7 +710,7 @@ async fn invite(owner: &Session, username: &str, name: &str, is_child: bool) -> 
 }
 
 async fn serve(State(web): State<Arc<Mutex<Web>>>, uri: Uri) -> Result<Html<String>, axum::http::StatusCode> {
-    let mut web = web.lock().unwrap_or_else(|e| e.into_inner());
+    let mut web = web.lock();
     web.visits.push(uri.to_string());
     web.pages.get(uri.path()).cloned().map(Html).ok_or(axum::http::StatusCode::NOT_FOUND)
 }

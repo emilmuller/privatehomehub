@@ -1,7 +1,5 @@
 //! Screens that appear in the apps of the family. See `hub-screens`.
 
-use std::sync::Mutex;
-
 use hub_home::Home;
 use hub_protocol::{
     Audience,
@@ -11,6 +9,7 @@ use hub_protocol::{
 use hub_screens::{
     Attempt, Brings, Change, GUIDE, Guest, Maker, ONLY_ADMINISTRATORS_REPLACE, Ran, Reach, Row, Task, Viewer, outline,
 };
+use parking_lot::Mutex;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -21,7 +20,7 @@ use super::{
     skill::{Edit, edited, new_parts},
 };
 use crate::{
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     backs::Back,
     clock,
     deeds::HubRequest,
@@ -410,12 +409,12 @@ const MOST_DRAFTS: usize = 30;
 
 fn draft(work: &Work, name: &str) -> Option<String> {
     let (talk, name) = (work.talk.shown.id, name.trim().to_lowercase());
-    lock(&DRAFTS).iter().find(|(of, called, _)| *of == talk && *called == name).map(|(.., code)| code.clone())
+    DRAFTS.lock().iter().find(|(of, called, _)| *of == talk && *called == name).map(|(.., code)| code.clone())
 }
 
 pub fn keep_draft(work: &Work, name: &str, code: Option<String>) {
     let (talk, name) = (work.talk.shown.id, name.trim().to_lowercase());
-    let mut drafts = lock(&DRAFTS);
+    let mut drafts = DRAFTS.lock();
     drafts.retain(|(of, called, _)| *of != talk || *called != name);
     if let Some(code) = code {
         if drafts.len() >= MOST_DRAFTS {

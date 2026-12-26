@@ -5,12 +5,13 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::{Arc, Mutex, PoisonError, Weak},
+    sync::{Arc, Weak},
 };
 
 use futures::future::BoxFuture;
 use hub_index::{Audience, Index, Key, OPEN, OUTSIDE, Part, Source, Thing, version_from};
 use hub_protocol::wiki_data::LiveBlock;
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::{
@@ -147,8 +148,8 @@ impl Pages {
         Ok((found, Some(seen)))
     }
 
-    fn shown(&self) -> std::sync::MutexGuard<'_, Shown> {
-        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
+    fn shown(&self) -> parking_lot::MutexGuard<'_, Shown> {
+        self.shown.lock()
     }
 }
 

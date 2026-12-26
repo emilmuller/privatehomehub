@@ -2,7 +2,6 @@
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -22,6 +21,7 @@ use hub_protocol::{
 };
 use hub_vault::{FoundPasskey, NewPasskey};
 use hub_web::{ApiError, SignedIn};
+use parking_lot::Mutex;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use uuid::Uuid;
@@ -76,7 +76,7 @@ impl<T> Default for Waiting<T> {
 
 impl<T> Waiting<T> {
     fn add(&self, one: T) -> Result<Uuid, ApiError> {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = self.0.lock();
         all.retain(|_, (since, _)| since.elapsed() < PATIENCE);
         if all.len() >= 1_000 {
             return Err(slow_down());
@@ -87,7 +87,7 @@ impl<T> Waiting<T> {
     }
 
     fn take(&self, id: Uuid) -> Option<T> {
-        let one = self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+        let one = self.0.lock().remove(&id);
         one.filter(|(since, _)| since.elapsed() < PATIENCE).map(|(_, one)| one)
     }
 }
