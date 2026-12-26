@@ -24,6 +24,8 @@ struct Log {
     notified: FxHashMap<EntityId, &'static Location<'static>>,
     /// The type of each entity that was updated.
     types: FxHashMap<EntityId, &'static str>,
+    /// The names of the globals that were written.
+    globals: FxHashMap<TypeId, &'static str>,
     /// Where a whole window was refreshed last.
     refreshed: Option<&'static Location<'static>>,
     built: Vec<Built>,
@@ -49,6 +51,16 @@ pub(crate) fn note_notified(entity: EntityId, from: &'static Location<'static>) 
 pub(crate) fn note_refreshed(from: &'static Location<'static>) {
     if trace_enabled() {
         LOG.with_borrow_mut(|log| log.refreshed = Some(from));
+    }
+}
+
+#[inline(always)]
+pub(crate) fn note_global<G: 'static>() {
+    if trace_enabled() {
+        LOG.with_borrow_mut(|log| {
+            log.globals
+                .insert(TypeId::of::<G>(), std::any::type_name::<G>())
+        });
     }
 }
 
@@ -130,7 +142,8 @@ pub(crate) fn name_of(global: TypeId) -> &'static str {
     } else if global == TypeId::of::<Hovered>() {
         "whether the pointer is in the window"
     } else {
-        "a global"
+        LOG.with_borrow(|log| log.globals.get(&global).copied())
+            .unwrap_or("a global")
     }
 }
 

@@ -44,6 +44,14 @@ fn area(area: Area) -> &'static str {
     }
 }
 
+/// The same for what everyone at home shares.
+fn about_shared(level: Autonomy) -> String {
+    match level {
+        Autonomy::OnlyWhenAsked => about(level).into(),
+        _ => format!("{}. Also reads new posts and notes right away", about(level)),
+    }
+}
+
 /// Which of the settings on this page.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Whose {
@@ -178,7 +186,7 @@ impl HowMuch {
         } else {
             div().text_body(&cx.style()).text_color(c.text_secondary).child(name(shared)).into_any_element()
         };
-        let shared = row(icon(Icon::Home), "Shared", about(shared), vec![choice], false, cx);
+        let shared = row(icon(Icon::Home), "Shared", about_shared(shared), vec![choice], false, cx);
 
         let most = is_in_charge.then(|| {
             let choice = self.level("most", household.most, Autonomy::WorksFreely, cx, |this, level, cx| {

@@ -20,9 +20,11 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, Pixels, Role, ScrollHandle, SharedString,
     StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
+use hub_app::moments;
 use hub_app::{
-    AccessChip, Account, HomeAssistant, Loaded, failure, go_to_screen_called, on_change, online, online_aside, open,
-    words::{ago, capital, short_time},
+    AccessChip, Account, HomeAssistant, Loaded, TasksOf, color_of_due, failure, go_to_screen_called, on_change, online,
+    online_aside, open,
+    words::{ago, capital, due, short_time},
 };
 use hub_chat_ui::{
     Assistant,
@@ -50,6 +52,7 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Link, Notice, Peek, Picked, Scrolls, StyledText,
     Sure, Tick, Tone, high, menu, motion::Appears, progress_ring, pt, smooth,
 };
+use hub_views::{mail, moments::to_hear_back};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -65,9 +68,7 @@ use crate::{
     looks::Looks,
     post::Post,
     viewer::Viewer,
-    when,
     who::{self, Act, Subject},
-    words,
 };
 
 /// Lines of text are easier to follow when they are not longer than this.
@@ -117,6 +118,8 @@ pub struct Reading {
     /// What the hub does at the moment.
     busy: Option<Busy>,
     said: Option<(Tone, SharedString)>,
+    /// What they have to do because of it. The assistant's own is in the thread as well.
+    tasks: Option<Entity<TasksOf>>,
     /// What the hub would add because of it, once it has read it like a letter.
     letter: Option<(Uuid, Entity<Suggestions>)>,
     /// What the assistant did with it by itself. It is asked for once somebody sees the conversation.
@@ -216,6 +219,7 @@ impl Reading {
             scroll: ScrollHandle::new(),
             busy: None,
             said: None,
+            tasks: None,
             letter: None,
             handled: None,
             looks: Looks::of(cx),
@@ -238,6 +242,7 @@ impl Reading {
     /// Somebody opens it.
     pub fn come(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_ahead = false;
+        TasksOf::turn_to(&mut self.tasks, Thing::new(ThingKind::Mail, self.id), cx);
         self.show_handled(cx);
         match &self.thread {
             Loaded::Ready(thread) if is_unseen(&thread.line) => cx.emit(Wants::Seen),
@@ -762,17 +767,17 @@ impl Reading {
         }
         let overdue = line.reminder.as_ref().filter(|reminder| reminder.is_due);
         if overdue.is_some() && self.answer.is_none() {
-            let now = when::now();
-            let moments = when::to_hear_back(now);
+            let now = moments::now();
+            let moments = to_hear_back(now);
             let later = Button::new("remind-later", "Remind me later").icon(Icon::Bell);
             let this = cx.weak_entity();
-            let options = when::options("Remind me if no one replies", &moments, now);
+            let options = moments::options("Remind me if no one replies", &moments, now);
             let later = menu("remind-later-menu", later, Anchor::TopLeft, options, move |index, window, cx| {
                 let this = this.clone();
                 let then = move |at: Timestamp, _: &mut Window, cx: &mut App| {
                     let _ = this.update(cx, |_, cx| cx.emit(Wants::Change(Change::Remind(Some(at)))));
                 };
-                when::picked(&moments, index, "Remind me if no one replies", "Set reminder", then, window, cx);
+                moments::picked(&moments, index, "Remind me if no one replies", "Set reminder", then, window, cx);
             });
             let done = Button::new("no-reminder", "No reply needed")
                 .kind(Kind::Subtle)
@@ -780,7 +785,10 @@ impl Reading {
             deeds.extend([later.into_any_element(), done.into_any_element()]);
         }
         let to_do = line.to_do.as_ref().map(|to_do| self.to_do(to_do, cx));
-        if line.gist.is_none() && thread.points.is_empty() && to_do.is_none() && deeds.is_empty() {
+        let own = line.to_do.as_ref().and_then(|to_do| to_do.task);
+        let tasks = self.tasks.as_ref().map(|tasks| TasksOf::lines(tasks, |one| Some(one.id) != own, cx));
+        let tasks = tasks.unwrap_or_default();
+        if line.gist.is_none() && thread.points.is_empty() && to_do.is_none() && tasks.is_empty() && deeds.is_empty() {
             return None;
         }
         let large = || div().text_reading(&style).max_w(style.metrics.measure);
@@ -796,7 +804,7 @@ impl Reading {
         let points = (!thread.points.is_empty()).then(|| div().flex().flex_col().gap(px(4.)).children(points));
         // Nobody has said anything since then, so what they had asked is the news.
         let awaits = overdue.map(|reminder| {
-            let sent = words::sent(reminder, ZonedDateTime::now().date());
+            let sent = mail::sent(reminder, &ZonedDateTime::now());
             let why = reminder.why.as_ref().map(|why| format!("{}. ", why.trim_end_matches('.'))).unwrap_or_default();
             format!("{why}No one has replied. {sent}.")
         });
@@ -836,6 +844,7 @@ impl Reading {
                 .bg(c.subtle_hover)
                 .children(words)
                 .children(to_do.map(|to_do| below().child(to_do)))
+                .children(tasks.into_iter().map(|task| below().child(task)))
                 .child(smooth("ideas").in_gap(px(12.)).children(ideas))
                 .children(deeds)
                 .children(read_by.map(|read_by| below().child(read_by)))
@@ -872,9 +881,9 @@ impl Reading {
         let tick = move |on, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |_, cx| cx.emit(Wants::Change(Change::Done(on))));
         };
-        let due = to_do.due.filter(|_| !is_done).map(|due| {
-            let (said, urgency) = words::due(due, ZonedDateTime::now().date());
-            div().flex_none().text_caption(&style).text_color(urgency.color(c)).child(said)
+        let due = to_do.due.filter(|_| !is_done).map(|day| {
+            let (said, urgency) = due(day, ZonedDateTime::now().date());
+            div().flex_none().text_caption(&style).text_color(color_of_due(urgency, c)).child(said)
         });
         // The day goes below the words where both don't fit beside each other.
         let words = div()
@@ -898,7 +907,7 @@ impl Reading {
             .gap(px(12.))
             .child(Tick::new("done", format!("Mark “{}” as done", to_do.text), is_done).on_change(tick))
             .child(words);
-        let about = words::about_to_do(to_do, &HomeAssistant::begins(cx), ZonedDateTime::now().date());
+        let about = mail::about_to_do(to_do, &HomeAssistant::begins(cx), ZonedDateTime::now().date());
         let list =
             to_do.task.map(|_| Link::new("to-dos", "Open To-do", |_, _, cx| go_to_screen_called("To-do".into(), cx)));
         let wrong = (!is_done).then(|| {
@@ -953,12 +962,12 @@ impl Reading {
                 .into_any_element()
         };
         if let Some(until) = line.snoozed_until {
-            let words = format!("Snoozed until {}", when::until(until));
+            let words = format!("Snoozed until {}", moments::until(until));
             chips.push(state(Icon::Clock, words, Some(("Unsnooze", Change::Snooze(None)))));
         }
         if let Some(reminder) = line.reminder.as_ref().filter(|reminder| !reminder.is_due) {
             let why = reminder.why.as_ref().map(|why| format!("{}. ", why.trim_end_matches('.'))).unwrap_or_default();
-            let words = format!("{why}Reminder {} if no one replies", when::until(reminder.at));
+            let words = format!("{why}Reminder {} if no one replies", moments::until(reminder.at));
             chips.push(state(Icon::Bell, words, Some(("Remove reminder", Change::Remind(None)))));
         }
         if line.muted {
@@ -966,7 +975,7 @@ impl Reading {
             chips.push(state(Icon::Named("mute"), words, Some(("Unmute", Change::Mute(false)))));
         }
         // Nobody should have to guess who has put it there.
-        let service = post.mailbox(line.mailbox).map_or("your email provider", words::service);
+        let service = post.mailbox(line.mailbox).map_or("your email provider", mail::service);
         let moved = thread.moved.as_ref().and_then(|deed| Some((activity::moved(deed, service, cx)?, deed)));
         let by = match moved {
             Some((words, deed)) => Some((words, activity::sign(&deed.by))),
@@ -1118,7 +1127,7 @@ impl Reading {
         let on = move |deed: Deed, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.about_invitation(id, deed, window, cx));
         };
-        invitation::invitation(&shown, on, cx)
+        invitation::card(&shown, on, cx)
     }
 
     fn mail(&mut self, mail: &Mail, can_fold: bool, turn: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1127,7 +1136,7 @@ impl Reading {
         let id = mail.id;
         let mine = self.post.read(cx).addresses();
         let name = if mail.is_mine { "You".to_owned() } else { mail.from.called().to_owned() };
-        let to = words::receivers(&mail.to, &mail.cc, &mine);
+        let to = mail::receivers(&mail.to, &mail.cc, &mine);
         // Whoever pretends to be somebody else has another address.
         let shows_address = !mail.is_mine && !mail.from.name.is_empty();
         let more = self.more(mail, &name, turn, cx);
@@ -1306,7 +1315,7 @@ impl Reading {
         let mine = self.post.read(cx).addresses();
         let last = thread.mails.iter().rfind(|mail| !mail.is_mine);
         let among =
-            last.map_or(0, |mail| mail.to.iter().chain(&mail.cc).filter(|party| !words::is_mine(party, &mine)).count());
+            last.map_or(0, |mail| mail.to.iter().chain(&mail.cc).filter(|party| !mail::is_mine(party, &mine)).count());
         div()
             .flex()
             .flex_wrap()
@@ -1356,7 +1365,7 @@ impl Render for Reading {
                     .child(waiting);
             }
         };
-        let subject = words::subject(&thread.line.subject);
+        let subject = SharedString::from(mail::subject(&thread.line.subject));
         // It is the same for all of them.
         let access = thread.mails.last().map(|mail| {
             let chip = AccessChip::new("mail-access", Named::mail(mail.id), Audience::Private);

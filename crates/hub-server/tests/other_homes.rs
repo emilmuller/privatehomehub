@@ -358,6 +358,7 @@ async fn the_ais_of_two_homes_take_turns() {
     asks_for(&emil, chat, theirs, true);
     sees_ais(chat, 2).await;
     kari.chats.say(chat, "Good night!").unwrap();
+    emil.reads(chat, "Good night!").await;
     all_have_read(chat).await;
     let heard = seen_there.lock().unwrap()[before..].to_vec();
     assert!(heard.iter().any(|seen| seen.contains("Good night!")));

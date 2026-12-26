@@ -10,6 +10,7 @@ use hub_client::{
     protocol::{POSTS as CHANGED, Post, Posts},
 };
 use hub_talk_ui::Listener;
+use hub_views::notes::in_short;
 use uuid::Uuid;
 
 use crate::{POSTS, alone::open, feed::show_newest, notes::Notes};
@@ -122,13 +123,4 @@ fn nudge_of(post: Uuid) -> String {
 fn is_in_view(cx: &App) -> bool {
     let front = cx.active_window().and_then(|window| shown_in(window.window_id(), cx));
     front.is_some_and(|key| key == POSTS.id)
-}
-
-pub fn in_short(post: &Post) -> String {
-    let words = hub_written::in_short(&post.text);
-    match post.photos.as_slice() {
-        [one] if words.is_empty() => if one.video { "A video" } else { "A photo" }.into(),
-        many if words.is_empty() => format!("{} photos", many.len()),
-        _ => words,
-    }
 }

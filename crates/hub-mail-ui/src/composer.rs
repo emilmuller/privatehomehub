@@ -24,6 +24,7 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, StyledText, Tone, high, menu,
     progress_ring, shortcut, smooth,
 };
+use hub_views::mail;
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -38,7 +39,6 @@ use crate::{
     ideas::ideas,
     post::Post,
     receivers::{Changed, Receivers},
-    words,
 };
 
 /// How long somebody has to stop writing until it goes to the hub.
@@ -590,7 +590,7 @@ impl Composer {
         let Some(mailbox) = mailbox else {
             return ("Saved on your hub".into(), "This draft is only on your hub.".into());
         };
-        let service = words::service(mailbox);
+        let service = mail::service(mailbox);
         match (self.draft.is_synced, mailbox.details.syncs_drafts) {
             (true, _) => (
                 "Saved and synced".into(),

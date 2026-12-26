@@ -235,6 +235,8 @@ pub enum Body {
         reactions: Vec<(String, Vec<Address>)>,
         /// What the AIs keep of it.
         kept: Vec<Kept>,
+        /// What is said in its voice messages, by the id of the file, once an AI has written it down.
+        heard: Vec<(Uuid, String)>,
         /// What else is in it that this version does not know, in the words of whoever sent it.
         unknown: Vec<String>,
         delivery: Delivery,
@@ -547,6 +549,7 @@ impl Folding<'_> {
                     answer: None,
                     reactions: Vec::new(),
                     kept: Vec::new(),
+                    heard: Vec::new(),
                     unknown: Extra::checked(said.extras.clone()).into_iter().map(|extra| extra.text).collect(),
                     delivery,
                 };
@@ -594,6 +597,16 @@ impl Folding<'_> {
                     kept.push(Kept { memo: *memo, by: from, text: text.clone() });
                 }
             }
+            Content::Heard { message, file, text } => {
+                // Nobody can put words in somebody else's mouth.
+                if self.is_ai(from)
+                    && let Some(Body::Text { files, heard, .. }) = self.body_of(*message, None)
+                    && files.iter().any(|known| known.id == *file)
+                    && heard.iter().all(|(known, _)| known != file)
+                {
+                    heard.push((*file, text.clone()));
+                }
+            }
             Content::Forget { memo } => {
                 for message in &mut self.messages {
                     if let Body::Text { kept, .. } = &mut message.body {
@@ -619,6 +632,7 @@ impl Folding<'_> {
                         answer: None,
                         reactions: Vec::new(),
                         kept: Vec::new(),
+                        heard: Vec::new(),
                         unknown: vec![words.into()],
                         delivery,
                     };
@@ -688,6 +702,7 @@ fn replied(answers: Option<Quote>, reply: &ChatAnswer, delivery: Delivery) -> Bo
         answer: Some(Arc::new(reply.clone())),
         reactions: Vec::new(),
         kept: Vec::new(),
+        heard: Vec::new(),
         unknown: Vec::new(),
         delivery,
     }

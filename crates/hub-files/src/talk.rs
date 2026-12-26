@@ -2,11 +2,15 @@
 
 use std::collections::{HashMap, HashSet};
 
+use futures::future::BoxFuture;
+use hub_changes::Trash;
+use hub_postgres::trash::Thrown;
 use hub_protocol::{
     FileDetails, FileKind, Person,
     homes::{ALBUMS, FILES},
 };
-use hub_talk::{Books, Me, Subject, TalkError, Thing, talk};
+use hub_talk::{Books, Me, Subject, TalkError, Thing, say_again, talk, unsay_again};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
@@ -23,6 +27,21 @@ impl From<FilesError> for TalkError {
             FilesError::Database(error) => Self::Database(error),
             other => Self::Subject(other.to_string()),
         }
+    }
+}
+
+/// Comments about files. Files themselves have a trash that people see on the page Files.
+impl Trash for Files {
+    fn databases(&self, _: hub_changes::Viewer) -> BoxFuture<'_, anyhow::Result<Vec<PgPool>>> {
+        Box::pin(async { Ok(vec![self.0.pool.clone()]) })
+    }
+
+    fn restore(&self, viewer: hub_changes::Viewer, thing: Thrown) -> BoxFuture<'_, anyhow::Result<bool>> {
+        Box::pin(async move { Ok(say_again(self, &Me::from(viewer), &thing).await?) })
+    }
+
+    fn delete(&self, viewer: hub_changes::Viewer, thing: Thrown) -> BoxFuture<'_, anyhow::Result<bool>> {
+        Box::pin(async move { Ok(unsay_again(self, &Me::from(viewer), &thing).await?) })
     }
 }
 

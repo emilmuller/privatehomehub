@@ -119,6 +119,7 @@ hub-sandbox = { path = "crates/hub-sandbox" }
 hub-screens = { path = "crates/hub-screens" }
 hub-snapshot = { path = "crates/hub-snapshot" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
+hub-hearing = { path = "crates/hub-hearing" }
 hub-meaning = { path = "crates/hub-meaning" }
 hub-sky = { path = "crates/hub-sky" }
 hub-scenes = { path = "crates/hub-scenes" }
@@ -289,6 +290,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["json", "h
 rfd = "0.18.0"
 rten = { version = "0.28.0", default-features = false, features = ["onnx_format", "random"] }
 rten-tensor = "0.28.0"
+rubato = "5.1.1"
 russh = { version = "0.67.1", default-features = false, features = ["aws-lc-rs", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa"] }
 rustix = { version = "1.1.7", features = ["fs", "process"] }
 rustls-platform-verifier = "0.7.1"
@@ -298,12 +300,13 @@ seccompiler = "0.5.0"
 self-replace = "1.5.1"
 semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
 sonora = "0.3.0"
 # Only while building, to collect the licenses of everything that others made.
 spdx = { version = "0.13.8", features = ["text"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "uuid", "json", "tls-rustls-aws-lc-rs"] }
+symphonia = { version = "0.6.1", default-features = false }
 sys-locale = "0.3.2"
 sysinfo = { version = "0.40.5", default-features = false }
 # The words of the search. Without stemmers, because groups of letters find other forms of a word in every language.
@@ -438,7 +441,11 @@ opt-level = 3
 [profile.dev.package.sonora-aec3]
 opt-level = 3
 
-# The same goes for the model that looks at photos.
+# The same goes for the models that look at photos and listen to recordings.
+[profile.dev.package.hub-hearing]
+opt-level = 3
+[profile.dev.package.symphonia-opus]
+opt-level = 3
 [profile.dev.package.hub-vision]
 opt-level = 3
 [profile.dev.package.hub-meaning]

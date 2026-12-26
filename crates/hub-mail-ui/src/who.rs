@@ -10,9 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Entity, Focusable, Hsla, Pixels, Role, SharedString, Window, div, px,
 };
-use hub_app::{
-    Account, Entered, HomePeople, Loaded, Relation, did_not_work, failure, on_change, online, words::many, your,
-};
+use hub_app::{Account, Entered, HomePeople, Loaded, Relation, did_not_work, failure, on_change, online, your};
 use hub_client::protocol::{
     contacts::{CONTACTS, Contacts, Introduce, KNOWN, Known, Whom},
     mail::{AboutAddress, Doubt, MAIL, Mail, Party},
@@ -21,7 +19,8 @@ use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, Close, Field, Icon, Kind, Notice, Peek, Picked, StyledText, Tone, close_dialog,
     dialog_buttons, menu, open_dialog, region, smooth,
 };
-use jiff::{Timestamp, tz::TimeZone};
+use hub_views::mail;
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 /// The picture of whoever has an address. The name alone never brings the picture of somebody at home.
@@ -133,7 +132,7 @@ fn letterhead(mail: &Letterhead, window: &mut Window, cx: &mut App) -> AnyElemen
     };
     let checked = (!mail.is_mine).then(|| {
         let color = if mail.is_proven == Some(false) { c.critical } else { c.text_tertiary };
-        line(Icon::Shield, color, checked(mail.is_proven, &mail.from.address))
+        line(Icon::Shield, color, mail::checked(mail.is_proven, &mail.from.address))
     });
     let at = TimeZone::system().to_datetime(mail.at);
     let at = format!("{} at {}", at.strftime("%A %-d %B %Y"), region().time(at.time()));
@@ -163,16 +162,6 @@ fn letterhead(mail: &Letterhead, window: &mut Window, cx: &mut App) -> AnyElemen
         .into_any_element()
 }
 
-/// What the service of the mailbox says about where a mail came from.
-fn checked(is_proven: Option<bool>, address: &str) -> String {
-    let site = address.rsplit_once('@').map_or(address, |(_, site)| site);
-    match is_proven {
-        Some(true) => format!("Your email provider confirmed that this was sent from {site}."),
-        Some(false) => format!("Your email provider couldn't confirm that this was sent from {site}."),
-        None => format!("Your email provider doesn't say whether this was really sent from {site}."),
-    }
-}
-
 /// What the hub knows about an address, for as long as its card is there.
 struct Met {
     about: Loaded<AboutAddress>,
@@ -200,24 +189,6 @@ fn standing(known: &Known, cx: &App) -> String {
     }
     let whence = if known.lives_here { "Lives here" } else { "In your contacts" };
     your(&known.relation).map_or(whence.into(), |relation| format!("{relation} · {whence}"))
-}
-
-/// How much there has been with them, such as `24 emails from them, 3 from you, since May 2024`.
-fn between(about: &AboutAddress) -> String {
-    let AboutAddress { heard, written, .. } = *about;
-    let count = |count: u32| many(count as usize, "email", "emails");
-    let month = |at: Timestamp| TimeZone::system().to_datetime(at).strftime("%B %Y").to_string();
-    let since = || {
-        let first = about.first_at.map(month).filter(|first| *first != month(Timestamp::now()));
-        first.map(|first| format!(", since {first}")).unwrap_or_default()
-    };
-    match (heard, written) {
-        (0, 0) => "No emails with this address yet".into(),
-        (1, 0) => "First email from this address".into(),
-        (heard, 0) => format!("{} from them, none from you{}", count(heard), since()),
-        (0, written) => format!("{} from you, none from them{}", count(written), since()),
-        (heard, written) => format!("{} from them, {written} from you{}", count(heard), since()),
-    }
 }
 
 fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -258,7 +229,8 @@ fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: 
     // What they call themselves, where the person calls them something else.
     let calls_themselves = (known.is_some() && !party.name.is_empty() && party.name != shown.called())
         .then(|| line(Icon::People, format!("Calls themselves “{}”", party.name).into()));
-    let history = about.as_ref().map(|about| line(Icon::Named("mail"), between(about).into()));
+    let history =
+        about.as_ref().map(|about| line(Icon::Named("mail"), mail::between(about, &ZonedDateTime::now()).into()));
     let blocked = about.as_ref().and_then(|about| about.blocked_by).map(|rule| {
         let unblock = Button::new("unblock", "Unblock").small().on_click(move |_, _, cx| {
             let session = Account::session(cx);
@@ -311,7 +283,7 @@ fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: 
         .gap(px(6.))
         .children(write)
         .children(block)
-        .child(find.on_click(does(act, close, |party| Act::Find(all_with(&party)))))
+        .child(find.on_click(does(act, close, |party| Act::Find(mail::all_with(&party).into()))))
         .child(more);
 
     div()
@@ -336,14 +308,6 @@ fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: 
         .child(deeds)
         .children(who_is_it(&shown, about.as_ref(), doubts, close, cx))
         .into_any_element()
-}
-
-/// A search for everything from and to them.
-fn all_with(party: &Party) -> SharedString {
-    match &party.known {
-        Some(known) => format!("with:\"{}\"", known.name).into(),
-        None => format!("with:{}", party.address).into(),
-    }
 }
 
 /// Copies an address, and says so.
@@ -719,27 +683,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_card_says_how_much_there_has_been() {
-        let about = |heard, written| AboutAddress {
-            heard,
-            written,
-            first_at: Some("2024-05-03T12:00:00Z".parse().unwrap()),
-            ..AboutAddress::default()
-        };
-        assert_eq!(between(&AboutAddress::default()), "No emails with this address yet");
-        assert_eq!(between(&about(1, 0)), "First email from this address");
-        assert_eq!(between(&about(24, 3)), "24 emails from them, 3 from you, since May 2024");
-        assert_eq!(between(&about(2, 0)), "2 emails from them, none from you, since May 2024");
-        assert_eq!(between(&about(0, 1)), "1 email from you, none from them, since May 2024");
-    }
-
-    #[test]
-    fn a_search_finds_all_addresses_of_somebody() {
-        let party = Party::new("Rose Berg", "rose@bergs.example");
-        assert_eq!(all_with(&party), "with:rose@bergs.example");
-        let known =
-            Known { id: Uuid::nil(), name: "Mormor Rose".into(), relation: "grandmother".into(), lives_here: false };
-        assert_eq!(all_with(&Party { known: Some(known), ..party }), "with:\"Mormor Rose\"");
+    fn a_word_begins_with_what_was_typed() {
         assert!(fits("mormor rose", "ro") && !fits("mormor rose", "os"));
     }
 }
