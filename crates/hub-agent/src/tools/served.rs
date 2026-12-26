@@ -77,7 +77,7 @@ fn who(account: &Account) -> Option<Who> {
 /// Every connector that the assistant of this person can use now.
 pub fn kits(account: &Account) -> Vec<Kit> {
     let all = who(account).map(|who| account.hub.connectors.offered(who)).unwrap_or_default();
-    all.into_iter().map(Kit::new).filter(|kit| !kit.tools.is_empty()).collect()
+    all.into_iter().map(Kit::new).filter(|kit| !kit.tools.is_empty() || kit.connector.needs_sign_in).collect()
 }
 
 pub fn find(account: &Account, name: &str) -> Option<Arc<Served>> {
@@ -117,6 +117,7 @@ impl Kit {
         let Offered { name, site, about, .. } = &*self.connector;
         let does = match about {
             Some(about) => first_words(about, LONGEST_ABOUT),
+            None if self.connector.needs_sign_in => "They sign in when you open it".into(),
             None => {
                 let titles: Vec<_> = self.tools.iter().map(|tool| tool.tool.title.as_str()).collect();
                 first_words(&titles.join(", "), LONGEST_ABOUT)
@@ -137,6 +138,12 @@ impl Kit {
         Err(list)
     }
 
+    /// Lets the person sign in, if nobody knows its tools before.
+    pub fn sign_in(&self, work: &Work) -> Option<Output> {
+        let who = who(&work.account).filter(|_| self.connector.needs_sign_in)?;
+        Some(signing_in(work, who, &self.connector))
+    }
+
     /// How to use it, for the AI. In the words of whoever runs the server.
     pub fn instructions(&self) -> Option<(String, String)> {
         let Offered { name, site, instructions, .. } = &*self.connector;
@@ -148,6 +155,16 @@ impl Kit {
             ),
         ))
     }
+}
+
+/// The call goes on once the person has signed in.
+fn signing_in(work: &Work, who: Who, connector: &Offered) -> Output {
+    let state = work.account.hub.connectors.one(who, connector.id).map(|one| one.state);
+    let reason = match state {
+        Ok(ConnectorState::SignIn { reason }) => reason,
+        _ => None,
+    };
+    Output::waits(WaitsFor::SignIn { connector: connector.id, name: connector.name.clone(), reason }, None)
 }
 
 /// `GitHub__create_issue`. No two tools of a connector have the same.
@@ -239,12 +256,10 @@ impl Served {
         if from_outside && self.changes() {
             // What they allowed for their own wishes doesn't count for those of a stranger, see `stranger`.
             let keys = std::iter::once(key).chain(tells_more.then_some(tells)).collect();
-            let always = Some(format!("“{}” in {name}", self.tool.title));
-            return Ok(Some(self.request(work, input, keys, always)));
+            return Ok(Some(self.request(work, input, keys)));
         }
         if self.tool.right != Right::Allow && !work.account.books.is_allowed(work.talk.shown.id, &key, false).await? {
-            let always = format!("“{}” in {name}. You can change this in Settings › Connectors", self.tool.title);
-            return Ok(Some(self.request(work, input, vec![key], Some(always))));
+            return Ok(Some(self.request(work, input, vec![key])));
         }
         if !tells_more {
             return Ok(None);
@@ -267,18 +282,28 @@ impl Served {
             keys: vec![tells],
             question: format!("Send this to {name}?"),
             details,
+            code: self.code(input),
             can_always: true,
-            always: None,
+            ..Request::default()
         }))
     }
 
-    fn request(&self, work: &Work, input: &Value, keys: Vec<String>, always: Option<String>) -> Request {
+    fn request(&self, work: &Work, input: &Value, keys: Vec<String>) -> Request {
         Request {
             keys,
             question: format!("{} in {}?", self.tool.title, self.connector.name),
             details: self.details(work, input),
+            code: self.code(input),
             can_always: true,
-            always,
+            ..Request::default()
+        }
+    }
+
+    /// What the server gets, word for word.
+    fn code(&self, input: &Value) -> String {
+        match input.as_object().is_none_or(Map::is_empty) {
+            true => String::new(),
+            false => format!("{} {}", self.tool.name, serde_json::to_string_pretty(input).unwrap_or_default()),
         }
     }
 
@@ -305,15 +330,7 @@ impl Served {
                 let form = Form { connector: name.clone(), questions: asks.questions };
                 return Ok(Output::waits(WaitsFor::Form { form }, Some(asks.then)));
             }
-            Err(Error::SignIn(_)) => {
-                let connector = self.connector.id;
-                let state = work.account.hub.connectors.one(who, connector).map(|one| one.state);
-                let reason = match state {
-                    Ok(ConnectorState::SignIn { reason }) => reason,
-                    _ => None,
-                };
-                return Ok(Output::waits(WaitsFor::SignIn { connector, name: name.clone(), reason }, None));
-            }
+            Err(Error::SignIn(_)) => return Ok(signing_in(work, who, &self.connector)),
             Err(error) => return Err(Failure(error.to_string())),
         };
         // It counts also if it is about what went wrong.

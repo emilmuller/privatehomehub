@@ -221,9 +221,10 @@ impl Server {
             problem: None,
             asks: None,
             model: None,
+            effort: None,
             project: None,
             computer: None,
-            call: None,
+            calls: vec![],
             task: None,
             archived: false,
             created_at: now,
@@ -239,6 +240,7 @@ impl Server {
                 head: None,
                 secrecy: Secrecy::Own,
                 asks_first: false,
+                for_task: None,
                 about: vec![],
                 used: vec![],
                 is_in_a_folder: false,
@@ -255,7 +257,7 @@ impl Server {
         let books = &self.account.books;
         let talk = match input.conversation {
             Some(id) => books.talk(id).await?.ok_or_else(|| Failure("There is no such conversation".into()))?,
-            None => books.new_talk(ConversationKind::Chat, None, "", None, None, &Secrecy::Open).await?,
+            None => books.new_talk(ConversationKind::Chat, "", None, None, &Secrecy::Open).await?,
         };
         match input.task.filter(|task| !task.trim().is_empty()) {
             Some(task) => {

@@ -161,7 +161,7 @@ fn kind_of(thing: &HomeThing) -> Option<Kind> {
         HomeKind::Notice => Kind::Attention,
         HomeKind::Wall => Kind::Wall,
         HomeKind::Screen => Kind::Screen(Uuid::parse_str(&thing.id).ok()?),
-        HomeKind::Day | HomeKind::SetUp | HomeKind::Earth | HomeKind::Other => return None,
+        HomeKind::Day | HomeKind::SetUp | HomeKind::Background | HomeKind::Other => return None,
     })
 }
 

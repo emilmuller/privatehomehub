@@ -247,6 +247,12 @@ impl Bundle {
         })
     }
 
+    /// A text that a hub wrote. All that a home has in its tables is in one.
+    pub fn whole_text(&self, id: Id) -> io::Result<String> {
+        const LARGEST: u64 = 1 << 30;
+        String::from_utf8(self.read(id, LARGEST)?).map_err(io::Error::other)
+    }
+
     /// Text, also if Windows wrote it as UTF-16.
     pub fn text(&self, id: Id) -> io::Result<String> {
         let bytes = self.read(id, LARGEST_TEXT)?;

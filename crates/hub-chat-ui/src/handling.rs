@@ -28,9 +28,10 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Card, DetailRows, Icon, Kind, StyledText, edges, go_on_with, on_off,
     progress_ring, row, smooth,
 };
+use hub_views::tasks::changes;
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, made::name_of, model_input, page, tasks::words::changes};
+use crate::{assistant::Assistant, made::name_of, model_input, page};
 
 /// More of it only shows on request.
 const AT_FIRST: usize = 6;

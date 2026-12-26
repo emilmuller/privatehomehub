@@ -6,6 +6,7 @@
 
 mod access;
 mod albums;
+mod background;
 mod contacts;
 mod drive;
 mod edits;
@@ -29,6 +30,7 @@ mod order;
 pub mod passages;
 mod places;
 mod previews;
+mod programs;
 mod routes;
 mod search;
 mod seen;

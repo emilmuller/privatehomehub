@@ -13,10 +13,12 @@
 //! about who sees them. And nothing that comes from another home can speak to the assistant here, open something here, or
 //! pass for something of this home. Both hubs leave that out: one does not say it, and the other does not believe it.
 
+use std::collections::BTreeMap;
+
 use axum::{
     Json, Router,
     extract::{FromRef, Path, State},
-    routing::post,
+    routing::{get, post},
 };
 use futures::future::BoxFuture;
 use hub_home::reads::tables_in;
@@ -36,8 +38,8 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 use crate::{
-    Asking, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, check::drawings, moving::origin, run,
-    run::run_watched,
+    Asking, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, bring_libraries, check::drawings, moving::origin,
+    run, run::run_watched,
 };
 
 /// In letters, for what another home says about why something could not be done.
@@ -132,7 +134,20 @@ struct BetweenHomesState {
 }
 
 pub fn between_homes(homes: Homes, screens: Screens) -> Router {
-    Router::new().route("/screens/{id}", post(visit)).with_state(BetweenHomesState { homes, screens })
+    Router::new()
+        .route("/screens/{id}", post(visit))
+        .route("/libraries/{bundle}", get(library))
+        .with_state(BetweenHomesState { homes, screens })
+}
+
+/// Everybody can get these from npm as well, so whoever is connected may have them.
+async fn library(
+    State(screens): State<Screens>,
+    _: FromHome,
+    Path(bundle): Path<String>,
+) -> Result<Json<BTreeMap<String, String>>, ApiError> {
+    let bundle = screens.libraries.bundle(&bundle).await.map_err(ScreenError::from)?;
+    Ok(Json(bundle.ok_or(ScreenError::NotFound)?.files))
 }
 
 async fn visit(
@@ -191,7 +206,8 @@ impl Screens {
             tracing::warn!(?read, "“{}” reads more than it was shared with, so other homes don't see it", row.name);
             return Ok(waits());
         }
-        let look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
+        let mut look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
+        bring_libraries(&self.libraries, &mut look).await;
         self.homes.gave(from.id, SCREENS, &id.to_string(), Gave::ItsState);
         Ok(outward(look, can_edit))
     }
@@ -239,6 +255,7 @@ impl Screens {
         })?;
         self.homes.sent(asking.user, [got.home], &Parcel::Visit { page: got.name.clone() });
         let look = Look::from_elsewhere(look).map_err(|_| HomesError::Nonsense)?;
+        self.take_libraries(got.home, &look).await;
         Ok(outward(look, got.access() == Access::Edit))
     }
 
@@ -364,7 +381,8 @@ impl Guest {
             Part::OnDevice(program) => {
                 let act = |one: NamedAct| Some(NamedAct { act: self.press(Some(one.act))?, name: one.name });
                 let acts = program.acts.into_iter().filter_map(act).collect();
-                Part::OnDevice(Box::new(OnDevice { acts, waits: true, ..*program }))
+                // Nobody there has these files.
+                Part::OnDevice(Box::new(OnDevice { acts, files: Vec::new(), waits: true, ..*program }))
             }
             Part::Event { .. }
             | Part::Agenda { .. }

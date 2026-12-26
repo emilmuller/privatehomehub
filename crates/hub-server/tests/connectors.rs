@@ -218,6 +218,24 @@ async fn somebody_answers_what_a_server_wants_to_know() {
 }
 
 #[tokio::test]
+async fn the_assistant_asks_for_the_first_sign_in_when_it_needs_a_service() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    model(&emil, script).await;
+    let pretend = Pretend::start(0).await.unwrap();
+    let connector = add(&emil, &format!("{}/private/mcp", pretend.address)).await;
+
+    let ai = emil.ai();
+    let chat = ai.start(&NewConversation::default()).await.unwrap().id;
+    let call = say_and_wait(&ai, chat, "Open the notebook").await;
+    let Some(WaitsFor::SignIn { connector: waits, .. }) = &call.waits_for else { panic!("{call:#?}") };
+    assert_eq!(*waits, connector.id);
+    sign_in(&emil, &pretend, connector.id).await;
+    let opened = last_result(&details(&ai, chat, ConversationState::Idle).await);
+    assert!(opened.contains("Notebook__read_notes"), "{opened}");
+}
+
+#[tokio::test]
 async fn conversations_go_on_by_themselves_after_signing_in_again() {
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;

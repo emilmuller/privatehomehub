@@ -461,7 +461,7 @@ async fn talk(account: &Account, chat: &Chat) -> anyhow::Result<Talk> {
             }
             talk
         }
-        None => books.new_talk(ConversationKind::Chat, None, "The chat", None, None, &is_private.into()).await?,
+        None => books.new_talk(ConversationKind::Chat, "The chat", None, None, &is_private.into()).await?,
     })
 }
 
@@ -640,7 +640,7 @@ async fn waiting(account: &Account, talk: &Talk) -> anyhow::Result<Option<Stored
 }
 
 pub fn question(call: &StoredCall) -> Option<String> {
-    call.waits_for.as_ref()?.question().map(Cow::into_owned)
+    call.waits_for.as_ref()?.asks().map(Cow::into_owned)
 }
 
 async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyhow::Result<Option<Answer>> {

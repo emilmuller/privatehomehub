@@ -190,6 +190,8 @@ pub struct Offered {
     /// Whose site it is, or where it is at home.
     pub site: String,
     pub is_at_home: bool,
+    /// Nobody knows its tools before the person has signed in.
+    pub needs_sign_in: bool,
     /// With [`READ`] at the end, if it has things to read.
     pub tools: Vec<OfferedTool>,
 }
@@ -685,7 +687,12 @@ impl Connectors {
                 continue;
             }
             self.keep_fresh(using, &added);
-            let Some(catalog) = self.used(using).now().catalog else { continue };
+            let Now { catalog, state, .. } = self.used(using).now();
+            let needs_sign_in = catalog.is_none() && matches!(state, State::SignIn { .. });
+            if catalog.is_none() && !needs_sign_in {
+                continue;
+            }
+            let says = |what: fn(&Catalog) -> Option<String>| catalog.as_deref().and_then(what);
             let tool = |tool: &Listed| {
                 let (right, _) = mine.right(tool);
                 (right != Right::Block).then(|| OfferedTool {
@@ -708,17 +715,18 @@ impl Connectors {
                 id: added.id,
                 handle,
                 shared_with: added.is_access_shared.then_some(added.audience),
-                about: added.server.about.clone().or_else(|| catalog.about.clone()),
+                about: added.server.about.clone().or_else(|| says(|catalog| catalog.about.clone())),
                 name: added.name,
-                instructions: catalog.instructions.clone(),
+                instructions: says(|catalog| catalog.instructions.clone()),
                 site,
                 is_at_home: added.is_at_home,
+                needs_sign_in,
                 tools: catalog
-                    .tools
                     .iter()
+                    .flat_map(|catalog| &catalog.tools)
                     .filter(|listed| listed.name != READ)
                     .filter_map(tool)
-                    .chain(catalog.has_resources.then(reading))
+                    .chain(catalog.as_ref().filter(|catalog| catalog.has_resources).map(|_| reading()))
                     .collect(),
             });
         }

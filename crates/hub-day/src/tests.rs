@@ -286,6 +286,9 @@ fn the_first_frost_is_worth_a_word() {
         (notices[0].title.as_str(), notices[0].text.as_str()),
         ("Freezing temperatures from 22:00", "Until 06:00. Roads may be slippery.")
     );
+    let known = super::tests::known(BOB, "17:20");
+    let known = known.weather(|hour| (Sky::Clear, 0., if (39..45).contains(&hour) { -2. } else { 5. }));
+    assert_eq!(known.notices()[0].title, "Freezing temperatures tomorrow from 15:00");
     let cold = super::tests::known(BOB, "08:00").weather(|_| (Sky::Clear, 0., -2.));
     assert!(cold.notices().is_empty(), "in the cold it is nothing new");
 }

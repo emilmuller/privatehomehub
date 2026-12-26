@@ -78,12 +78,12 @@ async fn everybody_decides_what_is_on_their_own_home() {
     emil.undo_customization(hidden.id).await.unwrap();
     assert_eq!(page(&emil).await, plain);
 
-    // The earth is behind everything, until they say otherwise.
-    let behind = |page: &HomePage| find(page, HomeKind::Earth).map(|earth| earth.wish.show);
+    // The background is behind everything, until they say otherwise.
+    let behind = |page: &HomePage| find(page, HomeKind::Background).map(|placed| placed.wish.show);
     assert_eq!(behind(&plain), Some(None));
-    emil.want_on_home(&wish(HomeKind::Earth, Wish { show: Some(false) })).await.unwrap();
+    emil.want_on_home(&wish(HomeKind::Background, Wish { show: Some(false) })).await.unwrap();
     assert_eq!(behind(&page(&emil).await), None);
-    emil.want_on_home(&wish(HomeKind::Earth, Wish::default())).await.unwrap();
+    emil.want_on_home(&wish(HomeKind::Background, Wish::default())).await.unwrap();
     assert_eq!(page(&emil).await, plain);
 
     // It stays as it is, although there is something else to show.

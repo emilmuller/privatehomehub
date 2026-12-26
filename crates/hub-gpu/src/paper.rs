@@ -20,6 +20,12 @@ impl Paper {
         Self { view: texture.create_view(&Default::default()), texture, is_shared, back: OnceLock::new() }
     }
 
+    /// One that a window shows, and that nobody reads.
+    #[cfg(windows)]
+    pub(crate) fn of_screen(texture: wgpu::Texture) -> Self {
+        Self::new(texture, false)
+    }
+
     pub fn size(&self) -> (u32, u32) {
         (self.texture.width(), self.texture.height())
     }
@@ -84,6 +90,16 @@ impl Gpu {
             self.device.create_texture_from_hal::<Dx12>(texture, &desc, wgpu::TextureUses::PRESENT, true)
         };
         Ok(Paper::new(texture, true))
+    }
+
+    /// Fills the sheet with a finished picture of the same size, with blue first.
+    #[cfg(windows)]
+    pub fn put(&self, picture: &[u8], onto: &Paper) {
+        let (width, height) = onto.size();
+        let lines = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None };
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        self.queue.write_texture(onto.texture.as_image_copy(), picture, lines, size);
+        self.queue.submit([]);
     }
 
     /// Brings a picture into the memory of the computer.

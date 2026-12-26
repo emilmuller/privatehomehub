@@ -6,6 +6,9 @@ use hub_client::{
     protocol::{Audience, connectors::NewConnector},
 };
 use hub_pretend_mcp::Pretend;
+use serde_json::json;
+
+use crate::pretend_ai::Say;
 
 /// Always the same one, because the home remembers it.
 const PORT: u16 = 7482;
@@ -28,4 +31,20 @@ pub async fn connect(bob: &Session) -> Result<(), Error> {
         bob.add_connector(&new).await?;
     }
     Ok(())
+}
+
+/// What the made-up AI does with the notebooks.
+pub fn notebook(question: &str, turn: usize) -> Say {
+    let is_private = question.contains("private");
+    let open = if is_private { "Private_notebook" } else { "Notebook" };
+    let first = match () {
+        () if is_private => ("Private_notebook__read_notes", json!({})),
+        () if question.contains("delete") => ("Notebook__delete_notes", json!({})),
+        () => ("Notebook__add_note", json!({ "text": "The door of the shed is broken" })),
+    };
+    match turn {
+        0 => Say { calls: vec![("open_tools", json!({ "groups": [open] }))], ..Say::default() },
+        1 => Say { calls: vec![first], ..Say::default() },
+        _ => Say { text: "Done.", ..Say::default() },
+    }
 }

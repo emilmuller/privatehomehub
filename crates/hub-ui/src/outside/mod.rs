@@ -1,5 +1,5 @@
 mod cover;
-mod earth;
+pub(crate) mod scene;
 mod sky;
 mod weather;
 
@@ -10,13 +10,15 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, App, Context, Entity, Hsla, ObjectFit, Pixels, RenderImage, Size, Subscription, Task,
-    Window, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
+    Animation, AnimationExt, App, Context, Entity, Global, Hsla, ObjectFit, Pixels, RenderImage, Size, Subscription,
+    Task, Window, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
-use hub_earth::Earth;
+use hub_protocol::background::Scene;
+use hub_scenes::Stage;
+use image::{RgbaImage, imageops};
 use uuid::Uuid;
 
-pub use earth::expect_earth;
+pub use scene::expect_scene;
 pub use sky::{Place, Sky};
 pub use weather::Weather;
 
@@ -27,11 +29,27 @@ use crate::{
     watch::mark,
 };
 use cover::{Cover, Lie, TITLE_BAR, shade};
-use earth::Down;
+use scene::{Down, show};
+
+/// The scene behind a window that has no photo, wherever there is a [`Backdrop`].
+struct Behind(Scene);
+
+impl Global for Behind {}
+
+/// Says which one it is. Until then it is the earth.
+pub fn set_scene(scene: Scene, cx: &mut App) {
+    if scene_behind(cx) != scene {
+        cx.set_global(Behind(scene));
+    }
+}
+
+fn scene_behind(cx: &App) -> Scene {
+    cx.try_global::<Behind>().map_or(Scene::Earth, |behind| behind.0)
+}
 
 /// A photo for a [`Backdrop`].
 #[derive(Clone)]
-pub struct Scene {
+pub struct BackdropPhoto {
     /// Which photo it is. The same one can come again when a sharper picture of it is there.
     pub photo: Uuid,
     pub picture: Arc<RenderImage>,
@@ -39,22 +57,41 @@ pub struct Scene {
     pub people: Option<f32>,
 }
 
-/// The picture that a window is about: a photo of the family, or as long as there is none, the earth. It can also be
+impl BackdropPhoto {
+    /// The part of it that fills a screen of this size, with blue first. It takes a moment.
+    pub fn fill(&self, (width, height): (u32, u32)) -> RgbaImage {
+        let size = self.picture.size(0);
+        let (wide, high) = (size.width.0.unsigned_abs(), size.height.0.unsigned_abs());
+        let whole = self.picture.as_bytes(0).and_then(|bytes| RgbaImage::from_raw(wide, high, bytes.to_vec()));
+        let Some(whole) = whole else { return RgbaImage::new(width, height) };
+        let lie = Lie { width: width as f32, height: height as f32, people: self.people };
+        let Cover { zoom, left, top } = lie.cover((wide as f32, high as f32));
+        let part = |start: f32, length: u32, all: u32| {
+            let start = (start / zoom).round().max(0.) as u32;
+            (start.min(all - 1), ((length as f32 / zoom).round() as u32).clamp(1, all - start.min(all - 1)))
+        };
+        let ((left, wide), (top, high)) = (part(left, width, wide), part(top, height, high));
+        let part = imageops::crop_imm(&whole, left, top, wide, high);
+        imageops::resize(&*part, width, height, imageops::FilterType::CatmullRom)
+    }
+}
+
+/// The picture that a window is about: a photo, or as long as there is none, a [scene](set_scene). It can also be
 /// [clear](Self::clear), and then the window looks like all others.
 pub struct Backdrop {
-    photo: Option<Scene>,
-    /// The earth, while it is to be seen.
-    earth: Option<Shown>,
-    /// The one that was close before somebody left, until the one far away covers it.
-    last_earth: Option<Shown>,
+    photo: Option<BackdropPhoto>,
+    /// The scene, while it is to be seen.
+    scene: Option<Shown>,
+    /// The one that was there before, until the new one covers it.
+    last_scene: Option<Shown>,
     /// Whether nothing is behind the page.
     is_clear: bool,
-    /// Whether something else than the earth is about to come, see [`Self::wait_for_photo`].
+    /// Whether something else than the scene is about to come, see [`Self::wait_for_photo`].
     waits_long: bool,
-    /// Whether somebody is in, so that the earth is close.
+    /// Whether somebody is in, so that the scene is close.
     is_home: bool,
     /// The photo that was shown before.
-    before: Option<Scene>,
+    before: Option<BackdropPhoto>,
     /// Counts the pictures, so that each one fades in once.
     turn: usize,
     /// Whether the photo has been drawn once. That can take a moment, so only then it begins to fade in.
@@ -68,12 +105,13 @@ pub struct Backdrop {
     size: Size<Pixels>,
     shading: Task<()>,
     turning: Task<()>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
-/// The earth in a backdrop.
+/// A scene in a backdrop.
 struct Shown {
-    live: Entity<Live<Earth>>,
+    scene: Scene,
+    live: Entity<Live<Stage>>,
     down: Down,
     /// Tells one from the next, so that each one fades in once.
     turn: usize,
@@ -97,11 +135,11 @@ impl Shown {
 /// Somebody who changes the size of the window is not done yet.
 const STILL_RESIZING: Duration = Duration::from_millis(90);
 const ARRIVE: Duration = Duration::from_millis(450);
-/// How long the earth takes to come out of the dark, or out of the one before.
+/// How long the scene takes to come out of the dark, or out of the one before.
 const UNVEIL: Duration = Duration::from_millis(650);
-/// Until then a photo is there, or somebody who stays signed in is inside, and nobody needs the earth.
+/// Until then a photo is there, or somebody who stays signed in is inside, and nobody needs the scene.
 const PATIENCE: Duration = Duration::from_millis(900);
-/// So long somebody can wait for a photo that is sure to come. After that, the earth is better than nothing.
+/// So long somebody can wait for a photo that is sure to come. After that, the scene is better than nothing.
 const LONG_PATIENCE: Duration = Duration::from_secs(5);
 
 impl Backdrop {
@@ -114,16 +152,21 @@ impl Backdrop {
             }),
             // The home may be somewhere else than the app thought.
             cx.observe_global_in::<Outside>(window, |this, _, cx| {
-                if let Some(shown) = &this.earth {
+                if let Some(shown) = &this.scene {
                     shown.live.read(cx).wake();
                 }
             }),
+            cx.observe_global_in::<Behind>(window, |this, window, cx| {
+                if this.scene.is_some() {
+                    this.show_scene(window, cx);
+                }
+            }),
         ];
-        let turning = Self::earth_after(PATIENCE, window, cx);
+        let turning = Self::scene_after(PATIENCE, window, cx);
         Self {
             photo: None,
-            earth: None,
-            last_earth: None,
+            scene: None,
+            last_scene: None,
             is_clear: false,
             waits_long: false,
             is_home: false,
@@ -140,11 +183,11 @@ impl Backdrop {
         }
     }
 
-    /// Shows a photo. Without one, it is the earth.
-    pub fn show(&mut self, photo: Option<Scene>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows a photo. Without one, it is the scene.
+    pub fn show(&mut self, photo: Option<BackdropPhoto>, window: &mut Window, cx: &mut Context<Self>) {
         let is_same = match (&self.photo, &photo) {
             (Some(now), Some(new)) => Arc::ptr_eq(&now.picture, &new.picture),
-            (None, None) => self.earth.is_some(),
+            (None, None) => self.scene.is_some(),
             _ => false,
         };
         if is_same && !std::mem::take(&mut self.is_clear) {
@@ -164,11 +207,11 @@ impl Backdrop {
             self.is_drawn = false;
             // Whatever is there stays until the photo comes.
             self.turning = Task::ready(());
-            if let Some(shown) = &self.earth {
+            if let Some(shown) = &self.scene {
                 shown.come_down(cx);
             }
         } else {
-            self.show_earth(window, cx);
+            self.show_scene(window, cx);
         }
         if !is_sharper {
             self.shade_title(Duration::ZERO, window, cx);
@@ -183,14 +226,14 @@ impl Backdrop {
         }
         mark("the photo begins to fade in");
         self.is_drawn = true;
-        self.wait = self.earth.as_ref().map_or(Duration::ZERO, |shown| shown.until_close(cx));
+        self.wait = self.scene.as_ref().map_or(Duration::ZERO, |shown| shown.until_close(cx));
         let whole = self.wait + ARRIVE;
         self.there = Instant::now() + whole;
-        // Once the photo hides the earth, nobody has to draw it any more.
+        // Once the photo hides the scene, nobody has to draw it any more.
         self.turning = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(whole).await;
             this.update(cx, |this, cx| {
-                (this.earth, this.last_earth) = (None, None);
+                (this.scene, this.last_scene) = (None, None);
                 cx.notify();
             })
             .ok();
@@ -198,23 +241,23 @@ impl Backdrop {
         cx.notify();
     }
 
-    /// A photo is about to come, or nothing at all, so nobody needs the earth until then.
+    /// A photo is about to come, or nothing at all, so nobody needs a scene until then.
     pub fn wait_for_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // One that nobody has seen yet does not have to come either.
-        if self.earth.as_ref().is_some_and(|shown| shown.is_there) || std::mem::replace(&mut self.waits_long, true) {
+        if self.scene.as_ref().is_some_and(|shown| shown.is_there) || std::mem::replace(&mut self.waits_long, true) {
             return;
         }
-        self.earth = None;
-        self.turning = Self::earth_after(LONG_PATIENCE, window, cx);
+        self.scene = None;
+        self.turning = Self::scene_after(LONG_PATIENCE, window, cx);
     }
 
-    /// Shows the earth if there is nothing else by then.
-    fn earth_after(patience: Duration, window: &Window, cx: &mut Context<Self>) -> Task<()> {
+    /// Shows the scene if there is nothing else by then.
+    fn scene_after(patience: Duration, window: &Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(patience).await;
             this.update_in(cx, |this, window, cx| {
                 if this.photo.is_none() && !this.is_clear {
-                    this.show_earth(window, cx);
+                    this.show_scene(window, cx);
                 }
             })
             .ok();
@@ -231,7 +274,7 @@ impl Backdrop {
         self.turning = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ARRIVE).await;
             this.update(cx, |this, cx| {
-                (this.before, this.earth, this.last_earth) = (None, None, None);
+                (this.before, this.scene, this.last_scene) = (None, None, None);
                 cx.notify();
             })
             .ok();
@@ -239,53 +282,65 @@ impl Backdrop {
         cx.notify();
     }
 
-    /// Shows the earth at once, until there is a photo.
-    pub fn show_earth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows the scene at once, until there is a photo.
+    pub fn show_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_clear = false;
         self.turning = Task::ready(());
-        let is_right = |shown: &Shown| shown.down.is_down() == self.is_home;
-        if self.earth.as_ref().is_some_and(is_right) {
-            // Nobody is left to take it away once the new one has covered it.
-            self.last_earth = None;
+        let scene = scene_behind(cx);
+        let is_right = |shown: &Shown| shown.scene == scene && shown.down.is_down() == self.is_home;
+        if let Some(shown) = self.scene.as_ref().filter(|shown| is_right(shown)) {
+            // Until there is a picture of it, the one before has to stay.
+            if shown.is_there {
+                self.drop_last_scene(cx);
+            }
             return;
         }
         // The one that is there stays below the new one until that has covered it.
-        let before = self.earth.take().filter(|shown| shown.is_there);
-        let turn = before.as_ref().or(self.last_earth.as_ref()).map_or(0, |shown| shown.turn + 1);
-        self.last_earth = before.or(self.last_earth.take());
+        let before = self.scene.take().filter(|shown| shown.is_there);
+        let turn = before.as_ref().or(self.last_scene.as_ref()).map_or(0, |shown| shown.turn + 1);
+        self.last_scene = before.or(self.last_scene.take());
         let down = if self.is_home { Down::already() } else { Down::default() };
-        let live = earth::show(down.clone(), window, cx);
+        let live = show(scene, down.clone(), window, cx, Live::with_stills);
         let begins = cx.subscribe_in(&live, window, move |this, _, _: &Began, _, cx| {
-            let Some(shown) = this.earth.as_mut().filter(|shown| shown.turn == turn) else { return };
+            let Some(shown) = this.scene.as_mut().filter(|shown| shown.turn == turn) else { return };
             shown.is_there = true;
-            this.turning = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(UNVEIL).await;
-                this.update(cx, |this, _| this.last_earth = None).ok();
-            });
+            this.drop_last_scene(cx);
             cx.notify();
         });
         let changes = cx.subscribe_in(&live, window, move |this, _, _: &NewStill, window, cx| {
-            if this.earth.as_ref().is_some_and(|shown| shown.turn == turn) {
+            if this.scene.as_ref().is_some_and(|shown| shown.turn == turn) {
                 this.shade_title(Duration::ZERO, window, cx);
             }
         });
-        self.earth = Some(Shown { live, down, turn, is_there: false, _subscriptions: [begins, changes] });
+        self.scene = Some(Shown { scene, live, down, turn, is_there: false, _subscriptions: [begins, changes] });
         cx.notify();
     }
 
-    /// Somebody comes in, so the earth comes closer.
+    /// Takes the scene before away, once the new one has covered it.
+    fn drop_last_scene(&mut self, cx: &mut Context<Self>) {
+        self.turning = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNVEIL).await;
+            this.update(cx, |this, _| this.last_scene = None).ok();
+        });
+    }
+
+    /// Somebody comes in, so the scene comes closer.
     pub fn come_down(&mut self, cx: &mut App) {
         self.is_home = true;
-        if let Some(shown) = &self.earth {
+        if let Some(shown) = &self.scene {
             shown.come_down(cx);
         }
     }
 
-    /// Somebody leaves. Their photos are nobody else's business, and the earth is far away again.
-    pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Somebody leaves. Their photos are nobody else's business, unless it is the one that they chose for the sign-in. The
+    /// scene is far away again.
+    pub fn leave(&mut self, chosen: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         self.is_home = false;
+        if !self.is_clear && self.photo.as_ref().is_some_and(|there| Some(there.photo) == chosen) {
+            return;
+        }
         self.show(None, window, cx);
-        self.show_earth(window, cx);
+        self.show_scene(window, cx);
     }
 
     /// How a photo lies in the window.
@@ -300,7 +355,7 @@ impl Backdrop {
             let asked = this.update_in(cx, |this, window, cx| {
                 this.size = window.viewport_size();
                 let scene = this.photo.as_ref().map(|scene| (scene.picture.clone(), scene.people));
-                let still = || Some((this.earth.as_ref()?.live.read(cx).still()?, None));
+                let still = || Some((this.scene.as_ref()?.live.read(cx).still()?, None));
                 let (picture, people) = scene.or_else(still)?;
                 Some((picture, this.lie(people)))
             });
@@ -319,7 +374,7 @@ impl Render for Backdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.size = window.viewport_size();
         let night = cx.style().by_night(cx).colors.window;
-        let fill = |Scene { picture, people, .. }: Scene| {
+        let fill = |BackdropPhoto { picture, people, .. }: BackdropPhoto| {
             let size = picture.size(0);
             let (wide, high) = ((size.width.0 as f32).max(1.), (size.height.0 as f32).max(1.));
             let Cover { zoom, left, top } = self.lie(people).cover((wide, high));
@@ -345,12 +400,12 @@ impl Render for Backdrop {
                 this.opacity(if has_photo { 1. } else { 1. - t })
             })
         });
-        let earths = self.last_earth.iter().chain(&self.earth).map(|Shown { live, turn, is_there, .. }| {
+        let scenes = self.last_scene.iter().chain(&self.scene).map(|Shown { live, turn, is_there, .. }| {
             let layer = div().absolute().inset_0().child(live.clone());
             match is_there {
                 true => {
                     let comes = Animation::new(UNVEIL).with_easing(ease_in_out);
-                    layer.with_animation(("earth", *turn), comes, |this, t| this.opacity(t)).into_any_element()
+                    layer.with_animation(("scene", *turn), comes, |this, t| this.opacity(t)).into_any_element()
                 }
                 // It has to be there to be drawn at all.
                 false => layer.opacity(0.).into_any_element(),
@@ -358,7 +413,7 @@ impl Render for Backdrop {
         });
         if self.is_clear {
             let goes = move |this: gpui_kit::Div, t: f32| this.opacity(1. - t);
-            let last = div().absolute().inset_0().overflow_hidden().children(earths).children(before);
+            let last = div().absolute().inset_0().overflow_hidden().children(scenes).children(before);
             return last.with_animation(("clear", self.turn), Animation::new(ARRIVE), goes).into_any_element();
         }
         // So that the words in the title bar read well.
@@ -372,9 +427,9 @@ impl Render for Backdrop {
             .absolute()
             .inset_0()
             .overflow_hidden()
-            // The earth takes a moment.
+            // The scene takes a moment.
             .bg(night)
-            .child(div().absolute().inset_0().overflow_hidden().children(earths))
+            .child(div().absolute().inset_0().overflow_hidden().children(scenes))
             .children(before)
             .children(photo)
             .child(shade)

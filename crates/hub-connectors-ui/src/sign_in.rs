@@ -14,8 +14,8 @@ use hub_client::{
     protocol::connectors::{Connector, HubThere},
 };
 use hub_ui::{
-    ActiveStyle, Button, Copyable, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, letter_tile, motion::Appears, open_dialog, progress_ring, pt,
+    ActiveStyle, Button, Copyable, Field, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
+    letter_tile, motion::Appears, open_dialog, progress_ring, pt,
 };
 use uuid::Uuid;
 

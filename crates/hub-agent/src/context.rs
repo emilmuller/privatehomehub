@@ -24,13 +24,13 @@ use crate::{
     books::{self, Body, Entry, Talk, text_of},
     children, clock, folder,
     guides::Guide,
-    initiative, instructions, knowledge, people,
+    helpers, initiative, instructions, knowledge, people,
     projects::Here,
     secrecy::Secrecy,
     skills::{self, CHARACTER, Row},
     standins::Candidate,
     tasks, tidy,
-    tools::{self, BROWSER, DATA, DESIGN, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW, served::Kit},
+    tools::{self, BROWSER, DATA, DESIGN, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW, served::Kit},
     workspace, writing,
 };
 
@@ -386,10 +386,10 @@ pub async fn news(
         // Its first message has all that it needs.
         return Ok(None);
     }
+    let open = Open::now(account, talk, in_use);
     let (mut topics, of_the_person) = match &talk.shown.computer {
         Some(computer) if talk.is_in_a_folder => (folder::topics(computer, scene.around.as_ref()), vec![]),
         _ => {
-            let open = Open::now(account, talk, in_use);
             let (mut shared, mut of_the_person) = data(account, secrecy, &open).await?;
             shared.extend(guides(account, &open).await?);
             shared.extend(open.connectors().iter().filter_map(Kit::instructions));
@@ -399,6 +399,9 @@ pub async fn news(
             (shared, of_the_person)
         }
     };
+    if open.has(HELPERS) {
+        topics.push(("How helpers work".into(), helpers::guide(account, talk).await?));
+    }
     if let Some(project) = &scene.project {
         topics.extend(project.topics(account, talk, private).await?);
     }

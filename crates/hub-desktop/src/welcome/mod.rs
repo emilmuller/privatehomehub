@@ -1,10 +1,12 @@
 mod form;
 mod make;
 mod restore;
-mod start;
 mod view;
 
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::component::input::OtpState;
 use gpui_kit::prelude::*;
@@ -15,6 +17,7 @@ use hub_app::{
 };
 use hub_client::{
     Error, Hub, SavedSession, Session, SignUp,
+    here::{Again, Start, come_back, find_out, may_be_here, new_here, sign_in, try_again, with_code, with_passkey},
     protocol::{
         FoundBackup, HubLink, LinkDetails, LinkPurpose, MIN_PASSWORD_CHARS, Me, Restored, clean_name,
         normalize_username,
@@ -32,8 +35,12 @@ use form::{Ask, Form, Strength};
 pub use make::PACKAGES;
 use make::{Making, STARTS_BY_ITSELF};
 use restore::Source;
-pub use start::{Again, Start, try_again};
-use start::{come_back, find_out, may_be_here, new_here, sign_in, with_code, with_passkey};
+
+/// Where the copies are with which somebody can go on while their hub cannot be reached. Whoever has their hub on this very
+/// computer can start it, which helps them more.
+fn copies_for(person: &Person) -> Option<PathBuf> {
+    if hub_setup::sleeps() && may_be_here(person.hub.key) { None } else { copies_of(person.account?) }
+}
 
 /// Everything before somebody is signed in.
 pub struct Welcome {
@@ -263,9 +270,8 @@ impl Welcome {
                 let hub = match (Hub::find(&hub).await, last) {
                     (Ok(hub), _) => hub,
                     (Err(error), Some(last)) => {
-                        let copies = last.person.account.and_then(copies_of);
                         return match last.saved.clone().filter(SavedSession::is_open) {
-                            Some(saved) => come_back(saved, copies).await,
+                            Some(saved) => come_back(saved, move || copies_for(&last.person)).await,
                             None => Start::Unreachable(Again::Hub(last.into()), error),
                         };
                     }
@@ -315,11 +321,10 @@ impl Welcome {
     /// Somebody this computer knows wants to come in.
     fn let_in(&mut self, known: Known, window: &mut Window, cx: &mut Context<Self>) {
         let open = known.saved.clone().filter(SavedSession::is_open);
-        let copies = known.person.account.and_then(copies_of);
         self.may_walk_in = open.is_some();
         self.who = Some(known.clone());
         match open {
-            Some(saved) => self.look(come_back(saved, copies), window, cx),
+            Some(saved) => self.look(come_back(saved, move || copies_for(&known.person)), window, cx),
             None => self.look(try_again(Again::Hub(known.into())), window, cx),
         }
     }

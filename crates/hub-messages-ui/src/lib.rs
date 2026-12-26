@@ -1,8 +1,7 @@
 //! The screens for chats between people.
 //!
 //! - `chats` keeps up with the hub, wherever in the app people are.
-//! - [`rows`] turns a chat into the lines people see. It draws nothing, so it can be tested without a window.
-//! - `conversation` draws one chat, `composer` where people write.
+//! - `conversation` draws one chat, `composer` where people write. `hub_views::chat` turns it into the lines people see.
 //! - `assistants` is about those of the homes in a chat: who they are, and who wants them there.
 //! - `page` puts everything together, with `details` on the right and `start` for new chats.
 //! - `how_long` asks for how long to share where somebody is, and `whereabouts` is everybody who does. `hub-atlas-ui`
@@ -29,7 +28,6 @@ mod person;
 mod photo;
 mod pictures;
 mod places;
-pub mod rows;
 mod sent;
 mod share_where;
 mod start;
@@ -37,7 +35,7 @@ mod voices;
 mod whereabouts;
 
 pub use group::{GroupTalk, message_group};
-pub use page::{Friend, begin_message, can_write_to, friends, write_to};
+pub use page::{Friend, begin_message, can_write_to, friends, show_message, write_to};
 pub use person::{ShareWith, WhereIs};
 pub use places::{InShort, Steady, where_people_are};
 pub use share_where::ShareWhere;

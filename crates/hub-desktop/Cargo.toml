@@ -15,6 +15,7 @@ path = "src/main.rs"
 pretend-passkeys = ["hub-client/pretend-passkeys"]
 
 [dependencies]
+anyhow.workspace = true
 auto-launch.workspace = true
 dirs.workspace = true
 futures.workspace = true
@@ -47,10 +48,13 @@ hub-map-ui.workspace = true
 hub-messages-ui.workspace = true
 hub-posts-ui.workspace = true
 hub-release.workspace = true
+hub-scenes.workspace = true
 hub-setup.workspace = true
 hub-screens-ui.workspace = true
 hub-sync.workspace = true
 hub-ui.workspace = true
+hub-views.workspace = true
+hub-wallpaper.workspace = true
 hub-weather-ui.workspace = true
 hub-widgets-ui.workspace = true
 hub-wiki-ui.workspace = true

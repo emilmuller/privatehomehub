@@ -129,7 +129,7 @@ pub async fn add(account: &Arc<Account>, new: NewTask) -> anyhow::Result<Schedul
         account.set_time_zone(&zone).await?;
     }
     let title = tools::first_words(&words, 60);
-    let talk = account.books.new_talk(ConversationKind::Task, None, &title, None, None, &Secrecy::Open).await?;
+    let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &Secrecy::Open).await?;
     let id: Uuid = sqlx::query_scalar(
         "insert into schedules (conversation_id, title, instructions, words, about, rule, time_zone, enabled, is_ready, own)
          values ($1, $2, '', $3, $4, $5, $6, false, false, true) returning id",
@@ -227,9 +227,9 @@ pub async fn begin(
     let (earlier, theirs) = earlier(&mut *tx, brief).await?;
     let secrecy = brief.secrecy.clone().and(theirs);
     let talk: Uuid = sqlx::query_scalar(
-        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, call, groups, used,
+        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, calls, groups, used,
              from_outside, state)
-         select 'task', id, $2, $3, $4, project_id, $5, $6, $7, array(
+         select 'task', id, $2, $3, $4, project_id, $5, array_remove(array[$6], null), $7, array(
              select distinct body->>'name' from entries where kind = 'result' and conversation_id in (
                  select id from conversations where schedule_id = $2 order by id desc limit 3
              )
@@ -404,7 +404,6 @@ async fn all(books: &Books, rows: Vec<RunRow>) -> sqlx::Result<Vec<(Uuid, TaskRu
 }
 
 fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
-    let question = |waits_for: WaitsFor| waits_for.question().map(Cow::into_owned);
     TaskRun {
         saved,
         conversation: row.id,
@@ -414,7 +413,7 @@ fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
         did: row.did,
         can_undo: row.can_undo,
         undone: row.undone,
-        question: row.waits_for.and_then(|waits_for| question(waits_for.0)),
+        question: row.waits_for.and_then(|waits_for| waits_for.0.asks().map(Cow::into_owned)),
     }
 }
 
