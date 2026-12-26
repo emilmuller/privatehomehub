@@ -7,7 +7,7 @@
 //! Every time that it does its work is a conversation of its own, which begins with the words, the instructions and what
 //! has happened, and nothing else. So a question that waits for an answer holds up nothing else, what belongs to one
 //! time does not get into another, and a task that runs for years does not get more expensive. What it changes can be
-//! undone, see [`crate::unasked`].
+//! undone, see [`crate::backs`].
 
 use std::sync::Arc;
 
@@ -23,10 +23,13 @@ use uuid::Uuid;
 use crate::{
     Agents,
     account::Account,
+    backs,
     books::{Books, NewLetter, Origin, Talk, from_word, word},
     clock,
+    finds::TASKS,
+    saved,
     secrecy::Secrecy,
-    show, timer, tools, unasked,
+    show, timer, tools,
 };
 
 /// So much can be seen of what it did.
@@ -132,6 +135,7 @@ pub async fn add(account: &Arc<Account>, new: NewTask) -> anyhow::Result<Schedul
     .bind(account.time_zone().await?)
     .fetch_one(&account.books.pool)
     .await?;
+    account.changed(TASKS, id);
     let place = match new.about.as_slice() {
         [] => String::new(),
         about => format!("They wrote it where they have only this in front of them: {}.\n", about.join(", ")),
@@ -153,6 +157,7 @@ pub async fn reword(account: &Arc<Account>, id: Uuid, words: &str) -> anyhow::Re
     .fetch_optional(&account.books.pool)
     .await?;
     let (talk, before) = before.context("There is no such task")?;
+    account.changed(TASKS, id);
     let orders = format!(
         "Before, they were: “{before}”\nChange what is different now.\n{}",
         SET_UP.replace("{id}", &id.to_string())
@@ -340,7 +345,7 @@ pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
     let rows: Vec<RunRow> = sqlx::query_as(
         "select s.id as task, run.* from schedules s cross join lateral (
              select c.id, c.created_at, c.state, coalesce(c.summary, '') as summary, c.did, c.undone,
-                 not c.undone and exists (select from backs b where b.conversation_id = c.id) as can_undo,
+                 not c.undone and exists (select from backs b where b.conversation_id = c.id and b.undone_at is null) as can_undo,
                  (select q.waits_for from calls q where q.conversation_id = c.id and q.state = 'waiting'
                      and q.answer is null and q.waits_for is not null order by q.position limit 1) as waits_for
              from conversations c
@@ -354,12 +359,15 @@ pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
     let question = |waits_for: WaitsFor| match waits_for {
         WaitsFor::Approval { question, .. }
         | WaitsFor::Question { question, .. }
+        | WaitsFor::WhoSees { question, .. }
         | WaitsFor::Folder { question, .. } => Some(question),
         WaitsFor::Preview { summary, .. } => Some(summary),
         WaitsFor::TakeOver { what, .. } => Some(what),
         WaitsFor::Computer { .. } => None,
     };
-    let run = |row: RunRow| TaskRun {
+    let mut saved = saved::in_all(books, &rows.iter().map(|row| row.id).collect::<Vec<_>>()).await?;
+    let mut run = |row: RunRow| TaskRun {
+        saved: saved.remove(&row.id).unwrap_or_default(),
         conversation: row.id,
         at: row.created_at.to_jiff(),
         state: from_word(&row.state).unwrap_or(ConversationState::Idle),
@@ -376,13 +384,15 @@ pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
 pub async fn undo(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<Option<Undone>> {
     let done = sqlx::query(
         "update conversations c set undone = true
-         where id = $1 and not undone and state <> 'working' and exists (select from backs where conversation_id = $1)
+         where id = $1 and not undone and state <> 'working' and exists (
+                 select from backs where conversation_id = $1 and undone_at is null
+             )
              and (schedule_id is not null or exists (select from schedules s where s.conversation_id = c.id and s.own))",
     );
     if done.bind(talk).execute(&account.books.pool).await?.rows_affected() == 0 {
         return Ok(None);
     }
-    let undone = unasked::undo_and_say(account, talk).await?;
+    let undone = backs::undo_and_say(account, talk).await?;
     account.emit(AiEvent::SchedulesChanged);
     Ok(Some(undone))
 }

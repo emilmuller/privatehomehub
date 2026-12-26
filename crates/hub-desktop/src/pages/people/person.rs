@@ -245,7 +245,7 @@ impl Person {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().heading(&style, pt(34.)).truncate().child(name))
+                .child(div().heading(&style, pt(28.)).truncate().child(name))
                 .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
                 .child(
                     div()

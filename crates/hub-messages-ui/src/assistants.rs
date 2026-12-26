@@ -7,7 +7,7 @@ use hub_client::{
     messenger::{Address, Body, ChatView, HomeAi, HomeView, MemberRole, Wish},
     protocol::HubKey,
 };
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Kind, StyledText, colors_of, glass, motion::Rise, on_off};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Kind, Mood, StyledText, colors_of, glass, motion::Appears, on_off};
 use uuid::Uuid;
 
 use crate::{chats::Chats, rows::first_name};
@@ -62,9 +62,12 @@ pub fn label(name: &str, home: Option<&str>) -> String {
 }
 
 /// The assistant of this home with its picture, or that of another home in a colour that belongs to that one.
-pub fn ai_face(id: u64, home: Option<&str>, size: Pixels, is_working: bool, cx: &App) -> AnyElement {
+///
+/// `doing` is what it does, and how many letters of its answer there are.
+pub fn ai_face(id: u64, home: Option<&str>, size: Pixels, doing: (Mood, usize), cx: &App) -> AnyElement {
+    let (mood, letters) = doing;
     let Some(home) = home else {
-        return HomeAssistant::face(("ai-face", id), size, cx).working(is_working).into_any_element();
+        return HomeAssistant::face(("ai-face", id), size, cx).mood(mood).letters(letters).into_any_element();
     };
     let (light, deep) = colors_of(home);
     div()
@@ -79,7 +82,7 @@ pub fn ai_face(id: u64, home: Option<&str>, size: Pixels, is_working: bool, cx: 
             linear_color_stop(light.opacity(0.42), 0.),
             linear_color_stop(deep.opacity(0.42), 1.),
         ))
-        .child(AssistantIcon::new(("ai-face", id), size * 0.74).working(is_working))
+        .child(AssistantIcon::new(("ai-face", id), size * 0.74).mood(mood).letters(letters))
         .into_any_element()
 }
 
@@ -192,7 +195,7 @@ pub fn list(chat: &ChatView, cx: &App) -> AnyElement {
 /// The assistant of a home, for a list of them.
 pub fn row(index: usize, name: &str, home: &HomeView, is_lit: bool, words: &str, cx: &App) -> Div {
     let style = cx.style();
-    let face = ai_face(index as u64, elsewhere(home), px(36.), false, cx);
+    let face = ai_face(index as u64, elsewhere(home), px(36.), Default::default(), cx);
     div()
         .flex()
         .items_center()
@@ -301,7 +304,7 @@ pub fn requests(chat: &ChatView, cx: &App) -> Vec<AnyElement> {
                     .items_start()
                     .gap(px(14.))
                     .p(px(16.))
-                    .child(ai_face(1_000 + index as u64, elsewhere(home), px(40.), false, cx))
+                    .child(ai_face(1_000 + index as u64, elsewhere(home), px(40.), Default::default(), cx))
                     .child(
                         div()
                             .flex_1()
@@ -315,7 +318,7 @@ pub fn requests(chat: &ChatView, cx: &App) -> Vec<AnyElement> {
                             .child(allow_and_deny(id, 1_000 + index, home.key).pt(px(8.))),
                     ),
             )
-            .rise(("assistant-request", index), 0)
+            .appears(("assistant-request", index))
             .into_any_element()
     };
     chat.asks_me().enumerate().map(card).collect()

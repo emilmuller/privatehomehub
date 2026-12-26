@@ -6931,6 +6931,7 @@ dependencies = [
  "hub-changes",
  "hub-crypto",
  "hub-dates",
+ "hub-design",
  "hub-emoji",
  "hub-facts",
  "hub-files",
@@ -6947,6 +6948,7 @@ dependencies = [
  "hub-protocol",
  "hub-safe",
  "hub-screens",
+ "hub-sealed",
  "hub-sites",
  "hub-snapshot",
  "hub-web",
@@ -7011,6 +7013,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "hub-client",
+ "hub-colors",
  "hub-extras",
  "hub-release",
  "hub-ui",
@@ -7260,6 +7263,7 @@ dependencies = [
  "hub-crypto",
  "hub-internet",
  "hub-protocol",
+ "hub-sealed",
  "hub-sites",
  "image",
  "percent-encoding",
@@ -7286,6 +7290,7 @@ dependencies = [
  "calcard",
  "futures",
  "hub-accounts",
+ "hub-colors",
  "hub-contacts",
  "hub-dates",
  "hub-dav",
@@ -7408,6 +7413,7 @@ dependencies = [
  "hub-call-in",
  "hub-calls",
  "hub-client",
+ "hub-colors",
  "hub-media",
  "hub-ui",
  "image",
@@ -7424,6 +7430,7 @@ dependencies = [
 name = "hub-changes"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "futures",
  "hub-dates",
@@ -7524,6 +7531,13 @@ dependencies = [
  "uuid",
  "windows 0.62.2",
  "windows-collections 0.3.2",
+]
+
+[[package]]
+name = "hub-colors"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -7677,6 +7691,7 @@ dependencies = [
 name = "hub-design"
 version = "0.1.0"
 dependencies = [
+ "hub-colors",
  "hub-icons",
  "hub-protocol",
  "jiff 1.1.1",
@@ -7702,6 +7717,7 @@ dependencies = [
  "hub-calls-ui",
  "hub-chat-ui",
  "hub-client",
+ "hub-colors",
  "hub-day-ui",
  "hub-elements-ui",
  "hub-export-ui",
@@ -7775,12 +7791,15 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-colors",
  "hub-dates",
  "hub-design",
  "hub-diagrams",
  "hub-extras",
  "hub-figures",
  "hub-repeat-ui",
+ "hub-runner-ui",
+ "hub-sealed",
  "hub-ui",
  "hub-written",
  "image",
@@ -8174,6 +8193,7 @@ dependencies = [
  "hub-app",
  "hub-chat-ui",
  "hub-client",
+ "hub-colors",
  "hub-elements-ui",
  "hub-ui",
  "jiff 1.1.1",
@@ -8185,6 +8205,7 @@ dependencies = [
 name = "hub-icons"
 version = "0.1.0"
 dependencies = [
+ "hub-colors",
  "resvg",
 ]
 
@@ -8287,6 +8308,29 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "hub-libraries"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "blake3",
+ "data-encoding",
+ "flate2",
+ "futures",
+ "hub-sealed",
+ "nodejs-semver",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -8937,6 +8981,7 @@ name = "hub-protocol"
 version = "0.1.0"
 dependencies = [
  "data-encoding",
+ "hub-colors",
  "jiff 1.1.1",
  "schemars 1.2.3",
  "serde",
@@ -9068,6 +9113,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-runner-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-browser",
+ "hub-client",
+ "hub-sealed",
+ "hub-ui",
+ "image",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "hub-safe"
 version = "0.1.0"
 dependencies = [
@@ -9140,6 +9201,15 @@ dependencies = [
  "hub-elements-ui",
  "hub-ui",
  "uuid",
+]
+
+[[package]]
+name = "hub-sealed"
+version = "0.1.0"
+dependencies = [
+ "hub-design",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -9491,6 +9561,7 @@ dependencies = [
  "dirs 7.0.0",
  "futures",
  "hub-client",
+ "hub-colors",
  "hub-dates",
  "hub-pretend-mail",
  "hub-server",
@@ -9548,6 +9619,7 @@ dependencies = [
  "futures",
  "gpui-fast-d3d11",
  "gpui-kit",
+ "hub-colors",
  "hub-earth",
  "hub-emoji",
  "hub-glass",
@@ -9672,6 +9744,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-colors",
  "hub-dates",
  "hub-sky",
  "hub-ui",
@@ -12758,6 +12831,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nodejs-semver"
+version = "8.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63379122a1a60f1e944550c098caadfdb3f102e651c91f652aec9453a905dd18"
+dependencies = [
+ "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "nohash-hasher"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13114,7 +13197,7 @@ version = "5.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51e219e79014df21a225b1860a479e2dcd7cbd9130f4defd4bd0e191ea31d67d"
 dependencies = [
- "base64 0.21.7",
+ "base64 0.22.1",
  "chrono",
  "getrandom 0.2.17",
  "http",

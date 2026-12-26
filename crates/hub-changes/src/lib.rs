@@ -2,18 +2,23 @@
 //!
 //! The databases write down every row that somebody changes, see [`hub_home::changes`]. This makes something of it that
 //! people can read, whatever feature or table it is from: what is in the database `home` for everyone, and what is private
-//! or in a group only for those it belongs to.
+//! or in a group only for those it belongs to. What is kept elsewhere, such as files, joins in with [`Elsewhere`].
 
 mod activity;
 mod routes;
 mod words;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    sync::Arc,
+};
 
+use futures::future::BoxFuture;
 use hub_home::{Draft, Home, HomeError, Preview, PrivateHomes, changes::Deed};
 use hub_protocol::{
     Audience, Person, Role,
-    changes::{Change, ChangedThing, Changes, Reverted, UndoneBy},
+    access::Added,
+    changes::{Change, ChangedThing, Changes, How, Reverted, UndoneBy},
 };
 use hub_vault::SignedInDevice;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
@@ -26,8 +31,10 @@ use words::{Names, Row};
 const PAGE: usize = 40;
 /// Enough to say what it was about.
 const ROWS: usize = 200;
-/// The others are only counted.
-const THINGS: usize = 12;
+/// The others are only counted, until somebody opens the change.
+pub const THINGS: usize = 12;
+/// Nobody reads more than this, also not of a change that they opened.
+pub const MOST_THINGS: usize = 2_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChangesError {
@@ -42,6 +49,8 @@ pub enum ChangesError {
     Home(#[from] HomeError),
     #[error("the database failed")]
     Database(#[from] sqlx::Error),
+    #[error("something outside of the databases of the home failed: {0:#}")]
+    Elsewhere(anyhow::Error),
 }
 
 pub type Result<T, E = ChangesError> = std::result::Result<T, E>;
@@ -75,11 +84,42 @@ impl Viewer {
     }
 }
 
-/// The changes in the databases of the family, of each person and of each group. Cheap to clone.
+/// Which changes somebody wants to see.
+#[derive(Debug, Clone, Copy)]
+pub enum Asked<'a> {
+    /// The newest, or those before a time, and at most so many.
+    Newest {
+        before: Option<Timestamp>,
+        most: usize,
+    },
+    Among(&'a [Uuid]),
+    /// One of them, with everything that it changed.
+    Whole(Uuid),
+}
+
+impl Asked<'_> {
+    /// How many things of each change to name.
+    pub fn things(&self) -> usize {
+        if matches!(self, Self::Whole(_)) { MOST_THINGS } else { THINGS }
+    }
+}
+
+/// Knows changes of what is not in the databases of the home. A change has the id of its [`hub_home::Doer::deed`], so that
+/// everything that somebody did at once is a single one, wherever it is kept.
+pub trait Elsewhere: Send + Sync {
+    /// Those that this person can see, with the newest first.
+    fn changes<'a>(&'a self, viewer: Viewer, asked: Asked<'a>) -> BoxFuture<'a, anyhow::Result<Vec<Change>>>;
+
+    /// Undoes everything that belongs to a change, or does it again. `None` if there is nothing to undo.
+    fn turn_back(&self, viewer: Viewer, id: Uuid, again: bool) -> BoxFuture<'_, anyhow::Result<Option<Turned>>>;
+}
+
+/// The changes in the databases of the family, of each person and of each group, and elsewhere. Cheap to clone.
 #[derive(Clone)]
 pub struct History {
     family: Home,
     private: PrivateHomes,
+    elsewhere: Arc<[Arc<dyn Elsewhere>]>,
 }
 
 /// What happened in one database.
@@ -89,8 +129,21 @@ struct Part {
 }
 
 impl History {
-    pub fn new(family: Home, private: PrivateHomes) -> Self {
-        Self { family, private }
+    pub fn new(family: Home, private: PrivateHomes, elsewhere: Vec<Arc<dyn Elsewhere>>) -> Self {
+        Self { family, private, elsewhere: elsewhere.into() }
+    }
+
+    /// Those from elsewhere. If a page of them is full, `next` says where it ends, as it does for the databases.
+    async fn elsewhere(&self, viewer: Viewer, asked: Asked<'_>, next: &mut Option<Timestamp>) -> Result<Vec<Change>> {
+        let mut found = Vec::new();
+        for elsewhere in self.elsewhere.iter() {
+            let changes = elsewhere.changes(viewer, asked).await.map_err(ChangesError::Elsewhere)?;
+            if matches!(asked, Asked::Newest { most, .. } if changes.len() >= most) {
+                *next = (*next).max(changes.last().map(|change| change.at));
+            }
+            found.extend(changes);
+        }
+        Ok(found)
     }
 
     /// The databases that somebody can see.
@@ -121,8 +174,10 @@ impl History {
                 }
                 parts.extend(deeds.into_iter().map(|deed| Part { audience: *audience, deed }));
             }
+            let mut elsewhere = self.elsewhere(viewer, Asked::Newest { before, most: PAGE }, &mut next).await?;
+            elsewhere.retain(|change| next.is_none_or(|next| change.at >= next));
             parts.retain(|part| next.is_none_or(|next| part.deed.at >= next));
-            found.extend(self.described(viewer, &homes, parts, zone).await?);
+            found.extend(joined(self.described(viewer, &homes, parts, zone, THINGS).await?, elsewhere, THINGS));
             before = next;
             if next.is_none() || found.len() >= PAGE / 2 {
                 break;
@@ -139,7 +194,20 @@ impl History {
             let deeds = home.deeds_among(ids, ROWS).await?;
             parts.extend(deeds.into_iter().map(|deed| Part { audience: *audience, deed }));
         }
-        self.described(viewer, &homes, parts, zone).await
+        let elsewhere = self.elsewhere(viewer, Asked::Among(ids), &mut None).await?;
+        Ok(joined(self.described(viewer, &homes, parts, zone, THINGS).await?, elsewhere, THINGS))
+    }
+
+    /// One change with everything that it changed.
+    pub async fn one(&self, viewer: Viewer, id: Uuid, zone: &TimeZone) -> Result<Change> {
+        let homes = self.homes(viewer).await?;
+        let mut parts = Vec::new();
+        for (audience, home) in &homes {
+            parts.extend(home.deed(id).await?.map(|deed| Part { audience: *audience, deed }));
+        }
+        let elsewhere = self.elsewhere(viewer, Asked::Whole(id), &mut None).await?;
+        let described = self.described(viewer, &homes, parts, zone, MOST_THINGS).await?;
+        joined(described, elsewhere, MOST_THINGS).pop().ok_or(ChangesError::NotFound)
     }
 
     async fn described(
@@ -148,6 +216,7 @@ impl History {
         homes: &[(Audience, Home)],
         parts: Vec<Part>,
         zone: &TimeZone,
+        most: usize,
     ) -> Result<Vec<Change>> {
         let people: HashMap<Uuid, Person> =
             self.family.people().await?.into_iter().map(|person| (person.id, person)).collect();
@@ -167,11 +236,14 @@ impl History {
                 if known.audience == Audience::Private || audience == Audience::Home {
                     known.audience = audience;
                 }
+                if most > THINGS {
+                    known.things.append(&mut things);
+                }
                 known.more += things.len();
                 continue;
             }
-            let more = things.len().saturating_sub(THINGS);
-            things.truncate(THINGS);
+            let more = things.len().saturating_sub(most);
+            things.truncate(most);
             let person = |id: Option<Uuid>| id.and_then(|id| people.get(&id).cloned());
             let undone = deed.undone.map(|undone| UndoneBy { by: person(undone.by), at: undone.at });
             changes.push(Change {
@@ -189,6 +261,20 @@ impl History {
         }
         changes.sort_by_key(|change| std::cmp::Reverse((change.at, change.id)));
         Ok(changes)
+    }
+
+    /// Who has added something, as long as the hub remembers.
+    pub async fn added(&self, viewer: Viewer, id: Uuid) -> Result<Option<Added>> {
+        for (_, home) in self.homes(viewer).await? {
+            if let Some(added) = home.added(id).await? {
+                let person = match added.person {
+                    Some(id) => self.family.person(id).await?,
+                    None => None,
+                };
+                return Ok(Some(Added { by: person, by_assistant: added.by_assistant, at: added.at }));
+            }
+        }
+        Ok(None)
     }
 
     pub async fn undo(&self, viewer: Viewer, id: Uuid) -> Result<Reverted> {
@@ -215,7 +301,8 @@ impl History {
                 found.push((home, deed));
             }
         }
-        if found.is_empty() {
+        let is_there = !found.is_empty() || !self.elsewhere(viewer, Asked::Among(&[id]), &mut None).await?.is_empty();
+        if !is_there {
             return Err(ChangesError::NotFound);
         }
         let (mut stayed, mut is_done, mut all) = (0, false, 0);
@@ -224,6 +311,13 @@ impl History {
             is_done |= left.is_some();
             stayed += left.unwrap_or_default();
             all += deed.how_many;
+        }
+        for elsewhere in self.elsewhere.iter() {
+            if let Some(turned) = elsewhere.turn_back(viewer, id, again).await.map_err(ChangesError::Elsewhere)? {
+                is_done = true;
+                stayed += turned.stayed;
+                all += turned.stayed + turned.went_back;
+            }
         }
         match is_done {
             false if again => Err(ChangesError::Refused("Someone has already redone this change.")),
@@ -234,6 +328,83 @@ impl History {
             true => Ok(Reverted { stayed }),
         }
     }
+}
+
+/// What became of one thing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Done {
+    pub thing: ChangedThing,
+    /// Who sees it now, or saw it in the end.
+    pub audience: Audience,
+    /// Who saw it until then, if it moved.
+    pub before: Option<Audience>,
+}
+
+/// Everything that one deed did in these databases, what matters most first.
+pub async fn done(homes: &[(Audience, Home)], deed: Uuid, zone: &TimeZone) -> Result<Vec<Done>> {
+    let mut parts = Vec::new();
+    for (audience, home) in homes {
+        parts.extend(home.deeds_among(&[deed], ROWS).await?.into_iter().map(|deed| (*audience, deed)));
+    }
+    if parts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<Vec<Row>> = parts.iter().map(|(_, deed)| deed.rows.iter().map(Row::read).collect()).collect();
+    let names = names(homes, &rows).await?;
+    let mut all = Vec::new();
+    for ((audience, _), rows) in parts.into_iter().zip(&rows) {
+        all.extend(words::things(rows, &names, zone).into_iter().map(|thing| (audience, thing)));
+    }
+    Ok(put_together(all))
+}
+
+/// What is gone from one database and new in another has moved, and is one thing.
+fn put_together(all: Vec<(Audience, ChangedThing)>) -> Vec<Done> {
+    let mut done: Vec<Done> = Vec::new();
+    for (audience, thing) in all {
+        let same = |one: &&mut Done| one.thing.id.is_some() && one.thing.id == thing.id && one.audience != audience;
+        match done.iter_mut().find(same) {
+            Some(known) if known.thing.how == How::Deleted && thing.how != How::Deleted => {
+                let before = std::mem::replace(&mut known.audience, audience);
+                (known.before, known.thing) = (Some(before), ChangedThing { how: How::Changed, ..thing });
+            }
+            Some(known) if known.thing.how != How::Deleted && thing.how == How::Deleted => {
+                known.before = Some(audience);
+                known.thing.how = How::Changed;
+            }
+            _ => done.push(Done { thing, audience, before: None }),
+        }
+    }
+    done.sort_by_key(|one| one.thing.how);
+    done
+}
+
+/// What was turned back of a change elsewhere.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Turned {
+    pub went_back: usize,
+    /// How many parts of it stayed, because somebody has changed them since.
+    pub stayed: usize,
+}
+
+/// Everything of one deed is a single change, wherever it is kept.
+fn joined(mut changes: Vec<Change>, elsewhere: Vec<Change>, most: usize) -> Vec<Change> {
+    for other in elsewhere {
+        let Some(known) = changes.iter_mut().find(|change| change.id == other.id) else {
+            changes.push(other);
+            continue;
+        };
+        known.can_undo &= other.can_undo;
+        if known.audience == Audience::Private || other.audience == Audience::Home {
+            known.audience = other.audience;
+        }
+        known.more += other.more;
+        known.things.extend(other.things);
+        known.more += known.things.len().saturating_sub(most);
+        known.things.truncate(most);
+    }
+    changes.sort_by_key(|change| std::cmp::Reverse((change.at, change.id)));
+    changes
 }
 
 /// What a change is about that nobody has made yet.
@@ -309,4 +480,25 @@ async fn names(homes: &[(Audience, Home)], rows: &[Vec<Row>]) -> Result<Names> {
         }
     }
     Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_moved_is_one_thing() {
+        let [list, trip] = [Uuid::now_v7(), Uuid::now_v7()];
+        let thing =
+            |id, how| ChangedThing { id: Some(id), kind: "list".into(), name: "Packing".into(), how, fields: vec![] };
+        let (home, own) = (Audience::Home, Audience::Private);
+        let done = put_together(vec![
+            (home, thing(list, How::Added)),
+            (home, thing(trip, How::Deleted)),
+            (own, thing(list, How::Deleted)),
+            (own, thing(trip, How::Added)),
+        ]);
+        let moved = |id, audience, before| Done { thing: thing(id, How::Changed), audience, before: Some(before) };
+        assert_eq!(done, [moved(list, home, own), moved(trip, own, home)]);
+    }
 }

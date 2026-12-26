@@ -21,6 +21,7 @@ hub-sockets = { path = "crates/hub-sockets" }
 hub-call-in = { path = "crates/hub-call-in" }
 hub-relay = { path = "crates/hub-relay" }
 hub-licenses = { path = "crates/hub-licenses" }
+hub-libraries = { path = "crates/hub-libraries" }
 hub-line = { path = "crates/hub-line" }
 hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
@@ -42,6 +43,7 @@ hub-posts-ui = { path = "crates/hub-posts-ui" }
 hub-places = { path = "crates/hub-places" }
 hub-projects = { path = "crates/hub-projects" }
 hub-postgres = { path = "crates/hub-postgres" }
+hub-colors = { path = "crates/hub-colors" }
 hub-connectors = { path = "crates/hub-connectors" }
 hub-contacts = { path = "crates/hub-contacts" }
 hub-facts = { path = "crates/hub-facts" }
@@ -119,6 +121,8 @@ hub-meaning = { path = "crates/hub-meaning" }
 hub-sky = { path = "crates/hub-sky" }
 hub-search = { path = "crates/hub-search" }
 hub-search-models = { path = "crates/hub-search-models" }
+hub-sealed = { path = "crates/hub-sealed" }
+hub-runner-ui = { path = "crates/hub-runner-ui" }
 hub-astronomy = { path = "crates/hub-astronomy" }
 hub-astronomy-ui = { path = "crates/hub-astronomy-ui" }
 hub-sync = { path = "crates/hub-sync" }
@@ -220,6 +224,7 @@ iroh = { version = "1.7.0", default-features = false, features = ["platform-veri
 # Where guests in a browser meet the hub. Also part of iroh, so the version has to be the same.
 iroh-relay = { version = "1.7.0", default-features = false, features = ["platform-verifier", "tls-aws-lc-rs"] }
 # Only to ask how a connection of iroh is sealed. The version has to be the one that iroh uses.
+nodejs-semver = "8.0.1"
 nucleo-matcher = "0.3.1"
 noq-proto = { version = "1.7.0", default-features = false, features = ["rustls"] }
 ignore = "0.4.35"
