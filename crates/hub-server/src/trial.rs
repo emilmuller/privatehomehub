@@ -91,6 +91,8 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-projects", &["/ai/projects"]),
     ("hub-screens", &["/screens", "/arrangement", "/customizations"]),
     ("hub-sources", &["/sources"]),
+    // Its tasks are on the page To-do, which belongs to the screens, and the mail shows them as well.
+    ("hub-to-dos", &[]),
     ("hub-vault", &["/me", "/devices", "/people/pictures"]),
     ("hub-wiki", &["/wiki", "/wiki/history", "/wiki/memos?of=home", "/wiki/memos?of=private", "/wiki/questions"]),
 ];

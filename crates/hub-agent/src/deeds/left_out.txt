@@ -363,6 +363,7 @@ POST /ai/conversations/{id}/pieces/{call}
 GET /ai/conversations/{id}/requests
 POST /ai/conversations/{id}/stop
 GET /ai/events
+PUT /ai/in-view
 POST /ai/ideas/look
 POST /ai/messages
 GET /ai/notifications
