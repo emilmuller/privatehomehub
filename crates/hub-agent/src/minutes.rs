@@ -10,7 +10,7 @@
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use anyhow::Context;
-use futures::future::join_all;
+use futures::future::{join, join_all};
 use hub_protocol::ai::AiUse;
 use hub_wiki::{KeptFrom, NewMemo, Origin};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
@@ -22,7 +22,7 @@ use crate::{
     Agents,
     account::{Account, WorksFor},
     chat::{self, Chat, Room},
-    clock, tools,
+    clock, to_dos, tools,
 };
 
 /// People say what belongs together one after the other. After this long without a word, they are done.
@@ -45,6 +45,9 @@ const LONGEST: usize = 2000;
 
 /// Less than this together is not worth asking about, such as “ok” and “thank you”.
 const FEWEST_WORDS: usize = 4;
+
+/// “Buy milk” is enough for something to do.
+const FEWEST_WORDS_TO_DO: usize = 2;
 
 /// So many of the last memos of this chat are shown, so that nothing is kept twice.
 const KNOWN: usize = 40;
@@ -95,21 +98,21 @@ Answer with one word: yes or no.";
 
 /// Something that was said, with everything that a memo needs to know about it.
 #[derive(FromRow)]
-struct Line {
+pub(crate) struct Line {
     id: i64,
     /// Nobody for the AI itself.
     who: Option<String>,
     note: String,
     text: String,
     said_at: SqlTimestamp,
-    message: Option<Uuid>,
+    pub message: Option<Uuid>,
     account: Option<Uuid>,
-    looked_over: bool,
+    pub looked_over: bool,
 }
 
 impl Line {
-    /// Something that a person said can be the reason for a memo.
-    fn counts(&self) -> bool {
+    /// Something that a person said can be the reason for a memo or a task.
+    pub fn counts(&self) -> bool {
         self.who.is_some() && self.message.is_some() && !self.text.trim().is_empty()
     }
 
@@ -165,7 +168,7 @@ async fn due_in(account: &Account) -> anyhow::Result<Option<Duration>> {
     Ok(Some(Duration::try_from(due.duration_since(Timestamp::now())).unwrap_or_default()))
 }
 
-/// Keeps what is worth it of everything that nobody has looked at yet.
+/// Keeps what is worth it of everything that nobody has looked at yet, and puts on lists what somebody has to do.
 async fn look_over(account: &Account, chat: &Chat) -> anyhow::Result<()> {
     let pool = &account.books.pool;
     let mut lines: Vec<Line> = sqlx::query_as(
@@ -182,7 +185,10 @@ async fn look_over(account: &Account, chat: &Chat) -> anyhow::Result<()> {
     }
     let new = || lines.iter().filter(|line| !line.looked_over && line.counts());
     let words: usize = new().map(|line| line.text.split_whitespace().count()).sum();
-    if words >= FEWEST_WORDS {
+    let keeping = async {
+        if words < FEWEST_WORDS {
+            return Ok(());
+        }
         let facts = find(account, chat, &lines).await?;
         // They have nothing to do with each other, so everybody sees all of them at once and not one after the other.
         let checked = join_all(facts.into_iter().map(|fact| check(account, &lines, fact))).await;
@@ -195,10 +201,17 @@ async fn look_over(account: &Account, chat: &Chat) -> anyhow::Result<()> {
             }
         }
         // What is kept already is known at the next try.
-        if let Some(problem) = problem {
-            return Err(problem);
+        problem.map_or(Ok(()), Err)
+    };
+    let to_dos = async {
+        if words < FEWEST_WORDS_TO_DO {
+            return Ok(());
         }
-    }
+        to_dos::look_over(account, chat, &lines).await
+    };
+    // Either finds the same again if the other one has to try once more.
+    let (kept, to_dos) = join(keeping, to_dos).await;
+    kept.and(to_dos)?;
     // Somebody may have changed one of them in the meantime, and then it is looked at again.
     sqlx::query(
         "update heard set looked_over = true
@@ -219,7 +232,6 @@ struct Fact {
 }
 
 async fn find(account: &Account, chat: &Chat, lines: &[Line]) -> anyhow::Result<Vec<Fact>> {
-    let zone = account.zone().await?;
     let mut known = Vec::new();
     // Only what was said here. Everybody in the chat sees what comes of it, and not everybody may know the rest.
     let wiki = account.own_shelf(true).await?.wiki;
@@ -228,14 +240,7 @@ async fn find(account: &Account, chat: &Chat, lines: &[Line]) -> anyhow::Result<
         known.extend(wiki.memo(*memo).await?.map(|memo| format!("- {}\n", memo.text)));
     }
     let known = if known.is_empty() { "Nothing yet.\n".into() } else { known.concat() };
-    let you = chat.room().ai_name;
-    let (mut before, mut new) = (String::new(), String::new());
-    for (place, line) in lines.iter().enumerate() {
-        let written = written(line, &you, &zone);
-        let number = if line.counts() { (place + 1).to_string() } else { "-".into() };
-        let part = if line.looked_over { &mut before } else { &mut new };
-        *part += &format!("{number} {written}\n");
-    }
+    let (before, new) = before_and_new(account, chat, lines).await?;
     let question = format!(
         "<kept_already>\n{known}</kept_already>\n\n<before>\n{before}</before>\n\n<new>\n{new}</new>\n\nWhat is worth \
          keeping in the new messages?"
@@ -248,6 +253,30 @@ async fn find(account: &Account, chat: &Chat, lines: &[Line]) -> anyhow::Result<
     });
     facts.truncate(MOST_FACTS);
     Ok(facts)
+}
+
+/// What was looked at before and what is new, with the numbers that a model names.
+pub(crate) async fn before_and_new(account: &Account, chat: &Chat, lines: &[Line]) -> anyhow::Result<(String, String)> {
+    let (you, zone) = (chat.room().ai_name, account.zone().await?);
+    let (mut before, mut new) = (String::new(), String::new());
+    for (place, line) in lines.iter().enumerate() {
+        let written = written(line, &you, &zone);
+        let number = if line.counts() { (place + 1).to_string() } else { "-".into() };
+        let part = if line.looked_over { &mut before } else { &mut new };
+        *part += &format!("{number} {written}\n");
+    }
+    Ok((before, new))
+}
+
+/// The same for a second look, without numbers.
+pub(crate) async fn in_lines(account: &Account, you: &str, lines: &[&Line]) -> anyhow::Result<String> {
+    let zone = account.zone().await?;
+    Ok(lines.iter().map(|line| written(line, you, &zone)).collect::<Vec<_>>().join("\n"))
+}
+
+/// Everything but a clear yes is a no.
+pub(crate) fn is_yes(answer: &str) -> bool {
+    answer.to_lowercase().trim_matches(|c: char| !c.is_alphabetic()) == "yes"
 }
 
 /// One message each. Whatever people write, only the hub can begin a line.
@@ -288,15 +317,13 @@ async fn check(account: &Account, lines: &[Line], fact: Fact) -> anyhow::Result<
             from.iter().map(|line| format!("{}: {}", line.who.as_deref().unwrap_or_default(), line.in_one_line()));
         lines.collect::<Vec<_>>().join("\n")
     };
-    let zone = account.zone().await?;
-    let written: Vec<_> = from.iter().map(|line| written(line, "", &zone)).collect();
+    let written = in_lines(account, "", &from).await?;
     let question = format!(
-        "<messages>\n{}\n</messages>\n\n<sentence>\n{}\n</sentence>\n\nDo the messages say that?",
-        written.join("\n"),
+        "<messages>\n{written}\n</messages>\n\n<sentence>\n{}\n</sentence>\n\nDo the messages say that?",
         fact.text
     );
-    let answer = ask(account, "whether it was said", IS_IT_SO, question).await?.to_lowercase();
-    if answer.trim_matches(|c: char| !c.is_alphabetic()) != "yes" {
+    let answer = ask(account, "whether it was said", IS_IT_SO, question).await?;
+    if !is_yes(&answer) {
         tracing::info!("Something in a chat is not kept, because a second look found that nobody said so");
         return Ok(None);
     }
@@ -330,10 +357,30 @@ fn chat_of(account: &Account) -> anyhow::Result<Uuid> {
 }
 
 async fn ask(account: &Account, job: &'static str, instructions: &str, question: String) -> anyhow::Result<String> {
-    let line = account.line_for(AiUse::Wiki).await?;
+    let work = Work { of: AiUse::Wiki, key: "minutes", title: "Looked for things to remember in" };
+    ask_for(account, work, job, instructions, question).await
+}
+
+/// What somebody reads about in the activity of the AI.
+pub(crate) struct Work {
+    pub of: AiUse,
+    pub key: &'static str,
+    /// What comes after it is what the chat is called.
+    pub title: &'static str,
+}
+
+pub(crate) async fn ask_for(
+    account: &Account,
+    work: Work,
+    job: &'static str,
+    instructions: &str,
+    question: String,
+) -> anyhow::Result<String> {
+    let line = account.line_for(work.of).await?;
     let chat = account.chat().context("this is not a chat")?;
-    let title = format!("Looked for things to remember in {}", chat.called());
-    let occasion = account.occasion(format!("minutes:{}", chat.memory()), title).because("There were new messages");
+    let title = format!("{} {}", work.title, chat.called());
+    let occasion =
+        account.occasion(format!("{}:{}", work.key, chat.memory()), title).because("There were new messages");
     chat::ask(account, &line, job, &occasion, instructions, question).await
 }
 
@@ -376,7 +423,10 @@ impl Agents {
         let (messages, texts): (Vec<Uuid>, Vec<Option<&str>>) =
             shown.changed.iter().map(|(message, text)| (*message, text.as_deref())).unzip();
         if !messages.is_empty() && self.0.books.is_there(room.memory).await? {
-            let pool = &self.chat_account(room.clone()).await?.books.pool;
+            let account = self.chat_account(room.clone()).await?;
+            let gone: Vec<Uuid> = shown.changed.iter().filter(|(_, text)| text.is_none()).map(|(id, _)| *id).collect();
+            to_dos::lose(&account, &gone).await?;
+            let pool = &account.books.pool;
             sqlx::query("delete from heard where message in (select m from unnest($1::uuid[], $2::text[]) c (m, t) where t is null)")
                 .bind(&messages)
                 .bind(&texts)

@@ -43,6 +43,7 @@ impl From<PapersError> for ApiError {
             PapersError::Invalid(why) => Self::bad_request(why),
             PapersError::Calendar(error) => error.into(),
             PapersError::Files(error) => error.into(),
+            PapersError::ToDo(error) => error.into(),
             PapersError::Home(error) => error.into(),
             PapersError::Database(error) => error.into(),
         }

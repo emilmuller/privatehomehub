@@ -1,10 +1,9 @@
-use gpui_kit::{Hsla, SharedString};
+use gpui_kit::SharedString;
 use hub_app::words::{listed, many};
-use hub_calendar_ui::day;
 use hub_client::protocol::mail::{
     Answer, Change, Doubt, Draft, Fits, FolderRole, Guest, Kind, Mail, Mailbox, Party, Place, Reminder, ToDo,
 };
-use hub_ui::{Colors, Icon};
+use hub_ui::Icon;
 use jiff::{civil::Date, tz::TimeZone};
 
 use crate::when;
@@ -91,37 +90,6 @@ pub fn receivers(to: &[Party], cc: &[Party], mine: &[String]) -> String {
         names.push(&others);
     }
     format!("to {}", listed(&names))
-}
-
-/// How much something that has a last day presses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Urgency {
-    Late,
-    Soon,
-    Later,
-}
-
-impl Urgency {
-    pub fn color(self, colors: &Colors) -> Hsla {
-        match self {
-            Self::Late => colors.critical,
-            Self::Soon => colors.waiting_text,
-            Self::Later => colors.text_secondary,
-        }
-    }
-}
-
-/// By when somebody has to do something.
-pub fn due(due: Date, today: Date) -> (String, Urgency) {
-    match (due - today).get_days() {
-        ..=-1 => ("Overdue".into(), Urgency::Late),
-        0 => ("Due today".into(), Urgency::Soon),
-        1 => ("Due tomorrow".into(), Urgency::Soon),
-        days => {
-            let urgency = if days < 4 { Urgency::Soon } else { Urgency::Later };
-            (format!("Due {}", day(due, today)), urgency)
-        }
-    }
 }
 
 /// What it means that something to do stands with a conversation, and what a tick does. `finder` is the assistant at the
@@ -442,17 +410,6 @@ mod tests {
         let (yes, no) = (Some(Answer::Yes), Some(Answer::No));
         assert_eq!(guests(&[guest(None)]), "1 guest");
         assert_eq!(guests(&[guest(yes), guest(no), guest(None), guest(yes)]), "4 guests: 2 yes and 1 no");
-    }
-
-    #[test]
-    fn what_is_due_soon_stands_out() {
-        let today = jiff::civil::date(2027, 1, 12);
-        let said = |days: i32| due(today.checked_add(jiff::Span::new().days(days)).unwrap(), today);
-        assert_eq!(said(-3), ("Overdue".into(), Urgency::Late));
-        assert_eq!(said(0), ("Due today".into(), Urgency::Soon));
-        assert_eq!(said(1), ("Due tomorrow".into(), Urgency::Soon));
-        assert_eq!(said(2), ("Due Thursday 14 January".into(), Urgency::Soon));
-        assert_eq!(said(9), ("Due Thursday 21 January".into(), Urgency::Later));
     }
 
     #[test]

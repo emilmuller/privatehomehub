@@ -6940,6 +6940,7 @@ dependencies = [
  "hub-homes",
  "hub-index",
  "hub-internet",
+ "hub-libraries",
  "hub-live",
  "hub-map",
  "hub-notice",
@@ -6952,6 +6953,7 @@ dependencies = [
  "hub-sealed",
  "hub-sites",
  "hub-snapshot",
+ "hub-to-dos",
  "hub-web",
  "hub-wiki",
  "hub-words",
@@ -7816,10 +7818,12 @@ dependencies = [
  "futures",
  "hub-ai",
  "hub-client",
+ "hub-design",
  "hub-local",
  "hub-meaning",
  "hub-pretend-mail",
  "hub-screens",
+ "hub-sealed",
  "hub-server",
  "hub-snapshot",
  "hub-vision",
@@ -8775,6 +8779,7 @@ dependencies = [
  "hub-media",
  "hub-notice",
  "hub-protocol",
+ "hub-to-dos",
  "hub-web",
  "image",
  "jiff 1.1.1",
@@ -9136,6 +9141,7 @@ dependencies = [
 name = "hub-runner-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui-kit",
  "hub-app",
  "hub-browser",
@@ -9146,6 +9152,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -9206,6 +9213,7 @@ dependencies = [
  "hub-home",
  "hub-homes",
  "hub-icons",
+ "hub-libraries",
  "hub-live",
  "hub-notice",
  "hub-plugins",
@@ -9338,6 +9346,7 @@ dependencies = [
  "hub-index",
  "hub-internet",
  "hub-keeper",
+ "hub-libraries",
  "hub-licenses",
  "hub-line",
  "hub-live",
@@ -9655,9 +9664,11 @@ dependencies = [
 name = "hub-to-dos"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "hub-home",
  "hub-live",
  "hub-protocol",
+ "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
  "serde",

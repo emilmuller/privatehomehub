@@ -21,11 +21,13 @@ use hub_client::{
             NewConversation, NewMessage, Preview, WaitsFor,
         },
         mail::{MailAccess, MailboxDetails},
-        screens::{Look, Part, Touch},
+        screens::{Look, Part, ShowProgram, Touch},
     },
 };
 use hub_pretend_mail::{PretendMail, Skills};
+use hub_sealed::Theme;
 use hub_server::{Config, Hub};
+use hub_snapshot::{Shot, Shots, Side};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
@@ -375,11 +377,34 @@ impl World {
         }
         self.shown = self.looks.iter().map(|look| format!("{look:?}\n")).collect();
         self.seen = self.pictures.len();
-        for look in self.looks.iter().filter(|look| format!("{look:?}").contains("Design(")) {
+        for look in &self.looks {
+            let shots = self.shots(look).await;
+            if shots.is_empty() && !format!("{look:?}").contains("Design(") {
+                continue;
+            }
             let words = |part: &Part| hub_screens::outline(&Look { parts: vec![part.clone()], ..Look::default() });
-            self.pictures.extend(hub_snapshot::picture(&look.parts, &words, &hub_snapshot::Shots::new()));
+            self.pictures.extend(hub_snapshot::picture(&look.parts, &words, &shots));
         }
         Ok(())
+    }
+
+    /// What the programs in it look like, taken by the hub as for a device that can't run them.
+    async fn shots(&self, look: &Look) -> Shots {
+        const SCALE: f32 = 1.5;
+        let mut shots = Shots::new();
+        for program in hub_screens::programs(look) {
+            for side in Side::BOTH {
+                let (width, id) = (side.width(), program.id.clone());
+                let height = program.height.unwrap_or_else(|| program.ratio.map_or(180., |ratio| width / ratio));
+                let theme = Theme::new(&side.scheme(), hub_design::BODY, false);
+                let theme = serde_json::to_value(theme).unwrap_or_default();
+                let wanted = ShowProgram { program: program.clone(), width, height, scale: SCALE, theme };
+                if let Ok(png) = self.emil.picture_of_program(&wanted).await {
+                    shots.insert((id, side), Shot::new(png, SCALE));
+                }
+            }
+        }
+        shots
     }
 
     /// Lets the keepers of the wikis of Emil and of the family put in order what is new, and waits until they are done.

@@ -7,7 +7,7 @@ use std::sync::{
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::future::BoxFuture;
-use hub_sealed::{ADDRESS, Begin, LETTERS, LIBRARIES, Said, Tell};
+use hub_sealed::{ADDRESS, Begin, Said, Tell, is_ours};
 use serde_json::{Value, json};
 use tokio::{
     sync::{Mutex, broadcast, mpsc, watch},
@@ -20,7 +20,8 @@ use crate::{
     view::{Shown, Size, View},
 };
 
-/// Brings the files that a program may have, by their address below [`ADDRESS`]: libraries and letters.
+/// Brings the files that a program may have, by their address below [`ADDRESS`]: libraries, letters, and what it was given of
+/// the family's. Whoever answers has to look whether this program was given the file.
 pub type Files = Arc<dyn Fn(String) -> BoxFuture<'static, Option<Vec<u8>>> + Send + Sync>;
 
 /// A program while it runs. It ends when this is dropped.
@@ -37,6 +38,8 @@ pub struct Sealed {
 
 /// What it says faster than somebody listens is lost. A program that says so much says nothing that matters.
 const MOST_WAITING: usize = 256;
+/// Points in each direction.
+const LEAST_WINDOW: u32 = 500;
 
 impl Sealed {
     pub(crate) async fn start(
@@ -53,9 +56,10 @@ impl Sealed {
         let context = made["browserContextId"].as_str().unwrap_or_default().to_owned();
         let deny = json!({ "behavior": "deny", "browserContextId": context });
         connection.call(None, "Browser.setDownloadBehavior", deny).await?;
+        // The page gets its size below. In a window where only the bars of the browser have room, nothing is ever drawn.
         let blank = json!({
-            "url": "about:blank", "width": size.width, "height": size.height, "newWindow": true,
-            "browserContextId": context,
+            "url": "about:blank", "width": size.width.max(LEAST_WINDOW), "height": size.height.max(LEAST_WINDOW),
+            "newWindow": true, "browserContextId": context,
         });
         let made = connection.call(None, "Target.createTarget", blank).await?;
         let attached = connection
@@ -249,15 +253,18 @@ impl Guard {
         // Going somewhere else is as if nothing had happened, while a page that is blocked takes the place of this one.
         let reason = if asked["resourceType"] == "Document" { "Aborted" } else { "BlockedByClient" };
         let refused = json!({ "requestId": id, "errorReason": reason });
-        if !address.starts_with(LIBRARIES) && !address.starts_with(LETTERS) {
+        if !is_ours(address) {
             tracing::debug!("a program wanted to load {address}");
             connection.tell(Some(&session), "Fetch.failRequest", refused);
             return;
         }
-        let (file, headers) = ((self.files)(address.to_owned()), hub_sealed::headers_of_file(address));
+        let (file, address) = ((self.files)(address.to_owned()), address.to_owned());
         tokio::spawn(async move {
             match file.await {
-                Some(file) => connection.tell(Some(&session), "Fetch.fulfillRequest", found(&id, &headers, &file)),
+                Some(file) => {
+                    let headers = hub_sealed::headers_of_file(&address, &file);
+                    connection.tell(Some(&session), "Fetch.fulfillRequest", found(&id, &headers, &file));
+                }
                 None => connection.tell(Some(&session), "Fetch.failRequest", refused),
             }
         });
@@ -277,6 +284,10 @@ mod tests {
     use crate::{Browsers, Reach};
 
     async fn start(page: &str) -> Option<(Browsers, Sealed, mpsc::Receiver<Said>, tempfile::TempDir)> {
+        start_with(page, Size { width: 400, height: 250, is_phone: false }).await
+    }
+
+    async fn start_with(page: &str, size: Size) -> Option<(Browsers, Sealed, mpsc::Receiver<Said>, tempfile::TempDir)> {
         if !Browsers::is_there() {
             return None;
         }
@@ -290,10 +301,9 @@ mod tests {
             ..Begin::default()
         };
         let files: Files = Arc::new(|address| {
-            let is_known = address == format!("{LIBRARIES}greeting@1.0.0");
+            let is_known = address == format!("{}greeting@1.0.0", hub_sealed::LIBRARIES);
             Box::pin(async move { is_known.then(|| b"export default name => `Hello ${name}`".to_vec()) })
         });
-        let size = Size { width: 400, height: 250, is_phone: false };
         let (sealed, said) = browsers.seal(&begin, size, files).await.unwrap();
         Some((browsers, sealed, said, folder))
     }
@@ -334,6 +344,22 @@ mod tests {
         let number = sealed.ask();
         assert_eq!(says.recv().await, Some(Said::Here { number }));
         assert!(sealed.picture(1.).await.unwrap().starts_with(b"\x89PNG"));
+        browsers.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_low_one_can_be_seen() {
+        let Some((browsers, sealed, mut says, _folder)) =
+            start_with("<p>Hi</p>", Size { width: 320, height: 40, is_phone: true }).await
+        else {
+            return;
+        };
+        while says.recv().await.is_some_and(|said| said != Said::Ready) {}
+        for height in [40, 100, 900] {
+            sealed.resize(Size { width: 320, height, is_phone: true }).await.unwrap();
+            let picture = sealed.picture(1.).await.unwrap();
+            assert_eq!(u32::from_be_bytes(picture[20..24].try_into().unwrap()), height);
+        }
         browsers.stop().await;
     }
 
@@ -440,6 +466,7 @@ mod tests {
                 addEventListener('message', event => done(event.data));
                 document.body.append(frame);
             }));
+            await tries('file of somebody else', () => fetch('https://program.invalid/files/another').then(() => 'got it'));
             await tries('window', () => window.open('http://HERE/window') ? 'opened' : 'refused');
             await tries('cookie', () => { document.cookie = 'a=b'; return document.cookie || 'refused'; });
             await tries('database', () => new Promise((done, no) => {
@@ -461,7 +488,7 @@ mod tests {
         </script>"#;
         let page = page.replace("HERE", &address.to_string());
         let page = page.replace("CALLS", &calling(phone).replace('\\', r"\\"));
-        let Some((browsers, sealed, mut says, _folder)) = start(&page).await else { return };
+        let Some((browsers, _sealed, mut says, _folder)) = start(&page).await else { return };
         let said = all(&mut says).await;
         let Some(Said::Keep { value: says }) = said.iter().find(|said| matches!(said, Said::Keep { .. })) else {
             panic!("{said:?}")
