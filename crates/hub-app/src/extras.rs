@@ -1,11 +1,7 @@
 //! What the app downloads only when somebody needs it, such as the pictures of a background, see `hub-extras`. This says
 //! where it comes from, and what people read about it.
 
-use std::{
-    path::PathBuf,
-    rc::Rc,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use futures::FutureExt;
 use gpui_kit::{App, Context, Global, SharedString};
@@ -13,6 +9,7 @@ use hub_client::{Hub, protocol::background::Scene};
 use hub_extras::{Coming, Extra, Heard};
 use hub_release::{Download, RELEASES, Source, version};
 use hub_ui::{Notice, Tone};
+use parking_lot::Mutex;
 
 use crate::{Account, Doing, HubIs, Online, done_doing, go_to, now_doing};
 
@@ -34,14 +31,14 @@ pub(crate) fn init(cx: &mut App) {
     cx.observe_global::<HubIs>(move |cx| {
         let is_there = *cx.global::<HubIs>() == HubIs::There && Account::is_in(cx);
         let hub = is_there.then(|| Account::session(cx).hub().clone());
-        *reached.lock().unwrap_or_else(PoisonError::into_inner) = hub;
+        *reached.lock() = hub;
         if is_there {
             hub_extras::try_again();
         }
     })
     .detach();
     hub_extras::fetch_with(Online::handle(cx), move |download, file, heard| {
-        let hub = hub.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let hub = hub.lock().clone();
         fetch(hub, download, file, heard).boxed()
     });
     let mut coming = hub_extras::coming();

@@ -6,20 +6,16 @@
 //!
 //! When somebody may not use it any more, everything ends that runs for them. Their files stay.
 
-use std::{
-    collections::HashMap,
-    fs,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashMap, fs, path::PathBuf, sync::Arc};
 
 use hub_client::Worker;
 use hub_python::Python;
 use hub_shell::Runner;
+use parking_lot::Mutex;
 use tokio::{sync::watch, task::AbortHandle};
 use uuid::Uuid;
 
-use crate::{calls::Calls, folders::Folders, hands::Hands, history::History, lock, pages::Pages, tools::Tools};
+use crate::{calls::Calls, folders::Folders, hands::Hands, history::History, pages::Pages, tools::Tools};
 
 pub struct Others {
     worker: Worker,
@@ -60,7 +56,7 @@ impl Others {
 
     /// From now on, it works for these people and nobody else.
     pub fn open_to(&self, people: &[Uuid]) {
-        let mut there = lock(&self.there);
+        let mut there = self.there.lock();
         for (person, space) in &mut *there {
             if !people.contains(person)
                 && let Some(gone) = space.at_work.take()
@@ -109,12 +105,12 @@ impl Others {
 
     /// Whether the AI does something here for one of them right now.
     pub fn are_busy(&self) -> bool {
-        lock(&self.there).values().filter_map(|space| space.at_work.as_ref()).any(|one| *one.hands.is_busy().borrow())
+        self.there.lock().values().filter_map(|space| space.at_work.as_ref()).any(|one| *one.hands.is_busy().borrow())
     }
 
     /// Ends their browsers, which would go on without this program.
     pub async fn stop(&self) {
-        let gone: Vec<_> = lock(&self.there).values_mut().filter_map(|space| space.at_work.take()).collect();
+        let gone: Vec<_> = self.there.lock().values_mut().filter_map(|space| space.at_work.take()).collect();
         for one in &gone {
             one.tasks.iter().for_each(AbortHandle::abort);
         }

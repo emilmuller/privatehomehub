@@ -6,7 +6,7 @@ use std::{
     io::{self, Seek, Write},
     panic::panic_any,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc,
         atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime},
@@ -20,6 +20,7 @@ use hub_client::{
     },
 };
 use jiff::Timestamp;
+use parking_lot::{Mutex, MutexGuard};
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
@@ -29,10 +30,6 @@ use crate::{
     engine::Remote,
     place::{Node, Print, Tag, is_litter},
 };
-
-fn lock<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
-    it.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// What a computer panics with that loses its power.
 pub struct PowerCut;
@@ -197,7 +194,7 @@ impl PretendDisk {
     // What people and programs do
 
     pub fn write(&self, path: &Rel, content: &[u8]) -> io::Result<()> {
-        let mut things = lock(&self.things);
+        let mut things = self.things.lock();
         if let Ok(thing) = things.thing(path) {
             if thing.content.is_none() {
                 return Err(io::ErrorKind::IsADirectory.into());
@@ -211,7 +208,7 @@ impl PretendDisk {
     }
 
     pub fn make_dir(&self, path: &Rel) -> io::Result<()> {
-        lock(&self.things).add(path, None, None, true).map(drop)
+        self.things.lock().add(path, None, None, true).map(drop)
     }
 
     pub fn read(&self, path: &Rel) -> io::Result<Vec<u8>> {
@@ -220,7 +217,7 @@ impl PretendDisk {
 
     /// Both of the same file, as with a real one that is open, even if another one takes its place at this moment.
     fn read_version(&self, path: &Rel) -> io::Result<(Vec<u8>, Version)> {
-        let mut things = lock(&self.things);
+        let mut things = self.things.lock();
         let key = things.find(path)?;
         let thing = things.thing(path)?;
         let version = Version { key, change: thing.version };
@@ -243,23 +240,23 @@ impl PretendDisk {
 
     /// Time for others to do something.
     pub fn others(&self) {
-        let mut meanwhile = lock(&self.meanwhile);
+        let mut meanwhile = self.meanwhile.lock();
         if meanwhile.as_mut().is_some_and(|work| !work(self)) {
             *meanwhile = None;
         }
     }
 
     pub fn is_there(&self, path: &Rel) -> bool {
-        lock(&self.things).find(path).is_ok()
+        self.things.lock().find(path).is_ok()
     }
 
     /// Moves something, and replaces what is there if it is a file.
     pub fn put(&self, from: &Rel, to: &Rel) -> io::Result<()> {
-        lock(&self.things).put(from, to)
+        self.things.lock().put(from, to)
     }
 
     pub fn delete(&self, path: &Rel) -> io::Result<()> {
-        let mut things = lock(&self.things);
+        let mut things = self.things.lock();
         let key = things.find(path)?;
         for key in things.below(key) {
             things.all.remove(&key);
@@ -269,21 +266,21 @@ impl PretendDisk {
 
     /// Somebody frees up space. Only what is on the hub comes back.
     pub fn free_all(&self) {
-        for thing in lock(&self.things).all.values_mut() {
+        for thing in self.things.lock().all.values_mut() {
             thing.whole &= thing.content.is_none() || thing.tag.is_none() || thing.changed;
         }
     }
 
     /// Somebody deletes the folder itself, with everything in it.
     pub fn delete_all(&self) {
-        let mut things = lock(&self.things);
+        let mut things = self.things.lock();
         things.all.clear();
         things.is_gone = true;
     }
 
     /// Makes the folder itself, if it is gone.
     pub fn make_all(&self) {
-        let mut things = lock(&self.things);
+        let mut things = self.things.lock();
         if std::mem::take(&mut things.is_gone) {
             things.made += 1;
         }
@@ -291,7 +288,7 @@ impl PretendDisk {
 
     /// Every path, and what is in it for files.
     pub fn everything(&self) -> Vec<(String, Option<Print>, Option<Tag>)> {
-        let things = lock(&self.things);
+        let things = self.things.lock();
         let print = |thing: &Thing| match (&thing.content, thing.whole) {
             (Some(content), true) => Some(Print(*blake3::hash(content).as_bytes())),
             (Some(_), false) => thing.tag.and_then(|tag| tag.content),
@@ -306,19 +303,19 @@ impl PretendDisk {
 
 impl Disk for PretendDisk {
     fn key(&self) -> io::Result<u64> {
-        let things = lock(&self.things);
+        let things = self.things.lock();
         things.find("").map(|_| things.made)
     }
 
     fn find(&self, key: u64) -> io::Result<Option<String>> {
         self.others();
-        let things = lock(&self.things);
+        let things = self.things.lock();
         Ok(things.all.contains_key(&key).then(|| things.path(key)))
     }
 
     fn list(&self, folder: &Rel) -> io::Result<Vec<Entry>> {
         self.others();
-        let things = lock(&self.things);
+        let things = self.things.lock();
         let at = things.find(folder)?;
         let entry = |(key, thing): (&u64, &Thing)| Entry {
             name: thing.name.clone(),
@@ -337,20 +334,20 @@ impl Disk for PretendDisk {
 
     fn make_folder(&self, at: &Rel, tag: &Tag) -> io::Result<()> {
         self.step();
-        lock(&self.things).add(at, None, Some(*tag), true).map(drop)
+        self.things.lock().add(at, None, Some(*tag), true).map(drop)
     }
 
     fn make_files(&self, folder: &Rel, files: &[(String, Tag, Facts)]) -> Vec<io::Result<()>> {
         let make = |(name, tag, _): &(String, Tag, Facts)| {
             self.step();
-            lock(&self.things).add(&join(folder, name), Some(vec![]), Some(*tag), false).map(drop)
+            self.things.lock().add(&join(folder, name), Some(vec![]), Some(*tag), false).map(drop)
         };
         files.iter().map(make).collect()
     }
 
     fn renew(&self, at: &Rel, key: u64, tag: &Tag, _: Facts) -> io::Result<()> {
         self.step();
-        let mut things = lock(&self.things);
+        let mut things = self.things.lock();
         let thing = things.this(at, key)?;
         if thing.changed {
             return Err(changed());
@@ -362,7 +359,7 @@ impl Disk for PretendDisk {
 
     fn put_tag(&self, at: &Rel, key: u64, tag: &Tag, same_as: Option<Version>) -> io::Result<()> {
         self.step();
-        let mut things = lock(&self.things);
+        let mut things = self.things.lock();
         let thing = things.this(at, key)?;
         // What had no tag was never on the hub.
         let was_new = thing.tag.is_none();
@@ -376,13 +373,13 @@ impl Disk for PretendDisk {
 
     fn take_tag(&self, at: &Rel, key: u64) -> io::Result<()> {
         self.step();
-        lock(&self.things).this(at, key)?.tag = None;
+        self.things.lock().this(at, key)?.tag = None;
         Ok(())
     }
 
     fn rename(&self, from: &Rel, key: u64, to: &Rel) -> io::Result<()> {
         self.step();
-        let mut things = lock(&self.things);
+        let mut things = self.things.lock();
         things.this(from, key)?;
         if things.find(to).is_ok_and(|other| other != key) {
             return Err(io::ErrorKind::AlreadyExists.into());
@@ -396,7 +393,7 @@ impl Disk for PretendDisk {
             0 => {}
             pause => std::thread::sleep(Duration::from_millis(pause)),
         }
-        let mut things = lock(&self.things);
+        let mut things = self.things.lock();
         let thing = things.this(at, key)?;
         if thing.changed || thing.content.is_none() {
             return Err(changed());
@@ -407,7 +404,7 @@ impl Disk for PretendDisk {
 
     fn remove_folder(&self, at: &Rel, key: u64) -> io::Result<()> {
         self.step();
-        let mut things = lock(&self.things);
+        let mut things = self.things.lock();
         things.this(at, key)?;
         let all = things.below(key);
         if all.iter().any(|inside| *inside != key && !is_litter(&things.all[inside].name)) {
@@ -430,7 +427,7 @@ impl Disk for PretendDisk {
 
     fn version(&self, at: &Rel) -> io::Result<Version> {
         self.others();
-        let mut things = lock(&self.things);
+        let mut things = self.things.lock();
         let key = things.find(at)?;
         let thing = things.thing(at)?;
         Ok(Version { key, change: thing.version })
@@ -612,7 +609,7 @@ impl PretendHub {
     }
 
     pub fn shelves(&self) -> MutexGuard<'_, Shelves> {
-        lock(&self.shelves)
+        self.shelves.lock()
     }
 
     /// The hub goes back to how it was.
@@ -639,7 +636,7 @@ impl PretendHub {
     pub fn source(&self) -> impl Fn(Uuid, Print) -> Option<Vec<u8>> + Send + Sync + use<> {
         let shelves = self.shelves.clone();
         move |id, print| {
-            let shelves = lock(&shelves);
+            let shelves = shelves.lock();
             let has = shelves.items.get(&id)?.item.content == Some(print.bytes());
             has.then(|| shelves.contents.get(&print).cloned()).flatten()
         }
@@ -817,7 +814,7 @@ impl drive::Show for Pretend {
     type Shown = Shown;
 
     fn show(&self, _: &Place, _: &Session, news: UnboundedSender<News>) -> io::Result<Shown> {
-        *lock(&self.news) = Some(news);
+        *self.news.lock() = Some(news);
         self.disk.make_all();
         Ok(Shown(self.disk.clone()))
     }
@@ -831,7 +828,7 @@ impl drive::Show for Pretend {
         let is_empty = std::thread::scope(|scope| {
             scope.spawn(|| {
                 while !is_done.load(Ordering::SeqCst) {
-                    if let Some(news) = &*lock(&self.news) {
+                    if let Some(news) = &*self.news.lock() {
                         let _ = news.send(News::Somewhere);
                     }
                     std::thread::park_timeout(Duration::from_secs(1));

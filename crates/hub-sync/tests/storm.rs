@@ -9,7 +9,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     io::{self, Write},
     panic::AssertUnwindSafe,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use futures::{FutureExt, future::LocalBoxFuture};
@@ -22,6 +22,7 @@ use hub_sync::{
     pretend::{PowerCut, PretendDisk, PretendHub, Shelves},
 };
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use redb::backends::InMemoryBackend;
 use tracing_subscriber::{filter::LevelFilter, fmt::MakeWriter};
 use uuid::Uuid;
@@ -49,7 +50,7 @@ struct Notes(Arc<Mutex<Vec<u8>>>);
 
 impl Write for Notes {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().write(bytes)
+        self.0.lock().write(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -224,7 +225,7 @@ impl Storm {
                 if self.dice.roll(3) == 0 && !to.split('/').any(is_clutter) {
                     let mut steps = self.dice.roll(2 * all.len());
                     self.say(format_args!("{c}: {from} will become {to} after {steps} steps"));
-                    *disk.meanwhile.lock().unwrap() = Some(Box::new(move |disk| {
+                    *disk.meanwhile.lock() = Some(Box::new(move |disk| {
                         if steps > 0 {
                             steps -= 1;
                             return true;
@@ -342,7 +343,7 @@ impl Storm {
         for turn in 0.. {
             let mut more = false;
             for computer in &mut self.computers {
-                more |= computer.disk.meanwhile.lock().unwrap().is_some();
+                more |= computer.disk.meanwhile.lock().is_some();
                 more |= computer.round().await;
                 while computer.engine.as_mut().unwrap().next_done().await {
                     more = true;
@@ -532,19 +533,19 @@ async fn rush(seed: u64) {
             if dice.roll(100) == 0 {
                 tracing::debug!(from, "someone deletes it");
                 disk.delete(from).unwrap();
-                expected.lock().unwrap().remove(it);
+                expected.lock().remove(it);
             } else if !disk.is_there(&to) {
                 tracing::debug!(from, to, "someone moves it");
                 disk.put(from, &to).unwrap();
-                expected.lock().unwrap().insert(*it, to.clone());
+                expected.lock().insert(*it, to.clone());
             }
-            touched.lock().unwrap().extend([parent(from).to_owned(), parent(&to).to_owned()]);
+            touched.lock().extend([parent(from).to_owned(), parent(&to).to_owned()]);
             moves > 0
         }
     };
-    *computer.disk.meanwhile.lock().unwrap() = Some(Box::new(work));
-    while computer.disk.meanwhile.lock().unwrap().is_some() {
-        for folder in std::mem::take(&mut *touched.lock().unwrap()) {
+    *computer.disk.meanwhile.lock() = Some(Box::new(work));
+    while computer.disk.meanwhile.lock().is_some() {
+        for folder in std::mem::take(&mut *touched.lock()) {
             computer.engine().disk_has_news(Some(&folder));
         }
         computer.engine().try_again();
@@ -563,13 +564,13 @@ async fn rush(seed: u64) {
     let plain = |all: &BTreeMap<Print, String>| -> BTreeMap<Print, String> {
         all.iter().map(|(it, path)| (*it, plain(path))).collect()
     };
-    let expected = expected.lock().unwrap().clone();
+    let expected = expected.lock().clone();
     let on_disk = where_all_are(&computer.disk);
     assert_eq!(plain(&on_disk), plain(&expected), "where they are and where somebody put them");
     let shelves = computer.hub.shelves.clone();
     Storm { dice: Dice(seed), computers: vec![computer], alive: expected.into_iter().collect(), made: 0, tells: false }
         .check();
-    assert_eq!(shelves.lock().unwrap().items.len(), files + 2, "something is taken for something new");
+    assert_eq!(shelves.lock().items.len(), files + 2, "something is taken for something new");
 }
 
 #[test]
@@ -608,7 +609,7 @@ fn many(count: u64, storm: impl Fn(u64, bool) -> LocalBoxFuture<'static, ()> + S
                 runtime.block_on(AssertUnwindSafe(async { storm(seed, tells).await }).catch_unwind())
             });
             if one.is_some() || result.is_err() {
-                eprintln!("{}", String::from_utf8_lossy(&notes.0.lock().unwrap()));
+                eprintln!("{}", String::from_utf8_lossy(&notes.0.lock()));
             }
             assert!(result.is_ok(), "to see it again: STORM={seed}");
         }

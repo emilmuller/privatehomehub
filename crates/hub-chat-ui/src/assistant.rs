@@ -11,7 +11,7 @@ use std::{
 
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
 use hub_app::{
-    Account, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, on_change, online, run_with,
+    Account, AskHub, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, on_change, online, run_with,
     set_badges,
 };
 use hub_client::{
@@ -123,21 +123,17 @@ impl Assistant {
         self.load_news(cx);
         self.load_status(cx);
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.conversations().await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(all) => this.conversations = Loaded::Ready(all),
-                    Err(error) => {
-                        let words = failure(&error, cx);
-                        if this.conversations.ready().is_none() {
-                            this.conversations = Loaded::Failed(words);
-                        }
+        cx.ask(async move { ai.conversations().await }, |this, answer, cx| {
+            match answer {
+                Ok(all) => this.conversations = Loaded::Ready(all),
+                Err(error) => {
+                    let words = failure(&error, cx);
+                    if this.conversations.ready().is_none() {
+                        this.conversations = Loaded::Failed(words);
                     }
                 }
-                cx.notify();
-            })
+            }
+            cx.notify();
         })
         .detach();
     }

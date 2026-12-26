@@ -13,7 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use hub_home::{Circles, Entry};
@@ -27,13 +27,14 @@ use hub_protocol::{
     },
 };
 use hub_safe::write_file;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::{
     Agents,
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     books::word,
     computers::NotDone,
 };
@@ -136,7 +137,7 @@ impl Lending {
     }
 
     fn change(&self, change: impl FnOnce(&mut Vec<Open>)) -> io::Result<()> {
-        let mut all = lock(&self.all);
+        let mut all = self.all.lock();
         let mut new = all.clone();
         change(&mut new);
         if new != *all {
@@ -148,14 +149,14 @@ impl Lending {
 
     /// Who may use this one besides its owner.
     pub fn open_to(&self, user: Uuid, device: Uuid) -> Audience {
-        let all = lock(&self.all);
+        let all = self.all.lock();
         let open = all.iter().find(|open| open.user == user && open.devices.contains(&device));
         open.filter(|open| self.is_there(open)).map_or(Audience::Private, |open| open.to)
     }
 
     /// Those of these accounts who may use it besides its owner. Says which people they are.
     fn users(&self, user: Uuid, device: Uuid, everybody: &[(Uuid, Uuid)]) -> Vec<Uuid> {
-        let all = lock(&self.all);
+        let all = self.all.lock();
         let Some(open) = all.iter().find(|open| open.user == user && open.devices.contains(&device)) else {
             return Vec::new();
         };
@@ -171,7 +172,7 @@ impl Lending {
 
     /// The computers of others that this person may use.
     pub fn lent_to(&self, person: Uuid) -> Vec<Lent> {
-        let all = lock(&self.all);
+        let all = self.all.lock();
         let open = all.iter().filter(|open| self.may_use(open, person));
         let lent = |open: &Open| {
             let Open { user, person, to, .. } = *open;
@@ -260,7 +261,7 @@ impl Account {
             let people = self.hub.lending.users(user, device, everybody);
             ComputerEvent::OpenTo { people }
         });
-        let was = std::mem::replace(&mut *lock(&self.computers.lent), lent.clone());
+        let was = std::mem::replace(&mut *self.computers.lent.lock(), lent.clone());
         if was != lent {
             self.emit(AiEvent::ComputersChanged);
         }
@@ -291,7 +292,7 @@ impl Account {
     pub(crate) fn is_used(&self, talk: &Conversation) {
         let begins = talk.state == ConversationState::Working;
         for place in talk.places() {
-            let (here, mut working) = ((talk.id, place.device_id), lock(&self.hub.lending.working));
+            let (here, mut working) = ((talk.id, place.device_id), self.hub.lending.working.lock());
             let is_news = if begins { working.insert(here) } else { working.remove(&here) };
             drop(working);
             if is_news {
@@ -340,7 +341,7 @@ impl Agents {
 
     /// Lets the owner of a computer know that somebody else uses it.
     async fn is_used(&self, Used { lent, by, begins }: Used) {
-        let opened = lock(&self.0.accounts).get(&lent.user).and_then(|cell| cell.get().cloned());
+        let opened = self.0.accounts.lock().get(&lent.user).and_then(|cell| cell.get().cloned());
         if let Some(owner) = opened {
             owner.emit(AiEvent::ComputersChanged);
         }

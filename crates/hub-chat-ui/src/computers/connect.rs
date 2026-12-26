@@ -3,7 +3,7 @@
 use gpui_kit::component::input::{OtpEvent, OtpState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, failure, online};
+use hub_app::{Account, AskHub, failure, online};
 use hub_client::{Choosing, protocol::arrival::ArrivingComputer};
 use hub_ui::{ActiveStyle, Asked, Button, CodeField, StyledText, close_dialog, open_dialog};
 
@@ -41,16 +41,12 @@ impl Connecting {
         })
         .detach();
         let (session, id) = (Account::session(cx), computer.id);
-        let chosen = online(cx, async move { session.choose_computer(id).await });
-        cx.spawn(async move |this, cx| {
-            let chosen = chosen.await;
-            this.update(cx, |this, cx| {
-                match chosen {
-                    Ok(choosing) => this.choosing = Some(choosing),
-                    Err(error) => this.problem = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.choose_computer(id).await }, |this, chosen, cx| {
+            match chosen {
+                Ok(choosing) => this.choosing = Some(choosing),
+                Err(error) => this.problem = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         // Whoever closes this can begin again, with another code.
@@ -74,16 +70,12 @@ impl Connecting {
         }
         let Some(choosing) = self.choosing.take() else { return };
         (self.is_busy, self.problem) = (true, None);
-        let allowed = online(cx, async move { choosing.allow().await });
-        cx.spawn_in(window, async move |this, cx| {
-            let allowed = allowed.await;
-            this.update_in(cx, |this, window, cx| match allowed {
-                Ok(()) => close_dialog(window, cx),
-                Err(error) => {
-                    (this.is_busy, this.problem) = (false, Some(failure(&error, cx)));
-                    cx.notify();
-                }
-            })
+        cx.ask_in(window, async move { choosing.allow().await }, |this, allowed, window, cx| match allowed {
+            Ok(()) => close_dialog(window, cx),
+            Err(error) => {
+                (this.is_busy, this.problem) = (false, Some(failure(&error, cx)));
+                cx.notify();
+            }
         })
         .detach();
         cx.notify();

@@ -9,15 +9,15 @@ use std::{
     fs, io,
     ops::Deref,
     path::{Path, PathBuf},
-    sync::Mutex,
 };
 
 use hub_client::protocol::ai::Freedom;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::{lock, place::inside};
+use crate::place::inside;
 
 /// What one account has chosen. Several people may use this computer.
 pub struct Folders {
@@ -88,7 +88,7 @@ impl Drop for Inside<'_> {
         if !self.is_own {
             return;
         }
-        let mut inside = lock(&self.folders.inside);
+        let mut inside = self.folders.inside.lock();
         let Some(count) = inside.get_mut(&self.folder) else { return };
         *count -= 1;
         if *count > 0 {
@@ -157,19 +157,19 @@ impl Folders {
 
     /// The AI may not work there any more. Nothing happens to the folder itself.
     pub fn forget(&self, folder: &Path) -> io::Result<()> {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         kept.chosen.entry(self.account).or_default().retain(|other| other.folder != folder);
         self.write(&kept)
     }
 
     /// Whether the other devices of this person may choose folders here, and say how freely the AI works in them.
     pub fn is_shared(&self) -> bool {
-        self.space.is_some() || lock(&self.kept).shared.contains(&self.account)
+        self.space.is_some() || self.kept.lock().shared.contains(&self.account)
     }
 
     /// Only for somebody who sits at this computer.
     pub fn share(&self, is_shared: bool) -> io::Result<()> {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         if is_shared {
             kept.shared.insert(self.account)
         } else {
@@ -180,12 +180,12 @@ impl Folders {
 
     /// Whether every conversation can get a folder here, not only those for which the person has chosen one.
     pub fn is_for_every_chat(&self) -> bool {
-        self.space.is_some() || !lock(&self.kept).only_chosen.contains(&self.account)
+        self.space.is_some() || !self.kept.lock().only_chosen.contains(&self.account)
     }
 
     /// Only for somebody who sits at this computer.
     pub fn let_every_chat(&self, work_here: bool) -> io::Result<()> {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         if work_here {
             kept.only_chosen.remove(&self.account)
         } else {
@@ -202,7 +202,7 @@ impl Folders {
         }
         let is_own = self.is_own(&folder);
         if is_own {
-            let mut inside = lock(&self.inside);
+            let mut inside = self.inside.lock();
             fs::create_dir_all(&folder)?;
             *inside.entry(folder.clone()).or_default() += 1;
         }
@@ -216,13 +216,13 @@ impl Folders {
         conversation: Uuid,
         make: impl FnOnce(&HashSet<PathBuf>) -> io::Result<PathBuf>,
     ) -> io::Result<PathBuf> {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         if let Some(own) = kept.own.get(&self.account).and_then(|own| own.get(&conversation)) {
             return Ok(own.place.folder.clone());
         }
         let taken = kept.own.values().flat_map(BTreeMap::values).map(|own| own.place.folder.clone()).collect();
         let folder = {
-            let _nobody_leaves = lock(&self.inside);
+            let _nobody_leaves = self.inside.lock();
             make(&taken)?
         };
         let own = kept.own.entry(self.account).or_default();
@@ -244,20 +244,20 @@ impl Folders {
     pub(crate) fn has_others(&self, folder: &Path) {
         let is_new = self.with_own(folder, |own| !std::mem::replace(&mut own.has_others, true));
         if is_new == Some(true)
-            && let Err(error) = self.write(&lock(&self.kept))
+            && let Err(error) = self.write(&self.kept.lock())
         {
             tracing::warn!("What is in a folder of a conversation cannot be written down: {error}");
         }
     }
 
     fn with_own<T>(&self, folder: &Path, act: impl FnOnce(&mut Own) -> T) -> Option<T> {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         kept.own.get_mut(&self.account)?.values_mut().find(|own| own.place.folder == folder).map(act)
     }
 
     /// The conversation is gone. What it has made stays, but nobody needs an empty folder.
     pub(crate) fn forget_own(&self, conversation: Uuid) {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         let Some(own) = kept.own.get_mut(&self.account).and_then(|own| own.remove(&conversation)) else { return };
         let _ = fs::remove_dir(own.place.folder);
         if let Err(error) = self.write(&kept) {
@@ -274,7 +274,7 @@ impl Folders {
             Freedom::Everything if self.space.is_some() => Freedom::Files,
             freedom => freedom,
         };
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         let mut own = kept.own.get_mut(&self.account).into_iter().flat_map(BTreeMap::values_mut);
         if let Some(own) = own.find(|own| own.place.folder == folder) {
             own.place.freedom = freedom(Some(&own.place));
@@ -306,12 +306,12 @@ impl Folders {
 
     /// The last one that was chosen comes first.
     pub fn mine(&self) -> Vec<Chosen> {
-        lock(&self.kept).chosen.get(&self.account).cloned().unwrap_or_default()
+        self.kept.lock().chosen.get(&self.account).cloned().unwrap_or_default()
     }
 
     /// Every folder where the AI may work, also those of single conversations.
     pub(crate) fn all(&self) -> Vec<PathBuf> {
-        let kept = lock(&self.kept);
+        let kept = self.kept.lock();
         let chosen = kept.chosen.get(&self.account).into_iter().flatten();
         let own = kept.own.get(&self.account).into_iter().flat_map(BTreeMap::values).map(|own| &own.place);
         chosen.chain(own).map(|one| one.folder.clone()).collect()
@@ -322,7 +322,7 @@ impl Folders {
         if let Some(freedom) = self.with_own(folder, |own| own.place.freedom) {
             return Some(freedom);
         }
-        let kept = lock(&self.kept);
+        let kept = self.kept.lock();
         kept.chosen.get(&self.account)?.iter().find(|other| other.folder == folder).map(|one| one.freedom)
     }
 }

@@ -8,7 +8,7 @@ use gpui_kit::{
     Focusable, Pixels, Role, SharedString, Subscription, Window, black, div, px, white,
 };
 use hub_app::{
-    Account, DraggedFiles, ForOthers, ask_files, failure, half_written, keep_half_written, online, seen_by,
+    Account, AskHub, DraggedFiles, ForOthers, ask_files, failure, half_written, keep_half_written, online, seen_by,
     seen_by_icon,
     tint::{Tint, swatches},
     visible_to_others,
@@ -409,17 +409,17 @@ impl Composer {
     /// Photos of the hub that somebody dropped here.
     pub fn add_dragged(&mut self, files: &DraggedFiles, window: &mut Window, cx: &mut Context<Self>) {
         let (session, ids) = (Account::session(cx), files.ids.clone());
-        let answer = online(cx, async move {
-            let mut photos = Vec::new();
-            for &id in ids.iter() {
-                photos.extend(WallPhoto::of(&session.file(id).await?));
-            }
-            Ok(photos)
-        });
         self.looking += 1;
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                let mut photos = Vec::new();
+                for &id in ids.iter() {
+                    photos.extend(WallPhoto::of(&session.file(id).await?));
+                }
+                Ok(photos)
+            },
+            |this, answer, window, cx| {
                 this.looking -= 1;
                 match answer {
                     Ok(photos) if photos.is_empty() => {
@@ -430,8 +430,8 @@ impl Composer {
                 }
                 this.focus(window, cx);
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }
