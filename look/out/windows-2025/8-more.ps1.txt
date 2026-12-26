@@ -1,0 +1,48 @@
+there after 33
+> moon
+f0018 [HomeHubWallpaper] 0x0 at 0,0 style 84000000 ex 80 hidden
+100fe [Progman] 1920x1080 at 0,0 style 96000000 ex 200080
+  10104 [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 80000
+    10106 [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+  a006e [HomeHubWallpaper] 1920x1080 at 0,0 style 54000000 ex 80800a4
+  600be [HomeHubWallpaper] 1920x1080 at 0,0 style 54000000 ex 80800a4
+  4006c [WorkerW] 1920x1080 at 0,0 style 58000000 ex 0
+
+load: 0.0 % of one processor, 564 MB
+> behind look\out\windows-2025
+> snowy-church
+--- covered
+load: 0.0 % of one processor, 564 MB
+load: 0.0 % of one processor, 564 MB
+--- full screen
+load: 0.0 % of one processor, 564 MB
+--- explorer again
+f0018 [HomeHubWallpaper] 0x0 at 0,0 style 84000000 ex 80 hidden
+201b6 [Progman] 1920x1080 at 0,0 style 96000000 ex 200080
+  201ca [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 80000
+    201ce [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+  30126 [WorkerW] 1920x1080 at 0,0 style 58000000 ex 0
+
+> still
+load: 0.0 % of one processor, 564 MB
+--- another wallpaper of windows
+True
+f0018 [HomeHubWallpaper] 0x0 at 0,0 style 84000000 ex 80 hidden
+201b6 [Progman] 1920x1080 at 0,0 style 96000000 ex 200080
+  201ca [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 80000
+    201ce [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+  3026a [HomeHubWallpaper] 1920x1080 at 0,0 style 44000000 ex 80800a4 hidden
+  30126 [WorkerW] 1920x1080 at 0,0 style 58000000 ex 0
+
+exit 0
+2.1s changed
+2026-12-26T14:54:33.787794Z  INFO hub_wallpaper::rate: the wallpaper stands still for a while, because each picture takes too long self.takes=0.6291006207466125
+9.2s changed
+69.5s saved, from 0 and 0
+69.6s changed
+
+201b6 [Progman] 1920x1080 at 0,0 style 96000000 ex 200080
+  201ca [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 80000
+    201ce [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+  30126 [WorkerW] 1920x1080 at 0,0 style 58000000 ex 0
+
