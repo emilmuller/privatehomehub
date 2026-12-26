@@ -315,6 +315,12 @@ pub async fn thrown(db: impl PgExecutor<'_>, person: Uuid, which: Which<'_>) -> 
         .await
 }
 
+/// The deed that something is in the trash for. None if it is not there.
+pub async fn deed_of(db: impl PgExecutor<'_>, thing: Uuid) -> sqlx::Result<Option<Uuid>> {
+    let query = "select deed from trash where id = $1 and restored_at is null";
+    sqlx::query_scalar(query).bind(thing).fetch_optional(db).await
+}
+
 /// Deletes for good what was in the trash for too long. Returns what that was, without the things that somebody restored.
 pub async fn forget(db: impl PgExecutor<'_>) -> sqlx::Result<Vec<Thrown>> {
     let query = "with gone as (delete from trash where at < now() - make_interval(days => $1) returning *)

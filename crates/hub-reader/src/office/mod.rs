@@ -1,7 +1,8 @@
-//! Documents of office programs: archives with XML in them.
+//! Documents of office programs: archives with XML in them, and what these programs saved before that.
 
 pub mod markup;
 mod objects;
+mod old;
 pub mod open;
 pub mod sheets;
 pub mod slides;

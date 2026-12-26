@@ -6,7 +6,7 @@
 use std::{collections::BTreeSet, sync::LazyLock};
 
 use hub_protocol::mail::{Author, Did, Doubt, Party};
-use hub_sites::{are_alike, site_of_mail};
+use hub_sites::{are_alike, is_for_everybody, site_of_mail};
 use regex_lite::Regex;
 use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
@@ -35,40 +35,6 @@ static ADDRESS: LazyLock<Regex> =
 /// The words of a name, in whatever order somebody writes them.
 fn words_of(name: &str) -> BTreeSet<String> {
     name.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase).collect()
-}
-
-/// Whether anybody can have an address at a site, so that the same site does not mean the same people.
-fn is_for_everybody(site: &str) -> bool {
-    const SERVICES: [&str; 27] = [
-        "aol",
-        "fastmail",
-        "gmail",
-        "gmx",
-        "googlemail",
-        "hey",
-        "hotmail",
-        "icloud",
-        "live",
-        "mac",
-        "mail",
-        "me",
-        "msn",
-        "online",
-        "outlook",
-        "pm",
-        "proton",
-        "protonmail",
-        "t-online",
-        "tuta",
-        "tutanota",
-        "web",
-        "yahoo",
-        "yandex",
-        "ymail",
-        "zoho",
-        "comcast",
-    ];
-    SERVICES.contains(&site.split('.').next().unwrap_or_default())
 }
 
 /// What speaks against a mail, the worst first. `known` are those the person has had more than a little mail with.

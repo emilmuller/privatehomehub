@@ -149,8 +149,11 @@ impl Mail {
         }
         let mut drafts = self.open(reader).await?.drafts().await?;
         if !drafts.is_empty() {
-            let who = self.who(reader).await;
-            drafts.iter_mut().for_each(|draft| who.in_draft(draft));
+            let (who, logos) = (self.who(reader).await, self.store(reader.user).await?.logos().await?);
+            for draft in &mut drafts {
+                who.in_draft(draft);
+                logos.in_draft(draft);
+            }
         }
         Ok(drafts)
     }
@@ -163,6 +166,7 @@ impl Mail {
     async fn shown(&self, reader: Reader, store: &Store, id: Uuid) -> Result<Draft> {
         let mut draft = store.draft(id).await?;
         self.who(reader).await.in_draft(&mut draft);
+        store.logos().await?.in_draft(&mut draft);
         Ok(draft)
     }
 
@@ -229,7 +233,7 @@ impl Mail {
             content.answer = before.answer;
         }
         // Who they are is said again each time, because it can change.
-        content.to.iter_mut().chain(&mut content.cc).chain(&mut content.bcc).for_each(|party| party.known = None);
+        content.to.iter_mut().chain(&mut content.cc).chain(&mut content.bcc).for_each(Party::forget);
         store.change_draft(id, &content, reader.is_assistant).await?;
         if let Some(thread) = row.thread.filter(|_| reader.is_assistant && content.text != before.text) {
             store.note(&[thread], &By::from(reader).did(vec![Did::Drafted])).await?;

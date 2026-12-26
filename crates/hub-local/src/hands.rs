@@ -8,14 +8,17 @@ use std::{
 
 use futures::{StreamExt, future::Either, poll};
 use hub_client::{
-    Error, Worker,
+    Error,
     protocol::{
         ProblemCode,
-        ai::computers::{AboutComputer, Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, Step, Told},
+        ai::computers::{
+            AboutComputer, Ask, COPIES_STAY, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, Step, Told,
+        },
     },
 };
 use hub_python::Python;
 use hub_shell::Runner;
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -32,6 +35,7 @@ use crate::{
     commands::{Commands, Happened},
     folders::Folders,
     history::{History, Trouble},
+    line::Line,
     pages::Pages,
     parcels,
     tools::Tools,
@@ -41,6 +45,8 @@ use crate::{
 const RESTS_AFTER: Duration = Duration::from_secs(10 * 60);
 /// How often to look whether commands in the background still do something.
 const LOOKS_AGAIN: Duration = Duration::from_secs(30);
+/// Between two looks for copies that nobody uses.
+const TIDIES_UP: Duration = Duration::from_secs(60 * 60);
 /// Between two attempts to say how a command is getting on.
 const BEFORE_AGAIN: Duration = Duration::from_secs(2);
 /// Between two attempts to give the hub a result, once it has been away for a while.
@@ -60,7 +66,7 @@ struct Taken {
 
 /// Does what the AI asks this computer for.
 pub struct Hands {
-    worker: Worker,
+    worker: Box<dyn Line>,
     tools: Tools,
     happened: Mutex<Option<mpsc::UnboundedReceiver<Happened>>>,
     /// None if nothing can be written down here. Then a call can begin a second time after a restart.
@@ -80,21 +86,21 @@ pub struct Hands {
 impl Hands {
     /// Without a history nothing can be undone, but everything else works.
     pub fn new(
-        worker: Worker,
+        worker: impl Line,
         folders: Arc<Folders>,
         history: Option<Arc<History>>,
         book: Option<Calls>,
         pages: Pages,
-        python: Python,
+        python: impl Into<Arc<Python>>,
         runner: Runner,
     ) -> Arc<Self> {
         let (tell, happened) = mpsc::unbounded_channel();
         let book = book.map(Arc::new);
         let commands = Commands::new(tell, book.clone());
-        let (python, runner) = (Arc::new(python), Arc::new(runner));
+        let (python, runner) = (python.into(), Arc::new(runner));
         let tools = Tools { folders, history, commands, pages, python, runner, desks: Mutex::default() };
         Arc::new(Self {
-            worker,
+            worker: Box::new(worker),
             tools,
             happened: Mutex::new(Some(happened)),
             book,
@@ -122,6 +128,21 @@ impl Hands {
             () = self.listen() => {}
             () = self.tell(happened) => {}
             () = self.rest() => {}
+            () = self.tidy_up() => {}
+        }
+    }
+
+    /// On the hub itself, copies of what it has would take up its disk.
+    async fn tidy_up(&self) {
+        let folders = &self.tools.folders;
+        if !folders.is_the_hub() {
+            return std::future::pending().await;
+        }
+        loop {
+            let folders = folders.clone();
+            let unused_since = Timestamp::now() - SignedDuration::from_hours(24 * COPIES_STAY);
+            let _ = tokio::task::spawn_blocking(move || folders.delete_copies(unused_since)).await;
+            sleep(TIDIES_UP).await;
         }
     }
 
@@ -167,7 +188,7 @@ impl Hands {
     }
 
     async fn listen(self: &Arc<Self>) {
-        let mut events = std::pin::pin!(self.worker.events());
+        let mut events = self.worker.events();
         loop {
             let event = tokio::select! {
                 event = events.next() => event,
@@ -213,7 +234,7 @@ impl Hands {
 
     /// What somebody asks for from another device, and what the hub needs for the AI.
     async fn answer_from_afar(&self, ask: Ask) -> Result<Value, String> {
-        let (worker, folders) = (&self.worker, &self.tools.folders);
+        let (worker, folders) = (&*self.worker, &self.tools.folders);
         match ask {
             Ask::Fetch { folder, within, name, parcel } => {
                 parcels::fetch(worker, folders, &folder, &within, &name, parcel).await.map(Value::String)

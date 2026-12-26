@@ -127,33 +127,52 @@ impl Agents {
 
 /// Somebody has written down what they want. The AI sets it up right away.
 pub async fn add(account: &Arc<Account>, new: NewTask) -> anyhow::Result<Schedule> {
-    let words = readable(&new.words)?;
+    readable(&new.words)?;
     if let Some(zone) = new.time_zone.filter(|zone| jiff::tz::TimeZone::get(zone).is_ok()) {
         account.set_time_zone(&zone).await?;
     }
-    let title = shortened(&words, 60);
-    let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &Secrecy::Open).await?;
-    let id: Uuid = sqlx::query_scalar(
-        "insert into schedules (conversation_id, title, instructions, words, about, rule, time_zone, enabled, is_ready, own)
-         values ($1, $2, '', $3, $4, $5, $6, false, false, true) returning id",
-    )
-    .bind(talk.shown.id)
-    .bind(&title)
-    .bind(&words)
-    .bind(&new.about)
-    // Nothing counts of this until it is set up.
-    .bind(Json(When::Once(Timestamp::now())))
-    .bind(account.time_zone().await?)
-    .fetch_one(&account.books.pool)
-    .await?;
-    account.changed(TASKS, id);
     let place = match new.about.as_slice() {
         [] => String::new(),
         about => format!("They wrote it where they have only this in front of them: {}.\n", about.join(", ")),
     };
-    let orders = format!("{place}{}", SET_UP.replace("{id}", &id.to_string()));
-    set_up(account, talk.shown.id, id, show::given(&words, &orders)).await?;
+    let id = add_from(account, &new.words, &Given { place: &place, about: &new.about, secrecy: Secrecy::Open }).await?;
     shown(account, id).await
+}
+
+/// Where somebody has written what they want.
+pub struct Given<'a> {
+    /// In words for the AI.
+    pub place: &'a str,
+    /// The kinds of things that it is about.
+    pub about: &'a [String],
+    pub secrecy: Secrecy,
+}
+
+/// The same for what they have written elsewhere. Returns the task.
+pub async fn add_from(account: &Arc<Account>, words: &str, given: &Given<'_>) -> anyhow::Result<Uuid> {
+    let words = readable(words)?;
+    let title = shortened(&words, 60);
+    let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &given.secrecy).await?;
+    let id: Uuid = sqlx::query_scalar(
+        "insert into schedules (conversation_id, title, instructions, words, about, rule, time_zone, private, groups,
+             enabled, is_ready, own)
+         values ($1, $2, '', $3, $4, $5, $6, $7, $8, false, false, true) returning id",
+    )
+    .bind(talk.shown.id)
+    .bind(&title)
+    .bind(&words)
+    .bind(given.about)
+    // Nothing counts of this until it is set up.
+    .bind(Json(When::Once(Timestamp::now())))
+    .bind(account.time_zone().await?)
+    .bind(!given.secrecy.is_open())
+    .bind(given.secrecy.groups())
+    .fetch_one(&account.books.pool)
+    .await?;
+    account.changed(TASKS, id);
+    let orders = format!("{}{}", given.place, SET_UP.replace("{id}", &id.to_string()));
+    set_up(account, talk.shown.id, id, show::given(&words, &orders)).await?;
+    Ok(id)
 }
 
 /// They have changed their words. Until the AI has adapted it, the task goes on as it was, but with the new words.

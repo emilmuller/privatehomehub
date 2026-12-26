@@ -110,7 +110,7 @@ impl Store {
     pub async fn rules(&self) -> Result<Vec<Rule>> {
         let rows: Vec<RuleRow> = sqlx::query_as(
             "select id, mailbox, fits, changes, is_on, task, by_ai, times, last_at from rules
-             where $1::uuid[] is null or mailbox is null or mailbox = any($1) order by made_at",
+             where lost_at is null and ($1::uuid[] is null or mailbox is null or mailbox = any($1)) order by made_at",
         )
         .bind(&self.only)
         .fetch_all(&self.pool)
@@ -163,8 +163,23 @@ impl Store {
         Ok(())
     }
 
-    async fn remove_rules_of(&self, task: Uuid) -> Result<()> {
-        sqlx::query("delete from rules where task = $1").bind(task).execute(&self.pool).await?;
+    /// The tasks that rules belong to, and whether they were gone the last time.
+    async fn tasks_of_rules(&self) -> Result<Vec<(Uuid, bool)>> {
+        let query = "select task, bool_or(lost_at is not null) from rules where task is not null group by task";
+        Ok(sqlx::query_as(query).fetch_all(&self.pool).await?)
+    }
+
+    /// The rules of a task go and come back with it.
+    async fn have_lost(&self, task: Uuid, is_lost: bool) -> Result<()> {
+        let query = "update rules set lost_at = case when $2 then coalesce(lost_at, now()) end where task = $1";
+        sqlx::query(query).bind(task).bind(is_lost).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Nobody can restore their tasks any more.
+    async fn forget_lost_rules(&self) -> Result<()> {
+        let query = "delete from rules where lost_at < now() - make_interval(days => $1)";
+        sqlx::query(query).bind(hub_postgres::trash::KEPT).execute(&self.pool).await?;
         Ok(())
     }
 
@@ -345,28 +360,34 @@ impl Mail {
 
     /// The rules, each as its task is by now.
     pub(crate) async fn rules_in(&self, user: Uuid, store: &Store) -> Result<Vec<Rule>> {
-        let mut rules = store.rules().await?;
-        let tasks: BTreeSet<Uuid> = rules.iter().filter_map(|rule| rule.task).collect();
-        for id in tasks {
-            let task = (self.0.setup.tasks)(user, id).await;
-            let of_it = rules.iter_mut().filter(|rule| rule.task == Some(id));
-            match task {
-                // There was nothing left to do but what the rules do, so they stand on their own from now on.
-                Ok(Some(task)) if task.is_over() => {
-                    store.let_go_of_task(id).await?;
-                    of_it.for_each(|rule| rule.task = None);
-                }
-                Ok(Some(task)) => of_it.for_each(|rule| rule.is_paused = !task.enabled && task.is_ready),
-                Ok(None) => {
-                    store.remove_rules_of(id).await?;
-                    rules.retain(|rule| rule.task != Some(id));
-                }
+        let mut paused = BTreeSet::new();
+        for (id, was_lost) in store.tasks_of_rules().await? {
+            let task = match (self.0.setup.tasks)(user, id).await {
+                Ok(task) => task,
                 // Whether somebody still wants them is not known right now.
                 Err(error) => {
                     tracing::warn!("The rules of a task have to wait: {error:#}");
-                    of_it.for_each(|rule| rule.is_paused = true);
+                    paused.insert(id);
+                    continue;
                 }
+            };
+            if task.is_none() != was_lost {
+                store.have_lost(id, task.is_none()).await?;
             }
+            match task {
+                // There was nothing left to do but what the rules do. If nobody has written down that they want this, there
+                // is nothing that the rules could go away with, so they stand on their own from now on.
+                Some(task) if task.is_over() && task.instruction.is_none() => store.let_go_of_task(id).await?,
+                Some(task) if !task.enabled && task.is_ready && !task.is_over() => {
+                    paused.insert(id);
+                }
+                Some(_) | None => {}
+            }
+        }
+        store.forget_lost_rules().await?;
+        let mut rules = store.rules().await?;
+        for rule in &mut rules {
+            rule.is_paused = rule.task.is_some_and(|task| paused.contains(&task));
         }
         Ok(rules)
     }

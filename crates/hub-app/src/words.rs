@@ -22,6 +22,12 @@ pub fn at(moment: Timestamp) -> String {
     region().at(moment, &ZonedDateTime::now())
 }
 
+/// The same at the start of a line, with the day in words: `Today at 14:05`, or `Tuesday 4 March at 14:05`.
+pub fn when(moment: Timestamp) -> String {
+    let (then, now) = (TimeZone::system().to_datetime(moment), ZonedDateTime::now());
+    format!("{} at {}", day_name(then.date(), now.date()), region().time(then.time()))
+}
+
 /// The same as short as it can be, for lists.
 pub fn short_time(moment: Timestamp, now: &ZonedDateTime) -> String {
     region().shortly(moment, now)

@@ -500,7 +500,7 @@ impl Job for WritePage {
             Some(AppliesTo::Topic(topic)) if topic.is_used() && grows => {
                 let words = input.how_to.iter().map(String::as_str);
                 let words = words.chain(input.steps.iter().filter(is_note).map(|step| step.text.as_str()));
-                notes::may_note(work, topic, &words.collect::<Vec<_>>(), size)?;
+                notes::may_note(work, topic, &words.collect::<Vec<_>>(), size).await?;
             }
             _ => {}
         }

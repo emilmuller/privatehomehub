@@ -11,7 +11,7 @@ use hub_protocol::ai::page::Step;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Mutex, broadcast},
+    sync::{Mutex, broadcast, oneshot},
     task::JoinHandle,
 };
 use url::Url;
@@ -22,8 +22,9 @@ use crate::{
     deed::{Alone, Along, Deed, Plan, Target as Used},
     gate::{Gate, Internet, Reach, is_this_computer},
     keys::Key,
+    passkeys,
     view::{Press, Shown, Sight, Size, View},
-    way_in::{self, Progress, Usher, WayIn},
+    way_in::{self, Helps, Progress, Usher, WayIn},
 };
 
 pub(crate) const SCRIPT: &str = include_str!("page.js");
@@ -51,6 +52,8 @@ pub struct Seen {
 struct Page {
     target: String,
     session: String,
+    /// What says there whether there are passkeys, as the browser calls it.
+    passkeys: String,
 }
 
 /// What a tab belongs to.
@@ -224,15 +227,26 @@ impl Tab {
         &self.sites
     }
 
-    /// Somebody signs in here now. `me` is this tab, and `known` how they did it before.
-    pub(crate) fn lead_in(&mut self, me: Weak<Mutex<Self>>, known: Option<WayIn>, goes: bool) {
+    /// Somebody signs in here now. `me` is this tab, and `known` how they did it before. What it returns says when they
+    /// can begin.
+    pub(crate) fn lead_in(
+        &mut self,
+        me: Weak<Mutex<Self>>,
+        known: Option<WayIn>,
+        helps: Helps,
+    ) -> oneshot::Receiver<()> {
         self.shown.sign_in.send_replace(Progress::ByHand);
-        self.usher = Some(Usher::begin(self.connection.clone(), self.shown.clone(), me, known, goes));
+        let (usher, is_listening) = Usher::begin(self.connection.clone(), self.shown.clone(), me, known, helps);
+        self.usher = Some(usher);
+        is_listening
     }
 
     /// Somebody is signed in now. Returns how they did it, to do the same the next time.
     pub async fn way_in(&mut self) -> Option<WayIn> {
-        self.usher.take()?.end(&self.sites).await
+        let usher = self.usher.take()?;
+        let _ = self.follow().await;
+        let address = self.address().await.ok();
+        usher.end(address.as_ref().map(Url::as_str), &self.sites).await
     }
 
     /// The page in front and the frames in it, as the browser calls them.
@@ -315,15 +329,39 @@ impl Tab {
     async fn attach(&self, target: &str) -> Result<Page> {
         let attach = json!({ "targetId": target, "flatten": true });
         let attached = self.connection.call(None, "Target.attachToTarget", attach).await?;
-        let page = Page { target: target.into(), session: attached["sessionId"].as_str().unwrap_or_default().into() };
-        self.news.lock().await.sessions.insert(page.session.clone());
-        self.connection.call(Some(&page.session), "Page.enable", json!({})).await?;
+        let session = attached["sessionId"].as_str().unwrap_or_default().to_owned();
+        self.news.lock().await.sessions.insert(session.clone());
+        self.connection.call(Some(&session), "Page.enable", json!({})).await?;
+        let passkeys = self.say_passkeys(&session).await?;
+        let page = Page { target: target.into(), session, passkeys };
         if self.reach().this_computer {
             // Whoever makes a page wants to know what goes wrong on it.
             self.connection.call(Some(&page.session), "Runtime.enable", json!({})).await?;
             self.connection.call(Some(&page.session), "Log.enable", json!({})).await?;
         }
         Ok(page)
+    }
+
+    async fn say_passkeys(&self, session: &str) -> Result<String> {
+        let script = passkeys::script(self.shown.has_passkeys.load(Ordering::Relaxed));
+        let first = json!({ "source": script, "runImmediately": true });
+        let first = self.connection.call(Some(session), "Page.addScriptToEvaluateOnNewDocument", first).await?;
+        Ok(first["identifier"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// Whether pages may ask for passkeys from now on, because somebody looks on who can be asked. Only for pages that they
+    /// open next.
+    pub async fn let_passkeys(&mut self, may: bool) -> Result<()> {
+        if self.shown.has_passkeys.swap(may, Ordering::Relaxed) == may {
+            return Ok(());
+        }
+        for at in 0..self.pages.len() {
+            let Page { session, passkeys, .. } = self.pages[at].clone();
+            let old = json!({ "identifier": passkeys });
+            self.connection.call(Some(&session), "Page.removeScriptToEvaluateOnNewDocument", old).await?;
+            self.pages[at].passkeys = self.say_passkeys(&session).await?;
+        }
+        Ok(())
     }
 
     fn front(&self) -> Result<&Page> {
@@ -439,7 +477,7 @@ impl Tab {
         along.before(&deed).await?;
         self.step(step).await?;
         self.rest().await?;
-        self.follow_new_pages().await?;
+        self.follow_new_pages(true).await?;
         along.after(&deed, self).await;
         Ok(())
     }
@@ -703,7 +741,8 @@ impl Tab {
         way_in::is_on(&self.connection, &self.front()?.session, way).await
     }
 
-    async fn follow_new_pages(&mut self) -> Result<()> {
+    /// If it `rests`, a new page is ready afterwards.
+    async fn follow_new_pages(&mut self, rests: bool) -> Result<()> {
         let there = self.targets("page").await?;
         self.pages.retain(|page| there.iter().any(|target| target.id == page.target));
         if let Some(page) = self.pages.last() {
@@ -721,7 +760,9 @@ impl Tab {
                     .await
                     .notes
                     .push("This opened in a new page. Go back to return to the previous one.".into());
-                self.rest().await?;
+                if rests {
+                    self.rest().await?;
+                }
             }
         }
         if self.pages.is_empty() { Err(BrowserError::Gone) } else { Ok(()) }
@@ -733,7 +774,7 @@ impl Tab {
         if there.len() != self.pages.len()
             || !self.pages.iter().all(|page| there.iter().any(|target| target.id == page.target))
         {
-            self.follow_new_pages().await?;
+            self.follow_new_pages(false).await?;
         }
         Ok(())
     }

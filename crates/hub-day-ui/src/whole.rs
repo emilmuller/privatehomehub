@@ -1,12 +1,13 @@
 //! Everything that needs somebody. Home shows it over the page, and it has a window of its own.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, SharedString, Task, Window, div, px,
-};
-use hub_app::{Account, AskHub, Loaded, Section, can_undo, failure, keep_in, online};
+use gpui_kit::{Anchor, AnyElement, App, Context, Entity, EventEmitter, Pixels, SharedString, Task, Window, div, px};
+use hub_app::{AccessChip, Account, AskHub, Fact, Loaded, Section, Seen, can_undo, failure, keep_in, online};
 use hub_chat_ui::levels::Levels;
-use hub_client::protocol::notices::{NOTICES, NoticeKind, WantNotices};
+use hub_client::protocol::{
+    Audience,
+    notices::{NOTICES, NoticeKind, WantNotices},
+};
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Picked, Scrolls, StyledText, Toolbar, head, menu, page_width, screen, smooth,
 };
@@ -87,11 +88,11 @@ impl Whole {
         })
     }
 
-    fn head(&self, cx: &mut Context<Self>) -> Div {
+    fn head(&self, cx: &mut Context<Self>) -> AnyElement {
         let tools = div().flex().flex_none().items_center().children(self.cover(cx)).child(
             Button::icon_only("close", Icon::Close, "Close").on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))),
         );
-        head(TITLE, String::new(), tools, cx)
+        ATTENTION.signed(head(TITLE, String::new(), tools, cx))
     }
 
     /// Says how many private ones there are while they are covered.
@@ -210,9 +211,23 @@ pub const ATTENTION: Section = Section::new("attention", TITLE, Icon::Named("bel
     })
     .into()
 })
+.seen(Seen::Sign(who_sees))
 .about("Everything that needs someone")
 .unlisted()
 .size(460., 620.);
+
+/// What is in the list can be about things that everyone at home sees, but the list itself is for one person.
+fn who_sees(cx: &App) -> AccessChip {
+    let facts = [
+        Fact::new(Icon::Home, "Everyone at home has a list of their own."),
+        Fact::new(
+            Icon::Named("eye-off"),
+            "Private items stay hidden until you show them, in case someone reads along.",
+        ),
+        Fact::in_the_database(),
+    ];
+    AccessChip::for_all_of("attention-seen", Audience::Private, facts, cx)
+}
 
 struct AttentionPage(Entity<Whole>);
 
