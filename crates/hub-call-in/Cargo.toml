@@ -11,6 +11,7 @@ hub-calls.workspace = true
 hub-client.workspace = true
 hub-meet.workspace = true
 hub-relay.workspace = true
+hub-views.workspace = true
 jiff.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true

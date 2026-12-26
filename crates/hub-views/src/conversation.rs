@@ -381,6 +381,17 @@ impl Step {
         self.state == StepState::Failed
     }
 
+    /// Whether there is more to see than its words. In a chat with others, what is behind a step comes only when somebody
+    /// wants to see it.
+    pub fn has_more(&self, is_in_chat: bool) -> bool {
+        let is_known = !(self.input.is_empty()
+            && self.output.is_empty()
+            && self.changes.is_empty()
+            && self.sent.is_empty()
+            && self.record.acts.is_empty());
+        self.kind != StepKind::Thinking && (is_known || (is_in_chat && !self.call.is_empty()))
+    }
+
     /// What it does, or did once it is over.
     pub fn words(&self) -> Arc<str> {
         match self.state {

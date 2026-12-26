@@ -1,12 +1,13 @@
 //! Writing to people, and reading what they wrote in chats that the AI is in as well.
 
 use hub_protocol::ai::{AnswerWatch, Area, Schedule, Watch, When};
+use hub_words::shortened;
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Spot, Work, consent, cut, first_words, is_helper,
+    Failure, Job, Output, Request, Sent, Spot, Work, consent, cut, is_helper,
     open::{Asked, Opened},
     screen,
 };
@@ -66,7 +67,7 @@ fn chat_called(chats: Vec<SharedChat>, name: &str) -> Result<Option<SharedChat>,
 fn list(chats: &[SharedChat]) -> String {
     let lines = chats.iter().map(|chat| {
         let who = if chat.is_group { format!("with {}", chat.others.join(", ")) } else { "just the two".into() };
-        let last = chat.lines.last().map(|line| format!(", last: {}: {}", line.name, first_words(&line.text, 80)));
+        let last = chat.lines.last().map(|line| format!(", last: {}: {}", line.name, shortened(&line.text, 80)));
         format!("- “{}” ({who}){}", chat.title, last.unwrap_or_default())
     });
     lines.collect::<Vec<_>>().join("\n")
@@ -194,7 +195,7 @@ impl Job for SendMessage {
 
     fn title(input: &Self::Input) -> String {
         let does = if input.answer.is_some() { "Asking" } else { "Telling" };
-        format!("{does} {}: {}", input.to, first_words(&input.text, 80))
+        format!("{does} {}: {}", input.to, shortened(&input.text, 80))
     }
 
     fn is_offered(talk: &Talk) -> bool {
@@ -237,7 +238,7 @@ impl Job for SendMessage {
         Ok(match way(work, &input.to)? {
             Way::Chat(chat) if chat.has_guests => {
                 let to = format!("The chat “{}”, with people from other homes", chat.title);
-                vec![Sent { to, what: format!("Message: {}", first_words(&input.text, 500)) }]
+                vec![Sent { to, what: format!("Message: {}", shortened(&input.text, 500)) }]
             }
             Way::Chat(_) | Way::Assistant(_) => vec![],
         })

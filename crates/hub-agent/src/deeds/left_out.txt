@@ -4,7 +4,6 @@ feature decides here how the AI can use it: with a deed, with a tool, or not at 
 # With the tool agenda
 POST /calendar/agenda
 GET /calendar/events/{id}
-POST /calendar/preview
 GET /calendar/search
 GET /day
 

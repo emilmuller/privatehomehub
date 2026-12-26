@@ -7,7 +7,6 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-anyhow.workspace = true
 axum.workspace = true
 blake3.workspace = true
 hub-changes.workspace = true
@@ -16,6 +15,7 @@ hub-live.workspace = true
 hub-postgres.workspace = true
 hub-protocol.workspace = true
 hub-web.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true
 serde.workspace = true

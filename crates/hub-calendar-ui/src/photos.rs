@@ -8,21 +8,21 @@ use gpui_kit::{
     AnyElement, Context, FontWeight, Role, SharedString, Window, black, div, linear_color_stop, linear_gradient, px,
     transparent_black, white,
 };
-use hub_app::{Account, failure, online, words::length};
-use hub_client::{
-    Error, Session,
-    protocol::{
-        WallPhoto,
-        calendar::{AgendaRequest, Look, Occurrence},
-    },
+use hub_app::{
+    Account, failure, online,
+    words::{length, many},
 };
+use hub_client::{Error, Session, protocol::WallPhoto};
 use hub_files_ui::{show_photos, show_together};
 use hub_ui::{ActiveStyle, Icon, Style, StyledText};
-use hub_views::collage::{Fill, arrange};
+use hub_views::{
+    calendar::page::DayPhotos,
+    collage::{Fill, arrange},
+};
 use jiff::civil::Date;
 use uuid::Uuid;
 
-use crate::{layout, page::CalendarPage, words};
+use crate::page::CalendarPage;
 
 const RADIUS: f32 = 6.;
 const GAP: f32 = 4.;
@@ -33,71 +33,25 @@ const ROOM_FOR_ICON: f32 = 64.;
 /// The small previews are this long.
 const SMALL: f32 = 560.;
 
-/// The photos of one day, from all calendars with photos that are shown.
-pub struct DayPhotos {
-    /// The best ones first.
-    pub best: Vec<WallPhoto>,
-    pub count: u32,
+fn in_words(photos: &DayPhotos, day: Date) -> SharedString {
+    format!("{}, {}", many(photos.count as usize, "photo", "photos"), day.strftime("%-d %B %Y")).into()
 }
 
-impl DayPhotos {
-    fn words(&self, day: Date) -> SharedString {
-        let day = day.strftime("%-d %B %Y");
-        let many = if self.count == 1 { "1 photo".into() } else { format!("{} photos", self.count) };
-        format!("{many}, {day}").into()
-    }
-
-    fn all_in_words(&self) -> SharedString {
-        format!("Show all {} photos", self.count).into()
-    }
-}
-
-fn of<'a>(occurrence: &'a Occurrence, page: &CalendarPage, day: Date) -> Option<(&'a Vec<WallPhoto>, u32)> {
-    let Look::Photos { photos, count } = &occurrence.look else { return None };
-    (layout::days(occurrence, &page.zone).0 == day).then_some((photos, *count))
+fn all_in_words(photos: &DayPhotos) -> SharedString {
+    format!("Show all {}", many(photos.count as usize, "photo", "photos")).into()
 }
 
 impl CalendarPage {
     pub fn photos(&self, day: Date) -> Option<DayPhotos> {
-        let mut found: Vec<_> = self.occurrences.iter().filter_map(|it| Some((it, of(it, self, day)?))).collect();
-        if found.is_empty() {
-            return None;
-        }
-        let shown = self.shown();
-        found.retain(|(it, _)| shown.contains(&it.calendar));
-        // An album and all photos can have the same ones. Whoever has more has most likely all of them.
-        let count = found.iter().map(|(_, (_, count))| *count).max()?;
-        let mut best: Vec<WallPhoto> = Vec::new();
-        for (_, (photos, _)) in found {
-            for photo in photos {
-                if best.iter().all(|known| known.id != photo.id) {
-                    best.push(photo.clone());
-                }
-            }
-        }
-        (!best.is_empty()).then_some(DayPhotos { count: count.max(best.len() as u32), best })
+        self.on_page().photos(day, &self.zone)
     }
 
     /// Asks for all photos of a day, in the order they were taken.
     fn all_photos(&self, day: Date) -> impl Fn(Session) -> Asking + Clone + use<> {
-        let shown = self.shown();
-        let calendars = self.occurrences.iter().filter(|it| of(it, self, day).is_some()).map(|it| it.calendar);
-        let calendars: Vec<Uuid> = calendars.filter(|calendar| shown.contains(calendar)).collect();
-        let request =
-            AgendaRequest { from: day, to: words::days_after(day, 1), time_zone: hub_client::time_zone(), calendars };
+        let calendars = self.on_page().with_photos(day, &self.zone);
         move |session| {
-            let request = request.clone();
-            Box::pin(async move {
-                let mut photos: Vec<WallPhoto> = Vec::new();
-                for occurrence in session.agenda(&request).await?.occurrences {
-                    if let Look::Photos { photos: found, .. } = occurrence.look {
-                        photos.extend(found);
-                    }
-                }
-                photos.sort_by_key(|photo| (photo.taken_at, photo.id));
-                photos.dedup_by_key(|photo| photo.id);
-                Ok(photos)
-            })
+            let calendars = calendars.clone();
+            Box::pin(async move { session.photos_on(day, calendars).await })
         }
     }
 
@@ -179,7 +133,7 @@ fn more(
     cx: &mut Context<CalendarPage>,
 ) -> Option<AnyElement> {
     let more = (photos.count as usize).checked_sub(in_view).filter(|more| *more > 0)?;
-    let words = photos.all_in_words();
+    let words = all_in_words(&photos);
     let tip = words.clone();
     let sign = sign(Icon::Photos, format!("+{more}"), size, &cx.style())
         .right(px(6.))
@@ -243,7 +197,7 @@ pub fn collage(
     let tiles = arrange(&shapes, width, height, fill);
     let end = tiles.iter().map(|tile| tile.left + tile.width).fold(0., f32::max);
     let more = more(day, photos, tiles.len(), (end, height), cx);
-    let words = photos.words(day);
+    let words = in_words(&photos, day);
     let tiles = tiles.into_iter().map(|tile| {
         let photo = &photos.best[tile.index];
         let size = (tile.width, tile.height);
@@ -268,7 +222,7 @@ pub fn beside(
 ) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
-    let words = photos.words(day);
+    let words = in_words(&photos, day);
     let tip = words.clone();
     let photo = one(page, day, &photos.best[0], (22., 22.), words, window, cx)
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
@@ -282,7 +236,7 @@ pub fn beside(
         photo.child(div().id("all").absolute().inset_0().on_click(all))
     };
     let number = (with_number && photos.count > 1).then(|| {
-        let words = photos.all_in_words();
+        let words = all_in_words(&photos);
         let tip = words.clone();
         div()
             .id(SharedString::from(format!("more-photos-{day}")))
@@ -385,7 +339,7 @@ pub fn strip(
     photos.best.sort_by_key(|photo| (photo.taken_at, photo.id));
     let last = photos.best.last().map_or(0., &wide);
     let more = more(day, &photos, photos.best.len(), (last, height), cx);
-    let words = photos.words(day);
+    let words = in_words(&photos, day);
     let cells = photos
         .best
         .iter()

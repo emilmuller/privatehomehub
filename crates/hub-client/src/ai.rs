@@ -249,7 +249,7 @@ impl Ai {
 
     pub async fn say(&self, conversation: Uuid, text: &str) -> Result<Queued, Error> {
         let content = vec![Content::Text { text: text.into() }];
-        let time_zone = jiff::tz::TimeZone::system().iana_name().map(str::to_owned);
+        let time_zone = Some(time_zone());
         self.send(conversation, &NewMessage { content, time_zone, ..Default::default() }).await
     }
 

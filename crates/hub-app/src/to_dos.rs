@@ -15,7 +15,7 @@ use hub_client::{
     Session,
     protocol::{
         Audience,
-        notices::{Thing, ThingKind},
+        notices::Thing,
         to_dos::{ListKind, Listed, NewTask, Source, TaskList},
     },
 };
@@ -23,6 +23,7 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Colors, DateField, Field, FormGroup, Icon, Kind, Link, LongField, Notice,
     Picked, StyledText, Tick, Tone, close_dialog, date_state, dialog_buttons, form_words, open_dialog,
 };
+use hub_views::kinds::source_in_words;
 use hub_words::{Urgency, due};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -142,7 +143,7 @@ impl Render for TaskForm {
             // The hub keeps the way back to itself then.
             match self.task.source.as_ref().filter(|source| source.audience != list.audience) {
                 Some(source) => {
-                    format!("{who} Only you can see the link to {}.", in_a_sentence(source.thing.kind)).into()
+                    format!("{who} Only you can see the link to {}.", source_in_words(source.thing.kind)).into()
                 }
                 None => who,
             }
@@ -154,20 +155,6 @@ impl Render for TaskForm {
             .children(self.choice(cx).map(|choice| div().child(choice).children(who_sees)))
             .children(self.who(cx))
             .child(LongField::new(&self.notes, "Notes").height(px(70.)))
-    }
-}
-
-/// What a task is about, in a sentence.
-fn in_a_sentence(kind: ThingKind) -> &'static str {
-    match kind {
-        ThingKind::Mail => "the email",
-        ThingKind::Paper => "the letter",
-        ThingKind::Event => "the event",
-        ThingKind::File => "the file",
-        ThingKind::Conversation => "the message",
-        ThingKind::Chat => "the chat",
-        ThingKind::Person => "the page",
-        _ => "where it's from",
     }
 }
 

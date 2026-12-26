@@ -1,5 +1,6 @@
 //! What kind of thing something is, in words.
 
+use hub_protocol::notices::ThingKind;
 use hub_words::capital;
 
 /// What it is, for a label. The assistant gives its tables names such as `school_trips`.
@@ -17,4 +18,18 @@ pub fn kind_in_words(kind: &str) -> String {
 pub fn places_in_words<'a>(kind: &str, within: &'a str) -> impl Iterator<Item = &'a str> {
     let kind = kind.replace('_', " ");
     within.split(", ").filter(move |one| !one.is_empty() && !one.eq_ignore_ascii_case(&kind))
+}
+
+/// What a task is about, in a sentence.
+pub fn source_in_words(kind: ThingKind) -> &'static str {
+    match kind {
+        ThingKind::Mail => "the email",
+        ThingKind::Paper => "the letter",
+        ThingKind::Event => "the event",
+        ThingKind::File => "the file",
+        ThingKind::Conversation => "the message",
+        ThingKind::Chat => "the chat",
+        ThingKind::Person => "the page",
+        _ => "where it's from",
+    }
 }

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use hub_protocol::Audience;
+use hub_words::cut;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -95,11 +96,7 @@ fn said(value: &Value, names: &HashMap<Uuid, String>) -> Option<String> {
             all.collect::<Vec<_>>().join(", ")
         }
     };
-    match words.char_indices().nth(LONGEST) {
-        _ if words.is_empty() => None,
-        Some((end, _)) => Some(format!("{}…", &words[..end])),
-        None => Some(words),
-    }
+    (!words.is_empty()).then(|| cut(&words, LONGEST))
 }
 
 #[cfg(test)]

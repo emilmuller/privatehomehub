@@ -24,7 +24,7 @@ use hub_client::{
     Session,
     protocol::{
         Audience,
-        contacts::{Contact, Contacts, ImportContacts, ImportedContacts},
+        contacts::{Contact, Contacts, ImportContacts},
         homes::CONTACTS,
         search::Named,
         wiki::WikiCard,
@@ -38,6 +38,7 @@ use hub_ui::{
     list_room, list_title, main_row, menu, motion::Appears, on_page, open_menu, page_width, pt, screen, screen_about,
     shortcut, side, smooth, with_bar,
 };
+use hub_views::people::{imported, relation};
 use uuid::Uuid;
 
 use super::{
@@ -184,7 +185,7 @@ impl ContactsPage {
             let _ = this.update(cx, |this, cx| {
                 this.is_importing = false;
                 match answer {
-                    Ok(counts) => this.imported = Some(what_came(counts).into()),
+                    Ok(counts) => this.imported = Some(imported(counts).into()),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
@@ -199,7 +200,7 @@ impl ContactsPage {
         let words = self.search.read(cx).value().trim().to_lowercase();
         let Some(all) = self.all.ready() else { return Vec::new() };
         let fits = |contact: &&Contact| {
-            let relation = ways::relation(contact.id, all).unwrap_or_default();
+            let relation = relation(contact.id, all).unwrap_or_default();
             relation.to_lowercase().contains(&words) || contact.words().to_lowercase().contains(&words)
         };
         all.contacts.iter().filter(fits).cloned().collect()
@@ -530,7 +531,7 @@ impl ContactsPage {
 
     /// What somebody is to whoever looks.
     fn relation(&self, contact: Uuid) -> Option<String> {
-        ways::relation(contact, self.all.ready()?)
+        relation(contact, self.all.ready()?)
     }
 
     /// Everything about one of them.
@@ -618,13 +619,6 @@ impl ContactsPage {
 
 fn picture(contact: &Contact, size: f32) -> Avatar {
     Avatar::new(contact.name.clone()).of(contact.id).size(px(size))
-}
-
-fn what_came(ImportedContacts { added, updated, known }: ImportedContacts) -> String {
-    let some = [(added, "added"), (updated, "updated"), (known, "unchanged")];
-    let some = some.into_iter().filter(|(number, _)| *number > 0);
-    let words: Vec<_> = some.map(|(number, what)| format!("{number} {what}")).collect();
-    format!("Contacts imported: {}", words.join(", "))
 }
 
 fn add_button() -> Button {

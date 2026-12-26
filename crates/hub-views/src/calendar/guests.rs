@@ -2,7 +2,7 @@
 
 use hub_protocol::{
     Audience,
-    calendar::Guest,
+    calendar::{Guest, Reply},
     contacts::Contact,
     mail::{Changed, EventGuest, GuestList, Mailbox, News, TellGuests},
 };
@@ -297,6 +297,16 @@ pub fn not_known(lists: &[GuestList], is_one: bool) -> String {
     let is_moved = lists.iter().any(|list| list.changed.contains(&Changed::Time));
     let what = if is_moved { "the new time" } else { "about the changes" };
     format!("{} know {what}", if is_one { "doesn't" } else { "don't" })
+}
+
+/// Whether somebody comes, for beside their name.
+pub fn said(reply: Reply) -> &'static str {
+    match reply {
+        Reply::Yes => "Coming",
+        Reply::Maybe => "Might come",
+        Reply::No => "Can't come",
+        Reply::Waiting => "No reply yet",
+    }
 }
 
 #[cfg(test)]

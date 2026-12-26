@@ -17,7 +17,7 @@ use hub_protocol::{
     wiki_data::{LiveBlock, live_values},
 };
 use hub_screens::{Asked, Broken, OnPage, Reach, ScreenError, Viewer, Watch};
-use hub_words::listed;
+use hub_words::{listed, shortened};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
@@ -25,7 +25,7 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use super::{
     Exactly, Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
     elsewhere::{Elsewhere, Reached},
-    first_words, news, reaching_homes, screen, sharing,
+    news, reaching_homes, screen, sharing,
 };
 use crate::{
     account::Space,
@@ -229,7 +229,7 @@ impl Job for ChangeData {
 
     fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
         let shape = input.statements.iter().find(|statement| !undo::can_undo(statement))?;
-        Some(format!("Only rows and new tables can be undone, and not “{}”", first_words(shape, 60)))
+        Some(format!("Only rows and new tables can be undone, and not “{}”", shortened(shape, 60)))
     }
 
     fn title(input: &Self::Input) -> String {
@@ -483,7 +483,7 @@ async fn try_out(work: &Work, place: Audience, statements: &[String]) -> Result<
     for statement in statements {
         check(statement)?;
         if !undo::can_undo(statement) {
-            return Err(Failure(format!("{ONLY_ROWS}, and not “{}”", first_words(statement, 60))));
+            return Err(Failure(format!("{ONLY_ROWS}, and not “{}”", shortened(statement, 60))));
         }
     }
     let home = work.account.space(place).await?.home;
