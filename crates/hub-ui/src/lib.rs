@@ -123,10 +123,11 @@ pub use frame::{
     window_menu_arrow, window_menu_button,
 };
 pub use glass::{
-    FLOATING_SHADOW, Glass, OnGlass, Touch, floating_sheet, glass, is_glass, pane, paper, raised, sheet, well,
+    FLOATING_SHADOW, Glass, OnGlass, Touch, capsule, clear_glass, floating_sheet, glass, is_glass, pane, paper, raised,
+    sheet, well,
 };
 pub use glide::{glides, takes_steps};
-pub use ground::ground;
+pub use ground::{ground, ground_for};
 pub use home_tile::{HomeTile, TILE_RADIUS, large_number, tile_figure, tile_icon, tile_name, tile_picture, tile_row};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
@@ -182,7 +183,7 @@ pub use window::{
     let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
     see_through, set_title, take_clicks_in, window_buttons, window_options,
 };
-pub use window_glass::{Transparency, can_see_through_windows, edge_light, page_fill, remember_glass_in};
+pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in, window_line};
 pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
 
 use gpui_kit::App;

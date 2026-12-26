@@ -31,7 +31,7 @@ use hub_files_ui::PhotoOfTheDay;
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, glass, has_scene, high, mark,
+    ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, clear_glass, has_scene, high, mark,
     motion::{ARRIVE, GLIDE, Rise},
     over_photo, paper, raised, shelf, stand,
 };
@@ -54,7 +54,7 @@ const NARROW: Pixels = px(620.);
 /// The page and the bar get as wide as this. In a wider window they stand in the middle.
 const WIDEST: Pixels = px(1480.);
 /// Between two panes.
-const GAP: Pixels = px(12.);
+const GAP: Pixels = px(16.);
 /// How high all of them are: three rows of two lines each.
 const PANE: f32 = 188.;
 /// How high the top of the window is.
@@ -262,7 +262,6 @@ impl Home {
         let panes = Pane::of(there.into_iter().filter(|placed| !self.is_dangerous(placed, cx)).collect());
         let wide: Vec<_> = panes.iter().map(Pane::wide).collect();
         let places = stand(&wide, room, high(PANE), GAP);
-        let whole = places.iter().map(|place| place.bottom()).max().unwrap_or_default();
         let mut row = shelf("things").from_bottom(self.is_on_picture).leaves(|cx| ground(TILE_RADIUS, false, cx));
         for (pane, place) in panes.iter().zip(places) {
             let content = self.pane(pane, place.size, window, cx);
@@ -380,7 +379,7 @@ impl Render for Home {
 fn ground(radius: Pixels, is_thick: bool, cx: &App) -> AnyElement {
     match cx.style().on_photo {
         _ if is_thick => raised(radius).into_any_element(),
-        true => glass(radius).thick(0.).high(0.).into_any_element(),
+        true => clear_glass(radius).into_any_element(),
         false => paper(radius).into_any_element(),
     }
 }

@@ -1,5 +1,6 @@
 // Glass over what a window has drawn so far. What is behind is made smaller and smaller, and the glass looks at the size
-// that is as soft as it should be. Its edge is round, and bends and reflects light the way real glass of that shape does.
+// that is as soft as it should be. Its edge is round and bends light the way real glass of that shape does. How much of
+// what there is has been measured on macOS 27.
 //
 // `glass.hlsl` is made from this file, see `examples/translate.rs`.
 
@@ -20,8 +21,8 @@ struct Pane {
     // How much of red, green and blue the frosted part lets through, and what the light that it holds back becomes, from 0
     // for black to 1 for white.
     through: vec4f,
-    // How wide the round edge is, how much higher the middle is than the edge, how thick the edge itself is, and how much
-    // it shines.
+    // How wide the round edge is, how far it moves light where it is half as steep as it can be, nothing, and how much it
+    // shines.
     edge: vec4f,
     // How far down the shadow falls, how soft and how dark it is, and how dark the line around the glass.
     shadow: vec4f,
@@ -29,8 +30,8 @@ struct Pane {
     light: vec4f,
     // The colour of that light, and how much there is of all of this.
     glow: vec4f,
-    // Pixels for each unit of length, what is behind it (0 for the window, 1 for nothing, 2 for the screen), how much more
-    // it slows down blue light than red, and how much of the sky it reflects.
+    // Pixels for each unit of length, what is behind it (0 for the window, 1 for nothing), how much more it bends blue
+    // light than red, and how dark the line at its sides is.
     unit: vec4f,
     // How large the window is, and the picture that the halves are made from.
     room: vec4f,
@@ -219,51 +220,12 @@ fn grain(place: vec2f) -> f32 {
     return (fract(52.9829189 * fract(dot(place, vec2f(0.06711056, 0.00583715)))) - 0.5) / 255.0;
 }
 
-// How steep the glass is this far from its edge, from 0 to 1 across the round part, and how high it is there. Its outline
-// is a superellipse, which is flat in the middle and gets round so softly that nobody sees where that begins. That is
-// what light shines on.
-fn surface(x: f32) -> vec2f {
-    let left = 1.0 - clamp(x, 0.004, 1.0);
-    let squared = left * left;
-    let round = 1.0 - squared * squared;
-    let steep = pane.edge.y / pane.edge.x * left * squared * pow(round, -0.75);
-    return vec2f(steep, pane.edge.z + pane.edge.y * pow(round, 0.25));
-}
-
-// The same for the light that comes through, on a parabola. The other one begins upright and would show what is behind it
-// upside down there. The same as `Edge::bend`.
-fn lens_of(x: f32) -> vec2f {
-    let left = 1.0 - clamp(x, 0.0, 1.0);
-    return vec2f(2.0 * pane.edge.y / pane.edge.x * left, pane.edge.z + pane.edge.y * (1.0 - left * left));
-}
-
-// How far light that falls straight on glass of this shape is moved until it has come through, by the law of Snell. The
-// glass slows it down by `index`.
-fn bend(shape: vec2f, index: f32) -> f32 {
-    let level = inverseSqrt(1.0 + shape.x * shape.x);
-    let tilted = shape.x * level;
-    let inside = tilted / index;
-    let onward = sqrt(1.0 - inside * inside);
-    return shape.y * (tilted * onward - level * inside) / (level * onward + tilted * inside);
-}
-
-const INDEX: f32 = 1.5;
-
-// What a round edge reflects of what is above the window: a wide bright sky over its upper end, and one lamp. The lamp
-// stands still, so what shines on a pane changes with where that is.
-fn reflected(normal: vec3f, place: vec2f) -> vec2f {
-    // Glass reflects the more, the flatter one looks at it.
-    let glancing = 1.0 - normal.z;
-    let squared = glancing * glancing;
-    let share = 0.04 + 0.96 * squared * squared * glancing;
-    // Where somebody who looks straight at the window sees that light come from.
-    let came_from = 2.0 * normal.z * normal - vec3f(0.0, 0.0, 1.0);
-    let sky = smoothstep(-0.35, 1.0, -came_from.y) + 0.22 * smoothstep(0.2, 1.0, came_from.y);
-    let size = max(pane.room.x, pane.room.y);
-    let lamp = normalize(vec3f(vec2f(0.38, -0.2) * pane.room.xy - place, 0.55 * size));
-    let half_way = normalize(lamp + vec3f(0.0, 0.0, 1.0));
-    let spark = pow(max(dot(normal, half_way), 0.0), 90.0);
-    return vec2f(share * sky, spark);
+// How steep the glass is this far from its edge, from 0 to 1 across the round part, whose outline is a quarter of a circle.
+// Light that falls straight on it is moved by that many times `pane.edge.y`. Close to the edge that is so far that one sees
+// what is behind the middle there, upside down.
+fn steep(x: f32) -> f32 {
+    let left = 1.0 - clamp(x, 0.06, 1.0);
+    return left / sqrt(1.0 - left * left);
 }
 
 @fragment
@@ -282,8 +244,10 @@ fn glass(in: Corner) -> @location(0) vec4f {
             let near = edge_of(at - vec2f(0.0, u), middle, pane.corners).x;
             dark = pane.shadow.z * max(shade(below, pane.shadow.y), 0.55 * shade(near, 2.5 * u));
         }
-        let line = clamp(0.5 + u - shape.x, 0.0, 1.0);
-        dark = max(dark, pane.shadow.w * line);
+        // Nothing sets the sides off from what is next to them, because light falls only on what is above and below.
+        let line = clamp(0.5 + max(0.5 * u, 1.0) - shape.x, 0.0, 1.0);
+        let sides = pane.unit.w * pow(abs(shape.y), 16.0);
+        dark = max(dark, max(pane.shadow.w, sides) * line);
     }
     dark *= 1.0 - inside;
     if (inside <= 0.0) {
@@ -291,26 +255,18 @@ fn glass(in: Corner) -> @location(0) vec4f {
     }
 
     // The round part has rounder corners than the glass where those are sharp, so that nothing breaks along the diagonal.
-    let width = clamp(pane.edge.x, 0.001, min(middle.x, middle.y));
+    // It is narrower on something small.
+    let width = clamp(pane.edge.x, 0.001, 0.4 * min(middle.x, middle.y));
     let lens = edge_of(at, middle, max(pane.corners, vec4f(width)));
-    let dome = surface(-lens.x / width);
     var color = pane.tint.rgb;
     var covered = pane.tint.a;
-    // Only the flat part is frosted and has a tone. The edge is clear, so that one sees how it bends light, and no words
-    // stand there.
-    let frosted = smoothstep(0.08, 0.72, -lens.x / width);
-    let toned = pane.tint.a * mix(0.3, 1.0, frosted);
-    if (pane.unit.y > 1.5) {
-        covered = toned;
-    }
     if (pane.unit.y < 0.5) {
-        let curve = lens_of(-lens.x / width);
-        let bent = bend(curve, INDEX);
-        let halved = pane.tone.w * frosted;
+        let bent = pane.edge.y * (width / pane.edge.x) * steep(-lens.x / width);
+        let halved = pane.tone.w;
         var seen = behind(in.place - lens.yz * bent, halved);
         if (pane.unit.z > 0.0 && bent > 0.5 * u) {
-            seen.r = behind(in.place - lens.yz * bend(curve, INDEX - 0.5 * pane.unit.z), halved).r;
-            seen.b = behind(in.place - lens.yz * bend(curve, INDEX + 0.5 * pane.unit.z), halved).b;
+            seen.r = behind(in.place - lens.yz * bent * (1.0 - 0.5 * pane.unit.z), halved).r;
+            seen.b = behind(in.place - lens.yz * bent * (1.0 + 0.5 * pane.unit.z), halved).b;
         }
 
         // Where the window has nothing, the ground is behind the glass.
@@ -319,19 +275,19 @@ fn glass(in: Corner) -> @location(0) vec4f {
         color = (seen.rgb + to_light(pane.ground.rgb) * ground) / max(there, 0.0001);
         color = to_screen(color);
         let grey = dot(color, LUMINANCE);
-        let through = mix(pane.through.w, grey, pane.tone.z) + (color - grey) * pane.through.rgb;
-        color = mix(color, clamp(through, vec3f(0.0), vec3f(1.0)), frosted);
-        color = to_light(mix(color, pane.tint.rgb, toned));
-        color = to_screen(mix(color, calm(color, pane.tone.x, pane.tone.y), mix(0.35, 1.0, frosted)));
-        covered = there + toned * (1.0 - there);
+        color = mix(pane.through.w, grey, pane.tone.z) + (color - grey) * pane.through.rgb;
+        color = to_light(mix(clamp(color, vec3f(0.0), vec3f(1.0)), pane.tint.rgb, pane.tint.a));
+        color = to_screen(calm(color, pane.tone.x, pane.tone.y));
+        covered = there + pane.tint.a * (1.0 - there);
     }
 
-    let level = inverseSqrt(1.0 + dome.x * dome.x);
-    let shines = reflected(vec3f(lens.yz * dome.x * level, level), in.place);
-    // The very edge is cut, and that thin line catches light from above and from below.
-    let rim = 1.0 - smoothstep(0.55 * u, 1.75 * u, -shape.x);
-    let cut = 0.24 + 0.76 * pow(max(-shape.z, 0.0), 1.5) + 0.34 * pow(max(shape.z, 0.0), 2.0);
-    let bright = clamp(pane.edge.w * (0.9 * rim * cut + pane.unit.w * shines.x + 0.34 * shines.y), 0.0, 1.0);
+    // The very edge catches light that comes from above and from below: a thin line that makes the glass brighter, and a
+    // little of that further in. There is none at the sides.
+    let inward = -shape.x / u;
+    let rim = 1.0 - smoothstep(0.3, 1.1, inward);
+    let caught = pane.edge.w * shape.z * shape.z * select(1.0, 0.8, shape.z > 0.0);
+    let gain = caught * (0.45 * rim + 0.13 * exp(-max(inward, 0.0) / 3.0));
+    color = min(color * (1.0 + gain) + 0.05 * gain, vec3f(1.0));
 
     // The light under the pointer. It is brightest on the edge, which it makes shine.
     let far = length(in.place - pane.place.xy - pane.light.xy) / max(pane.light.z, 0.001);
@@ -341,7 +297,6 @@ fn glass(in: Corner) -> @location(0) vec4f {
     // Each lies on the one before, and colours are multiplied with their alpha.
     var over = vec4f((color + grain(in.place)) * covered, covered);
     over = over * (1.0 - glow) + vec4f(pane.glow.rgb, 1.0) * glow;
-    over = over * (1.0 - bright) + vec4f(bright);
     let body = over.a * inside;
     return vec4f(clamp(over.rgb, vec3f(0.0), vec3f(over.a)) * inside, body + dark * (1.0 - body)) * pane.glow.a;
 }

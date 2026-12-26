@@ -35,6 +35,9 @@ pub struct Glass {
     touch: Option<Touch>,
 }
 
+/// The edge of all glass, which gets narrower where that is small. Measured on a widget of macOS 27.
+const EDGE: Edge = Edge { width: 16., bends: 20., apart: 0.06, shine: 1. };
+
 /// Where somebody touches the glass, from its upper left corner, and how much, from 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Touch {
@@ -45,6 +48,17 @@ pub struct Touch {
 /// A pane with corners this round.
 pub fn glass(radius: impl Into<Pixels>) -> Glass {
     Glass { corners: Corners::all(radius.into()), thickness: 0.5, height: 1., tint: None, is_clear: false, touch: None }
+}
+
+/// The clearest there is, for what lies on a photo: one recognizes what is behind it, and its edge bends that like a thick
+/// lens. As the Dock and the widgets of macOS.
+pub fn clear_glass(radius: impl Into<Pixels>) -> Glass {
+    glass(radius).thick(0.).high(0.)
+}
+
+/// For buttons that float over a page, such as those of a toolbar. What belongs together shares one.
+pub fn capsule(radius: impl Into<Pixels>) -> Glass {
+    glass(radius).thick(0.3).high(0.3)
 }
 
 impl Glass {
@@ -90,10 +104,14 @@ impl Glass {
     /// What the renderer needs to know, on a screen with this many pixels for each of ours.
     fn material(&self, unit: f32, style: &Style) -> hub_glass::Glass {
         let c = &style.colors;
-        let between = |thin: f32, thick: f32| thin + (thick - thin) * self.thickness;
+        let thick = self.thickness;
+        // The numbers are from macOS 27. There, 0 is the Dock, 0.3 a button in a toolbar, and 0.7 a menu.
+        let between = |thin: f32, whole: f32| thin + (whole - thin) * thick;
+        // From the clearest glass to that of buttons a lot changes, and not much after that.
+        let clear = (1. - thick / 0.3).max(0.);
         // White and black ones have to do with what is behind them, so they are a little like the page.
         let ground = Hsla { a: 1., ..c.flyout };
-        let share = if self.is_clear { 0.06 } else { between(0.3, 0.7) };
+        let share = if self.is_clear { 0.06 } else { between(0.2, 0.75) * (1. - clear) };
         let tint = match self.tint {
             // As much color as was asked for, whatever is behind.
             Some(tint) => blend(ground, Hsla { a: 1., ..tint }, tint.a).opacity(share + (1. - share) * tint.a * 0.7),
@@ -103,23 +121,19 @@ impl Glass {
         let range = match (self.is_clear, self.tint.is_some(), style.dark) {
             (true, ..) => Range::Whole,
             // Its words have a color of their own, that goes with the tint.
-            (_, true, true) => Range::AtMost(between(0.12, 0.1)),
+            (_, true, true) => Range::AtMost(0.1),
             (_, true, false) => Range::Whole,
-            (_, false, true) => Range::AtMost(between(0.07, 0.045)),
-            (_, false, false) => Range::AtLeast(between(0.7, 0.82)),
+            (_, false, true) => Range::AtMost(between(0.095, 0.03).max(0.045)),
+            (_, false, false) => Range::AtLeast(between(0.4, 1.1).min(0.8)),
         };
         let corners = self.corners.map(|corner| corner.as_f32() * unit);
-        let roundest = self.corners.max().as_f32();
-        let bevel = if self.is_clear { roundest * 0.8 } else { (4. + roundest * 0.7).min(16.) };
-        // A lens bends more than a pane that has words on it.
-        let height = if self.is_clear { bevel * 1.6 } else { bevel };
-        let edge = Edge {
-            width: bevel,
-            height,
-            base: bevel * 0.6,
-            apart: 0.05,
-            shine: if style.dark { 0.75 } else { 0.95 },
-            sky: 0.6,
+        let through = match self.is_clear {
+            true => Through::vivid(1.05),
+            false => Through {
+                light: 0.42 + 0.31 * clear,
+                color: [0.95 + 0.4 * clear; 3],
+                toward: if style.dark { 0.1 + 0.2 * clear } else { 1. - 0.45 * clear },
+            },
         };
         let light = match self.touch {
             Some(Touch { at, much }) => Light {
@@ -134,13 +148,14 @@ impl Glass {
             behind: Behind::Drawn,
             unit,
             corners: [corners.top_left, corners.top_right, corners.bottom_right, corners.bottom_left],
-            blur: if self.is_clear { 0. } else { between(5., 24.) * unit },
+            blur: if self.is_clear { 0. } else { (2.5 + 38. * thick * thick) * unit },
             tint: parts(tint),
             ground: parts(ground),
             range,
-            through: Through::vivid(if self.is_clear { 1.05 } else { between(1.6, 1.3) }),
-            edge: edge.times(unit),
-            outline: if style.dark { 0.3 } else { 0.1 },
+            through,
+            edge: EDGE.times(unit),
+            outline: if style.dark { 0.3 } else { 0.08 },
+            sides: 0.6 * clear,
             shadow: self.shadow(unit, style.dark),
             light,
         }

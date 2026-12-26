@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Pixels, Role, SharedString, Size, Stateful,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, Pixels, Role, SharedString, Size, Stateful,
     Window, div, px,
 };
 use hub_app::{go_to, go_to_screen};

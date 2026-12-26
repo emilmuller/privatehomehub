@@ -11,7 +11,7 @@ use gpui_kit::{
 use crate::{ActiveStyle, Icon, StyledText, button::OnClick, focus::KeyboardFocus, high, icon::SizedIcon};
 
 /// The corners of a pane.
-pub const TILE_RADIUS: Pixels = px(22.);
+pub const TILE_RADIUS: Pixels = px(26.);
 /// From its edges to what is in it.
 const ASIDE: Pixels = px(18.);
 const ABOVE: Pixels = px(16.);

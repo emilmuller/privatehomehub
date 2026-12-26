@@ -24,7 +24,7 @@ use hub_ui::{
     ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, OnGlass, Picked, Sign, Style, StyledText,
     app_window_options, drag_area, forget_window, glass, glides, ground, high, keep_on_top, mark_windows, menu_layer,
     open_menu, progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face,
-    set_window_icon, show_window_menu, smooth, turns, window_buttons, window_menu_arrow,
+    set_window_icon, show_window_menu, smooth, turns, window_buttons, window_line, window_menu_arrow,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -1660,6 +1660,11 @@ pub fn connection_line(cx: &App) -> impl IntoElement + use<> {
 
 /// The same for a window that says itself how the connection is.
 pub fn plain_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
+    frame_on(ground(), content, window, cx)
+}
+
+/// The same on something else than the [`ground`] of all others.
+pub fn frame_on(ground: impl IntoElement, content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
     let style = cx.style();
     div()
         .relative()
@@ -1668,13 +1673,14 @@ pub fn plain_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui
         .size_full()
         .font_family(style.text_font.clone())
         .text_body(&style)
-        .child(ground())
+        .child(ground)
         .child(div().relative().flex_1().min_h_0().w_full().child(content))
         .children(undo::line(window, cx))
         .children(menu_layer(window, cx))
         .child(drags_go_on())
         .child(notice_use())
         .child(glides())
+        .child(window_line())
 }
 
 #[cfg(test)]
