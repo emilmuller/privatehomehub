@@ -11,6 +11,7 @@ blake3.workspace = true
 futures.workspace = true
 hub-client.workspace = true
 hub-media.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
 regex.workspace = true
 serde.workspace = true

@@ -1,0 +1,21 @@
+[package]
+name = "hub-pretend-mcp"
+description = "Pretend MCP servers for tests and for the test home, one for each version of MCP, and a service where people sign in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-stream.workspace = true
+axum.workspace = true
+data-encoding.workspace = true
+flate2.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

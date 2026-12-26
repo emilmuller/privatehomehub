@@ -51,7 +51,7 @@ pub fn open(cx: &mut App) -> Task<()> {
     }
     let (today, asked) = (Today::of(cx), Instant::now());
     cx.spawn(async move |cx| {
-        while !cx.update(|cx| today.read(cx).is_here()) && asked.elapsed() < LONGEST {
+        while !cx.update(|cx| today.read(cx).has_day()) && asked.elapsed() < LONGEST {
             cx.background_executor().timer(Duration::from_millis(30)).await;
         }
         let opening = cx.update(|cx| {

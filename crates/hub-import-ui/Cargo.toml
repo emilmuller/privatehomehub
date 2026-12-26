@@ -7,7 +7,6 @@ publish.workspace = true
 description = "Bringing an old life along: from other services, other systems and folders on this computer"
 
 [dependencies]
-async-stream.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
@@ -15,6 +14,7 @@ hub-client.workspace = true
 hub-files-ui.workspace = true
 hub-import.workspace = true
 hub-ui.workspace = true
+hub-views.workspace = true
 jiff.workspace = true
 sys-locale.workspace = true
 tokio.workspace = true

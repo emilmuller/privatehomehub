@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use hub_ui::{
     ActiveStyle, FLOATING_SHADOW, StyledText, closes_by_itself, floating_sheet, glides, menu_layer,
-    remove_system_shadow, screen_in_use, see_through, window_options,
+    remove_system_shadow, screen_in_use, see_through, waits_for_a_dialog, window_options,
 };
 
 /// Those that are open, by their kind.
@@ -105,6 +105,9 @@ pub fn toggle_at<V: Render + 'static>(
                     } else if was_active.get() {
                         // It takes a moment until the next window is in front.
                         window.defer(cx, move |window, cx| {
+                            if waits_for_a_dialog(window, cx) {
+                                return;
+                            }
                             cx.default_global::<Open>().left.insert(kind, Instant::now());
                             close(kind, window, cx);
                         });

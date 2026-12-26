@@ -70,7 +70,7 @@ async fn open(books: &Books) -> sqlx::Result<Vec<Row>> {
 }
 
 fn notice(Row { call, conversation, title, waits_for: Json(waits_for) }: Row) -> Option<Notice> {
-    let mut question = waits_for.asks()?.to_owned();
+    let mut question = waits_for.asks()?.into_owned();
     let chat = if title.is_empty() { "In a chat with your assistant".to_owned() } else { format!("In “{title}”") };
     let (text, presses) = match waits_for {
         WaitsFor::Question { details, choices, .. } => {
