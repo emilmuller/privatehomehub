@@ -1,5 +1,7 @@
 //! Against made-up servers of every version of MCP, see `hub-pretend-mcp`.
 
+mod real;
+
 use std::collections::BTreeMap;
 
 use hub_blobs::Key;

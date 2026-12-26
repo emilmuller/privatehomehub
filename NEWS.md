@@ -10,6 +10,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Before a post goes to other homes, the assistant asks you if it looks like it's only meant for your home.
 - The assistant can handle new email automatically, mark as read what you don't have to look at, and notify you only when it matters. Turn it on for each mailbox in Mail.
 - Helpers for big jobs: the assistant can hand parts of a job to several helpers at the same time. The chat lists what each one is doing, with its model and cost.
+- Connectors: let your assistant use other services, such as GitHub or Notion. Add a service by its name or a link in Settings > Connectors, sign in to it, and choose what the assistant can do there without asking. Every service with an MCP server works.
+- In a code project, the assistant follows the instructions that are in the folder for other AI apps too, such as CLAUDE.md, AGENTS.md, Copilot instructions and skills.
 - Choose how hard the assistant thinks, from Low to Max, in the menu with the models.
 - Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
 - One place for everything you have to do: what the assistant finds in your email, letters and messages goes on your list in To-do, you can add tasks from photos, files, events and messages, and a checkmark counts everywhere.

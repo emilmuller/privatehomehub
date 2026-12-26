@@ -98,7 +98,7 @@ impl Keeper {
         Ok(is_open.then_some(manager))
     }
 
-    async fn manager(&self, reach: &Reach, address: &str) -> Result<AuthorizationManager, AuthError> {
+    pub async fn manager(&self, reach: &Reach, address: &str) -> Result<AuthorizationManager, AuthError> {
         let mut manager = AuthorizationManager::new_with_oauth_http_client(address, Arc::new(reach.clone())).await?;
         manager.set_credential_store(self.clone());
         Ok(manager)
