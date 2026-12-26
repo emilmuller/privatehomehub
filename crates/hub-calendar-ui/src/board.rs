@@ -514,15 +514,17 @@ fn name(whose: Whose, cx: &App) -> Div {
         .child(div().min_w_0().truncate().text_label(&style).child(words))
 }
 
-/// About how wide the words are, with some room to spare. Asking the font for each of them in every frame would take
-/// longer than the drawing.
-fn words_of(plan: &Plan, time: Option<&str>) -> Words {
+/// About how wide a few words of a caption are.
+pub fn letters(text: &str) -> f32 {
     let letter = f32::from(pt(7.1));
     // Letters of the far east are as wide as they are high.
     let wide_letter = f32::from(pt(13.));
-    let letters = |text: &str| -> f32 {
-        text.chars().map(|character| if character < '\u{1100}' { letter } else { wide_letter }).sum()
-    };
+    text.chars().map(|character| if character < '\u{1100}' { letter } else { wide_letter }).sum()
+}
+
+/// About how wide the words are, with some room to spare. Asking the font for each of them in every frame would take
+/// longer than the drawing.
+fn words_of(plan: &Plan, time: Option<&str>) -> Words {
     let icon = if plan.icon.is_some() { 20. } else { 0. };
     let name = 18. + icon + letters(&plan.title);
     Words { name, with_time: name + time.map_or(0., |time| letters(time) + 5.) }

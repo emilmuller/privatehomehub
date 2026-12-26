@@ -166,8 +166,8 @@ pub use glide::{glides, takes_steps};
 pub use ground::{ground, ground_for};
 pub use halo::halo;
 pub use home_tile::{
-    HomeTile, TILE_PICTURE, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name,
-    tile_number, tile_picture, tile_row, tile_words,
+    HomeTile, TILE_PICTURE, TILE_RADIUS, TILE_ROW, faces_wide, large_number, tile_faces, tile_figure, tile_icon,
+    tile_more, tile_name, tile_number, tile_picture, tile_row, tile_words,
 };
 pub use hub_glass::spark::Mood;
 pub use hub_icons::Look as IconLook;
