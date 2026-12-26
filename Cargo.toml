@@ -45,6 +45,8 @@ hub-postgres = { path = "crates/hub-postgres" }
 hub-colors = { path = "crates/hub-colors" }
 hub-contacts = { path = "crates/hub-contacts" }
 hub-facts = { path = "crates/hub-facts" }
+hub-features = { path = "crates/hub-features" }
+hub-features-ui = { path = "crates/hub-features-ui" }
 hub-mail = { path = "crates/hub-mail" }
 hub-mail-ui = { path = "crates/hub-mail-ui" }
 hub-pretend-mail = { path = "crates/hub-pretend-mail" }
