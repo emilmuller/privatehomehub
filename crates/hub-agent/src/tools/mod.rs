@@ -37,6 +37,7 @@ mod memory;
 mod message;
 mod needs_yes;
 mod open;
+pub mod other_folder;
 mod page;
 mod past;
 mod piece;
@@ -996,8 +997,14 @@ pub fn about_permission(key: &str) -> String {
         computer::OWN_FOLDERS => "chats without a folder".to_owned(),
         folder => folder.to_owned(),
     };
-    match rest.split_once(":run:") {
-        Some((folder, command)) => format!("Run `{}` in {}", shortened(command, 80), place(folder)),
+    let to = |what: &str| rest.split_once(&format!(":{what}"));
+    if let Some((folder, command)) = to("run:") {
+        return format!("Run `{}` in {}", shortened(command, 80), place(folder));
+    }
+    let to_other =
+        to(other_folder::READ).map(|found| ("Read", found)).or(to(other_folder::CHANGE).map(|it| ("Edit", it)));
+    match to_other {
+        Some((what, (folder, other))) => format!("{what} files in {other} while working in {}", place(folder)),
         None => format!("Edit files in {}", place(rest.trim_end_matches(":write"))),
     }
 }

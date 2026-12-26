@@ -26,7 +26,7 @@ use crate::{
     history::{self, History},
     lock,
     pages::Pages,
-    pictures, read, room, said,
+    pictures, place, read, room, said,
 };
 
 pub struct Tools {
@@ -58,7 +58,8 @@ impl Tools {
             return self.perform_in(folder, call).await;
         }
         // These can reach everything on this computer, and so can what comes of them.
-        if matches!(call.name.as_str(), "run_command" | "look_at_command" | "use_page")
+        if call.elsewhere.is_some()
+            || matches!(call.name.as_str(), "run_command" | "look_at_command" | "use_page")
             || !self.is_untouched(folder).await
         {
             self.folders.has_others(folder);
@@ -83,6 +84,9 @@ impl Tools {
         let gets_out = !in_sandbox && call.name == "run_python" || ["run_command", "use_page"].contains(&&*call.name);
         if self.folders.is_the_hub() && gets_out {
             return Err(format!("The hub itself doesn't support {}. A computer does", call.name));
+        }
+        if self.folders.is_the_hub() && call.elsewhere.is_some() {
+            return Err("On the hub, only the folder of the conversation can be used".into());
         }
         // These are about one file, and the project may want something for that one.
         let about = matches!(call.name.as_str(), "read_file" | "write_file" | "edit_file")
@@ -117,13 +121,25 @@ impl Tools {
         };
         // Files can take a while, so they are not for the threads that everything else runs on.
         let (history, conversation, here) = (self.history.clone(), step.conversation, folder.to_owned());
+        let (name, elsewhere) = (call.name, call.elsewhere);
+        let is_here = elsewhere.is_none();
         let work = move || {
-            let result = work(&Place { folder: &here, desk: &desk, history: history.as_deref(), step, answer }, input)?;
-            let rules = about.map(|path| rules_at(&here, &path)).unwrap_or_default();
-            Ok::<_, String>(ComputerResult { rules, ..result })
+            let other = elsewhere.map(|folder| place::elsewhere(&folder, name == "write_file")).transpose()?;
+            let place = other.as_deref().unwrap_or(&here);
+            let place = Place { folder: place, desk: &desk, history: history.as_deref(), step, answer };
+            let mut result = work(&place, input)?;
+            match other {
+                // The AI would look for them in its own folder.
+                Some(other) if matches!(name.as_str(), "list_files" | "search_files") => {
+                    result.output = format!("[In {}]\n{}", other.display(), result.output);
+                }
+                Some(_) => {}
+                None => result.rules = about.map(|path| rules_at(&here, &path)).unwrap_or_default(),
+            }
+            Ok::<_, String>(result)
         };
         let result = tokio::task::spawn_blocking(work).await.map_err(|error| error.to_string())??;
-        if !result.changes.is_empty() {
+        if is_here && !result.changes.is_empty() {
             self.pages.changed(conversation, folder).await;
         }
         Ok(result)

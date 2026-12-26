@@ -133,8 +133,9 @@ async fn start() -> anyhow::Result<()> {
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
     }
-    // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it.
-    config.homes_only_here = true;
+    // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it. Whoever
+    // starts a relay for this home wants to be somewhere else with it, such as in a browser.
+    config.homes_only_here = config.relays.is_empty();
     let data = config.data()?;
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &["emma", "rose"])?;

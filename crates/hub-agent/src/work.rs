@@ -14,7 +14,7 @@ use hub_connectors::{Said, Then};
 use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
     Absence, AiEvent, AiUse, Answer, Computer, Conversation, ConversationKind, ConversationState, Effects, Instead,
-    LIMIT_REACHED, Made, STOPPED, WaitsFor,
+    LIMIT_REACHED, Made, RunsOn, STOPPED, WaitsFor,
     computers::{ComputerCall, ComputerEvent, ComputerResult, THE_HUB},
     record::Record,
     signed_out_of,
@@ -49,7 +49,7 @@ use crate::{
     tasks, tidy,
     tools::{
         self, AnswerFor, AskWhoSees, BrowserTakeOver, Done, Failure, VisitSite, Work, consent::SAID_NO,
-        served::is_served,
+        other_folder::other_folder, served::is_served,
     },
     workspace,
 };
@@ -1225,7 +1225,7 @@ impl Thread {
                         said.map(|said| format!("{said}\n{}", consequences(preview, true)).trim_end().to_owned())
                     }
                     (WaitsFor::TakeOver { .. } | WaitsFor::SignIn(_), answer) => {
-                        let shown = show::call(call, None, Record::default());
+                        let shown = show::call(&work.talk.shown, call, None, Record::default());
                         self.account.emit(AiEvent::Call { call: shown.clone() });
                         let recorder = Recorder::new(self.account.clone(), shown);
                         let result = match waits_for {
@@ -1284,9 +1284,22 @@ impl Thread {
         };
         let extras = work.extras_of(&call.call.id);
         let pictures = [pictures, extras.pictures].concat();
-        let changed_on = place_of(call, &work.talk.shown).cloned().filter(|_| !changes.is_empty());
-        let mut extras =
-            Extras { pictures, changes, rules, changed_on, deed: extras.deed.or(deed), allowed, record, ..extras };
+        let changed_on = place_of(call, &work.talk.shown).filter(|_| !changes.is_empty()).map(|place| {
+            let other = other_folder(place, &call.call.name, &call.call.input);
+            Computer { folder: other.map_or(place.folder.clone(), |other| other.folder), ..place.clone() }
+        });
+        let ran_on = runs_on(&work.talk.shown, call, call.waits_for.as_ref());
+        let mut extras = Extras {
+            pictures,
+            changes,
+            rules,
+            changed_on,
+            ran_on,
+            deed: extras.deed.or(deed),
+            allowed,
+            record,
+            ..extras
+        };
         let (output, failed) = match result {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
@@ -1379,7 +1392,8 @@ impl Thread {
             return Ok(Err(Failure(why.into())));
         }
         self.account.books.call_shows(call.id, &shown.card, &shown.planned).await?;
-        self.account.emit(AiEvent::Call { call: show::call(call, Some(shown.card), Record::default()) });
+        self.account
+            .emit(AiEvent::Call { call: show::call(&work.talk.shown, call, Some(shown.card), Record::default()) });
         Ok(Ok(true))
     }
 
@@ -1390,7 +1404,7 @@ impl Thread {
             return Ok(Err(Failure("There is no preview any more. Nothing was changed.".into())));
         };
         books.call_started(call.id).await?;
-        self.account.emit(AiEvent::Call { call: show::call(call, None, Record::default()) });
+        self.account.emit(AiEvent::Call { call: show::call(&work.talk.shown, call, None, Record::default()) });
         let part = self.account.part(&work.talk.shown, tools::title(&call.call.name, &call.call.input));
         self.account.note(Happened { deeds: vec![work.doer.deed], ..part }).await;
         let (applied, touched) = hub_index::watched(work.doer.does(planned.apply(&self.account))).await;
@@ -1484,7 +1498,7 @@ impl Thread {
     ) -> Result<Option<std::result::Result<String, Failure>>> {
         const LONGEST: Duration = Duration::from_secs(15 * 60);
         self.account.books.call_started(call.id).await?;
-        let shown = show::call(call, None, Record::default());
+        let shown = show::call(&work.talk.shown, call, None, Record::default());
         self.account.emit(AiEvent::Call { call: shown.clone() });
         let recorder = Recorder::new(self.account.clone(), shown);
         // Some tools are large, and this is deep inside of the turn already.
@@ -1509,7 +1523,8 @@ impl Thread {
             None => None,
         };
         self.account.books.call_stops(call.id, &waits.on, kept.as_ref()).await?;
-        self.account.emit(AiEvent::Call { call: show::call(call, Some(waits.on), Record::default()) });
+        self.account
+            .emit(AiEvent::Call { call: show::call(&work.talk.shown, call, Some(waits.on), Record::default()) });
         Ok(None)
     }
 
@@ -1556,11 +1571,13 @@ impl Thread {
 
     async fn wait_for(&self, work: &Work, call: &StoredCall, waits_for: WaitsFor) -> Result<()> {
         self.account.books.call_waits(call.id, &waits_for).await?;
-        self.account.emit(AiEvent::Call { call: show::call(call, Some(waits_for.clone()), Record::default()) });
+        self.account.emit(AiEvent::Call {
+            call: show::call(&work.talk.shown, call, Some(waits_for.clone()), Record::default()),
+        });
         if let WaitsFor::Computer { device_id, in_sandbox } = waits_for
             && let Some(place) = work.talk.shown.place_on(device_id)
         {
-            let call = computer_call(call, work.talk.head, &place.folder, in_sandbox);
+            let call = computer_call(call, work.talk.head, place, in_sandbox);
             self.account.tell_computer(device_id, &ComputerEvent::Call { call });
         }
         Ok(())
@@ -1661,6 +1678,16 @@ fn place_of<'a>(call: &StoredCall, talk: &'a Conversation) -> Option<&'a Compute
     }
 }
 
+/// The same for people, also while somebody has to allow it first. Nothing for what the hub does.
+pub fn runs_on(talk: &Conversation, call: &StoredCall, waits_for: Option<&WaitsFor>) -> Option<RunsOn> {
+    let (place, in_sandbox) = match waits_for {
+        Some(WaitsFor::Computer { device_id, in_sandbox }) => (talk.place_on(*device_id), *in_sandbox),
+        _ if is_on_the_computer(call) => (tools::place_of(talk, &call.call.input), false),
+        _ => return None,
+    };
+    place.map(|place| RunsOn { device_id: place.device_id, name: place.name.clone(), in_sandbox })
+}
+
 /// Which calls have to wait for earlier ones. What changes something runs alone in its place, and whatever the model wrote
 /// after it sees the change, also if somebody has to allow it first. Different computers don't wait for each other. Each
 /// keeps the order of what it has been given by itself, but it does not know of a change that still needs a yes.
@@ -1683,16 +1710,22 @@ fn held(calls: &[StoredCall], talk: &Conversation, changes: impl Fn(&StoredCall)
 }
 
 /// `head` is the end of the conversation, which is the answer with the calls until all of them are done.
-pub fn computer_call(call: &StoredCall, head: Option<Uuid>, folder: &str, in_sandbox: bool) -> ComputerCall {
+pub fn computer_call(call: &StoredCall, head: Option<Uuid>, place: &Computer, in_sandbox: bool) -> ComputerCall {
+    let mut input = call.call.input.clone();
+    let elsewhere = other_folder(place, &call.call.name, &input).map(|there| {
+        input["path"] = there.path.into();
+        there.folder
+    });
     ComputerCall {
         id: call.id,
         conversation: call.conversation,
         call: call.call.id.clone(),
         answer: head.unwrap_or_default(),
-        folder: folder.into(),
+        folder: place.folder.clone(),
         in_sandbox,
+        elsewhere,
         name: call.call.name.clone(),
-        input: call.call.input.clone(),
+        input,
     }
 }
 
