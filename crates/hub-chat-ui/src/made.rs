@@ -100,35 +100,39 @@ fn in_parts_of_a_cent(dollars: f64) -> String {
 
 /// The same for each model, with everything there is to know.
 pub fn in_full(made: &[Made]) -> Vec<SharedString> {
-    let mut all: Vec<(Made, usize)> = Vec::new();
+    let mut all: Vec<Made> = Vec::new();
     for one in made {
-        match all.iter_mut().find(|(sum, _)| sum.by == one.by) {
-            Some((sum, times)) => {
+        match all.iter_mut().find(|sum| sum.by == one.by) {
+            Some(sum) => {
                 sum.dollars += one.dollars;
                 sum.read += one.read;
                 sum.remembered += one.remembered;
                 sum.written += one.written;
                 sum.milliseconds += one.milliseconds;
-                *times += 1;
+                sum.requests = sum.requests.zip(one.requests).map(|(sum, more)| sum + more);
             }
-            None => all.push((one.clone(), 1)),
+            None => all.push(one.clone()),
         }
     }
-    let words = |(sum, times): (Made, usize)| {
+    let words = |sum: Made| {
         let place = if sum.by.at_home { "local" } else { "cloud" };
         let place = match (sum.by.own, sum.by.plan) {
             (true, true) => format!("{place}, your plan"),
             (true, false) => format!("{place}, your account"),
             (false, _) => place.to_owned(),
         };
-        let times = if times == 1 { "1 request".to_owned() } else { format!("{times} requests") };
+        let times = match sum.requests {
+            Some(1) => " 1 request.".to_owned(),
+            Some(times) => format!(" {times} requests."),
+            None => String::new(),
+        };
         let cost = match sum.dollars {
             dollars if dollars > 0. => in_parts_of_a_cent(dollars),
             _ if sum.by.plan => "included in your plan".into(),
             _ => "free".into(),
         };
         format!(
-            "{} ({}), {}, {place}. {times}. Input: {} tokens ({} cached). Output: {} tokens. Cost: {cost}.",
+            "{} ({}), {}, {place}.{times} Input: {} tokens ({} cached). Output: {} tokens. Cost: {cost}.",
             sum.by.name,
             sum.by.model,
             sum.by.provider,

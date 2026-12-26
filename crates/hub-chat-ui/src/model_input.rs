@@ -1,13 +1,21 @@
 //! Exactly what a model got to read, and what it answered, in a window of its own.
 
+use std::cmp::Reverse;
+
 use futures::future::BoxFuture;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online};
-use hub_client::{Ai, Error, Session, protocol::activity::ModelRequest};
+use hub_client::{
+    Ai, Error, Session,
+    protocol::{
+        Audience,
+        activity::{Item, ModelRequest, State},
+    },
+};
 use hub_ui::{ActiveStyle, Button, Choice, Icon, Picked, Segmented, StyledText, open_beside, region};
-use jiff::tz::TimeZone;
+use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
@@ -71,9 +79,33 @@ pub fn open_kept(of: Of, kept: Uuid, window: &mut Window, cx: &mut App) {
     open("Model input".into(), ask, window, cx);
 }
 
+/// Whether there is something to see for this line of Activity.
+pub fn is_there(item: &Item) -> bool {
+    item.requests > 0 || !item.models.is_empty() && answers(item).is_some()
+}
+
+/// Where the answers are, for those who can open the chat, and from when on.
+fn answers(item: &Item) -> Option<(Uuid, Timestamp)> {
+    let chat = item.conversation.filter(|_| item.audience == Audience::Private)?;
+    Some((chat, item.began?))
+}
+
 /// For something in Activity that took one request or more.
-pub fn open_activity(id: Uuid, title: SharedString, window: &mut Window, cx: &mut App) {
-    open(title, move |session| Box::pin(async move { session.model_requests(id).await }), window, cx);
+pub fn open_activity(item: &Item, window: &mut Window, cx: &mut App) {
+    let (id, answers) = (item.id, answers(item));
+    // What is still going on has no end yet.
+    let until = (item.state != State::Running).then_some(item.at);
+    let ask = move |session: Session| -> Asking {
+        Box::pin(async move {
+            let mut requests = session.model_requests(id).await?;
+            if let Some((chat, since)) = answers {
+                requests.extend(session.ai().model_requests(chat, since, until).await?);
+                requests.sort_by_key(|request| Reverse(request.at));
+            }
+            Ok(requests)
+        })
+    };
+    open(item.title.clone().into(), ask, window, cx);
 }
 
 /// For a single request, which a part of the hub has written down with what came of it.
@@ -104,7 +136,12 @@ fn open(title: SharedString, ask: impl FnOnce(Session) -> Asking + 'static, wind
                         Ok(requests) => Loaded::Ready(requests),
                         Err(error) => Loaded::Failed(failure(&error, cx)),
                     };
-                    this.look_at(0, window, cx);
+                    // The answer itself reads the most. Around it are small ones, such as for a title.
+                    let read = |request: &ModelRequest| request.input.iter().map(|part| part.text.len()).sum::<usize>();
+                    let requests =
+                        this.requests.ready().map(Vec::as_slice).unwrap_or_default().iter().enumerate().rev();
+                    let most = requests.max_by_key(|(_, request)| read(request)).map_or(0, |(at, _)| at);
+                    this.look_at(most, window, cx);
                 })
             })
             .detach();

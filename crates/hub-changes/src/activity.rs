@@ -123,6 +123,7 @@ fn only_changes(change: Change) -> Item {
     Item {
         id: change.id,
         at: change.at,
+        began: Some(change.at),
         by: if change.by_assistant { By::Assistant } else { By::Person },
         person: change.by.clone(),
         title: String::new(),
@@ -143,7 +144,7 @@ fn only_changes(change: Change) -> Item {
 }
 
 fn item(audience: Audience, kept: Kept, people: &HashMap<Uuid, Person>, changes: &mut Vec<Change>) -> Item {
-    let Kept { id, at, times, entry, requests } = kept;
+    let Kept { id, began, at, times, entry, requests } = kept;
     let mut sent = entry.sent;
     // What a model reads leaves the home as well, if it runs somewhere else.
     let mut by_provider: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -159,6 +160,7 @@ fn item(audience: Audience, kept: Kept, people: &HashMap<Uuid, Person>, changes:
     Item {
         id,
         at,
+        began: Some(began),
         by: match entry.person {
             _ if entry.by_assistant => By::Assistant,
             Some(_) => By::Person,

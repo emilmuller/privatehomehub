@@ -628,7 +628,9 @@ async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyh
     let written = written.join("\n");
     let asked = question(call).unwrap_or_default();
     let ask = format!("<question>\n{asked}\n</question>\n\n<answers>\n{written}\n</answers>\n\nYes, no or other?");
-    let occasion = account.occasion(format!("answer:{}", call.conversation), "Read the answer to a question in a chat");
+    let occasion = account
+        .occasion(format!("answer:{}", call.conversation), "Read the answer to a question in a chat")
+        .because("The assistant asked something there");
     let answer = ask_small(account, "whether it is a yes", &occasion, IS_IT_A_YES, ask).await?;
     Ok(match answer.trim_matches(|c: char| !c.is_alphabetic()) {
         "yes" => Some(Answer::AllowOnce),

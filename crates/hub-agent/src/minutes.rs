@@ -333,7 +333,7 @@ async fn ask(account: &Account, job: &'static str, instructions: &str, question:
     let line = account.line_for(AiUse::Wiki).await?;
     let chat = account.chat().context("this is not a chat")?;
     let title = format!("Looked for things to remember in {}", chat.called());
-    let occasion = account.occasion(format!("minutes:{}", chat.memory()), title);
+    let occasion = account.occasion(format!("minutes:{}", chat.memory()), title).because("There were new messages");
     chat::ask(account, &line, job, &occasion, instructions, question).await
 }
 

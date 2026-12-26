@@ -4,7 +4,7 @@
 //! The AI of a chat cannot reach anything that belongs to a single person, so there is nothing in its steps that its
 //! members may not see.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, ops::RangeInclusive, sync::Arc};
 
 use hub_ai::Part;
 use hub_protocol::{
@@ -12,6 +12,7 @@ use hub_protocol::{
     ai::{AiEvent, AnswerPart, ChatAnswer, ChatStep, Made, StepState},
     screens::{Look, Touch},
 };
+use jiff::Timestamp;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
@@ -236,6 +237,7 @@ fn add(sum: &mut Option<Made>, made: &Made) {
     sum.remembered += made.remembered;
     sum.written += made.written;
     sum.milliseconds += made.milliseconds;
+    sum.requests = sum.requests.zip(made.requests).map(|(sum, more)| sum + more);
 }
 
 /// What went into a step and what came out.
@@ -271,10 +273,27 @@ pub async fn step(account: &Account, talk: Uuid, id: &str) -> anyhow::Result<Opt
 /// Exactly what a model got to read before it wrote this, and what it wrote.
 pub async fn request(account: &Account, talk: Uuid, answer: Uuid) -> anyhow::Result<Option<ModelRequest>> {
     let path = entries(account, talk).await?;
-    let Some(at) = path.iter().position(|entry| entry.id == answer) else { return Ok(None) };
-    let Body::Ai { reply, made: Some(made) } = &path[at].body else { return Ok(None) };
+    Ok(path.iter().position(|entry| entry.id == answer).and_then(|at| asked(&path, at)))
+}
+
+/// The newest are enough to see what a model gets.
+const REQUESTS: usize = 20;
+
+/// The same for the newest that a model wrote in this time, the newest first.
+pub async fn requests(
+    account: &Account,
+    talk: Uuid,
+    when: RangeInclusive<Timestamp>,
+) -> anyhow::Result<Vec<ModelRequest>> {
+    let path = entries(account, talk).await?;
+    let then = (0..path.len()).rev().filter(|at| when.contains(&path[*at].created_at));
+    Ok(then.filter_map(|at| asked(&path, at)).take(REQUESTS).collect())
+}
+
+fn asked(path: &[Entry], at: usize) -> Option<ModelRequest> {
+    let Body::Ai { reply, made: Some(made) } = &path[at].body else { return None };
     let input = journal::input(&Seen::of(&path[..at]).request("look", "", false));
-    Ok(Some(ModelRequest { at: path[at].created_at, made: made.clone(), input, output: journal::output(reply) }))
+    Some(ModelRequest { at: path[at].created_at, made: made.clone(), input, output: journal::output(reply) })
 }
 
 #[cfg(test)]

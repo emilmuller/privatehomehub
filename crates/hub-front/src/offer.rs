@@ -108,7 +108,6 @@ pub(crate) fn kind_name(kind: HomeKind) -> &'static str {
     match kind {
         HomeKind::Day => "day",
         HomeKind::Notice => "notice",
-        HomeKind::Private => "private",
         HomeKind::Upcoming => "upcoming",
         HomeKind::Schedule => "schedule",
         HomeKind::Weather => "weather",

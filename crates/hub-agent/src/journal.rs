@@ -110,6 +110,7 @@ pub fn made(
         remembered: usage.cached,
         written: usage.output,
         milliseconds,
+        requests: Some(1),
         costs: costs(model, request, usage),
         instead: None,
     }

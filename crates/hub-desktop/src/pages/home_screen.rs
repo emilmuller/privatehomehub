@@ -64,7 +64,7 @@ impl HomeScreenPage {
     /// By name, so that nothing moves when something else is chosen.
     fn known(&self, cx: &App) -> Vec<Known> {
         let Some(page) = self.front.read(cx).page() else { return vec![] };
-        let is_passing = |thing: &HomeThing| matches!(thing.kind, HomeKind::Notice | HomeKind::Private);
+        let is_passing = |thing: &HomeThing| thing.kind == HomeKind::Notice;
         let placed = page.things.iter().filter(|placed| !is_passing(&placed.thing)).map(|placed| Known {
             thing: placed.thing.clone(),
             name: placed.name.clone(),
@@ -99,7 +99,7 @@ impl HomeScreenPage {
             let front = self.front.clone();
             let names = ["Automatic", "Always", "Never"].map(SharedString::from).to_vec();
             let pick = Segmented::of(id, names, selected, move |index, _, cx| {
-                front.update(cx, |front, cx| front.want(thing.clone(), |wish| wish.show = CHOICES[index], cx));
+                front.update(cx, |front, cx| front.want(thing.clone(), CHOICES[index], cx));
             });
             let icon = icon.size(px(24.)).text_color(color);
             let words = format!("{words}\n{why}");
@@ -122,7 +122,7 @@ fn looks(kind: HomeKind) -> (Icon, &'static str) {
         HomeKind::Theme => (Icon::Named("art"), "The background of your theme"),
         HomeKind::SetUp => (Icon::Settings, "Suggestions for setting up your hub"),
         HomeKind::Screen => (Icon::Assistant, "Made by the assistant"),
-        HomeKind::Notice | HomeKind::Private | HomeKind::Other => (Icon::Assistant, ""),
+        HomeKind::Notice | HomeKind::Other => (Icon::Assistant, ""),
     }
 }
 
@@ -135,7 +135,7 @@ impl Render for HomeScreenPage {
         page(
             "home-screen",
             "Home screen",
-            "Right-click anything on Home to change its size or hide it. Drag it to move it.",
+            "Right-click anything on Home to see why it's there, or to hide it.",
             div().flex().flex_col().gap(px(22.)).text_body(&style).child(automatic).when(has_things, |this| {
                 this.child(div().child(heading("Show on Home", shares, cx).pb(px(8.))).child(self.things(cx)))
             }),

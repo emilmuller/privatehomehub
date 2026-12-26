@@ -16,7 +16,9 @@ use hub_client::{
     protocol::mail::{Mail, MailPage},
 };
 use hub_page::{Look, Over, PIECE, Page, Paper, Piece, Reading, Said};
-use hub_ui::{ActiveStyle, Button, Coming, Icon, READING_FONTS, ReadingFont, StyledText, blue_first, progress_ring};
+use hub_ui::{
+    ActiveStyle, Button, Coming, Icon, ReadingFont, StyledText, TEXT_FONTS, blue_first, progress_ring, small_letters,
+};
 use image::RgbaImage;
 use tokio::sync::mpsc::unbounded_channel;
 use uuid::Uuid;
@@ -45,7 +47,7 @@ impl Global for Room {}
 
 /// Call it before there is any page.
 pub fn get_ready() {
-    hub_page::add_fonts(&READING_FONTS);
+    hub_page::add_fonts(&TEXT_FONTS);
     hub_page::get_ready();
 }
 
@@ -491,6 +493,7 @@ impl Designed {
         let metrics = &style.metrics;
         let reading = Reading {
             size: metrics.reading.size.as_f32(),
+            small: small_letters(&style.reading_font, metrics.reading.size, cx).into(),
             line: metrics.measure.as_f32(),
             font: cx.global::<ReadingFont>().name.as_ref().map(|name| Arc::from(name.as_ref())),
         };

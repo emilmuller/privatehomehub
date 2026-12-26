@@ -13,6 +13,7 @@ use hub_protocol::{
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
 };
+use jiff::Timestamp;
 use reqwest::Method;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -121,6 +122,17 @@ impl Ai {
 
     pub async fn conversation(&self, id: Uuid) -> Result<ConversationDetails, Error> {
         self.get(&format!("/conversations/{id}")).await
+    }
+
+    /// What a model got to read in this time, the newest first.
+    pub async fn model_requests(
+        &self,
+        conversation: Uuid,
+        since: Timestamp,
+        until: Option<Timestamp>,
+    ) -> Result<Vec<ModelRequest>, Error> {
+        let until = until.map(|until| format!("&until={until}")).unwrap_or_default();
+        self.get(&format!("/conversations/{conversation}/requests?since={since}{until}")).await
     }
 
     /// Exactly what a model got to read for one answer.
