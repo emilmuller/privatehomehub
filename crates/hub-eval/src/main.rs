@@ -105,6 +105,8 @@ struct Outcome {
     waited: f64,
     /// How often it asked somebody something, or for permission.
     asked: usize,
+    /// How many of these questions nobody would want to be asked.
+    needless: usize,
     /// How many helpers it started.
     helpers: usize,
     steps: usize,
@@ -239,6 +241,7 @@ async fn run(
         seconds: 0.0,
         waited: 0.0,
         asked: 0,
+        needless: 0,
         helpers: 0,
         steps: 0,
         input_tokens: 0,
@@ -272,7 +275,8 @@ async fn run(
     dollars += world.judging();
     purse.pay(&known, dollars);
     outcome.waited = world.waited.as_secs_f64();
-    outcome.asked = world.asked.len() + world.questions.len() + world.previews.len();
+    outcome.asked = world.all_asked();
+    outcome.needless = outcome.asked.saturating_sub(world.wanted);
     outcome.helpers = steps.helpers;
     outcome.steps = steps.count;
     outcome.input_tokens = steps.usage.input;
@@ -290,13 +294,14 @@ async fn run(
 
 fn show(outcome: &Outcome) {
     println!(
-        "{:>4.0}%  {:<28} {:>4.0} s  {:>3} steps  {:>2} helpers  asked {:>2}x  {:>7} in ({:>2.0}% cached)  {:>6} out  ${:.4}",
+        "{:>4.0}%  {:<28} {:>4.0} s  {:>3} steps  {:>2} helpers  asked {:>2}x ({} needless)  {:>7} in ({:>2.0}% cached)  {:>6} out  ${:.4}",
         outcome.score * 100.0,
         outcome.task,
         outcome.seconds,
         outcome.steps,
         outcome.helpers,
         outcome.asked,
+        outcome.needless,
         outcome.input_tokens,
         100.0 * outcome.cached_tokens as f64 / outcome.input_tokens.max(1) as f64,
         outcome.output_tokens,
@@ -320,6 +325,9 @@ fn summarize(outcomes: &[Outcome], skipped: usize) {
             println!("{name}: {:.1}% on average, {perfect} of {} perfect", mean(&set) * 100.0, set.len());
         }
     }
+    let count = |of: fn(&Outcome) -> usize| outcomes.iter().map(of).sum::<usize>();
+    let (asked, needless) = (count(|outcome| outcome.asked), count(|outcome| outcome.needless));
+    println!("Questions to people: {asked}, of which {needless} were needless");
     let dollars: f64 = outcomes.iter().map(|outcome| outcome.dollars).sum();
     println!("Cost: about ${dollars:.2}");
     if skipped > 0 {
