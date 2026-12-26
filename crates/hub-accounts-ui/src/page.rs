@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, SharedString, Window, div, px};
 use hub_app::{
     Account, Loaded, every_minute, failure, online,
-    words::{ago, and, count},
+    words::{ago, count, listed},
 };
 use hub_client::{
     Error,
@@ -219,11 +219,11 @@ fn shown(accounts: Result<Vec<ConnectedAccount>, Error>) -> Result<Vec<Connected
 
 /// Such as "Up to date. Servers: imap.gmail.com and smtp.gmail.com."
 fn how_it_goes(used: &PartInUse) -> String {
-    let servers = and(&used.servers).map(|servers| match used.servers.len() {
-        1 => format!(" Server: {servers}."),
-        _ => format!(" Servers: {servers}."),
-    });
-    let servers = servers.unwrap_or_default();
+    let servers = match &used.servers[..] {
+        [] => String::new(),
+        [server] => format!(" Server: {server}."),
+        several => format!(" Servers: {}.", listed(several)),
+    };
     let state = match &used.state {
         PartState::Current { synced: Some(at) } => format!("Synced {}.", ago(*at)),
         PartState::Current { synced: None } => "Up to date.".into(),
@@ -233,9 +233,9 @@ fn how_it_goes(used: &PartInUse) -> String {
         PartState::Syncing { .. } => "Syncing.".into(),
         PartState::SignIn { .. } | PartState::Trouble { .. } => "Not syncing.".into(),
     };
-    match (used.part, and(&used.names)) {
-        (Part::Calendars, None) => format!("No calendars selected.{servers}"),
-        (Part::Calendars, Some(names)) => format!("{names}. {state}{servers}"),
+    match (used.part, &used.names[..]) {
+        (Part::Calendars, []) => format!("No calendars selected.{servers}"),
+        (Part::Calendars, names) => format!("{}. {state}{servers}", listed(names)),
         _ => format!("{state}{servers}"),
     }
 }
