@@ -44,6 +44,7 @@ use hub_protocol::{
 };
 use hub_talk::{Books, Faces, Me, Speaker, Thing, talks};
 use hub_web::ApiError;
+use hub_words::shortened;
 use hub_written::in_words;
 use jiff_sqlx::{Timestamp, ToSqlx};
 use sqlx::{PgPool, types::Json};
@@ -229,12 +230,7 @@ pub(crate) use posts;
 pub(crate) fn title(text: &str) -> String {
     const LONGEST: usize = 60;
     let line = text.lines().map(in_words).find(|line| !line.is_empty()).unwrap_or_else(|| "Photos".into());
-    if line.chars().count() <= LONGEST {
-        return line;
-    }
-    let cut: String = line.chars().take(LONGEST).collect();
-    let whole_words = cut.rsplit_once(' ').map_or(cut.as_str(), |(words, _)| words);
-    format!("{}…", whole_words.trim_end_matches([',', '.', ' ']))
+    shortened(&line, LONGEST)
 }
 
 /// Says what happened to a post or a note. What the assistant did is under its answer then.

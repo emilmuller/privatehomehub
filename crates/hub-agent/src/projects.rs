@@ -16,6 +16,7 @@ use hub_protocol::{
     ai::{AiEvent, Computer, Conversation},
     projects::{NewProject, Project, ProjectChange, ProjectThing},
 };
+use hub_words::shortened;
 use serde_json::Value;
 use sqlx::types::Json;
 use uuid::Uuid;
@@ -27,7 +28,6 @@ use crate::{
     finds::CONVERSATIONS,
     groups::Names,
     secrecy::Secrecy,
-    tools::first_words,
 };
 
 /// Characters of the text about a project that the AI gets.
@@ -293,7 +293,7 @@ impl Account {
 
 fn named(name: &str) -> Result<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.is_empty() { Err(ProjectError::NoName) } else { Ok(first_words(&name, LONGEST_NAME)) }
+    if name.is_empty() { Err(ProjectError::NoName) } else { Ok(shortened(&name, LONGEST_NAME)) }
 }
 
 fn about(text: &str) -> Result<String> {

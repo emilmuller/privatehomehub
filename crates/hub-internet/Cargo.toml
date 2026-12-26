@@ -11,6 +11,7 @@ bytes.workspace = true
 htmd.workspace = true
 html-escape.workspace = true
 hub-sites.workspace = true
+hub-words.workspace = true
 reqwest = { workspace = true, features = ["brotli", "gzip", "rustls"] }
 tokio.workspace = true
 

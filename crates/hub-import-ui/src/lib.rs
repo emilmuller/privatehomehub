@@ -7,6 +7,7 @@ mod guide;
 mod importer;
 mod page;
 
+pub use connect::PhotoSources;
 use gpui_kit::prelude::*;
 use hub_app::{Section, keep};
 use hub_ui::Icon;

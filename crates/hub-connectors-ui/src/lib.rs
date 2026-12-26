@@ -1,7 +1,8 @@
 //! Connectors: MCP servers that people let their assistant use, such as the one of Notion.
 //!
-//! - [`CONNECTORS`] is the page in the settings with all of them. Whoever types or pastes something there sees at once what
-//!   it leads to (`finder.rs`), and `add.rs` asks what is left to know.
+//! - [`ConnectorList`] is all of them, on the page with everything that is connected. [`Finder`] is how somebody adds one
+//!   there, or anything else: whoever types or pastes something sees at once what it leads to. `add.rs` asks what is left
+//!   to know.
 //! - [`sign_in_again`] opens the sign-in from anywhere in the app. `sign_in.rs` opens the page of the service, waits until
 //!   somebody has signed in there, and comes back by itself.
 //! - `details.rs` has everything about one of them: each tool with what the assistant does before it uses it, who else has
@@ -13,26 +14,17 @@ mod add;
 mod blanks;
 mod details;
 mod finder;
+mod list;
 mod look;
 mod package;
-mod page;
 mod questions;
 mod sign_in;
 mod start;
 
-use gpui_kit::prelude::*;
-use hub_app::{Part, Section};
-use hub_ui::Icon;
-
 pub use details::open_details;
+pub use finder::{Chosen, Finder, Hit};
+pub use list::ConnectorList;
 pub use look::sentence;
 pub use questions::{Answered, Questions};
 pub use sign_in::sign_in_again;
 pub use start::add_skill;
-
-pub const CONNECTORS: Section = Section::new("connectors", "Connectors", Icon::Named("link-place"), |window, cx| {
-    cx.new(|cx| page::Page::new(window, cx)).into()
-})
-.about("Services your assistant can use, such as Notion or Todoist")
-.setting()
-.parts(&[Part::of("Add connector", Icon::Add), Part::of("MCP servers", Icon::Server).titled("Add connector")]);

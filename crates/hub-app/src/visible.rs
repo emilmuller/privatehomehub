@@ -12,8 +12,8 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    Account, Circles, HomePeople, add_group_with, audience::seen_with_homes, audiences, edit_group, failure,
-    group_sign, online, seen_by, seen_by_icon, seen_by_means,
+    Account, Circles, HomePeople, add_group_with, audience::everyone, audiences, edit_group, failure, group_sign,
+    online, seen_by, seen_by_icon, seen_by_means,
 };
 
 /// Who can see something, and a list to choose somebody else from. `on_pick` hears what somebody chose, also when they
@@ -123,7 +123,7 @@ pub(crate) fn whom_list(
     let (whom, on_pick) = (ForWhom::new(now, cx), Rc::new(on_pick));
     let mut all = whom.options.clone();
     if let Some(chosen) = whom.chosen {
-        let note = whom.all.get(chosen).map(|audience| seen_with_homes(*audience, homes, cx)).unwrap_or_default();
+        let note = whom.all.get(chosen).map(|audience| everyone(cx).means_with(*audience, homes)).unwrap_or_default();
         all[chosen] = all[chosen].clone().chosen(true).note(note);
     }
     options(&all, move |index, window, cx| whom.pick(index, on_pick.clone(), window, cx), cx)

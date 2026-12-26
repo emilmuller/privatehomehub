@@ -19,6 +19,7 @@ use std::{
 use hub_design::Scheme;
 use hub_page::{Look, Paper, Reading};
 use hub_protocol::screens::Part;
+use hub_words::cut;
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use jiff::Timestamp;
 use resvg::{
@@ -142,7 +143,7 @@ pub fn unread(parts: &[Part]) -> Vec<String> {
         .map(|(place, mut words)| {
             words.dedup();
             let more = words.len().saturating_sub(MOST_NAMED);
-            let named: Vec<_> = words.iter().take(MOST_NAMED).map(|words| format!("“{}”", start(words))).collect();
+            let named: Vec<_> = words.iter().take(MOST_NAMED).map(|words| format!("“{}”", cut(words, 40))).collect();
             let more = if more > 0 { format!(" and {more} more") } else { String::new() };
             format!(
                 "Nobody can read {}{more}{place}, because there is no room for it or it is cut off. Look at the widths \
@@ -188,14 +189,6 @@ pub fn font(file: &str) -> Option<&'static [u8]> {
 
 /// So many texts are enough to find what is wrong.
 const MOST_NAMED: usize = 4;
-
-fn start(words: &str) -> String {
-    const LONGEST: usize = 40;
-    match words.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", &words[..end]),
-        None => words.to_owned(),
-    }
-}
 
 /// Where a design is shown that is this wide.
 fn place(width: f32, scale: f32) -> Look {
