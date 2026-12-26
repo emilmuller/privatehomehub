@@ -8,11 +8,11 @@ use hub_client::protocol::{
     front::{HomeKind, HomePlaced, HomeSize, HomeThing},
     notices::{Notice, Weight},
 };
-use hub_day_ui::{Columns, NOTICE_ROW, danger, in_words, notice_alone, notice_row};
+use hub_day_ui::{Columns, danger, in_words, notice_alone, notice_row};
 use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{
-    ActiveStyle, HomeTile, Icon, Outlook, StyledText, TILE_RADIUS, high, outlook, tile_figure, tile_icon, tile_name, tile_row,
-    wide,
+    ActiveStyle, HomeTile, Icon, Outlook, StyledText, TILE_RADIUS, TILE_ROW, high, outlook, tile_figure, tile_icon,
+    tile_more, tile_name, tile_row, wide,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -64,9 +64,7 @@ impl Home {
         let thing = &placed.thing;
         let today = &self.today;
         match thing.kind {
-            HomeKind::Upcoming => {
-                hub_calendar_ui::upcoming(today.read(cx).everybody(), self.has_tasks(cx), room, cx)
-            }
+            HomeKind::Upcoming => hub_calendar_ui::upcoming(today.read(cx).everybody(), self.has_tasks(cx), room, cx),
             HomeKind::Schedule => hub_day_ui::schedule(today.read(cx), room, cx),
             HomeKind::Weather => hub_weather_ui::on_home(today.read(cx).forecast()?, room, cx),
             HomeKind::House => hub_house_ui::on_home(room, cx),
@@ -91,11 +89,11 @@ impl Home {
         Some(danger(&self.today, &notice, TILE_RADIUS, cx))
     }
 
-    /// Everything that somebody can do something about, one below the other. The rest is where the bell is.
+    /// Everything that somebody can do something about, one below the other.
     pub(super) fn to_do(&mut self, all: &[HomePlaced], room: Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         let mut notices: Vec<Notice> = all.iter().filter_map(|placed| self.notice_of(placed, cx)).collect();
         let set_up: Vec<_> = all.iter().filter_map(|placed| Some((placed, SetUp::of_thing(&placed.thing)?))).collect();
-        let (width, most) = (HomeTile::inside(room).width, HomeTile::rows_alone(room, high(NOTICE_ROW)));
+        let (width, most) = (HomeTile::inside(room).width, HomeTile::rows(room));
         notices.truncate(most);
         let first = set_up.first().filter(|_| notices.is_empty()).map(|(_, set_up)| set_up.go);
         let open = cx.listener(move |this, _: &ClickEvent, window, cx| match first {
@@ -103,7 +101,10 @@ impl Home {
             None => this.show_notices(true, window, cx),
         });
         let name = if first.is_some() { "Suggestions" } else { "Needs attention" };
-        let tile = HomeTile::new("to-do", name, open);
+        // The rest is where the bell is, and where a click on the pane leads.
+        let others = self.today.read(cx).for_all_eyes().into_iter().filter(|notice| notice.weight < Weight::Danger);
+        let more = tile_more(others.count().saturating_sub(notices.len())).filter(|_| notices.len() == most);
+        let tile = HomeTile::new("to-do", name, open).child(tile_name(name, more, cx));
         if self.rows.take(&notices, 1) {
             self.moves = Some(Columns::go_on(|this: &mut Self| &mut this.rows, cx));
         }
@@ -114,7 +115,7 @@ impl Home {
         let rows = self.rows.draw(px(0.), |notice| notice_row(&self.today, notice, width, cx));
         let set_up = set_up.into_iter().take(left);
         let set_up: Vec<_> = set_up.map(|(placed, set_up)| self.by_hand(placed, set_up.row(cx)).h_auto()).collect();
-        let rows = div().flex().flex_col().flex_1().justify_center().children(rows).children(set_up);
+        let rows = div().flex().flex_col().children(rows).children(set_up);
         tile.child(rows).into_any_element()
     }
 
@@ -136,9 +137,10 @@ impl Home {
     }
 
     /// Whether a pane shows words one below the other.
-    pub(super) fn is_list(&self, pane: &Pane, cx: &App) -> bool {
+    pub(super) fn is_list(&self, pane: &Pane, cx: &mut App) -> bool {
         match pane {
             Pane::ToDo(_) => true,
+            Pane::One(placed) if placed.thing.kind == HomeKind::House => hub_house_ui::has_notes(cx),
             Pane::One(placed) => placed.thing.kind == HomeKind::Upcoming || self.is_tasks(placed, cx),
         }
     }
@@ -269,10 +271,10 @@ impl SetUp {
             .id(self.title)
             .role(gpui_kit::Role::Link)
             .aria_label(format!("{}. {}", self.title, self.words))
-            .h(high(NOTICE_ROW))
+            .h(high(TILE_ROW))
             .mx(px(-8.))
             .px(px(8.))
-            .rounded(px(12.))
+            .rounded(px(10.))
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
             .on_click(move |_, window, cx| {

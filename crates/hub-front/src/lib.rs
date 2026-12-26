@@ -182,7 +182,8 @@ impl Fronts {
         let is_free = matches!(now.weekday(), Weekday::Saturday | Weekday::Sunday);
         let mut offers: Vec<_> = table.offers.iter().map(|offer| (offer.key(), offer.worth, offer.sizes)).collect();
         offers.sort_unstable();
-        let wishes: BTreeMap<&String, Option<bool>> = table.wishes.iter().map(|(name, wish)| (name, wish.show)).collect();
+        let wishes: BTreeMap<&String, Option<bool>> =
+            table.wishes.iter().map(|(name, wish)| (name, wish.show)).collect();
         let mut hasher = DefaultHasher::new();
         (offers, wishes, is_free).hash(&mut hasher);
         format!("{}-{:016x}", Part::of(now.time()).words(), hasher.finish())

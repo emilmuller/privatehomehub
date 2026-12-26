@@ -35,7 +35,13 @@ impl Picture {
 
     /// Exactly as others see it, for where people choose what to send.
     pub fn as_sent(emoji: &str) -> Self {
-        Self { emoji: hub_emoji::find(emoji), ours: None, size: px(16.), is_grey: false, style: StyleRefinement::default() }
+        Self {
+            emoji: hub_emoji::find(emoji),
+            ours: None,
+            size: px(16.),
+            is_grey: false,
+            style: StyleRefinement::default(),
+        }
     }
 
     /// It is drawn for exactly this size. Below 12, nobody can tell what it is.

@@ -392,6 +392,7 @@ fn ground(radius: Pixels, is_thick: bool, cx: &App) -> AnyElement {
 /// The picture is a little darker behind the greeting, for those with small lights or branches there. It has no edge that
 /// anybody could see.
 fn dusk() -> impl IntoElement {
-    let dark = BoxShadow::new(px(0.), px(0.), black().opacity(0.44)).blur_radius(px(60.));
-    div().absolute().top(px(20.)).bottom(px(4.)).left(px(-20.)).right(px(8.)).rounded(px(40.)).shadow(vec![dark])
+    let dark = BoxShadow::new(px(0.), px(0.), black().opacity(0.48)).blur_radius(px(70.));
+    // Its middle reaches beyond the words, because it gets lighter toward its edge.
+    div().absolute().top(px(-16.)).bottom(px(-8.)).left(px(-64.)).right(px(-24.)).rounded(px(60.)).shadow(vec![dark])
 }

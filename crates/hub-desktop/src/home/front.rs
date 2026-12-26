@@ -395,8 +395,7 @@ mod tests {
     #[test]
     fn what_somebody_asks_for_elsewhere_comes_at_once() {
         let shown = page(vec![placed(Day, Large), placed(House, Small), placed(Photo, Background)], &[Theme, Weather]);
-        let always =
-            |kind, size| HomePlaced { wish: Wish { show: Some(true) }, ..placed(kind, size) };
+        let always = |kind, size| HomePlaced { wish: Wish { show: Some(true) }, ..placed(kind, size) };
         let theme = always(Theme, Background);
         let new = page(vec![placed(Day, Large), theme.clone()], &[House, Photo, Weather]);
         let now = meanwhile(&shown, &[], &new);

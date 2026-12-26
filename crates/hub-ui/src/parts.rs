@@ -2,19 +2,19 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role,
-    SharedString, Size, SpringAnimation, TimedTransformation, Transformation, Window, black, div, linear_color_stop,
-    linear_gradient, percentage, px, rgb, svg, white,
+    AnimationExt, AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point,
+    Role, SharedString, Size, SpringAnimation, TimedTransformation, Transformation, Window, black, div,
+    linear_color_stop, linear_gradient, percentage, px, rgb, svg, white,
 };
 
 use crate::{
     ActiveStyle, Icon, Style, StyledText,
-    style::own,
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
     motion::{GLIDE, Late, Warm, blend, hovered, moves_in_lists},
     pt,
+    style::own,
 };
 
 /// A surface that holds things that belong together.
@@ -475,7 +475,12 @@ impl RenderOnce for Launcher {
         let (aside, under) = ((size.width - plate) / 2., (size.height - plate) / 2.);
         let round = plate * Self::ROUND;
         let badge = (self.waiting > 0).then(|| {
-            div().absolute().top(px(-6.)).left(plate - px(13.)).child(number(self.waiting, rgb(NEWS).into(), white(), &style))
+            div().absolute().top(px(-6.)).left(plate - px(13.)).child(number(
+                self.waiting,
+                rgb(NEWS).into(),
+                white(),
+                &style,
+            ))
         });
         // It gives way at once.
         let pressed = div()

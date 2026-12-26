@@ -52,7 +52,16 @@ pub fn on_home(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyE
         .items_end()
         .text_right()
         .child(icon(24.))
-        .child(div().mt(px(6.)).text_caption(&style).font_weight(FontWeight::SEMIBOLD).text_color(style.colors.text).line_clamp(2).text_ellipsis().child(said))
+        .child(
+            div()
+                .mt(px(6.))
+                .text_caption(&style)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(style.colors.text)
+                .line_clamp(2)
+                .text_ellipsis()
+                .child(said),
+        )
         .children(today.map(|today| div().text_caption(&style).whitespace_nowrap().child(today)));
     let now_is = div().flex().flex_none().gap(px(8.)).child(warm).child(said);
     let side = div()

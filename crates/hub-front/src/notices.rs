@@ -1,4 +1,4 @@
-//! What needs somebody. Everything that matters is offered on its own, and of what is only good to know, the first.
+//! What needs somebody. What matters comes before what is only good to know.
 
 use hub_notice::{Answer, Asked, Notices};
 use hub_protocol::{
@@ -28,7 +28,7 @@ impl Offers for Notices {
 pub fn all(notices: &[Notice]) -> Vec<Offer> {
     let (matter, note): (Vec<_>, Vec<_>) =
         notices.iter().filter(|notice| !notice.private).partition(|notice| notice.weight > Weight::Note);
-    matter.into_iter().take(MOST).chain(note.into_iter().take(1)).map(offer).collect()
+    matter.into_iter().chain(note).take(MOST).map(offer).collect()
 }
 
 fn offer(notice: &Notice) -> Offer {

@@ -3,12 +3,13 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, Pixels, Role, SharedString, Size, Stateful,
-    Window, div, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, Pixels, Role, SharedString, Size, Stateful, Window, div, px,
 };
 use hub_app::{go_to, go_to_screen};
 use hub_client::protocol::{Person, calendar::*};
-use hub_ui::{ActiveStyle, Avatar, HomeTile, StyledText, Tick, high, region, tile_name};
+use hub_ui::{
+    ActiveStyle, Avatar, HomeTile, StyledText, TILE_ROW, Tick, high, region, tile_more, tile_name, tile_words,
+};
 use jiff::{Timestamp, ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -23,9 +24,6 @@ use crate::{
     words,
 };
 
-/// How high an event is, and something to do.
-const EVENT: f32 = 43.;
-const TASK: f32 = 32.;
 /// What is further away than this only counts if there is nothing else.
 const SOON: i32 = 7;
 /// Days beside each other: how wide one of them is at least, and how many there are.
@@ -46,12 +44,12 @@ pub fn upcoming(everybody: &Entity<Everybody>, has_tasks: bool, room: Size<Pixel
     let days = by_day(known, &ahead, &now);
     let across = ((wide / DAY).floor() as usize).min(DAYS);
     if across > 1 && days.len() > 1 {
-        let most = HomeTile::rows(room, high(EVENT));
+        let most = HomeTile::rows(room);
         let days = days.into_iter().take(across).map(|day| column(day, most, &now, cx));
         let days = div().flex().gap(px(24.)).children(days.collect::<Vec<_>>());
         return Some(tile("Upcoming events", now.date()).child(days).into_any_element());
     }
-    let found = coming(known, &ahead, &now, HomeTile::rows(room, high(EVENT)));
+    let found = coming(known, &ahead, &now, HomeTile::rows(room));
     let Some(first) = found.first().map(|found| date(&found.occurrence, &now)) else {
         let words = div().text_note(&cx.style()).child("No events in the next two months");
         let tile = tile("No events", now.date()).child(tile_name("Calendar", None, cx));
@@ -65,18 +63,13 @@ pub fn upcoming(everybody: &Entity<Everybody>, has_tasks: bool, room: Size<Pixel
     });
     let rows: Vec<_> = rows.collect();
     let is_first = |it: &&&Occurrence| date(it, &now) == first && !layout::is_bar(it);
-    let more = more(ahead.iter().filter(is_first).count().saturating_sub(shown));
+    let more = tile_more(ahead.iter().filter(is_first).count().saturating_sub(shown));
     Some(
         tile("Upcoming events", first)
             .child(tile_name(words::day(first, now.date()), more, cx))
             .child(div().flex().flex_col().children(rows))
             .into_any_element(),
     )
-}
-
-/// How many there is no room for.
-fn more(count: usize) -> Option<AnyElement> {
-    (count > 0).then(|| div().flex_none().child(format!("{count} more")).into_any_element())
 }
 
 /// All of it leads to this day in the calendar.
@@ -135,7 +128,7 @@ fn by_day(known: &Known, ahead: &[&Occurrence], now: &ZonedDateTime) -> Vec<Day>
 
 fn column(Day { date, found }: Day, most: usize, now: &ZonedDateTime, cx: &App) -> Div {
     let name = words::day(date, now.date());
-    let head = tile_name(name.clone(), more(found.len().saturating_sub(most)), cx)
+    let head = tile_name(name.clone(), tile_more(found.len().saturating_sub(most)), cx)
         .id(SharedString::from(format!("day-{date}")))
         .role(Role::Button)
         .aria_label(name)
@@ -152,14 +145,7 @@ fn column(Day { date, found }: Day, most: usize, now: &ZonedDateTime, cx: &App) 
 }
 
 /// One thing that is on, in a row that is this `wide`. It says which `day` that is, if nothing above it does.
-fn event(
-    index: usize,
-    found: Found,
-    wide: Pixels,
-    day: Option<Date>,
-    now: &ZonedDateTime,
-    cx: &App,
-) -> Stateful<Div> {
+fn event(index: usize, found: Found, wide: Pixels, day: Option<Date>, now: &ZonedDateTime, cx: &App) -> Stateful<Div> {
     let style = cx.style();
     let Found { occurrence, title, color, people, .. } = found;
     let clock = |at: Timestamp| region().time(now.time_zone().to_datetime(at).time());
@@ -187,7 +173,7 @@ fn event(
         .flex_none()
         .items_center()
         .gap(px(12.))
-        .h(high(EVENT))
+        .h(high(TILE_ROW))
         .mx(px(-8.))
         .px(px(8.))
         .rounded(px(10.))
@@ -195,7 +181,7 @@ fn event(
         .active(|this| this.bg(style.colors.subtle_pressed))
         .on_click(open(&occurrence))
         .child(edge(&color, cx))
-        .child(two(title, more, cx))
+        .child(tile_words(title, more, cx))
         .children((wide >= FACES).then(|| faces(&people, 3)).flatten())
         .children(end)
 }
@@ -219,13 +205,6 @@ fn near(day: Date, today: Date) -> String {
 /// In the color of its calendar.
 fn edge(color: &str, cx: &App) -> Div {
     div().flex_none().w(px(4.)).h(px(32.)).rounded_full().bg(Tint::of(color, &cx.style()).solid)
-}
-
-fn two(title: String, more: String, cx: &App) -> Div {
-    let style = cx.style();
-    let title = div().truncate().text_strong(&style).child(title);
-    let more = (!more.is_empty()).then(|| div().truncate().text_caption(&style).child(more));
-    div().flex_1().min_w_0().child(title).children(more)
 }
 
 fn faces(people: &[Person], most: usize) -> Option<Div> {
@@ -275,31 +254,23 @@ pub fn to_do(
     if left == 0 {
         return None;
     }
-    let most = HomeTile::rows(room, high(TASK));
-    let rows = all.into_iter().take(most).enumerate();
-    let says_day = HomeTile::inside(room).width >= DAY;
-    let rows = rows.map(|(index, it)| task(index, details(known, it.clone()).covered(), says_day, everybody, &now, cx));
+    let rows: Vec<_> = all.into_iter().take(HomeTile::rows(room)).collect();
+    let shown = rows.iter().filter(|it| done(it) == Some(false)).count();
+    let rows = rows.into_iter().enumerate();
+    let rows = rows.map(|(index, it)| task(index, details(known, it.clone()).covered(), everybody, &now, cx));
     let rows = div().flex().flex_col().children(rows.collect::<Vec<_>>());
     let go = move |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to_screen(screen, cx);
     let tile = HomeTile::new("to-do", name.to_owned(), go);
-    let more = more(left.saturating_sub(most));
+    let more = tile_more(left.saturating_sub(shown));
     Some(tile.child(tile_name(name.to_owned(), more, cx)).child(rows).into_any_element())
 }
 
-fn task(
-    index: usize,
-    found: Found,
-    says_day: bool,
-    everybody: &Entity<Everybody>,
-    now: &ZonedDateTime,
-    cx: &App,
-) -> Div {
+fn task(index: usize, found: Found, everybody: &Entity<Everybody>, now: &ZonedDateTime, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
     let Found { occurrence, title, .. } = found;
     let is_done = done(&occurrence) == Some(true);
-    let day = date(&occurrence, now);
-    let day = (says_day && day != now.date()).then(|| near(day, now.date()));
+    let day = near(date(&occurrence, now), now.date());
     let id: ElementId = SharedString::from(format!("task-{index}-{}", occurrence.title)).into();
     let mark = Tick::new(id, if is_done { "Mark as not done" } else { "Mark as done" }, is_done).size(px(18.)).colors(
         c.text.opacity(0.7),
@@ -318,18 +289,9 @@ fn task(
         .flex_none()
         .items_center()
         .gap(px(10.))
-        .h(high(TASK))
+        .h(high(TILE_ROW))
         .child(mark)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_body(&style)
-                .when(is_done, |this| this.line_through().text_color(c.text_secondary))
-                .child(title),
-        )
-        .children(day.map(|day| div().flex_none().text_caption(&style).child(day)))
+        .child(tile_words(title, day, cx).when(is_done, |this| this.opacity(0.6)))
 }
 
 #[cfg(test)]

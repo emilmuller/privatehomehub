@@ -180,6 +180,10 @@ fn a_page_stays_small() {
     let notices = (0..3).map(|_| pick("notice:late:Matters", Medium));
     let (things, _) = table.settle(&notices.chain(many).collect::<Vec<_>>());
     assert_eq!(names(&things), ["0", "1", "2", "Screen 0", "Screen 1", "Screen 2", "Photo"]);
+    // One of them is enough for the others to come along, as far as there is room.
+    table.offers.push(notice("3", Worth::Matters));
+    let (things, _) = table.settle(&[pick("weather", Small), pick("notice:late:Matters", Medium), pick("day", Large)]);
+    assert_eq!(names(&things), ["Weather", "0", "1", "2", "Day", "Photo"]);
     // What somebody asked for is there in any case.
     let always = |index: usize| (format!("screen:{index}"), Wish { show: Some(true) });
     table.wishes = (0..6).map(always).collect();
@@ -227,7 +231,8 @@ fn what_somebody_chose_last_counts() {
     let mut page = |photo: Option<i64>, theme: Option<i64>, wishes: &[(&str, Option<bool>, i64)]| {
         table.offers[4].chosen_at = photo.map(at);
         table.offers[5].chosen_at = theme.map(at);
-        let wishes = wishes.iter().map(|(name, show, second)| ((*name).to_owned(), (Wish { show: *show }, at(*second))));
+        let wishes =
+            wishes.iter().map(|(name, show, second)| ((*name).to_owned(), (Wish { show: *show }, at(*second))));
         table.wishes = decided(&table.offers, wishes.collect());
         let (things, _) = table.settle(&table.by_rules());
         let behind = things.last().unwrap();
@@ -318,10 +323,8 @@ fn a_size_that_is_not_there_becomes_one_that_is() {
 fn the_assistant_is_told_what_there_is() {
     let mut table = usual();
     table.offers[2] = table.offers[2].clone().facts("4 degrees.\nSnow from 14:00");
-    table.wishes = HashMap::from([
-        ("photo".into(), Wish { show: Some(false) }),
-        ("day".into(), Wish { show: Some(true) }),
-    ]);
+    table.wishes =
+        HashMap::from([("photo".into(), Wish { show: Some(false) }), ("day".into(), Wish { show: Some(true) })]);
     table.last.picks = vec![pick("weather", Small), pick("photo", Background)];
     let habits = ask::habits(&table, &["house".into(), "screen:gone".into()]);
     let facts = ask::facts(&table, &asked("2026-12-24T07:05:00Z"), &habits);

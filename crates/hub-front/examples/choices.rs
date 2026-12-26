@@ -299,10 +299,7 @@ fn situations() -> Vec<Situation> {
         Situation {
             name: "always and never",
             offers: usual(),
-            wishes: vec![
-                ("Weather", Wish { show: Some(true) }),
-                ("Photo", Wish { show: Some(false) }),
-            ],
+            wishes: vec![("Weather", Wish { show: Some(true) }), ("Photo", Wish { show: Some(false) })],
             has: vec!["Weather"],
             ..Default::default()
         },

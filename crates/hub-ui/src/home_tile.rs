@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Pixels, Role, SharedString, Size, Window, div, px, size,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Pixels, Role, SharedString, Size, Window, div, px,
+    size,
 };
 
 use crate::{ActiveStyle, Icon, StyledText, button::OnClick, focus::KeyboardFocus, high, icon::SizedIcon};
@@ -17,6 +18,9 @@ const ASIDE: Pixels = px(18.);
 const ABOVE: Pixels = px(16.);
 /// Below its name.
 const UNDER_NAME: Pixels = px(8.);
+
+/// How high a row with two lines is in every pane, for [`high`]. So the rows of all panes beside each other line up.
+pub const TILE_ROW: f32 = 43.;
 
 /// All of a pane leads somewhere. What is in it can still have rows and buttons of its own.
 #[derive(IntoElement)]
@@ -42,14 +46,9 @@ impl HomeTile {
         size(room.width - ASIDE * 2., room.height - ABOVE * 2. - high(TILE_NAME) - UNDER_NAME)
     }
 
-    /// How many rows fit below its name that are this high.
-    pub fn rows(room: Size<Pixels>, row: Pixels) -> usize {
-        ((Self::inside(room).height + px(1.)) / row).floor().max(1.) as usize
-    }
-
-    /// The same for one without a name, because what it shows says enough.
-    pub fn rows_alone(room: Size<Pixels>, row: Pixels) -> usize {
-        ((room.height - ABOVE * 2. + px(1.)) / row).floor().max(1.) as usize
+    /// How many rows fit below its name, see [`TILE_ROW`].
+    pub fn rows(room: Size<Pixels>) -> usize {
+        ((Self::inside(room).height + px(1.)) / high(TILE_ROW)).floor().max(1.) as usize
     }
 }
 
@@ -102,16 +101,46 @@ pub fn tile_name(name: impl Into<SharedString>, more: Option<AnyElement>, cx: &A
         .children(more)
 }
 
-/// A large number with a line or two of words below it, at the bottom of a pane, and its picture above.
+/// How many of something are in a pane that shows the first ones, for the end of [`tile_name`].
+pub fn tile_more(count: usize) -> Option<AnyElement> {
+    (count > 0).then(|| div().flex_none().child(format!("{count} more")).into_any_element())
+}
+
+/// A large number with a line or two of words below it, at the bottom of a pane, and its picture above. Of a figure such as
+/// `3 to pack for the cabin`, only the number is large.
 pub fn tile_figure(
     picture: impl IntoElement,
     figure: impl Into<SharedString>,
     words: impl Into<SharedString>,
     cx: &App,
 ) -> Div {
-    let words = div().text_caption(&cx.style()).line_clamp(2).text_ellipsis().child(words.into());
+    let (style, figure, words) = (cx.style(), figure.into(), words.into());
+    let (large, rest) = number_and_words(&figure);
+    let letters = match large.chars().count() {
+        ..=5 => 36.,
+        6..=8 => 26.,
+        _ => 20.,
+    };
+    let large = large_number(large.to_owned(), px(letters), cx).flex_shrink(1.).line_clamp(2).text_ellipsis();
+    let line = |words: String| div().text_caption(&style).line_clamp(2).text_ellipsis().child(words);
+    let rest = (!rest.is_empty())
+        .then(|| line(rest.to_owned()).font_weight(FontWeight::SEMIBOLD).text_color(style.colors.text));
+    let words = (!words.is_empty()).then(|| line(words.to_string()));
     let picture = div().flex().flex_1().min_h_0().child(picture);
-    div().flex().flex_col().flex_1().min_h_0().child(picture).child(large_number(figure, px(36.), cx)).child(words)
+    div().flex().flex_col().flex_1().min_h_0().child(picture).child(large).children(rest).children(words)
+}
+
+/// Takes the number from the beginning of a few words. What is short already stays as it is, such as `12 July`.
+fn number_and_words(figure: &str) -> (&str, &str) {
+    let is_number = |word: &str| word.chars().any(|letter| letter.is_ascii_digit());
+    match figure.trim().split_once(' ') {
+        Some((number, rest))
+            if is_number(number) && rest.contains(' ') && !is_number(rest.split(' ').next().unwrap_or("")) =>
+        {
+            (number, rest)
+        }
+        _ => (figure.trim(), ""),
+    }
 }
 
 /// A number that is what a pane is about, such as how warm it is.
@@ -129,17 +158,25 @@ pub fn tile_row(
     end: Option<AnyElement>,
     cx: &App,
 ) -> Div {
-    let (style, words) = (cx.style(), words.into());
-    let title = div().truncate().text_strong(&style).child(title.into());
-    let words = (!words.is_empty()).then(|| div().truncate().text_caption(&style).text_color(color).child(words));
     div()
         .flex()
         .flex_none()
         .items_center()
         .gap(px(12.))
         .child(tile_picture(picture))
-        .child(div().flex_1().min_w_0().child(title).children(words))
+        .child(tile_words(title, words, cx).text_color(color))
         .children(end)
+}
+
+/// What a row says: its title, and a line about it. A title that is too long for one line takes the other one as well,
+/// because half of a name says less than all of it and nothing about it.
+pub fn tile_words(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
+    let (style, words) = (cx.style(), words.into());
+    let title = div().w_full().line_clamp(2).text_ellipsis().text_strong(&style).child(title.into());
+    let words = (!words.is_empty()).then(|| div().w_full().truncate().text_caption(&style).child(words));
+    // The line that has no room any more goes to a second column, which is out of sight.
+    let both = div().flex().flex_col().flex_wrap().justify_center().h(high(TILE_ROW - 2.)).overflow_hidden();
+    both.flex_1().min_w_0().child(title).children(words)
 }
 
 /// The picture of something in a pane. On a photo it is white, so that the glass stays calm, and in its own colors
@@ -152,4 +189,18 @@ pub fn tile_icon(icon: Icon, size: Pixels, cx: &App) -> SizedIcon {
 /// Room for a picture, so that everything beside pictures of any shape begins at the same place.
 pub fn tile_picture(picture: impl IntoElement) -> Div {
     div().flex().flex_none().size(px(28.)).items_center().justify_center().child(picture)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_number_is_large() {
+        assert_eq!(number_and_words("3 to pack for the cabin"), ("3", "to pack for the cabin"));
+        assert_eq!(number_and_words("2/5 to buy"), ("2/5", "to buy"));
+        for whole in ["12 July", "1 250 kr", "21°", "All of it is done"] {
+            assert_eq!(number_and_words(whole), (whole, ""));
+        }
+    }
 }

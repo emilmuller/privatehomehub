@@ -13,6 +13,8 @@ use crate::offer::{Offer, Worth, key, kind_name};
 
 /// So many panes stand beside each other at most. More is no longer a page that somebody takes in at a glance.
 pub const MOST: usize = 4;
+/// So many rows a pane with things to do has room for.
+const TO_DO: usize = 3;
 
 /// Whether somebody can do something about it. All of those share one pane, one below the other.
 fn is_to_do(thing: &HomeThing) -> bool {
@@ -125,8 +127,7 @@ impl Table {
             |offer: &Offer| self.last.picks.iter().position(|pick| pick.key == offer.key()).unwrap_or(usize::MAX);
         // What is dangerous has its place already, see `settle`.
         let is_wanted = |offer: &&Offer| self.wish(offer).show != Some(false) && offer.worth < Worth::Danger;
-        let mut offers: Vec<&Offer> =
-            self.offers.iter().filter(|offer| !offer.is_behind()).filter(is_wanted).collect();
+        let mut offers: Vec<&Offer> = self.offers.iter().filter(|offer| !offer.is_behind()).filter(is_wanted).collect();
         // The day itself is what people begin with. What cannot wait stands right beside it.
         let worth = |offer: &Offer| match offer.worth {
             _ if offer.thing.kind == HomeKind::Day => 0,
@@ -248,6 +249,19 @@ impl Table {
             } else {
                 placed.push(place(offer, None, "", ChosenBy::Person));
             }
+        }
+
+        // Where something to do is anyway, there is room for what comes after it.
+        if let Some(last) = placed.iter().rposition(|placed| is_to_do(&placed.thing)) {
+            let there = placed.iter().filter(|placed| is_to_do(&placed.thing)).count();
+            let is_open = |offer: &&Offer| {
+                let is_there = placed.iter().any(|placed| placed.thing == offer.thing);
+                is_to_do(&offer.thing) && !is_there && offer.worth > Worth::Little && offer.worth < Worth::Danger
+            };
+            let more = self.offers.iter().filter(is_open).filter(|offer| self.wish(offer).show != Some(false));
+            let more = more.take(TO_DO.saturating_sub(there));
+            let more: Vec<_> = more.map(|offer| place(offer, None, "", ChosenBy::Rules)).collect();
+            placed.splice(last + 1..last + 1, more);
         }
 
         let (behind, mut front): (Vec<_>, Vec<_>) =

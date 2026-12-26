@@ -12,7 +12,7 @@ mod today;
 mod whole;
 mod words;
 
-pub use matters::{Columns, NOTICE_ROW, danger, notice_alone, notice_choices, notice_row, noticed_by};
+pub use matters::{Columns, danger, notice_alone, notice_choices, notice_row, noticed_by};
 pub use open::{open, open_paper};
 pub use ribbon::schedule;
 pub use tell::tell_what_cannot_wait;

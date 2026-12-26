@@ -7,14 +7,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Hsla, MouseButton, Pixels, SharedString, Task, Window, div, px};
 use hub_client::protocol::notices::{Notice, Weight};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Picked, Picture, StyledText, high, menu, open_menu, over_photo, smooth, tile_picture,
-    tile_row,
+    ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_ROW, high, menu, open_menu, over_photo, smooth,
+    tile_picture, tile_row,
 };
 
 use crate::{Today, open};
 
-/// How high [`notice_row`] and [`danger`] are, for [`high`].
-pub const NOTICE_ROW: f32 = 52.;
+/// How high [`danger`] is at least, for [`high`].
+const DANGER: f32 = 64.;
 
 /// One of several on Home, in a row that is this `wide`, with what can be done about it at the end.
 pub fn notice_row(today: &Entity<Today>, notice: &Notice, wide: Pixels, cx: &App) -> AnyElement {
@@ -26,7 +26,7 @@ pub fn notice_row(today: &Entity<Today>, notice: &Notice, wide: Pixels, cx: &App
     let has_presses = !notice.presses.is_empty();
     let buttons = has_presses.then(|| presses(today, notice, if wide >= TWO { 2 } else { 1 }).into_any_element());
     let row = tile_row(sign_of(today, notice, cx), notice.title.clone(), text, color, buttons, cx);
-    let row = row.h(high(NOTICE_ROW)).mx(px(-8.)).px(px(8.)).rounded(px(12.));
+    let row = row.h(high(TILE_ROW)).mx(px(-8.)).px(px(8.)).rounded(px(10.));
     leads_on(row, today, notice)
         .hover(|this| this.bg(style.colors.subtle_hover))
         .active(|this| this.bg(style.colors.subtle_pressed))
@@ -53,8 +53,9 @@ pub fn danger<V>(today: &Entity<Today>, notice: &Notice, radius: Pixels, cx: &mu
         let style = cx.style();
         let (text, _) = text_of(today, notice, &notice.text, cx);
         let buttons = presses(today, notice, 2).into_any_element();
-        let row = tile_row(sign_of(today, notice, cx), notice.title.clone(), text, style.colors.text, Some(buttons), cx);
-        leads_on(row.min_h(high(NOTICE_ROW + 12.)).px(px(16.)).rounded(radius).bg(red), today, notice)
+        let row =
+            tile_row(sign_of(today, notice, cx), notice.title.clone(), text, style.colors.text, Some(buttons), cx);
+        leads_on(row.min_h(high(DANGER)).px(px(16.)).rounded(radius).bg(red), today, notice)
     };
     over_photo(cx, draw).into_any_element()
 }
@@ -137,8 +138,8 @@ type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 /// The first sentence of a text that has more to say than there is room for. One alone is no text any more, and has no
 /// full stop.
 fn in_short(text: &str) -> &str {
-    /// What fits on two lines.
-    const FITS: usize = 64;
+    /// What fits on one line, beside a button.
+    const FITS: usize = 38;
     /// Shorter than this it is an abbreviation, or says too little.
     const LEAST: usize = 12;
     let mut ends = text.match_indices(". ").map(|(at, _)| at).filter(|at| *at >= LEAST);
@@ -365,10 +366,8 @@ mod tests {
     #[test]
     fn a_long_text_becomes_its_first_sentence() {
         assert_eq!(in_short("Until 20:00."), "Until 20:00");
-        assert_eq!(
-            in_short("Sunday at 15:00. Rose asks if you are coming."),
-            "Sunday at 15:00. Rose asks if you are coming."
-        );
+        assert_eq!(in_short("Sunday at 15:00. Rose asks you."), "Sunday at 15:00. Rose asks you.");
+        assert_eq!(in_short("Sunday at 15:00. Rose asks if you are coming."), "Sunday at 15:00");
         let long = "10 GB of 271 GB left. When it's full, nothing new can be saved. Delete what you don't need.";
         assert_eq!(in_short(long), "10 GB of 271 GB left");
         let long = "Dr. Holm has time on Monday, on Tuesday and on Friday. Which of these days is best for all of you?";
