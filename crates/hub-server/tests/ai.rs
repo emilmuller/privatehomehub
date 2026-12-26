@@ -2202,10 +2202,12 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
                         "run_script",
                         json!({
                             "purpose": "Count",
-                            "code": "return hub.ask_each({ question: 'Is it a sport?', answers: ['yes', 'no'],
-                                things: ['Rowing', { title: 'Knitting' }, 'Chess'] });",
+                            "code": "kept.sports = hub.ask_each({ question: 'Is it a sport?', answers: ['yes', 'no'],
+                                things: ['Rowing', { title: 'Knitting' }, 'Chess'] });
+                                return kept.sports;",
                         }),
                     ),
+                    ("run_script", json!({ "purpose": "Count again", "code": "return kept.sports.length;" })),
                     ("change_schedule", json!({ "id": task_in(&last), "title": "Counting", "done": true })),
                 ],
                 ..Say::default()
@@ -2362,6 +2364,7 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
     // The small model has answered about each of many things.
     let details = ai.conversation(task.conversation).await.unwrap();
     assert_eq!(results(&details)[0], ("[\"yes\",\"no\",null]".to_owned(), false));
+    assert_eq!(results(&details)[1], ("3".to_owned(), false), "the next script has what the first one kept");
     hub.running.stop().await.unwrap();
 }
 
