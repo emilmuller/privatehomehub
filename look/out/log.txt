@@ -25,3 +25,7 @@
 17:05:59 did 21-ask.ps1: 0 after 13 s
 17:14:17 did 22-build.sh: 0 after 492 s
 17:14:31 did 23-install.ps1: 0 after 12 s
+17:15:29 did 24-field.ps1: 0 after 56 s
+17:15:57 did 25-start-pin.ps1: 0 after 22 s
+17:16:16 did 26-click.ps1: 0 after 17 s
+17:16:53 did 27-click-off.ps1: 0 after 35 s

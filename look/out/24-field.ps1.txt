@@ -1,3 +1,4 @@
   0.05 field 1556-1732, 13 buttons, the one before it ends at 1330
 762 looks, worst 0.00 s
 
+seconds of the processor in 20 s of rest: 0.3125
