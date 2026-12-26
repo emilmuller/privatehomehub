@@ -1,12 +1,13 @@
 //! Small windows that open over whatever somebody does, such as the search, and are gone again with the next click
 //! elsewhere. Of each kind there is one at most.
 
-use std::{cell::Cell, collections::HashMap};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyWindowHandle, App, Bounds, Context, Div, Global, MouseButton, Pixels, Size, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, px, size,
+    Animation, AnimationExt, AnyWindowHandle, App, Bounds, Context, Div, Entity, Global, MouseButton, Pixels,
+    PlatformDisplay, Point, Size, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div,
+    point, px, size,
 };
 use hub_ui::{
     ActiveStyle, FLOATING_SHADOW, StyledText, floating_sheet, glides,
@@ -20,31 +21,47 @@ struct Open(HashMap<&'static str, AnyWindowHandle>);
 
 impl Global for Open {}
 
-/// Opens it over the window of the app that is in front, or else on the screen that somebody works on. If it is open
-/// already, it closes. `largest` is how large the [`card`] in it can get. `make` also gets the window that was in front.
+/// Where one opens.
+#[derive(Clone, Copy)]
+pub enum Stand {
+    /// Over the window of the app that is in front, or else on the screen that somebody works on.
+    Over,
+    /// Where another one was, whose window had these bounds.
+    After(Bounds<Pixels>),
+    /// Right above or below this, such as a place on the taskbar, wherever there is more room.
+    At(Bounds<Pixels>),
+}
+
+/// Between the card and what it belongs to, and to the edge of the screen, as far as the system keeps its own away.
+const AWAY: Pixels = px(12.);
+
+/// Opens it over the window of the app that is in front. If it is open already, it closes. `largest` is how large the
+/// [`card`] in it can get, which is what `make` draws. It also gets the window that was in front.
 pub fn toggle<V: Render + 'static>(
     kind: &'static str,
     largest: Size<Pixels>,
     make: impl FnOnce(Option<AnyWindowHandle>, &mut Window, &mut Context<V>) -> V + 'static,
     cx: &mut App,
 ) {
-    if let Some(open) = cx.default_global::<Open>().0.remove(kind) {
-        return cx.defer(move |cx| drop(open.update(cx, |_, window, _| window.remove_window())));
+    toggle_at(kind, Stand::Over, largest, make, cx);
+}
+
+/// The same somewhere else.
+pub fn toggle_at<V: Render + 'static>(
+    kind: &'static str,
+    stand: Stand,
+    largest: Size<Pixels>,
+    make: impl FnOnce(Option<AnyWindowHandle>, &mut Window, &mut Context<V>) -> V + 'static,
+    cx: &mut App,
+) {
+    if is_open(kind, cx) {
+        return close_kind(kind, cx);
     }
     let from = cx.active_window();
     // The window in front may be the one that asks.
     cx.defer(move |cx| {
-        let over = from.and_then(|from| from.update(cx, |_, window, cx| (window.bounds(), window.display(cx))).ok());
-        let (over, display) = match over {
-            Some((bounds, display)) => (Some(bounds), display),
-            None => (None, screen_in_use(cx)),
-        };
-        let screen = display.as_ref().map_or_else(Bounds::default, |display| display.visible_bounds());
-        let over = over.unwrap_or(screen);
         let whole = size(largest.width + FLOATING_SHADOW * 2., largest.height + FLOATING_SHADOW * 2.);
-        let mut origin = point(over.center().x - whole.width / 2., over.top() + over.size.height * 0.14);
-        origin.x = origin.x.min(screen.right() - whole.width).max(screen.left());
-        origin.y = origin.y.min(screen.bottom() - whole.height).max(screen.top());
+        let (origin, display, is_above) = place(stand, whole, from, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
             titlebar: None,
@@ -70,7 +87,8 @@ pub fn toggle<V: Render + 'static>(
                     }
                 })
                 .detach();
-                make(from, window, cx)
+                let inside = cx.new(|cx| make(from, window, cx));
+                Around { kind, inside, is_above }
             })
         });
         cx.spawn(async move |cx| match opening.await {
@@ -82,6 +100,55 @@ pub fn toggle<V: Render + 'static>(
         })
         .detach();
     });
+}
+
+/// The upper left corner of a window, the screen that it is on, and whether what is in it grows upwards.
+fn place(
+    stand: Stand,
+    whole: Size<Pixels>,
+    from: Option<AnyWindowHandle>,
+    cx: &mut App,
+) -> (Point<Pixels>, Option<Rc<dyn PlatformDisplay>>, bool) {
+    let on = |at: Bounds<Pixels>, cx: &App| {
+        cx.displays().into_iter().find(|display| display.bounds().contains(&at.center())).or_else(|| screen_in_use(cx))
+    };
+    let free = |display: &Option<Rc<dyn PlatformDisplay>>| {
+        display.as_ref().map_or_else(Bounds::default, |display| display.visible_bounds())
+    };
+    let (mut origin, display, is_above) = match stand {
+        Stand::Over => {
+            let over =
+                from.and_then(|from| from.update(cx, |_, window, cx| (window.bounds(), window.display(cx))).ok());
+            let (over, display) = match over {
+                Some((bounds, display)) => (Some(bounds), display),
+                None => (None, screen_in_use(cx)),
+            };
+            let over = over.unwrap_or_else(|| free(&display));
+            let origin = point(over.center().x - whole.width / 2., over.top() + over.size.height * 0.14);
+            (origin, display, false)
+        }
+        Stand::After(other) => (point(other.center().x - whole.width / 2., other.top()), on(other, cx), false),
+        Stand::At(place) => {
+            let display = on(place, cx);
+            // The shadow is part of the window, and may reach over the taskbar.
+            let screen = free(&display).dilate(FLOATING_SHADOW - AWAY);
+            let is_above = place.center().y > screen.center().y;
+            let top = if is_above { screen.bottom().min(place.top()) - whole.height } else { place.bottom() };
+            let left = place.center().x - whole.width / 2.;
+            let origin = point(left.min(screen.right() - whole.width).max(screen.left()), top.max(screen.top()));
+            return (origin, display, is_above);
+        }
+    };
+    let screen = free(&display);
+    origin.x = origin.x.min(screen.right() - whole.width).max(screen.left());
+    origin.y = origin.y.min(screen.bottom() - whole.height).max(screen.top());
+    (origin, display, is_above)
+}
+
+/// Whether there is one of this kind. Its window may have been closed by what is in it.
+fn is_open(kind: &'static str, cx: &mut App) -> bool {
+    let open = cx.default_global::<Open>().0.get(kind).copied();
+    open.is_some_and(|open| cx.windows().contains(&open))
 }
 
 /// Closes the one of this kind, if there is one, to open it for something else.
@@ -106,8 +173,12 @@ pub fn close_all(cx: &mut App) {
 
 /// What somebody sees of such a window. It is as high as what is in it.
 pub fn card(largest: Size<Pixels>, cx: &App) -> Div {
+    card_with(cx.style().metrics.card_radius, largest, cx)
+}
+
+/// The same with other corners, for one with something round in it.
+pub fn card_with(radius: Pixels, largest: Size<Pixels>, cx: &App) -> Div {
     let style = cx.style();
-    let radius = style.metrics.card_radius;
     div()
         .relative()
         .flex()
@@ -121,19 +192,33 @@ pub fn card(largest: Size<Pixels>, cx: &App) -> Div {
         .child(floating_sheet(radius, &style))
 }
 
-/// Puts the [`card`] into its window. A click beside it closes the window.
-pub fn around(kind: &'static str, card: Div, cx: &App) -> impl IntoElement + use<> {
-    let style = cx.style();
-    div()
-        .size_full()
-        .p(FLOATING_SHADOW)
-        .font_family(style.text_font.clone())
-        .text_body(&style)
-        .text_color(style.colors.text)
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| close(kind, window, cx))
-        .child(card)
-        .child(glides())
-        .with_animation("comes-in", Animation::new(PAGE).with_easing(settle), |this, t| {
-            this.opacity(t).relative().top(px(-8. * (1. - t)))
-        })
+/// What a window has around its [`card`]: room for the shadow. A click there closes the window.
+struct Around<V> {
+    kind: &'static str,
+    inside: Entity<V>,
+    /// Its lower edge stays where it is.
+    is_above: bool,
+}
+
+impl<V: Render> Render for Around<V> {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let kind = self.kind;
+        let from = px(if self.is_above { 8. } else { -8. });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(self.is_above, |this| this.justify_end())
+            .p(FLOATING_SHADOW)
+            .font_family(style.text_font.clone())
+            .text_body(&style)
+            .text_color(style.colors.text)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| close(kind, window, cx))
+            .child(self.inside.clone())
+            .child(glides())
+            .with_animation("comes-in", Animation::new(PAGE).with_easing(settle), move |this, t| {
+                this.opacity(t).relative().top(from * (1. - t))
+            })
+    }
 }

@@ -89,6 +89,8 @@ mod spring;
 mod style;
 mod system;
 mod taskbar;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only Windows has such a taskbar"))]
+mod taskbar_field;
 mod theme_preview;
 mod tick;
 mod travel;
@@ -195,6 +197,7 @@ pub use taskbar::{
     Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
     set_taskbar_marks, set_taskbar_tasks,
 };
+pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
 pub use theme_preview::ThemePreview;
 pub use tick::Tick;
 pub use travel::{Travels, travels};

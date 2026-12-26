@@ -14,7 +14,7 @@ use hub_screens_ui::{Screens, Whereabouts, section_thing};
 use hub_ui::{close_dialogs, scroll_to_place};
 
 use crate::{
-    NAME, as_apps,
+    NAME, as_apps, assistant_panel, at_taskbar,
     desktop::{self, Desktop},
     floating, handing,
     home::front::opened,
@@ -226,6 +226,7 @@ pub fn does(ask: Ask, cx: &mut App) {
         Ask::New(id) => make_new(&id, cx),
         Ask::Search => search::open(cx),
         Ask::QuickAdd => quick_add::open(cx),
+        Ask::Assistant => assistant_panel::open(cx),
         Ask::SendTo(files) => send_to::ask(files, cx),
         Ask::Open(handed) => handing::open(handed, cx),
     };
@@ -429,6 +430,7 @@ fn start_sections(cx: &mut App) {
     Screens::all(cx);
     menus::fill(cx);
     as_apps::start(cx);
+    at_taskbar::start(cx);
     screenshots::start(cx);
 }
 
@@ -457,6 +459,7 @@ pub fn lock(cx: &mut App) {
 fn go_out(arrival: Arrival, ready: Task<()>, cx: &mut App) -> bool {
     close_own_windows(cx);
     floating::close_all(cx);
+    at_taskbar::stop(cx);
     close_dialogs(cx);
     Account::leave(cx);
     let desk = cx.global_mut::<Desk>();

@@ -219,19 +219,24 @@ fn initials(name: &str, pixels: u32) -> String {
 }
 
 pub(crate) fn paint(svg: &str, pixels: u32, painter: &SvgRenderer) -> Option<RgbaImage> {
+    paint_wide(svg, (pixels, pixels), painter)
+}
+
+/// The same for something that is not as high as it is wide.
+pub(crate) fn paint_wide(svg: &str, size: (u32, u32), painter: &SvgRenderer) -> Option<RgbaImage> {
     let image = painter.render_single_frame(svg.as_bytes(), 1.);
     let image = image.inspect_err(|error| tracing::warn!(%error, "the icon of a window cannot be painted")).ok()?;
-    halve(&image, pixels)
+    halve(&image, size)
 }
 
 /// gpui paints twice as large as asked, in blue, green, red and opacity.
-fn halve(image: &RenderImage, pixels: u32) -> Option<RgbaImage> {
+fn halve(image: &RenderImage, (width, height): (u32, u32)) -> Option<RgbaImage> {
     let bytes = image.as_bytes(0)?;
     let across = i32::from(image.size(0).width) as usize;
-    if across != pixels as usize * 2 || bytes.len() != across * across * 4 {
+    if across != width as usize * 2 || bytes.len() != across * height as usize * 2 * 4 {
         return None;
     }
-    Some(RgbaImage::from_fn(pixels, pixels, |x, y| {
+    Some(RgbaImage::from_fn(width, height, |x, y| {
         let four = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(right, down)| {
             let at = ((y as usize * 2 + down) * across + x as usize * 2 + right) * 4;
             [bytes[at + 2], bytes[at + 1], bytes[at], bytes[at + 3]].map(u32::from)
@@ -330,12 +335,12 @@ mod tests {
     fn paints_exactly_as_many_pixels() {
         let svg = drawing("calendar", 24).unwrap();
         let image = SvgRenderer::new(Arc::new(())).render_single_frame(svg.as_bytes(), 1.).unwrap();
-        let picture = halve(&image, 24).unwrap();
+        let picture = halve(&image, (24, 24)).unwrap();
         assert_eq!(picture.dimensions(), (24, 24));
         // Blue at the top, and nothing in the corner.
         let top = picture.get_pixel(12, 5);
         assert!(top[2] > top[0] && top[3] == 255, "{top:?}");
         assert_eq!(picture.get_pixel(0, 0)[3], 0);
-        assert!(halve(&image, 23).is_none());
+        assert!(halve(&image, (23, 23)).is_none());
     }
 }

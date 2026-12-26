@@ -1,6 +1,8 @@
 //! What a window shows of the assistant: a chat, or the page where something new begins. The assistant has a window with a
 //! list of everything beside it, see [`list`](crate::list), and a chat can have a window of its own.
 
+mod panel;
+
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
@@ -49,10 +51,14 @@ use crate::{
     transcript::{Transcript, message},
 };
 
+pub use panel::{AtField, PANEL, PANEL_RADIUS, at_field, panel, when_at_field};
+
 /// What a chat needs before anything stands beside it.
 pub(crate) const LEAST: f32 = 528.;
 /// Whoever opens the window later than this begins something new. The chat is still in the list.
 const REST: SignedDuration = SignedDuration::from_mins(60);
+/// The same for the small window, where people mostly ask something new.
+const REST_IN_PANEL: SignedDuration = SignedDuration::from_mins(10);
 
 pub struct Page {
     pub(crate) place: Place,
@@ -94,6 +100,8 @@ pub enum Place {
     Window,
     /// Only this chat, in a window of its own.
     Alone(Uuid),
+    /// In a small window, with nothing else around it.
+    Panel,
 }
 
 pub(crate) enum Shown {
@@ -187,9 +195,12 @@ impl Page {
     }
 
     /// Tells the window what is in view, for its title and to come back to it.
-    fn tell(&self, window: &mut Window, cx: &mut App) {
+    fn tell(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.left.is_some() {
             return;
+        }
+        if self.place == Place::Panel {
+            return self.remember_last(cx);
         }
         let assistant = self.assistant.read(cx);
         let (key, title) = match (self.place, &self.shown) {
@@ -229,7 +240,8 @@ impl Page {
 
     /// Whether somebody who comes back wants to go on with this chat, and not begin a new one.
     fn goes_on(&self, id: Uuid, cx: &App) -> bool {
-        let is_fresh = |at: Timestamp| at > Timestamp::now() - REST;
+        let rest = if self.place == Place::Panel { REST_IN_PANEL } else { REST };
+        let is_fresh = |at: Timestamp| at > Timestamp::now() - rest;
         let chat = self.assistant.read(cx).conversation(id);
         chat.is_some_and(|chat| chat.state != ConversationState::Idle || is_fresh(chat.updated_at))
     }
@@ -295,6 +307,10 @@ impl Page {
     fn turn_to(&mut self, transcript: Entity<Transcript>, cx: &mut Context<Self>) {
         let notes = self.notes_of(transcript.read(cx).id, cx);
         let timeline = cx.new(|cx| Timeline::of(transcript.clone(), notes.clone(), cx));
+        if self.place == Place::Panel {
+            // It is as high as what is in the chat.
+            cx.observe(&timeline, |_, _, cx| cx.notify()).detach();
+        }
         self.shown = Shown::Chat(Open { transcript, timeline, notes });
         self.watched = None;
         self.trouble = None;
@@ -629,7 +645,8 @@ impl Page {
         let composer = match &self.composer {
             Some(composer) => composer.clone(),
             None => {
-                let composer = cx.new(|cx| Composer::new(place.clone(), window, cx));
+                let lines = if self.place == Place::Panel { 5 } else { 10 };
+                let composer = cx.new(|cx| Composer::new(place.clone(), lines, window, cx));
                 self.subscriptions.push(cx.subscribe_in(&composer, window, |this, _, said, window, cx| match said {
                     Said::Send(content) => this.say(content.clone(), window, cx),
                     Said::WorkIn(place) => this.work_in(place.clone(), window, cx),
@@ -762,6 +779,9 @@ impl Page {
 
 impl Render for Page {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.place == Place::Panel {
+            return self.in_panel(window, cx);
+        }
         let pane = div().relative().size_full().flex().flex_col();
         let status = self.assistant.read(cx).status_now().clone();
         match &status {
