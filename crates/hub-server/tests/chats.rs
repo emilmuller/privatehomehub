@@ -12,6 +12,7 @@ use common::{
     model::model,
     people::{Person, look_of, photo, shares, texts},
 };
+use futures::StreamExt;
 use hub_client::{
     Error, Hub as FoundHub, Prepared, Session, Source,
     messenger::{
