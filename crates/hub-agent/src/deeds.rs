@@ -1019,9 +1019,10 @@ pub static DEEDS: &[Deed] = &[
         "GET",
         "/to-dos?kind&id",
         Looks,
-        "{ kind?: \"mail\" | \"paper\" | \"event\" | \"file\" | \"conversation\" | \"chat\" | \"person\", id? }",
+        "{ kind?: \"mail\" | \"paper\" | \"event\" | \"file\" | \"post\" | \"conversation\" | \"chat\" | \"person\", id? }",
         "Everything on the lists that the person can see, or only what there is to do because of an email conversation, a \
-         letter, an event, a file, a chat between people, a conversation with you or a person.",
+         letter, an event, a file, a post or a note, a chat between people, a conversation with you or a person. Without an id, \
+         it is about all of that kind.",
     ),
     deed(
         "to_dos.add",

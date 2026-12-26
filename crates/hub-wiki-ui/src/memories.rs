@@ -16,7 +16,7 @@ use hub_client::protocol::{
     Audience,
     homes::WIKI,
     search::Named,
-    wiki::{NewWikiMemo, WikiMemo},
+    wiki::{NewWikiMemo, SaidIn, WikiMemo},
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, Icon, Kind, LineAbove, Notice, PAGE_EDGE, Picked, Scrolls,
@@ -26,7 +26,7 @@ use hub_views::wiki::{memory, quote};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::source::said;
+use crate::source::{icon_of_place, said};
 
 /// What the hub sends at once.
 const AT_ONCE: usize = 50;
@@ -183,8 +183,9 @@ impl Memories {
         let c = &style.colors;
         let (id, of) = (memo.id, memo.of);
         let about = memory(memo, &ZonedDateTime::now(), region());
-        let origin = memo.talk.and_then(|talk| said(talk, memo.message, memo.is_chat, cx)).map(|go| {
-            Button::icon_only(("origin", id.as_u64_pair().1), Icon::Comment, "Open chat")
+        let origin = memo.talk.and_then(|talk| said(talk, memo.message, memo.said_in, cx)).map(|go| {
+            let opens = if memo.said_in == SaidIn::Post { "Open post" } else { "Open chat" };
+            Button::icon_only(("origin", id.as_u64_pair().1), icon_of_place(memo.said_in), opens)
                 .on_click(move |_, window, cx| go(window, cx))
         });
         let share = (memo.said_by == Some(cx.global::<Account>().me.user_id)).then(|| {
