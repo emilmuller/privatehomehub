@@ -113,6 +113,27 @@ fn its_icon_thinks_speaks_and_rests_without_changing_its_mind_in_between() {
 }
 
 #[test]
+fn it_works_from_the_moment_somebody_sends_something() {
+    let mut talk = talk(None);
+    let done = AiPart::Text { text: "There is.".into() };
+    talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false, made: None }));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    assert!(!talk.is_working());
+    let question = words("Is there milk?");
+    talk.sending(&question);
+    assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    // The hub has it, and says a moment later that it is at work.
+    talk.sent(Some(Queued { id: Uuid::now_v7(), content: question.clone() }));
+    assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Working) });
+    talk.apply(entry(EntryBody::Person { content: question }));
+    talk.apply(AiEvent::Queued { conversation: ID, queued: vec![] });
+    assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    assert!(!talk.is_working());
+}
+
+#[test]
 fn nothing_is_missed_or_repeated_when_the_conversation_is_opened_in_the_middle_of_an_answer() {
     let mut talk = talk(Some(Draft { thinking: String::new(), text: "Snø på ".into() }));
     // Sent before the draft was loaded, and one that overlaps with it.

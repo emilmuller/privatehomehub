@@ -99,6 +99,7 @@ async fn setting_up_signing_in_and_inviting() {
         latitude: 59.9,
         longitude: 10.7,
         icon: None,
+        country: None,
     };
     let names = async |session: &Session| {
         let places = session.saved_places().await.unwrap();

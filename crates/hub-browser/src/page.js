@@ -258,6 +258,12 @@
     };
 
     globalThis.__hub = {
+        // For other scripts of ours.
+        parts: { clean, find, is_secret, is_seen, kind, label, number, short },
+
+        // For how long nothing has moved, in milliseconds.
+        rests: () => performance.now() - changed,
+
         about: n => about(find(n)),
         around: n => around(n === null ? focused() ?? document.body : find(n)),
 

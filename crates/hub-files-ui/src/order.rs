@@ -9,7 +9,7 @@ use hub_client::{
     Error, Session,
     protocol::{Audience, Deed, DeedKind, KeepsOrder, PhotosWaiting, ai::AiSees},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, heading, on_off, row, smooth, switch};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, heading, on_off, row, smooth};
 use uuid::Uuid;
 
 use crate::{cover::photo, photos::out_of_the_trash, pictures::Pictures};
@@ -383,16 +383,19 @@ impl OrderRow {
 
 impl Render for OrderRow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut switches = Vec::new();
-        for (id, words, private) in [("order-home", "Shared", false), ("order-private", "Private", true)] {
-            let Some(keeps) = self.keeps.ready() else { break };
-            let on = is_on(keeps, private);
-            let turn = cx.listener(move |this, on: &bool, _, cx| this.choose(private, *on, cx));
-            switches.push(switch(id, words, on, cx, move |on, window, cx| turn(&on, window, cx)).into_any_element());
-        }
-        let icon = Icon::Photos.size(px(20.)).text_color(cx.style().colors.accent_text);
-        let words =
-            self.trouble.clone().unwrap_or_else(|| "Creates albums, and groups similar photos and duplicates.".into());
-        row(icon, "Auto-organize photos", words, switches, false, cx)
+        let trouble = self.trouble.clone();
+        let one = |id: &'static str, name: &'static str, words: SharedString, private: bool| {
+            let on = self.keeps.ready().map(|keeps| {
+                let turn = cx.listener(move |this, on: &bool, _, cx| this.choose(private, *on, cx));
+                on_off(id, name, is_on(keeps, private), cx, move |on, window, cx| turn(&on, window, cx))
+            });
+            let icon = Icon::Photos.size(px(20.)).text_color(cx.style().colors.accent_text);
+            row(icon, name, words, on.into_iter().map(|on| on.into_any_element()).collect(), false, cx)
+        };
+        let words = trouble.unwrap_or_else(|| "Creates albums, and groups similar photos and duplicates.".into());
+        let shared = one("order-home", "Organize shared photos", words, false);
+        let private =
+            one("order-private", "Organize private photos", "The same for photos that only you see.".into(), true);
+        div().child(shared).child(private)
     }
 }

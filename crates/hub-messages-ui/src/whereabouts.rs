@@ -1,78 +1,51 @@
 //! Everybody who shares where they are, for the page with the map, and what stays in sight for as long as somebody does it themselves.
 
-use std::{rc::Rc, time::Duration};
+use std::{ops::Deref, rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString,
     Subscription, Task, Window, div, px,
 };
-use hub_app::{Deed, Front, Hit, HomeLocation, Live, LiveAbout, Says, end_live, every_minute, keep, show_live, words};
+use hub_app::{Deed, Front, Hit, HomeLocation, Live, LiveAbout, Says, end_live, every_minute, keep, show_live};
 use hub_client::messenger::{Address, Message, Position, Sharing};
-use hub_map_ui::{Looks, Marker, Names, SURE, Spot, Wish};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, ListKeys, OnGlass, StyledText, glass, high, smooth};
-use hub_views::chat::first_name;
+use hub_map_ui::{Looks, Marker, Names, Spot, Wish};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, ListKeys, OnGlass, StyledText, glass, high, region, smooth};
+use hub_views::{
+    chat::first_name,
+    locations::{self, Sharer, last_end},
+};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
     chats::Chats,
-    how_long::end,
     page::show_chat,
     places::{Places, Steady},
 };
 
-/// Somebody who has not been heard of for so long may be somewhere else by now.
-const OLD: Duration = Duration::from_secs(3 * 60);
-/// In metres. Closer than that they are at home.
-const AT_HOME: f64 = 70.;
-/// In metres a second. Slower than that nobody is on their way.
-const ON_THE_WAY: f64 = 2.5;
+/// One person who shares where they are, as this app shows them.
+#[derive(Clone, PartialEq)]
+pub struct Somebody(Sharer);
 
-/// One person who shares where they are.
-#[derive(Clone)]
-pub struct Somebody {
-    pub address: Address,
-    pub person: Option<Uuid>,
-    pub name: SharedString,
-    pub is_me: bool,
-    pub position: Option<Position>,
-    /// In every chat where they do. The one with the newest position comes first.
-    pub sharing: Vec<Sharing>,
+impl Deref for Somebody {
+    type Target = Sharer;
+
+    fn deref(&self) -> &Sharer {
+        &self.0
+    }
 }
 
 impl Somebody {
     pub fn new(message: &Message, sharing: &Sharing, position: Option<Position>) -> Self {
-        Self {
-            address: sharing.from,
-            person: message.person,
-            name: message.name.clone().into(),
-            is_me: message.is_mine,
-            position,
-            sharing: vec![sharing.clone()],
-        }
+        Self(Sharer::new(message, sharing, position))
     }
 
     /// Everybody whom whoever is signed in can see now. They come first themselves.
     pub fn all(cx: &mut App) -> Vec<Self> {
         let (chats, places) = (Chats::of(cx), Places::of(cx));
-        let (chats, places) = (chats.read(cx), places.read(cx));
-        let mut all: Vec<Self> = Vec::new();
-        for (_, message, sharing) in chats.view().sharing(Timestamp::now()).filter(|(_, _, sharing)| sharing.can_see) {
-            let new = Self::new(message, sharing, places.position(sharing.id));
-            let Some(known) = all.iter_mut().find(|known| known.address == new.address) else {
-                all.push(new);
-                continue;
-            };
-            if new.position.map(|position| position.at) > known.position.map(|position| position.at) {
-                known.position = new.position;
-                known.sharing.splice(0..0, new.sharing);
-            } else {
-                known.sharing.extend(new.sharing);
-            }
-        }
-        all.sort_by_key(|somebody| (!somebody.is_me, somebody.name.to_lowercase()));
-        all
+        let (view, places) = (chats.read(cx).view(), places.read(cx));
+        Sharer::all(view, Timestamp::now(), |share| places.position(share)).into_iter().map(Self).collect()
     }
 
     /// Opens the chat where they share it.
@@ -88,70 +61,33 @@ impl Somebody {
 
     /// What the list and the map call them.
     pub fn called(&self) -> SharedString {
-        if self.is_me { "You".into() } else { first_name(&self.name).to_owned().into() }
+        self.0.called().to_owned().into()
     }
 
     /// How long it still goes on.
     pub fn left(&self) -> SharedString {
-        left(self.until(), &ZonedDateTime::now())
-    }
-
-    pub fn spot(&self) -> Option<Spot> {
-        self.position.map(|position| Spot { latitude: position.latitude, longitude: position.longitude })
-    }
-
-    fn is_old(&self) -> bool {
-        self.position.is_some_and(|position| Timestamp::now().duration_since(position.at).unsigned_abs() > OLD)
+        self.0.left(&ZonedDateTime::now(), region()).into()
     }
 
     /// On the map.
     pub fn marker(&self) -> Option<Marker> {
         let (position, spot) = (self.position?, self.spot()?);
+        let name = self.name.clone().into();
         Some(Marker {
             id: self.address.mark(),
             spot,
             accuracy: position.accuracy,
             heading: position.heading,
-            looks: Looks::Person { person: self.person, name: self.name.clone(), words: self.called() },
-            is_old: self.is_old(),
+            looks: Looks::Person { person: self.person, name, words: self.called() },
+            is_old: self.is_old(Timestamp::now()),
         })
     }
 
     /// Where they are, the way people say it.
     pub fn words(&self, cx: &mut App) -> SharedString {
-        let (Some(position), Some(spot)) = (self.position, self.spot()) else {
-            return "Waiting for location…".into();
-        };
-        let home =
-            home(cx).is_some_and(|home| home.distance(spot) < AT_HOME + position.accuracy.unwrap_or(0.).min(100.));
-        // Computers often only know it from the Wi-Fi around them.
-        let unsure = position.accuracy.unwrap_or(0.);
-        let place = match home {
-            true if unsure < SURE => Some("At home".into()),
-            true => Some("Near home".into()),
-            false => Names::of(cx).update(cx, |names, cx| names.name(spot, unsure, cx)),
-        };
-        let speed = position.speed.filter(|speed| *speed > ON_THE_WAY && !self.is_old());
-        let more = match speed {
-            Some(speed) => Some(format!("{:.0} km/h", speed * 3.6)),
-            None => self.is_old().then(|| format!("updated {}", words::ago(position.at))),
-        };
-        let within = (unsure >= SURE).then(|| match unsure {
-            ..950. => format!("accurate to {:.0} m", (unsure / 100.).ceil() * 100.),
-            _ => format!("accurate to {:.0} km", (unsure / 1000.).ceil()),
-        });
-        let parts: Vec<String> = place.map(String::from).into_iter().chain(within).chain(more).collect();
-        match parts.is_empty() {
-            // The map still looks up what the place is called.
-            true => "Live".into(),
-            false => words::capital(&parts.join(" · ")).into(),
-        }
-    }
-
-    /// When the last of what they share ends.
-    fn until(&self) -> Option<Timestamp> {
-        let ends: Option<Vec<Timestamp>> = self.sharing.iter().map(|sharing| sharing.until).collect();
-        ends?.into_iter().max()
+        let (home, names) = (home(cx), Names::of(cx));
+        let name_of = |spot, unsure| names.update(cx, |names, cx| names.name(spot, unsure, cx)).map(String::from);
+        self.0.words(home, name_of, &ZonedDateTime::now(), region()).into()
     }
 }
 
@@ -159,15 +95,9 @@ fn home(cx: &App) -> Option<Spot> {
     HomeLocation::get(cx).map(|home| Spot { latitude: home.latitude, longitude: home.longitude })
 }
 
-/// How long it still goes on, in few words.
-pub fn left(until: Option<Timestamp>, now: &ZonedDateTime) -> SharedString {
-    let Some(until) = until else { return "Live".into() };
-    let minutes = (until.duration_since(now.timestamp()).as_secs() + 59) / 60;
-    match minutes {
-        ..=1 => "1 min left".into(),
-        2..60 => format!("{minutes} min left").into(),
-        _ => format!("Until {}", end(until, now)).into(),
-    }
+/// How long all of this still goes on, in few words.
+pub fn left(shared: &[Sharing]) -> SharedString {
+    locations::left(last_end(shared), &ZonedDateTime::now(), region()).into()
 }
 
 /// Shows the map, with somebody in its middle.
@@ -245,7 +175,7 @@ impl Sharers {
         }
     }
 
-    fn person(&self, somebody: &Somebody, now: &ZonedDateTime, cx: &mut Context<Self>) -> AnyElement {
+    fn person(&self, somebody: &Somebody, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let mark = somebody.address.mark();
@@ -253,7 +183,7 @@ impl Sharers {
         let is_here = self.selected == Some(mark);
         let name = somebody.called();
         let words = somebody.words(cx);
-        let ends = left(somebody.until(), now);
+        let ends = somebody.left();
         let them = somebody.clone();
         let act = match somebody.is_me {
             true => Button::new(("stop", id), "Stop").on_click(move |_, _, cx| {
@@ -286,7 +216,7 @@ impl Sharers {
             .child(
                 div()
                     .flex_none()
-                    .when(somebody.is_old(), |this| this.opacity(0.6))
+                    .when(somebody.is_old(Timestamp::now()), |this| this.opacity(0.6))
                     .child(Avatar::new(somebody.name.clone()).of(somebody.person).size(px(38.))),
             )
             .child(
@@ -310,9 +240,8 @@ impl Sharers {
 
 impl Render for Sharers {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = ZonedDateTime::now();
         let people = self.people.clone();
-        let lines: Vec<AnyElement> = people.iter().map(|somebody| self.person(somebody, &now, cx)).collect();
+        let lines: Vec<AnyElement> = people.iter().map(|somebody| self.person(somebody, cx)).collect();
         smooth("lines").children(lines)
     }
 }
@@ -328,8 +257,7 @@ impl SharingPill {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let say = |cx: &mut App| {
             let shared = Chats::of(cx).read(cx).shared_by_me();
-            let ends: Option<Vec<Timestamp>> = shared.iter().map(|sharing| sharing.until).collect();
-            let ends = left(ends.and_then(|ends| ends.into_iter().max()), &ZonedDateTime::now());
+            let ends = left(&shared);
             (shared, ends)
         };
         Self { shared: Steady::new(say, cx) }
@@ -357,13 +285,12 @@ pub(crate) fn say_while_shared(cx: &mut App) {
 impl WhileShared {
     fn look(&mut self, cx: &mut Context<Self>) {
         let shared = Chats::of(cx).read(cx).shared_by_me();
-        let ends: Option<Vec<Timestamp>> = shared.iter().map(|sharing| sharing.until).collect();
-        let until = ends.and_then(|ends| ends.into_iter().max());
+        let until = last_end(&shared);
         let now = shared.first().map(|sharing| {
             // Whoever closes it means this time, and not the next one.
             let since = until.map_or_else(|| "live".to_owned(), |until| until.to_string());
             let id = format!("sharing-{} {since}", sharing.from.mark());
-            (SharedString::from(id), left(until, &ZonedDateTime::now()))
+            (SharedString::from(id), left(&shared))
         });
         if now == self.shown {
             return;

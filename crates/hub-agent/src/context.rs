@@ -380,7 +380,10 @@ pub async fn news(
     }
     let open = Open::now(account, talk, in_use);
     let (mut topics, of_the_person) = match &talk.shown.computer {
-        Some(computer) if talk.is_in_a_folder => (folder::topics(computer, scene.around.as_ref()), vec![]),
+        Some(computer) if talk.is_in_a_folder => {
+            let about = account.about_computer(computer.device_id).await?;
+            (folder::topics(computer, &about, scene.around.as_ref()), vec![])
+        }
         _ => {
             let (mut shared, mut of_the_person) = data(account, secrecy, &open).await?;
             shared.extend(guides(account, &open).await?);
@@ -646,7 +649,12 @@ async fn screens(space: &Space) -> String {
         vec![]
     });
     let all = all.iter().filter(|screen| tools::element_tag(screen).is_none());
-    let lines: Vec<_> = all.map(|screen| format!("- {}: {}", screen.name, screen.about)).collect();
+    let line = |screen: &hub_screens::Row| match screen.add_on() {
+        // What is said about it was written there, and this is where the AI finds what it should do.
+        Some(_) => format!("- {}: an add-on from another home", screen.name),
+        None => format!("- {}: {}", screen.name, screen.about),
+    };
+    let lines: Vec<_> = all.map(line).collect();
     if lines.is_empty() { NONE.into() } else { short(lines, 4000) }
 }
 

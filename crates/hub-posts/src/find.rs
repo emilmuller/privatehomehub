@@ -23,41 +23,57 @@ impl Posts {
             };
             if is_ours {
                 self.0.index.look_again(POSTS, Audience::Home);
+                for circle in self.0.private_homes.circles().all() {
+                    self.0.index.look_again(POSTS, Audience::Own(circle.id));
+                }
             }
         }
     }
 
-    /// Everything there is, the newest first, each with a number for how it is now. A note that is no longer on the wall
-    /// would be a wrong answer to where somebody is.
-    async fn versions(&self, only: Option<&[Uuid]>) -> Result<Vec<(Uuid, u64)>> {
+    /// Everything there is for these people, the newest first, each with a number for how it is now. A note that is no
+    /// longer on the wall would be a wrong answer to where somebody is.
+    async fn versions(&self, audience: Audience, only: Option<&[Uuid]>) -> Result<Vec<(Uuid, u64)>> {
         let versions: Vec<(Uuid, i64)> = sqlx::query_as(
             "select id, hashtextextended(concat_ws(chr(31), home, name, text, at, is_note, said), 0) from (
                  select p.id, null::uuid as home, p.name, p.text, p.at, p.is_note,
                         (select string_agg(concat_ws(chr(31), c.id, c.home, c.name, c.text), chr(31) order by c.id)
                          from comments c where c.item = p.id) as said
-                 from posts p where p.removed_at is null
+                 from posts p where p.removed_at is null and p.circle is not distinct from $2
                  union all
                  select p.id, p.home, p.name, p.text, p.at, false,
                         (select string_agg(concat_ws(chr(31), c.id, c.who, c.text), chr(31) order by c.id)
                          from comments_elsewhere c where c.home = p.home and c.item = p.theirs)
-                 from posts_elsewhere p
+                 from posts_elsewhere p where $2::uuid is null
              ) p
              where $1::uuid[] is null or id = any($1) order by at desc, id desc",
         )
         .bind(only)
+        .bind(circle(audience))
         .fetch_all(&self.0.pool)
         .await?;
         Ok(versions.into_iter().map(|(id, version)| (id, version.cast_unsigned())).collect())
     }
 
-    async fn things(&self, ids: &[Uuid]) -> Result<Vec<Thing>> {
+    async fn things(&self, audience: Audience, ids: &[Uuid]) -> Result<Vec<Thing>> {
         // Before the posts themselves. If one changes in between, it is read once more.
-        let versions: HashMap<Uuid, u64> = self.versions(Some(ids)).await?.into_iter().collect();
-        let rows: Vec<Row> = sqlx::query_as(posts!("where id = any($1)")).bind(ids).fetch_all(&self.0.pool).await?;
-        // Everybody at home sees the same, and who looks only matters for what is new and what is theirs.
+        let versions: HashMap<Uuid, u64> = self.versions(audience, Some(ids)).await?.into_iter().collect();
+        let rows: Vec<Row> = sqlx::query_as(posts!("where id = any($2)"))
+            .bind(circle(audience).as_slice())
+            .bind(ids)
+            .fetch_all(&self.0.pool)
+            .await?;
+        // All of them see the same, and who looks only matters for what is new and what is theirs.
         let anybody = Me { user: Uuid::nil(), person: Uuid::nil(), is_owner: false };
         let posts = self.show(&anybody, rows, jiff::Timestamp::now().to_sqlx()).await?;
         Ok(posts.into_iter().filter_map(|post| Some(thing(*versions.get(&post.id)?, post))).collect())
+    }
+}
+
+/// The group whose shelf it is. None for the one of the family.
+fn circle(audience: Audience) -> Option<Uuid> {
+    match audience {
+        Audience::Home => None,
+        Audience::Own(id) => Some(id),
     }
 }
 
@@ -91,43 +107,32 @@ fn thing(version: u64, post: Post) -> Thing {
     }
 }
 
-/// Posts are for everybody at home, so they only stand on the shelf of the family.
+/// They stand on the shelf of the family or on that of a group. Nobody has posts of their own.
 impl Source for Posts {
     fn name(&self) -> &'static str {
         POSTS
     }
 
+    /// Notes on the wall stand there as posts, too. What the AI calls a note is something else, and found by itself.
     fn kinds(&self) -> &'static [&'static str] {
         // Notes on the wall are among the entities as posts. Those that are called notes there are the assistant's.
         &["post"]
     }
 
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
-        Box::pin(async move {
-            match audience {
-                Audience::Home => Ok(self.versions(None).await?),
-                Audience::Own(_) => Ok(Vec::new()),
-            }
-        })
+        Box::pin(async move { Ok(self.versions(audience, None).await?) })
     }
 
     fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
-        Box::pin(async move {
-            match audience {
-                Audience::Home => Ok(self.things(ids).await?),
-                Audience::Own(_) => Ok(Vec::new()),
-            }
-        })
+        Box::pin(async move { Ok(self.things(audience, ids).await?) })
     }
 
     fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
         Box::pin(async move {
-            if audience != Audience::Home {
-                return Ok(Vec::new());
-            }
-            let there = "select id from posts where id = any($1) and removed_at is null union all
-                         select id from posts_elsewhere where id = any($1)";
-            Ok(sqlx::query_scalar(there).bind(ids).fetch_all(&self.0.pool).await?)
+            let there = "select id from posts
+                         where id = any($1) and removed_at is null and circle is not distinct from $2
+                         union all select id from posts_elsewhere where id = any($1) and $2::uuid is null";
+            Ok(sqlx::query_scalar(there).bind(ids).bind(circle(audience)).fetch_all(&self.0.pool).await?)
         })
     }
 }
@@ -160,6 +165,7 @@ mod tests {
             extras: Vec::new(),
             at: Timestamp::UNIX_EPOCH,
             edited: false,
+            audience: hub_protocol::Audience::Home,
             homes: Vec::new(),
             is_mine: false,
             is_new: false,

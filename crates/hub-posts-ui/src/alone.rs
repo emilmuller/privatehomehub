@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Window, div, px};
 use hub_app::{Loaded, Thing, on_change, show};
 use hub_client::protocol::{Post, notices};
-use hub_ui::{ActiveStyle, Scrolls, StyledText, Toolbar, screen};
+use hub_ui::{Scrolls, Toolbar, empty_page, screen};
 use uuid::Uuid;
 
 use crate::{
@@ -65,7 +65,6 @@ impl Alone {
 
 impl Render for Alone {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let post = self.post.ready().cloned().flatten();
         if let Some(post) = &post {
             let card = self.card.get_or_insert_with(|| cx.new(|cx| PostCard::alone(post.clone(), window, cx)));
@@ -80,13 +79,10 @@ impl Render for Alone {
         let inside = self.post.show(cx, |post| -> AnyElement {
             match (post, card) {
                 (Some(_), Some(card)) => card.into_any_element(),
-                _ => div()
-                    .pt(px(80.))
-                    .text_center()
-                    .text_body(&style)
-                    .text_color(style.colors.text_secondary)
-                    .child("This was deleted or is no longer shared with you.")
-                    .into_any_element(),
+                _ => {
+                    let words = "It was deleted or is no longer shared with you.";
+                    empty_page(SIGN, "Post not available", words, cx).into_any_element()
+                }
             }
         });
         let column = div().w_full().max_w(WIDTH).child(inside);

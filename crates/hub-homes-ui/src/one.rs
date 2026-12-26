@@ -7,8 +7,8 @@ use gpui_kit::{Anchor, App, Context, Div, Role as Aria, SharedString, WeakEntity
 use hub_app::{HomePeople, ToShare, hide_shared, words::ago};
 use hub_client::protocol::homes::{Feature, HomeState, Homes, OnlyOne, OtherHome, PEOPLE, Way};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, DetailRows, Details, Icon, Kind, Picked, StyledText, Sure, Toolbar, heading,
-    home_sign, in_order, menu, pt,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Card, DetailRows, Details, Icon, Kind, Picked, StyledText, Sure, Toolbar,
+    home_sign, in_order, menu, pt, section,
 };
 use uuid::Uuid;
 
@@ -116,7 +116,7 @@ fn ask_to_end(home: Uuid, name: &str, page: WeakEntity<HomesPage>, window: &mut 
     };
     let words = "They lose access to everything you've shared with them. To connect again, you'll need a new \
                  invitation.";
-    Sure::ask(format!("Disconnect from {name}?"), words, "Disconnect", "Cancel", end, window, cx);
+    Sure::lose(format!("Disconnect from {name}?"), words, "Disconnect", end, window, cx);
 }
 
 /// Everything about one of them.
@@ -155,11 +155,11 @@ fn line(icon: Icon, name: String, words: String, is_hidden: bool, cx: &App) -> D
 }
 
 /// What there is to know about it, each on a card of its own.
-fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Card> {
+fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div> {
     let style = cx.style();
     let c = &style.colors;
     let quiet = |words: &'static str| div().text_body(&style).text_color(c.text_secondary).child(words);
-    let part = |title, words: SharedString, content: Div| Card::new().child(heading(title, words, cx)).child(content);
+    let part = |title, words: SharedString, content: Div| section(title, words, cx).child(Card::new().child(content));
     let id = home.id;
 
     let people = home.people.iter().map(|person| {
@@ -247,37 +247,36 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Card
     let numbers = div().child(numbers(&home.name, &home.number, &all.number, cx)).child(since);
     let connection = Card::new()
         .flush()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .p(px(18.))
-                .gap(px(12.))
-                .child(heading("Verify connection", COMPARE, cx))
-                .child(numbers),
-        )
+        .child(div().flex().flex_col().px(CARD_EDGE).py(px(14.)).child(numbers))
         .child(Details::new(("connection", index_of(id)), connection(home)));
     let mut parts = vec![who, received, sees, finds];
     parts.extend(differences(home, cx));
-    parts.push(connection);
+    parts.push(section("Verify connection", COMPARE, cx).child(connection));
     parts
 }
 
 /// What only one of the two hubs can do. Usually that is nothing, and then nobody has to think about it.
-fn differences(home: &OtherHome, cx: &App) -> Option<Card> {
+fn differences(home: &OtherHome, cx: &App) -> Option<Div> {
     let style = cx.style();
     let c = &style.colors;
     let OnlyOne { here, there } = &home.only;
     if here.is_empty() && there.is_empty() {
         return None;
     }
-    let list = |title: &'static str, all: &[Feature]| {
-        let lines = all.iter().map(|one| {
+    let list = |title: &'static str, all: &[Feature], from: Option<&str>| {
+        let lines = all.iter().enumerate().map(|(index, one)| {
             let about = one.about.iter().map(|about| {
                 let about = about.split_whitespace().collect::<Vec<_>>().join(" ");
                 div().text_caption(&style).text_color(c.text_secondary).line_clamp(3).child(about)
             });
-            div().py(px(4.)).child(div().text_body(&style).child(feature(one))).children(about.collect::<Vec<_>>())
+            let words = div().flex_1().min_w_0().child(div().text_body(&style).child(feature(one)));
+            let want = from.map(|home| {
+                let (one, home) = (one.clone(), home.to_owned());
+                let button = Button::new(("want", index), "Request").small();
+                button.on_click(move |_, window, cx| hub_features_ui::want(&one, &home, window, cx))
+            });
+            let line = div().flex().items_center().gap(px(12.)).py(px(4.));
+            line.child(words.children(about.collect::<Vec<_>>())).children(want)
         });
         let lines: Vec<_> = lines.collect();
         let title = div().text_caption(&style).text_color(c.text_secondary).child(title);
@@ -287,10 +286,10 @@ fn differences(home: &OtherHome, cx: &App) -> Option<Card> {
         .flex()
         .flex_col()
         .gap(px(12.))
-        .children(list("Only on their hub", there))
-        .children(list("Only on your hub", here));
+        .children(list("Only on their hub", there, Some(&home.name)))
+        .children(list("Only on your hub", here, None));
     let words = "Your hub and theirs have different versions. You can use everything together that both support.";
-    Some(Card::new().child(heading("Different features", words, cx)).child(content))
+    Some(section("Different features", words, cx).child(Card::new().child(content)))
 }
 
 /// How what is sent gets there, and who could read it on the way.

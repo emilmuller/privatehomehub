@@ -23,6 +23,8 @@ use crate::{
 
 /// What the program takes to open something, before its key.
 pub const OPEN: &str = "--open";
+/// Only starts it, without a window.
+pub const QUIET: &str = "--quiet";
 
 /// Something to do right away, from the menu of an icon.
 pub struct Quick {

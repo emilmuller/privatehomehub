@@ -10,7 +10,9 @@ use hub_client::{
     Error,
     protocol::accounts::{ACCOUNTS, ConnectedAccount, Part, PartInUse, PartState, Service},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, Sure, Tone, heading, in_order, menu, on_off, page, row, smooth};
+use hub_ui::{
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, Notice, Sure, Tone, in_order, menu, on_off, page, row, section, smooth,
+};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
@@ -71,7 +73,7 @@ impl Page {
         let act = move |cx: &mut gpui_kit::App| {
             let _ = this.update(cx, |this, cx| this.turn_off_now(id, part, cx));
         };
-        Sure::ask(title, words, yes, "Cancel", act, window, cx);
+        Sure::lose(title, words, yes, act, window, cx);
     }
 
     fn turn_off_now(&mut self, id: Uuid, part: Option<Part>, cx: &mut Context<Self>) {
@@ -182,7 +184,7 @@ impl Page {
             }
             _ => None,
         });
-        let problem = problem.map(|problem| div().px(px(16.)).pb(px(14.)).child(problem));
+        let problem = problem.map(|problem| div().px(CARD_EDGE).pb(CARD_EDGE).child(problem));
         div()
             .flex()
             .flex_col()
@@ -200,11 +202,7 @@ impl Page {
         let title = if is_first { "Sign in to your first account" } else { "Add account" };
         let words =
             "Choose your provider. You sign in once, and decide if you use the account for Mail, Calendar or both.";
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(heading(title, words, cx))
+        section(title, words, cx)
             .child(Card::new().child(div().max_w(px(560.)).child(service_tiles(&services, pick, cx))))
             .into_any_element()
     }

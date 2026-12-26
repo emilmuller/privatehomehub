@@ -9,7 +9,10 @@ use hub_client::{
         apps::{AreaInfo, ConnectedApp, ConnectedApps},
     },
 };
-use hub_ui::{ActiveStyle, Button, Card, Copyable, Field, Icon, Kind, Notice, StyledText, Tone, page, paper, smooth};
+use hub_ui::{
+    ActiveStyle, Button, CARD_EDGE, Card, Copyable, Field, Icon, Kind, LineAbove, Notice, StyledText, Sure, Tone,
+    empty_page, page, paper, section, smooth,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -25,8 +28,6 @@ pub struct Page {
     code: Entity<InputState>,
     looking: bool,
     wrong_code: Option<SharedString>,
-    /// The app somebody wants to disconnect, until they are sure.
-    asking: Option<Uuid>,
     trouble: Option<SharedString>,
 }
 
@@ -49,7 +50,7 @@ impl Page {
         })
         .detach();
         every_minute(cx);
-        Self { connected: Loaded::Loading, code, looking: false, wrong_code: None, asking: None, trouble: None }
+        Self { connected: Loaded::Loading, code, looking: false, wrong_code: None, trouble: None }
     }
 
     /// Something worked, so what went wrong before is history.
@@ -106,7 +107,6 @@ impl Page {
     }
 
     fn disconnect(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        self.asking = None;
         self.trouble = None;
         let session = Account::session(cx);
         let call = online(cx, async move { session.disconnect_app(id).await });
@@ -129,11 +129,11 @@ impl Page {
         let hub = connected.addresses.first()?;
         let known = connected.areas.iter().filter_map(|area| Some((area, area.path.as_ref()?)));
         let rows = known.enumerate().map(|(index, (area, path))| {
-            div()
-                .flex_1()
-                .min_w(px(320.))
-                .when(index > 0, |this| this.border_l_1().border_color(style.colors.divider))
-                .child(Copyable::new(("address", index), area.name.clone(), format!("{hub}{path}")))
+            div().when(index > 0, |this| this.line_above(&style)).child(Copyable::new(
+                ("address", index),
+                area.name.clone(),
+                format!("{hub}{path}"),
+            ))
         });
         let text = if hub.starts_with("http://") {
             "Enter these in apps that ask for your hub's address. They only work on the hub's computer until HTTPS is \
@@ -147,21 +147,7 @@ impl Page {
         } else {
             text.to_owned()
         };
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(div().text_strong(&style).child("Server addresses"))
-                        .child(div().text_caption(&style).child(text)),
-                )
-                .child(Card::new().flush().child(div().flex().flex_wrap().children(rows))),
-        )
+        Some(section("Server addresses", text, cx).child(Card::new().flush().children(rows)))
     }
 
     /// The two ways to connect an app, side by side.
@@ -221,100 +207,64 @@ impl Page {
         &self,
         app: &ConnectedApp,
         areas: &[AreaInfo],
-        (first, last): (bool, bool),
+        first: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let style = cx.style();
         let id = app.id;
-        let asking = self.asking == Some(id);
         let used = match app.last_used_at {
             Some(moment) => format!("last used {}", ago(moment)),
             None => "never used".into(),
         };
-        let text = match (&app.website, asking) {
-            (_, true) => "It loses access immediately. Data it already downloaded isn't deleted.".to_owned(),
-            (Some(website), _) => format!("{website}, {used}"),
-            (None, _) => format!("App password, {used}"),
+        let text = match &app.website {
+            Some(website) => format!("{website}, {used}"),
+            None => format!("App password, {used}"),
         };
-        let title = if asking { format!("Disconnect {}?", app.name) } else { app.name.clone() };
-        let buttons = if asking {
-            vec![
-                Button::cancel("keep").on_click(cx.listener(|this, _, _, cx| {
-                    this.asking = None;
-                    cx.notify();
-                })),
-                Button::new("sure", "Disconnect")
-                    .kind(Kind::Danger)
-                    .on_click(cx.listener(move |this, _, _, cx| this.disconnect(id, cx))),
-            ]
-        } else {
-            let known = app.clone();
-            vec![
-                Button::new(SharedString::from(format!("change-{id}")), "Edit").on_click(
-                    cx.listener(move |this, _, window, cx| this.decide(About::Known(known.clone()), window, cx)),
-                ),
-                Button::new(SharedString::from(format!("disconnect-{id}")), "Disconnect").on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.asking = Some(id);
-                        cx.notify();
-                    },
-                )),
-            ]
-        };
+        let (known, name) = (app.clone(), app.name.clone());
+        let edit = Button::new(SharedString::from(format!("change-{id}")), "Edit")
+            .on_click(cx.listener(move |this, _, window, cx| this.decide(About::Known(known.clone()), window, cx)));
+        let leave = Button::new(SharedString::from(format!("disconnect-{id}")), "Disconnect")
+            .kind(Kind::Danger)
+            .on_click(cx.listener(move |_, _, window, cx| {
+                let words = "It loses access immediately. Data it already downloaded isn't deleted.";
+                let then = Sure::then(move |this: &mut Self, _, cx| this.disconnect(id, cx), window, cx);
+                Sure::lose(format!("Disconnect {name}?"), words, "Disconnect", then, window, cx);
+            }));
         div()
             .flex()
             .items_center()
             .gap(px(16.))
-            .p(px(16.))
-            .when(!first, |this| this.border_t_1().border_color(style.colors.divider))
-            .when(asking, |this| {
-                let radius = style.metrics.card_radius;
-                this.bg(style.colors.critical_background)
-                    .when(first, |this| this.rounded_t(radius))
-                    .when(last, |this| this.rounded_b(radius))
-            })
-            .child(tile(&app.name, px(44.), cx))
+            .px(CARD_EDGE)
+            .py(px(12.))
+            .when(!first, |this| this.line_above(&style))
+            .child(tile(&app.name, px(38.), cx))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_strong(&style).truncate().child(title))
+                    .child(div().text_body(&style).truncate().child(app.name.clone()))
                     .child(div().text_caption(&style).child(text))
                     .child(div().pt(px(8.)).child(permissions(&app.allowed, areas, cx))),
             )
-            .children(buttons)
+            .child(edit)
+            .child(leave)
     }
 
     fn list(&self, connected: &ConnectedApps, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let style = cx.style();
         if connected.apps.is_empty() {
-            return div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(4.))
-                .py(px(32.))
-                .child(div().text_subtitle(&style).child("No connected apps"))
-                .child(
-                    div().text_body(&style).text_color(style.colors.text_secondary).child(
-                        "Use your favorite calendar and AI apps with your hub, or open its files in other apps.",
-                    ),
-                )
+            let words = "Use your favorite calendar and AI apps with your hub, or open its files in other apps.";
+            return empty_page(Icon::Named("plug"), "No connected apps", words, cx)
+                .pt(px(40.))
+                .pb(px(24.))
                 .into_any_element();
         }
         let mut card = Card::new().flush();
         for (index, app) in connected.apps.iter().enumerate() {
-            card = card.child(self.app(app, &connected.areas, (index == 0, index + 1 == connected.apps.len()), cx));
+            card = card.child(self.app(app, &connected.areas, index == 0, cx));
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(div().text_strong(&style).child("Connected"))
-            .child(card)
-            .into_any_element()
+        section("Connected", "", cx).child(card).into_any_element()
     }
 }
 

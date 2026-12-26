@@ -4,10 +4,13 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, Entity, ScrollHandle, SharedString, Window, div, point, px, size};
-use hub_app::{Loaded, on_change, words::many};
+use hub_app::{Loaded, on_change};
 use hub_client::{Error, Session, protocol::WallPhoto};
 use hub_ui::{ActiveStyle, Button, Icon, Scrolls, StyledText, close_dialog, dialog_room, open_one_beside};
-use hub_views::wall::{GAP, Wall, What};
+use hub_views::{
+    photos::photos_and_videos,
+    wall::{GAP, Wall, What},
+};
 use jiff::tz::TimeZone;
 
 use crate::{photos::show_only, pictures::Pictures, shelf::show_photos, tile::plain_tile};
@@ -51,14 +54,6 @@ pub fn show_together<F: Future<Output = Result<Vec<WallPhoto>, Error>> + Send + 
     open_one_beside(format!("photos of {title}"), title, px(WIDTH), |_, cx| cx.new(make), window, cx);
 }
 
-/// Such as `12 photos, 1 video`.
-fn count(photos: &[WallPhoto]) -> String {
-    let videos = photos.iter().filter(|photo| photo.video).count();
-    let words = [(photos.len() - videos, "photo", "photos"), (videos, "video", "videos")];
-    let words = words.into_iter().filter(|(count, ..)| *count > 0).map(|(count, one, more)| many(count, one, more));
-    words.collect::<Vec<_>>().join(", ")
-}
-
 impl Render for Together {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -85,7 +80,7 @@ impl Render for Together {
             show_only(name.clone(), Arc::new(all.iter().map(|photo| photo.id).collect()), cx);
             close_dialog(window, cx);
         });
-        let words = if photos.is_empty() { "No photos".into() } else { count(&photos) };
+        let words = if photos.is_empty() { "No photos".into() } else { photos_and_videos(&photos) };
         div()
             .flex()
             .flex_col()

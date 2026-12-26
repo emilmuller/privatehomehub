@@ -4,6 +4,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, DragMoveEvent, Entity, Pixels, SharedString, Task, Window, WindowId, div, px,
 };
 use hub_activity_ui::Activity;
+use hub_add_ons_ui::AddOnsList;
 use hub_app::{Account, Loaded, Part, Section, arrange, arrangement, can_undo, failure, on_arrangement, online};
 use hub_client::{
     Error, Session,
@@ -15,8 +16,8 @@ use hub_client::{
 use hub_elements_ui::{Gallery, Half, Screens, ask_for_change, ask_to_remove};
 use hub_features_ui::Requests;
 use hub_ui::{
-    ActiveStyle, AppIcon, AskName, Button, Card, Field, Icon, Notice, ON_OFF, OnGlass, Picked, Segmented, StyledText,
-    Tone, glass, high, menu, on_off, page, row,
+    ActiveStyle, AppIcon, AskName, Button, Card, Field, Icon, LineAbove, Notice, ON_OFF, OnGlass, Picked, Segmented,
+    StyledText, Tone, glass, high, menu, on_off, page, row, section,
 };
 use uuid::Uuid;
 
@@ -31,6 +32,7 @@ pub const CUSTOMIZE: Section = Section::new("customize", "Customize", Icon::Name
 .setting()
 .parts(&[
     Part::of("Feature requests", Icon::Idea),
+    Part::of(hub_add_ons_ui::PLACE, Icon::Named("homes")),
     Part::of("Pages", Icon::Named("adjust")),
     Part::of("Elements", Icon::Named("adjust")),
 ]);
@@ -52,6 +54,8 @@ struct Customizing {
     elements: Entity<Gallery>,
     /// What neither the app nor the assistant can do yet.
     requests: Entity<Requests>,
+    /// Pages from other homes.
+    add_ons: Entity<AddOnsList>,
     /// What people and the assistant changed about the app.
     activity: Entity<Activity>,
     /// The page that somebody drags, and the order there is while they do.
@@ -100,6 +104,7 @@ impl Customizing {
             just_now: Arrangement::default(),
             elements: cx.new(Gallery::new),
             requests: cx.new(Requests::new),
+            add_ons: cx.new(AddOnsList::new),
             activity: cx.new(|cx| Activity::of(Area::App, cx)),
             dragged: None,
             trouble: None,
@@ -324,7 +329,7 @@ impl Customizing {
             .h(LINE)
             .pl(px(10.))
             .pr(px(10.))
-            .when(at > 0, |this| this.border_t_1().border_color(c.divider))
+            .when(at > 0, |this| this.line_above(&style))
             .when(is_dragged, |this| this.bg(c.selected))
             .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
                 if event.bounds.contains(&event.event.position) {
@@ -359,7 +364,7 @@ impl Customizing {
                     .gap(px(12.))
                     .when(place.is_hidden, |this| this.opacity(0.5))
                     .child(AppIcon::new(place.icon, px(24.)))
-                    .child(div().text_strong(&style).truncate().child(place.name.clone()))
+                    .child(div().text_body(&style).truncate().child(place.name.clone()))
                     .children(
                         quiet.map(|words| {
                             div().text_caption(&style).truncate().text_color(c.text_tertiary).child(words)
@@ -401,9 +406,10 @@ impl Customizing {
         let front = Icon::Named("screen").size(px(24.)).text_color(cx.style().colors.text_secondary);
         let actions = whose.map(IntoElement::into_any_element).into_iter().chain([reset.into_any_element()]);
         let head = row(front, "Pages", words, actions.collect(), true, cx);
-        Card::new().flush().child(head).child(
-            div().id("pages").flex().flex_col().border_t_1().border_color(cx.style().colors.divider).children(lines),
-        )
+        Card::new()
+            .flush()
+            .child(head)
+            .child(div().id("pages").flex().flex_col().line_above(&cx.style()).children(lines))
     }
 }
 
@@ -432,7 +438,6 @@ impl Render for Dragged {
 
 impl Render for Customizing {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         // Dropped where nothing takes it.
         if self.dragged.is_some() && !cx.has_active_drag() {
             self.dropped(cx);
@@ -454,7 +459,6 @@ impl Render for Customizing {
                         .on_click(cx.listener(|this, _, window, cx| this.ask(window, cx))),
                 ),
         );
-        let heading = |words: &'static str| div().pt(px(8.)).text_subtitle(&style).child(words);
         let body = div()
             .id("customize-body")
             .flex()
@@ -464,11 +468,10 @@ impl Render for Customizing {
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(ask)
             .child(div().pt(px(8.)).child(self.requests.clone()))
+            .child(self.add_ons.clone())
             .child(self.pages(cx))
-            .child(heading("Elements"))
-            .child(self.elements.clone())
-            .child(heading("Activity"))
-            .child(self.activity.clone());
+            .child(section("Elements", "", cx).child(self.elements.clone()))
+            .child(section("Activity", "", cx).child(self.activity.clone()));
         page("customize", "Customize", "Reorder, hide, and rename pages. Undo changes to the app.", body, cx)
     }
 }

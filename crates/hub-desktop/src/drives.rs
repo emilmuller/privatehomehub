@@ -13,7 +13,7 @@ use std::{
 };
 
 use gpui_kit::{App, Global, Task};
-use hub_app::{About, Account, Nudge, Says, go_to, nudge, online, runtime, take_back};
+use hub_app::{About, Account, Nudge, Or, Says, go_to, nudge, online, runtime, take_back};
 use hub_client::{SavedSession, Session};
 use hub_sync::{
     drive::{Drive, Going, Left, Now, Place},
@@ -236,6 +236,7 @@ fn follow_out(person: Person, gone: Task<Left>, cx: &App) -> Task<()> {
                     ),
                     open: Rc::new(move |_| open_folder(&path)),
                     or: None,
+                    thing: None,
                 },
                 cx,
             );
@@ -373,7 +374,7 @@ fn show(person: &Person, now: Now, cx: &mut App) {
                     "You deleted them from the Files folder on this computer. They stay on the hub until you confirm.",
                 ),
                 open: Rc::new(|cx| go_to(FILES_HERE.id, cx)),
-                or: Some(("Restore".into(), {
+                or: Some(Or::Press("Restore".into(), {
                     let person = person.clone();
                     Rc::new(move |cx| {
                         if let Some(at) = self::at(&person, cx)
@@ -383,6 +384,7 @@ fn show(person: &Person, now: Now, cx: &mut App) {
                         }
                     })
                 })),
+                thing: None,
             },
             cx,
         ),

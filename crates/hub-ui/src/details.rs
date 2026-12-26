@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Role, SharedString, Window, div, px};
 
-use crate::{ActiveStyle, StyledText, fold_arrow, high, smooth};
+use crate::{ActiveStyle, LineAbove, StyledText, fold_arrow, high, smooth};
 
 /// Wide enough for the longest of [`DetailRows`]' own names.
 const NAMES: f32 = 84.;
@@ -73,6 +73,11 @@ impl DetailRows {
         }
         self
     }
+
+    /// For what the line above already names, across the whole width.
+    pub fn whole(self, what: impl IntoElement) -> Self {
+        self.row("", [what.into_any_element()])
+    }
 }
 
 /// The last line of a [`Card`](crate::Card) without an edge, for something that the hub does by itself: when, for how long,
@@ -110,7 +115,7 @@ impl RenderOnce for Details {
         let is_open = *opened.read(cx);
         let style = cx.style();
         let c = &style.colors;
-        let (side, height, inside) = if self.is_in_list { (10., 32., 32.) } else { (20., 40., 42.) };
+        let (side, height, inside) = if self.is_in_list { (10., 32., 32.) } else { (14., 40., 36.) };
         let line = div()
             .id("line")
             .role(Role::Button)
@@ -137,7 +142,7 @@ impl RenderOnce for Details {
         let rows = div().pl(px(inside)).pr(px(side)).pt(px(2.)).pb(px(16.)).child(self.rows);
         div()
             .id(self.id)
-            .when(!self.is_alone, |this| this.border_t_1().border_color(c.divider))
+            .when(!self.is_alone, |this| this.line_above(&style))
             .child(line)
             .child(smooth("rows").children(is_open.then_some(rows)))
     }
@@ -148,8 +153,11 @@ impl RenderOnce for DetailRows {
         let style = cx.style();
         let c = &style.colors;
         let rows = self.rows.into_iter().map(|(name, all)| {
-            let name = div().flex_none().text_color(c.text_tertiary).child(name);
             let all = div().min_w_0().flex().flex_col().gap(px(4.)).text_color(c.text).children(all);
+            if name.is_empty() {
+                return all;
+            }
+            let name = div().flex_none().text_color(c.text_tertiary).child(name);
             match self.is_narrow {
                 true => div().flex().flex_col().gap(px(1.)).child(name).child(all),
                 false => div().flex().gap(px(12.)).child(name.w(px(NAMES))).child(all.flex_1()),

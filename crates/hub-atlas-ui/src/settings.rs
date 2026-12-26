@@ -7,9 +7,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Window, div, px};
 use hub_app::{Part, Section, own_folder};
 use hub_ui::{ActiveStyle, Card, Choice, DetailRows, Details, Icon, page, row};
+use hub_views::map::MapApp;
 use serde::{Deserialize, Serialize};
-
-use crate::directions::MapApp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

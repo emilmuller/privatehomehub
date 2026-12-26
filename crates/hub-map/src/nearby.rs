@@ -1,12 +1,9 @@
 //! Says in words where something is, from the map that is here already. So nobody has to be asked, who would learn it.
 
 use crate::{
-    Map, Spot, Tile, World,
+    Map, SURE, Spot, Tile, World,
     read::{EXTENT, Form},
 };
-
-/// In metres. Whoever is less sure than this where something is cannot tell the street.
-pub const SURE: f64 = 120.;
 
 /// Such as `Storgata, Grønland`, or only `Grønland` if it may be `unsure` metres away from there. `None` if the map for
 /// it is not here, or there is nothing with a name around.
