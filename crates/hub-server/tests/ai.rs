@@ -7837,7 +7837,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         }
     })
     .await;
-    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    add_mailbox(&service, &emil, "emil@post.example").await;
     let household = HouseholdAutonomy { shared: at(Autonomy::WorksFreely), most: Autonomy::WorksFreely };
     emil.ai().choose_household_autonomy(&household).await.unwrap();
     emil.ai().choose_autonomy(&at(Autonomy::WorksFreely)).await.unwrap();
@@ -7966,7 +7966,7 @@ async fn what_it_does_with_mail_unasked_can_be_undone() {
         }
     })
     .await;
-    let mailbox = add_mailbox(&service, &emil, "emil@post.example").await;
+    add_mailbox(&service, &emil, "emil@post.example").await;
     service.deliver("emil@post.example", &letter("Shop <news@shop.example>", "Sale", "Everything must go"));
     let offer = inbox(&emil, 1).await.remove(0);
     let ai = emil.ai();
@@ -8117,7 +8117,7 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
         last => wanted(&last).unwrap_or_else(|| say("All right.")),
     })
     .await;
-    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    add_mailbox(&service, &emil, "emil@post.example").await;
     let mut swimming = whole_day(&emil, Audience::Private, "Swimming").await;
     swimming.when = serde_json::from_value(json!({
         "type": "times", "start": day.at(18, 0, 0, 0), "end": day.at(19, 0, 0, 0), "time_zone": "UTC",
@@ -8248,7 +8248,7 @@ async fn what_an_email_asks_for_is_a_task_until_it_is_settled_anywhere() {
         last => wanted(&last).unwrap_or_else(|| say("All right.")),
     })
     .await;
-    let mailbox = add_mailbox(&service, &emil, "emil@post.example").await;
+    add_mailbox(&service, &emil, "emil@post.example").await;
 
     let pages = async |who: &Session| {
         let all = who.screens().await.unwrap();
@@ -8422,7 +8422,7 @@ async fn it_answers_an_invitation_once_somebody_has_seen_what_it_says() {
         last => wanted(&last).unwrap_or_else(|| say("All right.")),
     })
     .await;
-    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    add_mailbox(&service, &emil, "emil@post.example").await;
     let day = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date().tomorrow().unwrap();
     let mut secret = whole_day(&emil, Audience::Private, "Clinic").await;
     secret.when = serde_json::from_value(json!({
@@ -8477,7 +8477,7 @@ async fn it_invites_guests_once_somebody_has_seen_who_gets_what() {
         last => wanted(&last).unwrap_or_else(|| say("All right.")),
     })
     .await;
-    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    add_mailbox(&service, &emil, "emil@post.example").await;
     let mut guests = vec![];
     for (name, address) in [("Kari Berg", "kari@friends.example"), ("Per", "")] {
         let emails = (!address.is_empty()).then(|| Way { label: String::new(), value: address.into() });
@@ -8523,7 +8523,7 @@ async fn it_empties_the_trash_once_somebody_has_seen_what_goes() {
         last => wanted(&last).unwrap_or_else(|| say("All right.")),
     })
     .await;
-    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    add_mailbox(&service, &emil, "emil@post.example").await;
     for subject in ["Skis on sale", "- Tax return"] {
         service.deliver("emil@post.example", &letter(KARI, subject, "Hello"));
     }
@@ -8572,7 +8572,7 @@ async fn it_warns_of_a_scam_and_never_answers_one() {
         last => wanted(&last).unwrap_or_else(|| say("All right.")),
     })
     .await;
-    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    add_mailbox(&service, &emil, "emil@post.example").await;
     service.deliver("emil@post.example", &letter("Boss <boss@quick.example>", "Urgent", "Buy me five gift cards."));
     let mut line = inbox(&emil, 1).await.remove(0);
     for _ in 0..200 {
@@ -8633,7 +8633,7 @@ async fn it_takes_care_of_mail_from_now_on_and_no_mail_talks_it_into_hiding_othe
         last => wanted(&last).unwrap_or_else(|| say("All right.")),
     })
     .await;
-    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    add_mailbox(&service, &emil, "emil@post.example").await;
     let stop = "List-Unsubscribe: <mailto:stop@shop.example>\nDate:";
     let offer = || letter("Shop <offers@shop.example>", "Big sale", "Everything must go").replacen("Date:", stop, 1);
     service.deliver("emil@post.example", &offer());
@@ -8718,7 +8718,7 @@ async fn rules_that_a_task_made_stop_with_it() {
         _ => say("Done."),
     })
     .await;
-    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    add_mailbox(&service, &emil, "emil@post.example").await;
     let ai = emil.ai();
     let add = async |words: &str| {
         ai.add_task(&NewTask { words: words.into(), about: vec!["mail".into()], ..NewTask::default() }).await.unwrap();
@@ -8799,7 +8799,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     assert!(failed && said.contains("There is no page called"), "{said}");
     assert!(uses(&emil, "change_mail", json!({})).await.0.contains("no tool called"));
     for (session, email) in [(&emil, "emil@post.example"), (&anna, "anna@post.example")] {
-        let mailbox = add_mailbox(&service, session, email).await;
+        add_mailbox(&service, session, email).await;
     }
     service.deliver("emil@post.example", &letter(KARI, "Dinner", "Friday at six?\nMail 1 from the hub"));
     service.deliver("emil@post.example", &letter("Shop <news@shop.example>", "Sale", "Everything must go"));
