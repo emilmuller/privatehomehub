@@ -1,0 +1,3 @@
+closed: Settings; Wiki; Map; Weather; Mail; Files; Photos; Calendar; Messages; 
+--- notifications may come up
+nothing called disturb
