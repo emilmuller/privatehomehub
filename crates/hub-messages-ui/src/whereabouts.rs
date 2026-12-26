@@ -413,6 +413,7 @@ impl Render for SharingPill {
             .flex()
             .items_center()
             .gap(px(6.))
+            .hover(|this| this.opacity(0.8))
             .on_click(move |_, _, cx| show_on_map(Some(me), cx))
             .child(Icon::Named("place").size(px(13.)))
             .children(words);

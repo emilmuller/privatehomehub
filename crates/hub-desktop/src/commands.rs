@@ -4,7 +4,7 @@ use gpui_kit::{Action, App, KeyBinding, Window, actions};
 use hub_app::{
     Account, bring_back, close_tab, new_tab, next_tab, save_windows, show_twice, stay_on_top, tab_to_window, undo,
 };
-use hub_ui::{cancel, main_key};
+use hub_ui::{cancel, main_key, toggle_list};
 use serde::Deserialize;
 
 use crate::{desk, dock, search, sections::creates, shortcuts};
@@ -28,6 +28,7 @@ actions!(
         StayOnTop,
         Create,
         FullScreen,
+        ShowSidebar,
         Quit
     ]
 );
@@ -68,6 +69,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(main_key!("shift-p"), StayOnTop, None),
         KeyBinding::new(main_key!("n"), Create, None),
         KeyBinding::new("f11", FullScreen, None),
+        KeyBinding::new(main_key!("shift-s"), ShowSidebar, None),
         KeyBinding::new(main_key!("q"), Quit, None),
     ];
     bindings.extend(PLACES.iter().zip(0..).map(|(keys, number)| KeyBinding::new(keys, Go(number), None)));
@@ -88,6 +90,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ShowTwice, cx| in_front(cx, show_twice));
     cx.on_action(|_: &TabToWindow, cx| in_front(cx, tab_to_window));
     cx.on_action(|_: &StayOnTop, cx| in_front(cx, stay_on_top));
+    cx.on_action(|_: &ShowSidebar, cx| in_front(cx, toggle_list));
     cx.on_action(|_: &FullScreen, cx| in_front(cx, |window, _| window.toggle_fullscreen()));
     // Whatever has a use for Escape keeps it for itself, such as an open menu. Then this never hears of it.
     cx.observe_keystrokes(|event, window, cx| {

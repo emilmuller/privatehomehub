@@ -62,9 +62,24 @@ Shapes in the designs of the assistant can be pressed. `ParsedSvg::bounds_of` in
 
 With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, or what they read that changed. It is in `src/fast/why.rs`. `notify` and `request_animation_frame` are `#[track_caller]` for this.
 
+## A press belongs to what is in front
+
+This is for a window that can be dragged by its background, as a dialog, and for everything else that begins on empty ground. gpui hands Windows every place on a drag area as a place to drag, also where a control lies on it, and then the control never gets its click.
+
+- `src/elements/div.rs` notes in `Interactivity::takes_press` whether an element listens for presses of the main button, and hands that on to its `Hitbox`. It has `on_background_mouse_down`, for what begins on empty ground: it isn't called where something in front takes the press.
+- `src/window.rs` has `window_control_at_pointer` for the platform and `takes_press_at_pointer`. What has a cursor of its own takes presses too, such as a scrollbar or text that can be selected, and so does everything with the role of a control, also while it is disabled.
+- `src/fast/misc/reentrant_window.rs` asks `window_control_at_pointer`, and `src/fast/layers/input.rs` keeps the note.
+- `src/fast/tests/front_press.rs` has the tests.
+
+## What can be clicked shows that it is pressed
+
+gpui only shows a press on an element with an `active` style. With this change, one that has a hover style or the role of a button goes one step further than its hover style. An `active` style takes its place, and an empty one says that a press doesn't show. Of several things at the pointer, only the front one is pressed.
+
+- `src/fast/press_look.rs` explains and does it. `src/elements/div.rs` calls it in `request_layout`, and where a press begins.
+
 ## Tests, and a new version
 
-`src/fast/tests/` has `drag.rs`, `hover_look.rs` and `page_parts.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
+`src/fast/tests/` has `drag.rs`, `front_press.rs`, `hover_look.rs`, `page_parts.rs` and `press_look.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
 
 The published crate lacks some files that its tests need: `examples/image/exif-orientation-rotate-180.jpg`, `test_fonts` and `assets/fonts`. To run the tests, copy the folder, put empty files there, add `static_assertions = "1"` to the dev-dependencies and `#![feature(drop_guard)]` to `src/gpui.rs`, and run `RUSTC_BOOTSTRAP=1 cargo test --lib --features test-support fast::` there.
 

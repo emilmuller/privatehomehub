@@ -79,7 +79,7 @@ impl Agents {
         change(own).map_err(Error::Invalid)?;
         account.hub.standins.forget(Some(who.person));
         account.go_on().await.map_err(here)?;
-        account.emit(AiEvent::Reload);
+        account.models_changed(AiEvent::Reload);
         Ok(())
     }
 }

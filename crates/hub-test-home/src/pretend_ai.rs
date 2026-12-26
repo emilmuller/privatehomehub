@@ -26,7 +26,7 @@ use hub_client::{
 use jiff::ToSpan;
 use serde_json::{Value, json};
 
-use crate::{coding, day, designs, ideas, letters, mail, pretend_web, projects, tasks, wiki};
+use crate::{coding, day, designs, ideas, letters, mail, photos, pretend_web, projects, tasks, wiki};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -319,6 +319,9 @@ fn decide(messages: &[Value]) -> Say {
             .iter()
             .any(|word| last.contains(word));
         return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
+    }
+    if is_told("You look after a family's photo") {
+        return photos::seen(&question, is_told);
     }
     if is_told("Decide whether that needs a yes") {
         return Say { text: if about("order") { "yes" } else { "no" }, ..Say::default() };

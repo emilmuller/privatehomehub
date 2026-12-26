@@ -5,10 +5,10 @@
 use std::io;
 
 use gpui_kit::{App, Global, Task};
-use hub_app::{Account, app_id_of, icon_path, is_arranged, keep_icons, when_arranged};
+use hub_app::{Account, app_id_of, icon_path, is_arranged, keep_icons, when_arranged, when_icon_style};
 use hub_screens_ui::Screens;
 use hub_setup::{Part, keep_parts};
-use hub_ui::{Icon, IconPainter};
+use hub_ui::{Icon, IconLook, IconPainter};
 
 use crate::{
     NAME, remember,
@@ -22,6 +22,8 @@ const WHOLE: Icon = Icon::Named("homehub");
 #[derive(Default)]
 struct Listed {
     parts: Vec<(Part, Icon)>,
+    /// The style of their icons. The system may have a copy of each.
+    look: Option<IconLook>,
     keeping: Option<Task<()>>,
 }
 
@@ -32,6 +34,7 @@ pub fn init(cx: &mut App) {
     if hub_setup::is_installed() {
         cx.set_global(Listed::default());
         when_arranged(look, cx);
+        when_icon_style(look, cx);
     }
 }
 
@@ -60,10 +63,12 @@ fn look(cx: &mut App) {
     };
     let painter = IconPainter::of(cx);
     let listed = cx.global_mut::<Listed>();
-    if listed.parts == parts {
+    let style = Some(painter.look());
+    if listed.parts == parts && listed.look == style {
         return;
     }
     listed.parts.clone_from(&parts);
+    listed.look = style;
     let before = listed.keeping.take();
     let keeping = cx.background_executor().spawn(async move {
         if let Some(before) = before {

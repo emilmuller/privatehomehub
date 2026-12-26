@@ -771,6 +771,13 @@ pub(crate) struct HitTest {
     pub(crate) hover_hitbox_count: usize,
 }
 
+impl HitTest {
+    /// What the pointer is on, from the front to the back.
+    fn hovered(&self) -> impl Iterator<Item = HitboxId> {
+        self.ids.iter().take(self.hover_hitbox_count).copied()
+    }
+}
+
 /// A type of window control area that corresponds to the platform window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WindowControlArea {
@@ -868,6 +875,8 @@ pub struct Hitbox {
     pub content_mask: ContentMask<Pixels>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
+    /// Whether what is here does something with a press, so that it doesn't move the window.
+    pub(crate) takes_press: bool,
 }
 
 impl Hitbox {
@@ -1236,6 +1245,23 @@ impl Frame {
             hit_test.hover_hitbox_count = hit_test.ids.len();
         }
         hit_test
+    }
+
+    /// Whether what is there listens for a press of the main button, or is a control.
+    fn listens(&self, id: HitboxId) -> bool {
+        let mut hitboxes = self.hitboxes.iter();
+        hitboxes.any(|hitbox| hitbox.id == id && hitbox.takes_press)
+    }
+
+    /// Whether what is there does something with a press of the main button. Besides elements that
+    /// listen for it, these are controls that are disabled, and whatever has a cursor of its own,
+    /// such as text that can be selected and scrollbars.
+    fn takes_press(&self, id: HitboxId) -> bool {
+        self.listens(id)
+            || self
+                .cursor_styles
+                .iter()
+                .any(|request| request.hitbox_id == Some(id))
     }
 
     pub(crate) fn focus_path(&self) -> SmallVec<[FocusId; 8]> {
@@ -2654,12 +2680,7 @@ impl Window {
             Box::new(move || {
                 handle
                     .update(&mut cx, |_, window, _cx| {
-                        for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
-                            if window.mouse_hit_test.ids.contains(&hitbox.id) {
-                                return Some(*area);
-                            }
-                        }
-                        None
+                        window.window_control_at_pointer()
                     })
                     .with_context(|| {
                         format!(
@@ -6491,6 +6512,7 @@ impl Window {
             bounds,
             content_mask,
             behavior,
+            takes_press: false,
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         crate::fast::composition::record_input(self, id);
@@ -6503,6 +6525,40 @@ impl Window {
     pub fn insert_window_control_hitbox(&mut self, area: WindowControlArea, hitbox: Hitbox) {
         self.invalidator.debug_assert_paint();
         self.next_frame.window_control_hitboxes.push((area, hitbox));
+    }
+
+    /// Which control area of the window the pointer is on. What lies in front of one and does
+    /// something with a press keeps that press: a button on a drag area is clicked, and doesn't
+    /// move the window.
+    pub(crate) fn window_control_at_pointer(&self) -> Option<WindowControlArea> {
+        let controls = &self.rendered_frame.window_control_hitboxes;
+        if controls.is_empty() {
+            return None;
+        }
+        let area = |id| Some(controls.iter().find(|(_, hitbox)| hitbox.id == id)?.0);
+        for id in self.mouse_hit_test.hovered() {
+            if let Some(area) = area(id) {
+                return Some(area);
+            }
+            if self.rendered_frame.takes_press(id) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// What gets a press of the main button at the pointer: the front one of everything there that
+    /// does something with it.
+    pub(crate) fn takes_press_at_pointer(&self) -> Option<HitboxId> {
+        let mut hovered = self.mouse_hit_test.hovered();
+        hovered.find(|id| self.rendered_frame.takes_press(*id))
+    }
+
+    /// What looks pressed when somebody presses the main button at the pointer: the front one of
+    /// everything there that listens for it.
+    pub(crate) fn listens_at_pointer(&self) -> Option<HitboxId> {
+        let mut hovered = self.mouse_hit_test.hovered();
+        hovered.find(|id| self.rendered_frame.listens(*id))
     }
 
     /// Sets the key context for the current element. This context will be used to translate

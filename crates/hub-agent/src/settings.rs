@@ -227,10 +227,12 @@ impl Settings {
         };
         // Whoever wants something done at home does not want it anywhere else when that model is busy.
         let is_at_home = |one: Option<&Candidate>| one.is_some_and(|one| one.choice.at_home);
-        let stays = match own.0 {
-            Some(own) => own.choice.at_home,
-            None if what.is_small() || usual.is_none() => chosen.choice.at_home || is_at_home(home.0),
-            None => chosen.choice.at_home,
+        let stays = match (own.0, usual, home.0) {
+            (Some(own), ..) => own.choice.at_home,
+            (None, Some(usual), home) => usual.choice.at_home || what.is_small() && is_at_home(home),
+            // The owner has chosen it for exactly this, which counts more than what is first in the list.
+            (None, None, Some(home)) => home.choice.at_home,
+            (None, None, None) => chosen.choice.at_home,
         };
         let fits = |one: &&Candidate| one.choice.at_home || !stays;
         let picked = picks.into_iter().find_map(|(pick, by)| Some((pick.filter(fits)?, by)));
@@ -579,5 +581,19 @@ mod lines {
         assert_eq!(first(AiUse::Reading, &at_home), (vec!["Little".into(), "Big".into()], ChosenBy::Home));
 
         assert_eq!(first(AiUse::Tasks, &nothing), (vec!["Opus".into()], ChosenBy::Hub), "nobody else is picked for it");
+
+        // Everything is done at home, except for what the owner wants to be done elsewhere.
+        let mut home = (*settings.get()).clone();
+        home.models.rotate_left(2);
+        home.small_model = None;
+        home.uses = [(AiUse::Photos, "Opus".into())].into();
+        *settings.current.write().unwrap() = Arc::new(home);
+        assert_eq!(first(AiUse::Photos, &nothing), (vec!["Opus".into(), "Big".into()], ChosenBy::Home));
+        assert_eq!(first(AiUse::Reading, &nothing), (vec!["Big".into()], ChosenBy::Hub));
+        assert_eq!(
+            first(AiUse::Photos, &at_home),
+            (vec!["Big".into()], ChosenBy::Hub),
+            "a person decides for themselves"
+        );
     }
 }

@@ -72,7 +72,7 @@ impl Explorer {
             let find = Button::icon_only("search", Icon::Search, "Search all files").on_click(find);
             return toolbar.right(Tools::new().tool(find));
         }
-        toolbar.right(div().w(px((room * 0.24).clamp(168., 260.))).child(search))
+        toolbar.search(search, wide(240.))
     }
 
     /// Lists the folders around this one, the nearest first.

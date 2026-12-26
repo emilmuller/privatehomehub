@@ -1989,6 +1989,7 @@ pub fn said_bubble(
     writings: &mut Writings,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
+    writings.hug(cx.style().metrics.measure);
     let words = (!said.text.is_empty()).then(|| writings.draw(id, &said.text, cx.style().colors.on_said, true, cx));
     let style = cx.style();
     let ink = style.colors.on_said;
