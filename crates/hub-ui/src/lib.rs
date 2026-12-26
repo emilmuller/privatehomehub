@@ -105,7 +105,7 @@ pub use ambience::screen_about;
 pub use apart::{Alone, Apart, Does, alone, apart};
 pub use app_icon::{AppIcon, IconStyle};
 pub use arranged::{Arranged, set_arranged};
-pub use assistant_icon::AssistantIcon;
+pub use assistant_icon::{AssistantIcon, AssistantLight};
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use cancel::cancel;
@@ -122,8 +122,8 @@ pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
 pub use details::{DetailRows, Details};
 pub use dialog::{
-    Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, dialog_room, open_beside, open_dialog,
-    open_one_beside,
+    Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content, dialog_room,
+    open_beside, open_dialog, open_one_beside,
 };
 pub use drag_picture::drag_picture;
 pub use drawer::{
@@ -131,7 +131,8 @@ pub use drawer::{
     start_without_list, toggle_list, with_list,
 };
 pub use effects::{
-    AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_choice, init_effects,
+    AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_anywhere, effects_choice,
+    init_effects, when_effects_change,
 };
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use face_tabs::{FaceTab, FaceTabs};
@@ -157,6 +158,7 @@ pub use home_tile::{
     HomeTile, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name, tile_number,
     tile_picture, tile_row, tile_words,
 };
+pub use hub_glass::spark::Mood;
 pub use hub_icons::Look as IconLook;
 pub use icon::{Assets, Icon, SizedIcon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
@@ -180,7 +182,7 @@ pub use parts::{
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
-pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
+pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, emoji_face, home_sign, together};
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
@@ -213,7 +215,7 @@ pub use window::{
     see_through, set_title, take_clicks_in, unused_for, window_buttons, window_options,
 };
 pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
-pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_face, set_window_icon};
+pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_emoji, set_window_face, set_window_icon};
 pub use writing::{SendButton, Sends, writing_bar, writing_field, writing_height, writing_line, writing_tool};
 
 use gpui_kit::App;

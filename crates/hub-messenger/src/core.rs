@@ -5,10 +5,11 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use hub_crypto::{account::AccountKey, locker::Locker, secret::random_bytes};
-use hub_protocol::{Bytes, Era, HubKey, chats::*, known::More};
+use hub_protocol::{Bytes, Circle, Era, HubKey, chats::*, known::More};
 use jiff::{SignedDuration, Timestamp};
 use openmls_traits::OpenMlsProvider;
 use serde::{Deserialize, Serialize};
@@ -22,7 +23,7 @@ use crate::{
     growing,
     identity::{Address, Certificate},
     signals::{Heard, Signals},
-    state::{ChatKind, ChatState, Emblem, MeetingLink, Member, MemberRole, Photo},
+    state::{ChatKind, ChatState, Emblem, HomeGroup, MeetingLink, Member, MemberRole, Photo},
     store::Store,
     view::{self, ChatView, Names, View},
     whereabouts::{self, Following, ForAi, Position, Positions, Share, Shares, Sharing},
@@ -30,6 +31,9 @@ use crate::{
 
 /// Keys are renewed at least this often in a chat that is in use, so that whoever stole them is locked out again.
 const RENEW_AFTER: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+/// Whoever changes a group has this long to tell its chat. Then the chat says who it was. After that, anybody does it.
+const THEIR_TURN: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatRow {
@@ -102,6 +106,9 @@ pub enum Wish {
     /// Has a photo or an emoji stand for the group, or nothing but those in it.
     Show(Emblem),
     Add(Vec<Address>),
+    /// Lets people of this home in who are in the group whose chat it is. Whoever has no app with keys yet comes in once
+    /// they do.
+    Bring(Vec<Uuid>),
     Remove(Address),
     MakeAdmin(Address),
     /// Wants the AI of a home in the chat, or not. It comes in once somebody of every home in the chat wants it, and goes
@@ -134,6 +141,10 @@ pub struct Core {
     store: Store,
     archive_key: Locker,
     pub contacts: Arc<Vec<Contact>>,
+    /// The groups at home that this person is in. `None` until the hub has said so for the first time.
+    groups: Option<Vec<Circle>>,
+    /// When this device heard of the newest change of each, if it was there when that happened.
+    heard: HashMap<Uuid, Instant>,
     rows: HashMap<Uuid, ChatRow>,
     items: HashMap<Uuid, BTreeMap<(i64, Uuid), Item>>,
     /// Where each letter is, to notice what is here already.
@@ -176,6 +187,8 @@ impl Core {
             device,
             archive_key: Locker::new(&account_key.derive("chat archive")),
             contacts: store.single::<Vec<Contact>>("contacts")?.unwrap_or_default().into(),
+            groups: store.single("groups")?,
+            heard: HashMap::new(),
             stale: rows.keys().copied().collect(),
             rows,
             items: HashMap::new(),
@@ -250,7 +263,13 @@ impl Core {
         for chat in std::mem::take(&mut self.stale) {
             self.follow_shares(chat);
             let Some(row) = self.rows.get(&chat) else { continue };
-            let names = Names { contacts: &self.contacts, row, me: self.device.identity.address };
+            let (me, group) = (self.device.identity.address, self.group_of(row));
+            let coming = self.jobs.values().filter(|job| job.chat == chat && !job.failed);
+            let coming = coming.filter_map(|job| match &job.task {
+                Task::Change(Wish::Bring(people)) => Some(people.iter().copied()),
+                _ => None,
+            });
+            let names = Names { contacts: &self.contacts, row, me, group, coming: coming.flatten().collect() };
             let nothing = BTreeMap::new();
             let items = self.items.get(&chat).unwrap_or(&nothing);
             let jobs = self.jobs.values().filter(|job| job.chat == chat && job.again.is_none());
@@ -267,7 +286,8 @@ impl Core {
                 false => Arc::new(view::with_growing(chat, growing)),
             }
         };
-        let mut chats: Vec<_> = self.views.values().map(with_growing).collect();
+        let there = self.views.values().filter(|chat| !self.is_put_away(chat.id));
+        let mut chats: Vec<_> = there.map(with_growing).collect();
         chats.sort_by_key(|chat| (!chat.options.pinned, std::cmp::Reverse(chat.at), chat.id));
         View { contacts: self.contacts.clone(), chats, online }
     }
@@ -496,6 +516,24 @@ impl Core {
         Ok(())
     }
 
+    pub fn set_groups(&mut self, groups: Vec<Circle>) -> Result<(), Error> {
+        if self.groups.as_ref() == Some(&groups) {
+            return Ok(());
+        }
+        // What happened before this device was there is nobody's turn any more.
+        if let Some(before) = self.groups.replace(groups) {
+            let is_news = |group: &&Circle| {
+                before.iter().find(|one| one.id == group.id).is_none_or(|one| one.changed != group.changed)
+            };
+            let now = Instant::now();
+            self.heard.extend(self.groups.iter().flatten().filter(is_news).map(|group| (group.id, now)));
+        }
+        let groups = self.groups.clone();
+        self.save(&[], |changes| changes.set_single("groups", &groups))?;
+        self.stale.extend(self.rows.values().filter(|row| row.state.group.is_some()).map(|row| row.id));
+        Ok(())
+    }
+
     pub fn set_chats(&mut self, chats: Vec<Chat>) -> Result<(), Error> {
         let mut changed = Vec::new();
         let mut lost = Vec::new();
@@ -512,6 +550,7 @@ impl Core {
                     members: Vec::new(),
                     asked: Vec::new(),
                     link: None,
+                    group: None,
                     changed: Timestamp::UNIX_EPOCH,
                     needs: Vec::new(),
                     newer: More::new(),
@@ -591,6 +630,99 @@ impl Core {
 
     fn next_job_number(&self) -> u64 {
         self.jobs.last_key_value().map_or(1, |(number, _)| number + 1)
+    }
+
+    // Groups at home
+
+    /// Who somebody at home is, by their account.
+    fn person(&self, address: Address) -> Option<Uuid> {
+        self.contacts.iter().find(|contact| contact.address == address)?.person
+    }
+
+    /// The group at this home whose chat it is, as the hub knows it.
+    fn group_of(&self, row: &ChatRow) -> Option<&Circle> {
+        let group = row.state.group.as_ref().filter(|group| group.home == self.me().home)?;
+        self.groups.iter().flatten().find(|circle| circle.id == group.id)
+    }
+
+    /// Whether it is the chat of a group that this person is not in any more, or that somebody has deleted. If the group
+    /// comes back, so does the chat.
+    fn is_put_away(&self, chat: Uuid) -> bool {
+        let Some(row) = self.rows.get(&chat).filter(|_| self.groups.is_some()) else { return false };
+        let is_ours = row.state.group.as_ref().is_some_and(|group| group.home == self.me().home);
+        is_ours && !row.state.is_ai(self.me()) && self.group_of(row).is_none()
+    }
+
+    /// Whether this device leaves it to somebody else for now to tell the chat what is new about its group.
+    fn leaves_to_others(&self, group: &Circle) -> bool {
+        let is_mine = group.changed_by == self.person(self.me());
+        // Whoever left the group cannot tell its chat any more.
+        let is_there = group.changed_by.is_some_and(|by| group.people.contains(&by));
+        is_there && !is_mine && self.heard.get(&group.id).is_some_and(|heard| heard.elapsed() < THEIR_TURN)
+    }
+
+    /// The groups that a chat has to follow, with what it knows of them.
+    fn untold(&self) -> impl Iterator<Item = (&HomeGroup, &Circle)> {
+        let rows = self.rows.values().filter(|row| !row.gone);
+        let groups = rows.filter_map(|row| Some((row.state.group.as_ref()?, self.group_of(row)?)));
+        groups.filter(|(known, group)| known.changed != group.changed)
+    }
+
+    /// Whether a chat knows something newer about its group than this device has heard from the hub.
+    pub fn is_behind_groups(&self) -> bool {
+        self.untold().any(|(known, group)| known.changed > group.changed)
+    }
+
+    /// How long until this device tells a chat about its group, because nobody else did.
+    pub fn until_my_turn(&self) -> Option<Duration> {
+        let waits = self.untold().filter(|(_, group)| self.leaves_to_others(group));
+        waits.filter_map(|(_, group)| Some(THEIR_TURN.saturating_sub(self.heard.get(&group.id)?.elapsed()))).min()
+    }
+
+    /// Groups that somebody made without an app, such as through the AI, and whose chat this person's apps start.
+    pub fn groups_without_chat(&self) -> Vec<Circle> {
+        let (home, me) = (self.me().home, self.person(self.me()));
+        let mine = self.groups.iter().flatten().filter(|group| group.chat_by.is_some() && group.chat_by == me);
+        mine.filter(|group| !self.rows.contains_key(&Circle::chat(group.id, home))).cloned().collect()
+    }
+
+    /// Has a chat take over what its group is called now and who is not in it any more. Whoever is new in the group only
+    /// comes in if somebody in the chat lets them, so that the hub cannot put anybody in who listens.
+    fn follow_group(&self, state: &mut ChatState, group: &Circle) {
+        let me = self.me();
+        let Some(known) = state.group.as_mut().filter(|known| known.changed != group.changed) else { return };
+        if self.leaves_to_others(group) {
+            return;
+        }
+        known.changed = group.changed;
+        known.waiting.retain(|person| group.people.contains(person));
+        state.title = group.name.clone().unwrap_or_default();
+        state.members.retain(|member| {
+            let is_other = member.role == MemberRole::Ai || member.address.home != me.home || member.address == me;
+            is_other || self.person(member.address).is_none_or(|person| group.people.contains(&person))
+        });
+    }
+
+    /// Lets people of this home into the chat of their group, or notes who is still waiting for an app with keys.
+    fn bring(&self, state: &mut ChatState, people: &[Uuid]) -> Result<(), Error> {
+        let home = self.me().home;
+        for person in people {
+            let is_them = |contact: &&Contact| contact.address.home == home && contact.person == Some(*person);
+            let contact = self.contacts.iter().find(is_them).filter(|contact| contact.identity.is_some());
+            let Some(known) = state.group.as_mut().filter(|group| group.home == home) else { return Ok(()) };
+            match contact {
+                Some(contact) => {
+                    known.waiting.retain(|other| other != person);
+                    if state.member(contact.address).is_none() {
+                        // Everybody at home can change the group, so they can do the same here.
+                        state.members.push(self.new_member(contact.address, MemberRole::Admin)?);
+                    }
+                }
+                None if !known.waiting.contains(person) => known.waiting.push(*person),
+                None => {}
+            }
+        }
+        Ok(())
     }
 
     // Coming in
@@ -934,6 +1066,11 @@ impl Core {
         }
         let row = self.rows.get(&chat).ok_or(Error::NotInChat)?;
         state.members.retain(|member| member.address == me || !row.leaving.contains(&member.address));
+        if let Some(group) = self.group_of(row) {
+            self.follow_group(&mut state, group);
+        }
+        let waiting = state.group.as_ref().map(|group| group.waiting.clone()).unwrap_or_default();
+        self.bring(&mut state, &waiting)?;
         let heir = state.heir().filter(|_| state.has_known_rules());
         for member in state.members.iter_mut().filter(|member| Some(member.address) == heir) {
             member.role = MemberRole::Admin;
@@ -987,6 +1124,7 @@ impl Core {
                     }
                 }
             }
+            Wish::Bring(people) => self.bring(&mut after, people)?,
             Wish::Remove(address) => after.members.retain(|member| member.address != *address),
             Wish::MakeAdmin(address) => {
                 for member in after.members.iter_mut().filter(|member| member.address == *address) {
@@ -1050,38 +1188,76 @@ impl Core {
             (ChatKind::Direct, _) => return Err(Error::NoSuchContact),
             (ChatKind::Group, _) => (me.home, random_bytes::<16>().to_vec()),
         };
-        let id = NewChat::id_of(keeper, &seed);
-        if self.rows.get(&id).is_some_and(|row| !row.gone) {
-            return Ok(id);
+        // In a chat of two, both can do the same.
+        let role = if kind == ChatKind::Direct { MemberRole::Admin } else { MemberRole::Member };
+        let mut state = self.new_state(kind, title, emoji)?;
+        self.let_in(&mut state, others, role, with_ai)?;
+        self.begin(keeper, seed, state)
+    }
+
+    /// Starts the chat of a group at home, or finds the one it has. `guests` are people of other homes. If only two people
+    /// were chosen for something, it is the chat that they have anyway.
+    pub fn start_group(
+        &mut self,
+        group: &Circle,
+        emoji: &str,
+        guests: &[Address],
+        with_ai: bool,
+    ) -> Result<Uuid, Error> {
+        let me = self.me();
+        let mine = self.person(me);
+        let others: Vec<Uuid> = group.people.iter().copied().filter(|person| Some(*person) != mine).collect();
+        if let (None, [other], []) = (&group.name, others.as_slice(), guests) {
+            let other = self.contacts.iter().find(|it| it.address.home == me.home && it.person == Some(*other));
+            let other = other.ok_or(Error::NoSuchContact)?.address;
+            return self.start(ChatKind::Direct, "", "", &[other], with_ai);
         }
-        let mut members = vec![self.new_member(me, MemberRole::Admin)?];
-        for who in others.iter().filter(|who| **who != me) {
-            // In a chat of two, both can do the same.
-            let role = if kind == ChatKind::Direct { MemberRole::Admin } else { MemberRole::Member };
-            members.push(self.new_member(*who, role)?);
-        }
-        if with_ai && let Some(ai) = self.contacts.iter().find(|contact| contact.is_ai() && contact.identity.is_some())
-        {
-            members.push(self.new_member(ai.address, MemberRole::Ai)?);
-        }
-        let now = Timestamp::now();
-        let state = ChatState {
+        let mut state = self.new_state(ChatKind::Group, group.name.as_deref().unwrap_or_default(), emoji)?;
+        let (home, id, changed) = (me.home, group.id, group.changed);
+        state.group = Some(HomeGroup { home, id, changed, waiting: Vec::new(), newer: More::new() });
+        self.bring(&mut state, &others)?;
+        self.let_in(&mut state, guests, MemberRole::Member, with_ai)?;
+        self.begin(home, Circle::chat_seed(id), state)
+    }
+
+    fn new_state(&self, kind: ChatKind, title: &str, emoji: &str) -> Result<ChatState, Error> {
+        Ok(ChatState {
             kind,
             title: title.trim().into(),
             emoji: emoji.into(),
             photo: None,
-            members,
+            members: vec![self.new_member(self.me(), MemberRole::Admin)?],
             asked: Vec::new(),
             link: None,
-            changed: now,
+            group: None,
+            changed: Timestamp::now(),
             needs: Vec::new(),
             newer: More::new(),
-        };
+        })
+    }
+
+    fn let_in(&self, state: &mut ChatState, who: &[Address], role: MemberRole, with_ai: bool) -> Result<(), Error> {
+        for who in who {
+            if state.member(*who).is_none() {
+                state.members.push(self.new_member(*who, role)?);
+            }
+        }
+        if with_ai && let Some(ai) = self.contacts.iter().find(|contact| contact.is_ai() && contact.identity.is_some())
+        {
+            state.members.push(self.new_member(ai.address, MemberRole::Ai)?);
+        }
+        Ok(())
+    }
+
+    fn begin(&mut self, keeper: HubKey, seed: Vec<u8>, state: ChatState) -> Result<Uuid, Error> {
+        let id = NewChat::id_of(keeper, &seed);
+        if self.rows.get(&id).is_some_and(|row| !row.gone) {
+            return Ok(id);
+        }
         self.device.forget(id)?;
         let change = self.device.create(id, &state)?;
         let row = ChatRow {
             id,
-            state,
             cursor: 0,
             epoch: 0,
             era: None,
@@ -1094,9 +1270,10 @@ impl Core {
             joining: None,
             changing: None,
             refused: None,
-            renewed: now,
-            since: now,
+            renewed: state.changed,
+            since: state.changed,
             read: 0,
+            state,
         };
         self.rows.insert(id, row);
         self.save(&[id], |_| Ok(()))?;

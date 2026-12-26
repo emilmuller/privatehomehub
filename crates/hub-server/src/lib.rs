@@ -458,7 +458,7 @@ impl Hub {
         let connections = Connections::new(outside_accounts, parts, live.clone());
         notices.add(connections.clone());
         notices.add(days.clone());
-        screens.keep_permissions_in(agents.permissions());
+        screens.keep_personal_in(agents.personal());
         notices.add(screens.clone());
         notices.add(papers.clone());
         notices.add(mail.clone());
@@ -656,6 +656,7 @@ impl Hub {
         jobs.keep("Search", search_models, hub_search_models::Models::work);
         jobs.keep("Wiki", wikis.clone(), Wikis::work);
         jobs.keep("Sign-in and security", databases.vault.clone(), emergency::count_hours);
+        jobs.keep("People", app.clone(), circles::sweep);
         jobs.keep("Sign-in and security", app, erase::go_on);
 
         Ok(Self {

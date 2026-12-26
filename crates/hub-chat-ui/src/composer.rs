@@ -13,19 +13,21 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, Animation, AnimationExt, AnyElement, ClipboardEntry, ClipboardItem, Context, EntityId, EventEmitter,
+    Anchor, Animation, AnimationExt, AnyElement, App, ClipboardEntry, ClipboardItem, Context, EntityId, EventEmitter,
     ExternalPaths, Focusable, Pixels, Role, SharedString, Subscription, Task, Window, div, img, px, white,
 };
-use hub_app::{Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, online, seen_by_icon};
+use hub_app::{
+    Account, DraggedFiles, HomeAssistant, ask_files, failure, half_written, keep_half_written, online, seen_by_icon,
+};
 use hub_client::protocol::{
     Audience, FileKind,
     ai::{Computer, Content, Freedom, computers::Ask},
 };
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, SendButton, Sends, StyledText, go_on_with, halo, high,
-    menu,
+    ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Mood, Picked, SendButton, Sends, StyledText, go_on_with, halo,
+    high, menu,
     motion::{mix, settle},
-    progress_ring, smooth, writing_bar, writing_field, writing_line, writing_tool,
+    progress_ring, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
 
 use uuid::Uuid;
@@ -35,6 +37,7 @@ use crate::{
     hands::{self, Where, name},
     mention::{self, Mention},
     motion::{quick, smooth as smooth_motion},
+    talk::listening,
     transcript::WIDTH,
     workplace::Workplace,
 };
@@ -50,6 +53,8 @@ pub struct Composer {
     pub is_working: bool,
     /// It is all that a small window has, which looks like a field then.
     pub is_bare: bool,
+    /// What the assistant does, where its icon stands in the field.
+    pub icon: Option<(Mood, usize)>,
     /// The AI asked something, and what is written here is the answer.
     pub is_answering: bool,
     /// Where the AI may work.
@@ -131,6 +136,7 @@ impl Composer {
             is_working: false,
             is_answering: false,
             is_bare: false,
+            icon: None,
             computer: None,
             place,
             aside: HashMap::new(),
@@ -292,6 +298,11 @@ impl Composer {
         if let Some(at) = self.offers(cx).map(|mention| mention.at) {
             self.mention_offer(at, window, cx);
         }
+    }
+
+    /// How many letters somebody has written, and not sent.
+    pub fn written(&self, cx: &App) -> usize {
+        self.text.read(cx).value().len()
     }
 
     fn is_empty(&self, cx: &Context<Self>) -> bool {
@@ -760,7 +771,7 @@ impl Composer {
 }
 
 impl Focusable for Composer {
-    fn focus_handle(&self, cx: &gpui_kit::App) -> gpui_kit::FocusHandle {
+    fn focus_handle(&self, cx: &App) -> gpui_kit::FocusHandle {
         self.text.focus_handle(cx)
     }
 }
@@ -798,6 +809,12 @@ impl Render for Composer {
                 .child("Saved to your private files, in the folder “Paperwork”")
         });
         let more = self.more_menu(cx);
+        // It stands where people look for who listens.
+        let icon = self.icon.map(|doing| {
+            let (mood, letters) = listening(doing, self.written(cx));
+            let icon = HomeAssistant::face("icon", px(26.), cx).mood(mood).letters(letters);
+            div().flex().flex_none().items_center().h(writing_height(&style)).pl(px(8.)).child(icon)
+        });
         let place = self.computer.as_ref().map(|computer| {
             div()
                 .flex()
@@ -825,6 +842,8 @@ impl Render for Composer {
             .px(px(0.))
             .py(px(0.))
             .text_reading(&style);
+
+        let line = writing_line(text, &style).pl(px(if icon.is_some() { 9. } else { 14. })).pr(px(14.));
 
         let there = 1. - bare;
         let field = writing_field(there, cx)
@@ -862,7 +881,7 @@ impl Render for Composer {
                     .children(saved)
             })))
             .child(smooth("trouble").in_gap(px(10.)).children(trouble))
-            .child(writing_line(text, &style).px(px(14.)));
+            .child(div().flex().items_end().children(icon).child(line));
         writing_bar(writing_tool(more, there, cx), field, self.button(is_empty, there, cx)).max_w(px(WIDEST))
     }
 }

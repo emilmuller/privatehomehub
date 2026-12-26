@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{
-    ActiveStyle, Avatar, Button, Icon, OnGlass, Scrolls, Style, StyledText,
+    ActiveStyle, Avatar, Button, Icon, OnGlass, Scrolls, Sign, Style, StyledText,
     focus::KeyboardFocus,
     glass::glass,
     in_front::{MARGIN, leaves},
@@ -86,6 +86,7 @@ pub struct Picked {
     color: Option<Hsla>,
     icon: Option<Icon>,
     avatar: Option<Avatar>,
+    sign: Option<Sign>,
     note: Option<SharedString>,
     divided: bool,
     heading: Option<SharedString>,
@@ -101,6 +102,7 @@ impl<T: Into<SharedString>> From<T> for Picked {
             color: None,
             icon: None,
             avatar: None,
+            sign: None,
             note: None,
             divided: false,
             heading: None,
@@ -132,6 +134,13 @@ impl Picked {
     /// With the picture of the person whose name it is.
     pub fn person(mut self, person: impl Into<Option<Uuid>>) -> Self {
         self.avatar = Some(Avatar::new(self.text.clone()).of(person).size(px(26.)));
+        self
+    }
+
+    /// With what stands for something of theirs, such as the emoji of a group. Unlike an icon, it is there in every list,
+    /// because people know it by that.
+    pub fn sign(mut self, sign: Sign) -> Self {
+        self.sign = Some(sign);
         self
     }
 
@@ -798,6 +807,11 @@ impl<E: InteractiveElement> RightClickMenu for E {}
 
 fn put_up(menu: OpenMenu, window: &mut Window, cx: &mut App) {
     if !menu.options.is_empty() {
+        if is_on_desktop(window, cx) {
+            // A click doesn't make such a window active. Without that, the menu has no keys, and it stays open when
+            // somebody clicks beside it.
+            window.activate_window();
+        }
         let id = window.window_handle().window_id();
         let menus = cx.default_global::<OpenMenus>();
         menus.turns += 1;
@@ -986,6 +1000,8 @@ fn menu_row(
         .children(option.color.map(dot))
         .children(option.icon.map(|icon| icon.size(px(16.)).plain().text_color(c.text)))
         .children(option.avatar.clone())
+        // A picture is a little larger than an icon, but the names stay in line.
+        .children(option.sign.as_ref().map(|sign| div().flex_none().mx(px(-1.)).child(sign.small())))
         .child(
             div()
                 .flex()

@@ -9,10 +9,15 @@ use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText, high, side_heading};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::{assistant::InView, composer::WIDEST, news::beginning, page::Page};
+use crate::{assistant::InView, composer::WIDEST, news::beginning, page::Page, talk::listening};
+
+/// The icon of the assistant over the greeting.
+pub(crate) const GREETING: &str = "greeting";
 
 impl Page {
-    pub(crate) fn greeting(&self, cx: &App) -> AnyElement {
+    /// While the page goes with the first words, `calm` goes to 0 and nothing but the icon is left. The room under it gets
+    /// higher by `below` then, and it stays where it is until it glides to its place in the chat.
+    pub(crate) fn greeting(&self, calm: f32, below: f32, cx: &App) -> AnyElement {
         let style = cx.style();
         let name = &cx.global::<Account>().me.person.name;
         let name = name.split_whitespace().next().unwrap_or(name).to_owned();
@@ -21,21 +26,23 @@ impl Page {
             12..=17 => "Good afternoon",
             _ => "Good evening",
         };
+        let (mood, letters) = listening(self.doing(cx), self.written);
         div()
             .size_full()
             .flex()
             .flex_col()
             .items_center()
             .justify_end()
-            .pb(px(28.))
+            .pb(px(28. + below))
             .gap(px(18.))
-            .child(HomeAssistant::face("greeting", px(72.), cx))
+            .child(HomeAssistant::face(GREETING, px(72.), cx).of(&self.light).mood(mood).letters(letters))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .items_center()
                     .gap(px(4.))
+                    .opacity(calm)
                     .child(div().text_title(&style).child(format!("{greeting}, {name}")))
                     .child(
                         div()

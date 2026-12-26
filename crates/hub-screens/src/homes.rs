@@ -26,7 +26,7 @@ use hub_protocol::{
     Audience, HomeOf, ProblemCode, clean_name,
     design::{Drawing, Node, Shape, Span},
     homes::{Access, SCREENS},
-    screens::{Act, Button, Column, Form, Item, Look, Part, Screen, TableRow, Tag, Touch},
+    screens::{Act, Button, Column, Form, Item, Look, NamedAct, OnDevice, Part, Screen, TableRow, Tag, Touch},
 };
 use hub_web::{ApiError, Body};
 use jiff::tz::TimeZone;
@@ -361,6 +361,11 @@ impl Guest {
             | Part::Slider { .. }
             | Part::Divider) => part,
             Part::Design(node) => Part::Design(Box::new(self.node(*node))),
+            Part::OnDevice(program) => {
+                let act = |one: NamedAct| Some(NamedAct { act: self.press(Some(one.act))?, name: one.name });
+                let acts = program.acts.into_iter().filter_map(act).collect();
+                Part::OnDevice(Box::new(OnDevice { acts, waits: true, ..*program }))
+            }
             Part::Event { .. }
             | Part::Agenda { .. }
             | Part::Photos { .. }

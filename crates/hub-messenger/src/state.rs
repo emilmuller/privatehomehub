@@ -29,6 +29,9 @@ pub struct ChatState {
     /// With this, people without an account can ask to join the calls of the chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<MeetingLink>,
+    /// The group at home whose chat this is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<HomeGroup>,
     /// When somebody last changed any of this. It tells which of two states is newer after the hub went back to a
     /// backup.
     #[serde(default)]
@@ -46,6 +49,25 @@ pub struct ChatState {
 
 /// The features in [`ChatState::needs`] that this version knows the rules of.
 const KNOWN_NEEDS: [&str; 0] = [];
+
+/// Some of the people at a home who share more than a chat, see [`hub_protocol::Circle`]. Their hub knows what the group is
+/// called and who of that home is in it, because it has to keep everybody else away from their files. The chat follows it.
+///
+/// It only follows so far, because the hub does not decide who can read messages: whoever is in the group no longer is
+/// taken out by the next device that hears of it, but nobody comes in unless somebody in the chat lets them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeGroup {
+    pub home: HubKey,
+    pub id: Uuid,
+    /// When the group last changed before somebody took over what it is called and who is in it.
+    pub changed: Timestamp,
+    /// People of that home whom somebody in here has let in, but who have no app with keys yet. They come in with the next
+    /// change after they do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<Uuid>,
+    #[serde(flatten)]
+    pub newer: More,
+}
 
 /// What stands for a chat wherever it is shown.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -268,6 +290,14 @@ impl ChatState {
         if self.kind != next.kind {
             return refuse("another kind of chat");
         }
+        let group = |state: &Self| state.group.as_ref().map(|group| (group.home, group.id));
+        if group(self) != group(next) {
+            return refuse("the chat of another group");
+        }
+        let is_theirs = self.group.as_ref().is_some_and(|group| group.home != author.address.home);
+        if is_theirs && (&self.group, &self.title) != (&next.group, &next.title) {
+            return refuse("a group that belongs to another home");
+        }
         let mut left = self.clone();
         left.members.retain(|member| next.member(member.address).is_some());
         let heir = left.heir();
@@ -374,6 +404,7 @@ mod tests {
             newer: More::new(),
             asked: Vec::new(),
             link: None,
+            group: None,
             changed: Timestamp::now(),
         }
     }
@@ -457,5 +488,32 @@ mod tests {
         // Two of one home.
         let ours = agrees(&agrees(&chat, OURS, &bob, Some(&our_ai)), OURS, &kari, None);
         refused(&ours, &with(&ours, &member(OURS, MemberRole::Ai)));
+    }
+
+    #[test]
+    fn only_those_who_live_there_speak_for_a_group() {
+        let [bob, alice] = [OURS, OURS].map(|home| member(home, MemberRole::Admin));
+        let eve = member(THEIRS, MemberRole::Admin);
+        let chat = ChatState {
+            group: Some(HomeGroup {
+                home: OURS,
+                id: Uuid::nil(),
+                changed: Timestamp::UNIX_EPOCH,
+                waiting: Vec::new(),
+                newer: More::new(),
+            }),
+            ..group(vec![bob.clone(), alice, eve.clone()])
+        };
+        let mut newer = chat.clone();
+        newer.group.as_mut().unwrap().waiting.push(Uuid::from_u128(1));
+        chat.may_become(&newer, bob.address, &[]).unwrap();
+        assert!(chat.may_become(&newer, eve.address, &[]).is_err());
+        let renamed = ChatState { title: "Football".into(), ..chat.clone() };
+        chat.may_become(&renamed, bob.address, &[]).unwrap();
+        assert!(chat.may_become(&renamed, eve.address, &[]).is_err());
+        let mut other = chat.clone();
+        other.group.as_mut().unwrap().id = Uuid::from_u128(2);
+        assert!(chat.may_become(&other, bob.address, &[]).is_err());
+        assert!(chat.may_become(&ChatState { group: None, ..chat.clone() }, bob.address, &[]).is_err());
     }
 }

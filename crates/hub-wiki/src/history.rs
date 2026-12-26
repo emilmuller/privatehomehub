@@ -1,0 +1,143 @@
+//! What was done to the pages, and what it changed.
+
+use std::collections::HashMap;
+
+use hub_protocol::wiki::{WikiChange, WikiEdit};
+use jiff_sqlx::Timestamp as SqlTimestamp;
+use sqlx::FromRow;
+use uuid::Uuid;
+
+use crate::{
+    Result, Sight, Wiki,
+    page::{LINE, Line, short},
+    text::{heading, plain},
+};
+
+/// As many as somebody takes in at a glance.
+const MOST_CHANGES: usize = 3;
+
+#[derive(FromRow)]
+struct Edit {
+    page: Uuid,
+    name: String,
+    version: i32,
+    by_person: Option<Uuid>,
+    by_name: String,
+    why: String,
+    at: SqlTimestamp,
+    is_gone: bool,
+    moved_to: Option<String>,
+    former_name: Option<String>,
+    former_folder: Option<String>,
+}
+
+/// A line, and the edits in which it came and went.
+#[derive(FromRow)]
+struct Kept {
+    #[sqlx(flatten)]
+    line: Line,
+    gone_in: Option<i32>,
+    instead_of: Option<Uuid>,
+}
+
+impl Wiki {
+    /// What was done to a page, or to all of them, the last first.
+    pub async fn history(&self, page: Option<Uuid>, most: u32, sight: Sight) -> Result<Vec<WikiEdit>> {
+        let edits: Vec<Edit> = sqlx::query_as(
+            "select e.page, p.name, e.version, e.by_person, e.by_name, e.why, e.at, p.gone_at is not null as is_gone,
+                    p.moved_to, nullif(b.name, e.name) as former_name, nullif(b.folder, e.folder) as former_folder
+             from edits e join pages p on p.id = e.page
+                  left join edits b on b.page = e.page and b.version = e.version - 1
+             where ($1::uuid is null or e.page = $1) and ($3 or not e.private)
+             order by e.at desc, e.version desc limit $2",
+        )
+        .bind(page)
+        .bind(i64::from(most))
+        .bind(sight == Sight::All)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut changes = self.what_changed(&edits, sight).await?;
+        let edits = edits.into_iter().map(|edit| {
+            let moved_to = edit.moved_to.and_then(|to| to.parse().ok());
+            let mut changes = changes.remove(&(edit.page, edit.version)).unwrap_or_default();
+            let more = changes.len().saturating_sub(MOST_CHANGES);
+            changes.truncate(MOST_CHANGES);
+            WikiEdit {
+                // Others see it now, so that is where to find it.
+                of: moved_to.unwrap_or_else(|| self.of()),
+                page: edit.page,
+                name: edit.name,
+                version: edit.version as u32,
+                by: edit.by_person.map(|_| edit.by_name),
+                why: edit.why,
+                at: edit.at.to_jiff(),
+                is_gone: edit.is_gone && moved_to.is_none(),
+                former_name: edit.former_name,
+                former_folder: edit.former_folder,
+                changes,
+                more: more as u32,
+            }
+        });
+        Ok(edits.collect())
+    }
+
+    /// The lines that are different since each of these, in the order of the page. Whoever may not see a source does not see
+    /// here either what rested on it.
+    async fn what_changed(&self, edits: &[Edit], sight: Sight) -> Result<HashMap<(Uuid, i32), Vec<WikiChange>>> {
+        let (pages, versions): (Vec<Uuid>, Vec<i32>) = edits.iter().map(|edit| (edit.page, edit.version)).unzip();
+        // Those that others took the place of are needed for what they said before.
+        let query = format!(
+            "select {LINE}, gone_in, instead_of from lines
+             where exists (select from unnest($1::uuid[], $2::int[]) e (page, version)
+                           where e.page = lines.page and e.version in (lines.made_in, lines.gone_in))
+             order by page, about desc, place, number"
+        );
+        let kept: Vec<Kept> =
+            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(pages).bind(versions).fetch_all(&self.pool).await?;
+        let ways: HashMap<Uuid, (Option<i32>, Option<Uuid>)> =
+            kept.iter().map(|kept| (kept.line.id, (kept.gone_in, kept.instead_of))).collect();
+        // A heading without anything below it is one that only came along with the lines around it.
+        let seen = self.seen(kept.into_iter().map(|kept| kept.line).collect(), sight, false).await?.lines;
+        let by_id: HashMap<Uuid, &Line> = seen.iter().map(|line| (line.id, line)).collect();
+        let way = |line: &Line| ways.get(&line.id).copied().unwrap_or_default();
+        let replaced: HashMap<Uuid, i32> = seen.iter().filter_map(|line| Some((way(line).1?, line.made_in))).collect();
+        let words = |line: &Line| Some(short(&plain(&line.text))).filter(|words| !words.is_empty());
+
+        let mut all: HashMap<(Uuid, i32), Vec<WikiChange>> = HashMap::new();
+        for line in seen.iter().filter(|line| heading(&line.text).is_none()) {
+            let (gone_in, instead_of) = way(line);
+            let before = instead_of.and_then(|before| by_id.get(&before)).and_then(|before| words(before));
+            let after = words(line);
+            if before != after {
+                all.entry((line.page, line.made_in)).or_default().push(WikiChange { before, after: after.clone() });
+            }
+            // What took its place says so already.
+            if let Some(gone_in) = gone_in
+                && replaced.get(&line.id) != Some(&gone_in)
+                && after.is_some()
+            {
+                all.entry((line.page, gone_in)).or_default().push(WikiChange { before: after, after: None });
+            }
+        }
+        for changes in all.values_mut() {
+            leave_out_moved(changes);
+        }
+        Ok(all)
+    }
+}
+
+/// A line that is only somewhere else on the page came and went with the same words.
+fn leave_out_moved(changes: &mut Vec<WikiChange>) {
+    let gone: Vec<String> =
+        changes.iter().filter(|change| change.after.is_none()).filter_map(|change| change.before.clone()).collect();
+    for words in gone {
+        let came = WikiChange { before: None, after: Some(words.clone()) };
+        if let Some(at) = changes.iter().position(|change| *change == came) {
+            changes.remove(at);
+            let went = WikiChange { before: Some(words), after: None };
+            if let Some(at) = changes.iter().position(|change| *change == went) {
+                changes.remove(at);
+            }
+        }
+    }
+}

@@ -27,7 +27,7 @@ use hub_map::Spot;
 use hub_messages::{AiRoom, Messages, PositionForAi, Sender};
 use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, MemberRole, MemberView, Message, Messenger};
 use hub_protocol::{
-    Changed, HubKey,
+    Changed, Circle, HubKey,
     ai::{AnswerPart, ChatAnswer},
     chats::{CHATS, CONTACTS, POSITIONS, Writing},
 };
@@ -591,6 +591,8 @@ impl ChatAi {
                 .collect(),
             others: others(chat).map(|ai| OtherAi { name: ai.name.clone(), home: home_of(ai) }).collect(),
             is_whole_home: at_home.iter().all(is_in),
+            // Whoever started the chat could say anything about it, but the id only fits the one group.
+            group: chat.group.as_ref().map(|group| group.id).filter(|id| Circle::chat(*id, me.home) == chat.id),
         })
     }
 }

@@ -32,8 +32,8 @@ use hub_client::{
 };
 use hub_map_ui::MapView;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, OnGlass, PickedEmoji, StyledText, cheer, floats_below,
-    glass, high, messages,
+    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Mood, OnGlass, PickedEmoji, StyledText, cheer,
+    floats_below, glass, high, messages,
     motion::{Rise, pop},
     pt, smooth as smooth_room,
 };
@@ -45,6 +45,7 @@ use crate::{
     chats::Chats,
     composer::{About, Composer, Sent},
     faces::{cut_off, face, others, silence},
+    group::not_there,
     how_long::HowLong,
     places::Places,
     rows::{
@@ -529,13 +530,14 @@ impl Conversation {
                 .text_color(self.ai_color(message, cx))
                 .child(writer_of(message))
         });
-        let is_growing = message.number.is_none();
+        // It thinks and speaks while its answer grows.
+        let doing = transcript.read(cx).doing();
         // At the beginning, so that it stays where it is while the answer grows.
         let face = div()
             .flex_none()
             .w(FACE)
             .when(said.is_named, |this| this.pt(px(22.)))
-            .when(said.opens, |this| this.child(ai_face(id, message.home.as_deref(), FACE, is_growing, cx)));
+            .when(said.opens, |this| this.child(ai_face(id, message.home.as_deref(), FACE, doing, cx)));
         let words = div()
             .id(("answer-of", id))
             .relative()
@@ -664,7 +666,7 @@ impl Conversation {
         let front = has_front.then(|| {
             div().flex_none().w(FACE).flex().flex_col().justify_end().when(said.closes, |this| {
                 this.child(match side {
-                    Side::Ai => ai_face(id, message.home.as_deref(), FACE, false, cx),
+                    Side::Ai => ai_face(id, message.home.as_deref(), FACE, Default::default(), cx),
                     _ => Avatar::new(message.name.clone()).of(message.person).size(FACE).into_any_element(),
                 })
             })
@@ -1017,7 +1019,7 @@ impl Conversation {
             [] => String::new(),
         };
         let front = match writers {
-            [writer] if writer.is_ai => ai_face(0, writer.home.as_deref(), FACE, true, cx),
+            [writer] if writer.is_ai => ai_face(0, writer.home.as_deref(), FACE, (Mood::Thinking, 0), cx),
             writers => {
                 let writer = writers.iter().find(|writer| !writer.is_ai);
                 let name = writer.map(|writer| writer.name.clone()).unwrap_or_default();
@@ -1249,6 +1251,8 @@ impl Render for Conversation {
         };
         let requests =
             self.chat.as_deref().filter(|_| ended.is_none()).map_or_else(Vec::new, |chat| requests(chat, cx));
+        let not_there = self.chat.as_deref().filter(|_| ended.is_none()).and_then(|chat| not_there(chat, cx));
+        let not_there = not_there.map(|words| div().pb(px(10.)).child(words));
         let silence = self.chat.as_deref().filter(|_| ended.is_none()).and_then(silence);
         if let Some(words) = &silence {
             self.silence = words.clone().into();
@@ -1301,7 +1305,7 @@ impl Render for Conversation {
             .pb(px(16.))
             .children(trouble.map(|trouble| inside().occlude().child(trouble)))
             .children(photo_trouble.map(|trouble| inside().occlude().child(trouble)))
-            .child(inside().children(requests).children(silence).child(bottom));
+            .child(inside().children(requests).children(not_there).children(silence).child(bottom));
         let (glow, line) = (c.selected, c.selected_border);
         div()
             .id("conversation")
