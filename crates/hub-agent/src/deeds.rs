@@ -806,23 +806,6 @@ pub static DEEDS: &[Deed] = &[
         "Shows calendars of a connected account in the hub. Changes go both ways. Undo it with calendars.delete.",
     ),
     deed(
-        "calendars.places",
-        "GET",
-        "/calendar/places",
-        Looks,
-        "",
-        "Places elsewhere in the world for which the calendar can show sunrise and other times of the day.",
-    ),
-    deed(
-        "calendars.add_place",
-        "POST",
-        "/calendar/places",
-        Shared,
-        "{ address: \"Jaipur\", latitude: number, longitude: number }",
-        "Adds one, for calendars.special_days. places.find knows where it is. Undo it with calendars.remove_place.",
-    ),
-    deed("calendars.remove_place", "DELETE", "/calendar/places/{id}", Shared, "{ id }", "Undo it with calendars.add_place."),
-    deed(
         "guests.add",
         "PUT",
         "/calendar/events/{id}/guests/{contact}",
@@ -1387,6 +1370,25 @@ pub static DEEDS: &[Deed] = &[
         "Give both, as places.list shows them. Undo it with the old values.",
     ),
     deed("places.remove", "DELETE", "/places/{id}", Shared, "{ id }", "Undo it with changes.undo."),
+    deed(
+        "places.show",
+        "PUT",
+        "/places/{id}/shown",
+        Mine,
+        "{ id, clock: boolean, weather: boolean }",
+        "Whether the person sees a saved place in the world clock of their calendar (up to 4) and in the Weather app. Give \
+         both, as shown_in of places.list has them. Undo it with the old values.",
+    ),
+    deed(
+        "places.show_town",
+        "POST",
+        "/places/shown",
+        Mine,
+        "{ place: { address: \"Jaipur, Rajasthan, India\", latitude: number, longitude: number, country?: \"IN\" }, \
+         shown_in: { clock?: boolean, weather?: boolean } }",
+        "The same for a place that isn't saved yet. It saves it, only for this person. places.find knows where it is. Undo it \
+         with places.remove if is_new, and otherwise with places.show.",
+    ),
     deed(
         "weather.allow",
         "PUT",
