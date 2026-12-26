@@ -18,11 +18,11 @@ shot() { screencapture -x -t png "$out/$1.png"; echo "$1"; }
 open -a Calendar; sleep 6
 osascript -e 'tell application "System Events" to key code 36'; sleep 2
 cat > /tmp/fill.applescript <<'A'
-on at(d, h, m)
+on moment(d, h, m)
   set t to current date
   set time of t to 0
   return t + d * days + h * hours + m * minutes
-end at
+end moment
 tell application "Calendar"
   set kids to make new calendar with properties {name:"Kids", color:{65535, 36237, 10280}}
   set fam to make new calendar with properties {name:"Family", color:{0, 34952, 65535}}
@@ -30,17 +30,17 @@ tell application "Calendar"
   set feast to make new calendar with properties {name:"Holidays", color:{65535, 14392, 15420}}
   repeat with d from -20 to 20
     if (d mod 3) = 0 then
-      tell kids to make new event with properties {summary:"Swimming lessons", start date:my at(d, 16, 0), end date:my at(d, 17, 0)}
-      tell work to make new event with properties {summary:"Team meeting", start date:my at(d, 13, 0), end date:my at(d, 14, 30), location:"Room 4"}
+      tell kids to make new event with properties {summary:"Swimming lessons", start date:my moment(d, 16, 0), end date:my moment(d, 17, 0)}
+      tell work to make new event with properties {summary:"Team meeting", start date:my moment(d, 13, 0), end date:my moment(d, 14, 30), location:"Room 4"}
     end if
-    if (d mod 4) = 1 then tell fam to make new event with properties {summary:"Pizza night", start date:my at(d, 18, 0), end date:my at(d, 20, 0)}
+    if (d mod 4) = 1 then tell fam to make new event with properties {summary:"Pizza night", start date:my moment(d, 18, 0), end date:my moment(d, 20, 0)}
   end repeat
-  tell feast to make new event with properties {summary:"Boxing Day", start date:my at(0, 0, 0), end date:my at(0, 0, 0), allday event:true}
-  tell work to make new event with properties {summary:"Conference in Lisbon", start date:my at(-4, 0, 0), end date:my at(-2, 0, 0), allday event:true}
-  tell fam to make new event with properties {summary:"Trip to the cabin", start date:my at(-1, 0, 0), end date:my at(1, 0, 0), allday event:true}
-  tell kids to make new event with properties {summary:"Winter break", start date:my at(2, 0, 0), end date:my at(5, 0, 0), allday event:true}
-  tell fam to make new event with properties {summary:"Dinner with Kari", start date:my at(0, 19, 0), end date:my at(0, 21, 0)}
-  tell kids to make new event with properties {summary:"Homework", start date:my at(0, 19, 30), end date:my at(0, 20, 30)}
+  tell feast to make new event with properties {summary:"Boxing Day", start date:my moment(0, 0, 0), end date:my moment(0, 0, 0), allday event:true}
+  tell work to make new event with properties {summary:"Conference in Lisbon", start date:my moment(-4, 0, 0), end date:my moment(-2, 0, 0), allday event:true}
+  tell fam to make new event with properties {summary:"Trip to the cabin", start date:my moment(-1, 0, 0), end date:my moment(1, 0, 0), allday event:true}
+  tell kids to make new event with properties {summary:"Winter break", start date:my moment(2, 0, 0), end date:my moment(5, 0, 0), allday event:true}
+  tell fam to make new event with properties {summary:"Dinner with Kari", start date:my moment(0, 19, 0), end date:my moment(0, 21, 0)}
+  tell kids to make new event with properties {summary:"Homework", start date:my moment(0, 19, 30), end date:my moment(0, 20, 30)}
 end tell
 A
 (perl -e 'alarm 240; exec @ARGV' osascript /tmp/fill.applescript 2>&1; echo "filled: $?") > /tmp/filled.txt &
@@ -77,6 +77,11 @@ P
     osascript -e 'tell application "System Events" to key code 36'; sleep 3; shot imported-$name
   done
 fi
+osascript -e 'tell application "System Events" to tell process "Calendar" to repeat while exists window "Info"
+click button 1 of window "Info"
+delay 0.5
+end repeat' &
+sleep 6; kill %% 2>/dev/null
 shot after
 keys() { osascript -e "tell application \"System Events\" to keystroke \"$1\" using command down"; sleep 2.5; }
 osascript -e 'tell application "System Events" to tell process "Calendar" to set position of window 1 to {20, 40}' -e 'tell application "System Events" to tell process "Calendar" to set size of window 1 to {1400, 900}'
