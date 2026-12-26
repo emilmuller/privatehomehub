@@ -262,6 +262,20 @@ impl Files {
         Ok(items.into_iter().map(|item| item.show(viewer)).collect())
     }
 
+    /// The files and folders with exactly this name, the newest first.
+    pub async fn called(&self, viewer: &Viewer, name: &str) -> Result<Vec<File>> {
+        let items: Vec<Item> = sqlx::query_as(items!(
+            "where i.audience = any($1) and i.name = $2 and i.trashed_at is null and i.kind not in ('part', 'enclosed')
+             order by i.added_at desc, i.id desc limit $3"
+        ))
+        .bind(viewer.audiences())
+        .bind(name)
+        .bind(PAGE)
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(items.into_iter().map(|item| item.show(viewer)).collect())
+    }
+
     /// Photos and videos, newest first. `before` is the last one of the previous page.
     pub async fn photos(
         &self,

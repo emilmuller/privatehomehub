@@ -559,7 +559,10 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
     let waits_for = |call: &StoredCall| call.waits_for.clone().filter(|_| call.answer.is_none());
     Ok(Json(ConversationDetails {
         entries: look.path.iter().filter_map(show::entry).collect(),
-        calls: open.iter().map(|call| show::call(call, waits_for(call), account.running.record(call.id))).collect(),
+        calls: open
+            .iter()
+            .map(|call| show::call(&look.talk.shown, call, waits_for(call), account.running.record(call.id)))
+            .collect(),
         results: done.into_iter().map(result).collect(),
         queued: account::queued(look.letters),
         draft: account.draft(id),
@@ -742,7 +745,7 @@ async fn touch_piece(
     let Json(touch) = touch.map_err(ApiError::from)?;
     let shown = mine.account.books.call_and_extras(id, tools::SHOW, &call).await?;
     let (input, extras) = shown.ok_or_else(ApiError::not_found)?;
-    let look = tools::touch(&mine.account, (&call, &input), &extras.elements, touch, None).await?;
+    let look = tools::touch(&mine.account, (id, &call, &input), &extras.elements, touch, None).await?;
     Ok(Json(look.ok_or_else(ApiError::not_found)?))
 }
 

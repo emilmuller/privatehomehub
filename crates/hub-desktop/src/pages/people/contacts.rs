@@ -16,8 +16,8 @@ use gpui_kit::{
     div, px, size, uniform_list,
 };
 use hub_app::{
-    AccessChip, Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure, gone,
-    keep_in, online, seen_by_icon, share,
+    AccessChip, Account, AskHub, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure,
+    gone, keep_in, online, seen_by_icon, share,
 };
 use hub_calendar_ui::{With, next_with};
 use hub_client::{
@@ -179,17 +179,13 @@ impl ContactsPage {
         (self.is_importing, self.imported, self.trouble) = (true, None, None);
         let session = Account::session(cx);
         let file = ImportContacts { audience: Audience::Private, text };
-        let answer = online(cx, async move { session.import_contacts(&file).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_importing = false;
-                match answer {
-                    Ok(counts) => this.imported = Some(imported(counts).into()),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask(async move { session.import_contacts(&file).await }, |this, answer, cx| {
+            this.is_importing = false;
+            match answer {
+                Ok(counts) => this.imported = Some(imported(counts).into()),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -319,7 +315,7 @@ impl ContactsPage {
             .rounded_full()
             .border_2()
             .border_color(c.accent)
-            .bg(if is_chosen { c.accent } else { c.flyout })
+            .bg(if is_chosen { c.accent_ground } else { c.flyout })
             .child(Icon::Check.size(px(16.)).text_color(if is_chosen { c.on_accent } else { c.accent_text }))
             .when(!is_chosen, |this| this.opacity(0.).group_hover("face", |this| this.opacity(1.)));
         div()
@@ -517,15 +513,17 @@ impl ContactsPage {
         let delete = Button::icon_only("delete", Icon::Delete, "Delete")
             .on_click(move |_, _, cx| delete(vec![left.clone()], cx));
         let toolbar = toolbar.right(share).right(edit).right(delete);
-        let page = div()
-            .id(("contact", contact.id.as_u64_pair().1))
-            .track_focus(&self.page)
-            .size_full()
-            .scrolls()
-            .child(
-                div().max_w(px(600.)).mx_auto().px(PAGE_EDGE).pt(px(8.)).pb(px(36.)).child(self.details(contact, cx)),
-            )
-            .appears(ElementId::Uuid(contact.id));
+        let page =
+            div().id(("contact", contact.id.as_u64_pair().1)).track_focus(&self.page).size_full().scrolls().child(
+                div()
+                    .max_w(px(600.))
+                    .mx_auto()
+                    .px(PAGE_EDGE)
+                    .pt(px(8.))
+                    .pb(px(36.))
+                    .child(self.details(contact, cx))
+                    .appears(ElementId::Uuid(contact.id)),
+            );
         screen_about(Some(contact.id), &contact.name, toolbar, page, cx).into_any_element()
     }
 

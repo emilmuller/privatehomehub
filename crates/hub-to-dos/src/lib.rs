@@ -21,7 +21,7 @@ mod store;
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
 };
 
 use hub_home::{Asking, Home, HomeError, PrivateHomes};
@@ -33,6 +33,7 @@ use hub_protocol::{
     to_dos::{Listed, NewTask, TaskList},
 };
 use jiff::civil::Date;
+use parking_lot::{Mutex, MutexGuard};
 use uuid::Uuid;
 
 pub use news::News;
@@ -128,7 +129,7 @@ impl ToDos {
     }
 
     fn known(&self) -> MutexGuard<'_, HashMap<Uuid, (Uuid, ThingKind)>> {
-        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+        self.known.lock()
     }
 
     async fn own(&self, asking: Asking) -> Result<Store> {

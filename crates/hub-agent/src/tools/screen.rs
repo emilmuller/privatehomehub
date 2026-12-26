@@ -1,7 +1,5 @@
 //! Screens that appear in the apps of the family. See `hub-screens`.
 
-use std::sync::Mutex;
-
 use hub_home::Home;
 use hub_protocol::{
     Audience,
@@ -11,6 +9,7 @@ use hub_protocol::{
 use hub_screens::{
     Attempt, Brings, Change, GUIDE, Guest, Maker, ONLY_ADMINISTRATORS_REPLACE, Ran, Reach, Row, Task, Viewer, outline,
 };
+use parking_lot::Mutex;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -22,10 +21,11 @@ use super::{
     element, sharing,
 };
 use crate::{
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     backs::Back,
     clock,
     deeds::HubRequest,
+    presses::Presses,
 };
 
 /// What a screen gets to that is kept in `own`, the database of this audience.
@@ -105,7 +105,9 @@ pub async fn sample(
     let code = program(work, &home, name, before.as_ref(), code, edits, go_back_to).await?;
     let reach = reach(account, place, &home);
     let guest = guest(&reach, before.as_ref()).await?;
-    let ran = tried(work, Reach { guest: guest.as_ref(), ..reach }, name, &code, vec![]).await?;
+    let uses = Presses::trial_for(work, name, place);
+    let reach = Reach { guest: guest.as_ref(), uses: Some(&uses), ..reach };
+    let ran = tried(work, reach, name, &code, vec![]).await?;
     Ok(ran.looks.into_iter().next())
 }
 
@@ -178,7 +180,8 @@ impl Job for OpenScreen {
         let tag = element::tag_of(&row);
         let reach = reach(account, place, &home);
         let guest = guest(&reach, Some(&row)).await?;
-        let reach = Reach { guest: guest.as_ref(), ..reach };
+        let uses = Presses::trial_for(work, &name, place);
+        let reach = Reach { guest: guest.as_ref(), uses: Some(&uses), ..reach };
         let look = hub_screens::run(reach, &row.code, &viewer(account).await?, Map::new(), Task::Try(vec![])).await;
         let mut look = match look {
             Ok(ran) => {
@@ -343,7 +346,8 @@ impl Job for SaveScreen {
         }
 
         let guest = guest(&reach, before.as_ref()).await?;
-        let reach = Reach { guest: guest.as_ref(), ..reach };
+        let uses = Presses::trial_for(work, name, place);
+        let reach = Reach { guest: guest.as_ref(), uses: Some(&uses), ..reach };
         let attempts = input.trials.iter().map(Trial::attempt).collect();
         let mut ran = tried(work, reach, &input.name, &code, attempts).await?;
         if place == Audience::Home && ran.brings.replaces.is_some() && !is_administrator(account).await? {
@@ -411,12 +415,12 @@ const MOST_DRAFTS: usize = 30;
 
 fn draft(work: &Work, name: &str) -> Option<String> {
     let (talk, name) = (work.talk.shown.id, name.trim().to_lowercase());
-    lock(&DRAFTS).iter().find(|(of, called, _)| *of == talk && *called == name).map(|(.., code)| code.clone())
+    DRAFTS.lock().iter().find(|(of, called, _)| *of == talk && *called == name).map(|(.., code)| code.clone())
 }
 
 pub fn keep_draft(work: &Work, name: &str, code: Option<String>) {
     let (talk, name) = (work.talk.shown.id, name.trim().to_lowercase());
-    let mut drafts = lock(&DRAFTS);
+    let mut drafts = DRAFTS.lock();
     drafts.retain(|(of, called, _)| *of != talk || *called != name);
     if let Some(code) = code {
         if drafts.len() >= MOST_DRAFTS {

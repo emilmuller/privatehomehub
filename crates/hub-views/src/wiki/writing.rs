@@ -181,11 +181,15 @@ pub fn without_definitions(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use hub_protocol::wiki::WikiSource;
 
     use super::*;
     use crate::wiki::tests::page;
+
+    pub fn by_hand(id: u128, by: &str) -> WikiSource {
+        WikiSource { by: Some(by.into()), ..source(id) }
+    }
 
     fn source(id: u128) -> WikiSource {
         WikiSource {

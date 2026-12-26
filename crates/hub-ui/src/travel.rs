@@ -11,7 +11,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::prelude::*;
@@ -19,6 +19,7 @@ use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Clicked, ElementId, GlobalElementId, InspectorElementId, LayoutId, Length,
     Pixels, Size, Style, Window, WindowId, bounds, point, px, size,
 };
+use web_time::Instant;
 
 use crate::motion::{Moves as _, PHOTO_OPENS, mix};
 

@@ -38,7 +38,7 @@ const AT_LEAST: usize = 4_000;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct OpenInput {
-    /// Up to 24 ids that another tool shows, addresses of web pages, names of wiki pages and skills, or places.
+    /// Up to 24 ids that another tool shows, addresses of web pages, names of files, wiki pages and skills, or places.
     what: Vec<String>,
     /// Only the parts with one of these words. Give all that could stand there, in the language it is written in. In mail,
     /// write it the way mail programs do: from: and to: with an address, a name or who it is to them, such as from:mother,
@@ -256,7 +256,7 @@ enum What<'a> {
     Web(&'a str),
     Id(FileId),
     Place(Place<'a>),
-    /// Of a page, or a file that belongs to one.
+    /// Of a page, a file that belongs to one, or any other file.
     Name(&'a str),
 }
 
@@ -278,7 +278,7 @@ impl<'a> What<'a> {
             Self::Id(FileId::Mail { .. }) => "Opening a file from an email".into(),
             Self::Id(FileId::Id(_)) => "Opening an item".into(),
             Self::Place(place) => place.title(),
-            Self::Name(name) => format!("Reading the page “{}”", shortened(name, 80)),
+            Self::Name(name) => format!("Reading “{}”", shortened(name, 80)),
         }
     }
 }
@@ -407,8 +407,27 @@ async fn open(work: &Work, what: &str, asked: &Asked<'_>) -> Result<Opened, Fail
         What::Web(address) => web::read(work, address, asked).await,
         What::Id(id) => by_id(work, id, asked).await,
         What::Place(place) if place.is_there(&work.account, &work.talk) => list(work, place, asked).await,
-        What::Place(_) | What::Name(_) => page::read(work, what.trim(), asked).await,
+        What::Place(_) | What::Name(_) => by_name(work, what.trim(), asked).await,
     }
+}
+
+/// People call things by their names, and so does the AI after it has seen them in a list. Pages come first, as they say
+/// how to do something.
+async fn by_name(work: &Work, name: &str, asked: &Asked<'_>) -> Result<Opened, Failure> {
+    if let Some(opened) = page::read(work, name, asked).await? {
+        return Ok(opened);
+    }
+    if !has_guests(work)
+        && let Some(opened) = library::called(work, name, asked).await?
+    {
+        return Ok(opened);
+    }
+    Err(Failure(format!("There is no page called “{name}”, and no file either. search finds all of them")))
+}
+
+/// Guests see no files of the home, but what was sent in their chat.
+fn has_guests(work: &Work) -> bool {
+    work.account.chat().is_some_and(|chat| chat.has_guests())
 }
 
 async fn list(work: &Work, place: Place<'_>, asked: &Asked<'_>) -> Result<Opened, Failure> {
@@ -427,12 +446,10 @@ async fn list(work: &Work, place: Place<'_>, asked: &Asked<'_>) -> Result<Opened
 async fn by_id(work: &Work, id: FileId, asked: &Asked<'_>) -> Result<Opened, Failure> {
     let account = &work.account;
     let zone = clock::zone(&account.time_zone().await?);
-    // Guests see no files of the home, but what was sent in their chat.
-    let has_guests = account.chat().is_some_and(|chat| chat.has_guests());
     // Apps of others see what the search shows them, and none of the mail, the chats and the conversations here.
     let is_here = !work.is_tidying() && !work.is_elsewhere();
     if let FileId::Id(id) = id
-        && !has_guests
+        && !has_guests(work)
     {
         if let Some(opened) = reading::file(work, id, asked, &zone).await? {
             return Ok(opened);
@@ -487,10 +504,10 @@ mod tests {
         assert_eq!(title("mail/emil@post.example"), "Checking the mail of emil@post.example");
         assert_eq!(title("chats/Anna"), "Reading the chat “Anna”");
         assert_eq!(title("chats"), "Checking the chats");
-        assert_eq!(title("House/Boiler"), "Reading the page “House/Boiler”");
+        assert_eq!(title("House/Boiler"), "Reading “House/Boiler”");
         // Pages can be called like that too.
-        assert_eq!(title("mail/Rules"), "Reading the page “mail/Rules”");
-        assert_eq!(title("tasks/Garden"), "Reading the page “tasks/Garden”");
+        assert_eq!(title("mail/Rules"), "Reading “mail/Rules”");
+        assert_eq!(title("tasks/Garden"), "Reading “tasks/Garden”");
         let id = uuid::Uuid::from_u128(7);
         assert_eq!(title(&id.to_string()), "Opening an item");
         assert_eq!(title(&format!("{id}/2")), "Opening a file from an email");

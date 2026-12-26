@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, px};
 use hub_accounts_ui::{Asks, SignInForm, Signed, service_tile};
-use hub_app::{Account, failure, online};
+use hub_app::{Account, AskHub, failure};
 use hub_client::protocol::{
     accounts::{Part, Service},
     ai::{AiAccount, AiProvider},
@@ -100,35 +100,31 @@ impl PlanDialog {
     /// The hub has made a provider of the account.
     fn go_on(&mut self, account: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        let settings = online(cx, async move { ai.own_settings().await });
-        cx.spawn_in(window, async move |this, cx| {
-            let settings = settings.await;
-            this.update_in(cx, |this, window, cx| {
-                let found = settings.map(|settings| {
-                    let mut all = settings.providers.into_iter();
-                    all.find(|provider| provider.account.as_ref().is_some_and(|known| known.id == account))
-                });
-                match found {
-                    Ok(Some(provider)) => {
-                        this.setup.update(cx, |setup, cx| setup.signed_in(provider, this.is_new, window, cx));
-                        if this.is_new {
-                            let setup = this.setup.clone();
-                            this.step = Step::Model(cx.new(|cx| AddingDialog::new(setup, window, cx)));
-                            return cx.notify();
-                        }
-                    }
-                    // It has just been disconnected somewhere else.
-                    Ok(None) => {}
-                    Err(error) => {
-                        let problem = failure(&error, cx);
-                        this.setup.update(cx, |setup, cx| {
-                            setup.problem = Some(problem);
-                            cx.notify();
-                        });
+        cx.ask_in(window, async move { ai.own_settings().await }, move |this, settings, window, cx| {
+            let found = settings.map(|settings| {
+                let mut all = settings.providers.into_iter();
+                all.find(|provider| provider.account.as_ref().is_some_and(|known| known.id == account))
+            });
+            match found {
+                Ok(Some(provider)) => {
+                    this.setup.update(cx, |setup, cx| setup.signed_in(provider, this.is_new, window, cx));
+                    if this.is_new {
+                        let setup = this.setup.clone();
+                        this.step = Step::Model(cx.new(|cx| AddingDialog::new(setup, window, cx)));
+                        return cx.notify();
                     }
                 }
-                close_dialog(window, cx);
-            })
+                // It has just been disconnected somewhere else.
+                Ok(None) => {}
+                Err(error) => {
+                    let problem = failure(&error, cx);
+                    this.setup.update(cx, |setup, cx| {
+                        setup.problem = Some(problem);
+                        cx.notify();
+                    });
+                }
+            }
+            close_dialog(window, cx);
         })
         .detach();
     }

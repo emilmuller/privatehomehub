@@ -405,11 +405,10 @@ impl PostCard {
             let words = div().text_title(&style).text_color(Tint::of(&note.color, &style).text).child(plain(&text));
             return Some(words.into_any_element());
         }
-        let ink = style.colors.text;
         let start = beginning(&text).filter(|_| !self.is_unfolded);
         let is_cut = start.is_some();
         let id = self.post.id.as_u64_pair().1;
-        let words = self.writings.draw(id, start.as_deref().unwrap_or(&text), ink, false, cx);
+        let words = self.writings.draw(id, start.as_deref().unwrap_or(&text), cx);
         let unfold = cx.listener(|this, _: &gpui_kit::ClickEvent, _, cx| {
             this.is_unfolded = true;
             cx.notify();

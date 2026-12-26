@@ -187,7 +187,8 @@ impl Composer {
     async fn piece(&mut self, path: &[Entry], id: &str, allowed: &[Uuid]) -> Option<AnswerPart> {
         let input = &find(path, id)?.input;
         if !self.looks.contains_key(id) {
-            let look = tools::touch(&self.account, (id, input), allowed, Touch::default(), None).await.ok()??;
+            let look =
+                tools::touch(&self.account, (self.talk, id, input), allowed, Touch::default(), None).await.ok()??;
             self.looks.insert(id.into(), look);
         }
         let title = tools::shown_title(tools::SHOW, input).unwrap_or_default().into();

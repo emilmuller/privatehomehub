@@ -1,15 +1,19 @@
 //! One program that runs on the hub: what it shows, what it remembers, and what happens when somebody presses something.
 
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
     time::Duration,
 };
 
-use futures::future::BoxFuture;
+use futures::{channel::oneshot, future::BoxFuture};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, Context, Entity, Pixels, Point, ScrollHandle, SharedString, Size, Task, Window, div, px};
+use gpui_kit::{
+    AnyView, AnyWindowHandle, App, AsyncApp, Context, Entity, Pixels, Point, ScrollHandle, SharedString, Size, Task,
+    Window, div, px,
+};
 use hub_app::{
     Account, Loaded, ToShare, failure, go_to_screen_called, gone, on_any_change, on_fetch_again, online, open_address,
     open_thing, say_here, share,
@@ -17,9 +21,9 @@ use hub_app::{
 use hub_client::{
     Error, Session,
     protocol::{
-        ProblemCode,
+        Problem, ProblemCode,
         homes::THINGS,
-        screens::{Act, Button as ButtonPart, Doing, Look, Part, Shares, Subject, Touch},
+        screens::{Act, Agreed, Button as ButtonPart, Doing, Look, Part, Question, Shares, Subject, Touch},
     },
 };
 use hub_runner_ui::Runner;
@@ -158,6 +162,76 @@ pub(crate) type Outcome = Result<Option<SharedString>, Trouble>;
 pub(crate) struct Trouble {
     pub words: SharedString,
     tone: Tone,
+    /// They have said no themselves, so nobody has to tell them.
+    is_known: bool,
+}
+
+impl Trouble {
+    fn new(words: impl Into<SharedString>, tone: Tone) -> Self {
+        Self { words: words.into(), tone, is_known: false }
+    }
+
+    fn canceled() -> Self {
+        Self { is_known: true, ..Self::new("Canceled", Tone::Caution) }
+    }
+
+    /// The words, if there is something that they don't know.
+    pub fn is_news(&self) -> Option<SharedString> {
+        (!self.is_known).then(|| self.words.clone())
+    }
+}
+
+/// Something to press, and all that belongs to one press on it.
+#[derive(Default)]
+pub(crate) struct Press<'a> {
+    /// What stands on it.
+    pub label: Option<SharedString>,
+    /// The way back.
+    pub undo: Option<&'a Act>,
+    /// They go to the action on top of what the program said to pass on.
+    pub values: Map<String, Value>,
+    /// Who wants to know what came of it.
+    pub told: Told,
+    /// A program did it by itself. Then nobody expects a question.
+    pub is_by_itself: bool,
+}
+
+/// What an action goes with on its way to the hub.
+#[derive(Clone)]
+struct Going {
+    undo: Option<Doing>,
+    /// The element that they don't want to be asked about again.
+    always: Option<Uuid>,
+    told: Told,
+    asks_in: Option<AnyWindowHandle>,
+}
+
+/// What a program hears that did something by itself.
+pub(crate) const ONLY_BY_HAND: &str = "This only works right after a click or a key press";
+
+/// It can be undone, but not without a question.
+fn no_way_back() -> Error {
+    let title = "This needs your permission, so undo it on the page".into();
+    Error::Refused(Problem { status: 409, code: ProblemCode::Refused, title })
+}
+
+/// Asks them what the hub wants to know, and waits for the answer. Nothing if they don't want it.
+async fn agrees(question: Question, window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<Agreed> {
+    let Question { mark, title, what, yes, can_always } = question;
+    let (sender, answer) = oneshot::channel();
+    // It is dropped with the question, so nobody waits for an answer that never comes.
+    let sender = Cell::new(Some(sender));
+    let says = move |always: bool, _: &mut App| {
+        if let Some(sender) = sender.take() {
+            let _ = sender.send(always);
+        }
+    };
+    let asked = window.update(cx, |_, window, cx| match can_always {
+        true => Sure::ask_until_told(title, what, yes, says, window, cx),
+        false => Sure::ask(title, what, yes, "Cancel", move |cx| says(false, cx), window, cx),
+    });
+    asked.ok()?;
+    answer.await.ok().map(|always| Agreed { mark, always })
 }
 
 /// The hub does not have it, or has it but not for this person.
@@ -258,7 +332,7 @@ impl Live {
 
     /// Asks the hub what the screen looks like now.
     fn look_again(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let answer = self.fetch(None, None, cx);
+        let answer = self.fetch(Touch::default(), None, cx);
         // Nobody has asked for anything there. What it showed before stays to be seen.
         if self.program.room == Room::Widget {
             return cx.spawn(async move |_, _| drop(answer.await));
@@ -274,9 +348,9 @@ impl Live {
     }
 
     /// Does something and shows what the screen looks like after it.
-    pub(crate) fn run(&mut self, doing: Doing, cx: &mut Context<Self>) -> Task<Outcome> {
+    pub(crate) fn run(&mut self, doing: Doing, window: &Window, cx: &mut Context<Self>) -> Task<Outcome> {
         self.go_on();
-        self.fetch(Some(doing), None, cx)
+        self.fetch(Touch { act: Some(doing), ..Touch::default() }, Some(window.window_handle()), cx)
     }
 
     /// Whether somebody has to say yes to this first.
@@ -290,63 +364,102 @@ impl Live {
         online(cx, (self.program.touch)(Account::session(cx), touch))
     }
 
-    /// `always` is what they do not want to be asked about again.
-    fn fetch(&mut self, act: Option<Doing>, always: Option<Uuid>, cx: &mut Context<Self>) -> Task<Outcome> {
+    /// Sends what is remembered with it, and says which answer is the one to this.
+    fn send_on(&mut self, touch: Touch, cx: &App) -> (u64, Task<Result<Look, Error>>) {
         self.asked += 1;
-        let (asked, acts) = (self.asked, act.is_some());
-        let answer = self.send(Touch { state: self.state.clone(), act, always, ..Touch::default() }, cx);
+        (self.asked, self.send(Touch { state: self.state.clone(), ..touch }, cx))
+    }
+
+    /// If somebody has to say yes first, they are asked in this window, and nothing has happened before they do.
+    fn fetch(&mut self, touch: Touch, asks_in: Option<AnyWindowHandle>, cx: &mut Context<Self>) -> Task<Outcome> {
+        let acts = touch.act.is_some();
+        let (mut asked, mut answer) = self.send_on(touch.clone(), cx);
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            if let Err(error) = &answer {
-                tracing::debug!(%error, "a program cannot be shown");
-            }
-            let outcome = this.update(cx, |this, cx| {
-                cx.notify();
-                let error = match answer {
-                    Ok(mut look) => {
-                        this.broken = None;
-                        let said = look.say.take();
-                        if acts {
-                            this.state = std::mem::take(&mut look.state);
-                        }
-                        if asked > this.shown {
-                            this.shown = asked;
-                            this.is_picture = false;
-                            this.show(look);
-                        }
-                        return Ok(said.map(SharedString::from));
-                    }
-                    Err(error) => error,
-                };
-                this.go_on();
-                this.ticked.clear();
-                match error {
-                    Error::Refused(problem) if problem.code == ProblemCode::BadRequest => {
-                        if this.program.room == Room::Added {
-                            let words = "Couldn't save the change".into();
-                            return if acts { Err(Trouble { words, tone: Tone::Critical }) } else { Ok(None) };
-                        }
-                        this.broken = Some(problem.title);
-                        // The screen says so itself, and offers to have it fixed.
-                        let words = "This screen has an error".into();
-                        if acts { Err(Trouble { words, tone: Tone::Critical }) } else { Ok(None) }
-                    }
-                    error if this.is_picture && is_out_of_reach(&error) => {
-                        let words = "This is an old version and is read-only.".into();
-                        if acts { Err(Trouble { words, tone: Tone::Caution }) } else { Ok(None) }
-                    }
-                    error => {
-                        let words = failure(&error, cx);
-                        if acts || this.look.ready().is_some() {
-                            return Err(Trouble { words, tone: Tone::Critical });
-                        }
-                        this.look = Loaded::Failed(words);
-                        Ok(None)
-                    }
+            loop {
+                let answered = answer.await;
+                if let Err(error) = &answered {
+                    tracing::debug!(%error, "a program cannot be shown");
                 }
-            });
-            outcome.unwrap_or(Ok(None))
+                let question = answered.as_ref().ok().and_then(|look| look.asks.clone());
+                let Some(question) = question else {
+                    let taken = this.update(cx, |this, cx| this.take(asked, acts, answered, cx));
+                    return taken.unwrap_or(Ok(None));
+                };
+                // A widget has no room for a question. It is asked on the page, where they press it again.
+                let has_no_room = this.update(cx, |this, cx| {
+                    let open = this.program.widget.as_ref().map(|widget| widget.open.clone());
+                    open.is_some_and(|open| {
+                        this.go_on();
+                        this.ticked.clear();
+                        cx.notify();
+                        cx.defer(move |cx| open(cx));
+                        true
+                    })
+                });
+                if has_no_room.unwrap_or(true) {
+                    return Err(Trouble::canceled());
+                }
+                let agreed = match asks_in {
+                    Some(window) => agrees(question, window, cx).await,
+                    None => return Err(Trouble::new(ONLY_BY_HAND, Tone::Caution)),
+                };
+                let again = this.update(cx, |this, cx| {
+                    if agreed.is_none() {
+                        this.ticked.clear();
+                        cx.notify();
+                    }
+                    agreed.map(|agreed| this.send_on(Touch { agreed: Some(agreed), ..touch.clone() }, cx))
+                });
+                let Ok(Some(again)) = again else { return Err(Trouble::canceled()) };
+                (asked, answer) = again;
+            }
         })
+    }
+
+    /// Shows what the hub said, unless it has said something newer.
+    fn take(&mut self, asked: u64, acts: bool, answer: Result<Look, Error>, cx: &mut Context<Self>) -> Outcome {
+        cx.notify();
+        let error = match answer {
+            Ok(mut look) => {
+                self.broken = None;
+                let said = look.say.take();
+                if acts {
+                    self.state = std::mem::take(&mut look.state);
+                }
+                if asked > self.shown {
+                    self.shown = asked;
+                    self.is_picture = false;
+                    self.show(look);
+                }
+                return Ok(said.map(SharedString::from));
+            }
+            Err(error) => error,
+        };
+        self.go_on();
+        self.ticked.clear();
+        let trouble = match error {
+            Error::Refused(problem) if problem.code == ProblemCode::BadRequest => {
+                if self.program.room == Room::Added {
+                    Trouble::new("Couldn't save the change", Tone::Critical)
+                } else {
+                    // The screen says so itself, and offers to have it fixed.
+                    self.broken = Some(problem.title);
+                    Trouble::new("This screen has an error", Tone::Critical)
+                }
+            }
+            error if self.is_picture && is_out_of_reach(&error) => {
+                Trouble::new("This is an old version and is read-only.", Tone::Caution)
+            }
+            error => {
+                let words = failure(&error, cx);
+                if acts || self.look.ready().is_some() {
+                    return Err(Trouble::new(words, Tone::Critical));
+                }
+                self.look = Loaded::Failed(words);
+                return Ok(None);
+            }
+        };
+        if acts { Err(trouble) } else { Ok(None) }
     }
 
     fn show(&mut self, look: Look) {
@@ -421,39 +534,17 @@ impl Live {
 
     /// Does what a press is for. `values` go to the action on top of what the screen said to pass on.
     pub(crate) fn press(&mut self, act: &Act, values: Map<String, Value>, window: &mut Window, cx: &mut Context<Self>) {
-        self.press_called(None, act, None, values, window, cx);
+        self.press_with(act, Press { values, ..Press::default() }, window, cx);
     }
 
     /// The same for a button, which says what it does and may have a way back.
     pub(crate) fn press_button(&mut self, button: &ButtonPart, window: &mut Window, cx: &mut Context<Self>) {
-        let label = SharedString::from(button.label.clone());
-        self.press_called(Some(label), &button.press, button.undo.as_ref(), Map::new(), window, cx);
+        let label = Some(SharedString::from(button.label.clone()));
+        self.press_with(&button.press, Press { label, undo: button.undo.as_ref(), ..Press::default() }, window, cx);
     }
 
-    pub(crate) fn press_called(
-        &mut self,
-        label: Option<SharedString>,
-        act: &Act,
-        undo: Option<&Act>,
-        values: Map<String, Value>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.press_and_tell(label, act, undo, values, Told::default(), window, cx);
-    }
-
-    /// The same for somebody who wants to know what came of it.
-    #[expect(clippy::too_many_arguments, reason = "all of it belongs to one press")]
-    pub(crate) fn press_and_tell(
-        &mut self,
-        label: Option<SharedString>,
-        act: &Act,
-        undo: Option<&Act>,
-        values: Map<String, Value>,
-        told: Told,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn press_with(&mut self, act: &Act, press: Press<'_>, window: &mut Window, cx: &mut Context<Self>) {
+        let Press { label, undo, values, told, is_by_itself } = press;
         if !matches!(act, Act::Run { .. }) {
             told.tell(true, None);
         }
@@ -482,27 +573,27 @@ impl Live {
                     }),
                     _ => None,
                 };
+                let asks_in = (!is_by_itself).then(|| window.window_handle());
+                let going = Going { undo, always: None, told, asks_in };
                 let this = cx.weak_entity();
                 match (confirm, shares) {
                     (question, Some(shares)) => {
                         let element = shares.element;
                         let then = move |always: bool, cx: &mut App| {
-                            let (doing, undo, told) = (doing.clone(), undo.clone(), told.clone());
-                            let always = always.then_some(element);
-                            let _ = this.update(cx, |this, cx| this.do_it(doing, undo, always, told, cx));
+                            let going = Going { always: always.then_some(element), ..going.clone() };
+                            let _ = this.update(cx, |this, cx| this.do_it(doing.clone(), going, cx));
                         };
                         let words = question.iter().chain([&shares.what]).cloned().collect::<Vec<_>>().join("\n\n");
                         Sure::ask_until_told(shares.title.clone(), words, shares.yes.clone(), then, window, cx);
                     }
                     (Some(question), None) => {
                         let then = move |cx: &mut App| {
-                            let (doing, undo, told) = (doing.clone(), undo.clone(), told.clone());
-                            let _ = this.update(cx, |this, cx| this.do_it(doing, undo, None, told, cx));
+                            let _ = this.update(cx, |this, cx| this.do_it(doing.clone(), going.clone(), cx));
                         };
                         let label = label.unwrap_or_else(|| "Continue".into());
                         Sure::ask(label.clone(), question.clone(), label, "Cancel", then, window, cx);
                     }
-                    (None, None) => self.do_it(doing, undo, None, told, cx),
+                    (None, None) => self.do_it(doing, going, cx),
                 }
             }
             Act::Set { to, forget } => {
@@ -545,8 +636,9 @@ impl Live {
         }
     }
 
-    fn do_it(&mut self, doing: Doing, undo: Option<Doing>, always: Option<Uuid>, told: Told, cx: &mut Context<Self>) {
-        let answer = self.fetch(Some(doing), always, cx);
+    fn do_it(&mut self, doing: Doing, going: Going, cx: &mut Context<Self>) {
+        let Going { undo, always, told, asks_in } = going;
+        let answer = self.fetch(Touch { act: Some(doing), always, ..Touch::default() }, asks_in, cx);
         cx.spawn(async move |this, cx| {
             let outcome = answer.await;
             match &outcome {
@@ -559,13 +651,21 @@ impl Live {
                     let widget = this.program.widget.as_ref().map(|widget| widget.id.clone());
                     let back = move |session: Session| {
                         let answer = touch(session, Touch { act: Some(undo), on, widget, ..Touch::default() });
-                        async move { answer.await.map(drop) }
+                        async move {
+                            // The question belongs to the page, and they may be anywhere by now.
+                            let asks = answer.await?.asks.is_some();
+                            if asks { Err(no_way_back()) } else { Ok(()) }
+                        }
                     };
                     gone(words.unwrap_or_else(|| "Done".into()), back, cx);
                 }
                 (Ok(Some(words)), None) => this.say(words, Tone::Success, cx),
                 (Ok(None), None) => {}
-                (Err(trouble), _) => this.say(trouble.words, trouble.tone, cx),
+                (Err(trouble), _) => {
+                    if let Some(words) = trouble.is_news() {
+                        this.say(words, trouble.tone, cx);
+                    }
+                }
             });
         })
         .detach();

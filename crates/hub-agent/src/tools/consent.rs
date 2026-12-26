@@ -14,7 +14,7 @@ use hub_protocol::{Audience, PersonSummary, Role, ai::ConversationKind, wiki::Sa
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use super::{ASK_PERSON, ASK_WHO_SEES, Failure, Spot, Work, cut, title};
+use super::{ASK_PERSON, ASK_WHO_SEES, Failure, Press, Spot, Work, cut, title};
 use crate::{
     account::{Account, WorksFor},
     books::{Body, Entry, text_of},
@@ -100,6 +100,9 @@ pub fn is_wanted<'a>(work: &'a Work, to: &'a [Spot], plan: &'a Plan<'_>) -> BoxF
 
 async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result<bool, Failure> {
     let account = &work.account;
+    if let Some(press) = work.press {
+        return Ok(press == Press::Plain);
+    }
     // In a chat, nobody can speak for what is private to somebody else there.
     if plan.knows_more && !matches!(account.works_for, WorksFor::Person { .. }) {
         return Ok(false);

@@ -5,7 +5,6 @@ use std::{
     collections::{HashMap, HashSet},
     hash::Hash,
     iter::Peekable,
-    time::Instant,
 };
 
 use gpui_kit::prelude::*;
@@ -13,6 +12,7 @@ use gpui_kit::{
     AnyElement, App, Bounds, Display, Div, Element, ElementId, FlexDirection, GlobalElementId, InspectorElementId,
     LayoutId, Length, Pixels, Pose, Size, Style, Window, div, point, posed, px, relative,
 };
+use web_time::Instant;
 
 use crate::{
     motion::{Glide, MOVES, Moves as _, ROOM},

@@ -2,10 +2,7 @@
 
 mod common;
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -23,6 +20,7 @@ use hub_client::{
         notices::{Does, PressNotice, TakeBack},
     },
 };
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 fn vacuum(audience: Audience) -> EditFeature {
@@ -84,10 +82,10 @@ type Issues = Arc<Mutex<Vec<Value>>>;
 /// Has the issues of one project, like GitHub.
 async fn pretend_github() -> (String, Issues) {
     async fn all(State(issues): State<Issues>) -> Json<Value> {
-        Json(json!(*issues.lock().unwrap()))
+        Json(json!(*issues.lock()))
     }
     async fn one(State(issues): State<Issues>, Path(number): Path<u64>) -> Result<Json<Value>, StatusCode> {
-        let issues = issues.lock().unwrap();
+        let issues = issues.lock();
         issues.iter().find(|issue| issue["number"] == number).cloned().map(Json).ok_or(StatusCode::NOT_FOUND)
     }
     let issues = Issues::default();
@@ -123,7 +121,7 @@ async fn a_person_takes_it_to_github_and_hears_when_it_is_built() {
     let words = private_in("Emil wants it in Storgata", &draft.private);
     assert_eq!(words.iter().map(|private| private.word.as_str()).collect::<Vec<_>>(), ["Emil", "Storgata"]);
 
-    issues.lock().unwrap().extend([
+    issues.lock().extend([
         json!({ "number": 3, "title": "Robot vacuums on a schedule", "state": "open", "body": null }),
         json!({ "number": 4, "title": "Vacuum robots", "state": "open", "pull_request": {} }),
         json!({ "number": 5, "title": "Dark mode for letters", "state": "closed", "state_reason": "completed" }),
@@ -134,7 +132,7 @@ async fn a_person_takes_it_to_github_and_hears_when_it_is_built() {
     assert_eq!(similar[0].url, "https://github.com/anna/homehub/issues/3");
 
     // On GitHub they press the button, and change the title there.
-    issues.lock().unwrap().push(json!({ "number": 7, "title": "Vacuums!", "state": "open", "body": draft.body }));
+    issues.lock().push(json!({ "number": 7, "title": "Vacuums!", "state": "open", "body": draft.body }));
     let issue = NewIssue { title: draft.title, body: draft.body };
     let page = emil.issue_page(request.id, &issue).await.unwrap();
     assert!(page.url.starts_with("https://github.com/anna/homehub/issues/new?title=Start+the+robot+vacuum&body="));
@@ -144,7 +142,7 @@ async fn a_person_takes_it_to_github_and_hears_when_it_is_built() {
 
     // It is built, but later than this hub.
     let close = |at: &str| {
-        let mut issues = issues.lock().unwrap();
+        let mut issues = issues.lock();
         let issue = issues.iter_mut().find(|issue| issue["number"] == 7).unwrap();
         issue["state"] = "closed".into();
         issue["state_reason"] = "completed".into();

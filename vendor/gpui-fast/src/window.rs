@@ -4394,7 +4394,9 @@ impl Window {
             } else if self.sprite_atlas.take_glyphs_invalidated() {
                 self.glyph_cache.clear();
             }
+            crate::fast::texts::begin_frame(self);
             self.draw_roots(cx);
+            crate::fast::texts::end_frame(self);
             #[cfg(feature = "profiler")]
             {
                 let viewport_size = self.viewport_size;
@@ -6087,6 +6089,7 @@ impl Window {
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
+        crate::fast::texts::note(self, "icon", if path.is_empty() { "icon" } else { &path }, bounds, color);
         let element_opacity = self.element_opacity();
         let bounds = self.snap_bounds(bounds);
 

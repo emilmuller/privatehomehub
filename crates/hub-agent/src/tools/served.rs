@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use super::{Failure, Output, Request, Shown, Tool, Work, consent, cut};
 use crate::{
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     books::{Body, Talk, text_of},
     secrecy::Secrecy,
 };
@@ -269,13 +269,14 @@ impl Served {
         let who = format!("{name}, a service outside of the home ({}). Nobody else at home", self.connector.site);
         let what = format!("{} in {name}\n{details}", self.tool.title);
         let judged = format!("connector:{id}:{}:{what}", work.talk.shown.id);
-        let known = lock(&work.account.judged_requests).get(&judged).copied();
+        let known = work.account.judged_requests.lock().get(&judged).copied();
         let is_wanted = match known {
+            _ if work.press.is_some() => false,
             Some(is_wanted) => is_wanted,
             None => {
                 let plan = consent::Plan { who: &who, what: &what, is_question: false, knows_more: true };
                 let is_wanted = consent::is_wanted(work, &[], &plan).await?;
-                lock(&work.account.judged_requests).insert(judged, is_wanted);
+                work.account.judged_requests.lock().insert(judged, is_wanted);
                 is_wanted
             }
         };
@@ -357,6 +358,17 @@ impl Served {
         }
         let text = if text.trim().is_empty() { "Done. There is nothing to show.".into() } else { text };
         Ok(Output::new(text, self.secrecy()))
+    }
+}
+
+/// Whether nobody learns anything from this: only ids, yes and no.
+pub fn says_nothing(input: &Value) -> bool {
+    match input {
+        Value::Null | Value::Bool(_) => true,
+        Value::Number(_) => false,
+        Value::String(text) => text.is_empty() || text.parse::<Uuid>().is_ok(),
+        Value::Array(all) => all.iter().all(says_nothing),
+        Value::Object(all) => all.values().all(says_nothing),
     }
 }
 

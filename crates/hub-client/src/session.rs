@@ -13,8 +13,8 @@ use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces,
     FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName, NewInvite,
     NewPerson, NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown,
-    ProblemCode, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
-    emergency::EMERGENCY_HEADER, weather::Forecast,
+    ProblemCode, RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself,
+    WallPhoto, emergency::EMERGENCY_HEADER, weather::Forecast,
 };
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response};
@@ -246,7 +246,7 @@ impl Session {
         road.follow();
         inner.is_silent.send_replace(true);
         // It may be there after all, only not where it was the last time.
-        tokio::spawn(async move { road.look().await.map(drop) });
+        hub_tasks::spawn(async move { road.look().await.map(drop) });
         Some(Self(inner, Some(copies.into()), None))
     }
 
@@ -317,13 +317,14 @@ impl Session {
         })
     }
 
-    /// Whether devices find the hub when they are not at home. Only for administrators.
-    pub async fn is_open_from_anywhere(&self) -> Result<bool, Error> {
-        self.get("/hub/away").await.map(|FromAnywhere { on }| on)
+    /// Who gets to the hub when they are not at home.
+    pub async fn from_anywhere(&self) -> Result<RemoteAccess, Error> {
+        self.get("/hub/away").await
     }
 
-    pub async fn open_from_anywhere(&self, on: bool) -> Result<(), Error> {
-        self.send(Method::PUT, "/hub/away", |request| request.json(&FromAnywhere { on })).await.map(drop)
+    /// Only for administrators.
+    pub async fn set_from_anywhere(&self, who: FromAnywhere) -> Result<(), Error> {
+        self.send(Method::PUT, "/hub/away", |request| request.json(&who)).await.map(drop)
     }
 
     pub fn hub(&self) -> &Hub {
@@ -418,7 +419,7 @@ impl Session {
     pub async fn map_town(&self, square: hub_map::Tile) -> Result<Option<hub_map::Town>, Error> {
         let path = format!("/map/towns/{}/{}", square.x, square.y);
         let packed = self.send(Method::GET, &path, |request| request).await?.bytes().await?;
-        Ok(tokio::task::spawn_blocking(move || hub_map::Town::unpack(&packed)).await.ok().flatten())
+        Ok(hub_tasks::spawn_blocking(move || hub_map::Town::unpack(&packed)).await.ok().flatten())
     }
 
     /// Addresses, businesses and towns, the best first. `latitude` and `longitude` are where somebody looks now.

@@ -37,6 +37,7 @@ mod memory;
 mod message;
 mod needs_yes;
 mod open;
+pub mod other_folder;
 mod page;
 mod past;
 mod piece;
@@ -62,7 +63,9 @@ pub use calendar::coming_up;
 pub use computer::{got as got_place, place_of, wanted as wanted_computer};
 pub use data::{look, shape, tables};
 pub use element::{known as known_elements, tag_of as element_tag};
+pub use given::{INSIDE, in_words};
 pub use house::{USE_DEVICES, known as known_devices};
+pub use hub::{answer as answer_of_deed, described as described_deed};
 pub use message::is_person;
 pub use needs_yes::Counts;
 pub use open::{addresses as opened_addresses, places};
@@ -78,13 +81,16 @@ pub use toolbox::{
 pub use visit::VisitSite;
 pub use words::Words;
 
+pub use served::{says_nothing, title as connector_title};
+
+use parking_lot::Mutex;
 use served::Kit;
 
 use std::{
     collections::{HashMap, HashSet},
     marker::PhantomData,
     ops::Deref,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock},
 };
 
 use futures::future::BoxFuture;
@@ -106,9 +112,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     books::{Extras, Origin, Talk},
-    context, deeds, hidden,
+    context, deeds, hidden, presses,
     previews::Planned,
     saved::{self, Told},
     secrecy::Secrecy,
@@ -138,6 +144,18 @@ pub struct Work {
     told: Mutex<Told>,
     /// Done for an app that somebody else made and that may not see anything private.
     pub is_outside: bool,
+    /// Set if somebody has pressed something for it, see [`crate::presses`]. They are there and can say themselves what
+    /// they want, so nobody guesses it.
+    pub press: Option<Press>,
+}
+
+/// What a press does with something that others see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    /// It only says which one of the things that they see already, and whether it is on. The press is all it takes.
+    Plain,
+    /// It tells them something, which whoever presses reads first.
+    Tells,
 }
 
 impl Work {
@@ -156,12 +174,13 @@ impl Work {
             extras: Mutex::default(),
             told: Mutex::default(),
             is_outside: false,
+            press: None,
             talk,
         }
     }
 
     pub fn secrecy(&self) -> Secrecy {
-        lock(&self.secrecy).clone()
+        self.secrecy.lock().clone()
     }
 
     /// How many characters of a result there is room for, if it may have `longest`. Whoever steps in for the model has to be
@@ -174,7 +193,7 @@ impl Work {
 
     /// Whether it contains something that not everyone at home may know.
     pub fn is_private(&self) -> bool {
-        !lock(&self.secrecy).is_open()
+        !self.secrecy.lock().is_open()
     }
 
     /// Whether nothing from here may leave the house without a yes. What everyone at home knows is no business of a
@@ -185,7 +204,7 @@ impl Work {
 
     /// Whether it contains something that is only for whoever it works for.
     pub fn is_own(&self) -> bool {
-        *lock(&self.secrecy) == Secrecy::Own
+        *self.secrecy.lock() == Secrecy::Own
     }
 
     /// Shows something with the result of the call that is running.
@@ -195,24 +214,24 @@ impl Work {
 
     /// The same for a call that runs in another way.
     pub fn show_with(&self, call: &str, add: impl FnOnce(&mut Extras)) {
-        add(lock(&self.extras).entry(call.to_owned()).or_default());
+        add(self.extras.lock().entry(call.to_owned()).or_default());
     }
 
     pub fn extras_of(&self, call: &str) -> Extras {
-        lock(&self.extras).remove(call).unwrap_or_default()
+        self.extras.lock().remove(call).unwrap_or_default()
     }
 
     pub fn has_heard(&self, words: &str) -> bool {
-        lock(&self.heard).contains(words)
+        self.heard.lock().contains(words)
     }
 
     pub fn has_heard_now(&self, words: String) {
-        lock(&self.heard).insert(words);
+        self.heard.lock().insert(words);
     }
 
     /// Without what another call of the same deed has shown already.
     pub fn not_told_yet(&self, mut saved: Vec<Saved>) -> Vec<Saved> {
-        let mut told = lock(&self.told);
+        let mut told = self.told.lock();
         saved.retain(|one| told.insert((one.source.clone(), one.id, one.how, one.audience)));
         saved
     }
@@ -239,7 +258,7 @@ impl Work {
             return Ok(());
         }
         let is_known = {
-            let mut secrecy = lock(&self.secrecy);
+            let mut secrecy = self.secrecy.lock();
             let both = secrecy.clone().and(new.clone());
             std::mem::replace(&mut *secrecy, both.clone()) == both
         };
@@ -934,7 +953,7 @@ pub fn about_permission(key: &str) -> String {
     if let Some(key) = stranger::permission_for(key) {
         return format!("Automatic handling: {}", about_permission(key));
     }
-    if let Some(words) = hub_screens::about_permission(key) {
+    if let Some(words) = hub_screens::about_permission(key).or_else(|| presses::about_permission(key)) {
         return words.into();
     }
     if let Some((_, action)) = key.strip_prefix("plugin:").and_then(|rest| rest.split_once(':')) {
@@ -961,8 +980,14 @@ pub fn about_permission(key: &str) -> String {
         computer::OWN_FOLDERS => "chats without a folder".to_owned(),
         folder => folder.to_owned(),
     };
-    match rest.split_once(":run:") {
-        Some((folder, command)) => format!("Run `{}` in {}", shortened(command, 80), place(folder)),
+    let to = |what: &str| rest.split_once(&format!(":{what}"));
+    if let Some((folder, command)) = to("run:") {
+        return format!("Run `{}` in {}", shortened(command, 80), place(folder));
+    }
+    let to_other =
+        to(other_folder::READ).map(|found| ("Read", found)).or(to(other_folder::CHANGE).map(|it| ("Edit", it)));
+    match to_other {
+        Some((what, (folder, other))) => format!("{what} files in {other} while working in {}", place(folder)),
         None => format!("Edit files in {}", place(rest.trim_end_matches(":write"))),
     }
 }
@@ -974,6 +999,11 @@ const TO_PEOPLE: &[&str] = &[
     <mail_guests::InviteGuests as Job>::NAME,
     <message::SendMessage as Job>::NAME,
 ];
+
+/// Whether this tool writes to people, who can't forget what they have read.
+pub fn tells_people(name: &str) -> bool {
+    TO_PEOPLE.contains(&name)
+}
 
 /// The permission that this call needs, whether anybody has given it or not.
 pub async fn permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {

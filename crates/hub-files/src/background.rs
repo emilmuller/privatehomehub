@@ -1,4 +1,4 @@
-//! What somebody chose for behind Home and for the sign-in.
+//! What somebody chose for behind Home and the start window, and for the sign-in.
 
 use hub_protocol::background::{Background, Scene};
 use jiff::Timestamp;

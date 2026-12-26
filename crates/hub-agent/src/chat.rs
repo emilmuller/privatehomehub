@@ -6,13 +6,11 @@
 //! What the AI remembers of a chat belongs to exactly the people who were in it. When somebody joins, the chat gets a
 //! new [`Room::memory`] and the AI starts afresh, so it cannot tell them what was said before they came.
 
-use std::{
-    borrow::Cow,
-    sync::{Arc, RwLock},
-};
+use std::{borrow::Cow, sync::Arc};
 
 use anyhow::Context;
 use hub_ai::Message;
+use hub_home::Asking;
 use hub_index::Audience;
 use hub_protocol::{
     activity::ModelRequest,
@@ -21,13 +19,14 @@ use hub_protocol::{
 };
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
+use parking_lot::RwLock;
 use sqlx::FromRow;
 use tokio::sync::broadcast::{self, error::RecvError};
 use uuid::Uuid;
 
 use crate::{
     Agents, AskError,
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     answer::{self, Composer},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk},
     clock, context,
@@ -191,7 +190,7 @@ impl Chat {
     }
 
     pub fn room(&self) -> Room {
-        self.room.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.room.read().clone()
     }
 
     /// Who is in it, with `None` for somebody this home does not know.
@@ -230,7 +229,7 @@ impl Chat {
     }
 
     pub fn is_whole_home(&self) -> bool {
-        self.has_guests || self.room.read().unwrap_or_else(|e| e.into_inner()).is_whole_home
+        self.has_guests || self.room.read().is_whole_home
     }
 
     /// Whether somebody is there to pass on the answer. Not after the hub was switched off in the middle of one.
@@ -345,7 +344,7 @@ impl Agents {
     /// in any more, and for an account that is deleted, by its id: all that is in their databases, and what the index has
     /// of it.
     pub async fn forget_all_of(&self, memory: Uuid) -> anyhow::Result<()> {
-        let account = lock(&self.0.accounts).remove(&memory);
+        let account = self.0.accounts.lock().remove(&memory);
         if let Some(account) = account.as_ref().and_then(|cell| cell.get()) {
             account.stop().await;
         }
@@ -377,18 +376,19 @@ impl Agents {
     }
 
     /// Shows a piece of an answer in this chat as it is now, after doing something with it if there is something to do.
-    /// `by` is the person who does.
+    /// `by` is who does, with their own account.
     pub async fn touch_in_room(
         &self,
         memory: Uuid,
         call: &str,
         touch: Touch,
-        by: Uuid,
+        by: Asking,
     ) -> Result<Option<Look>, TouchError> {
         let Some((account, talk)) = self.open_room(memory).await? else { return Ok(None) };
         let shown = account.books.call_and_extras(talk, tools::SHOW, call).await.map_err(anyhow::Error::from)?;
         let Some((input, extras)) = shown else { return Ok(None) };
-        Ok(tools::touch(&account, (call, &input), &extras.elements, touch, Some(by)).await?)
+        let by = self.account(by.user, by.person).await?;
+        Ok(tools::touch(&account, (talk, call, &input), &extras.elements, touch, Some(by)).await?)
     }
 
     /// What the AI wrote in this chat while it worked elsewhere. Otherwise it would not know its own words there.
@@ -401,7 +401,7 @@ impl Agents {
 
     /// Only chats that the AI follows since the hub was started. It does so from the start in all that it knows.
     async fn open_room(&self, memory: Uuid) -> anyhow::Result<Option<(Arc<Account>, Uuid)>> {
-        let cell = lock(&self.0.accounts).get(&memory).cloned();
+        let cell = self.0.accounts.lock().get(&memory).cloned();
         let Some(account) = cell.and_then(|cell| cell.get().cloned()) else { return Ok(None) };
         let Some(chat) = account.chat().cloned() else { return Ok(None) };
         let talk = talk(&account, &chat).await?.shown.id;
@@ -412,18 +412,18 @@ impl Agents {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
         let memory = room.memory;
         let has_guests = room.has_guests();
-        let cell = lock(&self.0.accounts).entry(memory).or_default().clone();
+        let cell = self.0.accounts.lock().entry(memory).or_default().clone();
         if let Some(account) = cell.get() {
             let chat = account.chat().context("this id belongs to a person")?;
             if chat.has_guests == has_guests {
-                *chat.room.write().unwrap_or_else(|e| e.into_inner()) = room;
+                *chat.room.write() = room;
                 return Ok(account.clone());
             }
             // It has to be connected to something else from now on.
             account.stop().await;
-            lock(&self.0.accounts).remove(&memory);
+            self.0.accounts.lock().remove(&memory);
         }
-        let cell = lock(&self.0.accounts).entry(memory).or_default().clone();
+        let cell = self.0.accounts.lock().entry(memory).or_default().clone();
         let chat = || WorksFor::Chat(Chat::new(room, self.0.spoken.clone()));
         Ok(cell.get_or_try_init(|| self.open(memory, chat())).await?.clone())
     }

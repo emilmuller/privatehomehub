@@ -16,13 +16,14 @@ mod web;
 
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
 };
 
 use data_encoding::BASE64;
 use hub_internet::{Internet, reqwest::header::HeaderValue};
 use hub_protocol::accounts::{Part, Service};
 use hub_safe::Safe;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -159,7 +160,7 @@ impl Accounts {
 
     /// Whether the hub leaves everything of this person alone, because their account here was removed.
     pub fn set_resting(&self, user: Uuid, rests: bool) {
-        let mut resting = self.resting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut resting = self.resting.lock();
         if rests {
             resting.insert(user)
         } else {
@@ -226,7 +227,7 @@ impl Accounts {
     /// The ones of everybody whose account here is in use.
     pub fn all(&self) -> Result<Vec<Account>> {
         let mut accounts = self.named("account/")?;
-        let resting = self.resting.lock().unwrap_or_else(PoisonError::into_inner);
+        let resting = self.resting.lock();
         accounts.retain(|account| !resting.contains(&account.user));
         Ok(accounts)
     }
@@ -245,7 +246,7 @@ impl Accounts {
 
     /// Changes an account as it is now, whoever else is changing it.
     pub fn change<T>(&self, user: Uuid, id: Uuid, change: impl FnOnce(&mut Account) -> T) -> Result<T> {
-        let _one = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = self.changing.lock();
         let mut account = self.get(user, id)?;
         let result = change(&mut account);
         self.write(&account)?;
@@ -253,7 +254,7 @@ impl Accounts {
     }
 
     pub fn remove(&self, user: Uuid, id: Uuid) -> Result<()> {
-        let _one = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = self.changing.lock();
         Ok(self.safe.remove(&name(user, id))?)
     }
 

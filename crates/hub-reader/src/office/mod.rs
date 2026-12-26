@@ -1,6 +1,6 @@
 //! Documents of office programs: archives with XML in them.
 
-mod markup;
+pub mod markup;
 mod objects;
 pub mod open;
 pub mod sheets;
@@ -15,16 +15,35 @@ use std::{
 use roxmltree::{Document, ParsingOptions};
 use zip::ZipArchive;
 
+use crate::glance::Source;
+
 /// A document that is larger than this when unpacked is a trap.
 const MOST_UNPACKED: u64 = 50 << 20;
 /// The same for a picture or a video in it.
 const LARGEST_THING: u64 = 200 << 20;
 
-pub struct Archive<'a>(ZipArchive<Cursor<&'a [u8]>>);
+pub struct Archive<'a>(ZipArchive<Box<dyn Source + 'a>>);
 
 impl<'a> Archive<'a> {
     pub fn open(bytes: &'a [u8]) -> Option<Self> {
-        ZipArchive::new(Cursor::new(bytes)).ok().map(Self)
+        Self::over(Cursor::new(bytes))
+    }
+
+    /// One of which only the parts are read that somebody asks for.
+    pub fn over(source: impl Source + 'a) -> Option<Self> {
+        let source: Box<dyn Source + 'a> = Box::new(source);
+        ZipArchive::new(source).ok().map(Self)
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.0.index_for_name(name).is_some()
+    }
+
+    /// A part to read bit by bit, and how long it is.
+    pub fn part(&mut self, name: &str) -> Option<(impl Read + '_, u64)> {
+        let part = self.0.by_name(name).ok()?;
+        let len = part.size();
+        Some((part, len))
     }
 
     pub fn text(&mut self, name: &str) -> Option<String> {
@@ -50,7 +69,7 @@ impl<'a> Archive<'a> {
     }
 
     /// What the numbers in a part of a Microsoft document stand for, by where that is in the archive.
-    fn relations(&mut self, part: &str) -> Relations {
+    pub fn relations(&mut self, part: &str) -> Relations {
         let (folder, name) = part.rsplit_once('/').unwrap_or(("", part));
         let xml = self.text(&format!("{folder}/_rels/{name}.rels")).unwrap_or_default();
         let mut relations = Relations::new();
@@ -68,7 +87,7 @@ impl<'a> Archive<'a> {
     }
 }
 
-type Relations = HashMap<String, String>;
+pub type Relations = HashMap<String, String>;
 
 /// Entities of its own can make a small document enormous, but the parser knows that trick.
 pub fn parse(xml: &str) -> Option<Document<'_>> {
