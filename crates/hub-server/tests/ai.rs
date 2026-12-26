@@ -32,11 +32,12 @@ use hub_client::{
         accounts::{NewAccount, Part as MailPart},
         activity::{By, Filter, ModelRequest, State as Happened},
         ai::{
-            Absence, AiEvent, AiModel, AiPart, AiPrice, AiProtocol, AiProvider, AiSettings, AiStatus, AiUse, AiUseNow,
-            Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content,
+            Absence, AiEvent, AiModel, AiPart, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiStatus, AiUse,
+            AiUseNow, Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content,
             ConversationChange, ConversationDetails, ConversationKind, ConversationState, CostOf, Entry, EntryBody,
-            Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask,
-            Preview, Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
+            Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, LetAiSee, NOT_NOW, NewConversation, NewMessage,
+            NewTask, Preview, Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch,
+            WebSearch, When,
             browser::{BrowserNews, Glimpse, Hand},
             computer::CommandState,
             computers::{Ask, ComputerResult, FoldersThere, KeepFile, Step, StepsThere, Undone},
@@ -5203,6 +5204,14 @@ async fn it_finds_what_is_written_in_files() {
     assert!(place.len() < 1_000 && !place.contains("more places"), "{place}");
     let part = ask(&emil, "open", json!({ "what": [ids[1]], "line": 901 })).await;
     assert!(part.contains("From line 901\nKjøleskapet har fem"), "{part}");
+    let behind = ask(&emil, "open", json!({ "what": [ids[1]], "line": 9_000 })).await;
+    assert!(behind.contains("There is no line 9000. The last one is line "), "{behind}");
+    let behind = ask(&emil, "open", json!({ "what": [boiler], "page": 2 })).await;
+    assert!(behind.contains("There is no page 2, because all of it is one page"), "{behind}");
+    // What is too much at once is named, and nothing breaks off in the middle.
+    let many = ask(&emil, "open", json!({ "what": vec![ids[1]; 24] })).await;
+    assert!(many.contains(&format!("so open them next: {}", ids[1])) && !many.contains("cut off here"), "{many}");
+    assert!(many.len() > 40_000, "{}", many.len());
     let refused = ask(&emil, "open", json!({ "what": [ids[2]], "find": "garanti" })).await;
     assert!(!refused.contains("hemmelighet"), "{refused}");
     // And so does everything else that has an id, for whoever may see it.
@@ -5421,6 +5430,91 @@ async fn it_looks_at_photos_to_organize_them() {
     }
     assert!(names(&anna).await.contains(&"Midsummer".into()));
     assert_eq!(cover().await, Some(party[5]), "what people choose stays");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn photos_only_leave_the_home_once_somebody_allows_it() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = at_home_and_away(&emil, |seen| {
+        let name = if seen.last().contains("2026-05-01") { "A secret" } else { "Cake in the garden" };
+        call("album", json!({ "worth_an_album": true, "name": name, "cover": 1 }))
+    })
+    .await;
+    let use_for_photos = async |model: &str| {
+        let mut settings = emil.ai().settings().await.unwrap();
+        settings.uses = [(AiUse::Photos, model.into())].into();
+        emil.ai().change_settings(&settings).await.unwrap();
+    };
+    let state = async |session: &Session, space: Audience| {
+        let all = session.ai().may_see().await.unwrap();
+        let one = all.into_iter().find(|one| one.space == space).unwrap();
+        (one.model.unwrap().name, one.allowed, one.asks)
+    };
+    let see = |space, allowed| LetAiSee { what: AiSees::Photos, space, allowed };
+    // A model at home may look until somebody says no.
+    use_for_photos("Home").await;
+    assert_eq!(state(&emil, Audience::Home).await, ("Home".into(), true, false));
+    use_for_photos("Away").await;
+    assert_eq!(state(&emil, Audience::Home).await, ("Away".into(), false, true));
+    // Everybody is asked about their own, and administrators about what everybody sees.
+    assert_eq!(state(&anna, Audience::Home).await, ("Away".into(), false, false));
+    assert_eq!(state(&anna, Audience::Private).await, ("Away".into(), false, true));
+
+    let me = emil.me().await.unwrap().person.id;
+    emil.set_birthday(me, Some(jiff::civil::date(1990, 3, 14))).await.unwrap();
+    afternoon(&emil, "20260314", Audience::Home).await;
+    afternoon(&anna, "20260501", Audience::Private).await;
+    let asked = |day: &str| {
+        let seen = model.seen.lock().unwrap().clone().into_iter().map(Seen);
+        seen.filter(|seen| !seen.0["tools"].is_null() && seen.last().contains(day)).count()
+    };
+    let names = async |session: &Session| -> Vec<String> {
+        let mut names: Vec<_> = session.albums().await.unwrap().into_iter().map(|album| album.name).collect();
+        names.sort();
+        names
+    };
+    // The hub does what it can without the AI.
+    organized(&emil, Audience::Home, async || !names(&emil).await.is_empty()).await;
+    assert!(names(&emil).await[0].contains("birthday"));
+    assert_eq!((asked("2026-03-14"), asked("2026-05-01")), (0, 0));
+
+    // Emil decides for the home, and nobody does for Anna.
+    let refused = anna.ai().let_see(see(Audience::Home, true)).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::NotAllowed);
+    emil.ai().let_see(see(Audience::Home, true)).await.unwrap();
+    organized(&emil, Audience::Home, async || names(&emil).await == ["Cake in the garden"]).await;
+    assert_eq!(asked("2026-05-01"), 0);
+    assert_eq!(state(&anna, Audience::Private).await, ("Away".into(), false, true));
+    anna.ai().let_see(see(Audience::Private, true)).await.unwrap();
+    organized(&anna, Audience::Private, async || names(&anna).await.contains(&"A secret".into())).await;
+    assert_eq!(names(&emil).await, ["Cake in the garden"]);
+
+    // Another provider is another question for Anna, but not for Emil, who chose it.
+    let mut settings = emil.ai().settings().await.unwrap();
+    let other = AiProvider { name: "Somebody else".into(), ..settings.providers[1].clone() };
+    let model = AiModel { name: "New".into(), provider: "Somebody else".into(), ..settings.models[1].clone() };
+    settings.providers.push(AiProvider { key: Some("third key".into()), ..other });
+    settings.models.push(model);
+    emil.ai().change_settings(&settings).await.unwrap();
+    use_for_photos("New").await;
+    assert_eq!(state(&emil, Audience::Home).await, ("New".into(), true, false));
+    assert_eq!(state(&anna, Audience::Private).await, ("New".into(), false, true));
+
+    // Nobody is asked about a group before there are photos in it. Then everybody in it is, until one of them answers.
+    let group = Audience::Circle(emil.choose_people(None, vec![anna.me().await.unwrap().person.id]).await.unwrap().id);
+    assert_eq!(state(&anna, group).await, ("New".into(), false, false));
+    afternoon(&emil, "20260601", group).await;
+    assert_eq!(state(&anna, group).await, ("New".into(), false, true));
+    anna.ai().let_see(see(group, true)).await.unwrap();
+    assert_eq!(state(&emil, group).await, ("New".into(), true, false));
+
+    // No is no, also for a model at home, and nobody is asked again.
+    anna.ai().let_see(see(Audience::Private, false)).await.unwrap();
+    assert_eq!(state(&anna, Audience::Private).await, ("New".into(), false, false));
+    use_for_photos("Home").await;
+    assert_eq!(state(&anna, Audience::Private).await, ("Home".into(), false, false));
     hub.running.stop().await.unwrap();
 }
 

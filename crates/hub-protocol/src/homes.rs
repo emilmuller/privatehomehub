@@ -63,6 +63,60 @@ pub struct OtherHome {
     /// What it shares with this home.
     #[serde(default)]
     pub received: Vec<Received>,
+    /// What its hub runs. Nothing until it has said so.
+    #[serde(default)]
+    pub software: Option<Software>,
+    /// What only one of the two hubs knows. Nothing of it can be shared between them.
+    #[serde(default)]
+    pub only: OnlyOne,
+    /// Its hub answers, but one of the two is too old for the other one.
+    #[serde(default)]
+    pub needs_update: bool,
+}
+
+/// The program that a hub runs, in its own words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Software {
+    /// Such as `Private Home Hub`. Somebody's own version has a name of its own.
+    pub name: String,
+    pub version: String,
+    /// Where its code is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// Something that homes can do with each other if both of their hubs know it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Feature {
+    /// Always the same for the same thing, see [`crate::known::is_name`]. What works another way has another name.
+    pub name: String,
+    /// What people call it. Those in the specification need none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// What it does and how it works, for people and assistants who do not know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    /// Where its code is, such as a branch or a commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl Feature {
+    /// One of the specification, which says everything else about it.
+    pub fn known(name: &str) -> Self {
+        Self { name: name.into(), ..Self::default() }
+    }
+
+    /// What to call it on a screen.
+    pub fn title(&self) -> &str {
+        self.title.as_deref().unwrap_or(&self.name)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnlyOne {
+    pub here: Vec<Feature>,
+    pub there: Vec<Feature>,
 }
 
 /// How everything gets from one hub to another. A relay cannot open any of it.
@@ -136,6 +190,10 @@ pub struct Received {
     pub id: Uuid,
     /// Which part of the hub it belongs to, as in [`HomeShare::area`].
     pub area: String,
+    /// Whether this hub has the [`Feature`] with the name of the area. If not, it only knows that the thing is there, and
+    /// [`OnlyOne::there`] says what kind of thing it is.
+    #[serde(default = "yes")]
+    pub is_supported: bool,
     pub name: String,
     /// One emoji, or the name of an icon.
     #[serde(default)]
@@ -148,6 +206,10 @@ pub struct Received {
     /// Somebody here took it off their pages. The other home does not hear of that.
     #[serde(default)]
     pub is_hidden: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Something that can be shared, and who sees it here and in other homes.
@@ -164,6 +226,9 @@ pub struct Sharing {
     #[serde(default)]
     pub why_not: Option<String>,
     pub with: Vec<SharedWith>,
+    /// Homes whose hubs do not know such a thing. They would only see its name.
+    #[serde(default)]
+    pub unsupported_by: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

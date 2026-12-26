@@ -35,6 +35,8 @@ impl Global for Open {}
 pub enum Stand {
     /// Over the window of the app that is in front, or else on the screen that somebody works on.
     Over,
+    /// On the screen that this window is on, always in the same place.
+    OnScreen,
     /// In place of the one of this kind, which goes as soon as the new one is there.
     InPlaceOf(&'static str),
     /// Right above or below something that somebody pressed at this moment, such as a place on the taskbar. It opens
@@ -149,11 +151,19 @@ fn place(
         display.as_ref().map_or_else(Bounds::default, |display| display.visible_bounds())
     };
     let (mut origin, display, is_above) = match stand {
-        Stand::Over => {
-            let (over, display) = bounds_of(from, cx).unwrap_or_else(|| {
-                let display = screen_in_use(cx);
-                (free(&display), display)
-            });
+        Stand::Over | Stand::OnScreen => {
+            // Windows keeps a minimized window far away from all screens.
+            let is_seen = |at: &Bounds<Pixels>, cx: &App| {
+                cx.displays().iter().any(|display| display.bounds().contains(&at.center()))
+            };
+            let over = bounds_of(from, cx).filter(|(at, _)| is_seen(at, cx));
+            let (over, display) = match (stand, over) {
+                (Stand::Over, Some(over)) => over,
+                (_, over) => {
+                    let display = over.and_then(|(_, display)| display).or_else(|| screen_in_use(cx));
+                    (free(&display), display)
+                }
+            };
             let origin = point(over.center().x - whole.width / 2., over.top() + over.size.height * 0.14);
             (origin, display, false)
         }

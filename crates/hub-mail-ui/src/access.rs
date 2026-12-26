@@ -72,8 +72,6 @@ pub fn choice(
         .p(px(14.))
         .rounded(style.metrics.card_radius)
         .bg(c.card)
-        .border_1()
-        .border_color(c.card_border)
         .child(
             div()
                 .flex()

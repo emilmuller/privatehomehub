@@ -33,6 +33,7 @@ impl ApiError {
             ProblemCode::UsernameTaken | ProblemCode::Conflict => StatusCode::CONFLICT,
             ProblemCode::NotAllowed => StatusCode::FORBIDDEN,
             ProblemCode::NotFound => StatusCode::NOT_FOUND,
+            ProblemCode::NotSupported => StatusCode::NOT_IMPLEMENTED,
             ProblemCode::Refused => StatusCode::UNPROCESSABLE_ENTITY,
             ProblemCode::Away => StatusCode::SERVICE_UNAVAILABLE,
             ProblemCode::BadRequest | ProblemCode::WrongKey => StatusCode::BAD_REQUEST,
@@ -52,6 +53,11 @@ impl ApiError {
 
     pub fn not_found() -> Self {
         Self::new(ProblemCode::NotFound, "Not found")
+    }
+
+    /// For a request that this version of the hub does not know.
+    pub fn not_supported() -> Self {
+        Self::new(ProblemCode::NotSupported, "This hub doesn't support that")
     }
 
     /// An app from elsewhere was not allowed this by its person.

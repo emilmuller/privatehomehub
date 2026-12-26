@@ -1375,7 +1375,8 @@ mod tests {
             match all_parts(&std::fs::read_to_string(&file).unwrap()) {
                 Ok((_, parts, doubts)) => {
                     println!("{}: {doubts:#?}", file.display());
-                    let png = hub_snapshot::picture(&parts, &|_| "a ready-made part".into()).unwrap();
+                    let png =
+                        hub_snapshot::picture(&parts, &|_| "a ready-made part".into(), &Default::default()).unwrap();
                     std::fs::write(file.with_extension("png"), png).unwrap();
                 }
                 Err(problem) => println!("{}: {problem}", file.display()),

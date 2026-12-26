@@ -244,7 +244,7 @@ impl Reading {
             .rounded(radius)
             .bg(c.subtle_hover)
             .border_1()
-            .border_color(c.card_border)
+            .border_color(c.edge)
             .hover(|this| this.border_color(c.accent))
             .on_click(cx.listener(move |this, _, window, cx| this.look_at(&shown, &this_file, window, cx)))
             .child(stage)
@@ -259,7 +259,7 @@ impl Reading {
                     .rounded_b(radius - px(1.))
                     .bg(c.on_pane(c.card))
                     .border_t_1()
-                    .border_color(c.card_border)
+                    .border_color(c.edge)
                     .child(FileIcon::of(&file.name).size(px(20.)))
                     .child(
                         div()
@@ -289,8 +289,6 @@ impl Reading {
             .pr(px(4.))
             .rounded(style.metrics.card_radius)
             .bg(c.card)
-            .border_1()
-            .border_color(c.card_border)
             .child(
                 div()
                     .id(id)

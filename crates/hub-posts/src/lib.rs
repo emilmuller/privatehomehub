@@ -8,33 +8,39 @@
 //!   ([`between`]).
 //! - Each post of this home has a row in `entities`, so that everything can link to it.
 //! - All of them can be found, also by what people say about them ([`find`]).
+//! - A note on the wall at home is a post as well, but no other home ever sees it ([`wall`]). The assistant can say how
+//!   long it stays there ([`stays`]).
 
 mod between;
 mod entities;
 mod find;
+mod for_home;
 mod news;
 mod routes;
+mod stays;
 mod talk;
+mod wall;
 
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
 
+use futures::future::BoxFuture;
 use hub_files::Files;
 use hub_home::Home;
-use hub_homes::{Homes, Share};
+use hub_homes::{Homes, HomesError, Share};
 use hub_index::Index;
 use hub_live::{Live, To};
 use hub_protocol::{
-    Audience, ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, POSTS, Post, Posts as Page, ProblemCode, Who,
-    homes::Access,
+    Audience, ChangePost, Extra, LONGEST_POST, MOST_IN_A_POST, NewPost, Note, NoteEnd, POSTS, Post, Posts as Page,
+    ProblemCode, Who, homes::Access,
 };
 use hub_talk::{Books, Faces, Me, Speaker, Thing, talks};
 use hub_web::ApiError;
 use hub_written::in_words;
 use jiff_sqlx::{Timestamp, ToSqlx};
-use sqlx::PgPool;
+use sqlx::{PgPool, types::Json};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -56,7 +62,7 @@ pub enum PostsError {
     #[error(transparent)]
     Files(#[from] hub_files::FilesError),
     #[error(transparent)]
-    Homes(#[from] hub_homes::HomesError),
+    Homes(#[from] HomesError),
     #[error(transparent)]
     Home(#[from] hub_home::HomeError),
     #[error(transparent)]
@@ -78,7 +84,34 @@ impl From<PostsError> for ApiError {
     }
 }
 
+/// What stops this home from learning what is new in another one.
+impl From<PostsError> for HomesError {
+    fn from(error: PostsError) -> Self {
+        match error {
+            PostsError::Homes(error) => error,
+            PostsError::Files(error) => error.into(),
+            other => Self::Thing(other.into()),
+        }
+    }
+}
+
 pub type Result<T, E = PostsError> = std::result::Result<T, E>;
+
+/// Asks a small model about a note of this person: what it is told, and the facts. None without an AI, or when it has no
+/// answer.
+pub type Ask = dyn Fn(Uuid, &'static str, String) -> BoxFuture<'static, Option<String>> + Send + Sync;
+
+/// What this needs from the hub.
+pub struct Setup {
+    pub pool: PgPool,
+    pub home: Home,
+    pub homes: Homes,
+    pub files: Files,
+    pub index: Index,
+    pub live: Live,
+    pub has_ai: Box<dyn Fn() -> bool + Send + Sync>,
+    pub ask: Box<Ask>,
+}
 
 /// Everything about posts. Cheap to clone.
 #[derive(Clone)]
@@ -92,8 +125,14 @@ struct Inner {
     files: Files,
     said: Books,
     index: Index,
+    has_ai: Box<dyn Fn() -> bool + Send + Sync>,
+    ask: Box<Ask>,
     /// Posts came, went or got other words, and `entities` has to follow.
     entities_behind: Notify,
+    /// A note may have to be removed at another time than before.
+    wall_changed: Notify,
+    /// The assistant has a note to read.
+    undecided: Notify,
 }
 
 #[derive(sqlx::FromRow)]
@@ -108,6 +147,40 @@ struct Row {
     at: Timestamp,
     edited: bool,
     arrived_at: Timestamp,
+    extras: Json<Vec<Extra>>,
+    is_note: bool,
+    #[sqlx(flatten)]
+    note: NoteRow,
+}
+
+/// What only counts for a note.
+#[derive(sqlx::FromRow)]
+struct NoteRow {
+    color: String,
+    until: Option<Timestamp>,
+    chosen_by: String,
+    why: String,
+    removed_at: Option<Timestamp>,
+    removed_by: Option<Uuid>,
+    removed_name: Option<String>,
+}
+
+impl NoteRow {
+    fn note(self) -> Note {
+        let who = |(id, name)| Who { id, name, home: None };
+        Note {
+            color: self.color,
+            until: self.until.map(|until| until.to_jiff()),
+            chosen_by: match self.chosen_by.as_str() {
+                "assistant" => NoteEnd::Assistant,
+                "undecided" => NoteEnd::Undecided,
+                _ => NoteEnd::Person,
+            },
+            why: self.why,
+            removed_at: self.removed_at.map(|at| at.to_jiff()),
+            removed_by: self.removed_by.zip(self.removed_name).map(who),
+        }
+    }
 }
 
 /// All posts, here and elsewhere.
@@ -116,9 +189,12 @@ macro_rules! posts {
         concat!(
             "select * from (
                  select id, null::uuid as home, id as theirs, author, name, text, at, edited_at is not null as edited,
-                        at as arrived_at from posts
+                        at as arrived_at, is_note, color, until, chosen_by, why, removed_at, removed_by, removed_name,
+                        coalesce(hung_at, at) as hung_at, '[]'::jsonb as extras
+                 from posts
                  union all
-                 select id, home, theirs, author, name, text, at, edited, arrived_at from posts_elsewhere
+                 select id, home, theirs, author, name, text, at, edited, arrived_at,
+                        false, '', null, '', '', null, null, null, at, extras from posts_elsewhere
              ) p ",
             $rest
         )
@@ -148,17 +224,24 @@ fn checked(text: &str) -> Result<String> {
 }
 
 impl Posts {
-    pub async fn open(
-        pool: PgPool,
-        home: Home,
-        homes: Homes,
-        files: Files,
-        index: Index,
-        live: Live,
-    ) -> anyhow::Result<Self> {
+    pub async fn open(setup: Setup) -> anyhow::Result<Self> {
+        let Setup { pool, home, homes, files, index, live, has_ai, ask } = setup;
         sqlx::migrate!().run(&pool).await?;
         let said = Books::open(pool.clone(), homes.clone(), live.clone(), POSTS).await?;
-        Ok(Self(Arc::new(Inner { pool, live, home, homes, files, said, index, entities_behind: Notify::new() })))
+        Ok(Self(Arc::new(Inner {
+            pool,
+            live,
+            home,
+            homes,
+            files,
+            said,
+            index,
+            has_ai,
+            ask,
+            entities_behind: Notify::new(),
+            wall_changed: Notify::new(),
+            undecided: Notify::new(),
+        })))
     }
 
     /// Everything that happens in the background, for as long as the hub runs.
@@ -170,6 +253,8 @@ impl Posts {
             self.hear_from_homes(),
             self.keep_entities(),
             self.keep_findable(),
+            self.keep_wall(),
+            self.read_notes(),
         );
     }
 
@@ -177,14 +262,14 @@ impl Posts {
     pub async fn newest(&self, me: &Me, count: u32) -> Result<Page> {
         let count = count.clamp(1, MOST);
         let looked = self.looked(me).await?;
-        let mut rows: Vec<Row> = sqlx::query_as(posts!("order by at desc, id desc limit $1"))
+        let mut rows: Vec<Row> = sqlx::query_as(posts!("where not is_note order by at desc, id desc limit $1"))
             .bind(i64::from(count) + 1)
             .fetch_all(&self.0.pool)
             .await?;
         let more = rows.len() > count as usize;
         rows.truncate(count as usize);
         let unseen: i64 = sqlx::query_scalar(
-            "select (select count(*) from posts where at > $1 and author <> $2)
+            "select (select count(*) from posts where at > $1 and author <> $2 and removed_at is null)
                   + (select count(*) from posts_elsewhere where arrived_at > $1)",
         )
         .bind(looked)
@@ -245,7 +330,8 @@ impl Posts {
         let keys: HashMap<Uuid, _> = self.0.homes.connected().into_iter().map(|home| (home.id, home.key)).collect();
 
         let posts = rows.into_iter().filter_map(|row| {
-            let Row { id, home, theirs, author, name, text, at, edited, arrived_at } = row;
+            let Row { id, home, theirs, author, name, text, at, edited, arrived_at, is_note, note, extras } = row;
+            let Json(extras) = extras;
             let (photos, author, is_mine) = match home {
                 None => {
                     let who = Who { id: author, name, home: None };
@@ -257,7 +343,7 @@ impl Posts {
                 }
             };
             // All it had were photos that somebody has deleted.
-            if text.is_empty() && photos.is_empty() {
+            if text.is_empty() && photos.is_empty() && extras.is_empty() {
                 return None;
             }
             Some(Post {
@@ -265,12 +351,14 @@ impl Posts {
                 author,
                 text,
                 photos,
+                extras,
                 at: at.to_jiff(),
                 edited,
                 homes: shared.remove(&id.to_string()).unwrap_or_default(),
                 is_mine,
                 is_new: !is_mine && arrived_at.to_jiff() > looked.to_jiff(),
                 talk: said.remove(&id).unwrap_or_default(),
+                note: is_note.then(|| note.note()),
             })
         });
         Ok(posts.collect())
@@ -334,6 +422,9 @@ impl Posts {
         if !before.is_mine {
             return Err(PostsError::NotAllowed("Only the author of a post can edit it"));
         }
+        if before.note.is_some() && homes.as_ref().is_some_and(|homes| !homes.is_empty()) {
+            return Err(PostsError::NotAllowed("Only people at home can see a note"));
+        }
         let text = text.as_deref().map(checked).transpose()?.unwrap_or_else(|| before.text.clone());
         let had: Vec<Uuid> = before.photos.iter().map(|photo| photo.id).collect();
         let photos = photos.unwrap_or_else(|| had.clone());
@@ -394,6 +485,10 @@ impl Posts {
         if self.author(id).await? != me.person && !me.is_owner {
             return Err(PostsError::NotAllowed("Only the author of a post can delete it"));
         }
+        self.erase(id).await
+    }
+
+    async fn erase(&self, id: Uuid) -> Result<()> {
         self.0.homes.stop_sharing_everywhere(POSTS, &id.to_string()).await?;
         sqlx::query("delete from posts where id = $1").bind(id).execute(&self.0.pool).await?;
         self.0.files.take_apart(id).await?;

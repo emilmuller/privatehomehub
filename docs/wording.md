@@ -75,6 +75,7 @@ One thing has one name, everywhere.
 | Share location | Where you are |
 | Auto-organize | What it does by itself with photos |
 | Name of a list with nothing in it: "No events", "No results" | Nothing here yet, Nothing found |
+| Wall; Note, New note, Note history | Fridge, Board, Sticky; Take down, Hang up |
 | Reset, Clear, Dismiss, Skip, Discard | As it was, Choose nothing, Take it off my list, Leave it out, Throw away |
 | someone, everyone, anyone | somebody, everybody, anybody |
 | Something went wrong | That did not work |

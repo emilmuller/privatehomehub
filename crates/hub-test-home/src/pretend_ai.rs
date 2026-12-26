@@ -26,7 +26,7 @@ use hub_client::{
 use jiff::ToSpan;
 use serde_json::{Value, json};
 
-use crate::{access, coding, day, designs, ideas, letters, mail, photos, pretend_web, projects, tasks, wiki};
+use crate::{access, coding, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks, wiki};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -341,6 +341,9 @@ fn decide(messages: &[Value]) -> Say {
         let number = said.and_then(|line| line.split(' ').next()?.parse::<u32>().ok());
         let made = number.map(|number| format!("{number}: Mia cannot have strawberries, she gets a rash"));
         return Say { made: made.unwrap_or_else(|| "none".into()), ..Say::default() };
+    }
+    if is_told("A family has a wall at home for short notes") {
+        return Say { made: posts::ends(&question), ..Say::default() };
     }
     if is_told("a sentence that someone wants to keep of them for years") {
         return Say { text: "yes", ..Say::default() };
