@@ -6,7 +6,7 @@ use std::{collections::HashMap, time::Duration};
 use gpui_kit::{App, AppContext, Context, Entity, SharedString, Subscription};
 use hub_app::keep;
 use hub_client::messenger::Position;
-use hub_map_ui::Pieces;
+use hub_map_ui::Names;
 use hub_position::Problem;
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -99,12 +99,12 @@ impl<T: PartialEq + 'static> Steady<T> {
                 });
             }
         };
-        let (chats, places, pieces) = (Chats::of(cx), Places::of(cx), Pieces::of(cx));
+        let (chats, places, names) = (Chats::of(cx), Places::of(cx), Names::of(cx));
         let (first, second, third) = (again.clone(), again.clone(), again);
         let changes = [
             cx.observe(&chats, move |_, _, cx| first(cx)),
             cx.observe(&places, move |_, _, cx| second(cx)),
-            cx.observe(&pieces, move |_, _, cx| third(cx)),
+            cx.observe(&names, move |_, _, cx| third(cx)),
         ];
         Self { now, _changes: changes }
     }
