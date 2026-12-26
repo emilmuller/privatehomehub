@@ -8,3 +8,4 @@
 18:19:01 did 5-sign-in.ps1: 0
 18:19:14 did 6-page.ps1: 0
 18:19:58 did 7-browser.ps1: 0
+18:21:29 did 8-allow.ps1: 0
