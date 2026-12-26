@@ -83,7 +83,7 @@ the language of the file and in the way that the files around it are named. No t
 - If exactly the same file is there already, move the new one to the trash. Another version of a file is not the same: put it beside the \
 other one.
 - Give each file that you put away an about: one sentence that says what it is and what it is for, with the names, years and amounts \
-that somebody would search for. For data, say what one row stands for. Leave it out for a photo that someone took, and for a folder.
+that someone would search for. For data, say what one row stands for. Leave it out for a photo that someone took, and for a folder.
 - Do all of that with one call of change_files and leave everything private. Then, only if something clearly belongs to others as well, \
 such as the manual of a machine that they all use, or if their instructions say so, move it to a folder that they see, with a second \
 call. The hub asks {person} first. If you only suspect it, leave it private: they can share it themselves.

@@ -308,7 +308,7 @@ impl Organizer {
             return question;
         }
         let folders = self.folders.read(cx);
-        listed(&batch.places().iter().map(|placed| name_of(&placed.spot, folders)).collect::<Vec<_>>())
+        listed(batch.places().iter().map(|placed| name_of(&placed.spot, folders)).collect::<Vec<_>>())
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -576,7 +576,7 @@ impl Organizer {
                 ))
                 .children(close);
         let has_places = matches!(stage, Stage::Done | Stage::Asks) || stage == Stage::Working && batch.has_begun();
-        let places = has_places.then(|| batch.places()).unwrap_or_default();
+        let places = if has_places { batch.places() } else { Vec::new() };
         let places = places.iter().enumerate().map(|(index, placed)| self.placed(index, batch, placed, cx));
         let places: Vec<Div> = places.collect();
         let places = (!places.is_empty()).then(|| {
