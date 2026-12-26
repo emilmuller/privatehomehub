@@ -1,14 +1,14 @@
-//! What the assistant does with the mail: what it found in it, what it does with every new email by itself, tasks in the
-//! person's own words, and what it may do in each mailbox.
+//! What the assistant does with the mail: what it found in it, how much it does by itself in each mailbox and what came of
+//! that, and tasks in the person's own words.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::HomeAssistant;
 use hub_chat_ui::tasks::{ShowChat, Tasks};
 use hub_client::protocol::mail::MAIL;
-use hub_ui::{ActiveStyle, PAGE_WIDTH, Scrolls, Segmented, StyledText, Toolbar, motion::Appears, screen};
+use hub_ui::{PAGE_EDGE, PAGE_WIDTH, Scrolls, Segmented, Toolbar, intro, motion::Appears, screen};
 
-use crate::{access::AllAccess, automatic::Automatic, overview::Overview};
+use crate::{access::AUTONOMY, automatic::Automatic, overview::Overview};
 
 const EXAMPLES: [&str; 4] = [
     "Sort all my mail",
@@ -20,19 +20,17 @@ const EXAMPLES: [&str; 4] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Overview,
-    New,
+    Autonomy,
     Tasks,
-    Access,
 }
 
-const PARTS: [Part; 4] = [Part::Overview, Part::New, Part::Tasks, Part::Access];
+const PARTS: [Part; 3] = [Part::Overview, Part::Autonomy, Part::Tasks];
 
 pub struct Assistant {
     part: Part,
     overview: Entity<Overview>,
     automatic: Entity<Automatic>,
     tasks: Entity<Tasks>,
-    access: Entity<AllAccess>,
 }
 
 impl Assistant {
@@ -42,7 +40,7 @@ impl Assistant {
         cx.observe(&tasks, |_, _, cx| cx.notify()).detach();
         let automatic = cx.new(Automatic::new);
         cx.observe(&automatic, |_, _, cx| cx.notify()).detach();
-        Self { part: Part::Overview, overview, automatic, tasks, access: cx.new(AllAccess::new) }
+        Self { part: Part::Overview, overview, automatic, tasks }
     }
 
     /// How many answers it waits for.
@@ -53,9 +51,9 @@ impl Assistant {
     /// The part that has the answers it waits for.
     fn questions_in(&self, part: Part, cx: &App) -> usize {
         match part {
-            Part::New => self.automatic.read(cx).questions(cx),
+            Part::Autonomy => self.automatic.read(cx).questions(cx),
             Part::Tasks => self.tasks.read(cx).questions(),
-            Part::Overview | Part::Access => 0,
+            Part::Overview => 0,
         }
     }
 
@@ -71,30 +69,24 @@ impl Assistant {
 
 impl Render for Assistant {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let about = |words: SharedString, part: AnyElement| {
-            let words = div().text_body(&style).text_color(style.colors.text_secondary).child(words);
-            div().flex().flex_col().gap(px(16.)).child(words).child(part).into_any_element()
+            div().flex().flex_col().gap(px(16.)).child(intro(words, cx)).child(part).into_any_element()
         };
         let tasks = format!(
             "Describe in your own words what {} should do with your mail. Tasks run on your hub, even when your computer \
              is off.",
             HomeAssistant::called(cx)
         );
-        let access = "Tasks and chats never do more than you allow here. Nobody else in your home can see your mail, not \
-                      even through the assistant.";
         let part = match self.part {
             Part::Overview => self.overview.clone().into_any_element(),
-            Part::New => self.automatic.clone().into_any_element(),
+            Part::Autonomy => self.automatic.clone().into_any_element(),
             Part::Tasks => about(tasks.into(), self.tasks.clone().into_any_element()),
-            Part::Access => about(access.into(), self.access.clone().into_any_element()),
         };
         let names = PARTS.map(|part| {
             let name = match part {
                 Part::Overview => "Overview",
-                Part::New => "New email",
+                Part::Autonomy => AUTONOMY,
                 Part::Tasks => "Tasks",
-                Part::Access => "Access",
             };
             match self.questions_in(part, cx) {
                 0 => name.into(),
@@ -117,7 +109,7 @@ impl Render for Assistant {
             .child(div().flex().child(Segmented::of("assistant-parts", names.into(), here, pick)))
             .child(div().child(part).appears(("assistant-part", here)))
             .appears("mail-assistant");
-        let page = div().id("mail-assistant").size_full().scrolls().px(px(28.)).pt(px(6.)).pb(px(36.));
+        let page = div().id("mail-assistant").size_full().scrolls().px(PAGE_EDGE).pt(px(6.)).pb(px(36.));
         screen(Toolbar::new(HomeAssistant::name(cx)).inner(), page.child(content), cx)
     }
 }

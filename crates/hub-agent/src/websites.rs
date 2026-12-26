@@ -371,7 +371,7 @@ impl Account {
 
     /// Opens a page on which the person signs in. It belongs to a conversation with the id of the website, and only they see
     /// it. The hub does the steps that it knows and notices when they are in, unless they want to do it all `by_hand`.
-    pub async fn begin_sign_in(self: &Arc<Self>, address: &str, by_hand: bool) -> Result<Website> {
+    pub async fn begin_sign_in(self: &Arc<Self>, address: &str, call: Option<Uuid>, by_hand: bool) -> Result<Website> {
         let address = complete(address).ok_or(WebsiteError::NoAddress)?;
         let site = hub_sites::site(&address).ok_or(WebsiteError::NoAddress)?;
         let row = self.website_at(&site).await?;
@@ -393,6 +393,11 @@ impl Account {
                 (new.shown(), self.known(new)?.ok_or(WebsiteError::NotFound)?)
             }
         };
+        // The hub may find out in a moment that they are signed in already.
+        match call {
+            Some(call) => self.signs_in_for(call, &website, &address).await?,
+            None => drop(lock(&self.signing_in).remove(&known.id)),
+        }
         let browsers = &self.hub.browsers;
         let mut progress = {
             let tab = browsers.kept(known.id, &known.profile).await?;
@@ -449,36 +454,63 @@ impl Account {
         let done = sqlx::query_as(done).bind(id).bind(&sites).bind(way);
         let done: Option<Row> = done.fetch_optional(&self.books.pool).await?;
         self.emit(AiEvent::WebsitesChanged);
-        self.answer_sign_ins(&sites, &Answer::AllowOnce).await?;
+        let asked = lock(&self.signing_in).remove(&id);
+        self.signed_in(&sites, asked).await?;
         Ok(done.ok_or(WebsiteError::NotFound)?.shown())
     }
 
-    /// The same sign-in is enough for everything that waits for it, so nobody is asked twice.
-    pub async fn answer_sign_ins(self: &Arc<Self>, sites: &[String], answer: &Answer) -> Result<()> {
-        let answer = serde_json::to_value(answer).context("an answer can't be written")?;
-        for call in self.books.waiting_sign_ins(sites).await? {
-            if let Some(conversation) = self.books.answer_call(call, &answer).await? {
+    /// One sign-in is enough for everything that waits for it. `asked` is the call whose question they said yes to, and
+    /// the others that they wanted themselves go on with it. What something from outside is the reason for asks for
+    /// itself, because they may not have seen that it waits, but they don't have to sign in for it again.
+    async fn signed_in(self: &Arc<Self>, sites: &[String], asked: Option<Uuid>) -> Result<()> {
+        let yes = serde_json::to_value(Answer::AllowOnce).context("an answer can't be written")?;
+        let names: Vec<String> = sites.iter().map(|site| hub_sites::readable(site)).collect();
+        for call in self.books.waiting_sign_ins().await? {
+            let (is_asked, wanted) = (Some(call.id) == asked, call.wanted.as_deref().and_then(complete));
+            let is_here = match call.site.is_empty() {
+                true => wanted.and_then(|address| hub_sites::site(&address)).is_some_and(|site| sites.contains(&site)),
+                false => names.contains(&call.site),
+            };
+            let conversation = match (is_asked || is_here, is_asked || !call.from_outside) {
+                (false, _) => None,
+                (true, true) => self.books.answer_call(call.id, &yes).await?,
+                (true, false) => self.books.ask_anew(call.id).await?,
+            };
+            if let Some(conversation) = conversation {
                 self.nudge(conversation);
             }
         }
         Ok(())
     }
 
-    /// The person has said which website a call is about that did not know it.
-    pub async fn sign_in_for(&self, call: Uuid, website: &Website) -> Result<()> {
-        let Some(waits) = self.books.call(call).await?.and_then(|call| call.waits_for) else { return Ok(()) };
-        if let WaitsFor::SignIn(sign_in) = waits
+    /// The person does not want to sign in there now, and is not asked again for each thing that waits for it.
+    pub async fn stay_out(self: &Arc<Self>, site: &str, answer: &Answer) -> Result<()> {
+        let answer = serde_json::to_value(answer).context("an answer can't be written")?;
+        for call in self.books.waiting_sign_ins().await?.into_iter().filter(|call| call.site == site) {
+            if let Some(conversation) = self.books.answer_call(call.id, &answer).await? {
+                self.nudge(conversation);
+            }
+        }
+        Ok(())
+    }
+
+    /// The person signs in for this call. If it did not know which website it is about, they have said it now.
+    async fn signs_in_for(&self, call: Uuid, website: &Website, address: &str) -> Result<()> {
+        lock(&self.signing_in).insert(website.id, call);
+        let waits_for = self.books.call(call).await?.and_then(|call| call.waits_for);
+        if let Some(WaitsFor::SignIn(sign_in)) = waits_for
             && sign_in.site.is_empty()
         {
-            let (site, address) = (website.site.clone(), website.address.clone());
-            let waits = WaitsFor::SignIn(Box::new(SignIn { site, address, ..*sign_in }));
-            self.books.call_waits(call, &waits).await?;
+            let (site, address) = (website.site.clone(), address.to_owned());
+            let waits_for = WaitsFor::SignIn(Box::new(SignIn { site, address, ..*sign_in }));
+            self.books.call_waits(call, &waits_for).await?;
         }
         Ok(())
     }
 
     /// The person has closed the window without signing in. Whatever was there before stays.
     pub async fn cancel_sign_in(&self, id: Uuid) -> Result<()> {
+        lock(&self.signing_in).remove(&id);
         if self.website(id).await?.signed_in_at.is_none() {
             return self.forget_website(id).await;
         }

@@ -2,11 +2,10 @@
 //! templates and automatic replies.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, AnyView, App, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{Part, Section, go_to_and, go_to_part, keep_in};
 use hub_client::protocol::mail::MailboxState;
-use hub_ui::{Button, Card, Icon, Segmented, motion::Appears, page, row};
-use hub_views::mail::service;
+use hub_ui::{Button, Card, Icon, Segmented, empty_page, intro, motion::Appears, page, row};
 
 use crate::{
     ENVELOPE, MAIL,
@@ -59,6 +58,11 @@ impl Topic {
     }
 }
 
+/// What a part of the page is for, with what adds something to it at the other end.
+pub fn head(words: impl Into<SharedString>, action: Option<Button>, cx: &App) -> Div {
+    div().flex().items_center().gap(px(16.)).child(intro(words, cx).flex_1().min_w_0()).children(action)
+}
+
 pub struct Settings {
     topic: Topic,
     post: Entity<Post>,
@@ -105,7 +109,14 @@ impl Settings {
     }
 
     fn mailboxes(&self, cx: &Context<Self>) -> AnyElement {
-        let mailboxes = self.post.read(cx).mailboxes.show(cx, |all| {
+        let add =
+            || Button::new("add", "Add mailbox").icon(Icon::Add).on_click(|_, window, cx| add_mailbox(window, cx));
+        self.post.read(cx).mailboxes.show(cx, |all| {
+            if all.is_empty() {
+                let words = "Add your email account to read and write your email here.";
+                let empty = empty_page(ENVELOPE, "No mailboxes", words, cx);
+                return empty.child(div().mt(px(16.)).child(add())).into_any_element();
+            }
             let rows = all.iter().enumerate().map(|(index, mailbox)| {
                 let id = mailbox.id;
                 let open = Button::new(("mailbox", index), "Open").on_click(move |_, window, cx| {
@@ -115,14 +126,13 @@ impl Settings {
                 let words = match &mailbox.state {
                     MailboxState::SignIn { .. } => "Sign in again to continue syncing",
                     MailboxState::Trouble { .. } => "Can't sync right now",
-                    MailboxState::Current | MailboxState::Fetching { .. } => service(mailbox),
+                    MailboxState::Current | MailboxState::Fetching { .. } => &mailbox.service.name,
                 };
                 row(front, mailbox.address.clone(), words.to_owned(), vec![open.into_any_element()], index == 0, cx)
             });
-            Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
-        });
-        let add = Button::new("add", "Add mailbox").icon(Icon::Add).on_click(|_, window, cx| add_mailbox(window, cx));
-        div().flex().flex_col().gap(px(12.)).child(mailboxes).child(div().flex().child(add)).into_any_element()
+            let rows = Card::new().flush().children(rows.collect::<Vec<_>>());
+            div().flex().flex_col().gap(px(12.)).child(rows).child(div().flex().child(add())).into_any_element()
+        })
     }
 }
 

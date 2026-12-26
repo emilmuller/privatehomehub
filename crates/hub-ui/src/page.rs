@@ -157,6 +157,35 @@ pub fn offer(
         .child(div().flex().flex_none().gap(px(8.)).children(buttons))
 }
 
+/// A line in a card under the [`row`] that it belongs to, such as one of the things that the row is about.
+pub fn row_within(
+    title: impl Into<SharedString>,
+    text: Option<SharedString>,
+    actions: Vec<AnyElement>,
+    cx: &App,
+) -> Div {
+    let style = cx.style();
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap_x(px(16.))
+        .gap_y(px(8.))
+        // As far in as the words of the row, which come after an icon.
+        .pl(CARD_EDGE + px(34.))
+        .pr(CARD_EDGE)
+        .pb(px(10.))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(200.))
+                .child(div().text_body(&style).line_clamp(2).child(title.into()))
+                .children(text.map(|text| div().text_note(&style).child(text))),
+        )
+        .child(div().flex().flex_none().items_center().gap(px(8.)).children(actions))
+}
+
 /// A row in a card: something to recognise it by, a title, a text that may need several lines in a narrow window, and
 /// what can be done with it. If that includes three dots, a right click on the row opens them too.
 pub fn row(
