@@ -201,7 +201,7 @@ pub fn about_disk(disk: &Disk) -> String {
         Some(free) => format!("{} free of {bytes}", size(free as i64)),
         None => format!("{bytes}. In use on the hub's computer. Choosing it makes it unavailable there"),
     };
-    let helps = if disk.holds_the_hub { ". The hub is on this disk, so this won't help if it fails" } else { "" };
+    let helps = if disk.holds_the_hub { ". The hub is on this disk, so this won't help if it fails." } else { "" };
     room + helps
 }
 

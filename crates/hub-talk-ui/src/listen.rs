@@ -12,7 +12,10 @@ use gpui_kit::{App, Context, Entity, Global, SharedString, Task, WeakEntity};
 use hub_app::{About, Account, Nudge, Says, Turns, line, nudge_all, nudges, on_change, online, own_folder, take_back};
 use hub_client::{
     Topic, Topics,
-    protocol::{Said, SaidSince, TALK},
+    protocol::{
+        Said, SaidSince, TALK,
+        notices::{Thing, ThingKind},
+    },
 };
 use hub_written::in_short;
 use jiff::Timestamp;
@@ -30,6 +33,7 @@ pub struct Listener {
     section: &'static str,
     /// What people call one of them, such as “photo”.
     name: &'static str,
+    kind: ThingKind,
     open: fn(Uuid, &mut App),
     /// This person knows what was said until then. It is the time of the hub.
     until: Option<Timestamp>,
@@ -42,10 +46,11 @@ impl Listener {
         about: Topics,
         section: &'static str,
         name: &'static str,
+        kind: ThingKind,
         open: fn(Uuid, &mut App),
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self { about, section, name, open, until: None, asks: Turns::new(Self::ask) };
+        let mut this = Self { about, section, name, kind, open, until: None, asks: Turns::new(Self::ask) };
         this.until = this.file(cx).and_then(|file| fs::read_to_string(file).ok()?.trim().parse().ok());
         this.asks.take(cx);
         on_change(cx, &[TALK], |this, cx| this.asks.take(cx));
@@ -122,6 +127,7 @@ impl Listener {
                 },
                 open: Rc::new(move |cx| open(thing, cx)),
                 or: None,
+                thing: Some(Thing::new(self.kind, thing)),
             });
         }
         news.reverse();

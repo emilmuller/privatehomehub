@@ -13,16 +13,15 @@ use hub_client::{
     protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig, Role},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, DetailRows, Details, Field, Icon, Kind, Notice, Segmented, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, in_order, motion::Appears, open_dialog, page, page_width, paper,
-    progress_ring, pt, region, row, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, Field, FormGroup, FormOption, Icon, Kind, LineAbove,
+    Notice, Segmented, StyledText, Sure, Tone, close_dialog, dialog_buttons, dialog_content, form_block, heading,
+    in_order, motion::Appears, open_dialog, page, page_width, paper, progress_ring, pt, region, row, smooth,
 };
 use hub_views::backups::{
     self, Sign, Station, Verdict,
     services::{SERVICES, Service},
 };
 use jiff::ZonedDateTime;
-use uuid::Uuid;
 
 use crate::restore_points::RestorePoints;
 
@@ -46,8 +45,6 @@ struct BackupsPage {
     /// Shown only after it was asked for.
     key: Option<SharedString>,
     copied: bool,
-    /// The one somebody wants to stop using, until they are sure.
-    leaving: Option<Uuid>,
     trouble: Option<SharedString>,
     restore_points: Entity<RestorePoints>,
 }
@@ -78,7 +75,6 @@ impl BackupsPage {
             offers: Loaded::Loading,
             key: None,
             copied: false,
-            leaving: None,
             trouble: None,
             restore_points: cx.new(|cx| RestorePoints::new(window, cx)),
         }
@@ -185,8 +181,8 @@ impl BackupsPage {
                 .child(div().text_caption(&style).child(format!("{:.0} %", (share * 100.).floor())))
         });
         let words = div()
-            .child(div().text_subtitle(&style).child(place.title))
-            .child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(place.text))
+            .child(div().text_strong(&style).child(place.title))
+            .child(div().text_note(&style).child(place.text))
             .children(progress);
         let action = action.map(|action| div().flex().flex_none().child(action));
         div()
@@ -270,44 +266,21 @@ impl BackupsPage {
         let c = &style.colors;
         let id = backup.id;
         let state = &backup.state;
-        if self.leaving == Some(id) {
-            let actions = vec![
-                Button::new("leave", "Stop backup")
-                    .primary()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.leaving = None;
-                        this.call(cx, async move |session| session.remove_backup(id).await, |_, ()| {});
-                    }))
-                    .into_any_element(),
-                Button::cancel("stay")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.leaving = None;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            ];
-            let text = "Existing backup files aren't deleted, and the recovery key still opens them.";
-            return row(
-                Icon::Warning.size(px(20.)).text_color(c.waiting_text),
-                format!("Stop backing up to {}?", backup.name),
-                text,
-                actions,
-                first,
-                cx,
-            )
-            .into_any_element();
-        }
         let text = backups::state(backup, &ZonedDateTime::now(), region());
         let front = match (&state.problem, running) {
             (Some(_), _) => Icon::Warning.size(px(20.)).text_color(c.critical).into_any_element(),
             (_, true) => progress_ring(("copying", id.as_u128() as usize), px(20.), cx).into_any_element(),
             _ => Icon::Success.size(px(20.)).text_color(c.text_secondary).into_any_element(),
         };
+        let title = format!("Stop backing up to {}?", backup.name);
         let more = Button::icon_only(("remove", id.as_u128() as usize), Icon::Delete, "Remove backup")
             .kind(Kind::Subtle)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.leaving = Some(id);
-                cx.notify();
+            .on_click(cx.listener(move |_, _, window, cx| {
+                let words = "Existing backup files aren't deleted, and the recovery key still opens them.";
+                let then = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                    this.call(cx, async move |session| session.remove_backup(id).await, |_, ()| {});
+                };
+                Sure::lose(title.clone(), words, "Stop backup", Sure::then(then, window, cx), window, cx);
             }));
         row(front, format!("{}, {}", backup.name, backup.place), text, vec![more.into_any_element()], first, cx)
             .into_any_element()
@@ -317,25 +290,20 @@ impl BackupsPage {
         if overview.backups.is_empty() {
             return None;
         }
-        let style = cx.style();
         let running = overview.running;
         let head = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .px(px(20.))
-            .pt(px(16.))
-            .pb(px(6.))
-            .child(div().flex_1().text_subtitle(&style).child("Backups"))
+            .child(heading("Backups", "", cx).flex_1())
             .child(
                 Button::new("another-disk", "Add disk")
-                    .kind(Kind::Subtle)
                     .icon(Icon::Disk)
                     .on_click(cx.listener(|this, _, window, cx| this.choose_disk(window, cx))),
             )
             .child(
                 Button::new("another-service", "Add cloud service")
-                    .kind(Kind::Subtle)
                     .icon(Icon::Cloud)
                     .on_click(cx.listener(|this, _, window, cx| this.choose_service(window, cx))),
             )
@@ -349,7 +317,8 @@ impl BackupsPage {
         let rows = in_order("backups", px(0.), rows);
         let about = backups::about_backups(overview).into_iter();
         let details = about.fold(DetailRows::new(), |rows, (name, words)| rows.lines(name, [words]));
-        Some(Card::new().flush().child(head).child(rows).child(Details::new("details", details)).into_any_element())
+        let card = Card::new().flush().child(rows).child(Details::new("details", details));
+        Some(div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(head).child(card).into_any_element())
     }
 
     /// What happens to every file, wherever it is.
@@ -394,19 +363,9 @@ impl BackupsPage {
                 })))
             }
         };
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .child(Icon::Key.size(px(20.)).text_color(c.accent_text))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_subtitle(&style).child("Recovery key"))
-                    .child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(words)),
-            )
-            .children(button);
+        let icon = Icon::Key.size(px(20.)).text_color(c.text_secondary);
+        let actions = button.into_iter().map(|button| button.into_any_element()).collect();
+        let head = row(icon, "Recovery key", words, actions, true, cx);
         let key = self.key.clone().map(|key| {
             let groups: Vec<SharedString> = key.split('-').map(|group| group.to_owned().into()).collect();
             let group = |group: SharedString| {
@@ -427,7 +386,9 @@ impl BackupsPage {
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .pt(px(8.))
+                .px(CARD_EDGE)
+                .py(px(14.))
+                .line_above(&style)
                 .child(div().flex().flex_wrap().max_w(px(530.)).gap(px(8.)).children(groups.into_iter().map(group)))
                 .child(
                     div()
@@ -446,7 +407,7 @@ impl BackupsPage {
                         .child(div().text_caption(&style).child("Keep it on paper, not in an email or in the cloud.")),
                 )
         });
-        Card::new().child(head).children(key).into_any_element()
+        Card::new().flush().child(head).children(key).into_any_element()
     }
 }
 
@@ -481,10 +442,7 @@ impl Render for BackupsPage {
                     .child(icon.size(px(20.)).text_color(color)),
             )
             .child(
-                div()
-                    .min_w_0()
-                    .child(div().text_title(&style).child(title))
-                    .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text)),
+                div().min_w_0().child(div().text_title(&style).child(title)).child(div().text_note(&style).child(text)),
             )
             .appears("verdict");
         let lost = overview.lost > 0;
@@ -602,16 +560,7 @@ impl Render for HomeForm {
         let style = cx.style();
         let c = style.colors.clone();
         let choice = |n: usize, icon: Icon, title: &'static str, text: &'static str| {
-            option(("home", n), false, &style)
-                .child(icon.size(px(20.)).text_color(c.text_secondary))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_strong(&style).child(title))
-                        .child(div().text_caption(&style).child(text)),
-                )
-                .child(Icon::ChevronRight.size(px(16.)).text_color(c.text_tertiary))
+            FormOption::new(("home", n), title).text(text).icon(icon, cx)
         };
         let now = self.now;
         let disk = choice(1, Icon::Disk, "Another disk", "A larger disk or a network drive").on_click(cx.listener(
@@ -650,7 +599,7 @@ impl Render for HomeForm {
                 "This moves all photos, videos and files, including those in chats. You can keep using them during \
                  the move. They're always stored encrypted.",
             ))
-            .child(div().flex().flex_col().gap(px(8.)).children(home).child(disk).child(service))
+            .child(FormGroup::new().children(home).child(disk).child(service))
             .children(self.busy.then(|| progress_ring("coming-home", px(20.), cx)))
             .child(smooth("trouble").in_gap(px(8.)).children(
                 self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words)),
@@ -732,53 +681,23 @@ impl DiskForm {
     }
 }
 
-/// Something to pick from a list in a dialog.
-fn option(id: (&'static str, usize), chosen: bool, style: &hub_ui::Style) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let c = &style.colors;
-    div()
-        .id(id)
-        .role(gpui_kit::Role::RadioButton)
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(14.))
-        .px(px(16.))
-        .py(px(12.))
-        .rounded(style.metrics.card_radius)
-        .border_1()
-        .border_color(if chosen { c.accent } else { c.control_border })
-        .bg(if chosen { c.selected } else { c.control })
-        .when(!chosen, |this| this.hover(|this| this.bg(c.control_hover)))
-}
-
 impl DiskForm {
     /// Not everything is a disk of its own: a drive in the network, for example, or a folder another program copies.
-    fn other_folder(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let c = style.colors.clone();
-        let chosen = self.chosen == Some(Spot::Folder);
-        let row = option(("other-folder", 0), chosen, &style)
+    /// Its path is asked for once it is chosen.
+    fn other_folder(&self, cx: &mut Context<Self>) -> (FormOption, Option<Field>) {
+        let is_chosen = self.chosen == Some(Spot::Folder);
+        let option = FormOption::new("other-folder", "Other folder")
+            .text("Such as a network drive or a synced folder")
+            .icon(Icon::Folder, cx)
+            .chosen(is_chosen)
             .on_click(cx.listener(|this, _, window, cx| {
                 if this.chosen != Some(Spot::Folder) {
                     this.chosen = Some(Spot::Folder);
                     window.focus(&this.folder.focus_handle(cx), cx);
                     cx.notify();
                 }
-            }))
-            .child(Icon::Folder.size(px(20.)).text_color(c.text_secondary))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_strong(&style).child("Other folder"))
-                    .child(div().text_caption(&style).child("Such as a network drive or a synced folder")),
-            );
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(row)
-            .when(chosen, |this| this.child(Field::new(&self.folder, "Full path on the hub's computer")))
+            }));
+        (option, is_chosen.then(|| Field::new(&self.folder, "Full path on the hub's computer")))
     }
 }
 
@@ -806,49 +725,30 @@ impl Render for DiskForm {
                 // There, the files are already.
                 let others = disks.iter().enumerate().filter(|(_, disk)| !is_home || !disk.holds_the_hub);
                 let rows = others.map(|(index, disk)| {
-                    let text = backups::about_disk(disk);
-                    option(("disk", index), self.chosen == Some(Spot::Disk(index)), &style)
+                    let warning = disk.holds_the_hub.then(|| Icon::Warning.size(px(16.)).text_color(c.waiting_text));
+                    FormOption::new(("disk", index), disk.name.clone())
+                        .text(backups::about_disk(disk))
+                        .icon(Icon::Disk, cx)
+                        .chosen(self.chosen == Some(Spot::Disk(index)))
+                        .children(warning)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.chosen = Some(Spot::Disk(index));
                             cx.notify();
                         }))
-                        .child(Icon::Disk.size(px(20.)).text_color(c.text_secondary))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().text_strong(&style).child(disk.name.clone()))
-                                .child(div().text_caption(&style).child(text)),
-                        )
-                        .when(disk.holds_the_hub, |this| {
-                            this.child(Icon::Warning.size(px(16.)).text_color(c.waiting_text))
-                        })
                 });
                 let rows: Vec<_> = rows.collect();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .children(rows)
-                    .when(only_home, |this| {
-                        this.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(10.))
-                                .pt(px(6.))
-                                .child(progress_ring("waiting", px(16.), cx))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_body(&style)
-                                        .text_color(c.text_secondary)
-                                        .child("Connect a USB disk to the hub's computer to see it here."),
-                                ),
-                        )
-                    })
-                    .into_any_element()
+                let waiting = only_home.then(|| {
+                    let words = "Connect a USB disk to the hub's computer to see it here.";
+                    form_block()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(progress_ring("waiting", px(16.), cx))
+                        .child(div().flex_1().min_w_0().text_body(&style).text_color(c.text_secondary).child(words))
+                });
+                let (other, path) = self.other_folder(cx);
+                let choices = FormGroup::new().children(rows).children(waiting).child(other).children(path);
+                choices.into_any_element()
             }
         };
         div()
@@ -856,7 +756,7 @@ impl Render for DiskForm {
             .flex_col()
             .gap(px(16.))
             .child(div().text_body(&style).text_color(c.text_secondary).child(words))
-            .child(div().flex().flex_col().gap(px(8.)).child(list).child(self.other_folder(cx)))
+            .child(list)
             .child(smooth("trouble").in_gap(px(8.)).children(
                 self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Can't use this location").text(words)),
             ))
@@ -956,45 +856,18 @@ impl ServiceForm {
             .enumerate()
             .map(|(index, (service, offer))| {
                 let (back, price) = (backups::price_of_restoring(&offer), backups::price(&offer));
-                let (name, frozen, costs) = (offer.name.clone(), offer.frozen, offer.per_month > 0.0);
-                option(("offer", index), false, &style)
+                let (name, costs) = (offer.name.clone(), offer.per_month > 0.0);
+                let price = div()
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .items_end()
+                    .child(div().text_strong(&style).child(price))
+                    .when(costs, |this| this.child(div().text_caption(&style).child("a month")));
+                FormOption::new(("offer", index), name)
+                    .text(format!("{} {back}", service.about))
+                    .child(price)
                     .on_click(cx.listener(move |this, _, window, cx| this.choose(service, offer.clone(), window, cx)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(div().text_strong(&style).child(name))
-                                    .when(frozen, |this| {
-                                        this.child(
-                                            div()
-                                                .px(px(8.))
-                                                .rounded_full()
-                                                .bg(c.selected)
-                                                .text_caption(&style)
-                                                .text_color(c.accent_text)
-                                                .child("Archive storage"),
-                                        )
-                                    }),
-                            )
-                            .child(div().text_caption(&style).child(format!("{} {back}", service.about))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .flex_col()
-                            .items_end()
-                            .child(div().text_subtitle(&style).child(price))
-                            .when(costs, |this| this.child(div().text_caption(&style).child("a month"))),
-                    )
             })
             .collect();
         div()
@@ -1012,7 +885,7 @@ impl ServiceForm {
                     let _ = this.update(cx, |this, cx| this.ask(index, cx));
                 }),
             ))
-            .child(dialog_content(div().flex().flex_col().gap(px(8.)).children(rows), window, cx))
+            .child(dialog_content(FormGroup::new().children(rows), window, cx))
             .into_any_element()
     }
 }
@@ -1026,7 +899,7 @@ impl Render for ServiceForm {
             let field = Field::new(field, question.label).disabled(self.busy);
             if question.secret { field.password() } else { field }
         });
-        let fields = div().flex().flex_col().gap(px(14.)).children(fields.collect::<Vec<_>>());
+        let fields = FormGroup::new().children(fields.collect::<Vec<_>>());
         div()
             .flex()
             .flex_col()

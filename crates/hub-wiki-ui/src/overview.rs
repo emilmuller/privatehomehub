@@ -11,8 +11,8 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiQuestion},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, page_column,
-    row, screen, smooth,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, Tone, Toolbar, empty_page, intro,
+    page_column, row, screen, section, smooth,
 };
 use hub_views::wiki::subjects::Subject;
 use uuid::Uuid;
@@ -121,7 +121,11 @@ impl Overview {
         if rows.is_empty() {
             return None;
         }
-        Some(part("Needs review", Some("Your answers are added to the wiki."), Card::new().flush().children(rows), cx))
+        Some(
+            section("Needs review", "Your answers are added to the wiki.", cx)
+                .child(Card::new().flush().children(rows))
+                .into_any_element(),
+        )
     }
 
     fn conflicts(&self, subjects: &[Subject], cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -197,36 +201,10 @@ fn place(of: Audience, page: Option<&str>, cx: &App) -> SharedString {
     }
 }
 
-fn part(title: &'static str, about: Option<&'static str>, content: impl IntoElement, cx: &App) -> AnyElement {
-    let style = cx.style();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .child(
-            div()
-                .child(div().text_subtitle(&style).child(title))
-                .children(about.map(|about| div().text_caption(&style).child(about))),
-        )
-        .child(content)
-        .into_any_element()
-}
-
 fn empty(cx: &App) -> AnyElement {
-    let style = cx.style();
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(8.))
-        .py(px(70.))
-        .child(Icon::Book.size(px(44.)).text_color(style.colors.accent_text))
-        .child(div().pt(px(6.)).text_title(&style).child("No pages yet"))
-        .child(div().max_w(px(420.)).text_center().text_body(&style).text_color(style.colors.text_secondary).child(
-            "Your assistant writes pages about what comes up in chats, mail and files, and links every fact to its \
-                 source. You can also write pages yourself.",
-        ))
-        .into_any_element()
+    let words = "Your assistant writes pages about what comes up in chats, mail and files, and links every fact to its \
+                 source. You can also write pages yourself.";
+    empty_page(Icon::Book, "No pages yet", words, cx).into_any_element()
 }
 
 impl Render for Overview {
@@ -235,29 +213,27 @@ impl Render for Overview {
         let subjects = self.pages.read(cx).subjects();
         let is_there = self.pages.read(cx).loaded().ready().is_some();
         let body = if is_there {
-            let mut parts = Vec::new();
-            parts.extend(self.review(&subjects, cx));
-            if subjects.is_empty() {
-                parts.push(empty(cx));
+            let mut parts: Vec<_> = self.review(&subjects, cx).into_iter().collect();
+            if subjects.is_empty() && parts.is_empty() && trouble.is_none() {
+                return screen(Toolbar::new("Overview").inner(), empty(cx), cx).into_any_element();
             }
             if !subjects.is_empty() {
-                parts.push(part("Activity", None, self.activity.clone(), cx));
+                parts.push(section("Activity", "", cx).child(self.activity.clone()).into_any_element());
             }
-            div().flex().flex_col().gap(px(30.)).children(parts).into_any_element()
+            div().flex().flex_col().gap(px(16.)).children(parts).into_any_element()
         } else {
             self.pages.read(cx).loaded().show(cx, |_| div().into_any_element())
         };
-        let style = cx.style();
-        let about = (!subjects.is_empty()).then(|| {
-            div().text_body(&style).text_color(style.colors.text_secondary).child(
-                "Facts about your family and home that your assistant collects from chats, mail and files. What comes from \
-                 your own chats and files stays private until you share it.",
-            )
-        });
-        let content =
-            div().id("wiki-overview").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(48.)).child(
-                page_column().gap(px(20.)).children(about).child(smooth("trouble").children(trouble)).child(body),
-            );
-        screen(Toolbar::new("Overview").inner(), content, cx)
+        let about = "Facts about your family and home that your assistant collects from chats, mail and files. What \
+                     comes from your own chats and files stays private until you share it.";
+        let about = (!subjects.is_empty()).then(|| intro(about, cx));
+        let content = div().id("wiki-overview").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(48.)).child(
+            page_column()
+                .gap(px(20.))
+                .children(about)
+                .child(smooth("trouble").in_gap(px(20.)).children(trouble))
+                .child(body),
+        );
+        screen(Toolbar::new("Overview").inner(), content, cx).into_any_element()
     }
 }

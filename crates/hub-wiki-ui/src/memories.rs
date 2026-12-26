@@ -19,8 +19,8 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiMemo},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, StyledText, Tone,
-    Toolbar, in_order, page_column, region, screen, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, Icon, Kind, LineAbove, Notice, PAGE_EDGE, Picked, Scrolls,
+    StyledText, Sure, Tone, Toolbar, in_order, intro, page_column, region, screen, smooth,
 };
 use hub_views::wiki::{memory, quote};
 use jiff::ZonedDateTime;
@@ -208,10 +208,10 @@ impl Memories {
             .flex()
             .items_center()
             .gap(px(8.))
-            .pl(px(20.))
-            .pr(px(10.))
+            .pl(CARD_EDGE)
+            .pr(px(6.))
             .py(px(10.))
-            .when(!is_first, |this| this.border_t_1().border_color(c.divider))
+            .when(!is_first, |this| this.line_above(&style))
             .child(
                 div()
                     .flex_1()
@@ -234,10 +234,13 @@ impl Memories {
             )
             .children(origin)
             .children(share)
-            .child(
-                Button::icon_only(("remove", id.as_u64_pair().1), Icon::Delete, "Delete memory")
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove(of, id, cx))),
-            )
+            .child(Button::icon_only(("remove", id.as_u64_pair().1), Icon::Delete, "Delete memory").on_click(
+                cx.listener(move |_, _, window, cx| {
+                    let words = "The assistant won't know this any more. You can't undo this.";
+                    let then = Sure::then(move |this: &mut Self, _, cx| this.remove(of, id, cx), window, cx);
+                    Sure::lose("Delete this memory?", words, "Delete", then, window, cx);
+                }),
+            ))
             .into_any_element()
     }
 
@@ -343,9 +346,9 @@ impl Render for Memories {
             .child(
                 page_column()
                     .gap(px(16.))
-                    .child(div().text_body(&style).text_color(style.colors.text_secondary).child(about))
+                    .child(intro(about, cx))
                     .child(new)
-                    .child(smooth("trouble").children(trouble))
+                    .child(smooth("trouble").in_gap(px(16.)).children(trouble))
                     .child(div().flex().child(parts))
                     .child(list),
             );

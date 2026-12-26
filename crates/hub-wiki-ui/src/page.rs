@@ -228,15 +228,7 @@ impl WikiPages {
         let leave = move |cx: &mut App| {
             let _ = there.update(cx, |_, window, cx| this.update(cx, |this, cx| then(this, window, cx)));
         };
-        Sure::ask(
-            "Discard changes?",
-            "Your changes to this page haven't been saved.",
-            "Discard",
-            "Keep editing",
-            leave,
-            window,
-            cx,
-        );
+        Sure::lose("Discard changes?", "Your changes to this page haven't been saved.", "Discard", leave, window, cx);
     }
 
     fn show(&mut self, here: Here, window: &mut Window, cx: &mut Context<Self>) {

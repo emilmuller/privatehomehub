@@ -4,13 +4,15 @@ use hub_protocol::Who;
 use hub_words::listed;
 use uuid::Uuid;
 
-/// Everybody who sees it, in as few words as there is room for beside a time.
-pub fn homes_that_see(names: &[String]) -> String {
+/// Everybody who sees it, in as few words as there is room for beside a time. `group` is what those at home are called if
+/// that is not everyone.
+pub fn homes_that_see(group: Option<&str>, names: &[String]) -> String {
+    let here = group.unwrap_or("My home");
     match names {
-        [] => "Only my home".into(),
-        [one] => format!("My home and {one}"),
-        [one, other] => format!("My home, {one} and {other}"),
-        [one, rest @ ..] => format!("My home, {one} and {} more", rest.len()),
+        [] => group.unwrap_or("Only my home").into(),
+        [one] => format!("{here} and {one}"),
+        [one, other] => format!("{here}, {one} and {other}"),
+        [one, rest @ ..] => format!("{here}, {one} and {} more", rest.len()),
     }
 }
 
@@ -63,9 +65,12 @@ mod tests {
 
     #[test]
     fn many_homes_are_counted() {
-        let names = |names: &[&str]| homes_that_see(&names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>());
+        let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        let names = |names: &[&str]| homes_that_see(None, &owned(names));
         assert_eq!(names(&[]), "Only my home");
         assert_eq!(names(&["The Hansens"]), "My home and The Hansens");
         assert_eq!(names(&["The Hansens", "Grandma", "Eva"]), "My home, The Hansens and 2 more");
+        assert_eq!(homes_that_see(Some("Parents"), &[]), "Parents");
+        assert_eq!(homes_that_see(Some("Parents"), &owned(&["Grandma"])), "Parents and Grandma");
     }
 }

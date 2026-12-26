@@ -9,8 +9,8 @@ use hub_client::{
     protocol::sources::{ChangeSource, NewSource, Service, Source, SourceState},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, in_order, menu, open_dialog, progress_ring, row, smooth, switch,
+    ActiveStyle, Button, Card, Field, FormGroup, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog,
+    dialog_buttons, dialog_content, in_order, menu, open_dialog, progress_ring, row, smooth, switch,
 };
 use uuid::Uuid;
 
@@ -243,27 +243,14 @@ impl Render for Form {
         let address = Field::new(&self.address, "Address of Immich")
             .hint("The same address you use in a browser. Your hub must be able to reach it.")
             .disabled(self.busy);
-        let stay = div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_strong(&style).child("Import new photos automatically"))
-                    .child(
-                        div()
-                            .text_caption(&style)
-                            .child("Checks every few minutes. If this is off, photos are imported once."),
-                    ),
-            )
-            .child(switch("stay", "", self.stay_connected, cx, move |on, _, cx| {
-                this.update(cx, |this, cx| {
-                    this.stay_connected = on;
-                    cx.notify();
-                });
-            }));
+        let stay = switch("stay", "Import new photos automatically", self.stay_connected, cx, move |on, _, cx| {
+            this.update(cx, |this, cx| {
+                this.stay_connected = on;
+                cx.notify();
+            });
+        });
+        let stay =
+            FormGroup::new().child(stay).note("Checks every few minutes. If this is off, photos are imported once.");
         let is_new = self.again.is_none();
         let where_it_is = self
             .again
@@ -274,9 +261,12 @@ impl Render for Form {
             .flex_col()
             .gap(px(16.))
             .children(where_it_is)
-            .when(is_new, |this| this.child(address))
             .child(steps(&STEPS, cx))
-            .child(Field::new(&self.key, "API key").password().disabled(self.busy))
+            .child(
+                FormGroup::new()
+                    .when(is_new, |this| this.child(address))
+                    .child(Field::new(&self.key, "API key").password().disabled(self.busy)),
+            )
             .when(is_new, |this| this.child(stay));
         div()
             .flex()

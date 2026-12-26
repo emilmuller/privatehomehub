@@ -80,8 +80,8 @@ pub use names::{
     split_name,
 };
 pub use place::{
-    AllowWeather, ChangePlace, FindPlaces, Location, MapArea, MapPlace, NewHubName, NewPlace, Outside, PhotosThere,
-    SavePlace, SavedPlace, StartByItself, Weather,
+    AllowWeather, ChangePlace, FindPlaces, Location, MOST_CLOCKS, MapArea, MapPlace, NewHubName, NewPlace, Outside,
+    PhotosThere, PlaceShown, SavePlace, SavedPlace, ShowPlace, ShownIn, StartByItself, Weather,
 };
 pub use posts::*;
 pub use problem::{Problem, ProblemCode};

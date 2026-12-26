@@ -239,6 +239,7 @@ async fn whoever_leaves_a_group_sees_nothing_of_it_at_once() {
         latitude: 55.7,
         longitude: 12.6,
         icon: None,
+        country: None,
     };
     leo.save_place(&SavePlace { audience: of, place: spot }).await.unwrap();
     assert_eq!(emil.saved_places().await.unwrap().len(), 1);

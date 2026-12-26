@@ -202,7 +202,7 @@ impl Explorer {
 
     fn at(here: Where, window: &mut Window, cx: &mut Context<Self>) -> Self {
         keys::init(cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search your files"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.search_soon(window, cx),
             InputEvent::PressEnter { .. } => window.focus(&this.focus, cx),

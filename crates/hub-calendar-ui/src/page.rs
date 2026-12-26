@@ -14,8 +14,8 @@ use gpui_kit::{
     SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{
-    Account, Loaded, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change, on_change,
-    online, own_folder,
+    Account, Loaded, PLACE_TOPICS, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change,
+    on_change, online, own_folder,
 };
 use hub_client::protocol::{
     Audience, Person,
@@ -43,7 +43,7 @@ use uuid::Uuid;
 
 use crate::{
     CALENDAR, TOPICS,
-    details::{self, Details, source_of},
+    details::{self, Details, Which, source_of},
     drag::Landing,
     editor::Editor,
     inviting, layout,
@@ -402,7 +402,7 @@ impl CalendarPage {
             |this: &mut Self| &mut this.forecast,
             |session| async move { session.forecast(None).await },
         );
-        on_change(cx, &["world_places"], |this, cx| this.load_elsewhere(cx));
+        on_change(cx, PLACE_TOPICS, |this, cx| this.load_elsewhere(cx));
         on_change(cx, TOPICS, |this, cx| {
             this.load(cx);
             this.load_calendars(cx);
@@ -734,9 +734,13 @@ impl CalendarPage {
                 Do::ShowDay => this.open_day(this.zone.to_datetime(occurrence.starts_at).date(), cx),
                 Do::AddToDo(source) => add_to_do(source.clone(), occurrence.title.clone(), window, cx),
                 Do::Delete if occurrence.original.is_some() => {
-                    Details::open_to_delete(occurrence.clone(), this.known(), window, cx);
+                    let gone = occurrence.clone();
+                    let then = move |this: &mut Self, scope, _: &mut Window, cx: &mut Context<Self>| {
+                        this.delete(&gone, scope, cx);
+                    };
+                    details::ask_which(&occurrence.title, Which::Delete, then, window, cx);
                 }
-                Do::Delete => this.delete(&occurrence, cx),
+                Do::Delete => this.delete(&occurrence, Scope::All, cx),
             });
         };
         open_menu(at, options, pick, window, cx);
@@ -762,7 +766,7 @@ impl CalendarPage {
         open_menu(at, options, pick, window, cx);
     }
 
-    fn delete(&mut self, occurrence: &Occurrence, cx: &mut Context<Self>) {
+    fn delete(&mut self, occurrence: &Occurrence, scope: Scope, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let done = move |answer: Result<(), SharedString>, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
@@ -770,7 +774,7 @@ impl CalendarPage {
                 cx.notify();
             });
         };
-        delete(occurrence, Scope::All, done, cx);
+        delete(occurrence, scope, done, cx);
     }
 
     /// Moves an event to another day or time, as if it had been edited.
@@ -786,7 +790,12 @@ impl CalendarPage {
         if moved.to_move.is_some() {
             self.move_task(moved, when, cx);
         } else if moved.original.is_some() {
-            details::ask_which_to_move(moved.clone(), when, cx.weak_entity(), window, cx);
+            let (moved, to) = (moved.clone(), when.clone());
+            let title = moved.title.clone();
+            let then = move |this: &mut Self, scope, _: &mut Window, cx: &mut Context<Self>| {
+                this.save_move(moved.clone(), to.clone(), scope, cx);
+            };
+            details::ask_which(&title, Which::Move(when), then, window, cx);
         } else {
             self.save_move(moved.clone(), when, Scope::All, cx);
         }

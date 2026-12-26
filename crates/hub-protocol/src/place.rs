@@ -18,6 +18,22 @@ impl Location {
     pub fn is_on_earth(&self) -> bool {
         (-90.0..=90.0).contains(&self.latitude) && (-180.0..=180.0).contains(&self.longitude)
     }
+
+    /// What people call the town in the address, such as `Jaipur` in `Jaipur, Rajasthan, India`. Streets, numbers and
+    /// codes say little about a place far away.
+    pub fn town(&self) -> String {
+        let parts: Vec<&str> = self.address.split(',').map(str::trim).filter(|part| !part.is_empty()).collect();
+        let is_name = |part: &&&str| !part.chars().any(|letter| letter.is_ascii_digit());
+        // The last one is the country, unless there is nothing else.
+        let towns = &parts[..parts.len().saturating_sub(1).max(1).min(parts.len())];
+        if let Some(town) = towns.iter().find(is_name) {
+            return (*town).to_owned();
+        }
+        // Such as `0155 Oslo`.
+        let words = towns.last().map_or("", |part| part).split_whitespace();
+        let words: Vec<&str> = words.filter(|word| !word.chars().any(|letter| letter.is_ascii_digit())).collect();
+        if words.is_empty() { self.address.trim().to_owned() } else { words.join(" ") }
+    }
 }
 
 /// What the hub knows about the weather where the home is.
@@ -89,7 +105,43 @@ pub struct SavedPlace {
     pub audience: Audience,
     #[serde(flatten)]
     pub place: NewPlace,
+    /// For whoever asks. Everyone chooses this for themselves, also for the places of everyone at home.
+    #[serde(default)]
+    pub shown_in: ShownIn,
+    /// Such as `Asia/Kolkata`. Only of one in the world clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
 }
+
+/// Where somebody sees a saved place besides the map.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShownIn {
+    /// Its time and daylight, next to the hours of their calendar.
+    pub clock: bool,
+    /// The list of the Weather app.
+    pub weather: bool,
+}
+
+impl ShownIn {
+    pub const CLOCK: Self = Self { clock: true, weather: false };
+    pub const WEATHER: Self = Self { clock: false, weather: true };
+
+    pub fn and(self, other: Self) -> Self {
+        Self { clock: self.clock || other.clock, weather: self.weather || other.weather }
+    }
+
+    pub fn without(self, other: Self) -> Self {
+        Self { clock: self.clock && !other.clock, weather: self.weather && !other.weather }
+    }
+
+    pub fn has(self, other: Self) -> bool {
+        self.and(other) == self
+    }
+}
+
+/// More do not fit next to the hours of a calendar.
+pub const MOST_CLOCKS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewPlace {
@@ -101,6 +153,9 @@ pub struct NewPlace {
     /// One emoji. Without one, it has the one that fits its name.
     #[serde(default)]
     pub icon: Option<String>,
+    /// Two letters, such as `IN`, if somebody found the place by its address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
 }
 
 /// What people can change about a place that is saved.
@@ -111,11 +166,42 @@ pub struct ChangePlace {
     pub icon: Option<String>,
 }
 
+impl NewPlace {
+    pub fn is_at(&self, location: &Location) -> bool {
+        let is_close = |one: f64, other: f64| (one - other).abs() < A_FEW_STEPS;
+        is_close(self.latitude, location.latitude) && is_close(self.longitude, location.longitude)
+    }
+
+    pub fn location(&self) -> Location {
+        let Self { address, latitude, longitude, country, .. } = self.clone();
+        Location { address, latitude, longitude, country }
+    }
+}
+
+/// In degrees. A town that somebody searches for twice is at the same spot to the last digit or so.
+const A_FEW_STEPS: f64 = 0.0002;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavePlace {
     pub audience: Audience,
     #[serde(flatten)]
     pub place: NewPlace,
+}
+
+/// A place that somebody wants to see somewhere besides the map. If it is not a saved one yet, it becomes one that only
+/// they can see.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShowPlace {
+    pub place: Location,
+    /// Where it is shown already, it stays.
+    pub shown_in: ShownIn,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlaceShown {
+    pub place: SavedPlace,
+    /// Whether it was saved just now.
+    pub is_new: bool,
 }
 
 /// What people wrote as the place of something, to find it on the map.
@@ -149,4 +235,20 @@ pub struct MapArea {
     /// In degrees of longitude.
     #[serde(default)]
     pub apart: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_the_town() {
+        let town =
+            |address: &str| Location { address: address.into(), latitude: 0., longitude: 0., country: None }.town();
+        assert_eq!(town("Jaipur, Rajasthan, India"), "Jaipur");
+        assert_eq!(town("Storgata 12, 0155 Oslo, Norway"), "Oslo");
+        assert_eq!(town("Singapore"), "Singapore");
+        assert_eq!(town("26.92, 75.79"), "26.92, 75.79");
+        assert_eq!(town(""), "");
+    }
 }
