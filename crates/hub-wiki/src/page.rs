@@ -8,7 +8,7 @@ use std::{
 use hub_index::{Audience, Key, Thing};
 use hub_protocol::{
     self as protocol,
-    wiki::{AppliesTo, WikiCard, WikiCite, WikiLine, WikiLink, WikiMention, WikiPage, WikiSource},
+    wiki::{AppliesTo, WikiCard, WikiCite, WikiLine, WikiLink, WikiMention, WikiOrigin, WikiPage, WikiSource},
     wiki_data::live_values,
 };
 use hub_words::shortened;
@@ -53,9 +53,11 @@ pub(crate) struct Cover {
     pub always: bool,
     /// When the AI goes by it, as [`AppliesTo`] writes it. Nothing if it says what is known.
     applies_to: Option<String>,
+    /// Where it was brought in from.
+    pub origin: Option<Json<WikiOrigin>>,
 }
 
-pub(crate) const COVER: &str = "folder, name, always, applies_to";
+pub(crate) const COVER: &str = "folder, name, always, applies_to, origin";
 
 impl Cover {
     pub fn new(folder: &str, name: &str) -> Self {
@@ -85,6 +87,7 @@ impl Cover {
             name: earlier(self.name, &from.name, &to.name),
             always: earlier(self.always, &from.always, &to.always),
             applies_to: earlier(self.applies_to, &from.applies_to, &to.applies_to),
+            origin: earlier(self.origin, &from.origin, &to.origin),
         }
     }
 
@@ -98,6 +101,7 @@ impl Cover {
             name: newer(self.name, &before.name, after.name),
             always: newer(self.always, &before.always, after.always),
             applies_to: newer(self.applies_to, &before.applies_to, after.applies_to),
+            origin: newer(self.origin, &before.origin, after.origin),
         }
     }
 }
@@ -185,7 +189,7 @@ pub(crate) struct Source {
     pub added_at: SqlTimestamp,
 }
 
-pub(crate) const PAGE: &str = "id, folder, name, always, applies_to, known_as, former, version, added_by";
+pub(crate) const PAGE: &str = "id, folder, name, always, applies_to, origin, known_as, former, version, added_by";
 pub(crate) const LINE: &str = "id, page, number, place, about, text, gap, by_person, by_name, private, made_in, \
                                made_at, against, check_on,
                                (select coalesce(jsonb_agg(jsonb_build_object(
@@ -418,6 +422,11 @@ impl Wiki {
         let written: Vec<Written> = shown.iter().map(written).collect();
         let linked_from = self.linking_to(&row, &cards, sight).await?;
         let links = self.leading_to(&row, &mut shown, &cards, sight).await?;
+        let files = self.files_of(id, version.map(|version| version as i32)).await?;
+        let origin = match version {
+            Some(version) => self.cover_then(id, version as i32).await?.origin,
+            None => row.cover.origin.clone(),
+        };
         Ok(WikiPage {
             version: version.unwrap_or(row.version as u32),
             text: text::write(&written, &named.iter().map(|source| source.in_words(&zone)).collect::<Vec<_>>()),
@@ -427,6 +436,8 @@ impl Wiki {
             linked_from,
             card,
             values: Vec::new(),
+            files,
+            origin: origin.map(|origin| origin.0),
         })
     }
 

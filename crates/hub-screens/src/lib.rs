@@ -11,7 +11,6 @@
 mod allowed;
 mod arrange;
 mod brings;
-mod cells;
 mod check;
 mod dates;
 mod elements;

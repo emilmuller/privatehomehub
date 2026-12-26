@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::HashMap};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, IntoElement, Pixels, Styled, div};
 use hub_app::HomePeople;
-use hub_client::protocol::wiki::WikiCard;
+use hub_client::protocol::{tables::TableCard, wiki::WikiCard};
 use hub_ui::{ActiveStyle, Avatar, Icon, Picture, fitting_icon};
 use uuid::Uuid;
 
@@ -14,13 +14,13 @@ use uuid::Uuid;
 enum Sign {
     Face(Uuid, String),
     Emoji(String),
-    Book,
+    Other(Icon),
 }
 
 impl Sign {
-    fn of(card: &WikiCard, cx: &App) -> Self {
-        if let Some(person) = HomePeople::called(&card.name, cx) {
-            return Self::Face(person, HomePeople::name(person, cx).unwrap_or(&card.name).to_owned());
+    fn of(name: &str, about: &str, other: Icon, cx: &App) -> Self {
+        if let Some(person) = HomePeople::called(name, cx) {
+            return Self::Face(person, HomePeople::name(person, cx).unwrap_or(name).to_owned());
         }
         thread_local! {
             /// Going through all emoji takes a moment, and a list asks again whenever it's drawn.
@@ -30,11 +30,11 @@ impl Sign {
             let guess = || {
                 let people: Vec<&str> = HomePeople::all(cx).iter().map(|person| person.name.as_str()).collect();
                 // The name of a teacher says nothing, but what the page is about does.
-                fitting_icon(&card.name, &people, None).or_else(|| fitting_icon(&card.about, &people, None))
+                fitting_icon(name, &people, None).or_else(|| fitting_icon(about, &people, None))
             };
-            known.entry((card.name.clone(), card.about.clone())).or_insert_with(guess).clone()
+            known.entry((name.to_owned(), about.to_owned())).or_insert_with(guess).clone()
         });
-        known.map_or(Self::Book, Self::Emoji)
+        known.map_or(Self::Other(other), Self::Emoji)
     }
 
     fn draw(self, size: Pixels, cx: &App) -> impl IntoElement + use<> {
@@ -43,12 +43,17 @@ impl Sign {
             Self::Face(person, name) => sign.child(Avatar::new(name).of(person).size(size)),
             Self::Emoji(emoji) => sign.child(Picture::new(&emoji).size(size)),
             // Its lines go up to its edges, which those of the others don't.
-            Self::Book => sign.child(Icon::Book.size(size * 0.9).text_color(cx.style().colors.accent_text)),
+            Self::Other(icon) => sign.child(icon.size(size * 0.9).text_color(cx.style().colors.accent_text)),
         }
     }
 }
 
 /// The sign of a page, for a list, for a card, and for the top of the page itself.
 pub fn sign(card: &WikiCard, size: Pixels, cx: &App) -> impl IntoElement + use<> {
-    Sign::of(card, cx).draw(size, cx)
+    Sign::of(&card.name, &card.about, Icon::Book, cx).draw(size, cx)
+}
+
+/// The same for a table.
+pub fn sign_of_table(card: &TableCard, size: Pixels, cx: &App) -> impl IntoElement + use<> {
+    Sign::of(&card.title, &card.about, Icon::Table, cx).draw(size, cx)
 }
