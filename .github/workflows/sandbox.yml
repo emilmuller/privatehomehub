@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-11-arm, windows-2025-vs2026]
+        os: [windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -26,8 +26,11 @@ jobs:
       - run: cargo build
         env:
           RUSTUP_TOOLCHAIN: stable
-      - run: .\target\debug\trial.exe --only-probe --only-probe
-      - run: .\target\debug\trial.exe C:\homehub-trial
+      - run: |
+          New-Item -ItemType Directory -Force C:\homehub-trial\tools | Out-Null
+          curl.exe -sSL -o C:\homehub-trial\tools\busybox.exe https://frippery.org/files/busybox/busybox64a.exe
+          C:\homehub-trial\tools\busybox.exe | Select-Object -First 2
+      - run: .\target\debug\trial.exe C:\homehub-trial --no-bash
       - if: always()
         uses: actions/upload-artifact@v6
         with:

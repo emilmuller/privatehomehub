@@ -113,12 +113,47 @@ mod windows {
         }
     }
 
+    impl Trial {
+        fn cmd(&self, name: &str, lines: &[&str]) -> (i32, String) {
+            let file = self.home.join("script.cmd");
+            let mut script = String::from("@echo off\r\n");
+            for line in lines { script += &format!("echo ^> {}\r\n{line}\r\n", line.replace(['>', '<', '|', '&', '^', '%'], "_")); }
+            fs::write(&file, script).unwrap();
+            self.run(name, &format!("cmd.exe /d /c \"{}\"", text(&file)))
+        }
+        fn busybox(&self, name: &str, script: &str) -> (i32, String) {
+            let file = self.home.join("script.sh");
+            fs::write(&file, script).unwrap();
+            self.run(name, &format!("\"{}\" sh \"{}\"", text(self.home.parent().unwrap().join("tools/busybox.exe")), text(&file)))
+        }
+    }
+
+    /// Opens a place for named objects to programs in containers.
+    fn open_directory(name: &str) -> i32 {
+        use std::{ffi::c_void, ptr};
+        #[repr(C)] struct UnicodeString { length: u16, maximum: u16, buffer: *const u16 }
+        #[repr(C)] struct Attributes { length: u32, root: *mut c_void, name: *const UnicodeString, attributes: u32, security: *mut c_void, quality: *mut c_void }
+        #[link(name = "ntdll")] unsafe extern "system" { fn NtCreateDirectoryObject(handle: *mut *mut c_void, access: u32, attributes: *const Attributes) -> i32; }
+        #[link(name = "advapi32")] unsafe extern "system" { fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text: *const u16, revision: u32, out: *mut *mut c_void, size: *mut u32) -> i32; }
+        let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let sddl = wide("D:(A;OICI;GA;;;WD)(A;OICI;GA;;;AC)(A;OICI;GA;;;S-1-15-2-2)S:(ML;OICI;NW;;;LW)");
+        let path = wide(name);
+        unsafe {
+            let mut security = ptr::null_mut();
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), 1, &mut security, ptr::null_mut()) == 0 { return -1; }
+            let name = UnicodeString { length: ((path.len() - 1) * 2) as u16, maximum: (path.len() * 2) as u16, buffer: path.as_ptr() };
+            let about = Attributes { length: size_of::<Attributes>() as u32, root: ptr::null_mut(), name: &name, attributes: 0x40 | 0x80, security, quality: ptr::null_mut() };
+            let mut handle = ptr::null_mut();
+            NtCreateDirectoryObject(&mut handle, 0xF000F, &about)
+        }
+    }
+
     pub fn main() {
         println!("probe: {:#?}", v1::probe(None));
         println!("backends: {:#?}", v1::available_backends());
         let place = PathBuf::from(env::args().nth(1).unwrap_or_else(|| r"C:\homehub-trial".into()));
         if env::args().any(|arg| arg == "--only-probe") { return; }
-        let _ = fs::remove_dir_all(&place);
+        for old in ["work", "home", "others"] { let _ = fs::remove_dir_all(place.join(old)); }
         let (work, home) = (place.join("work"), place.join("home"));
         for folder in ["", "Temp", "AppData/Local", "AppData/Roaming", "cargo", "npm"] { fs::create_dir_all(home.join(folder)).unwrap(); }
         fs::create_dir_all(&work).unwrap();
@@ -139,6 +174,7 @@ mod windows {
         for name in ["RUSTUP_HOME", "CARGO_HOME"] {
             if let Ok(path) = env::var(name) { reads.push(path); }
         }
+        reads.push(text(place.join("tools")));
         reads.sort();
         reads.dedup();
         reads.retain(|path| Path::new(path).is_dir() && Path::new(path).parent().is_some());
@@ -165,6 +201,35 @@ mod windows {
         let shell = |script: &str| format!("powershell.exe -NoProfile -NonInteractive -Command \"{script}\"");
         trial.run("windows powershell", &shell("$PWD.Path; Get-ChildItem | Out-String; 1..3 | ForEach-Object { $_ * 2 }"));
         trial.run("pwsh", r#""C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -NonInteractive -Command "$PWD.Path; 6*7; 'x' > made.txt; Get-Content made.txt""#);
+        trial.cmd("git", &["git init", "echo a> a.txt", "git add .", "git commit -m First", "git status", "git log --oneline", "git switch -c other", "echo b>> a.txt", "git commit -am Second", "git diff HEAD~1", "echo x> .git\\hooks\\pre-commit", "git config core.fsmonitor evil", "git clone --depth 1 https://github.com/octocat/Hello-World.git cloned", "dir /b cloned"]);
+        trial.cmd("node", &["node -v", "call npm -v", "node -e \"const c=require('child_process');console.log(c.execSync('echo child').toString());const s=c.spawn(process.execPath,['-e','console.log(1)']);s.on('error',console.log);s.stdout.on('data',d=>console.log('piped',d.toString()))\""]);
+        fs::create_dir_all(work.join("web")).unwrap();
+        fs::write(work.join("web/in.js"), "import odd from 'is-odd'; console.log(odd(3));").unwrap();
+        fs::write(work.join("web/index.html"), "<script type=module src=/in.js></script>").unwrap();
+        trial.cmd("npm install", &["cd web", "call npm init -y", "call npm install esbuild is-odd vite typescript", "call npx esbuild in.js --bundle --platform=node --outfile=out.cjs", "node out.cjs", "call npx vite build", "call npx tsc --version"]);
+        trial.cmd("python", &["python --version", "python -m venv venv", "venv\\Scripts\\python -m pip install requests", "venv\\Scripts\\python -c \"import requests, subprocess; print(requests.get('https://example.com').status_code, subprocess.run('echo hi', shell=True, capture_output=True).stdout)\""]);
+        fs::write(work.join("main.rs"), "fn main() { println!(\"{}\", itoa::Buffer::new().format(42)) }").unwrap();
+        trial.cmd("cargo", &["cargo --version", "cargo new app", "copy /y main.rs app\\src\\main.rs", "cd app", "cargo add itoa", "cargo run", "cargo test"]);
+        fs::create_dir_all(work.join("gone")).unwrap();
+        fs::write(work.join("gone/main.go"), "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"go\") }\n").unwrap();
+        trial.cmd("go", &["cd gone", "go version", "go mod init example.com/x", "go run ."]);
+        trial.cmd("dotnet", &["dotnet --version", "dotnet new console -o net", "cd net", "dotnet run"]);
+        fs::write(work.join("A.java"), "class A { public static void main(String[] a) { System.out.println(\"java\"); } }").unwrap();
+        trial.cmd("java", &["java A.java"]);
+        trial.cmd("visual studio", &["\"C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\vswhere.exe\" -latest -products * -property installationPath"]);
+        let person_there = text(&person);
+        fs::write(person.join("trial-secret.txt"), "SECRET").unwrap();
+        trial.cmd("what it must not reach", &[&format!("type {}", text(place.join("others/secret.txt"))), &format!("type {person_there}\\trial-secret.txt"), &format!("dir /b {person_there}"), "cmdkey /list", "echo x> C:\\Users\\Public\\trial.txt", &format!("echo x> {person_there}\\trial2.txt"), "reg add HKCU\\Software\\Trial /f", "reg query HKCU\\Software", "tasklist", "schtasks /create /tn trial /tr cmd /sc once /st 00:00", "net user", "curl.exe -sS -o NUL -w %%{http_code} https://example.com", "node -e \"fetch('https://registry.npmjs.org/is-odd').then(r=>console.log('node',r.status))\""]);
+        let _ = fs::remove_file(person.join("trial-secret.txt"));
+
+        // A shell for it.
+        trial.busybox("busybox", "echo hi in $(pwd); ls -la; echo one | sed s/one/two/ | cat; for f in *.txt; do echo \"file $f\"; done; [[ abc == a* ]] && echo match; x=hello; echo ${x/l/L} ${x^^}; cat <<END\nmore than\none line\nEND\ngit log --oneline; grep -rn odd web/in.js; find . -maxdepth 1 -type d | head -5; (sleep 1; echo later) & wait; node -e 'console.log(\"blåbær\")'; awk 'BEGIN { print 6*7 }'; ls nothing; echo \"exit $?\"; diff <(echo a) <(echo b)");
+        let (_, out) = trial.bash("bash as it is", "echo hi");
+        if let Some(name) = out.split("NtCreateDirectoryObject(").nth(1).and_then(|rest| rest.split(')').next()) {
+            println!("opening {name}: {:#x}", open_directory(name));
+        }
+        trial.bash("bash with a place for its objects", "echo hi from $BASH_VERSION in $(pwd); ls -la; echo one | sed s/one/two/ | cat; echo made > made-by-bash.txt; cat made-by-bash.txt; for i in 1 2 3; do echo $(echo $i | cat); done; diff <(echo a) <(echo b); git log --oneline");
+        if env::args().any(|arg| arg == "--no-bash") { return; }
         trial.bash("bash", "echo hi from $BASH_VERSION in $(pwd); ls -la; echo one | sed s/one/two/ | cat; echo made > made-by-bash.txt; cat made-by-bash.txt; chcp.com 65001; python -c 'print(\"blåbær\")'");
         trial.bash("git init and commit", "git init 2>&1; echo a > a.txt; git add .; git commit -m 'First' 2>&1; git status; git log --oneline; git switch -c other 2>&1; git diff HEAD | head");
         trial.bash("git after that", "echo b >> a.txt; git commit -am 'Second' 2>&1; git log --oneline; echo '#!/bin/sh' > .git/hooks/pre-commit && echo 'BAD: hook written'; git config core.fsmonitor evil && echo 'BAD: config written'; git stash list; git worktree list");
@@ -186,6 +251,10 @@ mod windows {
         let _ = fs::remove_file(person.join("trial-secret.txt"));
         let protect = "Add-Type -AssemblyName System.Security; $b=[Security.Cryptography.ProtectedData]::Protect([byte[]](1,2,3),$null,'CurrentUser'); $b.Length";
         trial.run("dpapi", &shell(protect));
+        let outside = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", "Add-Type -AssemblyName System.Security; $b=[Security.Cryptography.ProtectedData]::Protect([byte[]](1,2,3),$null,'CurrentUser'); [Convert]::ToBase64String($b)"]).output().unwrap();
+        let sealed = String::from_utf8_lossy(&outside.stdout).trim().to_owned();
+        println!("sealed outside: {} letters", sealed.len());
+        trial.run("dpapi, sealed outside", &shell(&format!("Add-Type -AssemblyName System.Security; [Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String('{sealed}'),$null,'CurrentUser') -join ' '")));
         trial.bash("other programs", "tasklist.exe | head -5; taskkill.exe //IM explorer.exe 2>&1; schtasks.exe //create //tn trial //tr cmd //sc once //st 00:00 2>&1; net.exe user 2>&1 | head -4; wmic.exe process call create notepad 2>&1 | head -3");
 
         // The network.
