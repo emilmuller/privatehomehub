@@ -30,7 +30,7 @@ impl Files {
             self.say(audience, said).await?;
         }
         self.home_changed();
-        // Comments that somebody deleted.
+        // Albums and comments that somebody deleted, and what Activity says about files.
         trash::forget(&self.0.pool).await?;
 
         let stale: Vec<(Uuid, String)> =

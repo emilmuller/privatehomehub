@@ -581,11 +581,15 @@ Nothing happens in a black box. The page Activity has one line for everything th
 Restore points are for emergencies: going back takes everything along. For everything smaller, the databases `home` and the private ones write down each row that somebody adds, changes or deletes, as it was before and after (`hub.changes`, by one trigger on every table). So the tables that the AI makes are in it as well, and no feature has to do anything for it.
 
 - **Who.** `Doer` in `hub-home` says who is behind the work that runs right now, and `Home::connection()` tells the database. The gate sets it for every request, and the tools of the assistant do so for whomever they work for. What the hub does by itself, such as fetching a calendar, has no doer and is not written down. For somebody in another home, the hub only knows the name of that home (`Doer::elsewhere`). Everything that one request or one use of a tool changes is a single change (`deed`).
-- **What not.** A feature leaves out tables that only it cares about, with `Home::leave_out_of_changes`: what was waved off, how far something was read. Deleted files are in the trash.
+- **What not.** A feature leaves out tables that only it cares about, with `Home::leave_out_of_changes`: what was waved off, how far something was read.
 - **In words.** `hub-changes` makes "Anna changed the event Dentist, Start: 14:15 → 15:00" of the rows, for any table (`words.rs`). What everyone sees comes from `home`, and what is private or in a group only from the databases of whoever asks.
 - **Undo** puts back only what nobody has changed since, and says how many rows stayed. It is written down as well, so it can be redone. People undo what they or their assistant did, administrators also what others did where everyone sees it, and in a group all grown-ups who are in it.
 - **Elsewhere.** Files, albums, mail, wiki pages and devices are not among these changes. Whatever keeps the history of such things implements `hub_changes::Elsewhere`, and people see and undo both in the same place. Mail makes a change of its deeds (`hub-mail/src/activity.rs`), the wiki of the versions of its pages (`hub-wiki/src/activity.rs`), and photos of what was put in order (`hub-files/src/order/activity.rs`). The assistant does so as well (`backs.rs` in `hub-agent`): before it changes one, it writes down the way back in `backs`, in its own books. So everything that it changed for one answer is a single change with a single Undo, also if it moved hundreds of files. A list names the first things of each change, and `/changes/{id}` all of them.
 - **Deleted things** can be restored for 30 days, whatever they are. In the databases of the home, the changes do that. A feature with a database of its own calls `hub_postgres::trash::throw_away` instead of `delete`. That takes the row out with all rows that PostgreSQL deletes with it, and keeps them as JSON in the table `trash_rows` of the same database. So a deleted thing is really gone from every list, the search and the assistant, and no feature has to remember to leave it out. The feature implements `hub_changes::Trash`, and `hub-server` puts it into the `History` as `Deleted { trash, family }`: then there is a line in Activity, with Undo and Redo, only for whoever deleted it. The app offers the same right after deleting (`can_restore` in `hub-app`, with the change that the hub answers), so it does not ask first.
+  - Files and folders keep their rows while they are in the trash, where everyone who saw them finds them. So `move_to_trash` only writes the line, with `table: None`, and "Undo" is the same as "Restore" in the trash.
+  - Apps and Windows Explorer delete forty photos with forty requests. `By::at_once` makes one change of everything that somebody deletes within a few seconds.
+  - A label in Mail comes back on the conversations that had it, also at a service where it is a folder.
+  - Memories are the exception. Whoever deletes one wants the assistant to forget it, so it goes at once from the wiki and from every page that rests on it, and the app says before that this can't be undone.
 
 It keeps 30 days. A restore point brings back the list of its own time.
 
@@ -1402,6 +1406,7 @@ The hub gets logos together with the pictures of a mail, and not at all for a ma
 
 - The service is asked for exactly these mails, by their ids (`UID EXPUNGE`). Where it can't do that, whatever else somebody marked as deleted there loses that mark for a moment, so that it stays.
 - How long mail stays in the trash is up to the mail service. The app says so where the hub knows it.
+- Labels, rules and templates can be restored in Activity for 30 days, like most of what people delete (`deleted.rs`).
 - A draft has no trash. "Undo" brings it back, and the hub lets go of it after a day (`gone_at`), also if it went in another app.
 - In the list, drafts and what is scheduled behave like conversations, with the same keys. What a key does counts for what the list shows, and never for a conversation behind it.
 - The assistant has a tool of its own for this (`delete_mail_permanently`). It asks its person every time, whatever the mailbox allows, and shows what would go.
@@ -1927,6 +1932,8 @@ People connect their home with those of friends. Everything between homes builds
 - the assistant, which shares with the same request, `homes.share`, and always asks first.
 
 What the thing looks like from the other side is up to the feature. It adds routes to `between_homes`. Everybody at the other home sees what was shared with it. Whoever does not want to see it there hides it for that home, and nothing changes at the home it is from.
+
+When a shared thing is deleted, or whoever shared it doesn't see it any more, the share ends by itself. `ended_shares` keeps it for 30 days. Whoever restores the thing shares it again with the same homes (`Homes::share_again`, which "Undo" in Activity calls for everything). That only counts for shares that ended when the thing was deleted, not for those that somebody ended before.
 
 **Ending it** deletes everything the home may see before anything else happens, then tells the other hub, then hangs up. A home that is away finds out when it calls and is turned away. The old link does not bring it back.
 

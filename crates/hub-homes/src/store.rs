@@ -296,13 +296,45 @@ impl Store {
         Ok(renamed.rows_affected() > 0)
     }
 
-    /// What was shared until now, with one home or all of them.
-    pub async fn stop_sharing(&self, home: Option<Uuid>, area: &str, item: &str) -> Result<Vec<ShareRow>> {
+    /// What was shared until now, with one home or all of them. With `is_gone`, it is kept for whoever restores the thing.
+    pub async fn stop_sharing(
+        &self,
+        home: Option<Uuid>,
+        area: &str,
+        item: &str,
+        is_gone: bool,
+    ) -> Result<Vec<ShareRow>> {
         let stopped = sqlx::query_as(
-            "delete from shares where area = $1 and item = $2 and ($3::uuid is null or home = $3)
+            "with stopped as (
+                 delete from shares where area = $1 and item = $2 and ($3::uuid is null or home = $3) returning *
+             ), kept as (
+                 insert into ended_shares (id, home, area, item, label, by, audience, since, access, shows)
+                 select id, home, area, item, label, by, audience, since, access, shows from stopped where $4
+                 on conflict (home, area, item) do update set id = excluded.id, label = excluded.label,
+                     by = excluded.by, audience = excluded.audience, since = excluded.since,
+                     access = excluded.access, shows = excluded.shows, ended_at = excluded.ended_at
+             )
+             select id, home, area, item, label, by, audience, since, access, shows from stopped",
+        );
+        Ok(stopped.bind(area).bind(item).bind(home).bind(is_gone).fetch_all(&self.0).await?)
+    }
+
+    /// The shares of these things that ended when they went, since that moment. They are only there once.
+    pub async fn take_ended(&self, things: &[Uuid], since: Timestamp) -> Result<Vec<ShareRow>> {
+        let ended = sqlx::query_as(
+            "delete from ended_shares where item = any($1::uuid[]::text[]) and ended_at >= $2
              returning id, home, area, item, label, by, audience, since, access, shows",
         );
-        Ok(stopped.bind(area).bind(item).bind(home).fetch_all(&self.0).await?)
+        Ok(ended.bind(things).bind(since.to_sqlx()).fetch_all(&self.0).await?)
+    }
+
+    /// Nobody can restore those any more.
+    pub async fn forget_ended(&self) -> Result<()> {
+        sqlx::query("delete from ended_shares where ended_at < now() - make_interval(days => $1)")
+            .bind(hub_home::changes::KEPT as i32)
+            .execute(&self.0)
+            .await?;
+        Ok(())
     }
 
     pub async fn shared(&self, home: Uuid, area: &str) -> Result<Vec<String>> {

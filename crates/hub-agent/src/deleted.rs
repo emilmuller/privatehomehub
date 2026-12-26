@@ -60,6 +60,7 @@ impl Account {
         self.question_is(id, None);
         self.emit(AiEvent::ConversationDeleted { conversation: id });
         self.schedules_changed();
+        self.show_changes();
         Ok(Some(by.deed))
     }
 
@@ -89,6 +90,7 @@ impl Account {
             self.show(talk.shown);
         }
         self.schedules_changed();
+        self.show_changes();
         Ok(true)
     }
 
@@ -114,6 +116,7 @@ impl Account {
         gone(TASKS, id, (TASK, &title), Some(self.audience()));
         self.changed(TASKS, id);
         self.schedules_changed();
+        self.show_changes();
         Ok(true)
     }
 
@@ -147,6 +150,7 @@ impl Account {
         }
         self.changed(TASKS, id);
         self.schedules_changed();
+        self.show_changes();
         Ok(true)
     }
 

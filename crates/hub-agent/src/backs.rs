@@ -108,6 +108,9 @@ pub enum Back {
     RemoveAlbum {
         id: Uuid,
     },
+    RestoreAlbum {
+        id: Uuid,
+    },
     RenameAlbum {
         id: Uuid,
         name: String,
@@ -140,7 +143,7 @@ impl Back {
             Self::RenameFile { id, .. } | Self::MoveFile { id, .. } => vec![*id],
             Self::DescribeFile { id, .. } | Self::RemoveFolder { id } => vec![*id],
             Self::ToTrash { id } | Self::FromTrash { id } | Self::Device { id, .. } => vec![*id],
-            Self::RemoveAlbum { id } | Self::RenameAlbum { id, .. } => vec![*id],
+            Self::RemoveAlbum { id } | Self::RestoreAlbum { id } | Self::RenameAlbum { id, .. } => vec![*id],
             Self::AddToAlbum { album, .. } | Self::RemoveFromAlbum { album, .. } => vec![*album],
             Self::AlbumCover { album, .. } => vec![*album],
             // Nothing about the mail itself is different, and the search does not know the pages of the app.
@@ -362,7 +365,7 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             Some(Back::MoveFile { id, to: current, now: Some(to) })
         }
         Back::ToTrash { id } => {
-            files.move_to_trash(&viewer, id, None, true).await?;
+            files.move_to_trash_as_part(&viewer, id).await?;
             Some(Back::FromTrash { id })
         }
         Back::FromTrash { id } => {
@@ -374,11 +377,15 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             if !files.list(&viewer, folder.space, Some(id), 0).await?.is_empty() {
                 return Ok((1, None));
             }
-            files.move_to_trash(&viewer, id, None, true).await?;
+            files.move_to_trash_as_part(&viewer, id).await?;
             Some(Back::FromTrash { id })
         }
         Back::RemoveAlbum { id } => {
             files.delete_album(&viewer, id).await?;
+            None
+        }
+        Back::RestoreAlbum { id } => {
+            stayed = usize::from(!files.restore_album(&viewer, id).await?);
             None
         }
         Back::RenameAlbum { id, name } => {

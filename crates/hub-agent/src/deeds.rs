@@ -1174,7 +1174,14 @@ pub static DEEDS: &[Deed] = &[
         "{ id, name: string, color?: \"#3F7AE0\" }",
         "Renames a label or gives it another color. The mail keeps it. Undo it with the old values.",
     ),
-    deed("mail.delete_label", "DELETE", "/mail/labels/{id}", Final, "{ id }", "The mail stays, without the label."),
+    deed(
+        "mail.delete_label",
+        "DELETE",
+        "/mail/labels/{id}",
+        Mine,
+        "{ id }",
+        "The mail stays, without the label. Undo it with changes.undo.",
+    ),
     deed(
         "mail.add_template",
         "POST",
@@ -1191,7 +1198,7 @@ pub static DEEDS: &[Deed] = &[
         "{ id, name: string, subject?: string, text: string }",
         "Undo it with the old values.",
     ),
-    deed("mail.delete_template", "DELETE", "/mail/templates/{id}", Final, "{ id }", "Deletes a template."),
+    deed("mail.delete_template", "DELETE", "/mail/templates/{id}", Mine, "{ id }", "Undo it with changes.undo."),
     deed("mail.restore_draft", "POST", "/mail/drafts/{id}/restore", Mine, "{ id }", "Brings back a deleted draft."),
     deed(
         "mail.stop_sending",
