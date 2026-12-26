@@ -263,7 +263,7 @@ final class Tree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     }
 
     @objc func nothing() {}
-    @objc func below() { popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY) }
+    @objc func below() { popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY) }
     @objc func fromBar() { popover.show(relativeTo: opens) }
 
     func toolbarAllowedItemIdentifiers(_: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(NSToolbar()) }
@@ -279,6 +279,7 @@ final class Tree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     let window = makeWindow("Flyouts", NSSize(width: 640, height: 400))
     let (bar, inside) = (NSToolbar(identifier: "flyouts"), Flyouts())
     bar.delegate = inside
+    bar.displayMode = .iconOnly
     window.toolbar = bar
     window.toolbarStyle = .unified
     inside.button.frame = NSRect(x: 260, y: 300, width: 120, height: 30)
@@ -294,9 +295,10 @@ final class Tree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     }
     let items = window.contentView!.superview!.views(named: "ToolbarItemViewer")
     let top = NSRect(x: window.frame.maxX - 300, y: window.frame.maxY - 190, width: 320, height: 190)
-    let ends = items.map { middle(of: $0) }.filter { $0.x > window.frame.midX }.sorted { $0.x < $1.x }
-    say("\nthe bar has buttons at \(ends)")
-    guard let first = ends.first, let last = ends.last else { return }
+    func place(of item: NSToolbarItem) -> NSPoint? {
+        items.first { $0.value(forKey: "item") as? NSToolbarItem === item }.map { middle(of: $0) }
+    }
+    guard let first = place(of: inside.opens), let last = place(of: inside.menu) else { return say("the bar has no buttons") }
     for time in ["first", "second"] {
         await step("flyout of the bar opens, \(time)", at: top, wide: 320, most: 60) { click(first) }
         await step("flyout of the bar closes, \(time)", at: top, wide: 320, most: 60) { click(away) }
