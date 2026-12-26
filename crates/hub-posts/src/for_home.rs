@@ -47,10 +47,7 @@ fn offer(asked: &Asked, notes: &[Post]) -> Offer {
         _ if notes.len() == 1 => (Worth::Usual, "There is a note on the wall".into()),
         _ => (Worth::Usual, format!("There are {} notes on the wall", notes.len())),
     };
-    offer
-        .facts(facts.join("; "))
-        .worth(worth, why)
-        .tells([Thing::new(ThingKind::Post, newest.id)])
+    offer.facts(facts.join("; ")).worth(worth, why).tells([Thing::new(ThingKind::Post, newest.id)])
 }
 
 fn says(asked: &Asked, note: &Post) -> String {
@@ -98,7 +95,10 @@ mod tests {
         let key = note("The spare key is at Rose's place", "2026-12-20T10:00:00Z", None);
 
         let offered = offer(&asked, &[shop, key.clone()]);
-        assert_eq!(offered.facts, "Kari: At the store, back soon (until 16:00); Kari: The spare key is at Rose's place");
+        assert_eq!(
+            offered.facts,
+            "Kari: At the store, back soon (until 16:00); Kari: The spare key is at Rose's place"
+        );
         assert_eq!((offered.worth, offered.why.as_str()), (Worth::Useful, "Kari added a note at 14:00"));
         let offered = offer(&asked, &[key]);
         assert_eq!((offered.worth, offered.why.as_str()), (Worth::Usual, "There is a note on the wall"));

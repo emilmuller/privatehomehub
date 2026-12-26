@@ -10,15 +10,14 @@ use hub_client::{
     },
 };
 use hub_ui::{Icon, Picked, Sure, region};
+use hub_views::chat::{first_name, others};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
     chats::Chats,
     details::Details,
-    faces::others,
     page::open_apart,
-    rows::first_name,
     start::{AddPeople, Describe},
 };
 

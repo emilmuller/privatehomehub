@@ -11,13 +11,14 @@ use hub_client::{
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Picked, RightClickMenu, StyledText, Sure, dialog_content, menu, open_one_beside,
 };
+use hub_views::chat::others;
 use uuid::Uuid;
 
 use crate::{
     assistants,
     chats::Chats,
     deeds::{describe, group_of, leave},
-    faces::{face, member_face, others},
+    faces::{face, member_face},
     group::not_there,
     page::window_of,
     start::{AddPeople, SafetyNumber, ai_switch},

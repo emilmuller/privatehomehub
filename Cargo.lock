@@ -7476,6 +7476,7 @@ dependencies = [
  "hub-release",
  "hub-sites",
  "hub-ui",
+ "hub-views",
  "image",
  "jiff 1.1.1",
  "nucleo-matcher",
@@ -8005,6 +8006,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-files-ui",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "serde_json",
  "uuid",
@@ -8629,7 +8631,6 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "dirs 7.0.0",
- "emojis",
  "futures",
  "gpui-kit",
  "hub-app",
@@ -8642,12 +8643,12 @@ dependencies = [
  "hub-map-ui",
  "hub-position",
  "hub-ui",
+ "hub-views",
  "image",
  "jiff 1.1.1",
  "thumbhash",
  "tokio",
  "tracing",
- "unicode-segmentation",
  "uuid",
 ]
 
@@ -9689,9 +9690,14 @@ dependencies = [
 name = "hub-views"
 version = "0.1.0"
 dependencies = [
+ "emojis",
+ "hub-messenger",
  "hub-protocol",
+ "hub-words",
+ "hub-written",
  "jiff 1.1.1",
  "serde",
+ "unicode-segmentation",
  "uuid",
 ]
 
@@ -9840,6 +9846,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-find-ui",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "uuid",
 ]

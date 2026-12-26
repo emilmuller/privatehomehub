@@ -3,14 +3,21 @@
 //! Everything here is a function of what the hub says. No I/O, no clock of its own, no colors and no fonts: an app asks
 //! where things go and draws them in its own way.
 //!
+//! - [`chat`] turns a chat into lines, and says who reads along and who can't be reached.
 //! - [`calendar`] puts events into the days of a week or a month, and [`hours`] into one line for a day.
 //! - [`wall`] says where every photo goes, and [`collage`] fills a frame with a few of them.
 //! - [`file_order`] knows what kind of thing a file is, and sorts files.
+//! - [`wiki`] makes paragraphs, tables and lists of the lines of a page, and [`wiki_sources`] says where they come from.
+//! - [`kinds`] calls the kind of a thing by its name.
 //! - [`pending`] holds what somebody did until the hub says it too, so that nothing flickers.
 
 pub mod calendar;
+pub mod chat;
 pub mod collage;
 pub mod file_order;
 pub mod hours;
+pub mod kinds;
 pub mod pending;
 pub mod wall;
+pub mod wiki;
+pub mod wiki_sources;

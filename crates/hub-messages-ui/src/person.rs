@@ -5,6 +5,7 @@ use gpui_kit::{Anchor, Context, Entity, Subscription, Window, div, px};
 use hub_client::messenger::{Address, Sharing};
 use hub_map_ui::{MapEvent, MapView, Pieces};
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, flyout};
+use hub_views::chat::first_name;
 use uuid::Uuid;
 
 use crate::{
@@ -12,7 +13,6 @@ use crate::{
     how_long::{Done, HowLong, To},
     page::{address_of, direct},
     places::Places,
-    rows::first_name,
     whereabouts::{Somebody, show_on_map},
 };
 

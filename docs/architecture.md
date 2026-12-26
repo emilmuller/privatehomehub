@@ -15,6 +15,8 @@ flowchart LR
     earth --> gpu[hub-gpu]
     ui --> gpu
     app --> client[hub-client]
+    screens --> views[hub-views]
+    views --> protocol
     import[hub-import] --> client
     client --> tls[hub-tls]
     client --> crypto[hub-crypto]
@@ -292,7 +294,8 @@ flowchart LR
 | `hub-publish` | `homehub-release`, which packs and signs a version |
 | `hub-stamp` | Puts the icon and the version into the programs for Windows |
 | `hub-server` | Puts the server together |
-| `hub-client` | Everything an app needs to talk to a hub, without a user interface |
+| `hub-client` | Everything an app needs to talk to a hub, without a user interface: signing in and coming back (`here`), what changes on the hub (`News`), working while it is away |
+| `hub-views` | What a page shows, worked out without drawing it, so that every app shows the same, see [What every app shares](#what-every-app-shares). No I/O. |
 | `hub-sync` | The files of the hub as a folder of the system: files come when they are opened, and changes go both ways |
 | `hub-import` | Reads what other services hand out and brings it to the hub, on the person's own device |
 | `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls, glass and what is behind it |
@@ -304,9 +307,9 @@ flowchart LR
 | `hub-map-ui` | A map to put anywhere, with people and places on it, and opening the page with the map |
 | `hub-atlas-ui` | The page with the map: search, places, and the people, events and photos on it |
 | `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
-| `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
+| `hub-files-ui` | The screens for photos, files and backups |
 | `hub-repeat-ui` | The field for how something repeats, for events, tasks and every form of a screen, with the window for custom repeats and the list of special days |
-| `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
+| `hub-calendar-ui` | The screens of the calendar |
 | `hub-weather-ui` | The window with the weather: the sky, the days and hours in front of it, the table and the chart of three weeks |
 | `hub-widgets-ui` | The widgets on the desktop: what they show, where they are, and the window to choose them |
 | `hub-astronomy-ui` | A picture of the night sky that shows where to look |
@@ -372,6 +375,16 @@ People should be able to use the app they like best, so every feature asks itsel
 If the `AppUser` you get has `private` set to false, treat everything only that person can see as if it did not exist. `hub-calendar/src/dav.rs` is an example: one address, `/calendar.ics`, is a file for programs that only read, and leads the ones that speak CalDAV to calendars they can change. `hub-dav` has the WebDAV that contacts and files need too.
 
 If the standard can tell an app that something changed, use `live.listen(user_id)` with the id from `AppUser`. It hears every topic that person may know of, so pass on only the ones that belong to the area, and nothing private unless `private` is set.
+
+### What every app shares
+
+The app for Windows, Mac and Linux draws with GPUI, an iPhone with SwiftUI and Android with Compose. Nothing of `hub-ui` or `hub-app` reaches a phone, so what every app needs is in crates that know no screen:
+
+- `hub-client` has the `Session`, and `here` who uses this device and how they come back. `Session::news` is the one connection on which the hub says what changed. `News::follow` fetches something now and after every change of it, and `News::contact` says whether the hub is there, away or no longer knows this device. A phone says with `Phone` what only its system can tell: its name, and which hubs are nearby.
+- `hub-words` has times, amounts, sizes and distances, and `Error::explain` in `hub-client` says what went wrong.
+- `hub-views` has what a page works out: which rows a chat has, where an event goes in the week, how photos fill the wall.
+
+So a page has two halves. Whatever it works out goes into `hub-views`, as a function that takes what the hub says and gives back plain values: no colors, no GPUI, no lifetimes, and the time and the `Region` come from whoever calls. Its tests are beside it and need no window. The user interface crate only draws the result, in the way of its system. Whoever writes a page for a second app then has nothing to work out again, and both always say the same.
 
 ### Adding a screen
 
@@ -748,7 +761,7 @@ At the end they spring back with a glint. `spark/moves.rs` in `hub-glass` says w
 
 **What it costs** counts as well, because the app is open all day. The picture is only drawn again when something in it moves, and only while the window is the one in use. Three things to know about gpui: a view can be drawn again without the one around it, so what it depends on has to be in an entity or a global, which gpui remembers that it has read. A view inside `.cached(...)` loses its window buttons on Windows, so only what lies below the title bar may be in one.
 
-**Several people on one computer** each have their own place in the app (`hub-desktop/src/remember.rs`), with their own device key and session, kept in the credential store of the system. Everybody chooses what it takes to come back (`WayIn`): a code of four digits, a passkey, their password, or nothing. Without anything, their session stays in the store. Otherwise the hub ends it as soon as they leave, so nobody gets in with what is on the disk.
+**Several people on one computer** each have their own place in the app (`People` in `hub-client/src/here`), with their own device key and session, kept in the credential store of the system (`hub-desktop/src/remember.rs`). Everybody chooses what it takes to come back (`WayIn`): a code of four digits, a passkey, their password, or nothing. Without anything, their session stays in the store. Otherwise the hub ends it as soon as they leave, so nobody gets in with what is on the disk.
 
 **A code** is another way to sign in, only for one person on one device (`hub-vault/src/codes.rs`). It works like the password: with OPAQUE, so the hub never sees it, and it opens a copy of the account key that is only on this device. The hub counts the tries. After five wrong ones in a row only the password gets in, and with it the code works again. Signing the device out from another one ends it, and so does a new password from a link. The price of four digits is that somebody with the files of the hub *and* the unlocked credential store of the device can try all of them. Either of the two is not enough.
 

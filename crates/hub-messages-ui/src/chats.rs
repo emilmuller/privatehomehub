@@ -19,7 +19,7 @@ use hub_calls_ui::Calls;
 use hub_client::{
     Chats as Client, Error, Session,
     messenger::{
-        Address, Body, ChatKind, ChatView, Content, Error as ChatError, MemberRole, MemberView, Message, Position,
+        Address, Body, ChatKind, ChatView, Content, Error as ChatError, Message, Position,
         Sharing, View, Wish,
     },
     protocol::{
@@ -28,19 +28,12 @@ use hub_client::{
     },
 };
 use hub_position::{Found, Problem};
+use hub_views::chat::{self, Writer, in_short, others, writer_of};
 use jiff::Timestamp;
 use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
-use crate::{
-    MESSAGES, assistants,
-    faces::others,
-    group::show_pictures,
-    group_photos::GroupPhotos,
-    page,
-    places::Places,
-    rows::{Writer, in_short, writer_of},
-};
+use crate::{MESSAGES, group::show_pictures, group_photos::GroupPhotos, page, places::Places};
 
 /// After this it asks the system again where it is, when it did not say.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
@@ -232,7 +225,7 @@ impl Chats {
         let is_news = self.online_since.is_some_and(|since| since.elapsed() > CATCH_UP);
         let mut asked = HashSet::new();
         for chat in view.chats.iter().filter(|chat| !chat.gone) {
-            for (home, words) in assistants::asked(chat) {
+            for (home, words) in chat::asked(chat) {
                 asked.insert((chat.id, home));
                 let is_new = is_news && !self.asked.contains(&(chat.id, home));
                 if is_new && !chat.options.is_muted(Timestamp::now()) && !sees(chat.id, cx) {
@@ -295,13 +288,7 @@ impl Chats {
         let who = self.writing.iter().filter(|(writing, until)| writing.chat == chat.id && **until > now);
         let who: Vec<Address> = who.map(|(writing, _)| writing.address).collect();
         let members = chat.members.iter().filter(|member| !member.is_me && who.contains(&member.address));
-        let writer = |member: &MemberView| Writer {
-            person: member.person,
-            name: member.name.clone(),
-            home: member.home.clone(),
-            is_ai: member.role == MemberRole::Ai,
-        };
-        members.map(writer).collect()
+        members.map(Writer::from).collect()
     }
 
     /// What this person shares at the moment, from any device.

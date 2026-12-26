@@ -1,22 +1,14 @@
-//! Turns a chat into the lines people see: who speaks for how long, days, and what happened in between. It draws
-//! nothing, so it can be tested without a window.
+//! The lines of a chat: who speaks for how long, days, and what happened in between.
 
-use gpui_kit::SharedString;
-use hub_app::words::{capital, day_name, length};
-use hub_chat_ui::written::in_words;
-use hub_client::{
-    messenger::{Address, AiMark, Body, CallEnd, ChatKind, ChatView, Delivery, Event, Kept, Message},
-    protocol::HubKey,
-};
-use hub_ui::Region;
-use jiff::{SignedDuration, ZonedDateTime, tz::TimeZone};
+use hub_messenger::{Address, AiMark, Body, CallEnd, ChatKind, ChatView, Delivery, Event, Kept, Message};
+use hub_protocol::HubKey;
+use hub_words::{Region, capital, day_name, length};
+use hub_written::in_words;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime, tz::TimeZone};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
-use crate::{
-    assistants::{Whose, called, label},
-    faces::others,
-};
+use super::{Whose, Writer, called, first_name, label, others};
 
 /// Somebody who writes again within this time goes on with what they were saying.
 pub const SAME_BREATH: SignedDuration = SignedDuration::from_mins(5);
@@ -25,10 +17,10 @@ pub const SAME_BREATH: SignedDuration = SignedDuration::from_mins(5);
 pub enum Row {
     /// The chat begins here.
     Beginning,
-    Day(SharedString),
+    Day(String),
     /// Everything below has not been seen yet.
     New,
-    Happened(SharedString),
+    Happened(String),
     Said(Box<Said>),
     Writing(Vec<Writer>),
 }
@@ -42,19 +34,10 @@ pub struct Said {
     pub closes: bool,
     /// Whether it says who wrote it. In a chat of two everybody knows.
     pub is_named: bool,
-    pub time: SharedString,
+    pub time: String,
     /// The time, and how far one's own message has come. Only where nobody goes on for a while, so that a chat isn't full
     /// of times.
-    pub note: Option<SharedString>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Writer {
-    pub person: Option<Uuid>,
-    pub name: String,
-    /// What their home is called, if it is another one.
-    pub home: Option<String>,
-    pub is_ai: bool,
+    pub note: Option<String>,
 }
 
 impl Row {
@@ -95,7 +78,7 @@ pub fn rows(
     for (index, &message) in messages.iter().enumerate() {
         let date = message.at.to_zoned_datetime(zone.clone()).date();
         if day.replace(date) != Some(date) {
-            rows.push(Row::Day(day_name(date, now.date()).into()));
+            rows.push(Row::Day(day_name(date, now.date())));
         }
         let starts_new = new_after.is_some_and(|seen| message.number.is_some_and(|number| number > seen));
         if starts_new && !message.is_mine && !is_new && is_said(message) {
@@ -104,12 +87,12 @@ pub fn rows(
         }
         let event = match &message.body {
             Body::Event(event) => {
-                rows.extend(words(event, message, chat).map(|words| Row::Happened(words.into())));
+                rows.extend(words(event, message, chat).map(|words| Row::Happened(words)));
                 continue;
             }
             _ if is_aside(message) => {
                 let time = time(message);
-                rows.extend(call_in_words(message).map(|(_, words)| Row::Happened(format!("{words} · {time}").into())));
+                rows.extend(call_in_words(message).map(|(_, words)| Row::Happened(format!("{words} · {time}"))));
                 continue;
             }
             _ => message,
@@ -143,11 +126,9 @@ pub fn rows(
         let goes_on = messages.get(index + 1).is_some_and(|next| {
             is_said(next) && is_same_day(message.at, next.at, zone) && next.at.duration_since(message.at) < SAME_BREATH
         });
-        let time = SharedString::from(time(message));
+        let time = time(message);
         let note = match word {
-            Some(word) if closes || matches!(delivery, Some(Delivery::Failed)) => {
-                Some(format!("{time} · {word}").into())
-            }
+            Some(word) if closes || matches!(delivery, Some(Delivery::Failed)) => Some(format!("{time} · {word}")),
             _ => (closes && !goes_on).then(|| time.clone()),
         };
         // What the AI says has its own line for that, with the model.
@@ -173,7 +154,7 @@ fn is_said(message: &Message) -> bool {
     !matches!(message.body, Body::Event(_))
 }
 
-pub fn is_same_day(a: jiff::Timestamp, b: jiff::Timestamp, zone: &TimeZone) -> bool {
+pub fn is_same_day(a: Timestamp, b: Timestamp, zone: &TimeZone) -> bool {
     a.to_zoned_datetime(zone.clone()).date() == b.to_zoned_datetime(zone.clone()).date()
 }
 
@@ -234,10 +215,6 @@ pub fn writer_of(message: &Message) -> String {
         true => label(&message.name, message.home.as_deref()),
         false => first_name(&message.name).to_owned(),
     }
-}
-
-pub fn first_name(name: &str) -> &str {
-    name.split_whitespace().next().unwrap_or(name)
 }
 
 /// The last thing somebody said, with who it was.
@@ -338,12 +315,12 @@ pub fn find(rows: &[Row], message: Uuid) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::messenger::{Emblem, MemberRole, MemberView, Reach};
+    use hub_messenger::{Emblem, MemberRole, MemberView, Reach};
 
     use super::*;
 
     fn address(number: u128) -> Address {
-        Address { home: hub_client::protocol::HubKey([7; 32]), account: Uuid::from_u128(number) }
+        Address { home: hub_protocol::HubKey([7; 32]), account: Uuid::from_u128(number) }
     }
 
     fn message(number: i64, from: u128, at: &str, body: Body) -> Message {
@@ -385,7 +362,7 @@ mod tests {
             reach: Reach::Here,
             is_me: number == 0,
             read: 0,
-            identity: hub_client::protocol::chats::PublicIdentity { signing: vec![].into(), sealing: vec![].into() },
+            identity: hub_protocol::chats::PublicIdentity { signing: vec![].into(), sealing: vec![].into() },
         };
         ChatView {
             id: Uuid::nil(),
@@ -407,7 +384,7 @@ mod tests {
             is_new: false,
             keeper: address(0).home,
             waits_for: None,
-            at: jiff::Timestamp::UNIX_EPOCH,
+            at: Timestamp::UNIX_EPOCH,
         }
     }
 
@@ -416,7 +393,7 @@ mod tests {
             Row::Beginning => "beginning".into(),
             Row::Day(day) => format!("— {day}"),
             Row::New => "new".into(),
-            Row::Happened(words) => words.to_string(),
+            Row::Happened(words) => words.clone(),
             Row::Said(said) => format!(
                 "{}{}{} {}",
                 if said.is_named { "named " } else { "" },

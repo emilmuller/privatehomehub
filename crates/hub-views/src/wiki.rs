@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use hub_client::protocol::{
+use hub_protocol::{
     Audience,
     wiki::{LinePart, WikiLine, WikiPage},
 };
@@ -14,7 +14,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     /// A source of the page, counted from 1. Whoever reads the page may see another number, see
-    /// [`crate::source::numbers`].
+    /// [`crate::wiki_sources::numbers`].
     Source {
         number: u32,
         quote: String,
@@ -58,7 +58,7 @@ struct Work<'a> {
     targets: Vec<Target>,
 }
 
-/// `numbers` are those of [`crate::source::numbers`].
+/// `numbers` are those of [`crate::wiki_sources::numbers`].
 pub fn pieces(page: &WikiPage, numbers: &[u32]) -> (Vec<Piece>, Vec<Target>) {
     let mut work = Work { page, numbers, targets: Vec::new() };
     let conflicts = conflicts(&page.lines);
@@ -283,7 +283,7 @@ pub enum Change {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::wiki::{WikiCard, WikiCite, WikiLink, WikiMention};
+    use hub_protocol::wiki::{WikiCard, WikiCite, WikiLink, WikiMention};
     use jiff::Timestamp;
 
     use super::*;

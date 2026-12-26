@@ -10,13 +10,13 @@ use hub_client::messenger::{Address, Body, ChatView, MemberRole, Message, Sharin
 use hub_map_ui::{LABEL, MapEvent, MapView};
 use hub_position::Problem;
 use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Link, Picked, StyledText, flyout, high, menu, on_photo};
+use hub_views::chat::first_name;
 use jiff::{Timestamp, ZonedDateTime};
 
 use super::{Conversation, number};
 use crate::{
     how_long::{Done, HowLong, To},
     places::Places,
-    rows::first_name,
     whereabouts::{Somebody, left, show_on_map},
 };
 

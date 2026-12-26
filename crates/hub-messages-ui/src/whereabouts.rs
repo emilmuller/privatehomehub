@@ -11,6 +11,7 @@ use hub_app::{Deed, Front, Hit, HomeLocation, Live, LiveAbout, Says, end_live, e
 use hub_client::messenger::{Address, Message, Position, Sharing};
 use hub_map_ui::{Looks, Marker, Pieces, SURE, Spot, Wish};
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, ListKeys, OnGlass, StyledText, glass, high, smooth};
+use hub_views::chat::first_name;
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -19,7 +20,6 @@ use crate::{
     how_long::end,
     page::show_chat,
     places::{Places, Steady},
-    rows::first_name,
 };
 
 /// Somebody who has not been heard of for so long may be somewhere else by now.

@@ -7,7 +7,7 @@ use hub_app::{InTab, Thing, show};
 use hub_client::protocol::Post;
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
-    ActiveStyle, Button, HomeTile, Icon, Kind, KeyboardFocus, Scrolls, StyledText, TILE_RADIUS, Toolbar, high, screen,
+    ActiveStyle, Button, HomeTile, Icon, KeyboardFocus, Kind, Scrolls, StyledText, TILE_RADIUS, Toolbar, high, screen,
     tile_icon, tile_name, wide,
 };
 

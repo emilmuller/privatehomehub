@@ -174,9 +174,9 @@ impl PostCard {
         if self.leaves.is_some() || post.author.home.is_some() || !(post.is_mine || is_in_charge) {
             return None;
         }
-        let mine = post.is_mine.then(|| {
-            [Picked::from("Edit").icon(Icon::Edit), Picked::from("Add to wall").icon(Icon::Named("pin"))]
-        });
+        let mine = post
+            .is_mine
+            .then(|| [Picked::from("Edit").icon(Icon::Edit), Picked::from("Add to wall").icon(Icon::Named("pin"))]);
         let others = if post.is_mine { 0 } else { 2 };
         let options = mine.into_iter().flatten().chain([Picked::from("Delete").icon(Icon::Delete)]).collect();
         let this = cx.weak_entity();

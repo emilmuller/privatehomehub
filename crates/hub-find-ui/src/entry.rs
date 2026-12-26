@@ -5,15 +5,14 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{
-    AccessChip, Account, Go, Loaded, Reference, go_to_screen, kind_in_words, online, places_in_words, words::ago,
-};
+use hub_app::{AccessChip, Account, Go, Loaded, Reference, go_to_screen, online, words::ago};
 use hub_client::protocol::search::{Entry, EntryPart, Find, Found, Named};
 use hub_elements_ui::Screens;
 use hub_ui::{
     ActiveStyle, Button, Icon, Region, StyledText, close_dialog, dialog_buttons, dialog_content, open_one_beside,
     region,
 };
+use hub_views::kinds::{kind_in_words, places_in_words};
 use jiff::civil::{Date, DateTime};
 use uuid::Uuid;
 
