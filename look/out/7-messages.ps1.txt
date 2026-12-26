@@ -1,0 +1,31 @@
+--- what Messages says
+[Messages]
+TitleBar "Messages" at 932,312 980x23
+MenuBar "System Menu Bar" at 932,312 22x22
+MenuItem "System" at 932,312 22x22
+Button "Menu" at 945,315 30x30
+Button "New meeting" at 1099,312 36x36
+Button "New chat" at 1138,312 36x36
+Button "Hide sidebar" at 1180,312 36x36
+Edit "Search chats" at 977,357 226x28
+ListItem "Family" at 938,394 280x54
+ListItem "Kari Hansen" at 938,449 280x54
+ListItem "Weekend at the cabin" at 938,504 280x54
+ListItem "New Year's Eve" at 938,559 280x54
+ListItem "Rose's birthday" at 938,614 280x54
+ListItem "Alice Berg" at 938,669 280x54
+ListItem "Emma Berg" at 938,724 280x54
+ListItem "Rose Hill" at 938,779 280x54
+ListItem "Summer house" at 938,834 280x54
+ListItem "Parents" at 938,889 280x54
+Button "Alice Berg" at 1278,632 108x130
+Button "Emma Berg" at 1396,632 108x130
+Button "Rose Hill" at 1514,632 108x130
+Button "Kari Hansen" at 1632,632 108x146
+Button "Nils Hansen" at 1750,632 108x146
+Button "New group" at 1431,804 125x30
+Button "New meeting" at 1564,804 140x30
+Button "Minimize" at 1774,304 46x52
+Button "Maximize" at 1820,304 46x52
+Button "Close" at 1866,304 46x52
+
