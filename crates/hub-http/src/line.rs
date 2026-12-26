@@ -1,14 +1,11 @@
-use std::{
-    fmt, io,
-    sync::{Arc, Mutex, PoisonError},
-    time::Duration,
-};
+use std::{fmt, io, sync::Arc, time::Duration};
 
 use futures::future::BoxFuture;
 use http::{Method, header::HOST};
 use hub_tasks::{spawn, timeout};
 use hyper::client::conn::http1::{SendRequest, handshake};
 use hyper_util::rt::TokioIo;
+use parking_lot::Mutex;
 use rustls::ClientConfig;
 use rustls_pki_types::ServerName;
 use tokio::{
@@ -105,7 +102,7 @@ impl Client {
         answer: http::Response<hyper::body::Incoming>,
         room: OwnedSemaphorePermit,
     ) -> Response {
-        let mut lines = self.0.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut lines = self.0.lines.lock();
         // What is still being read goes on without this.
         let too_many = (lines.len() + 1).saturating_sub(KEPT);
         lines.drain(..too_many);
@@ -115,7 +112,7 @@ impl Client {
 
     /// The one that was used last, because the others may be closed sooner.
     fn waiting(&self) -> Option<SendRequest<Body>> {
-        let mut lines = self.0.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut lines = self.0.lines.lock();
         lines.retain(|line| !line.is_closed());
         let index = lines.iter().rposition(SendRequest::is_ready)?;
         Some(lines.remove(index))

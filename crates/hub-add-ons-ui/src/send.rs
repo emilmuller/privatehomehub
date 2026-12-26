@@ -3,7 +3,7 @@
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, go_to, online};
+use hub_app::{Account, AskHub, Loaded, failure, go_to};
 use hub_client::protocol::{
     add_ons::{SendAddOn, Sendable},
     features::PrivateWord,
@@ -51,24 +51,20 @@ impl Send {
         self.to.or_else(|| all.next().filter(|_| all.next().is_none()).map(|home| home.id))
     }
 
-    fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn go(&mut self, cx: &mut Context<Self>) {
         let Some(ready) = self.ready.ready() else { return };
         let Some(home) = self.to(ready).filter(|_| !self.busy) else { return };
         let note = self.note.read(cx).value().trim().to_owned();
         let this = SendAddOn { screen: self.screen, home, note, mark: ready.mark.clone() };
         (self.busy, self.trouble) = (true, None);
         let session = Account::session(cx);
-        let sent = online(cx, async move { session.send_add_on(&this).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let sent = sent.await;
-            _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                match sent {
-                    Ok(()) => this.is_sent = true,
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask(async move { session.send_add_on(&this).await }, |this, sent, cx| {
+            this.busy = false;
+            match sent {
+                Ok(()) => this.is_sent = true,
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -153,7 +149,7 @@ impl Render for Send {
             .primary()
             .needs(missing)
             .busy(self.busy)
-            .on_click(cx.listener(|this, _, window, cx| this.go(window, cx)));
+            .on_click(cx.listener(|this, _, _, cx| this.go(cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()

@@ -6,14 +6,14 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Div, FontWeight, Hsla, Pixels, Role, SharedString, WeakEntity,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, hsla, point, px, rgb, size,
+    Window, div, hsla, point, px, rgb, size,
 };
 use hub_app::{Reveals, reveals};
 use hub_calls::{CallView, Stage};
 use hub_colors::Hue;
 use hub_ui::{
-    ActiveStyle, Avatar, FLOATING_SHADOW, Follows, Icon, Style, StyledText, floating_sheet, keep_on_top,
-    remove_system_shadow, see_through, window_options,
+    ActiveStyle, Avatar, FLOATING_SHADOW, Follows, Icon, Style, StyledText, floating_options, floating_sheet,
+    keep_on_top, remove_system_shadow, see_through,
 };
 
 use crate::{Calls, Other, window::waves};
@@ -44,18 +44,7 @@ pub fn open_in_corner<V: Render>(
     let whole = size(WIDTH + FLOATING_SHADOW * 2., HEIGHT + FLOATING_SHADOW * 2.);
     let height = whole.height * (above + 1) as f32;
     let origin = point(screen.right() - whole.width - AWAY, screen.bottom() - height - AWAY);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
-        titlebar: None,
-        focus: false,
-        kind: WindowKind::PopUp,
-        is_movable: false,
-        is_resizable: false,
-        is_minimizable: false,
-        display_id: display.map(|display| display.id()),
-        window_background: WindowBackgroundAppearance::Transparent,
-        ..window_options()
-    };
+    let options = floating_options(Bounds { origin, size: whole }, display);
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         remove_system_shadow(window);
         see_through(window, cx);

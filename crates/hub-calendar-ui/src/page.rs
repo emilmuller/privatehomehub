@@ -14,8 +14,8 @@ use gpui_kit::{
     SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{
-    Account, Loaded, PLACE_TOPICS, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change,
-    on_change, online, own_folder, search_field,
+    Account, AskHub, Loaded, PLACE_TOPICS, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in,
+    on_any_change, on_change, online, own_folder, search_field,
 };
 use hub_client::protocol::{Audience, Person, calendar::*, colors::GRAY, to_dos::Source, weather::Forecast};
 use hub_files_ui::Shelf;
@@ -401,23 +401,19 @@ impl CalendarPage {
 
     pub fn load_calendars(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let call = online(cx, async move { tokio::try_join!(session.calendars(), session.people()) });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok((calendars, people)) => {
-                        this.calendars = Arc::new(calendars);
-                        this.look_at_ticks(cx);
-                        this.people = Arc::new(people.into_iter().map(|person| person.person).collect());
-                        if this.only.is_some_and(|only| this.calendar(only).is_none()) {
-                            this.only = None;
-                        }
+        cx.ask(async move { tokio::try_join!(session.calendars(), session.people()) }, |this, answer, cx| {
+            match answer {
+                Ok((calendars, people)) => {
+                    this.calendars = Arc::new(calendars);
+                    this.look_at_ticks(cx);
+                    this.people = Arc::new(people.into_iter().map(|person| person.person).collect());
+                    if this.only.is_some_and(|only| this.calendar(only).is_none()) {
+                        this.only = None;
                     }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -436,25 +432,21 @@ impl CalendarPage {
             .fold(near, |all, one| (all.0.min(one.0), all.1.max(one.1)));
         let request = AgendaRequest { from, to, time_zone: hub_client::time_zone(), calendars: vec![] };
         let session = Account::session(cx);
-        let call = online(cx, async move { session.agenda(&request).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                if this.asked != asked {
-                    return;
+        cx.ask(async move { session.agenda(&request).await }, move |this, answer, cx| {
+            if this.asked != asked {
+                return;
+            }
+            this.loaded = true;
+            match answer {
+                Ok(agenda) => {
+                    this.occurrences = Arc::new(agenda.occurrences);
+                    this.trouble = None;
+                    let problems = agenda.problems.into_iter();
+                    this.problems = problems.map(|it| (it.calendar, it.reason.into())).collect();
                 }
-                this.loaded = true;
-                match answer {
-                    Ok(agenda) => {
-                        this.occurrences = Arc::new(agenda.occurrences);
-                        this.trouble = None;
-                        let problems = agenda.problems.into_iter();
-                        this.problems = problems.map(|it| (it.calendar, it.reason.into())).collect();
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -736,15 +728,14 @@ impl CalendarPage {
         let undo = Uuid::now_v7();
         let (day, original) = (when.start().date(), moved.original);
         let session = Account::session(cx);
-        let call = online(cx, async move {
-            let event = session.event(id).await?;
-            let details = EventDetails { when, ..event.details };
-            let edit = EditEvent { version: event.version, scope, original, undo: Some(undo), details };
-            session.change_event(id, &edit).await
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                let event = session.event(id).await?;
+                let details = EventDetails { when, ..event.details };
+                let edit = EditEvent { version: event.version, scope, original, undo: Some(undo), details };
+                session.change_event(id, &edit).await
+            },
+            move |this, answer, cx| {
                 match answer {
                     Ok(saved) => {
                         undoable(undo, cx);
@@ -760,8 +751,8 @@ impl CalendarPage {
                     }
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

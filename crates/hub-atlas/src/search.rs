@@ -10,7 +10,7 @@ use hub_map::{Business, DISTRICTS, Landmark, Map, Pack, Piece, Spot, Street, Til
 use hub_protocol::MapPlace;
 use hub_search::Folded;
 
-use crate::{Atlas, Part, PoisonError};
+use crate::{Atlas, Part};
 
 const MOST: usize = 12;
 /// Towns that are ready to be searched. Each takes a few megabytes.
@@ -111,7 +111,7 @@ impl Atlas {
 
     /// The houses in a square, or `None` if they cannot be fetched now.
     pub(crate) async fn ready(&self, square: Tile) -> Option<Arc<Around>> {
-        let towns = || self.0.towns.lock().unwrap_or_else(PoisonError::into_inner);
+        let towns = || self.0.towns.lock();
         let known = {
             let mut towns = towns();
             let place = towns.iter().position(|(other, _)| *other == square);

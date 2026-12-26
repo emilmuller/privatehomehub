@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, HomeLocation, PlacePicked, PlaceSearch, failure, online};
+use hub_app::{Account, AskHub, HomeLocation, PlacePicked, PlaceSearch, failure};
 use hub_client::protocol::Location;
 use hub_ui::{ActiveStyle, Asked, Notice, StyledText, Tone, close_dialog, open_dialog, smooth};
 
@@ -40,17 +40,13 @@ impl Locate {
         }
         self.saving = true;
         let session = Account::session(cx);
-        let call = online(cx, async move { session.set_location(&location).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                this.saving = false;
-                match answer {
-                    Ok(()) => close_dialog(window, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask_in(window, async move { session.set_location(&location).await }, |this, answer, window, cx| {
+            this.saving = false;
+            match answer {
+                Ok(()) => close_dialog(window, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

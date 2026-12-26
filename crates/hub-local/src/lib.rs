@@ -32,8 +32,6 @@ mod printed;
 mod site;
 mod tools;
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
-
 use hub_client::protocol::ai::computers::ComputerResult;
 use serde::de::DeserializeOwned;
 
@@ -61,10 +59,6 @@ fn said(output: impl Into<String>) -> Outcome {
 
 /// In characters. The hub does not give the AI more than 30,000 at once, see `LONGEST_RESULT` in `hub-agent`.
 const LONGEST_OUTPUT: usize = 26_000;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 fn read<T: DeserializeOwned>(input: serde_json::Value) -> Result<T, String> {
     serde_json::from_value(input).map_err(|error| format!("The input is invalid: {error}"))

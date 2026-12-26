@@ -46,6 +46,14 @@ pub fn sun_height(moment: Timestamp, latitude: f64, longitude: f64) -> f64 {
     (latitude.sin() * declination.sin() + latitude.cos() * declination.cos() * turn.cos()).asin().to_degrees()
 }
 
+/// Where on earth it stands right overhead, in degrees north and east.
+pub fn sun_over(moment: Timestamp) -> (f64, f64) {
+    let moment = moment.as_second() as f64;
+    let (declination, ahead) = sun(moment);
+    let solar = ((moment + ahead) / DAY).rem_euclid(1.0);
+    (declination.to_degrees(), (180.0 - solar * 360.0 + 180.0).rem_euclid(360.0) - 180.0)
+}
+
 /// Seconds from noon to sunset.
 fn half_day(latitude: f64, declination: f64) -> Result<f64, SunDay> {
     let latitude = latitude.clamp(-89.9, 89.9).to_radians();

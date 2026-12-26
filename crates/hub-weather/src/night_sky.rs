@@ -1,9 +1,6 @@
 //! Calendars with what there is to see in the sky from a place, and whether it will be clear.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashMap, sync::Arc};
 
 use hub_astronomy::{Kind, Place, SkyEvent};
 use hub_calendar::{Answer, Asked, Provided, Provider, Viewer};
@@ -13,6 +10,7 @@ use hub_protocol::{
     weather::Forecast,
 };
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date};
+use parking_lot::Mutex;
 use serde_json::Value;
 
 use crate::{WeatherService, area::Area, calendar::PLACE};
@@ -43,13 +41,13 @@ impl NightSky {
     async fn month(&self, first: Date, place: &Place) -> Result<Arc<[SkyEvent]>, String> {
         let zone = place.zone.iana_name().unwrap_or("UTC").to_owned();
         let key = (Area::around(place.latitude, place.longitude), zone, first);
-        if let Some(found) = self.known.lock().unwrap().get(&key) {
+        if let Some(found) = self.known.lock().get(&key) {
             return Ok(found.clone());
         }
         let (place, known) = (place.clone(), self.known.clone());
         let work = tokio::task::spawn_blocking(move || {
             let found: Arc<[SkyEvent]> = hub_astronomy::between(first, first.saturating_add(1.month()), &place).into();
-            let mut known = known.lock().unwrap();
+            let mut known = known.lock();
             if known.len() >= MOST_MONTHS {
                 known.clear();
             }

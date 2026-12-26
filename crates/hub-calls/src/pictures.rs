@@ -4,7 +4,7 @@ use std::{
     f32::consts::TAU,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock, PoisonError,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
         mpsc,
     },
@@ -20,6 +20,7 @@ use image::{
     RgbaImage,
     imageops::{self, FilterType},
 };
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::{Place, Trouble, Views, dressing::Dressing, engine::Input, pace::Pace, sizing::Sizing};
@@ -168,7 +169,7 @@ impl Sending {
 
     /// Says what the others can open. Nothing leaves this device before.
     pub fn show_to(&self, theirs: &[Coding]) {
-        let mut now = self.wishes.theirs.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut now = self.wishes.theirs.lock();
         if *now != theirs {
             *now = theirs.to_vec();
         }
@@ -383,7 +384,7 @@ impl Film {
             }
             let Some(picture) = picture else { continue };
             let coding = {
-                let theirs = self.wishes.theirs.lock().unwrap_or_else(PoisonError::into_inner);
+                let theirs = self.wishes.theirs.lock();
                 (!theirs.is_empty()).then(|| Coding::best(compresses, &theirs))
             };
             if coding != chosen {
