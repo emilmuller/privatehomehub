@@ -8,7 +8,7 @@ publish.workspace = true
 
 [[bin]]
 name = "homehub-background"
-path = "src/bin/background.rs"
+path = "src/bin/background/main.rs"
 
 [dependencies]
 dirs.workspace = true
@@ -24,6 +24,7 @@ rustix.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32_System_Diagnostics_Debug"] }
+windows-service.workspace = true
 
 [build-dependencies]
 hub-stamp.workspace = true

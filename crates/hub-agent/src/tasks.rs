@@ -129,7 +129,7 @@ pub async fn add(account: &Arc<Account>, new: NewTask) -> anyhow::Result<Schedul
         account.set_time_zone(&zone).await?;
     }
     let title = tools::first_words(&words, 60);
-    let talk = account.books.new_talk(ConversationKind::Task, None, &title, None, None, &Secrecy::Open).await?;
+    let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &Secrecy::Open).await?;
     let id: Uuid = sqlx::query_scalar(
         "insert into schedules (conversation_id, title, instructions, words, about, rule, time_zone, enabled, is_ready, own)
          values ($1, $2, '', $3, $4, $5, $6, false, false, true) returning id",
@@ -215,7 +215,8 @@ pub struct Brief<'a> {
 }
 
 /// The task does its work, in a conversation of its own that is called `title`. `call` is what started it, if another one of
-/// its times did. Call [`begun`] when the transaction is through.
+/// its times did. It counts as working from the start, so that nobody takes it for done before it has begun. Call [`begun`]
+/// when the transaction is through.
 pub async fn begin(
     tx: &mut PgConnection,
     brief: &Brief<'_>,
@@ -226,13 +227,14 @@ pub async fn begin(
     let (earlier, theirs) = earlier(&mut *tx, brief).await?;
     let secrecy = brief.secrecy.clone().and(theirs);
     let talk: Uuid = sqlx::query_scalar(
-        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, call, groups, used,
-             from_outside)
-         select 'task', id, $2, $3, $4, project_id, $5, $6, $7, array(
+        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, calls, groups, used,
+             from_outside, state)
+         select 'task', id, $2, $3, $4, project_id, $5, array_remove(array[$6], null), $7, array(
              select distinct body->>'name' from entries where kind = 'result' and conversation_id in (
                  select id from conversations where schedule_id = $2 order by id desc limit 3
              )
-         ), exists (select from schedules where id = $2 and (from_outside or source is not null)) from conversations where id = $1 returning id",
+         ), exists (select from schedules where id = $2 and (from_outside or source is not null)), 'working'
+         from conversations where id = $1 returning id",
     )
     .bind(brief.talk)
     .bind(brief.task)

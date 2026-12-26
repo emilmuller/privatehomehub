@@ -16,10 +16,7 @@ use reqwest::Method;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{
-    Error, Hub, SavedSession, Session,
-    hub::{computer, this_device},
-};
+use crate::{Error, Hub, SavedSession, Session, hub::this_device, phone::device_name};
 
 impl Session {
     /// Those that this person can sign in with.
@@ -151,8 +148,8 @@ async fn with_person<T: Send + 'static>(ask: impl FnOnce() -> Result<T, Trouble>
 /// Until somebody finds a better one.
 fn name(kept_by: KeptBy) -> String {
     match kept_by {
-        KeptBy::ThisComputer if cfg!(windows) => format!("Windows Hello on {}", computer()),
-        KeptBy::ThisComputer => computer(),
+        KeptBy::ThisComputer if cfg!(windows) => format!("Windows Hello on {}", device_name()),
+        KeptBy::ThisComputer => device_name(),
         KeptBy::Phone => "Phone".into(),
         KeptBy::SecurityKey => "Security key".into(),
     }

@@ -10,7 +10,10 @@ use windows::{
             StructuredStorage::PROPVARIANT,
         },
         UI::Shell::{IShellLinkW, PropertiesSystem::IPropertyStore, ShellLink},
-        UI::WindowsAndMessaging::{IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MessageBoxW},
+        UI::WindowsAndMessaging::{
+            IDCANCEL, IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MB_YESNOCANCEL,
+            MESSAGEBOX_STYLE, MessageBoxW,
+        },
     },
     core::{HSTRING, Interface},
 };
@@ -149,13 +152,25 @@ pub fn forget_origin(file: &Path) {
 }
 
 pub fn ask(title: &str, question: &str) -> Answer {
+    ask_with(MB_YESNO, title, question)
+}
+
+pub fn ask_or_cancel(title: &str, question: &str) -> Answer {
+    ask_with(MB_YESNOCANCEL, title, question)
+}
+
+fn ask_with(answers: MESSAGEBOX_STYLE, title: &str, question: &str) -> Answer {
     // SAFETY: both texts live longer than the window.
     #[allow(unsafe_code)]
     let answer = unsafe {
-        let look = MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND;
+        let look = answers | MB_ICONQUESTION | MB_SETFOREGROUND;
         MessageBoxW(None, &HSTRING::from(question), &HSTRING::from(title), look)
     };
-    if answer == IDYES { Answer::Yes } else { Answer::No }
+    match answer {
+        IDYES => Answer::Yes,
+        IDCANCEL => Answer::Cancel,
+        _ => Answer::No,
+    }
 }
 
 pub fn tell(title: &str, words: &str) {

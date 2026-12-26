@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use hub_client::protocol::{Comment, Talk, Who};
+use hub_protocol::{Comment, Talk, Who};
 use uuid::Uuid;
 
 /// The hub knows it for this long and still says something else, so somebody has changed it again since, maybe on

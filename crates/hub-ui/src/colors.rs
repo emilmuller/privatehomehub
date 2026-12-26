@@ -227,7 +227,7 @@ impl Colors {
             on_accent,
             accent_text: legible(text, ground, 4.5),
             // By night the accent itself is too dark for thin lines.
-            accent_sign: if dark { legible(text, ground, 4.5) } else { legible(plain, greys.window, 3.) },
+            accent_sign: if dark { legible(text, ground, 4.5) } else { legible(plain, ground, 3.) },
             selected: plain.opacity(either_f(dark, 0.1, 0.18)),
             selected_border: plain.opacity(either_f(dark, 0.32, 0.42)),
             selected_text: plain.opacity(either_f(dark, 0.3, 0.45)),
@@ -280,12 +280,21 @@ impl Colors {
     /// For what lies on the accent color, such as the selected row of a list.
     pub fn on_selected(&self) -> Self {
         let ink = |opacity| self.on_accent.opacity(opacity);
+        // Gray and orange leave little room for words that stand back.
+        let quiet = |opacity: f32| {
+            let reads = |opacity| contrast(over(ink(opacity), self.accent_ground), self.accent_ground) >= 4.5;
+            ink((0..)
+                .map(|step| opacity + 0.02 * step as f32)
+                .find(|opacity| *opacity >= 1. || reads(*opacity))
+                .unwrap_or(1.)
+                .min(1.))
+        };
         // Away from the ink, so that words on it are easier to read than those beside it.
         let shade = clear(if self.on_accent.l > 0.5 { BLACK } else { WHITE }, 0.2);
         Self {
             text: ink(1.),
-            text_secondary: ink(0.86),
-            text_tertiary: ink(0.78),
+            text_secondary: quiet(0.86),
+            text_tertiary: quiet(0.78),
             text_disabled: ink(0.5),
             accent_text: ink(1.),
             accent_sign: ink(1.),
@@ -451,6 +460,8 @@ mod tests {
         let selected = c.on_selected();
         let tags = [
             (selected.text, c.accent_ground, 4.4),
+            (over(selected.text_secondary, c.accent_ground), c.accent_ground, 4.4),
+            (over(selected.text_tertiary, c.accent_ground), c.accent_ground, 4.4),
             (selected.waiting_text, over(selected.waiting_background, c.accent_ground), 4.4),
             (selected.critical, over(selected.critical_background, c.accent_ground), 4.4),
         ];

@@ -12,7 +12,26 @@ use crate::{
 };
 
 const HELPER: &str = "Helper “";
-const IS_DONE: &str = "” finished.\n\n";
+
+/// How the work of a helper ended.
+#[derive(Debug, Clone, Copy)]
+pub enum Ending {
+    Finished,
+    Failed,
+    Stopped,
+}
+
+impl Ending {
+    const ALL: [Self; 3] = [Self::Finished, Self::Failed, Self::Stopped];
+
+    fn words(self) -> &'static str {
+        match self {
+            Self::Finished => "” finished",
+            Self::Failed => "” failed",
+            Self::Stopped => "” was stopped",
+        }
+    }
+}
 
 const COMPUTER: &str = "News from the person's computer: ";
 
@@ -96,8 +115,11 @@ fn notice(text: &str) -> EntryBody {
     if let Some((what, about)) = text.strip_prefix(ARRIVED).and_then(|text| text.split_once(END_OF_WORDS)) {
         return folded(what.into(), about);
     }
-    if let Some((title, report)) = text.strip_prefix(HELPER).and_then(|text| text.split_once(IS_DONE)) {
-        return folded(format!("{HELPER}{title}” finished"), report);
+    if let Some(helper) = text.strip_prefix(HELPER)
+        && let Some((headline, report)) = helper.split_once(".\n\n")
+        && Ending::ALL.iter().any(|ending| headline.ends_with(ending.words()))
+    {
+        return folded(format!("{HELPER}{headline}"), report);
     }
     if let Some(orders) = text.strip_prefix(NOTHING_CHANGED) {
         return folded(NOTHING_CHANGED.into(), orders.trim_start());
@@ -132,9 +154,9 @@ pub fn reason(text: &str) -> Option<String> {
     }
 }
 
-/// How the AI hears from a helper that is done.
-pub fn report(title: &str, answer: &str) -> String {
-    format!("{HELPER}{title}{IS_DONE}{answer}")
+/// How the AI hears from a helper that does nothing more.
+pub fn report(title: &str, ending: Ending, answer: &str) -> String {
+    format!("{HELPER}{title}{}.\n\n{answer}", ending.words())
 }
 
 /// None for what is only between the hub and the AI.
@@ -232,7 +254,8 @@ mod tests {
         for (text, headline, rest) in [
             (due("New mail", "Its id is 1.\nSort it."), "Task “New mail” started", "Its id is 1.\nSort it."),
             (arrived("New email from Lars", "The car is ready."), "New email from Lars", "The car is ready."),
-            (report("Trains", "At 9."), "Helper “Trains” finished", "At 9."),
+            (report("Trains", Ending::Finished, "At 9."), "Helper “Trains” finished", "At 9."),
+            (report("Trains", Ending::Stopped, "By Kari."), "Helper “Trains” was stopped", "By Kari."),
         ] {
             let EntryBody::Notice { text, report } = notice(&text) else { panic!("{text}") };
             assert_eq!((&*text, report.as_deref()), (headline, Some(rest)));

@@ -50,6 +50,7 @@ hub-setup.workspace = true
 hub-screens-ui.workspace = true
 hub-sync.workspace = true
 hub-ui.workspace = true
+hub-views.workspace = true
 hub-weather-ui.workspace = true
 hub-widgets-ui.workspace = true
 hub-wiki-ui.workspace = true

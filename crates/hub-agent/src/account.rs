@@ -426,15 +426,17 @@ impl Account {
 
     /// What somebody chose. A conversation can have a model of its own, which goes before everything else.
     pub async fn wishes_in(&self, talk: &Conversation) -> sqlx::Result<Wishes> {
+        let all = self.wishes().await?;
+        let effort = talk.effort.or(all.effort);
         Ok(match &talk.model {
-            Some(name) => Wishes { model: Some(name.clone()), ..self.without_wishes() },
-            None => self.wishes().await?,
+            Some(name) => Wishes { model: Some(name.clone()), effort, ..self.without_wishes() },
+            None => Wishes { effort, ..all },
         })
     }
 
     pub async fn wishes(&self) -> sqlx::Result<Wishes> {
-        let (model, uses) = self.books.wishes().await?;
-        Ok(Wishes { model, uses, ..self.without_wishes() })
+        let (model, uses, effort) = self.books.wishes().await?;
+        Ok(Wishes { model, uses, effort, ..self.without_wishes() })
     }
 
     /// What there is for them before they have chosen anything.

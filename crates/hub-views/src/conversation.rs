@@ -1,15 +1,15 @@
-//! What a conversation looks like to people: the hub's entries, live events and open calls put together into
-//! [`Row`]s. Nothing here draws anything.
+//! A conversation with the assistant, as somebody sees it: the hub's entries, live events and open calls put together
+//! into [`Row`]s.
+//!
+//! Texts are [`Arc<str>`], because the rows are made anew with every word that comes.
 
 use std::{
     collections::{BTreeMap, HashMap},
-    io::Cursor,
     sync::Arc,
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use gpui_kit::{Image, ImageFormat, SharedString};
-use hub_client::protocol::{
+use hub_protocol::{
     access::Saved,
     activity::Sent,
     ai::{
@@ -21,7 +21,6 @@ use hub_client::protocol::{
     },
     screens::Look,
 };
-use hub_ui::Mood;
 use jiff::Timestamp;
 use serde_json::Value;
 use uuid::Uuid;
@@ -34,7 +33,7 @@ pub enum Row {
     /// one when it is finished.
     Answer {
         number: usize,
-        text: SharedString,
+        text: Arc<str>,
         is_writing: bool,
     },
     /// What the AI thought and did between two answers.
@@ -46,7 +45,7 @@ pub enum Row {
     Piece(Shown),
     /// A letter that the AI has read, with what the hub would add because of it. `call` is where it did so.
     Letter {
-        call: SharedString,
+        call: Arc<str>,
         paper: Uuid,
     },
     /// The files on somebody's computer that are different now.
@@ -71,13 +70,13 @@ pub enum Row {
     /// The AI needs somebody before it can go on.
     Wait(Call),
     /// Something happened that made the AI go on by itself.
-    Notice(SharedString),
+    Notice(Arc<str>),
     /// The AI has begun, but there is nothing to show yet.
     Beginning,
     Interrupted,
     /// The AI only remembers a summary of what is above.
     Shortened,
-    Problem(SharedString),
+    Problem(Arc<str>),
 }
 
 /// How an answer came about, for those who want to know.
@@ -103,7 +102,7 @@ pub struct Turn {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Changed {
     /// The calls that did it, first to last.
-    pub calls: Vec<SharedString>,
+    pub calls: Vec<Arc<str>>,
     pub files: Vec<ChangedFile>,
     /// Where they are.
     pub on: Option<Computer>,
@@ -111,14 +110,22 @@ pub struct Changed {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChangedFile {
-    pub path: SharedString,
+    pub path: Arc<str>,
     pub kind: ChangeKind,
     pub added: usize,
     pub removed: usize,
     /// One for each time it was changed.
-    pub diffs: Vec<SharedString>,
+    pub diffs: Vec<Arc<str>>,
     /// How it looks, if it is a picture.
     pub shot: Option<Shot>,
+}
+
+impl From<FileChange> for ChangedFile {
+    fn from(change: FileChange) -> Self {
+        let FileChange { path, kind, added, removed, diff } = change;
+        let diffs = if diff.is_empty() { vec![] } else { vec![diff.into()] };
+        Self { path: path.into(), kind, added, removed, diffs, shot: None }
+    }
 }
 
 impl Changed {
@@ -138,7 +145,7 @@ impl Changed {
                     diffs: Vec::new(),
                     shot: None,
                 });
-                let is_it = |seen: &&Seen| seen.file.as_ref().is_some_and(|file| *file == change.path);
+                let is_it = |seen: &&Seen| seen.file.as_ref().is_some_and(|file| **file == *change.path);
                 file.shot = step.pictures.iter().find(is_it).map(|seen| seen.shot.clone());
                 file.kind = match (file.kind, change.kind) {
                     // What is new stays new, whatever was done to it afterwards.
@@ -148,7 +155,7 @@ impl Changed {
                 };
                 file.added += change.added;
                 file.removed += change.removed;
-                file.diffs.extend((!change.diff.is_empty()).then(|| change.diff.clone().into()));
+                file.diffs.extend((!change.diff.is_empty()).then(|| change.diff.as_str().into()));
             }
         }
         Self { calls, files: files.into_values().collect(), on }
@@ -166,7 +173,7 @@ impl Changed {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Built {
-    pub name: SharedString,
+    pub name: Arc<str>,
     pub is_for_all: bool,
     /// Whether it was there before.
     pub is_changed: bool,
@@ -175,8 +182,8 @@ pub struct Built {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
     /// The call that made it, by which the hub knows it.
-    pub call: SharedString,
-    pub title: SharedString,
+    pub call: Arc<str>,
+    pub title: Arc<str>,
     /// Whether it takes something from a database, so that it can change by itself.
     pub is_live: bool,
     /// What it showed when it was made, if that came with the answer.
@@ -232,20 +239,23 @@ impl Row {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Said {
-    pub text: SharedString,
+    pub text: Arc<str>,
     pub pictures: Arc<[Shot]>,
     /// What came with it, by id and name.
-    pub files: Arc<[(Uuid, SharedString)]>,
+    pub files: Arc<[(Uuid, Arc<str>)]>,
     /// Set while the AI has not seen it, to take it back.
     pub queued: Option<Uuid>,
     /// Still on its way to the hub.
     pub is_sending: bool,
 }
 
-/// A picture, and its width divided by its height, so that it has its place before it is drawn.
+/// A picture, with its size, so that it has its place before it is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shot {
-    pub picture: Arc<Image>,
+    /// Such as `image/png`.
+    pub media_type: Arc<str>,
+    pub bytes: Arc<[u8]>,
+    /// Its width divided by its height.
     pub shape: f32,
     /// In its own dots. Larger than that, it would only be blurry.
     pub width: f32,
@@ -254,10 +264,9 @@ pub struct Shot {
 impl Shot {
     fn read(media_type: &str, data: &str) -> Option<Self> {
         let bytes = STANDARD.decode(data).ok()?;
-        let reader = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format().ok()?;
-        let (width, height) = reader.into_dimensions().ok()?;
-        let picture = Arc::new(Image::from_bytes(ImageFormat::from_mime_type(media_type)?, bytes));
-        Some(Self { picture, shape: width.max(1) as f32 / height.max(1) as f32, width: width.max(1) as f32 })
+        let size = imagesize::blob_size(&bytes).ok()?;
+        let (width, height) = (size.width.max(1) as f32, size.height.max(1) as f32);
+        Some(Self { media_type: media_type.into(), bytes: bytes.into(), shape: width / height, width })
     }
 }
 
@@ -265,14 +274,14 @@ impl Shot {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Seen {
     /// The file that it is, if it has just made one.
-    pub file: Option<SharedString>,
+    pub file: Option<Arc<str>>,
     pub shot: Shot,
 }
 
 impl Seen {
     fn read(picture: Picture) -> Option<Self> {
         let shot = Shot::read(&picture.media_type, &picture.data)?;
-        Some(Self { file: picture.file.map(SharedString::from), shot })
+        Some(Self { file: picture.file.map(Arc::from), shot })
     }
 }
 
@@ -285,14 +294,14 @@ impl Said {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Step {
     pub kind: StepKind,
-    pub title: SharedString,
+    pub title: Arc<str>,
     pub state: StepState,
     /// The call it is, to find the helper that it started. Empty for what is no call.
-    pub call: SharedString,
+    pub call: Arc<str>,
     /// What went in, in short and exactly.
-    pub input: SharedString,
+    pub input: Arc<str>,
     pub given: Arc<Value>,
-    pub output: SharedString,
+    pub output: Arc<str>,
     /// What the AI looked at.
     pub pictures: Arc<[Seen]>,
     /// What it did to files on somebody's computer.
@@ -361,17 +370,12 @@ impl StepState {
 }
 
 impl Step {
-    /// Whether it says nothing about what goes on.
-    pub fn is_vague(&self) -> bool {
-        self.kind == StepKind::Thinking && self.title == THINKING
-    }
-
-    /// What it does, or did once it is over.
     pub fn has_failed(&self) -> bool {
         self.state == StepState::Failed
     }
 
-    pub fn words(&self) -> SharedString {
+    /// What it does, or did once it is over.
+    pub fn words(&self) -> Arc<str> {
         match self.state {
             StepState::Done => in_the_past(&self.title).map_or(self.title.clone(), Into::into),
             // It did not do it.
@@ -493,25 +497,38 @@ pub fn in_the_past(title: &str) -> Option<String> {
 /// A finished piece of the conversation, ready to be put into rows.
 enum Piece {
     Person(Said),
-    Thought(SharedString),
-    Text(SharedString),
+    Thought(Arc<str>),
+    Text(Arc<str>),
     Call {
         id: String,
         kind: StepKind,
-        title: SharedString,
-        input: SharedString,
+        title: Arc<str>,
+        input: Arc<str>,
         given: Arc<Value>,
         built: Option<Built>,
         shown: Option<Shown>,
     },
     /// With what a helper has to say.
-    Notice(SharedString, Option<SharedString>),
+    Notice(Arc<str>, Option<Arc<str>>),
     Interrupted,
     Shortened,
     /// With what the model wrote.
     Made(Made, Option<Uuid>),
 }
 
+/// What the assistant is doing, for its icon.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Doing {
+    #[default]
+    Nothing,
+    /// Somebody writes to it, or it has asked something.
+    Listening,
+    Thinking,
+    /// Its answer grows.
+    Speaking,
+}
+
+/// A conversation, kept up to date with [`Talk::apply`].
 pub struct Talk {
     pub conversation: Conversation,
     pieces: Vec<Piece>,
@@ -537,7 +554,7 @@ pub struct Talk {
 /// What came back from a call.
 #[derive(Clone, Default)]
 struct Came {
-    output: SharedString,
+    output: Arc<str>,
     has_failed: bool,
     pictures: Arc<[Seen]>,
     changes: Arc<[FileChange]>,
@@ -617,11 +634,12 @@ impl Talk {
             title: String::new(),
             kind: ConversationKind::Chat,
             parent: None,
-            call: None,
+            calls: Vec::new(),
             state,
             problem: None,
             asks: None,
             model: None,
+            effort: None,
             project: None,
             computer: None,
             task: None,
@@ -644,7 +662,7 @@ impl Talk {
             id: id.to_owned(),
             kind,
             title: title.to_owned().into(),
-            input: SharedString::default(),
+            input: Arc::default(),
             given: Arc::default(),
             built: None,
             shown,
@@ -728,20 +746,20 @@ impl Talk {
     }
 
     /// What it does right now, and how many letters of its answer there are.
-    pub fn doing(&self) -> (Mood, usize) {
+    pub fn doing(&self) -> (Doing, usize) {
         let letters = self.draft.text.len();
         // After its last word, the hub says in a moment that it is done.
         let has_spoken = self.draft == Draft::default()
             && self.sending.is_empty()
             && matches!(self.pieces.iter().rfind(|piece| !matches!(piece, Piece::Made(..))), Some(Piece::Text(_)));
-        let mood = match self.is_working() {
-            true if has_spoken || !self.draft.text.trim().is_empty() => Mood::Speaking,
-            true => Mood::Thinking,
+        let doing = match self.is_working() {
+            true if has_spoken || !self.draft.text.trim().is_empty() => Doing::Speaking,
+            true => Doing::Thinking,
             // It has asked something.
-            false if self.conversation.state == ConversationState::Waiting => Mood::Listening,
-            false => Mood::Resting,
+            false if self.conversation.state == ConversationState::Waiting => Doing::Listening,
+            false => Doing::Nothing,
         };
-        (mood, letters)
+        (doing, letters)
     }
 
     /// Shows what somebody wrote before the hub knows about it.
@@ -1015,7 +1033,7 @@ impl Talk {
         if (self.is_working() || begins) && self.draft.text.trim().is_empty() && !rows.shows_work() {
             match rows.all.last() {
                 Some(Row::Work { .. }) => {
-                    rows.step(Step { began: since, ..thought(SharedString::default(), StepState::Running) });
+                    rows.step(Step { began: since, ..thought(Arc::default(), StepState::Running) });
                 }
                 // It is probably done, and the hub says so in a moment.
                 Some(Row::Answer { .. } | Row::Piece(_) | Row::Letter { .. }) if self.draft == Draft::default() => {}
@@ -1058,10 +1076,10 @@ impl Talk {
 }
 
 /// What the icon of the assistant shows while somebody has written so many letters to it. An answer goes first.
-pub fn listening((mood, letters): (Mood, usize), written: usize) -> (Mood, usize) {
-    match mood {
-        Mood::Resting | Mood::Listening if written > 0 => (Mood::Listening, written),
-        _ => (mood, letters),
+pub fn listening((doing, letters): (Doing, usize), written: usize) -> (Doing, usize) {
+    match doing {
+        Doing::Nothing | Doing::Listening if written > 0 => (Doing::Listening, written),
+        _ => (doing, letters),
     }
 }
 
@@ -1170,7 +1188,7 @@ impl Rows {
         }
     }
 
-    fn answer(&mut self, text: SharedString, is_writing: bool) {
+    fn answer(&mut self, text: Arc<str>, is_writing: bool) {
         self.has_answered = true;
         self.said.push_str(&text);
         self.all.push(Row::Answer { number: self.answers, text, is_writing });
@@ -1221,7 +1239,7 @@ pub fn said(content: &[Content], queued: Option<Uuid>) -> Said {
 }
 
 fn piece(part: AiPart) -> Option<Piece> {
-    let text = |text: String| (!text.trim().is_empty()).then(|| SharedString::from(text.trim().to_owned()));
+    let text = |text: String| (!text.trim().is_empty()).then(|| Arc::from(text.trim()));
     match part {
         AiPart::Thinking { text: thoughts } => text(thoughts).map(Piece::Thought),
         AiPart::Text { text: words } => text(words).map(Piece::Text),
@@ -1229,7 +1247,7 @@ fn piece(part: AiPart) -> Option<Piece> {
             id: String::new(),
             kind: StepKind::Web,
             title: title.into(),
-            input: SharedString::default(),
+            input: Arc::default(),
             given: Arc::default(),
             built: None,
             shown: None,
@@ -1246,7 +1264,7 @@ fn piece(part: AiPart) -> Option<Piece> {
 /// What a thought is called if nobody knows what it is about.
 const THINKING: &str = "Thinking";
 
-fn thought(text: SharedString, state: StepState) -> Step {
+fn thought(text: Arc<str>, state: StepState) -> Step {
     // Some models only give short titles, which say more than that they think.
     let is_title = !text.is_empty() && !text.contains('\n') && text.chars().count() <= 80;
     Step {
@@ -1326,30 +1344,5 @@ impl StepKind {
     /// What came out of it.
     pub fn output_name(self) -> &'static str {
         if self == Self::Data { "Result" } else { "Output" }
-    }
-
-    pub fn icon(self) -> hub_ui::Icon {
-        use hub_ui::Icon;
-        match self {
-            Self::Thinking => Icon::Idea,
-            Self::Data => Icon::Table,
-            Self::Web | Self::Browser => Icon::Globe,
-            Self::Knowledge => Icon::Book,
-            Self::Computer => Icon::Laptop,
-            Self::Calendar => Icon::Calendar,
-            Self::Time => Icon::Clock,
-            Self::Screen => Icon::Named("layout-grid"),
-            Self::Helper => Icon::People,
-            Self::Showing => Icon::Named("chart"),
-            Self::Search => Icon::Search,
-            Self::Mail => Icon::Named("mail"),
-            Self::Chats => Icon::Named("messages"),
-            Self::Files => Icon::File,
-            Self::Places => Icon::Place,
-            Self::Devices => Icon::Named("smart-home"),
-            Self::Plugins => Icon::Named("puzzle"),
-            Self::Projects => Icon::Folder,
-            Self::Other => Icon::Named("tools"),
-        }
     }
 }

@@ -1,203 +1,53 @@
-//! Who uses this computer. Several people may share it, and each has their own place in the app.
-//!
-//! Secrets go in the credential store of the system: Credential Manager on Windows, Keychain on macOS and the Secret
-//! Service on Linux. The rest is a small file.
-
-use std::{fs, io, path::PathBuf, time::Duration};
+//! Who uses this computer, see [`hub_client::here`]. This is the part that asks the credential store of the system.
 
 use futures::StreamExt;
 use gpui_kit::{App, Task, Window};
-use hub_app::{Account, forget_account, forget_face, online};
-use hub_client::{Hub, KnownHub, SavedSession, Session, protocol::Me};
+use hub_app::{Account, folder, forget_account, forget_face, online};
+pub use hub_client::here::{Folder, FolderIs, Known, LocksAfter, Person, WayIn};
+use hub_client::{SavedSession, Session, here::People, protocol::Me};
 use hub_ui::Segmented;
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::passkeys;
 
-/// Somebody who signed in on this computer before.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Person {
-    pub hub: KnownHub,
-    pub username: String,
-    /// Missing for those who came in before the app wrote it down.
-    #[serde(default)]
-    pub id: Option<Uuid>,
-    /// Missing for them as well.
-    #[serde(default)]
-    pub account: Option<Uuid>,
-    pub name: String,
-    /// How they want to get in here the next time.
-    #[serde(default)]
-    pub way_in: WayIn,
-    /// How long nobody has to use the app before it locks by itself. Only for those with a code or a passkey.
-    #[serde(default)]
-    pub locks_after: LocksAfter,
-    /// Where their files are to be found in this computer's own folders, if they want that.
-    #[serde(default)]
-    pub folder: Option<Folder>,
-}
-
-/// What it takes to get in on this computer.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WayIn {
-    /// A short code that only works here.
-    Code,
-    /// Windows Hello, a phone or a security key.
-    Passkey,
-    #[default]
-    Password,
-    /// Nothing at all.
-    Open,
-}
-
-impl WayIn {
-    /// Those that this computer has, to pick from.
-    pub fn all() -> &'static [Self] {
-        if passkeys::are_possible() {
-            &[Self::Code, Self::Passkey, Self::Password, Self::Open]
-        } else {
-            &[Self::Code, Self::Password, Self::Open]
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Code => "PIN",
-            Self::Passkey => "Passkey",
-            Self::Password => "Password",
-            Self::Open => "Stay signed in",
-        }
-    }
-
-    /// The choice between all of them.
-    pub fn choice(self, pick: impl Fn(Self, &mut Window, &mut App) + 'static) -> Segmented {
-        let names = Self::all().iter().map(|way_in| way_in.name().into()).collect();
-        let now = Self::all().iter().position(|way_in| *way_in == self).unwrap_or_default();
-        Segmented::of("way-in", names, now, move |index, window, cx| pick(Self::all()[index], window, cx))
-            .notes(Self::all().iter().map(|way_in| way_in.words()))
-    }
-
-    /// What it means for somebody who shares this computer.
-    pub fn words(self) -> &'static str {
-        match self {
-            Self::Code => "A 4-digit PIN that only works on this computer.",
-            Self::Passkey => "Windows Hello, a phone or a security key. On a shared Windows account, use your phone.",
-            Self::Password => "Enter your password each time.",
-            Self::Open => "Anyone who uses this computer can open your account.",
-        }
-    }
-
-    /// Whether it is quick enough to ask for it again after every pause.
-    pub fn locks(self) -> bool {
-        matches!(self, Self::Code | Self::Passkey)
-    }
-
-    /// Whether there already is what it takes to get in like this the next time.
-    pub fn is_ready(self, session: &Session) -> bool {
-        match self {
-            Self::Code => session.has_code(),
-            Self::Passkey => session.passkey_here().is_some(),
-            Self::Password | Self::Open => true,
-        }
+/// Those that this computer has, to pick from.
+fn ways_in() -> &'static [WayIn] {
+    if passkeys::are_possible() {
+        &[WayIn::Code, WayIn::Passkey, WayIn::Password, WayIn::Open]
+    } else {
+        &[WayIn::Code, WayIn::Password, WayIn::Open]
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LocksAfter {
-    FiveMinutes,
-    #[default]
-    QuarterOfAnHour,
-    Hour,
-    Never,
+/// The choice between all of them.
+pub fn choose_way_in(now: WayIn, pick: impl Fn(WayIn, &mut Window, &mut App) + 'static) -> Segmented {
+    let names = ways_in().iter().map(|way_in| way_in.name().into()).collect();
+    let now = ways_in().iter().position(|way_in| *way_in == now).unwrap_or_default();
+    Segmented::of("way-in", names, now, move |index, window, cx| pick(ways_in()[index], window, cx))
+        .notes(ways_in().iter().map(|way_in| about_way_in(*way_in)))
 }
 
-impl LocksAfter {
-    pub const ALL: [Self; 4] = [Self::FiveMinutes, Self::QuarterOfAnHour, Self::Hour, Self::Never];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::FiveMinutes => "After 5 minutes",
-            Self::QuarterOfAnHour => "After 15 minutes",
-            Self::Hour => "After 1 hour",
-            Self::Never => "Never",
-        }
-    }
-
-    pub fn time(self) -> Option<Duration> {
-        let minutes = match self {
-            Self::FiveMinutes => 5,
-            Self::QuarterOfAnHour => 15,
-            Self::Hour => 60,
-            Self::Never => return None,
-        };
-        Some(Duration::from_secs(minutes * 60))
+/// What it means for somebody who shares this computer.
+pub fn about_way_in(way_in: WayIn) -> &'static str {
+    match way_in {
+        WayIn::Code => "A 4-digit PIN that only works on this computer.",
+        WayIn::Passkey => "Windows Hello, a phone or a security key. On a shared Windows account, use your phone.",
+        WayIn::Password => "Enter your password each time.",
+        WayIn::Open => "Anyone who uses this computer can open your account.",
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Folder {
-    pub path: PathBuf,
-    #[serde(default)]
-    pub is: FolderIs,
-}
-
-/// Taking a folder away takes a moment. If the app ends meanwhile, it goes the next time.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FolderIs {
-    #[default]
-    Wanted,
-    /// Goes until its owner comes back.
-    Pausing,
-    /// Goes for good.
-    Leaving,
-}
-
-/// A person with what the credential store has for them.
-#[derive(Clone)]
-pub struct Known {
-    pub person: Person,
-    pub saved: Option<SavedSession>,
-}
-
-impl Person {
-    pub fn first_name(&self) -> &str {
-        self.name.split_whitespace().next().unwrap_or(&self.username)
+/// `None` if this user of the computer has no folder for the files of apps.
+fn here() -> Option<People> {
+    let here = folder().map(|folder| People::of(&folder));
+    if here.is_none() {
+        tracing::warn!("this user has no folder for app data, so nobody is remembered");
     }
-
-    pub fn is(&self, hub: &Hub, username: &str) -> bool {
-        self.hub.key == hub.key() && self.username == username
-    }
-
-    pub fn is_same(&self, other: &Self) -> bool {
-        self.hub.key == other.hub.key && self.username == other.username
-    }
-
-    /// Where the credential store keeps their secrets.
-    fn credential(&self) -> String {
-        format!("PrivateHomeHub/{}/{}", self.hub.key, self.username)
-    }
-}
-
-impl Known {
-    /// Whether they get in without anything.
-    pub fn is_open(&self) -> bool {
-        self.saved.as_ref().is_some_and(SavedSession::is_open)
-    }
-
-    /// Whether they get in with a code.
-    pub fn has_code(&self) -> bool {
-        self.saved.as_ref().is_some_and(SavedSession::has_code)
-    }
+    here
 }
 
 /// Everybody who signed in on this computer before, the last one first.
 pub fn people() -> Vec<Person> {
-    let read = || serde_json::from_slice(&fs::read(file()?).ok()?).ok();
-    read().unwrap_or_default()
+    here().map(|here| here.all()).unwrap_or_default()
 }
 
 /// Whether the app can let somebody in before they open it. Nobody can tell which one of several sits there.
@@ -227,21 +77,7 @@ pub fn everybody(cx: &App) -> Task<Vec<Known>> {
 
 /// Remembers who came in, and how they want to do that the next time.
 pub fn came_in(session: &Session, me: &Me, way_in: WayIn, cx: &App) -> Task<()> {
-    let mut people = people();
-    let known = people.iter().position(|other| other.is(session.hub(), &me.username)).map(|at| people.remove(at));
-    let person = Person {
-        hub: session.hub().known(),
-        username: me.username.clone(),
-        id: Some(me.person.id),
-        account: Some(me.user_id),
-        name: me.person.name.clone(),
-        way_in,
-        locks_after: known.as_ref().map(|known| known.locks_after).unwrap_or_default(),
-        folder: known.and_then(|known| known.folder),
-    };
-    people.insert(0, person.clone());
-    write(&people);
-    settle(&person, session, cx)
+    settle(here().map(|here| here.came_in(session, me, way_in)), session, cx)
 }
 
 /// How this person wants to come in on this computer. Nothing if they were never remembered.
@@ -251,37 +87,25 @@ pub fn way_in(session: &Session) -> Option<WayIn> {
 
 /// Changes how this person comes in on this computer. Whoever wants a code or a passkey has to have one first.
 pub fn set_way_in(session: &Session, way_in: WayIn, cx: &App) -> Task<()> {
-    let mut people = people();
-    let Some(person) = people.iter_mut().find(|person| person.is(session.hub(), session.username())) else {
-        return Task::ready(());
+    let change = |person: &mut Person| {
+        person.way_in = way_in;
+        person.hub = session.hub().known();
     };
-    person.way_in = way_in;
-    person.hub = session.hub().known();
-    let person = person.clone();
-    write(&people);
-    settle(&person, session, cx)
+    settle(here().and_then(|here| here.change(session, change)), session, cx)
 }
 
 /// Keeps what it takes for this person to come in the way they want, and nothing else.
-fn settle(person: &Person, session: &Session, cx: &App) -> Task<()> {
+fn settle(person: Option<Person>, session: &Session, cx: &App) -> Task<()> {
+    let Some(person) = person else { return Task::ready(()) };
     if person.way_in != WayIn::Code && session.has_code() {
         let session = session.clone();
         online(cx, async move { session.forget_code().await }).detach();
     }
-    let saved = session.save();
-    match person.way_in {
-        WayIn::Open => save(person, saved.without_code(), cx),
-        WayIn::Passkey | WayIn::Password => save(person, saved.without_code().locked(), cx),
-        WayIn::Code => save(person, saved.locked(), cx),
-    }
+    save(&person, person.way_in.keeps(session), cx)
 }
 
 pub fn set_locks_after(session: &Session, locks_after: LocksAfter) {
-    let mut people = people();
-    if let Some(person) = people.iter_mut().find(|person| person.is(session.hub(), session.username())) {
-        person.locks_after = locks_after;
-        write(&people);
-    }
+    here().and_then(|here| here.change(session, |person| person.locks_after = locks_after));
 }
 
 /// Writes down what the app learns about where the hub is, for as long as the one who came in is there.
@@ -305,16 +129,12 @@ pub fn keep_up(cx: &App) {
 
 /// Writes down where the folder of this person is.
 pub fn set_folder(person: &Person, folder: Option<Folder>) {
-    let mut people = people();
-    if let Some(person) = people.iter_mut().find(|other| other.is_same(person)) {
-        person.folder = folder;
-        write(&people);
-    }
+    here().and_then(|here| here.change_person(person, |person| person.folder = folder));
 }
 
 /// The one who is signed in, as this computer knows them.
 pub fn known(session: &Session) -> Option<Person> {
-    people().into_iter().find(|person| person.is(session.hub(), session.username()))
+    here()?.find(session)
 }
 
 /// From now on this person needs their code or their password here. The hub still knows the device then.
@@ -333,9 +153,9 @@ pub fn forget(person: &Person, cx: &mut App) -> Task<()> {
     if let Some(account) = person.account {
         forget_account(account, cx);
     }
-    let mut people = people();
-    people.retain(|other| !other.is_same(person));
-    write(&people);
+    if let Some(here) = here() {
+        here.forget(person);
+    }
     let delete = cx.delete_credentials(&person.credential());
     cx.background_executor().spawn(async move {
         if let Err(error) = delete.await {
@@ -353,22 +173,4 @@ fn save(person: &Person, saved: SavedSession, cx: &App) -> Task<()> {
             tracing::warn!("The credential store cannot be used: {error:#}");
         }
     })
-}
-
-fn write(people: &[Person]) {
-    let write = || {
-        let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
-        fs::create_dir_all(file.parent().unwrap_or(&file))?;
-        // A computer that loses power halfway must not lose everybody.
-        let new = file.with_extension("new");
-        fs::write(&new, serde_json::to_vec_pretty(people)?)?;
-        fs::rename(new, file)
-    };
-    if let Err(error) = write() {
-        tracing::warn!(%error, "the people on this computer could not be saved");
-    }
-}
-
-fn file() -> Option<PathBuf> {
-    Some(hub_app::folder()?.join("people.json"))
 }
