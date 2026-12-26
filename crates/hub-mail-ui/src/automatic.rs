@@ -5,9 +5,10 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
+use hub_app::{Account, online};
 use hub_chat_ui::handling::{Arrivals, Needs};
 use hub_client::protocol::{
-    mail::MailAccess,
+    mail::{Change, MailAccess},
     wiki::{AppliesTo, Topic},
 };
 use hub_ui::{ActiveStyle, Button, Card, StyledText};
@@ -49,7 +50,12 @@ impl Automatic {
             let view = match known.iter().position(|(known, ..)| *known == id) {
                 Some(place) => known.swap_remove(place).2,
                 None => {
-                    let view = cx.new(|cx| Arrivals::at(Topic::mail_account(id), EMAIL, cx));
+                    let view = cx.new(|cx| {
+                        Arrivals::at(Topic::mail_account(id), EMAIL, cx).marks_unread(|mail, cx| {
+                            let session = Account::session(cx);
+                            online(cx, async move { session.change_mail(vec![mail], Change::Read(false)).await })
+                        })
+                    });
                     cx.observe(&view, |_, _, cx| cx.notify()).detach();
                     view
                 }

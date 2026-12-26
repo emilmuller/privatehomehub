@@ -19,6 +19,15 @@ pub struct ModelArgs {
     #[arg(long)]
     small: Option<String>,
 
+    /// Another model that the assistant can give to its helpers. Can be used several times.
+    #[arg(long, value_name = "MODEL")]
+    also: Vec<String>,
+
+    /// A file with a skill that everyone at home gets, and that somebody asks for with every new question. The first line is
+    /// its name.
+    #[arg(long, value_name = "FILE")]
+    skill: Option<PathBuf>,
+
     #[arg(long, value_enum, default_value = "claude")]
     protocol: Speaks,
 
@@ -76,6 +85,8 @@ pub struct Models {
     pub price: Price,
     pub judge: Model,
     pub judge_price: Price,
+    /// The name of a skill to try, and what it says.
+    pub skill: Option<(String, String)>,
     /// Folder for the models that run on the hub itself.
     pub at_home: PathBuf,
     pub no_search_model: bool,
@@ -104,6 +115,12 @@ impl ModelArgs {
             HowMuch::Highest => AiEffort::Highest,
         };
         let provider = "Tested".to_owned();
+        let mut names = vec![&self.model];
+        for name in self.small.iter().chain(&self.also) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
         let settings = AiSettings {
             providers: vec![AiProvider {
                 name: provider.clone(),
@@ -113,10 +130,11 @@ impl ModelArgs {
                 key: key.clone(),
                 account: None,
             }],
-            models: std::iter::once(("Tested", &self.model))
-                .chain(self.small.as_ref().map(|small| ("Small", small)))
-                .map(|(name, model)| AiModel {
-                    name: name.into(),
+            // By their own names, because the assistant reads them when it chooses one for a helper.
+            models: names
+                .iter()
+                .map(|&model| AiModel {
+                    name: model.clone(),
                     provider: provider.clone(),
                     model: model.clone(),
                     context_window: self.window,
@@ -126,12 +144,21 @@ impl ModelArgs {
                     price: None,
                 })
                 .collect(),
-            small_model: self.small.is_some().then(|| "Small".into()),
+            small_model: self.small.clone(),
             ..AiSettings::default()
         };
         let judge = self.judge.as_ref().unwrap_or(&self.model);
+        let skill = match &self.skill {
+            Some(file) => {
+                let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
+                let (name, text) = text.split_once('\n').context("the skill needs a line with its name")?;
+                Some((name.trim().to_owned(), text.trim().to_owned()))
+            }
+            None => None,
+        };
         Ok(Models {
             settings,
+            skill,
             at_home,
             no_search_model: self.no_search_model,
             price: self.price(&self.model)?,

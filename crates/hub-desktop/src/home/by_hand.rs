@@ -5,13 +5,21 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Entity, Stateful, Window, div};
-use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize};
+use hub_app::HomeBackground;
+use hub_client::protocol::{
+    background::Background,
+    front::{HomeKind, HomePlaced, HomeSize},
+};
 use hub_day_ui::{Front, why_and_who};
 use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{Icon, Picked, RightClickMenu};
 
 use super::{Home, things::name};
-use crate::{desk, pages::HOME_SCREEN, sections};
+use crate::{
+    desk,
+    pages::{BACKGROUND, HOME_SCREEN},
+    sections,
+};
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 /// What a menu offers, and what each of it does.
@@ -22,11 +30,12 @@ type Offers = Vec<(Picked, Run)>;
 pub(super) struct Hands {
     front: Entity<Front>,
     photo: Entity<PhotoOfTheDay>,
+    behind: Entity<PhotoOfTheDay>,
 }
 
 impl Home {
     pub(super) fn hands(&self) -> Hands {
-        Hands { front: self.front.clone(), photo: self.photo.clone() }
+        Hands { front: self.front.clone(), photo: self.photo.clone(), behind: self.behind.clone() }
     }
 
     /// Puts what there is to do with a thing in a menu.
@@ -56,14 +65,26 @@ fn split(offers: Offers) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) 
 /// Why it is there, everything there is to do with it, and how to get rid of it.
 fn about(hands: &Hands, placed: &HomePlaced, cx: &App) -> Offers {
     let mut offers = Offers::new();
-    if placed.thing.kind == HomeKind::Photo {
-        let (options, act) = PhotoOfTheDay::offers(&hands.photo, cx);
+    let is_behind = placed.size == HomeSize::Background;
+    let is_scene = matches!(HomeBackground::get(cx), Background::Scene(_));
+    let photo = match placed.thing.kind {
+        _ if is_behind => (!is_scene).then_some(&hands.behind),
+        HomeKind::Photo => Some(&hands.photo),
+        _ => None,
+    };
+    if let Some(photo) = photo {
+        let (options, act) = PhotoOfTheDay::offers(photo, cx);
         let act = Rc::new(act);
         let run = |index: usize| {
             let act = act.clone();
             does(move |_, cx| act(index, cx))
         };
         offers.extend(options.into_iter().enumerate().map(|(index, option)| (option, run(index))));
+    }
+    if is_behind {
+        let open = does(|_, cx| desk::open_settings(sections::section(BACKGROUND.id), cx));
+        let option = Picked::from("Change background…").icon(BACKGROUND.icon);
+        offers.push((if offers.is_empty() { option } else { option.divided() }, open));
     }
     let (front, thing) = (hands.front.clone(), placed.thing.clone());
     let hide = does(move |_, cx| front.update(cx, |front, cx| front.want(thing.clone(), Some(false), cx)));

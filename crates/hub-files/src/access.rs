@@ -191,7 +191,11 @@ impl Files {
             self.0.store.cancel_upload(&name).await?;
             sqlx::query("delete from uploads where id = $1").bind(id).execute(&self.0.pool).await?;
         }
-        for wish in ["delete from home_photos where user_id = $1", "delete from never_on_home where user_id = $1"] {
+        for wish in [
+            "delete from home_photos where user_id = $1",
+            "delete from backgrounds where user_id = $1",
+            "delete from never_on_home where user_id = $1",
+        ] {
             sqlx::query(wish).bind(owner).execute(&self.0.pool).await?;
         }
         let audience: Option<Uuid> = sqlx::query_scalar("select id from audiences where owner = $1")

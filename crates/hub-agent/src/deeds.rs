@@ -199,8 +199,8 @@ pub const PARTS: [Part; 13] = [
     Part { tool: "use_house", about: "the devices in the house and plugins", names: &["house", "plugins"] },
     Part {
         tool: "use_app",
-        about: "the app itself: its pages, feature requests, Home, notices, projects and muted chats",
-        names: &["app", "features", "home", "notices", "projects", "chats"],
+        about: "the app itself: its pages, feature requests, Home, the background, notices, projects and muted chats",
+        names: &["app", "features", "home", "background", "notices", "projects", "chats"],
     },
     Part {
         tool: "use_hub",
@@ -438,6 +438,15 @@ pub static DEEDS: &[Deed] = &[
         "The model for everything that you do for this person. conversations.change is for only one conversation.",
     ),
     deed(
+        "assistant.effort",
+        "PUT",
+        "/ai/effort",
+        Mine,
+        "{ effort: \"low\" | \"medium\" | \"high\" | \"highest\" | null /* null for the usual effort of each model */ }",
+        "How hard you think about everything that this person says. More takes longer and costs more. conversations.change \
+         is for only one conversation.",
+    ),
+    deed(
         "assistant.autonomy",
         "PUT",
         "/ai/autonomy",
@@ -527,9 +536,27 @@ pub static DEEDS: &[Deed] = &[
         "PATCH",
         "/ai/conversations/{id}",
         Mine,
-        "{ id, title?: string, archived?: boolean, model?: string /* empty for the usual one */ }",
-        "Renames or archives a conversation of the person with the assistant, or takes another model for it. Undo it with \
-         the old values.",
+        "{ id, title?: string, archived?: boolean, model?: string /* empty for the usual one */, effort?: \"low\" | \"medium\" | \
+         \"high\" | \"highest\" | null /* how hard it thinks, null for the usual effort of the model */ }",
+        "Renames or archives a conversation of the person with the assistant, or takes another model or effort for it. Undo \
+         it with the old values.",
+    ),
+    deed(
+        "conversations.helpers",
+        "GET",
+        "/ai/conversations/{id}/helpers",
+        Looks,
+        "{ id }",
+        "The helpers of a conversation: what each one does right now, its model and effort, how long it has worked, and what \
+         that cost in dollars.",
+    ),
+    deed(
+        "conversations.stop",
+        "POST",
+        "/ai/conversations/{id}/stop",
+        Mine,
+        "{ id }",
+        "Stops what the assistant or a helper does in a conversation right now. What it did until then stays.",
     ),
     deed(
         "conversations.delete",
@@ -1172,9 +1199,30 @@ pub static DEEDS: &[Deed] = &[
         "/photos/home",
         Mine,
         "{ photo: id | null }",
-        "Keeps one photo on the person's Home and in their photo widget. With null the hub chooses another one of the \
-         best every day, as usual. Whether there is a photo at all on Home, or the earth, or neither, is decided with \
-         home.wish for the things `photo` and `earth`.",
+        "Keeps one photo in the person's photo widget. With null the hub chooses another one of the best every day, as \
+         usual. For the picture behind everything on Home, use background.choose.",
+    ),
+    deed(
+        "background.get",
+        "GET",
+        "/background",
+        Looks,
+        "",
+        "The person's background: what is behind Home on a tablet on the wall, what they see when they sign in, and the \
+         wallpaper of their PC if they turned that on there.",
+    ),
+    deed(
+        "background.choose",
+        "PUT",
+        "/background",
+        Mine,
+        "{ kind: \"photo_of_the_day\" } | { kind: \"photo\", id: id of a photo } | { kind: \"scene\", id: \"earth\" | \
+         \"snowy-church\" | \"northern-lights\" | \"winter-forest\" | \"lofoten\" | \"udaipur\" | \"cherry-blossoms\" | \
+         \"beech-forest\" | \"moon\" | \"mars\" }",
+        "Chooses the person's background on all their devices. Something moves in every scene, such as falling snow. The \
+         photo of the day is one of the best photos that everyone at home can see, and another one every day. Anyone in \
+         the room can see it, so ask before you use a private photo. home.wish with the thing `background` hides it \
+         from Home.",
     ),
     deed(
         "home.page",

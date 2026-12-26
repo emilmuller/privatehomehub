@@ -14,8 +14,9 @@ use hub_home::{
 use hub_protocol::{
     Audience,
     ai::{Area, Preview, WaitsFor},
+    wiki_data::{LiveBlock, live_values},
 };
-use hub_screens::{Reach, ScreenError, Viewer, Watch};
+use hub_screens::{Asked, Broken, OnPage, Reach, ScreenError, Viewer, Watch};
 use hub_words::listed;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
@@ -600,20 +601,55 @@ impl<'a> Screens<'a> {
         }
         let reach = screen::reach(&work.account, place, &space.home);
         let viewer = screen::viewer(&work.account).await.map_err(|failure| Trouble::Other(failure.0))?;
-        let watch = Watch::begin(connection, reach, &viewer).await.map_err(unclear)?;
+        let pages = on_pages(work, place).await;
+        let watch = Watch::begin(connection, reach, &viewer, pages).await.map_err(unclear)?;
         Ok(Some(Self { reach, viewer, watch }))
     }
 
     async fn check(self, connection: &mut PgConnection) -> Result<(), Trouble> {
         let broken = self.watch.broken(connection, self.reach, &self.viewer).await.map_err(unclear)?;
-        broken.map_or(Ok(()), |(name, problem)| {
-            Err(Trouble::Other(format!(
+        Err(Trouble::Other(match broken {
+            None => return Ok(()),
+            Some(Broken::Screen(name, problem)) => format!(
                 "Nothing was changed, because the screen “{name}” would stop working: {problem}\nAdd what is new \
                  first, change the screen with save_screen, and then take away what is old. If nobody needs the screen \
                  any more, take it out with remove_screen first."
-            )))
-        })
+            ),
+            Some(Broken::Page(name, problem)) => format!(
+                "Nothing was changed, because the page “{name}” of the wiki shows this data and would no longer: \
+                 {problem}\nAdd what is new first, change the page with write_page, and then take away what is old."
+            ),
+        }))
     }
+}
+
+/// What the pages of the same people show from this database. Without them, a change is as good as it was.
+async fn on_pages(work: &Work, place: Audience) -> Vec<OnPage> {
+    let found = async {
+        let account = &work.account;
+        let own = account.own_shelf(true).await?;
+        let shelf = match place {
+            _ if own.audience == place => own,
+            Audience::Circle(group) => account.shelf_of_a_group(group).await?,
+            _ => match account.shelf_of_the_home() {
+                Some(shelf) => shelf,
+                None => return Ok(Vec::new()),
+            },
+        };
+        anyhow::Ok(shelf.wiki.on_pages().await?)
+    };
+    let found = found.await.unwrap_or_else(|error| {
+        tracing::warn!("Nobody knows which pages show this data: {error:#}");
+        Vec::new()
+    });
+    let asked = |line: &str| match LiveBlock::read(line) {
+        Some(block) => vec![Asked::from(block)],
+        None => live_values(line).into_iter().map(|(_, asks)| Asked::value(asks)).collect(),
+    };
+    let all = found
+        .into_iter()
+        .flat_map(|one| asked(&one.line).into_iter().map(move |asked| OnPage { page: one.page.clone(), asked }));
+    all.collect()
 }
 
 fn unclear(error: ScreenError) -> Trouble {

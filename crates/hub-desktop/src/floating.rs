@@ -3,7 +3,7 @@
 
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -22,8 +22,6 @@ use hub_ui::{
 #[derive(Default)]
 struct Open {
     windows: HashMap<&'static str, AnyWindowHandle>,
-    /// Those that a click elsewhere does not close.
-    stay: HashSet<&'static str>,
     /// When a click elsewhere closed one.
     left: HashMap<&'static str, Instant>,
 }
@@ -105,14 +103,10 @@ pub fn toggle_at<V: Render + 'static>(
                     if window.is_window_active() {
                         was_active.set(true);
                     } else if was_active.get() {
-                        let this = window.window_handle();
                         // It takes a moment until the next window is in front.
                         window.defer(cx, move |window, cx| {
-                            let is_ours = cx.active_window().is_some_and(|active| active != this);
-                            if is_ours || !stays(kind, cx) {
-                                cx.default_global::<Open>().left.insert(kind, Instant::now());
-                                close(kind, window, cx);
-                            }
+                            cx.default_global::<Open>().left.insert(kind, Instant::now());
+                            close(kind, window, cx);
                         });
                     }
                 })
@@ -200,23 +194,6 @@ fn is_open(kind: &'static str, cx: &mut App) -> bool {
     open.is_some_and(|open| cx.windows().contains(&open))
 }
 
-/// Leaves the one of this kind open when somebody goes to another program. It needs a button to close it then. Another
-/// window of the app takes its place as always.
-pub fn stay(kind: &'static str, cx: &mut App) {
-    cx.default_global::<Open>().stay.insert(kind);
-}
-
-pub fn stays(kind: &'static str, cx: &App) -> bool {
-    cx.try_global::<Open>().is_some_and(|open| open.stay.contains(kind))
-}
-
-/// Brings the one of this kind to the front. Says whether there is one.
-pub fn show_again(kind: &'static str, cx: &mut App) -> bool {
-    let open = cx.default_global::<Open>().windows.get(kind).copied();
-    let shown = open.map(|open| open.update(cx, |_, window, _| window.activate_window()));
-    shown.is_some_and(|shown| shown.is_ok())
-}
-
 /// Closes the one of this kind, if there is one, to open it for something else.
 pub fn close_kind(kind: &'static str, cx: &mut App) {
     if let Some(open) = forget(kind, cx) {
@@ -225,9 +202,7 @@ pub fn close_kind(kind: &'static str, cx: &mut App) {
 }
 
 fn forget(kind: &'static str, cx: &mut App) -> Option<AnyWindowHandle> {
-    let open = cx.default_global::<Open>();
-    open.stay.remove(kind);
-    open.windows.remove(kind)
+    cx.default_global::<Open>().windows.remove(kind)
 }
 
 /// Closes the one that this window is.
