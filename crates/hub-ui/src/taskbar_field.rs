@@ -7,10 +7,11 @@
 //! The window has a thread of its own that never waits for anything, because the taskbar has to share what comes from the
 //! mouse and the keyboard with it. Another one looks for room whenever windows open and close, and paints.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::{Bounds, Pixels, SvgRenderer};
 use hub_glass::spark::{Mood, REACH};
+use web_time::Instant;
 
 /// What the field shows, beside the icon of the assistant.
 #[derive(Debug, Clone, PartialEq)]

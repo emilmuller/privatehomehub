@@ -231,7 +231,7 @@ interprocess = { version = "2.4.11", features = ["tokio"] }
 # The shortcut that works in every program. By the makers of `tray-icon`.
 global-hotkey = "0.11.0"
 tray-icon = "0.29.0"
-jiff = { version = "1.1.1", features = ["serde"] }
+jiff = { version = "1.1.1", features = ["js", "serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
 spm_precompiled = "0.1.4"
 strsim = "0.11.1"
@@ -329,7 +329,7 @@ passkey-types = { version = "0.6.1", default-features = false }
 webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui"] }
 uuid = { version = "1.29.3", features = ["v4", "v7", "v8", "serde"] }
 # Draws the earth behind the first page. The same version as the one that gpui brings along.
-wgpu = "31.0.1"
+wgpu = { version = "31.0.1", features = ["fragile-send-sync-non-atomic-wasm"] }
 windows = { version = "0.62.2", features = [
     "Foundation_Collections", "Globalization", "System_UserProfile", "UI_ViewManagement", "Win32_Foundation",
     "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging",
@@ -541,3 +541,21 @@ strip = "none"
 # It may still sign in to a test home automatically, and never starts with the computer.
 hub-app = { debug-assertions = true }
 hub-desktop = { debug-assertions = true }
+
+# A trial, for a page in a browser.
+[profile.web]
+inherits = "app"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.webtry]
+inherits = "app"
+opt-level = "s"
+lto = "off"
+codegen-units = 16
+incremental = false
+panic = "abort"
+strip = "debuginfo"

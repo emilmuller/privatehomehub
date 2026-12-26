@@ -1,0 +1,13 @@
+{
+  "name": "hub-in-browser-trial",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node serve.mjs 8480 127.0.0.1:7454"
+  },
+  "dependencies": {
+    "unkernel": "^0.3.0-261211-8c60aa6",
+    "wland": "^0.1.0-261208-e72f4c9",
+    "ws": "^8.23.4"
+  }
+}

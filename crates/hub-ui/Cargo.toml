@@ -16,7 +16,6 @@ hub-emoji = { workspace = true, features = ["pictures"] }
 hub-glass.workspace = true
 hub-gpu.workspace = true
 hub-icons.workspace = true
-file_icon_provider.workspace = true
 image.workspace = true
 jiff.workspace = true
 mime_guess.workspace = true
@@ -26,10 +25,14 @@ sys-locale.workspace = true
 tracing.workspace = true
 unicode-normalization.workspace = true
 uuid.workspace = true
+web-time = "1.1"
 
 [dev-dependencies]
 hub-sky.workspace = true
 tracing-subscriber.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+file_icon_provider.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd.workspace = true

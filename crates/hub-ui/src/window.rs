@@ -517,7 +517,8 @@ pub(crate) fn close_button(window: &Window, cx: &App) -> Option<impl IntoElement
 /// As Windows draws them, and as high as the row that they are in.
 fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     let style = cx.style();
-    if style.platform == Platform::MacOs {
+    // A tab in a browser has none of these.
+    if style.platform == Platform::MacOs || cfg!(target_family = "wasm") {
         return None;
     }
     let c = &style.colors;

@@ -17,7 +17,7 @@ mod pane;
 
 #[cfg(windows)]
 mod on_direct3d;
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_family = "wasm"))]
 mod on_wgpu;
 #[cfg(windows)]
 pub mod screen;
@@ -32,11 +32,11 @@ pub use pane::{Behind, Edge, Glass, Light, Pane, Range, Shadow, Through};
 
 #[cfg(windows)]
 pub use on_direct3d::Painter;
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_family = "wasm"))]
 pub use on_wgpu::{Painter, Target};
 
 /// Whether the renderer on this system paints glass. If not, use something that nobody has to see through.
-pub const IS_THERE: bool = cfg!(any(windows, target_os = "linux", target_os = "freebsd"));
+pub const IS_THERE: bool = cfg!(any(windows, target_os = "linux", target_os = "freebsd", target_family = "wasm"));
 
 /// What each pane is made of, by the number of its texture. gpui draws all windows on one thread, so nobody ever waits
 /// for this.

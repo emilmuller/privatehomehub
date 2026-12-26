@@ -3,7 +3,7 @@
 //!
 //! Everything that scrolls uses [`Scrolls`] or [`with_bar`] and nothing else, so that no place is without its bar.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::accesskit::{Node, Role};
 use gpui_kit::base::{
@@ -15,6 +15,7 @@ use gpui_kit::{
     InspectorElementId, Interactivity, LayoutId, Pixels, ScrollHandle, SharedString, StyleRefinement, WeakEntity,
     Window, canvas, div, fill, point, px, size,
 };
+use web_time::Instant;
 
 use crate::{
     ActiveStyle, Colors,

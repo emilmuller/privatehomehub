@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Home hub in a browser, trial</title>
+<meta name="claude:search" content="A trial of a desktop app that draws itself directly in the browser: a sign-in page and a calendar week with made-up events. It shows how long it took to start and how many frames per second it draws, so it can be opened on a phone to see how fast it is there. Nothing is signed in to, sent or saved.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#f3f3f3;color:#1b1b1b;font:14px/1.4 system-ui,sans-serif}
+/* The numbers stand below the app, never on it: software drawing leaves out what an opaque element covers, at the wrong end. */
+body{height:calc(100% - 48px)}
+#numbers[hidden]{display:none}#numbers div{white-space:nowrap}
+#wait{position:fixed;inset:0;display:grid;place-content:center;gap:12px;justify-items:center;text-align:center;padding:24px}
+#wait progress{width:220px}
+#numbers{position:fixed;left:0;right:0;bottom:0;height:48px;display:grid;place-content:center;background:#1b1b1b;color:#fff;font-size:13px;text-align:center;pointer-events:none;font-variant-numeric:tabular-nums}
+@media(prefers-color-scheme:dark){html,body{background:#202020;color:#fff}}
+</style>
+</head>
+<body>
+<div id="wait"><div id="says">Loading the trial</div><progress id="bar" max="1"></progress></div>
+<div id="numbers" hidden><div id="now"></div><div id="once"></div></div>
+<script type="module">
+// The trial's own numbers. Every submit to the graphics card, or every new frame in WebGL, counts as one frame.
+const $ = id => document.getElementById(id);
+const frames = [];
+let bytes = 0, loaded = 0, first = 0, best = 0, memory = () => 0, by = '';
+const frame = () => {
+  const now = performance.now();
+  frames.push(now);
+  if (!first) { first = now; $('wait').remove(); $('numbers').hidden = false; }
+};
+if (window.GPUQueue) {
+  const submit = GPUQueue.prototype.submit;
+  GPUQueue.prototype.submit = function (...a) { by = 'WebGPU'; frame(); return submit.apply(this, a); };
+}
+const bind = WebGL2RenderingContext.prototype.bindFramebuffer;
+let due = false;
+WebGL2RenderingContext.prototype.bindFramebuffer = function (target, buffer) {
+  if (buffer == null && !due && by !== 'WebGPU') { by = 'WebGL'; due = true; queueMicrotask(() => { due = false; frame(); }); }
+  return bind.call(this, target, buffer);
+};
+setInterval(() => {
+  if (!first) return;
+  const now = performance.now();
+  while (frames.length && frames[0] < now - 1000) frames.shift();
+  // The page only draws when something changes, so the best second is the one to look at.
+  best = Math.max(best, frames.length);
+  $('now').textContent = `${frames.length} frames per second, highest ${best}`;
+  $('once').textContent = `Download ${(loaded / 1000).toFixed(1)} s · Start ${((first - loaded) / 1000).toFixed(1)} s · Memory ${Math.round(memory() / 1048576)} MB · ${by}`;
+}, 250);
+try {
+  const [{ default: init, run }, answer] = await Promise.all([import('./hub_in_browser.js'), fetch('./hub_in_browser_bg.wasm')]);
+  if (!answer.ok) throw new Error(`The file with the app couldn't be loaded (${answer.status}).`);
+  const reader = answer.body.getReader(), parts = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); bytes += value.length;
+    $('says').textContent = `Loading the trial, ${(bytes / 1e6).toFixed(0)} MB unpacked`;
+  }
+  loaded = performance.now();
+  $('says').textContent = 'Starting';
+  const it = await init({ module_or_path: await new Blob(parts).arrayBuffer() });
+  memory = () => it.memory.buffer.byteLength;
+  run();
+} catch (error) {
+  console.error(error);
+  if ($('wait')) { $('says').textContent = `Couldn't start the trial. ${error?.message ?? error}`; $('bar').remove(); }
+}
+</script>
+</body>
+</html>

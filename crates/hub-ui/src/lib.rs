@@ -97,6 +97,7 @@ mod taskbar_field;
 mod tick;
 mod travel;
 mod turn;
+#[cfg_attr(target_family = "wasm", path = "watch/none.rs")]
 mod watch;
 mod window;
 mod window_glass;

@@ -1,0 +1,15 @@
+import { createRequire } from "node:module";
+const { chromium, devices } = createRequire("/")("playwright");
+const [url = "http://localhost:8480/phone/", out = "phone-look"] = process.argv.slice(2);
+const b = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const { defaultBrowserType, ...phone } = devices["iPhone 15"];
+const c = await b.newContext(phone), p = await c.newPage();
+await p.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
+p.on("console", m => m.type() === "error" && console.log(m.type(), m.text().slice(0, 300))); p.on("pageerror", e => console.log("ERR", e.message.slice(0, 500)));
+await p.goto(url); await p.waitForFunction(() => !document.getElementById("numbers").hidden || !document.getElementById("bar"), null, { timeout: 60000 }).catch(e => console.log(e.message));
+await p.waitForTimeout(1200); await p.screenshot({ path: out + "-1.png" }); console.log(await p.locator("#numbers").textContent());
+await p.touchscreen.tap(196, 336); await p.waitForTimeout(3000); await p.screenshot({ path: out + "-2.png" });
+const s = await c.newCDPSession(p);
+await s.send("Input.synthesizeScrollGesture", { x: 200, y: 400, yDistance: -500, speed: 800, gestureSourceType: "touch" });
+await p.waitForTimeout(300); console.log(await p.locator("#numbers").textContent()); await p.screenshot({ path: out + "-3.png" });
+await b.close();

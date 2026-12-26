@@ -147,7 +147,14 @@ fn is_empty_page(picture: &RgbaImage, pixels: u16) -> bool {
     mark(picture) == page
 }
 
+/// A browser has no icons for files.
+#[cfg(target_family = "wasm")]
+fn of_system(_: &Kind, _: u16) -> Option<RgbaImage> {
+    None
+}
+
 /// The system wants something real to look at, so there is an empty file for that.
+#[cfg(not(target_family = "wasm"))]
 fn of_system(kind: &Kind, pixels: u16) -> Option<RgbaImage> {
     let around = std::env::temp_dir().join(format!("homehub-icon-{}", Uuid::new_v4()));
     let path = match kind {

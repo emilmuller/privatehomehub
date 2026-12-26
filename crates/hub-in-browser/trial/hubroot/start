@@ -1,0 +1,5 @@
+#!/bin/sh
+# Starts the app on the display that shows up on the page.
+export LD_LIBRARY_PATH=/opt/hub/lib XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp} HOMEHUB_APP_DATA=/tmp/homehub HOME=${HOME:-/tmp}
+export FONTCONFIG_PATH=/etc/fonts RUST_LOG=${RUST_LOG:-warn,homehub=info,hub_client=info}
+exec /usr/lib/kw/bin/wland ${HUB_PROGRAM:-/opt/hub/homehub} "$@"

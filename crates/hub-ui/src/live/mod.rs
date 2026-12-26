@@ -6,13 +6,7 @@ mod desk;
 mod smoothness;
 mod trouble;
 
-use std::{
-    cell::Cell,
-    marker::PhantomData,
-    rc::Rc,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, marker::PhantomData, rc::Rc, sync::Arc, time::Duration};
 
 use futures::{
     FutureExt, StreamExt,
@@ -27,6 +21,7 @@ use gpui_kit::{
 };
 use hub_gpu::Picture;
 use image::{Frame, RgbaImage};
+use web_time::Instant;
 
 use crate::{
     MovingPicture,

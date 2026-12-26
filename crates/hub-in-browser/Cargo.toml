@@ -1,0 +1,28 @@
+[package]
+name = "hub-in-browser"
+description = "A trial: a page with the look of our app that runs in a browser, and the same page as a program for Linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "hub-in-browser"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit.workspace = true
+hub-ui.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+console_error_panic_hook = "0.1"
+console_log = "1.0"
+log = "0.4"
+wasm-bindgen = "0.2"
+
+[lints]
+workspace = true

@@ -3,10 +3,7 @@ mod earth;
 mod sky;
 mod weather;
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -15,6 +12,7 @@ use gpui_kit::{
 };
 use hub_earth::Earth;
 use uuid::Uuid;
+use web_time::Instant;
 
 pub use earth::expect_earth;
 pub use sky::{Place, Sky};

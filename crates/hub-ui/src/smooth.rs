@@ -3,16 +3,14 @@
 //!
 //! What is in it has its full size from the first moment, so a click or a key never waits for the movement.
 
-use std::{
-    cell::Cell,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Display, Edges, ElementId, FlexDirection, GlobalElementId, InspectorElementId, LayoutId,
     Length, Pixels, Pose, Size, Style, Window, div, point, posed, px, relative,
 };
+use web_time::Instant;
 
 use crate::{
     motion::{Glide, Moving, ROOM, USUAL},
