@@ -1,4 +1,5 @@
 [workspace]
+members = ["pipes"]
 [package]
 name = "trial"
 version = "0.0.0"
