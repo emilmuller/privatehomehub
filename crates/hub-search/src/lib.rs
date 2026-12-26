@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use center::{Center, Centered, PAIRS, Pair};
+pub use common::is_common;
 pub use fold::{Folded, grams};
 pub use meanings::Model;
 pub use rank::{Weights, search, search_with};

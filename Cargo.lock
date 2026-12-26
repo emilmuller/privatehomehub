@@ -7759,6 +7759,8 @@ dependencies = [
  "hub-import",
  "hub-sync",
  "jiff 1.1.1",
+ "percent-encoding",
+ "serde_json",
  "tempfile",
  "tokio",
  "tracing",
@@ -9609,6 +9611,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "unicode-normalization",
  "uuid",
 ]
 

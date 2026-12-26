@@ -14,7 +14,7 @@ use hub_protocol::{
     ai::{AiEvent, ConversationKind},
     wiki::WikiMemo,
 };
-use hub_wiki::Sight;
+use hub_wiki::{Changed, Overtaken, Sight};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::{FromRow, types::Json};
@@ -113,7 +113,8 @@ Go through what is new. These three steps are what you are here for:
 1. Put on the pages what belongs there. A memo is a sentence that was kept from a talk, and you can use its id as the \
 source.{talks} Name the memos and documents that belong on no page with leave_out.
 2. Look at the lines whose day has come. Find out what is true today. If nobody can know, ask in questions, and set another \
-day.
+day. Look at the lines that may be out of date as well. If one of them is wrong now, replace it, or remove it if the other \
+page is enough.
 3. Repair what is listed as wrong.
 If nothing is worth keeping, change nothing. Finish with one sentence about what you did.
 
@@ -247,7 +248,20 @@ async fn is_due(account: &Account) -> anyhow::Result<bool> {
     let said = if account.chat().is_some() { 0 } else { said as usize };
     Ok(said + memos.len() + came.len() >= WORTH_IT
         || memos.first().is_some_and(|memo| now.duration_since(memo.at) > LONGEST_WAIT)
-        || !wiki.due(account.zone().await?.to_datetime(now).date(), Sight::All).await?.is_empty())
+        || !wiki.due(account.zone().await?.to_datetime(now).date(), Sight::All).await?.is_empty()
+        || !wiki.overtaken(last_time(account, None).await?, Sight::All).await?.is_empty())
+}
+
+/// When the last go began that went well, or the last one of these.
+async fn last_time(account: &Account, is_private: Option<bool>) -> anyhow::Result<Timestamp> {
+    let began: Option<SqlTimestamp> = sqlx::query_scalar(
+        "select max(c.created_at) from tidying t join conversations c on c.id = t.conversation_id
+         where t.went_well and ($1 is null or c.private = $1)",
+    )
+    .bind(is_private)
+    .fetch_one(&account.books.pool)
+    .await?;
+    Ok(began.map_or(Timestamp::UNIX_EPOCH, SqlTimestamp::to_jiff))
 }
 
 /// Starts to put everything new in order, unless that is going on already.
@@ -422,8 +436,10 @@ impl New {
             new.happenings.extend(thing.ids);
         }
 
-        let (mut due, mut faults) = (Vec::new(), Vec::new());
+        let (mut due, mut faults, mut overtaken) = (Vec::new(), Vec::new(), Vec::new());
         if is_first {
+            let since = last_time(account, Some(is_private)).await?;
+            overtaken = wiki.overtaken(since, shelf.sight).await?;
             due = wiki.due(zone.to_datetime(Timestamp::now()).date(), shelf.sight).await?;
             let missing: Vec<String> = wiki.missing(shelf.sight).await?.into_iter().collect();
             let known = tools::known_things(account, &missing).await.into_iter().map(|(.., name)| name);
@@ -435,9 +451,11 @@ impl New {
                 due.retain(|line| !open.contains(line));
                 let open = wiki.faults(Sight::Open, &known).await?;
                 faults.retain(|fault| !open.contains(fault));
+                let open = wiki.overtaken(since, Sight::Open).await?;
+                overtaken.retain(|line| !open.contains(line));
             }
         }
-        if [&memos, &said, &came].iter().all(|part| part.is_empty()) && due.is_empty() {
+        if [&memos, &said, &came].iter().all(|part| part.is_empty()) && due.is_empty() && overtaken.is_empty() {
             return Ok(None);
         }
 
@@ -454,6 +472,7 @@ impl New {
         section("Memos", memos);
         let due = due.iter().map(|line| format!("- “{}”, line {}: {}\n", line.name, line.number, line.text));
         section("Lines whose day has come", due.collect());
+        section("Lines that may be out of date", overtaken.iter().map(out_of_date).collect());
         section("What is wrong with the pages", faults.iter().map(|fault| format!("- {fault}\n")).collect());
         section("What came in", came);
         section("What was said", said);
@@ -546,6 +565,16 @@ fn in_words(memo: &WikiMemo, zone: &TimeZone) -> String {
     let by = memo.by.as_ref().map(|by| format!(" by {by}")).unwrap_or_default();
     let day = zone.to_datetime(memo.at).strftime("%-d %B %Y");
     format!("- “{}”, said{by} on {day}, id {}\n", memo.text, memo.id)
+}
+
+/// A line, what was changed elsewhere, and where that is known from.
+fn out_of_date(line: &Overtaken) -> String {
+    let Overtaken { name, number, text, by: Changed { name: other, before, after, source }, .. } = line;
+    let source = source.as_ref().map(|(id, quote)| format!(" That is known from id {id}: “{quote}”"));
+    format!(
+        "- “{name}”, line {number}: {text}\n  “{other}” said “{before}” and says “{after}” now.{}\n",
+        source.unwrap_or_default()
+    )
 }
 
 /// So much of a text, up to the end of a word. Whoever quotes from it would otherwise quote half of one.
