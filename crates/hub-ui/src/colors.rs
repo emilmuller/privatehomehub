@@ -279,6 +279,11 @@ impl Colors {
         }
     }
 
+    /// Whether these are for what lies on the accent color, where nothing in that color can be seen.
+    pub fn are_on_selected(&self) -> bool {
+        self.accent == self.text
+    }
+
     /// For what lies right on a photo, which is dark enough there whatever the app looks like. The photo brings the
     /// colour, so what stands out here is white.
     pub fn on_photo(&self) -> Self {

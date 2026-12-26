@@ -200,6 +200,11 @@ pub fn people() -> Vec<Person> {
     read().unwrap_or_default()
 }
 
+/// Whether the app can let somebody in before they open it. Nobody can tell which one of several sits there.
+pub fn comes_in_quietly() -> bool {
+    matches!(&people()[..], [Person { way_in: WayIn::Open, .. }])
+}
+
 /// Everybody, with their secrets.
 pub fn everybody(cx: &App) -> Task<Vec<Known>> {
     let reads: Vec<_> =

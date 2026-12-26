@@ -3495,6 +3495,9 @@ impl Window {
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
         let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
         self.rendered_frame.scene.advance_animations(elapsed);
+        // A texture that moves by itself knows when it has come to rest.
+        self.scene_animation_interval
+            .set(self.rendered_frame.scene.animation_frame_interval());
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
