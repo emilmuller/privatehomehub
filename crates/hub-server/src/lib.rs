@@ -38,6 +38,7 @@ mod trial;
 mod wiki_data;
 mod with_ai;
 mod work;
+mod workroom;
 
 use std::{
     io,

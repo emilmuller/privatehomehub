@@ -26,8 +26,8 @@ use windows::{
         Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES},
         System::{
             JobObjects::{
-                CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_UILIMIT_DESKTOP,
-                JOB_OBJECT_UILIMIT_DISPLAYSETTINGS, JOB_OBJECT_UILIMIT_EXITWINDOWS, JOB_OBJECT_UILIMIT_GLOBALATOMS,
+                CreateJobObjectW, JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOB_OBJECT_UILIMIT_DESKTOP, JOB_OBJECT_UILIMIT_DISPLAYSETTINGS, JOB_OBJECT_UILIMIT_EXITWINDOWS, JOB_OBJECT_UILIMIT_GLOBALATOMS,
                 JOB_OBJECT_UILIMIT_HANDLES, JOB_OBJECT_UILIMIT_READCLIPBOARD, JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS,
                 JOB_OBJECT_UILIMIT_WRITECLIPBOARD, JOBOBJECT_BASIC_UI_RESTRICTIONS,
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOBOBJECTINFOCLASS, JobObjectBasicUIRestrictions,
@@ -130,7 +130,7 @@ pub fn start(program: &Program) -> io::Result<Running> {
         false => Walls::Container(Container::new(program)?),
     };
     let held = program.keeps.iter().map(|place| hold(place)).collect::<io::Result<_>>()?;
-    let job = job(&walls)?;
+    let job = job(&walls, program.most_memory)?;
     let (its_stdin, stdin) = match program.has_stdin {
         true => io::pipe().map(|(its, ours)| (OwnedHandle::from(its), Some(OwnedHandle::from(ours))))?,
         false => (File::open("NUL")?.into(), None),
@@ -233,9 +233,13 @@ fn create(program: &Program, walls: &Walls, job: &OwnedHandle, its: &[OwnedHandl
     }
 }
 
-fn job(walls: &Walls) -> Result<OwnedHandle> {
+fn job(walls: &Walls, most_memory: Option<u64>) -> Result<OwnedHandle> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if let Some(most) = most_memory {
+        limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
+        limits.JobMemoryLimit = usize::try_from(most).unwrap_or(usize::MAX);
+    }
     // Windows, the clipboard and settings of others.
     let others = JOBOBJECT_BASIC_UI_RESTRICTIONS {
         UIRestrictionsClass: JOB_OBJECT_UILIMIT_DESKTOP
