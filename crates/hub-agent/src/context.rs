@@ -194,7 +194,7 @@ in it. If it starts with earlier notes, keep what is still true and work the new
 const SUMMARISE_YOURSELF: &str = "\
 [This conversation has become too long. Everything before the last few steps is going to be replaced by notes that you \
 write now, and then you go on. Write them so that you can go on as if you remembered everything that matters. Do not call a \
-tool and do not answer anybody now, because nobody sees this. If the conversation starts with earlier notes, keep what is \
+tool and do not write to the person, because they do not see this. If the conversation starts with earlier notes, keep what is \
 still true and work the new parts into them.]";
 
 const NOTES: &str = "\
