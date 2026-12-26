@@ -33,6 +33,8 @@ struct Pane {
     // Pixels for each unit of length, what is behind it (0 for the window, 1 for nothing), how much more it bends blue
     // light than red, and how dark the line at its sides is.
     unit: vec4f,
+    // The arrow: how far along its edge the tip is, how far it reaches out (0 for no arrow), and which way that is.
+    arrow: vec4f,
     // How large the window is, and the picture that the halves are made from.
     room: vec4f,
 }
@@ -114,8 +116,9 @@ struct Corner {
 @vertex
 fn glass_corner(@builtin(vertex_index) index: u32) -> Corner {
     let corner = vec2f(f32(index & 1u), f32(index >> 1u));
-    // The shadow lies around the glass.
-    let reach = select(0.0, pane.shadow.y * 3.0 + abs(pane.shadow.x), pane.shadow.z > 0.0) + 2.0 * pane.unit.x;
+    // The shadow lies around the glass, and the arrow reaches out of it.
+    let shadow = select(0.0, pane.shadow.y * 3.0 + abs(pane.shadow.x), pane.shadow.z > 0.0);
+    let reach = max(shadow, pane.arrow.y) + 2.0 * pane.unit.x;
     let start = max(pane.place.xy - reach, pane.clip.xy);
     let end = max(min(pane.place.zw + reach, pane.clip.zw), start);
     let place = mix(start, end, corner);
@@ -138,6 +141,49 @@ fn edge_of(at: vec2f, middle: vec2f, corners: vec4f) -> vec3f {
         return vec3f(q.x - radius, side.x, 0.0);
     }
     return vec3f(q.y - radius, 0.0, side.y);
+}
+
+// The same with the arrow, whose sides meet at a right angle with a round tip and flow into the edge that it's on. How round
+// has been measured on macOS 27.
+fn outline_of(at: vec2f, middle: vec2f, corners: vec4f) -> vec3f {
+    let plain = edge_of(at, middle, corners);
+    let high = pane.arrow.y;
+    if (high <= 0.0) {
+        return plain;
+    }
+    let arrow = arrow_of(at, middle);
+    let flow = 0.26 * high;
+    let share = clamp(0.5 + 0.5 * (plain.x - arrow.x) / flow, 0.0, 1.0);
+    let both = mix(plain, arrow, share);
+    return vec3f(both.x - flow * share * (1.0 - share), both.yz / max(length(both.yz), 0.0001));
+}
+
+// The arrow alone.
+fn arrow_of(at: vec2f, middle: vec2f) -> vec3f {
+    let high = pane.arrow.y;
+    let out = pane.arrow.zw;
+    let along = abs(out.yx);
+    // How far to the side of its middle this is, and how far out of the edge.
+    let aside = dot(at + middle, along) - pane.arrow.x;
+    let above = dot(at, out) - dot(middle, abs(out));
+    let tip = 0.46 * high;
+    let q = vec2f(abs(aside), above - high + tip);
+    var far = (q.x + q.y) * 0.70710678;
+    var way = vec2f(0.70710678);
+    if (q.y > q.x) {
+        far = length(q);
+        way = q / max(far, 0.0001);
+    }
+    far -= tip;
+    way.x = select(way.x, -way.x, aside < 0.0);
+    // Inside of the glass it gets no wider, and ends.
+    let beside = abs(aside) - 1.4 * high;
+    let below = -above - 1.4 * high;
+    if (max(beside, below) > far) {
+        far = max(beside, below);
+        way = select(vec2f(sign(aside), 0.0), vec2f(0.0, -1.0), below > beside);
+    }
+    return vec3f(far, way.x * along + way.y * out);
 }
 
 // One of the halves, with weights that make it look round and not like a grid.
@@ -239,15 +285,15 @@ fn glass(in: Corner) -> @location(0) vec4f {
     let u = pane.unit.x;
     let middle = max((pane.place.zw - pane.place.xy) * 0.5, vec2f(0.5));
     let at = in.place - pane.place.xy - middle;
-    let shape = edge_of(at, middle, pane.corners);
+    let shape = outline_of(at, middle, pane.corners);
     let inside = clamp(0.5 - shape.x, 0.0, 1.0);
 
     // The shadow and the line around it are only where the glass is not, because one could see them through it.
     var dark = 0.0;
     if (inside < 1.0) {
         if (pane.shadow.z > 0.0) {
-            let below = edge_of(at - vec2f(0.0, pane.shadow.x), middle, pane.corners).x;
-            let near = edge_of(at - vec2f(0.0, u), middle, pane.corners).x;
+            let below = outline_of(at - vec2f(0.0, pane.shadow.x), middle, pane.corners).x;
+            let near = outline_of(at - vec2f(0.0, u), middle, pane.corners).x;
             dark = pane.shadow.z * max(shade(below, pane.shadow.y), 0.55 * shade(near, 2.5 * u));
         }
         // Nothing sets the sides off from what is next to them, because light falls only on what is above and below.
@@ -267,7 +313,11 @@ fn glass(in: Corner) -> @location(0) vec4f {
     var color = pane.tint.rgb;
     var covered = pane.tint.a;
     if (pane.unit.y < 0.5) {
-        let bent = pane.edge.y * (width / pane.edge.x) * steep(-lens.x / width);
+        var bent = pane.edge.y * (width / pane.edge.x) * steep(-lens.x / width);
+        if (pane.arrow.y > 0.0) {
+            // An arrow is flat, and so is the glass that it comes out of.
+            bent *= smoothstep(-0.5, 0.5, (arrow_of(at, middle).x - lens.x) / pane.arrow.y);
+        }
         let halved = pane.tone.w;
         var seen = behind(in.place - lens.yz * bent, halved);
         if (pane.unit.z > 0.0 && bent > 0.5 * u) {

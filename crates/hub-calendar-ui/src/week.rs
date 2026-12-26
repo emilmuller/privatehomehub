@@ -511,6 +511,17 @@ fn column(
         .into_any_element()
 }
 
+/// About how wide a word in the name of an event is.
+fn wide_as(word: &str) -> f32 {
+    let of = |letter: char| match letter {
+        'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' | '.' | ',' | '\'' | '\u{2019}' => 4.8,
+        'm' | 'w' | 'M' | 'W' => 11.6,
+        _ if letter.is_uppercase() => 9.2,
+        _ => 7.6,
+    };
+    word.chars().map(of).sum()
+}
+
 fn draw_block(
     page: &CalendarPage,
     day: Date,
@@ -537,8 +548,8 @@ fn draw_block(
     let width = whole_width - if icon.is_some() && !only_icon { 19. } else { 0. };
     let wide = width > room_for_ends();
     // Words are never broken into pieces. In a narrow block the end of the line is cut off instead.
-    let longest = occurrence.title.split_whitespace().map(|word| word.chars().count()).max().unwrap_or(0);
-    let words_fit = longest as f32 * 7.6 <= width - 30.;
+    let longest = occurrence.title.split_whitespace().map(wide_as).fold(0., f32::max);
+    let words_fit = longest <= width - 26.;
     let one_line = height <= 62. || !words_fit;
     let name_fits_alone = occurrence.title.chars().count() as f32 * 7. < width - 30.;
     // Where it stands already says when it starts, so the name goes first when there is no room for both.
@@ -549,7 +560,7 @@ fn draw_block(
     let pulled = page.pull.as_ref().is_some_and(|pull| pull.stretches(occurrence));
     let time = |moment| region().time(page.zone.to_datetime(moment).time());
     let tentative = occurrence.status == EventStatus::Tentative;
-    let radius = px(if style.metrics.control_radius > px(6.) { 8. } else { 5. });
+    let radius = px(4.);
     let until = pulled.then(|| {
         div()
             .absolute()
@@ -564,11 +575,23 @@ fn draw_block(
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .child(time(occurrence.ends_at))
     });
-    let time = div().flex_none().truncate().text_fine(&style).opacity(0.85).child(if height > 40. && wide {
-        format!("{} to {}", time(occurrence.starts_at), time(occurrence.ends_at))
-    } else {
-        time(occurrence.starts_at)
-    });
+    // What it says under the name, with a sign for what it is.
+    let about = |sign: &'static str, words: String| {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .min_w_0()
+            .text_fine(&style)
+            .text_color(tint.text_quiet)
+            .when(height > 40. && !only_icon, |this| this.child(Icon::Named(sign).size(px(11.)).flex_none()))
+            .child(div().min_w_0().truncate().child(words))
+    };
+    let time = match height > 40. && wide {
+        true => format!("{} to {}", time(occurrence.starts_at), time(occurrence.ends_at)),
+        false => time(occurrence.starts_at),
+    };
     let title = if one_line {
         // In a column it would grow downwards instead.
         crate::tint::name(&occurrence.title).when(height > 40., |this| this.flex_none())
@@ -592,12 +615,13 @@ fn draw_block(
         .hover(|this| this.bg(tint.soft_hover))
         .when(tentative, |this| this.border_1().border_dashed().border_color(tint.plain))
         .text_color(tint.text)
-        .child(div().absolute().left_0().top_0().bottom_0().w(px(4.)).bg(tint.plain))
+        // As on a Mac, a thin line that keeps away from the edge.
+        .child(div().absolute().left(px(3.)).top(px(3.)).bottom(px(3.)).w(px(2.)).rounded(px(1.)).bg(tint.plain))
         .child(
             div()
                 .flex()
                 .size_full()
-                .pl(px(11.))
+                .pl(px(9.))
                 .pr(px(6.))
                 .when(height > 40., |this| this.flex_col().pt(px(5.)))
                 .when(height <= 40., |this| this.items_center().gap(px(6.)))
@@ -615,9 +639,9 @@ fn draw_block(
                         .into_any_element(),
                     None => title.into_any_element(),
                 })
-                .when(width > 44. && !name_only && (height > 40. || name_fits), |this| this.child(time))
+                .when(width > 44. && !name_only && (height > 40. || name_fits), |this| this.child(about("clock", time)))
                 .when(height > 78. && !occurrence.location.is_empty(), |this| {
-                    this.child(div().truncate().text_fine(&style).opacity(0.85).child(occurrence.location.clone()))
+                    this.child(about("map-pin", occurrence.location.clone()))
                 }),
         )
         .children(until);

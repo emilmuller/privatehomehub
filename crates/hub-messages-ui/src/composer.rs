@@ -523,17 +523,15 @@ impl Render for Composer {
         let emoji = flyout(
             "emoji",
             Button::icon_only("emoji-button", Icon::Named("react"), "Emoji"),
-            Anchor::BottomRight,
+            Anchor::BottomCenter,
             move |_, _| picker.clone(),
-            cx,
         );
         let sharing = self.sharing.clone();
         let place = flyout(
             "place",
             Button::icon_only("place-button", Icon::Named("place"), "Share location"),
-            Anchor::BottomRight,
+            Anchor::BottomCenter,
             move |_, _| div().children(sharing.clone()),
-            cx,
         )
         .open(self.sharing.is_some())
         .on_open_change(cx.listener(|this, is_open: &bool, window, cx| this.ask_how_long(*is_open, window, cx)));

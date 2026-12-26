@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, ScrollHandle, SharedString,
@@ -402,8 +401,7 @@ impl Render for AddWho {
             cx.notify();
         });
         let find = self.find.clone();
-        let popover: Popover = flyout("find-who", (self.button)(), self.anchor, move |_, _| find.clone(), cx);
-        popover
+        flyout("find-who", (self.button)(), self.anchor, move |_, _| find.clone())
             .open(self.is_open)
             .track_focus(&self.find.focus_handle(cx))
             .on_open_change(move |open, window, cx| change(open, window, cx))
