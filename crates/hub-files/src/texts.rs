@@ -14,7 +14,7 @@ use hub_vision::Words;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Result, Viewer, items::blob_id};
+use crate::{Files, FilesError, Loose, Result, Viewer, items::blob_id};
 
 /// Anything larger is no document that people read.
 const LARGEST: i64 = 100 << 20;
@@ -40,6 +40,14 @@ pub struct FileText {
     pub pages: Vec<TextPage>,
     pub is_cut: bool,
     /// Some pages are pictures, and nothing can look at them at the moment.
+    pub unseen: bool,
+}
+
+/// The text of something that is not stored among the files.
+#[derive(Debug)]
+pub struct LooseText {
+    pub pages: Vec<TextPage>,
+    pub is_cut: bool,
     pub unseen: bool,
 }
 
@@ -155,8 +163,18 @@ impl Files {
         }
         let content = self.0.store.read(&blob_id(blob)?, &self.key(job.audience).await?, 0..u64::MAX).await?;
         let content: Vec<u8> = content.map_ok(|bytes| bytes.to_vec()).try_concat().await?;
+        self.read_content(name, mime, content, words).await
+    }
+
+    async fn read_content(
+        &self,
+        name: String,
+        mime: String,
+        content: impl AsRef<[u8]> + Send + 'static,
+        words: &OnceCell<Words>,
+    ) -> Result<Reading> {
         let read = move |words: Option<Words>| {
-            let reading = hub_reader::read(&name, &mime, &content, words.as_ref());
+            let reading = hub_reader::read(&name, &mime, content.as_ref(), words.as_ref());
             (reading, name, mime, content)
         };
         // Most documents need no eyes, and those cost memory.
@@ -164,7 +182,7 @@ impl Files {
         let reading = reading?;
         let Some(folder) = self.0.eyes.reading_folder.as_ref().filter(|_| reading.unseen) else { return Ok(reading) };
         let words = words.get_or_try_init(|| Words::open(folder)).await?.clone();
-        let read = move || hub_reader::read(&name, &mime, &content, Some(&words));
+        let read = move || hub_reader::read(&name, &mime, content.as_ref(), Some(&words));
         Ok(tokio::task::spawn_blocking(read).await??)
     }
 
@@ -243,6 +261,27 @@ impl Files {
         .fetch_all(&self.0.pool)
         .await?;
         Ok(FileText { file: item.show(viewer), pages, is_cut: state.0, unseen: state.1 })
+    }
+
+    /// Everything that is written in something that is not stored among the files, such as what came with an email.
+    pub async fn text_of_loose(&self, loose: &Loose) -> Result<LooseText> {
+        let reading = match hub_reader::Kind::of(&loose.name, &loose.mime) {
+            Some(_) if loose.content.len() as i64 <= LARGEST => {
+                let (name, mime, content) = (loose.name.clone(), loose.mime.clone(), loose.content.clone());
+                match self.read_content(name, mime, content, &OnceCell::new()).await {
+                    Err(FilesError::Reading(ReadError::Unknown | ReadError::Damaged)) => Reading::default(),
+                    reading => reading?,
+                }
+            }
+            _ => Reading::default(),
+        };
+        let pages = (1..).zip(reading.pages).map(|(number, page)| TextPage {
+            page: number,
+            name: page.name,
+            text: page.text,
+            seen: page.seen,
+        });
+        Ok(LooseText { pages: pages.collect(), is_cut: reading.is_cut, unseen: reading.unseen })
     }
 
     /// The files that have a folded word in their text.

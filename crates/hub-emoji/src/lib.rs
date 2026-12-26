@@ -10,7 +10,7 @@ mod pictures;
 mod words;
 
 #[cfg(feature = "pictures")]
-pub use pictures::{has_picture, svg};
+pub use pictures::{has_picture, svg, svg_on_dark};
 #[cfg(feature = "pictures")]
 pub use words::{Languages, best, search, suggest};
 

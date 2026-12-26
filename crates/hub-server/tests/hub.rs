@@ -9,7 +9,8 @@ use futures::StreamExt;
 use hub_client::{
     Error, Hub as FoundHub, SavedSession, Session,
     protocol::{
-        Audience, Changed, HubLink, LinkPurpose, Location, NewPlace, ProblemCode, RestorePointReason, Role, SavePlace,
+        Audience, ChangePlace, Changed, HubLink, LinkPurpose, Location, NewPlace, ProblemCode, RestorePointReason,
+        Role, SavePlace,
     },
 };
 use hub_server::{Config, Maintenance};
@@ -92,21 +93,36 @@ async fn setting_up_signing_in_and_inviting() {
     assert_eq!(known.country.as_deref(), Some("NO"));
 
     // Saved places are for the family, or for nobody else.
-    let place = |name: &str| NewPlace { name: name.into(), address: String::new(), latitude: 59.9, longitude: 10.7 };
+    let place = |name: &str| NewPlace {
+        name: name.into(),
+        address: String::new(),
+        latitude: 59.9,
+        longitude: 10.7,
+        icon: None,
+    };
     let names = async |session: &Session| {
         let places = session.saved_places().await.unwrap();
         places.into_iter().map(|saved| saved.place.name).collect::<Vec<_>>()
     };
+    let change = |name: &str, icon: Option<&str>| ChangePlace { name: name.into(), icon: icon.map(Into::into) };
     let shared = SavePlace { audience: Audience::Home, place: place("Kindergarten") };
     let secret = SavePlace { audience: Audience::Private, place: place("Jeweller") };
     let (shared, secret) = (first.save_place(&shared).await.unwrap(), first.save_place(&secret).await.unwrap());
     assert_eq!(names(&first).await, ["Jeweller", "Kindergarten"]);
     assert_eq!(names(&anna_session).await, ["Kindergarten"]);
-    assert_eq!(refusal(anna_session.rename_place(secret.id, "Shop").await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(
+        refusal(anna_session.change_place(secret.id, &change("Shop", None)).await.unwrap_err()),
+        ProblemCode::NotFound
+    );
     assert_eq!(refusal(anna_session.remove_place(secret.id).await.unwrap_err()), ProblemCode::NotFound);
-    anna_session.rename_place(shared.id, "School").await.unwrap();
+    anna_session.change_place(shared.id, &change("School", Some("🏫"))).await.unwrap();
+    assert_eq!(
+        refusal(first.change_place(shared.id, &change("School", Some("school"))).await.unwrap_err()),
+        ProblemCode::BadRequest
+    );
     first.remove_place(secret.id).await.unwrap();
     assert_eq!(names(&first).await, ["School"]);
+    assert_eq!(first.saved_places().await.unwrap()[0].place.icon.as_deref(), Some("🏫"));
 
     first.rename_hub("The cabin").await.unwrap();
     assert_eq!(anna_session.me().await.unwrap().hub.name, "The cabin");

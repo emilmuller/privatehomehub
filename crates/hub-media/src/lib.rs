@@ -17,7 +17,7 @@ pub use clip::Clip;
 pub use edit::{Edited, apply, edited};
 pub use facts::{Facts, facts, kind};
 pub use film::{Decoder, Film, Kind, Part, Sample, Shot, sounds};
-pub use frame::{video_previews, video_still};
+pub use frame::{video_previews, video_still, video_stills};
 pub use looks::{Looks, is_copy, looks, traits};
 pub use named::taken_at;
 pub use picture::{LARGE, MAX_PICTURE, Previews, face, jpeg, measure, on_white, open, previews, previews_of, sharp};

@@ -7,25 +7,20 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use gpui_kit::base::motion::transition;
-use gpui_kit::component::{
-    input::{InputEvent, Textarea, TextareaState},
-    tooltip::Tooltip,
-};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, BoxShadow, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Img, Pixels, RenderImage, Role, SharedString, Subscription, Window, div, img, px, relative, white,
+    Anchor, AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, Img,
+    RenderImage, Role, SharedString, Subscription, Window, div, img, px, relative, white,
 };
 use hub_app::{Account, ask_files, failure, half_written, keep_half_written, online, words::length};
-use hub_chat_ui::motion::quick;
 use hub_client::{
     Prepared, Source,
     messenger::{Attachment, Content, Text},
 };
 use hub_ui::{
-    ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, StyledText, flyout, for_screen, go_on_with, high,
-    progress_ring_on, well,
+    ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, SendButton, Sends, StyledText, flyout, for_screen, go_on_with,
+    writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
 use speaking::{Speaking, Voice};
 use uuid::Uuid;
@@ -34,9 +29,6 @@ use crate::{
     chats::Chats,
     how_long::{Done, HowLong, To},
 };
-
-/// Half as high as the field with one line, so that its ends are round.
-const RADIUS: Pixels = px(25.);
 
 pub struct Composer {
     chat: Uuid,
@@ -349,69 +341,25 @@ impl Composer {
 
     // Drawing
 
-    fn send_button(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let c = &style.colors;
+    fn send_button(&self, cx: &mut Context<Self>) -> SendButton {
         let is_change = matches!(self.about, Some(About::Edit { .. }));
         let is_ready = self.speaking.as_ref().map_or_else(|| !self.is_empty(cx), Speaking::can_send);
-        // Whoever has not written anything can say it.
-        let speaks = !is_ready && !is_change && self.speaking.is_none();
-        let strength = transition("ready", if is_ready { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let icon = match () {
-            () if speaks => Icon::Named("microphone"),
-            () if is_change => Icon::Check,
-            () => Icon::Up,
+        let sends = match () {
+            () if self.leaves_soon => Sends::Soon,
+            () if is_ready && is_change => Sends::Change,
+            () if is_ready => Sends::Message,
+            // Whoever has not written anything can say it.
+            () if !is_change && self.speaking.is_none() => Sends::Voice,
+            () => Sends::Nothing,
         };
-        let name = if speaks { "Record voice message" } else { "Send" };
-        div()
-            .id("send")
-            .role(Role::Button)
-            .aria_label(name)
-            .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
-            .relative()
-            .flex_none()
-            .size(px(38.))
-            .mx(px(1.))
-            // In the middle of a single line, however large the text is.
-            .my((high(40.) - px(38.)) / 2.)
-            .rounded_full()
-            .bg(c.subtle_hover)
-            .when(is_ready, |this| {
-                this.hover(|this| this.opacity(0.92)).active(|this| this.opacity(0.78)).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        cx.stop_propagation();
-                        match this.speaking {
-                            Some(_) => this.stop_speaking(true, window, cx),
-                            None => this.send(window, cx),
-                        }
-                    },
-                ))
-            })
-            .when(speaks, |this| {
-                this.hover(|this| this.bg(c.subtle_pressed)).on_click(cx.listener(|this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.speak(window, cx);
-                }))
-            })
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded_full()
-                    .opacity(strength)
-                    .bg(c.accent)
-                    .shadow(vec![BoxShadow::new(px(0.), px(3.), c.accent.opacity(0.4)).blur_radius(px(12.))]),
-            )
-            .child(div().absolute().inset_0().flex().items_center().justify_center().child(if self.leaves_soon {
-                progress_ring_on("leaves-soon", px(18.), c.on_accent).into_any_element()
-            } else {
-                let color = match () {
-                    () if is_ready => c.on_accent,
-                    () if speaks => c.text_secondary,
-                    () => c.text_disabled,
-                };
-                icon.size(px(16.)).text_color(color).into_any_element()
-            }))
+        SendButton::new(
+            sends,
+            cx.listener(move |this, _, window, cx| match (sends, &this.speaking) {
+                (Sends::Voice, _) => this.speak(window, cx),
+                (_, Some(_)) => this.stop_speaking(true, window, cx),
+                (_, None) => this.send(window, cx),
+            }),
+        )
     }
 
     /// The message this one is about, above the field.
@@ -560,9 +508,7 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let is_focused = self.text.focus_handle(cx).is_focused(window);
-        let lit = transition("lit", if is_focused { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let speaking = self.speaking(window, cx);
+        let speaking = self.speaking(cx);
         let files: Vec<AnyElement> = self.files.iter().map(|file| self.waiting(file, window, cx)).collect();
         let this = cx.weak_entity();
         let text = Textarea::new(&self.text)
@@ -591,16 +537,26 @@ impl Render for Composer {
         )
         .open(self.sharing.is_some())
         .on_open_change(cx.listener(|this, is_open: &bool, window, cx| this.ask_how_long(*is_open, window, cx)));
-        div()
+        // What was said takes the place of the text, and what discards it that of the button that attaches something.
+        let is_spoken = speaking.is_some();
+        let before = match is_spoken {
+            true => Button::icon_only("discard-voice", Icon::Delete, "Discard")
+                .on_click(cx.listener(|this, _, window, cx| this.discard_speaking(window, cx))),
+            false => Button::icon_only("attach", Icon::Add, "Attach photos or files")
+                .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
+        };
+        let height = writing_height(&style);
+        let line = speaking.unwrap_or_else(|| {
+            let tools = div().flex_none().flex().items_center().h(height).pr(px(3.)).text_color(c.text_secondary);
+            div()
+                .flex()
+                .items_end()
+                .child(writing_line(text, &style).pl(px(14.)))
+                .child(tools.child(place).child(emoji))
+                .into_any_element()
+        });
+        let field = writing_field(1., cx)
             .id("composer")
-            .relative()
-            .w_full()
-            .rounded(RADIUS)
-            .child(well(RADIUS, lit))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .p(px(5.))
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
             .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
@@ -611,29 +567,9 @@ impl Render for Composer {
             }))
             .children(self.about(cx))
             .when(!files.is_empty(), |this| {
-                this.child(div().flex().flex_wrap().gap(px(8.)).pt(px(7.)).px(px(7.)).children(files))
+                this.child(div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).px(px(8.)).children(files))
             })
-            .child(speaking.unwrap_or_else(|| {
-                let attach = Button::icon_only("attach", Icon::Add, "Attach photos or files")
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx)));
-                let tools = div().flex().items_center().h(high(40.)).text_color(c.text_secondary);
-                div()
-                    .flex()
-                    .items_end()
-                    .child(tools.pl(px(2.)).child(attach))
-                    .child(div().flex_1().min_w_0().px(px(4.)).child(text))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .h(high(40.))
-                            .pr(px(4.))
-                            .text_color(c.text_secondary)
-                            .child(place)
-                            .child(emoji),
-                    )
-                    .child(self.send_button(window, cx))
-                    .into_any_element()
-            }))
+            .child(line);
+        writing_bar(writing_tool(before, 1., cx), field, self.send_button(cx))
     }
 }

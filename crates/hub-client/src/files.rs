@@ -466,6 +466,15 @@ impl Session {
         self.send(Method::PUT, "/photos/order/spaces", |request| request.json(&keeps)).await.map(drop)
     }
 
+    /// Lets the AI see all photos that wait because of what that costs.
+    pub async fn show_waiting_photos(&self, space: Audience) -> Result<(), Error> {
+        self.simple(Method::POST, format!("/photos/order/waiting/{space}")).await
+    }
+
+    pub async fn choose_cover(&self, album: Uuid, file: Uuid) -> Result<(), Error> {
+        self.simple(Method::PUT, format!("/albums/{album}/cover/{file}")).await
+    }
+
     pub async fn delete_album(&self, id: Uuid) -> Result<(), Error> {
         self.simple(Method::DELETE, format!("/albums/{id}")).await
     }

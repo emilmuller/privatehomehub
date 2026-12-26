@@ -38,7 +38,7 @@ pub use town::{Business, Exact, House, Street, Town};
 #[cfg(feature = "draw")]
 pub use {
     draw::{Palette, Picture, draw},
-    labels::{Frame, Labels, Lettering, labels},
+    labels::{Frame, Labels, Lettering, Room, labels},
     sights::{Group, Sight, symbol},
 };
 #[cfg(feature = "read")]

@@ -25,6 +25,16 @@ pub fn widest(style: &Style) -> Pixels {
     style.metrics.measure + BESIDE * 2.
 }
 
+/// On a page that is narrower than this, only the button for the menu is beside a bubble.
+pub const ROOM_FOR_TOOLS: Pixels = px(560.);
+
+/// Where the words in a bubble wrap, on a page that is this wide. Something is always left beside it: a face, the tools,
+/// and enough to see at a glance who wrote it.
+pub fn room_for_words(page: Pixels, style: &Style) -> Pixels {
+    let beside = if page < ROOM_FOR_TOOLS { px(165.) } else { px(230.) };
+    (page - beside).clamp(px(140.), style.metrics.measure)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Mine,

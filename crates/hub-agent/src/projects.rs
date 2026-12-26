@@ -403,11 +403,11 @@ impl Here {
         let (open, own): (Vec<_>, Vec<_>) = self.things.iter().partition(|thing| private || !thing.private);
         let mut lines: Vec<String> = open.iter().take(MOST_THINGS).map(|thing| said(thing)).collect();
         if open.len() > MOST_THINGS {
-            lines.push(format!("And {} more, which look_at_projects shows.", open.len() - MOST_THINGS));
+            lines.push(format!("And {} more, which you see when you open the project.", open.len() - MOST_THINGS));
         }
         if !own.is_empty() {
             let count = own.len();
-            lines.push(format!("{count} more that only this person sees. look_at_projects shows them, which makes this conversation private."));
+            lines.push(format!("{count} more that only this person sees. Opening the project shows them, which makes this conversation private."));
         }
         if lines.is_empty() {
             lines.push("Nothing yet.".into());
@@ -419,10 +419,10 @@ impl Here {
             // Without the time of each, which would make this new all the time.
             let lines = others.iter().map(|(id, title, _)| format!("- “{title}” (id {id})"));
             let lines = lines.collect::<Vec<_>>().join("\n");
-            let hint = "Read one with read_conversation when what was said there matters here.";
+            let hint = "Open one when what was said there matters here.";
             topics.push(("Other conversations in the project".into(), format!("{hint}\n{lines}")));
         } else if !others.is_empty() {
-            let hint = "There are some. look_at_projects lists them, which makes this conversation private.";
+            let hint = "There are some. Opening the project lists them, which makes this conversation private.";
             topics.push(("Other conversations in the project".into(), hint.into()));
         }
         Ok(topics)

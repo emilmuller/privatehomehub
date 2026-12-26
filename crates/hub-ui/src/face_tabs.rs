@@ -120,26 +120,28 @@ fn face_tab(
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(5.))
+        .gap(px(4.))
         .w(px(WIDE))
         .pt(px(8.))
         .pb(px(7.))
         .rounded(px(14.))
         .cursor_pointer()
-        .map(|this| match is_picked {
-            true => this.bg(c.selected),
-            false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
-        })
+        .when(!is_picked, |this| this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)))
         .track_focus(&focus.handle)
         .on_click(move |_, window, cx| on_pick(index, window, cx))
         .child(face)
         .child(
             div()
                 .max_w_full()
-                .px(px(4.))
+                .px(px(8.))
+                .py(px(1.))
+                .rounded_full()
                 .truncate()
                 .text_caption(&style)
-                .when(is_picked, |this| this.text_color(c.text).font_weight(gpui_kit::FontWeight::SEMIBOLD))
+                // Its name is on the accent color, like the name of a selected file. The ring keeps its colors.
+                .when(is_picked, |this| {
+                    this.bg(c.accent_ground).text_color(c.on_accent).font_weight(gpui_kit::FontWeight::MEDIUM)
+                })
                 .child(tab.name),
         )
         .children(focus.ring(px(14.), &style))

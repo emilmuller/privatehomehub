@@ -700,7 +700,7 @@ impl Render for FormView {
             let count = fields.len() as f32;
             let others = div()
                 .flex()
-                .when(count > 0., |this| this.flex_1().min_w(px(160. * count + 80.)))
+                .when(count > 0., |this| this.flex_1().flex_basis(px(160. * count + 80.)).min_w_0())
                 .items_center()
                 .gap(px(10.))
                 .children(fields.map(|field| div().flex_1().min_w_0().child(field)))

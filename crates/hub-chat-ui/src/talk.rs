@@ -623,7 +623,7 @@ impl Talk {
                         let has_failed = *state == protocol::StepState::Failed;
                         talk.results.insert(id.clone(), Came { has_failed, ..Came::default() });
                     }
-                    talk.pieces.push(call(id, StepKind::of(name), title, None));
+                    talk.pieces.push(call(id, StepKind::of(name, &Value::Null), title, None));
                 }
                 AnswerPart::Piece { call: id, title, look, is_live } => {
                     let shown = Shown {
@@ -836,9 +836,10 @@ impl Talk {
                     rows.look_up(&record);
                     rows.turn.sent.extend(came.sent.iter().cloned());
                     rows.turn.deeds.extend(came.deed.filter(|deed| !rows.turn.deeds.contains(deed)));
+                    let title = record.title.as_ref().map_or_else(|| title.clone(), |title| title.clone().into());
                     let title = match &record.about {
                         Some(about) => format!("{title}: {about}").into(),
-                        None => title.clone(),
+                        None => title,
                     };
                     let step = Step {
                         kind: *kind,
@@ -1142,7 +1143,7 @@ fn piece(part: AiPart) -> Option<Piece> {
         AiPart::Call { id, name, title, input } => {
             let built = Built::of(&name, &input);
             let shown = Shown::of(&name, &id, &input);
-            let (kind, short) = (StepKind::of(&name), readable(&input).into());
+            let (kind, short) = (StepKind::of(&name, &input), readable(&input).into());
             Some(Piece::Call { id, kind, title: title.into(), input: short, given: Arc::new(input), built, shown })
         }
     }
@@ -1181,31 +1182,45 @@ fn readable(input: &Value) -> String {
 }
 
 impl StepKind {
-    fn of(tool: &str) -> Self {
+    fn of(tool: &str, input: &Value) -> Self {
         match tool {
+            "open" => Self::of_place(input["what"][0].as_str().unwrap_or_default()),
             "agenda" | "save_event" | "delete_event" | "use_calendars" => Self::Calendar,
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
-            "search_web" | "web_fetch" => Self::Web,
+            "search_web" => Self::Web,
             "browser_open" | "browser_use" | "browser_look" | "browser_confirm" | "browser_take_over"
             | "browser_sites" => Self::Browser,
             "search" => Self::Search,
-            "read_page" | "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember"
-            | "forget" | "read_conversation" | "use_people" | "use_history" => Self::Knowledge,
-            "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
+            "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember" | "forget"
+            | "use_people" | "use_history" => Self::Knowledge,
+            "create_schedule" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" | "save_element" | "preview_design" => Self::Screen,
             "show" => Self::Showing,
             "delegate" | "ask_home" | "ask_person" => Self::Helper,
-            "read_chat" | "send_message" => Self::Chats,
-            "browse_files" | "change_files" | "arrange_photos" | "read_document" | "read_letter" | "use_letters"
-            | "use_photos" => Self::Files,
+            "send_message" => Self::Chats,
+            "change_files" | "arrange_photos" | "keep_file" | "read_letter" | "use_letters" | "use_photos" => {
+                Self::Files
+            }
             "find_places" | "whereabouts" | "use_places" => Self::Places,
             "use_devices" | "use_house" => Self::Devices,
             "look_at_plugins" | "save_plugin" | "use_plugin" => Self::Plugins,
-            "look_at_projects" | "save_project" => Self::Projects,
+            "save_project" => Self::Projects,
             "answer_invitation" | "unsubscribe" | "set_automatic_reply" => Self::Mail,
             _ if tool.contains("mail") => Self::Mail,
             _ if tool.contains("file") || tool.contains("command") => Self::Computer,
             _ => Self::Other,
+        }
+    }
+
+    /// Of a step that opens something, by where that is. Its id alone tells nothing.
+    fn of_place(what: &str) -> Self {
+        match what.split('/').next().unwrap_or_default() {
+            "http:" | "https:" => Self::Web,
+            "mail" => Self::Mail,
+            "chats" => Self::Chats,
+            "tasks" => Self::Time,
+            "projects" => Self::Projects,
+            _ => Self::Files,
         }
     }
 

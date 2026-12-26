@@ -1,6 +1,6 @@
 //! The places that people saved on the map, for every field that asks for a place. So nobody has to keep a list twice.
 
-use std::time::Duration;
+use std::{cell::RefCell, collections::HashMap, time::Duration};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -9,9 +9,9 @@ use gpui_kit::{
     anchored, div, px, size,
 };
 use hub_client::protocol::{Location, NewPlace, SavedPlace};
-use hub_ui::{ActiveStyle, Icon, StyledText, floats, in_front, wide};
+use hub_ui::{ActiveStyle, Icon, Picture, StyledText, fitting_icon, floats, in_front, wide};
 
-use crate::{Loaded, keep};
+use crate::{HomePeople, Loaded, keep};
 
 /// More would hide what the map finds.
 const MOST: usize = 4;
@@ -112,7 +112,7 @@ impl SavedPlaces {
 
 /// A saved place as an address, which begins with its name.
 pub fn location_of(saved: SavedPlace) -> Location {
-    let NewPlace { name, address, latitude, longitude } = saved.place;
+    let NewPlace { name, address, latitude, longitude, .. } = saved.place;
     let address = match address.as_str() {
         "" => name,
         known if known.starts_with(&name) => address,
@@ -121,10 +121,31 @@ pub fn location_of(saved: SavedPlace) -> Location {
     Location { address, latitude, longitude, country: None }
 }
 
+/// The emoji that people know a saved place by: the one that somebody chose, or else what fits its name. A name that says
+/// nothing has none.
+pub fn icon_of(place: &NewPlace, cx: &App) -> Option<SharedString> {
+    thread_local! {
+        /// Going through all emoji takes a moment, and a list asks again whenever it's drawn.
+        static KNOWN: RefCell<HashMap<String, Option<SharedString>>> = RefCell::default();
+    }
+    if let Some(icon) = &place.icon {
+        return Some(icon.clone().into());
+    }
+    KNOWN.with_borrow_mut(|known| {
+        let guess = || fitting_icon(&place.name, &says_nothing(cx), None).map(SharedString::from);
+        known.entry(place.name.clone()).or_insert_with(guess).clone()
+    })
+}
+
+/// Words in the name of a place that say nothing about what it is. Rose's place is no first place.
+pub fn says_nothing(cx: &App) -> Vec<&str> {
+    HomePeople::all(cx).iter().map(|person| person.name.as_str()).chain(["place"]).collect()
+}
+
 /// One place in a list of them.
 pub(crate) fn place_row(
     id: impl Into<ElementId>,
-    icon: Icon,
+    icon: impl IntoElement,
     name: impl Into<SharedString>,
     address: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -144,7 +165,7 @@ pub(crate) fn place_row(
         .hover(|this| this.bg(c.subtle_hover))
         .active(|this| this.bg(c.subtle_pressed))
         .on_click(on_click)
-        .child(icon.size(px(20.)).text_color(c.accent_text))
+        .child(div().flex_none().text_color(c.accent_text).child(icon))
         .child(
             div()
                 .flex()
@@ -166,7 +187,11 @@ impl Render for SavedPlaces {
                 cx.emit(SavedPicked(picked.clone()));
                 cx.notify();
             });
-            place_row(("saved", index), Icon::Named("bookmark"), saved.place.name, saved.place.address, pick, cx)
+            let icon = match icon_of(&saved.place, cx) {
+                Some(emoji) => Picture::new(&emoji).size(px(20.)).into_any_element(),
+                None => Icon::Named("bookmark").size(px(20.)).into_any_element(),
+            };
+            place_row(("saved", index), icon, saved.place.name, saved.place.address, pick, cx)
         });
         let rows: Vec<_> = rows.collect();
         let title = div().text_caption(&style).px(px(14.)).pb(px(4.)).child("Saved places");
@@ -195,7 +220,7 @@ mod tests {
         let place = |name: &str, address: &str| SavedPlace {
             id: Uuid::nil(),
             audience: Audience::Home,
-            place: NewPlace { name: name.into(), address: address.into(), latitude: 60., longitude: 8. },
+            place: NewPlace { name: name.into(), address: address.into(), latitude: 60., longitude: 8., icon: None },
         };
         let all = [place("Cabin", "Fjellveien 3, Geilo"), place("Sports Hall", "Cabin Road 1"), place("Oslo", "")];
         let names = |words| like(&all, words).into_iter().map(|saved| saved.place.name).collect::<Vec<_>>();

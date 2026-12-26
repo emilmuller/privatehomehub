@@ -193,7 +193,7 @@ impl<'a> Board<'a> {
                 is_all_day_task(plan, self.day, self.zone()) || ends <= from || starts >= until
             });
             let plus = Icon::Add.size(px(16.)).text_color(style.colors.text_tertiary);
-            let plus = div().invisible().group_hover(group.clone(), |this| this.visible()).child(plus);
+            let plus = div().opacity(0.).group_hover(group.clone(), |this| this.opacity(1.)).child(plus);
             div()
                 .id(("free", row * 24 + usize::from(hour)))
                 .group(group)

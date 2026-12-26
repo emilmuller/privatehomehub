@@ -18,8 +18,8 @@
 # To see them: cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 home calendar --app default
 
 # Colors go from the top left to the bottom right. The thing itself is blue, what is behind or beside it is sky, and small
-# parts are deep. Frames and metal are grey. Amber is light, warmth and a warning, red is love and danger, and green is
-# done and growing. Nothing else gets a color. Pink and land are only for tiles.
+# parts are deep. Frames and metal are grey. Amber is light, warmth and a warning, and is never next to blue. Red is love
+# and danger, and green is done and growing. Nothing else gets a color. Pink, violet and land are only for tiles.
 = blue #3fa9ff #0a6ff2
 = deep #1a78e0 #0b479f
 = sky #b4dfff #6dbcff
@@ -32,7 +32,12 @@
 = red #ff6961 #ed2939
 = green #5de36c #1fbf4a
 = pink #ff7d9b #fb2f5d
+= violet #9a7bff #5b3df0
 = land #d5f2c4 #b3e29b
+
+# Only the assistant has these, so that nothing else looks like it.
+= iris #58a6ff #6a35f2
+= rose #ffa3cf #f5489b
 
 # The tiles of apps, from the top to the bottom: the colors of macOS by the names that Apple has for them, as light as its
 # icons are above and as deep as they are below.
@@ -118,12 +123,12 @@ assistant: ai bot brain
   *ink spark 14.4,12.4 8.6
   !accent spark 5,5 3.8
   !accent spark 5.2,19.4 3.1
-  blue spark 14.3,12.4 9.6
-  amber spark 4.7,4.8 4.5
+  iris spark 14.3,12.4 9.6
+  rose spark 4.7,4.8 4.5
   sky spark 4.9,19.8 3.8
   on night
   glass spark 13.6,12.4 7.4
-  amber spark 6.4,6.8 3.3
+  rose spark 6.4,6.8 3.3
   sky spark 6.5,17.9 2.8
 calendar: calendar-days calendar-check calendar-clock event date
   *ink rect 3.5,4.5 20.5,20.5 2.5
@@ -331,7 +336,7 @@ live-activities: activity-pill
   !accent circle 7.2,12 1.7
   ink line 11.5,12 17.5,12
   blue rect 1.5,6.5 22.5,17.5 5.5
-  amber circle 7.2,12 2.7
+  white circle 7.2,12 2.7
   white w1.7 line 12.4,12 17.8,12
   on black
 screen: layout-grid layout-dashboard dashboard panels
@@ -351,11 +356,11 @@ homehub:
   !accent @20 blob 11.1,14.7 10.3,14.35 9.8,13.6 9.8,12.7 9.8,11.5 10.8,10.5 12,10.5 13.2,10.5 14.2,11.5 14.2,12.7 14.2,13.6 13.7,14.35 12.9,14.7 13.1,15.6 13.4,16.6 13.6,17.4 13.75,18 13.4,18.3 12.9,18.3 12.4,18.3 11.6,18.3 11.1,18.3 10.6,18.3 10.25,18 10.4,17.4 10.6,16.6 10.9,15.6 11.1,14.7
   accent @-20 w2 line 12,12 12,16.5
   blue shape 2.6,10.4~1.2 12,2.4~1.8 21.4,10.4~1.2 21.4,21.5~3 2.6,21.5~3
-  amber blob 11.1,14.7 10.3,14.35 9.8,13.6 9.8,12.7 9.8,11.5 10.8,10.5 12,10.5 13.2,10.5 14.2,11.5 14.2,12.7 14.2,13.6 13.7,14.35 12.9,14.7 13.1,15.6 13.4,16.6 13.6,17.4 13.75,18 13.4,18.3 12.9,18.3 12.4,18.3 11.6,18.3 11.1,18.3 10.6,18.3 10.25,18 10.4,17.4 10.6,16.6 10.9,15.6 11.1,14.7
+  white blob 11.1,14.7 10.3,14.35 9.8,13.6 9.8,12.7 9.8,11.5 10.8,10.5 12,10.5 13.2,10.5 14.2,11.5 14.2,12.7 14.2,13.6 13.7,14.35 12.9,14.7 13.1,15.6 13.4,16.6 13.6,17.4 13.75,18 13.4,18.3 12.9,18.3 12.4,18.3 11.6,18.3 11.1,18.3 10.6,18.3 10.25,18 10.4,17.4 10.6,16.6 10.9,15.6 11.1,14.7
   on blue
   pane shape 3.4,11.6~1 12,3.6~1.6 20.6,11.6~1 20.6,19.8~2.6 3.4,19.8~2.6
   ^mist shape 6,12.6~0.8 12,7~1.2 18,12.6~0.8 18,19.8~1.6 6,19.8~1.6
-  amber blob 11.1,14.7 10.3,14.35 9.8,13.6 9.8,12.7 9.8,11.5 10.8,10.5 12,10.5 13.2,10.5 14.2,11.5 14.2,12.7 14.2,13.6 13.7,14.35 12.9,14.7 13.1,15.6 13.4,16.6 13.6,17.4 13.75,18 13.4,18.3 12.9,18.3 12.4,18.3 11.6,18.3 11.1,18.3 10.6,18.3 10.25,18 10.4,17.4 10.6,16.6 10.9,15.6 11.1,14.7
+  hole blob 11.1,14.7 10.3,14.35 9.8,13.6 9.8,12.7 9.8,11.5 10.8,10.5 12,10.5 13.2,10.5 14.2,11.5 14.2,12.7 14.2,13.6 13.7,14.35 12.9,14.7 13.1,15.6 13.4,16.6 13.6,17.4 13.75,18 13.4,18.3 12.9,18.3 12.4,18.3 11.6,18.3 11.1,18.3 10.6,18.3 10.25,18 10.4,17.4 10.6,16.6 10.9,15.6 11.1,14.7
 
 # ---------------------------------------------------------------- state
 
@@ -663,9 +668,9 @@ weather: cloud-sun partly-cloudy
   accent circle 16.2,7.7 4.2
   ^*ink blob 7,19.5 4.5,19.5 2.5,17.6 2.5,15.2 2.5,12.9 4.3,11 6.5,10.9 7.3,8.6 9.2,7.3 11.4,7.3 14.3,7.3 16.7,9.5 17,12.3 19.2,12.3 21,14 21,16 21,18 19.3,19.5 17.3,19.5 14,19.5 10,19.5 7,19.5
   amber circle 16,8 5.5
-  ^sky blob 7,20 3.8,20 1.5,17.8 1.5,15 1.5,12.3 3.5,10.3 6,10.1 7,7.7 9,6.5 11.3,6.5 14.5,6.5 17,8.8 17.3,11.7 19.8,11.7 21.5,13.5 21.5,15.8 21.5,18.2 19.7,20 17.3,20 14,20 10,20 7,20
+  ^steel blob 7,20 3.8,20 1.5,17.8 1.5,15 1.5,12.3 3.5,10.3 6,10.1 7,7.7 9,6.5 11.3,6.5 14.5,6.5 17,8.8 17.3,11.7 19.8,11.7 21.5,13.5 21.5,15.8 21.5,18.2 19.7,20 17.3,20 14,20 10,20 7,20
   on day
-  amber circle 15.6,8.8 3.9
+  glass circle 15.6,8.8 3.9
   ^mist blob 7.8,18.4 5.2,18.4 3.4,16.7 3.4,14.5 3.4,12.4 5,10.8 7,10.7 7.8,8.8 9.4,7.8 11.3,7.8 13.8,7.8 15.8,9.5 16.1,11.9 18.2,11.9 19.9,13.2 19.9,15.1 19.9,17 18.3,18.4 16.4,18.4 13.5,18.4 10.5,18.4 7.8,18.4
 cloud: cloudy
   *ink blob 7,19 4.2,19 2.5,17 2.5,14.5 2.5,12 4.4,10.1 6.8,10 7.6,7.1 9.9,5.3 12.6,5.3 15.9,5.3 18.4,7.8 18.7,11 20.5,11.3 21.5,13 21.5,15 21.5,17.3 19.7,19 17.5,19 14,19 10,19 7,19
@@ -720,9 +725,9 @@ showers: cloud-sun-rain
   accent line 8,18.7 7,21.5
   accent line 14.5,18.7 13.5,21.5
   amber circle 17,6 4.7
-  blue w1.67 line 7.5,18 6.3,22
-  blue w1.67 line 14.5,18 13.3,22
-  ^sky blob 7,17 4.2,17 2,15.1 2,12.7 2,10.4 3.8,8.6 6,8.4 7,6.3 8.8,5.3 10.8,5.3 13.7,5.3 15.9,7.2 16.2,9.8 18.4,9.8 20,11.3 20,13.4 20,15.5 18.4,17 16.2,17 13,17 10,17 7,17
+  slate w1.67 line 7.5,18 6.3,22
+  slate w1.67 line 14.5,18 13.3,22
+  ^steel blob 7,17 4.2,17 2,15.1 2,12.7 2,10.4 3.8,8.6 6,8.4 7,6.3 8.8,5.3 10.8,5.3 13.7,5.3 15.9,7.2 16.2,9.8 18.4,9.8 20,11.3 20,13.4 20,15.5 18.4,17 16.2,17 13,17 10,17 7,17
   on blue
 snowfall: cloud-snow
   *ink blob 7,14.5 4.5,14.5 2.5,12.7 2.5,10.4 2.5,8.2 4.3,6.4 6.5,6.3 7.3,4.2 9.3,2.8 11.7,2.8 14.9,2.8 17.3,5.1 17.6,8 19.7,8 21.5,9.3 21.5,11.2 21.5,13.1 19.9,14.5 18,14.5 14,14.5 10,14.5 7,14.5
@@ -770,9 +775,9 @@ sunrise: sun-up dawn
   amber w1.76 line 4.2,9.7 5.7,11.2
   amber w1.76 line 19.8,9.7 18.3,11.2
   amber arc 12,18 5.5 180 360
-  ^blue w1.76 line 2,18.5 22,18.5
-  blue w1.76 line 12,9.5 12,2.5
-  blue w1.76 line 8.8,5.5 12,2.3 15.2,5.5
+  ^slate w1.76 line 2,18.5 22,18.5
+  slate w1.76 line 12,9.5 12,2.5
+  slate w1.76 line 8.8,5.5 12,2.3 15.2,5.5
   on orange
 sunset: sun-down dusk
   *ink arc 12,18.5 5 180 360
@@ -784,9 +789,9 @@ sunset: sun-down dusk
   amber w1.76 line 4.2,9.7 5.7,11.2
   amber w1.76 line 19.8,9.7 18.3,11.2
   amber arc 12,18 5.5 180 360
-  ^blue w1.76 line 2,18.5 22,18.5
-  blue w1.76 line 12,2.3 12,9.3
-  blue w1.76 line 8.8,6.3 12,9.5 15.2,6.3
+  ^slate w1.76 line 2,18.5 22,18.5
+  slate w1.76 line 12,2.3 12,9.3
+  slate w1.76 line 8.8,6.3 12,9.5 15.2,6.3
   on pink
 umbrella:
   *ink blob 3,13 3,8 7,4 12,4 17,4 21,8 21,13 15,13 9,13 3,13
@@ -1200,7 +1205,7 @@ cake: birthday cake-slice
   accent line 4,15.7 20,15.7
   ink line 12,7.5 12,11
   !accent circle 12,4 1.4
-  amber circle 12,2.5 1.6
+  red circle 12,2.5 1.6
   sky w1.94 line 12,5.5 12,10
   deep shape 3,15 21,15 21,21.5~1.3 3,21.5~1.3
   ^blue shape 3,9~1.8 21,9~1.8 21,15.5~1.44 18,15.5~1.44 16.5,17~0.72 13.5,17~0.72 12,15.5~0.72 9,15.5~0.72 7.5,17~0.72 4.5,17~0.72 3,15.5~0.72
@@ -1421,7 +1426,7 @@ rocket: launch startup
   ink line 14.5,15 13.5,19~1 10.5,20.5 11,17.3
   !accent circle 15.3,8.7 1.8
   accent line 6.7,17.3 3.5,20.5
-  amber blob 7,16 4.5,16.5 3,18.5 2.5,21.5 5.5,21 7.5,19.5 8,17
+  red blob 7,16 4.5,16.5 3,18.5 2.5,21.5 5.5,21 7.5,19.5 8,17
   deep shape 9,9.5 3.5,11.5~0.72 2.5,15.5~0.58 8,14.5
   deep shape 14.5,15 12.5,20.5~0.72 8.5,21.5~0.58 9.5,16
   ^ice blob 22.5,1.5 23,8.5 19.5,13.5 11.5,18.5 9.5,16.5 7.5,14.5 5.5,12.5 10.5,4.5 15.5,1 22.5,1.5
@@ -1582,7 +1587,7 @@ road: traffic-cone construction signpost milestone
   white shape 9,7.5 15,7.5 16,11 8,11
   white shape 6.8,14.5 17.2,14.5 18,17.5 6,17.5
   ^slate rect 1.5,18.5 22.5,22.5 1.08
-  on indigo
+  on orange
 flag: country language languages
   *ink blob 5,4 9.5,2.2 13.5,6.5 20,4.5 20,7.5 20,10.5 20,13.5 13.5,15.5 9.5,11.2 5,13 5,10 5,7 5,4
   accent line 5,3 5,21
@@ -1899,7 +1904,7 @@ smart-home: lit-home house-wifi home-assistant home-automation
   accent circle 12,13.5 2.7
   blue shape 4,10.5 12,3.5 20,10.5 20,21.5~1.6 4,21.5~1.6
   ^deep w2 line 2.6,11.4 12,3~0.8 21.4,11.4
-  amber circle 12,13.6 3.4
+  white circle 12,13.6 3.4
   white w1.5 line 10.8,19 13.2,19
   on yellow
   mist shape 6.2,10 12,5 17.8,10 17.8,19~1.8 6.2,19~1.8
@@ -2172,7 +2177,7 @@ large-icons: grid grid-2x2
   ink rect 14,14 20,20 1.5
   on black
   blue rect 4.5,4.5 11,11 2
-  amber rect 13,4.5 19.5,11 2
+  violet rect 13,4.5 19.5,11 2
   green rect 4.5,13 11,19.5 2
   pink rect 13,13 19.5,19.5 2
 small-icons: grid-3x3 tiles

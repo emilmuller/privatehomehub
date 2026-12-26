@@ -15,10 +15,7 @@ use hub_ui::{
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::{
-    list::badge,
-    page::{MapPage, Shown, home_spot},
-};
+use crate::page::{MapPage, Shown, home_spot};
 
 /// What can be done with what is selected.
 #[derive(Clone, Copy)]
@@ -28,6 +25,7 @@ pub enum Act {
     StopSharing,
     Save(Audience),
     Rename(Uuid),
+    ChangeIcon(Uuid),
     Remove(Uuid),
     Copy,
 }
@@ -39,15 +37,17 @@ pub enum About {
     Person(Uuid),
 }
 
-/// Draws the card for the map, which keeps it at the marker.
+/// Draws the card for the map, which keeps it at the marker. Every marker gets one of its own.
 pub struct Card {
     page: WeakEntity<MapPage>,
+    /// What it was about when it was drawn last. It still shows that while it closes.
+    about: Option<About>,
     focus: FocusHandle,
 }
 
 impl Card {
     pub fn new(page: WeakEntity<MapPage>, cx: &mut Context<Self>) -> Self {
-        Self { page, focus: cx.focus_handle() }
+        Self { page, about: None, focus: cx.focus_handle() }
     }
 
     /// From here Tab leads to its buttons.
@@ -58,7 +58,13 @@ impl Card {
 
 impl Render for Card {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = self.page.clone();
+        let (page, me) = (self.page.clone(), cx.entity_id());
+        let is_open = page.read_with(cx, |page, _| page.is_open(me)).unwrap_or_default();
+        if is_open && let Some(about) = page.read_with(cx, |page, _| page.about_shown()).ok().flatten() {
+            self.about = Some(about);
+        }
+        let about = self.about.as_ref();
+        let content = about.and_then(|about| page.update(cx, |page, cx| page.card(about, is_open, cx)).ok().flatten());
         div()
             .track_focus(&self.focus)
             .on_key_down(move |event, window, cx| {
@@ -67,7 +73,7 @@ impl Render for Card {
                     let _ = page.update(cx, |page, cx| page.leave_card(window, cx));
                 }
             })
-            .children(self.page.update(cx, |page, cx| page.card(cx)).ok().flatten())
+            .children(content)
     }
 }
 
@@ -81,6 +87,7 @@ fn saves() -> Vec<(Picked, Act)> {
 fn changes(id: Uuid) -> Vec<(Picked, Act)> {
     vec![
         (Picked::from("Rename").icon(Icon::Named("rename")), Act::Rename(id)),
+        (Picked::from("Change icon").icon(Icon::Smile), Act::ChangeIcon(id)),
         (Picked::from("Remove").icon(Icon::Delete), Act::Remove(id)),
     ]
 }
@@ -114,6 +121,7 @@ impl MapPage {
                 self.save(place, audience, cx);
             }
             (Act::Rename(id), _) => self.rename(id, window, cx),
+            (Act::ChangeIcon(id), _) => self.ask_for_icon(id, window, cx),
             (Act::Remove(id), _) => self.remove(id, cx),
             (Act::Copy, About::Place(shown)) => {
                 let place = &shown.place;
@@ -157,10 +165,11 @@ impl MapPage {
         }
     }
 
-    fn card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        match &self.shown {
-            Some(shown) => Some(self.about(shown, cx)),
-            None => self.about_somebody(cx),
+    /// Without `is_open` it is closing, and only to look at.
+    fn card(&self, about: &About, is_open: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match about {
+            About::Place(shown) => Some(self.about(shown, is_open, cx)),
+            About::Person(who) => self.about_somebody(*who, cx),
         }
     }
 
@@ -200,8 +209,8 @@ impl MapPage {
             .child(close.on_click(cx.listener(|this, _, window, cx| this.leave_card(window, cx))))
     }
 
-    fn about_somebody(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let somebody = self.somebody(cx)?.clone();
+    fn about_somebody(&self, who: Uuid, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let somebody = self.sharers.read(cx).get(who)?.clone();
         let face = Avatar::new(somebody.name.clone()).of(somebody.person).size(px(38.)).into_any_element();
         let (name, ends) = (somebody.called(), somebody.left());
         let words = somebody.words(cx);
@@ -220,11 +229,14 @@ impl MapPage {
         Some(card.child(self.head(face, name, Some(ends), cx)).child(words).child(buttons).into_any_element())
     }
 
-    fn about(&self, shown: &Shown, cx: &mut Context<Self>) -> AnyElement {
+    fn about(&self, shown: &Shown, is_open: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let place = &shown.place;
-        let sign = badge((shown.icon.clone(), shown.color), 38.).into_any_element();
+        let sign = match shown.saved {
+            Some(_) if is_open => self.icon_choice.clone().into_any_element(),
+            _ => shown.icon.badge(shown.color, px(38.), cx).into_any_element(),
+        };
         let away = home_spot(cx).map(|home| home.distance(shown.spot())).filter(|away| *away > 30.);
         let away = away.map(|away| format!("{} from home", region().distance(away)));
         let kind = (!place.kind.is_empty()).then(|| place.kind.clone().into());
@@ -287,7 +299,7 @@ impl MapPage {
         }
         let style = cx.style();
         let today = ZonedDateTime::now().date();
-        let lines = shown.events.iter().enumerate().map(|(number, event)| {
+        let lines = shown.events.iter().take(3).enumerate().map(|(number, event)| {
             let occurrence = event.clone();
             div()
                 .id(("event-there", number))

@@ -20,8 +20,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
-    StyledText, Tone, Toolbar, Tools, Turn, badge, fold_arrow, high, in_order, main_row, menu, motion::Rise,
-    name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, side_width, smooth, wide,
+    StyledText, Tone, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row, menu,
+    motion::Rise, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth, wide,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -40,9 +40,12 @@ use crate::{
     start::{NewChat, NewMeeting},
 };
 
+const LIST: &str = "chats-list";
 const LIST_WIDTH: f32 = 292.;
 /// With less over a chat, its tools say less, so that its name keeps its room.
 const ROOM_FOR_WORDS: f32 = 640.;
+/// With more than this, there is a button for each kind of call.
+const ROOM_FOR_CALLS: f32 = 500.;
 /// With less room than this there is only the list.
 const NARROW: f32 = 700.;
 
@@ -373,7 +376,8 @@ impl Messages {
 
     fn list_beside(&self, page: impl IntoElement, window: &Window, cx: &mut Context<Self>) -> Div {
         let (list, spots) = self.list(window, cx);
-        let whole = side("chats-list", Edge::Left, LIST_WIDTH, list, cx).lay(page, cx);
+        let list = side(LIST, Edge::Left, LIST_WIDTH, list, cx);
+        let whole = beside_list(list, page, window, cx);
         let select = cx.listener(|this, spot: &Spot, window, cx| match *spot {
             Spot::Chat(id) => this.show(id, window, cx),
             Spot::Old(id) => this.show_old(id, cx),
@@ -630,6 +634,12 @@ impl Messages {
                     )
                     .child(div().text_caption(&style).text_color(c.text).child(words)),
             );
+        } else if hub_calls_ui::can_call(chat, cx) && room < wide(ROOM_FOR_CALLS) {
+            // One button for both leaves the name of the chat its room.
+            let trigger = Button::icon_only("call", Icon::Named("call"), "Call");
+            let options = vec!["Voice call".into(), "Video call".into()];
+            let call = move |index, _: &mut Window, cx: &mut App| hub_calls_ui::call(id, index == 1, cx);
+            toolbar = toolbar.right(menu("call-menu", trigger, Anchor::TopRight, options, call));
         } else if hub_calls_ui::can_call(chat, cx) {
             toolbar = toolbar
                 .right(
@@ -1043,7 +1053,7 @@ impl Render for Messages {
             InTab::here(window, cx).shows(whole(spot), MESSAGES.name_here(cx), MESSAGES.icon_here(cx), window, cx);
         }
         self.is_narrow = page_width(window, cx) < wide(NARROW);
-        let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
+        let list = if shows_list { list_room(LIST, LIST_WIDTH, window, cx) } else { 0. };
         let room = page_width(window, cx) - px(list);
         if self.is_narrow && shows_list {
             return div().size_full().child(self.list(window, cx).0);

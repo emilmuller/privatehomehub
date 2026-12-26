@@ -251,6 +251,7 @@ impl Files {
                 .h(px(height))
                 .rounded(round)
                 .overflow_hidden()
+                .hover(|this| this.opacity(0.92))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if file.is_video() {
