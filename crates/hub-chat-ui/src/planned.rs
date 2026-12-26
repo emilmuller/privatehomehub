@@ -11,8 +11,9 @@ use hub_client::protocol::{
     notices::{self, Weight},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Notice, Picture, Scrolls, StyledText, Tone, paper, region, smooth};
+use hub_views::conversation::code::Code;
 
-use crate::{code::Code, look};
+use crate::{code, look};
 
 /// Changes often come a few at a time, so they are looked at together.
 const SOON: Duration = Duration::from_millis(400);
@@ -222,11 +223,11 @@ impl Render for Planned {
             });
         let id = self.call.id.as_u128() as u64;
         let exactly = self.is_open.then(|| {
-            look::exact(&style)
-                .id("exactly")
-                .max_h(px(220.))
-                .scrolls()
-                .child(Code::asked(&self.call.name, &details).draw(("details", id), cx))
+            look::exact(&style).id("exactly").max_h(px(220.)).scrolls().child(code::draw(
+                &Code::asked(&self.call.name, &details),
+                ("details", id),
+                cx,
+            ))
         });
         let what = div()
             .flex()

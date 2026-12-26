@@ -2,7 +2,9 @@
 //! Says why views are built instead of drawn again from the last frame, for whoever looks for what makes a page slow.
 //! Nothing is written down unless the profiler traces.
 
-use crate::{App, EntityId, GlobalElementId, SharedString, Window, profiler::trace_enabled};
+use crate::{
+    App, EntityId, GlobalElementId, SharedString, Window, fast::splice::view_entity, profiler::trace_enabled,
+};
 use gpui_util::collections::FxHashMap;
 use std::{any::TypeId, cell::RefCell, mem, panic::Location};
 
@@ -28,6 +30,8 @@ struct Log {
     globals: FxHashMap<TypeId, &'static str>,
     /// Where a whole window was refreshed last.
     refreshed: Option<&'static Location<'static>>,
+    /// Why a view wasn't drawn from the last frame around what changed in it.
+    around: FxHashMap<EntityId, String>,
     built: Vec<Built>,
 }
 
@@ -71,6 +75,18 @@ pub(crate) fn note_updated(entity: EntityId, entity_type: &'static str) {
     }
 }
 
+/// Notes why the view of `id` can't be drawn from the last frame around the views in it that changed.
+#[inline(always)]
+pub(crate) fn note_around(id: &GlobalElementId, why: impl FnOnce() -> String) {
+    if trace_enabled()
+        && let Some(entity) = view_entity(id)
+    {
+        // It asks this log for names, so it isn't borrowed meanwhile.
+        let why = why();
+        LOG.with_borrow_mut(|log| log.around.insert(entity, why));
+    }
+}
+
 /// Notes that `view` is about to be built.
 #[inline(always)]
 pub(crate) fn note_built(
@@ -87,6 +103,7 @@ pub(crate) fn note_built(
                 log.built.push(Built { view, why });
             }
             log.notified.remove(&entity);
+            log.around.remove(&entity);
         });
     }
 }
@@ -105,6 +122,9 @@ fn reason(entity: EntityId, id: &GlobalElementId, window: &Window, cx: &App) -> 
     let notified = |entity: &EntityId| LOG.with_borrow(|log| log.notified.get(entity).copied());
     if let Some(from) = notified(&entity) {
         return format!("notified by {from}");
+    }
+    if let Some(why) = LOG.with_borrow(|log| log.around.get(&entity).cloned()) {
+        return why;
     }
     let reads = &record.dependencies;
     if let Some(changed) = cx.first_changed(reads, window.inside_notified_view()) {

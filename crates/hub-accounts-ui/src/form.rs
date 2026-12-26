@@ -7,8 +7,8 @@ use hub_client::{
     protocol::accounts::{NewAccount, OpenedAccount, Part, Places, Registration, Service, SignIn},
 };
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, Kind, Notice, StyledText, Tone, dialog_buttons, dialog_content, motion::Appears,
-    on_off, smooth,
+    ActiveStyle, Button, CARD_EDGE, Field, FormGroup, Icon, Kind, LineAbove, Notice, StyledText, Tone, dialog_buttons,
+    dialog_content, motion::Appears, on_off, smooth,
 };
 use uuid::Uuid;
 
@@ -269,18 +269,15 @@ impl SignInForm {
                 let caption = "Only you can see this account. Your password is stored encrypted on your hub.";
                 let has_address = has_mail || service.id != OTHER;
                 let name = if has_address { "Your email address" } else { "Email address or username" };
-                let username =
-                    Field::new(&self.username, name).icon(Icon::Person).disabled(self.asks.account.is_some());
+                let username = Field::new(&self.username, name).disabled(self.asks.account.is_some());
                 form.child(service_head(service, title, caption, cx))
                     .children(about.clone().map(|about| help(about, vec![], link.clone(), cx)))
-                    .child(username)
-                    .child(Field::new(&self.password, "Password").icon(Icon::Key).password())
+                    .child(FormGroup::new().child(username).child(Field::new(&self.password, "Password").password()))
                     .children(self.uses(cx))
-                    .child(self.places.show(
-                        &self.places_asked(),
-                        Some("Your hub looks for servers that you leave empty."),
-                        cx,
-                    ))
+                    .child(
+                        self.places
+                            .show(&self.places_asked(), Some("Your hub looks for servers that you leave empty.")),
+                    )
                     .children(self.places_button(cx))
                     .children(self.link_button(cx))
                     .children(self.setup_button(format!("Let everyone at home sign in to {}", service.name), cx))
@@ -340,9 +337,9 @@ impl SignInForm {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .px(px(14.))
+                .px(CARD_EDGE)
                 .py(px(10.))
-                .when(index > 0, |this| this.border_t_1().border_color(style.colors.divider))
+                .when(index > 0, |this| this.line_above(&style))
                 .child(about.icon.size(px(18.)).text_color(style.colors.text_secondary))
                 .child(
                     div()
@@ -409,8 +406,11 @@ impl SignInForm {
             .gap(px(16.))
             .child(service_head(service, title, "You only need to do this once for your home.", cx))
             .children(help)
-            .child(Field::new(&self.code, "Client ID").icon(Icon::Person))
-            .child(Field::new(&self.secret, "Client secret").icon(Icon::Key).password())
+            .child(
+                FormGroup::new()
+                    .child(Field::new(&self.code, "Client ID"))
+                    .child(Field::new(&self.secret, "Client secret").password()),
+            )
             .into_any_element()
     }
 
@@ -479,14 +479,12 @@ impl PlaceFields {
     }
 
     /// The fields for these parts, with a line above them.
-    pub fn show(&self, parts: &[Part], words: Option<&'static str>, cx: &App) -> impl IntoElement + use<> {
+    pub fn show(&self, parts: &[Part], words: Option<&'static str>) -> impl IntoElement + use<> {
         let fields = parts.iter().flat_map(|part| about(*part).places.iter().zip(self.of(*part)));
-        let fields = fields.map(|(place, state)| Field::new(state, place.label).icon(Icon::Globe).hint(place.hint));
-        let words = words.map(|words| div().text_caption(&cx.style()).child(words));
-        smooth("places").in_gap(px(16.)).children(
-            (!parts.is_empty())
-                .then(|| div().flex().flex_col().gap(px(16.)).children(words).children(fields.collect::<Vec<_>>())),
-        )
+        let fields = fields.map(|(place, state)| Field::new(state, place.label).hint(place.hint));
+        let fields = FormGroup::new().children(fields.collect::<Vec<_>>());
+        let fields = words.into_iter().fold(fields, FormGroup::note);
+        smooth("places").in_gap(px(16.)).children((!parts.is_empty()).then_some(fields))
     }
 }
 

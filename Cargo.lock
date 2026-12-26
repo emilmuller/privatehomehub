@@ -6925,6 +6925,7 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "uuid",
 ]
@@ -7034,6 +7035,7 @@ dependencies = [
  "tracing",
  "uuid",
  "windows 0.62.2",
+ "windows-core 0.62.2",
  "windows-registry 0.101.0",
 ]
 
@@ -7504,8 +7506,6 @@ dependencies = [
  "hub-views",
  "image",
  "jiff 1.1.1",
- "nucleo-matcher",
- "regex",
  "serde",
  "serde_json",
  "tokio",
@@ -9769,6 +9769,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "windows 0.62.2",
+ "windows-core 0.62.2",
  "windows-registry 0.101.0",
  "x11rb",
 ]
@@ -9835,7 +9836,9 @@ dependencies = [
  "hub-written",
  "imagesize",
  "jiff 1.1.1",
+ "nucleo-matcher",
  "percent-encoding",
+ "regex-lite",
  "serde",
  "serde_json",
  "unicode-segmentation",

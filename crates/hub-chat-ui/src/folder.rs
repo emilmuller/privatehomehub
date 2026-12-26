@@ -52,7 +52,7 @@ impl Page {
     }
 
     pub(crate) fn show_page(&mut self, address: String, cx: &mut Context<Self>) {
-        if let Some(id) = self.open_id(cx) {
+        if let Some(id) = self.open_id() {
             self.unwatched.remove(&id);
             self.previewed.insert(id, Some(address));
             cx.notify();
@@ -60,7 +60,7 @@ impl Page {
     }
 
     fn close_preview(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.open_id(cx) {
+        if let Some(id) = self.open_id() {
             self.previewed.remove(&id);
             self.unwatched.insert(id);
             cx.notify();
@@ -69,7 +69,7 @@ impl Page {
 
     /// Shows or closes the page, where there is one.
     pub(crate) fn preview_button(&self, cx: &mut Context<Self>) -> Option<Button> {
-        let id = self.open_id(cx)?;
+        let id = self.open_id()?;
         let computer = self.computer(cx).filter(|computer| hands::is_here(computer, cx))?;
         let is_shown = self.previewed.contains_key(&id);
         let is_open = Hands::of_the_ai(cx).read(cx).works.pages().view(id).is_some();
@@ -97,7 +97,7 @@ impl Page {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let id = self.open_id(cx);
+        let id = self.open_id();
         let shown = id.filter(|id| self.previewed.contains_key(id)).zip(self.computer(cx));
         if let Some((id, computer)) = &shown {
             let address = self.previewed.get_mut(id).and_then(Option::take);
@@ -115,7 +115,7 @@ impl Page {
                 }
             }
         }
-        let is_resting = self.open().is_some_and(|open| !open.read(cx).is_working());
+        let is_resting = self.shows().is_some_and(|chat| !chat.is_working);
         if let Some(preview) = self.preview.clone().filter(|_| is_resting) {
             preview.update(cx, Preview::is_theirs);
         }

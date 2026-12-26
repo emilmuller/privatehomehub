@@ -3,6 +3,13 @@
 //!
 //! Texts are [`Arc<str>`], because the rows are made anew with every word that comes.
 
+pub mod acts;
+pub mod code;
+pub mod json;
+pub mod made;
+pub mod mention;
+pub mod places;
+
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
@@ -743,7 +750,12 @@ impl Talk {
     }
 
     pub fn is_working(&self) -> bool {
-        self.conversation.state == ConversationState::Working || !self.sending.is_empty()
+        self.conversation.state == ConversationState::Working || !self.sending.is_empty() || self.begins()
+    }
+
+    /// Whether the hub has a message that the AI starts with now, and has not said yet that it is at work.
+    fn begins(&self) -> bool {
+        self.queued.iter().any(|queued| self.next == Some(queued.id))
     }
 
     /// What it does right now, and how many letters of its answer there are.
@@ -752,6 +764,7 @@ impl Talk {
         // After its last word, the hub says in a moment that it is done.
         let has_spoken = self.draft == Draft::default()
             && self.sending.is_empty()
+            && !self.begins()
             && matches!(self.pieces.iter().rfind(|piece| !matches!(piece, Piece::Made(..))), Some(Piece::Text(_)));
         let doing = match self.is_working() {
             true if has_spoken || !self.draft.text.trim().is_empty() => Doing::Speaking,
@@ -1003,8 +1016,7 @@ impl Talk {
             rows.at = last;
         }
         // With a message that begins something new, what was before is done, even if the hub is already at work on it.
-        let begins = self.queued.iter().any(|queued| self.next == Some(queued.id));
-        if begins || !self.is_working() && self.conversation.state != ConversationState::Waiting {
+        if self.begins() || !self.is_working() && self.conversation.state != ConversationState::Waiting {
             rows.finish();
         }
         // Nobody should have to wait for the end to see what is saved already. A question or what they say next is below it.
@@ -1031,7 +1043,7 @@ impl Talk {
             rows.date();
         }
         // There is always a sign that something goes on, and always in the same line.
-        if (self.is_working() || begins) && self.draft.text.trim().is_empty() && !rows.shows_work() {
+        if self.is_working() && self.draft.text.trim().is_empty() && !rows.shows_work() {
             match rows.all.last() {
                 Some(Row::Work { .. }) => {
                     rows.step(Step { began: since, ..thought(Arc::default(), StepState::Running) });
@@ -1347,4 +1359,48 @@ impl StepKind {
     pub fn output_name(self) -> &'static str {
         if self == Self::Data { "Result" } else { "Output" }
     }
+}
+
+/// Whether the AI uses its browser right now, or thinks about what to do there next.
+pub fn is_browsing(steps: &[Step]) -> bool {
+    let last = steps.iter().rev().find(|step| step.kind != StepKind::Thinking);
+    last.is_some_and(|step| step.kind == StepKind::Browser) && steps.iter().any(|step| step.state == StepState::Running)
+}
+
+/// The command that the AI waits for right now.
+pub fn awaited(steps: &[Step]) -> Option<Arc<RunningCommand>> {
+    let is_live = |command: &&Arc<RunningCommand>| command.state == CommandState::Running && !command.in_background;
+    let steps = steps.iter().rev().filter(|step| step.state == StepState::Running);
+    steps.filter_map(|step| step.command.as_ref()).find(is_live).cloned()
+}
+
+/// The conversation that an event is about, if it is about what goes on in one.
+pub fn conversation_of(event: &AiEvent) -> Option<Uuid> {
+    match event {
+        AiEvent::Conversation { conversation } => Some(conversation.id),
+        AiEvent::Queued { conversation, .. }
+        | AiEvent::Entry { conversation, .. }
+        | AiEvent::Thinking { conversation, .. }
+        | AiEvent::Text { conversation, .. }
+        | AiEvent::DraftDropped { conversation }
+        | AiEvent::CallDone { conversation, .. } => Some(*conversation),
+        AiEvent::Call { call } => Some(call.conversation),
+        AiEvent::Command { command } => Some(command.conversation),
+        _ => None,
+    }
+}
+
+/// Something to look at, which people want to open, unlike the code of a program.
+pub fn is_result(path: &str) -> bool {
+    const RESULTS: [&str; 11] = ["html", "htm", "pdf", "docx", "xlsx", "pptx", "odt", "ods", "svg", "mp3", "wav"];
+    is_for_photos(path) || ends_with(path, &RESULTS)
+}
+
+/// What the hub shows in Photos.
+pub fn is_for_photos(path: &str) -> bool {
+    ends_with(path, &["png", "jpg", "jpeg", "gif", "webp", "mp4", "mov"])
+}
+
+fn ends_with(path: &str, endings: &[&str]) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ending)| endings.iter().any(|one| ending.eq_ignore_ascii_case(one)))
 }

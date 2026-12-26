@@ -9,7 +9,7 @@ use hub_app::{
     Account, HomeAssistant, Loaded, failure, on_change, online,
     words::{capital, day_name},
 };
-use hub_chat_ui::{made::name_of, model_input};
+use hub_chat_ui::model_input;
 use hub_client::{
     Error, Session,
     protocol::{
@@ -18,7 +18,10 @@ use hub_client::{
     },
 };
 use hub_ui::{ActiveStyle, Button, DetailRows, Icon, Kind, StyledText, motion::Appears, open_one_beside, region};
-use hub_views::mail::{self, Entry, What, history, in_words};
+use hub_views::{
+    conversation::made::name_of,
+    mail::{self, Entry, What, history, in_words},
+};
 use jiff::{ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
