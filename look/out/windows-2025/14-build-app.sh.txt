@@ -1,0 +1,8 @@
+warning: unused workspace dependency `hub-libraries`
+warning: workspace (manifest) generated 1 warning
+   Compiling hub-day-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-day-ui)
+   Compiling hub-widgets-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-widgets-ui)
+   Compiling hub-atlas-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-atlas-ui)
+   Compiling hub-desktop v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-desktop)
+    Finished `dev` profile [unoptimized] target(s) in 1m 44s
+result 0
