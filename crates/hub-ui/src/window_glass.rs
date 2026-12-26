@@ -134,6 +134,7 @@ pub(crate) fn paint_window(
         sides: 0.,
         shadow: Shadow::default(),
         light: Light::default(),
+        arrow: None,
     };
     paint_material(material, bounds, window);
 }

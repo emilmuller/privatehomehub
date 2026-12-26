@@ -12,6 +12,7 @@ use hub_client::{
         Audience, ChangeFile, Changed, Crop, Deed, DeedKind, Destination, Edit, Face, FileKind, InPhotos, KeepsOrder,
         NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PhotosApart, PreviewSize, ProblemCode, Tagged,
         Talk, Who,
+        background::{Background, Scene},
         calendar::{AgendaRequest, CalendarContent, CalendarDetails, Look, NewCalendar},
     },
 };
@@ -433,6 +434,24 @@ async fn the_best_of_nearly_equal_photos() {
     emil.undo_deed(deed.id, true).await.unwrap();
     assert_eq!(wall().await.len(), 3);
     assert!(put_in_order(&emil, Audience::Home, DeedKind::Alike).await.is_none());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs HUB_TEST_HEARING, a folder with the models of hub-hearing and a voice message, country.ogg"]
+async fn recordings_are_found_by_what_is_said() {
+    let sound = std::path::PathBuf::from(std::env::var_os("HUB_TEST_HEARING").unwrap()).join("country.ogg");
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let recording = emil.upload(&sound, Audience::Private, None, |_| ()).await.unwrap().id;
+    for _ in 0..300 {
+        if !ids(&emil, "ask not").await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(ids(&emil, "ask not").await, [recording]);
+    assert!(ids(&anna, "ask not").await.is_empty());
     hub.running.stop().await.unwrap();
 }
 
@@ -968,6 +987,49 @@ async fn photos_for_home() {
     emil.keep_on_home(Some(upright)).await.unwrap();
     emil.keep_on_home(None).await.unwrap();
     assert_eq!(ids(&emil).await, [busy]);
+}
+
+#[tokio::test]
+async fn everybody_has_a_background_of_their_own() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let add = async |name: &str, content: &[u8], space| {
+        let path = write(device.path(), name, content);
+        emil.upload(&path, space, None, |_| ()).await.unwrap().id
+    };
+    let shared = with_preview(&emil, add("lake.png", &landscape(1, true), Audience::Home).await).await.id;
+    let secret = with_preview(&emil, add("secret.jpg", &photo(2), Audience::Private).await).await.id;
+    let letter = add("letter.txt", b"Dear Anna", Audience::Home).await;
+    let mut news = emil.changes();
+    assert_eq!(news.next().await, Some(Changed::EVERYTHING));
+
+    assert_eq!(emil.background().await.unwrap(), Background::PhotoOfTheDay);
+    let church = Background::Scene(Scene::SnowyChurch);
+    emil.choose_background(church).await.unwrap();
+    assert!(hears(&mut news, "background").await);
+    assert_eq!(
+        (emil.background().await.unwrap(), anna.background().await.unwrap()),
+        (church, Background::PhotoOfTheDay)
+    );
+
+    // Also a photo that nobody else may see, and which is not among the photos of the day.
+    emil.choose_background(Background::Photo(secret)).await.unwrap();
+    let photos = emil.photos_of_the_day(Some(secret)).await.unwrap();
+    assert_eq!((photos.kept, photos.photos.len(), photos.photos[0].photo.id), (Some(secret), 1, secret));
+    let of_the_day = emil.photos_of_the_day(None).await.unwrap().photos;
+    assert_eq!(of_the_day.iter().map(|it| it.photo.id).collect::<Vec<_>>(), [shared]);
+    // The widget has its own.
+    assert_eq!(emil.home_photos().await.unwrap().kept, None);
+    assert_eq!(refusal(anna.choose_background(Background::Photo(secret)).await.unwrap_err()), ProblemCode::NotFound);
+    let theirs = anna.photos_of_the_day(Some(secret)).await.unwrap().photos;
+    assert!(theirs.iter().all(|it| it.photo.id == shared));
+    assert_eq!(refusal(emil.choose_background(Background::Photo(letter)).await.unwrap_err()), ProblemCode::BadRequest);
+    assert_eq!(emil.background().await.unwrap(), Background::Photo(secret));
+
+    // It goes together with the photo.
+    emil.never_on_home(secret, true).await.unwrap();
+    assert_eq!(emil.background().await.unwrap(), Background::PhotoOfTheDay);
 }
 
 /// The best photos of each day in a calendar that everybody shares. Everybody sees only what they may see anyway.

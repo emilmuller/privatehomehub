@@ -139,7 +139,7 @@ const ABOVE: Pixels = px(12.);
 /// Scrolls to the [`place`] with this name as soon as a page shows it.
 pub fn scroll_to_place(name: impl Into<SharedString>, cx: &mut App) {
     cx.set_global(Wanted { name: name.into(), since: None, top: None });
-    cx.refresh_windows();
+    cx.draw_changed();
 }
 
 /// Marks something that people look for by its name, and lights up when they go there. Goes into a box that is `relative`,

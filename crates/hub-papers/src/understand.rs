@@ -5,7 +5,8 @@ use hub_ai::{Content, Message, Reply, Stop, ToolDefinition};
 use hub_protocol::{
     Audience,
     calendar::{Calendar, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply as Answer, When},
-    papers::{NewChore, Suggested},
+    papers::Suggested,
+    to_dos::{ListKind, NewTask, TaskList},
 };
 use jiff::{
     ToSpan,
@@ -32,8 +33,8 @@ pub struct Known {
     pub people: Vec<(Uuid, String)>,
     /// All calendars that somebody can add to.
     pub calendars: Vec<Calendar>,
-    /// Whether there is a list of chores.
-    pub has_chores: bool,
+    /// All lists that somebody can add to.
+    pub lists: Vec<TaskList>,
     /// It came by email, which nobody else at home knows of. Whoever got it can still pick a shared calendar themselves.
     pub is_email: bool,
 }
@@ -47,11 +48,6 @@ impl Known {
 
     fn is_shared_email(&self) -> bool {
         self.is_email && self.calendars.iter().all(|calendar| calendar.audience != Audience::Private)
-    }
-
-    /// Everyone at home sees the chores.
-    fn takes_chores(&self) -> bool {
-        self.has_chores && !self.is_email
     }
 }
 
@@ -73,11 +69,11 @@ pub struct Found {
 }
 
 impl Found {
-    /// When it takes place or is due. A chore may have no day.
+    /// When it takes place or is due. A task may have no day.
     fn starts(&self) -> Option<DateTime> {
         match &self.what {
-            Suggested::Event(details) | Suggested::Reminder(details) => Some(details.when.start()),
-            Suggested::Chore(chore) => chore.due.map(|due| due.at(0, 0, 0, 0)),
+            Suggested::Event(details) => Some(details.when.start()),
+            Suggested::Task(task) => task.due.map(|due| due.at(0, 0, 0, 0)),
         }
     }
 }
@@ -178,9 +174,6 @@ fn about_home(known: &Known) -> String {
     }
     text += "\nWhat is about someone's health, money or work goes into a calendar that only they see, unless it is about \
         a child or everyone.";
-    if !known.takes_chores() {
-        text += "\nThere is no list of chores here, so write down none.";
-    }
     text
 }
 
@@ -198,77 +191,65 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
     }
     let people = people(&thing.people, known);
     let quote = line(&thing.quote, 400);
-    if thing.kind == Kind::Chore {
-        let what = NewChore { title, who: people.first().copied(), due: settled.map(|settled| settled.date) };
-        return known.takes_chores().then_some(Found { what: Suggested::Chore(what), quote, doubt });
+    let is_over = |last: Date| (last < known.today).then(|| "This date is in the past".to_owned());
+    if thing.kind != Kind::Event {
+        let (name, notes) = with_amount(thing, title);
+        let due = settled.map(|settled| settled.date);
+        doubt = doubt.or_else(|| pay::doubt(thing.amount.as_ref()?)).or_else(|| is_over(due?));
+        // Whom a bill is about is not who has to pay it.
+        let who = people.first().copied().filter(|_| thing.kind == Kind::Chore);
+        let task = NewTask { name, due, notes, who, list: list(thing, known), source: None };
+        return Some(Found { what: Suggested::Task(task), quote, doubt });
     }
 
-    let settled = match settled {
-        Some(settled) => settled,
-        // Something to do is worth remembering without a day too. Something that takes place some day is not.
-        None if thing.kind == Kind::Reminder => {
-            doubt = Some("It doesn't say until when".into());
-            Settled { date: known.today.saturating_add(7.days()), doubt: None, week_until: None }
-        }
-        None => return None,
+    // What takes place some day is nothing to remember yet.
+    let settled = settled?;
+    let when = when(thing, &settled, anchor, known);
+    let (last, has_times) = match &when {
+        When::Days { last, .. } => (*last, false),
+        When::Times { end, .. } => (end.date(), true),
     };
-    let mut details = EventDetails {
+    let (title, notes) = with_amount(thing, title);
+    let details = EventDetails {
         calendar: calendar(thing, known)?,
         title,
-        when: when(thing, &settled, anchor, known),
-        repeat: None,
+        when,
+        repeat: repeat(thing, anchor),
         location: thing.place.trim().into(),
-        notes: thing.notes.trim().into(),
+        notes,
         color: None,
         icon: thing.icon.as_deref().and_then(hub_emoji::find).map(|emoji| emoji.as_str().into()),
         busy: true,
         status: EventStatus::Confirmed,
-        reminders: vec![],
+        // An hour before, or at six the evening before.
+        reminders: vec![if has_times { 60 } else { 360 }],
         people: people.into_iter().map(|person| Participant { person, reply: Answer::Waiting }).collect(),
         guests: None,
         about: vec![],
         meeting: None,
     };
-    if let Some(amount) = &thing.amount {
-        doubt = doubt.or_else(|| pay::doubt(amount));
-        if let Some(shown) = pay::shown(amount) {
-            details.title = format!("{}, {shown}", details.title);
-        }
-        for (name, number) in [("Account", &amount.account), ("Reference", &amount.reference)] {
-            if !number.trim().is_empty() {
-                let gap = if details.notes.is_empty() { "" } else { "\n" };
-                details.notes += &format!("{gap}{name}: {}", number.trim());
-            }
-        }
-    }
-    let last = match &details.when {
-        When::Days { last, .. } => *last,
-        When::Times { end, .. } => end.date(),
-    };
-    let what = match thing.kind {
-        Kind::Reminder => {
-            details.busy = false;
-            // The same for all of them, so that people see at a glance that there is something to do.
-            details.icon = Some(if thing.amount.is_some() { "🧾" } else { "📌" }.into());
-            // At nine the day before and at nine that morning.
-            details.reminders = vec![900, -540];
-            Suggested::Reminder(details)
-        }
-        _ => {
-            details.repeat = repeat(thing, anchor);
-            // An hour before, or at six the evening before.
-            details.reminders = vec![if matches!(details.when, When::Times { .. }) { 60 } else { 360 }];
-            Suggested::Event(details)
-        }
-    };
+    doubt = doubt.or_else(|| pay::doubt(thing.amount.as_ref()?));
     if known.is_shared_email() {
         doubt =
             doubt.or_else(|| Some("Everyone at home will see this, because you don't have a private calendar".into()));
     }
-    if last < known.today && !matches!(&what, Suggested::Event(details) if details.repeat.is_some()) {
-        doubt = doubt.or_else(|| Some("This date is in the past".into()));
+    if details.repeat.is_none() {
+        doubt = doubt.or_else(|| is_over(last));
     }
-    Some(Found { what, quote, doubt })
+    Some(Found { what: Suggested::Event(details), quote, doubt })
+}
+
+/// What to call it and what else to know, with what it costs.
+fn with_amount(thing: &Thing, title: String) -> (String, String) {
+    let mut notes = vec![thing.notes.trim().to_owned()];
+    let Some(amount) = &thing.amount else { return (title, notes.concat()) };
+    for (name, number) in [("Account", &amount.account), ("Reference", &amount.reference)] {
+        if !number.trim().is_empty() {
+            notes.push(format!("{name}: {}", number.trim()));
+        }
+    }
+    notes.retain(|line| !line.is_empty());
+    (pay::shown(amount).map_or(title.clone(), |shown| format!("{title}, {shown}")), notes.join("\n"))
 }
 
 fn when(thing: &Thing, settled: &Settled, anchor: Date, known: &Known) -> When {
@@ -326,14 +307,30 @@ fn people(names: &[String], known: &Known) -> Vec<Uuid> {
     found
 }
 
-/// The one the model chose. Without a choice, one that nobody else sees.
+/// The one the model chose.
+fn chosen<'a>(thing: &Thing, known: &'a Known) -> Option<&'a Calendar> {
+    let name = thing.calendar.as_deref()?.trim();
+    known.offered().find(|calendar| calendar.details.name.eq_ignore_ascii_case(name))
+}
+
+/// Without a choice, one that nobody else sees.
 fn calendar(thing: &Thing, known: &Known) -> Option<Uuid> {
-    let chosen = thing
-        .calendar
-        .as_deref()
-        .and_then(|name| known.offered().find(|calendar| calendar.details.name.eq_ignore_ascii_case(name.trim())));
     let private = || known.calendars.iter().find(|calendar| calendar.audience == Audience::Private);
-    chosen.or_else(private).or(known.calendars.first()).map(|calendar| calendar.id)
+    chosen(thing, known).or_else(private).or(known.calendars.first()).map(|calendar| calendar.id)
+}
+
+/// The list for a task. What came by email stays with whoever got it. Otherwise those who may see it in the calendar may
+/// see it there too, and what is practical, such as putting names on clothes, is for everyone at home.
+fn list(thing: &Thing, known: &Known) -> Option<Uuid> {
+    let without = if thing.kind == Kind::Chore { Audience::Home } else { Audience::Private };
+    let audience = match known.is_email {
+        true => Audience::Private,
+        false => chosen(thing, known).map_or(without, |calendar| calendar.audience),
+    };
+    let of = |audience| {
+        known.lists.iter().find(|list| list.kind == ListKind::Tasks && list.audience == audience).map(|list| list.id)
+    };
+    of(audience).or_else(|| of(Audience::Private))
 }
 
 /// Whether somebody can add to a calendar.
@@ -375,12 +372,14 @@ mod tests {
                 content: CalendarContent::Events,
             },
         };
+        let list =
+            |name: &str, audience| TaskList { id: Uuid::new_v4(), name: name.into(), kind: ListKind::Tasks, audience };
         Known {
             today: date(2027, 1, 6),
             time_zone: "Europe/Oslo".into(),
             people: vec![(Uuid::from_u128(1), "Emma Berg".into()), (Uuid::from_u128(2), "Leo Berg".into())],
             calendars: vec![calendar("Family", Audience::Home), calendar("Personal", Audience::Private)],
-            has_chores: true,
+            lists: vec![list("Tasks", Audience::Private), list("Chores", Audience::Home)],
             is_email: false,
         }
     }
@@ -397,11 +396,11 @@ mod tests {
             "amount": { "value": "1250.00", "currency": "NOK", "account": "8601 11 17947", "reference": "2345676" },
         });
         let found = found_in(thing, &known).unwrap();
-        let Suggested::Reminder(details) = found.what else { panic!() };
-        assert_eq!(details.title, "Betale tannlegen, 1\u{a0}250\u{a0}kr");
-        assert_eq!(details.notes, "Account: 8601 11 17947\nReference: 2345676");
-        assert_eq!(details.when, When::Days { first: date(2027, 1, 20), last: date(2027, 1, 20) });
-        assert_eq!(details.calendar, known.calendars[1].id, "money is nobody else's business");
+        let Suggested::Task(task) = found.what else { panic!() };
+        assert_eq!(task.name, "Betale tannlegen, 1\u{a0}250\u{a0}kr");
+        assert_eq!(task.notes, "Account: 8601 11 17947\nReference: 2345676");
+        assert_eq!(task.due, Some(date(2027, 1, 20)));
+        assert_eq!(task.list, Some(known.lists[0].id), "money is nobody else's business");
         assert_eq!(found.doubt, None);
     }
 
@@ -432,13 +431,13 @@ mod tests {
             })
         };
         let about = about_home(&known);
-        assert!(
-            !about.contains("Family") && about.contains("Personal") && about.contains("no list of chores"),
-            "{about}"
-        );
+        assert!(!about.contains("Family") && about.contains("Personal"), "{about}");
         let Suggested::Event(details) = found_in(thing("event"), &known).unwrap().what else { panic!() };
         assert_eq!(details.calendar, known.calendars[1].id, "whatever the model says");
-        assert!(found_in(thing("chore"), &known).is_none(), "everyone at home sees the chores");
+        for kind in ["chore", "reminder"] {
+            let Suggested::Task(task) = found_in(thing(kind), &known).unwrap().what else { panic!() };
+            assert_eq!(task.list, Some(known.lists[0].id), "nobody else at home sees it");
+        }
 
         known.calendars.pop();
         let found = found_in(thing("event"), &known).unwrap();
@@ -461,7 +460,8 @@ mod tests {
 
         assert!(found_in(json!({ "kind": "event", "title": "Later", "quote": "" }), &known).is_none());
         let answer = found_in(json!({ "kind": "reminder", "title": "Answer", "quote": "" }), &known).unwrap();
-        assert!(answer.doubt.is_some());
+        let Suggested::Task(task) = answer.what else { panic!() };
+        assert_eq!((task.due, answer.doubt), (None, None));
         let soon = serde_json::from_value(json!({
             "kind": "reminder", "title": "Pay", "day": { "days_after_letter": 14 }, "quote": "within 14 days",
         }));
@@ -469,8 +469,8 @@ mod tests {
         assert!(found(&soon, Some(date(2027, 1, 5)), &known).unwrap().doubt.is_none());
         assert!(found(&soon, None, &known).unwrap().doubt.is_some());
         let names = json!({ "kind": "chore", "title": "Merke klær", "people": ["Leo"], "quote": "" });
-        let Suggested::Chore(chore) = found_in(names, &known).unwrap().what else { panic!() };
-        assert_eq!((chore.who, chore.due), (Some(Uuid::from_u128(2)), None));
+        let Suggested::Task(task) = found_in(names, &known).unwrap().what else { panic!() };
+        assert_eq!((task.who, task.due, task.list), (Some(Uuid::from_u128(2)), None, Some(known.lists[1].id)));
     }
 
     /// Reads an invoice with a model that fills in these forms, one after the other. Also says how often it was asked.

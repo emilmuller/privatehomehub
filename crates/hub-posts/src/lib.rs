@@ -10,8 +10,11 @@
 //! - All of them can be found, also by what people say about them ([`find`]).
 //! - A note on the wall at home is a post as well, but no other home ever sees it ([`wall`]). The assistant can say how
 //!   long it stays there ([`stays`]).
+//! - The hub hears of everything that people at home write here and of what is over ([`News`]), because the assistant can
+//!   do something about it.
 
 mod between;
+mod deleted;
 mod entities;
 mod find;
 mod for_home;
@@ -19,6 +22,7 @@ mod news;
 mod routes;
 mod stays;
 mod talk;
+mod topics;
 mod wall;
 
 use std::{
@@ -28,9 +32,9 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_files::Files;
-use hub_home::Home;
+use hub_home::{Doer, Home};
 use hub_homes::{Homes, HomesError, Share};
-use hub_index::Index;
+use hub_index::{Audience as Shelf, Index, Touch, gone};
 use hub_live::{Live, To};
 use hub_protocol::{
     Audience, ChangePost, Extra, LONGEST_POST, MOST_IN_A_POST, NewPost, Note, NoteEnd, POSTS, Post, Posts as Page,
@@ -101,6 +105,15 @@ pub type Result<T, E = PostsError> = std::result::Result<T, E>;
 /// answer.
 pub type Ask = dyn Fn(Uuid, &'static str, String) -> BoxFuture<'static, Option<String>> + Send + Sync;
 
+/// What the assistant may want to know at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum News {
+    /// Somebody who lives here wrote this, or changed the words.
+    Written { id: Uuid, is_note: bool, by: String, text: String },
+    /// A note is not on the wall any more, or a post is deleted.
+    Over(Uuid),
+}
+
 /// What this needs from the hub.
 pub struct Setup {
     pub pool: PgPool,
@@ -111,6 +124,8 @@ pub struct Setup {
     pub live: Live,
     pub has_ai: Box<dyn Fn() -> bool + Send + Sync>,
     pub ask: Box<Ask>,
+    /// Hears of every one. Nobody waits for what it does then.
+    pub tell: Box<dyn Fn(News) + Send + Sync>,
 }
 
 /// Everything about posts. Cheap to clone.
@@ -127,6 +142,7 @@ struct Inner {
     index: Index,
     has_ai: Box<dyn Fn() -> bool + Send + Sync>,
     ask: Box<Ask>,
+    tell: Box<dyn Fn(News) + Send + Sync>,
     /// Posts came, went or got other words, and `entities` has to follow.
     entities_behind: Notify,
     /// A note may have to be removed at another time than before.
@@ -215,6 +231,11 @@ pub(crate) fn title(text: &str) -> String {
     format!("{}…", whole_words.trim_end_matches([',', '.', ' ']))
 }
 
+/// Says what happened to a post or a note. What the assistant did is under its answer then.
+fn touched(id: Uuid, how: Touch) {
+    hub_index::touched(POSTS, id, how, Some(Shelf::Home));
+}
+
 fn checked(text: &str) -> Result<String> {
     let text = text.trim();
     if text.chars().count() > LONGEST_POST {
@@ -225,7 +246,7 @@ fn checked(text: &str) -> Result<String> {
 
 impl Posts {
     pub async fn open(setup: Setup) -> anyhow::Result<Self> {
-        let Setup { pool, home, homes, files, index, live, has_ai, ask } = setup;
+        let Setup { pool, home, homes, files, index, live, has_ai, ask, tell } = setup;
         sqlx::migrate!().run(&pool).await?;
         let said = Books::open(pool.clone(), homes.clone(), live.clone(), POSTS).await?;
         Ok(Self(Arc::new(Inner {
@@ -238,6 +259,7 @@ impl Posts {
             index,
             has_ai,
             ask,
+            tell,
             entities_behind: Notify::new(),
             wall_changed: Notify::new(),
             undecided: Notify::new(),
@@ -258,12 +280,21 @@ impl Posts {
         );
     }
 
-    /// The newest posts, as many as asked for.
-    pub async fn newest(&self, me: &Me, count: u32) -> Result<Page> {
+    /// The newest posts, as many as asked for, or those that are older than `before`.
+    pub async fn newest(&self, me: &Me, count: u32, before: Option<Uuid>) -> Result<Page> {
         let count = count.clamp(1, MOST);
         let looked = self.looked(me).await?;
-        let mut rows: Vec<Row> = sqlx::query_as(posts!("where not is_note order by at desc, id desc limit $1"))
+        let before = match before {
+            Some(id) => Some((self.post(me, id).await?.at.to_sqlx(), id)),
+            None => None,
+        };
+        let page = posts!(
+            "where not is_note and ($2::timestamptz is null or (at, id) < ($2, $3)) order by at desc, id desc limit $1"
+        );
+        let mut rows: Vec<Row> = sqlx::query_as(page)
             .bind(i64::from(count) + 1)
+            .bind(before.map(|(at, _)| at))
+            .bind(before.map(|(_, id)| id))
             .fetch_all(&self.0.pool)
             .await?;
         let more = rows.len() > count as usize;
@@ -412,7 +443,22 @@ impl Posts {
             .await?;
         self.share_with(me, id, &text, &new.homes).await?;
         self.0.entities_behind.notify_one();
-        self.post(me, id).await
+        touched(id, Touch::Added);
+        let post = self.post(me, id).await?;
+        self.tell_of(&post);
+        Ok(post)
+    }
+
+    /// Lets the hub know what somebody at home has written. What the assistant writes for them is no news to it.
+    fn tell_of(&self, post: &Post) {
+        if !Doer::now().is_some_and(|doer| doer.is_assistant) {
+            (self.0.tell)(News::Written {
+                id: post.id,
+                is_note: post.note.is_some(),
+                by: post.author.name.clone(),
+                text: post.text.clone(),
+            });
+        }
     }
 
     /// Only whoever wrote it can do that.
@@ -459,38 +505,39 @@ impl Posts {
             self.share_with(me, id, &text, &homes).await?;
             self.0.live.tell(To::Everyone, POSTS);
         }
-        self.post(me, id).await
+        touched(id, Touch::Changed);
+        let post = self.post(me, id).await?;
+        if post.text != before.text {
+            self.tell_of(&post);
+        }
+        Ok(post)
     }
 
     async fn share_with(&self, me: &Me, id: Uuid, text: &str, homes: &[Uuid]) -> Result<()> {
-        let (item, label) = (id.to_string(), title(text));
         for home in homes {
-            let share = Share {
-                area: POSTS,
-                item: &item,
-                label: &label,
-                by: me.user,
-                audience: Audience::Home,
-                access: Access::Read,
-                shows: &[],
-            };
-            self.0.homes.share(*home, share).await?;
+            self.share_as(me.user, id, &title(text), *home).await?;
         }
         Ok(())
     }
 
-    /// Deletes a post with everything that was said about it. The photos stay among the photos. The owner of the hub can
-    /// do that too, because somebody has to be able to.
-    pub async fn remove(&self, me: &Me, id: Uuid) -> Result<()> {
-        if self.author(id).await? != me.person && !me.is_owner {
-            return Err(PostsError::NotAllowed("Only the author of a post can delete it"));
-        }
-        self.erase(id).await
+    async fn share_as(&self, by: Uuid, id: Uuid, label: &str, home: Uuid) -> Result<()> {
+        let item = &id.to_string();
+        let (audience, access) = (Audience::Home, Access::Read);
+        self.0.homes.share(home, Share { area: POSTS, item, label, by, audience, access, shows: &[] }).await?;
+        Ok(())
     }
 
+    /// Deletes it for good.
     async fn erase(&self, id: Uuid) -> Result<()> {
         self.0.homes.stop_sharing_everywhere(POSTS, &id.to_string()).await?;
-        sqlx::query("delete from posts where id = $1").bind(id).execute(&self.0.pool).await?;
+        let was: Option<(String, bool)> = sqlx::query_as("delete from posts where id = $1 returning text, is_note")
+            .bind(id)
+            .fetch_optional(&self.0.pool)
+            .await?;
+        if let Some((text, is_note)) = was {
+            (self.0.tell)(News::Over(id));
+            gone(POSTS, id, (if is_note { "note" } else { "post" }, &title(&text)), Some(Shelf::Home));
+        }
         self.0.files.take_apart(id).await?;
         self.0.entities_behind.notify_one();
         Ok(())

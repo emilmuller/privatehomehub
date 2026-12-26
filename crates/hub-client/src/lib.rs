@@ -32,6 +32,7 @@ mod circles;
 mod computers;
 mod contacts;
 mod copies;
+mod data;
 #[cfg_attr(target_family = "wasm", path = "disk_in_browser.rs")]
 mod disk;
 mod emergency;
@@ -66,13 +67,14 @@ mod session;
 mod sign_in;
 mod sources;
 mod talk;
+mod to_dos;
 #[cfg(not(target_family = "wasm"))]
 mod updates;
 mod wiki;
 
 pub use ai::Ai;
 pub use attach::{Prepared, Source, open_picture};
-pub use calendar::time_zone;
+pub use calendar::{Birthday, time_zone};
 pub use chat_files::SentFile;
 pub use chats::{Chats, HubPost};
 pub use computers::{Arriving, Choosing, SavedWorker, Wanted, Worker};
@@ -88,6 +90,7 @@ pub use hub_messenger as messenger;
 pub use hub_passkey as passkey;
 pub use hub_protocol as protocol;
 pub use local::{local_hub, local_setup_link, local_trouble};
+pub use mail::MailBefore;
 pub use nearby::{Sighting, nearby};
 pub use news::{Contact, Loaded, News, turns};
 pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};

@@ -5,7 +5,6 @@ use hub_protocol::HubKey;
 use hub_words::{Region, capital, day_name, length};
 use hub_written::in_words;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, tz::TimeZone};
-use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
 use super::{Whose, Writer, called, first_name, label, others};
@@ -304,16 +303,6 @@ pub fn same_memos(kept: &[Kept]) -> Vec<Vec<&Kept>> {
 /// For answering without words.
 pub const QUICK: [&str; 6] = ["❤️", "👍", "😂", "😮", "😢", "🙏"];
 
-/// One to three emoji and nothing else are shown large.
-pub fn is_only_emoji(text: &str) -> bool {
-    let mut count = 0;
-    let all = text.trim().graphemes(true).filter(|part| !part.trim().is_empty()).all(|part| {
-        count += 1;
-        emojis::get(part).is_some()
-    });
-    all && (1..=3).contains(&count)
-}
-
 pub fn find(rows: &[Row], message: Uuid) -> Option<usize> {
     rows.iter().position(|row| row.message().is_some_and(|other| other.id == message))
 }
@@ -353,6 +342,7 @@ mod tests {
             answer: None,
             reactions: vec![],
             kept: vec![],
+            heard: vec![],
             unknown: vec![],
             delivery: Delivery::Read,
         }
@@ -469,15 +459,5 @@ mod tests {
                 "named alone (09:30) And bread",
             ]
         );
-    }
-
-    #[test]
-    fn a_few_emoji_are_shown_large() {
-        assert!(is_only_emoji("❤️"));
-        assert!(is_only_emoji(" 👨‍👩‍👧 🎉"));
-        assert!(!is_only_emoji("🎉🎉🎉🎉"));
-        assert!(!is_only_emoji("ok 👍"));
-        assert!(!is_only_emoji(""));
-        assert!(!is_only_emoji("5"));
     }
 }

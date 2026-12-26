@@ -20,7 +20,10 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, messages, progress_ring,
     pt, screen,
 };
-use hub_views::chat::{SAME_BREATH, first_name, is_only_emoji, is_same_day};
+use hub_views::{
+    chat::{SAME_BREATH, first_name, is_same_day},
+    emoji::only_emoji,
+};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -291,12 +294,12 @@ impl OldTalk {
         let ink = if is_mine { c.on_said } else { c.text };
 
         let frame = div().max_w(bubble::widest(&style)).min_w_0();
-        let bubble = if message.files.is_empty() && !message.is_left_out && is_only_emoji(&message.text) {
+        let bubble = if message.files.is_empty() && !message.is_left_out && only_emoji(&message.text).is_some() {
             let emoji = message.text.trim().to_owned();
             frame.text_emoji(pt(46.)).px(px(4.)).child(emoji)
         } else {
             let room = self.room;
-            let files = self.files.update(cx, |files, cx| files.of(&message.files, id, side, room, window, cx));
+            let files = self.files.update(cx, |files, cx| files.of(&message.files, &[], id, side, room, window, cx));
             self.writings.hug(bubble::room_for_words(room, &style));
             let words = (!message.text.trim().is_empty())
                 .then(|| self.writings.draw(id, &message.text, ink, side == Side::Mine, cx))

@@ -443,6 +443,7 @@ impl Job for SaveMailRule {
             details: text,
             can_always: true,
             always: Some("rules for incoming mail".into()),
+            ..Request::default()
         }))
     }
 
@@ -538,7 +539,7 @@ impl Job for UnsubscribeFrom {
             [one] => format!("Unsubscribe from {}?", one.from.called()),
             all => format!("Unsubscribe from these {} newsletters?", all.len()),
         };
-        Ok(Some(Request { keys: vec![], question, details, can_always: false, always: None }))
+        Ok(Some(Request { question, details, ..Request::default() }))
     }
 
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
@@ -670,11 +671,9 @@ impl Job for SetAutomaticReply {
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let (mailbox, Some(away)) = mailbox_and_away(work, input).await? else { return Ok(None) };
         Ok(Some(Request {
-            keys: vec![],
             question: format!("Turn on automatic replies for {}?", mailbox.address),
             details: written_away(&away, &zone(work).await?),
-            can_always: false,
-            always: None,
+            ..Request::default()
         }))
     }
 

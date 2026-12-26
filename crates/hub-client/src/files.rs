@@ -6,6 +6,7 @@ use hub_protocol::{
     Album, Audience, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found,
     HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts,
     PhotoSort, Photos, PhotosApart, PreviewSize, Rename, Replaces, Seen, Tag, Tree, UploadState, WallPhoto,
+    background::Background,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};
@@ -57,7 +58,24 @@ impl Session {
         read(self.send(Method::GET, "/photos/wall", |request| request.query(&query)).await?).await
     }
 
-    /// The photos for Home today, the best one first. Changes are heard as `home_photos`.
+    /// What whoever is signed in sees behind Home, when they sign in, and on their desktop. Changes are heard as
+    /// [`BACKGROUND`](hub_protocol::background::BACKGROUND).
+    pub async fn background(&self) -> Result<Background, Error> {
+        self.get("/background").await
+    }
+
+    pub async fn choose_background(&self, background: Background) -> Result<(), Error> {
+        self.send(Method::PUT, "/background", |request| request.json(&background)).await.map(drop)
+    }
+
+    /// The photos for a place today, the best one first, or only the one that they keep there. Changes are heard as
+    /// `home_photos`.
+    pub async fn photos_of_the_day(&self, kept: Option<Uuid>) -> Result<HomePhotos, Error> {
+        let kept = kept.map(|kept| format!("&kept={kept}")).unwrap_or_default();
+        self.get(&format!("/photos/day?today={}{kept}", ZonedDateTime::now().date())).await
+    }
+
+    /// The same for the widget, where the hub knows which one they keep. Changes are heard as `home_photos`.
     pub async fn home_photos(&self) -> Result<HomePhotos, Error> {
         self.get(&format!("/photos/home?today={}", ZonedDateTime::now().date())).await
     }
@@ -271,6 +289,11 @@ impl Session {
             PreviewSize::Screen => "screen",
         };
         Ok(self.get_picture(&format!("/files/{id}/preview/{size}")).await?.bytes().await?)
+    }
+
+    /// What a program of the AI on this device gets of it.
+    pub async fn file_for_program(&self, id: Uuid) -> Result<Bytes, Error> {
+        Ok(self.get_picture(&format!("/files/{id}/for-program")).await?.bytes().await?)
     }
 
     /// How large each page of a PDF is, for the pages that [`Self::file_page`] has.

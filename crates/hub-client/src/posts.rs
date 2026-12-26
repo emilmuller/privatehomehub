@@ -1,4 +1,4 @@
-use hub_protocol::{ChangeNote, ChangePost, NewNote, NewPost, Post, Posts, Wall};
+use hub_protocol::{ChangeNote, ChangePost, NewNote, NewPost, Post, Posts, Wall, changes::DeletedBy};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -8,6 +8,21 @@ impl Session {
     /// The newest posts, here and from the homes of friends.
     pub async fn posts(&self, count: u32) -> Result<Posts, Error> {
         self.get(&format!("/posts?count={count}")).await
+    }
+
+    /// All posts there are, the newest first.
+    pub async fn all_posts(&self) -> Result<Vec<Post>, Error> {
+        const AT_ONCE: u32 = 200;
+        let mut all: Vec<Post> = Vec::new();
+        loop {
+            let before = all.last().map(|post| format!("&before={}", post.id)).unwrap_or_default();
+            let Posts { posts, more, .. } = self.get(&format!("/posts?count={AT_ONCE}{before}")).await?;
+            let is_end = !more || posts.is_empty();
+            all.extend(posts);
+            if is_end {
+                return Ok(all);
+            }
+        }
     }
 
     pub async fn one_post(&self, id: Uuid) -> Result<Post, Error> {
@@ -23,8 +38,9 @@ impl Session {
         read(self.send(Method::PATCH, &format!("/posts/{id}"), |request| request.json(change)).await?).await
     }
 
-    pub async fn delete_post(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/posts/{id}"), |request| request).await.map(drop)
+    /// Undoing the change that comes back restores it.
+    pub async fn delete_post(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/posts/{id}"), |request| request).await?).await
     }
 
     /// This user has seen all posts there are.

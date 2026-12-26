@@ -3137,6 +3137,12 @@ impl Window {
         }
     }
 
+    /// Draws this window on the next frame, where only those views are built again that read something that changed, such as
+    /// a global. [`Self::refresh`] builds everything in it, which is only right for what no view can tell that it read.
+    pub fn draw_changed(&mut self) {
+        crate::fast::retained::draw_next_frame(self);
+    }
+
     /// Close this window.
     pub fn remove_window(&mut self) {
         self.removed = true;

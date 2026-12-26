@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Window, div, px};
 use hub_app::{Loaded, Thing, on_change, show};
-use hub_client::protocol::Post;
+use hub_client::protocol::{Post, notices};
 use hub_ui::{ActiveStyle, Scrolls, StyledText, Toolbar, screen};
 use uuid::Uuid;
 
@@ -25,6 +25,11 @@ pub fn thing(post: &str, cx: &mut App) -> Option<Thing> {
     let is_note = Notes::of(cx).read(cx).all().iter().any(|note| note.id == post);
     let (name, size) = if is_note { ("Note", (600., 480.)) } else { ("Post", (720., 760.)) };
     Some(Thing::new(key, name, SIGN, size, move |_, cx| cx.new(|cx| Alone::new(post, cx))))
+}
+
+/// How the hub speaks of a post or a note.
+pub fn thing_of(post: Uuid) -> notices::Thing {
+    notices::Thing::new(notices::ThingKind::Post, post)
 }
 
 /// Opens a post of which only the id is known.
