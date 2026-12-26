@@ -5,7 +5,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Subscription, Task, Window, div, px};
 use hub_app::{Account, failure, online, words::and};
-use hub_calendar_ui::set_birthday;
 use hub_client::{
     Error,
     protocol::{AccountRemoved, PersonSummary, Role, clean_name},
@@ -73,7 +72,8 @@ pub fn looked_after_by(person: &PersonSummary, people: &[PersonSummary], cx: &Ap
 /// Asks for the day somebody was born.
 pub fn birthday(person: Uuid, window: &mut Window, cx: &mut Context<OneLine>) -> OneLine {
     let save = move |text: String, cx: &mut App| {
-        let call = online(cx, set_birthday(Account::session(cx), person, text));
+        let session = Account::session(cx);
+        let call = online(cx, async move { session.write_birthday(person, text).await });
         cx.spawn(async move |cx| match call.await {
             Ok(Some(_)) => Ok(()),
             Ok(None) => Err(NO_DAY.into()),

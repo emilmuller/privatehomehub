@@ -480,7 +480,6 @@ impl Mail {
                         continue;
                     }
                     store.apply(rule, &[mail.thread], &By::rule(rule)).await?;
-                    self.has_applied(user, rule);
                     let goes = |change: &Change| matches!(change, Change::Move(FolderRole::Spam | FolderRole::Trash));
                     is_gone |= rule.details.changes.iter().any(goes);
                     touched.push(mailbox.id);

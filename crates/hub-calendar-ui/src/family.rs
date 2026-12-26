@@ -7,14 +7,13 @@ use gpui_kit::{AnyElement, App, Context, Pixels, Point, SharedString, Window, di
 use hub_app::Account;
 use hub_client::protocol::{Person, calendar::Occurrence};
 use hub_ui::{ActiveStyle, Picture, Scrolls, StyledText, high};
+use hub_views::calendar::plans::{Plan, plans_on};
 use jiff::ZonedDateTime;
 
 use crate::{
-    Plan,
     board::{Board, Hands, LEAST, row_high},
     marks::marks,
     page::CalendarPage,
-    person::plans_on,
     photos::{share, strip},
     tint::Tint,
 };
@@ -39,7 +38,8 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
         return div().into_any_element();
     }
     let (day, now) = (page.day, ZonedDateTime::now().with_time_zone(page.zone.clone()));
-    let plans = plans_on(day, &page.zone, &page.visible(), &page.calendars, cx);
+    let me = cx.global::<Account>().me.person.id;
+    let plans = plans_on(day, &page.zone, &page.visible(), &page.calendars, me);
     let people = people(page, cx);
     let high = share(page, 0.1, 72., 120.);
     let photos = strip(page, day, (width, high), window, cx).map(|it| div().pb(px(10.)).child(it));

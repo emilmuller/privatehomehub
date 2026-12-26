@@ -8,27 +8,35 @@ use std::collections::{HashMap, HashSet};
 use hub_home::{Home, activity::Kept};
 use hub_protocol::{
     Audience, Person,
-    activity::{Activity, By, Filter, Item, ModelRequest, Sent, State},
+    activity::{Activity, Area, By, Filter, Item, ModelRequest, Sent, State},
     changes::Change,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{Asked, ChangesError, History, PAGE, Part, ROWS, Result, THINGS, Viewer, joined};
+use crate::{
+    Asked, ChangesError, History, PAGE, Part, ROWS, Result, THINGS, Viewer,
+    areas::{is_in, part_of},
+    joined,
+};
 
 /// The newest requests are enough to see what a model gets.
 const REQUESTS: usize = 50;
 
 impl History {
-    /// The newest of what somebody can see, or what was before `before`.
+    /// The newest of what somebody can see, or what was before `before`. In a single app, whatever changed something there
+    /// is a line of its own, also if it was a part of something larger.
     pub async fn activity(
         &self,
         viewer: Viewer,
         before: Option<Timestamp>,
         filter: Filter,
+        area: Option<Area>,
         zone: &TimeZone,
     ) -> Result<Activity> {
         let homes = self.homes(viewer).await?;
+        let part = area.map(part_of);
+        let part = part.as_ref();
         let mut before = before;
         let mut items: Vec<Item> = Vec::new();
         // Some changes are nothing that people would recognize, and are left out.
@@ -36,15 +44,15 @@ impl History {
             let (mut kept, mut parts, mut next) = (Vec::new(), Vec::new(), None::<Timestamp>);
             for (audience, home) in &homes {
                 // One database may go further back than the other. What is older than that comes the next time.
-                let entries = home.activity(before, PAGE, filter).await?;
+                let entries = home.activity(before, PAGE, filter, part).await?;
                 if entries.len() == PAGE {
                     next = next.max(entries.last().map(|entry| entry.at));
                 }
                 kept.extend(entries.into_iter().map(|entry| (*audience, entry)));
                 let deeds = match filter {
-                    Filter::Everything => home.deeds(before, None, PAGE, ROWS).await?,
-                    Filter::People => home.deeds(before, Some(false), PAGE, ROWS).await?,
-                    Filter::Assistant => home.deeds(before, Some(true), PAGE, ROWS).await?,
+                    Filter::Everything => home.deeds(before, None, part, PAGE, ROWS).await?,
+                    Filter::People => home.deeds(before, Some(false), part, PAGE, ROWS).await?,
+                    Filter::Assistant => home.deeds(before, Some(true), part, PAGE, ROWS).await?,
                     Filter::Hub | Filter::Outside => Vec::new(),
                 };
                 if deeds.len() == PAGE {
@@ -63,13 +71,19 @@ impl History {
                 Filter::Assistant => change.by_assistant,
                 _ => true,
             });
+            elsewhere.retain(|change| part.is_none_or(|part| is_in(change, part)));
             elsewhere.retain(|change| next.is_none_or(|next| change.at >= next));
             kept.retain(|(_, entry)| next.is_none_or(|next| entry.at >= next));
             parts.retain(|part| next.is_none_or(|next| part.deed.at >= next));
+            // Here it is a part of a line that is shown.
+            let is_shown = |id: &Uuid| kept.iter().any(|(_, entry)| entry.entry.deeds.contains(id));
             let of_the_assistant = parts.iter().filter(|part| part.deed.by_assistant).map(|part| part.deed.id);
             let of_the_assistant =
                 of_the_assistant.chain(elsewhere.iter().filter(|one| one.by_assistant).map(|one| one.id));
-            let belongs = belongs_to_something(&homes, of_the_assistant.collect()).await?;
+            let belongs = match part {
+                None => belongs_to_something(&homes, of_the_assistant.collect()).await?,
+                Some(_) => of_the_assistant.filter(is_shown).collect(),
+            };
             parts.retain(|part| !belongs.contains(&part.deed.id));
             elsewhere.retain(|change| !belongs.contains(&change.id));
             let mut alone: HashSet<Uuid> = parts.iter().map(|part| part.deed.id).collect();

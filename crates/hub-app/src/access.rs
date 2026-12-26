@@ -70,8 +70,12 @@ enum About {
     Facts {
         people: SharedString,
         facts: Rc<[Fact]>,
+        change: Option<Change>,
     },
 }
+
+/// What happens when somebody lets other people at home see something.
+type Change = Rc<dyn Fn(Audience, &mut Window, &mut App)>;
 
 /// Who can see something, in a word or two. More is on a card behind it.
 #[derive(IntoElement)]
@@ -103,8 +107,16 @@ impl AccessChip {
         people: impl Into<SharedString>,
         facts: impl IntoIterator<Item = Fact>,
     ) -> Self {
-        let about = About::Facts { people: people.into(), facts: facts.into_iter().collect() };
+        let about = About::Facts { people: people.into(), facts: facts.into_iter().collect(), change: None };
         Self { id: id.into(), audience, words: None, about, look: ChipLook::Bordered }
+    }
+
+    /// Offers to let other people at home see it, for what the hub doesn't keep as a thing.
+    pub fn on_change(mut self, act: impl Fn(Audience, &mut Window, &mut App) + 'static) -> Self {
+        if let About::Facts { change, .. } = &mut self.about {
+            *change = Some(Rc::new(act));
+        }
+        self
     }
 
     /// Other words than those for the audience, such as “This chat”.
@@ -170,8 +182,12 @@ impl RenderOnce for AccessChip {
         };
         Peek::new(id, label, chip).card(move |close, window, cx| match &about {
             About::Thing(which) => thing_card(which, audience, close, window, cx),
-            About::Facts { people, facts } => {
-                let head = head(audience, words.clone(), people.clone(), None, cx);
+            About::Facts { people, facts, change } => {
+                let change = change.as_ref().map(|act| {
+                    let act = act.clone();
+                    ask_button(audience, close, move |audience, window, cx| act(audience, window, cx))
+                });
+                let head = head(audience, words.clone(), people.clone(), change, cx);
                 let lines = facts.iter().map(|fact| line(fact.icon, fact.words.clone(), cx)).collect::<Vec<_>>();
                 card(head, lines, None, close).into_any_element()
             }
@@ -236,16 +252,20 @@ fn thing_card(which: &Named, audience: Audience, close: &Close, window: &mut Win
 /// Lets other people at home see it, if that can be chosen.
 fn change_button(access: &Access, close: &Close) -> Option<Button> {
     let SharedAs { area, item, .. } = access.shared_as.clone().filter(|shared| shared.can_move)?;
-    let (now, close) = (access.audience, close.clone());
-    let button = Button::new("access-change", "Change").small().opens_menu();
-    Some(button.on_click(move |event, window, cx| {
-        let (area, item, close) = (area.clone(), item.clone(), close.clone());
-        let choose = move |audience: Audience, _: &mut Window, cx: &mut App| {
+    let now = access.audience;
+    Some(ask_button(now, close, move |audience, _, cx| show_to(area.clone(), item.clone(), now, audience, cx)))
+}
+
+fn ask_button(now: Audience, close: &Close, act: impl Fn(Audience, &mut Window, &mut App) + 'static) -> Button {
+    let (close, act) = (close.clone(), Rc::new(act));
+    Button::new("access-change", "Change").small().opens_menu().on_click(move |event, window, cx| {
+        let (close, act) = (close.clone(), act.clone());
+        let choose = move |audience: Audience, window: &mut Window, cx: &mut App| {
             close.now(cx);
-            show_to(area.clone(), item.clone(), now, audience, cx);
+            act(audience, window, cx);
         };
         ask_for_whom(event.position(), Some(now), choose, window, cx);
-    }))
+    })
 }
 
 /// Lets these people see something from now on, and nobody else.

@@ -31,7 +31,7 @@ impl Which {
         let (session, id) = (Account::session(cx), account.id);
         Loaded::fetch(cx, |this: &mut Self| &mut this.found, async move { session.calendars_in(id).await });
         // Somebody's own account is their own business until they say otherwise.
-        Self { account: id, found: Loaded::Loading, changed: vec![], is_new, audience: Audience::Private }
+        Self { account: id, found: Loaded::Loading, changed: vec![], is_new, audience: Audience::OF_NEW }
     }
 
     fn is_picked(&self, calendar: &OutsideCalendar) -> bool {

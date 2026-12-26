@@ -11,6 +11,7 @@ anyhow.workspace = true
 axum.workspace = true
 blake3.workspace = true
 futures.workspace = true
+hub-changes.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true
 hub-index.workspace = true

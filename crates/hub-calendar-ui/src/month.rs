@@ -6,6 +6,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
 use hub_ui::{ActiveStyle, Settling, StyledText, high, pt, region, wide};
+use hub_views::calendar::{ahead::done, fit};
 use hub_views::collage::Fill;
 use jiff::civil::Date;
 
@@ -15,7 +16,7 @@ use crate::{
     marks::{GAP, marks},
     page::{CalendarPage, Tints},
     photos::{LEAST, NUMBER, behind, beside, collage},
-    tasks::{circle, done, faces},
+    tasks::{circle, faces},
     tint::Tint,
     words,
 };
@@ -217,24 +218,6 @@ fn week(
         );
     }
     row.child(over).into_any_element()
-}
-
-/// Which bars there is room for, and the items that are left out on each day.
-fn fit(bars: Vec<Bar>, lanes: usize) -> (Vec<Bar>, [Vec<usize>; 7]) {
-    let mut full = [false; 7];
-    for bar in bars.iter().filter(|bar| bar.lane >= lanes) {
-        full[bar.from..=bar.to].fill(true);
-    }
-    let mut more: [Vec<usize>; 7] = Default::default();
-    let shown = bars.into_iter().filter(|bar| {
-        // The last lane of a day that is too full says how many more there are.
-        let fits = bar.lane + 1 < lanes || (bar.lane < lanes && !full[bar.from..=bar.to].contains(&true));
-        if !fits {
-            more[bar.from..=bar.to].iter_mut().for_each(|hidden| hidden.push(bar.index));
-        }
-        fits
-    });
-    (shown.collect(), more)
 }
 
 fn day_width(page: &CalendarPage) -> f32 {
@@ -471,18 +454,4 @@ pub fn event(
                 },
             )
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn full_days_say_how_many_more() {
-        let bar = |lane, from, to| Bar { index: 0, lane, from, to, continues_before: false, continues_after: false };
-        let (shown, more) = fit(vec![bar(0, 0, 6), bar(1, 0, 1), bar(2, 0, 0), bar(1, 3, 3)], 2);
-        // The one over two days had the last lane, which the first day needs for its count.
-        assert_eq!(shown, [bar(0, 0, 6), bar(1, 3, 3)]);
-        assert_eq!(more.map(|hidden| hidden.len()), [2, 1, 0, 0, 0, 0, 0]);
-    }
 }

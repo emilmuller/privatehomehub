@@ -203,7 +203,8 @@ async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
     let rule = json!({ "fits": { "words": [word] }, "changes": [{ "do": "label", "to": { "label": label, "on": true } }], "is_on": true });
     who.does("POST", "/mail/rules", json!({ "details": rule })).await;
 
-    let project = json!({ "name": format!("Project {word}"), "about": format!("Plans for {word}"), "private": true });
+    let project =
+        json!({ "name": format!("Project {word}"), "about": format!("Plans for {word}"), "audience": "private" });
     who.does("POST", "/ai/projects", project).await;
     let chat = id(&who.does("POST", "/ai/conversations", json!({ "title": format!("Chat {word}") })).await);
     let words = json!({ "content": [{ "type": "text", "text": format!("Nobody may know about {word}") }] });
@@ -623,7 +624,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/mail/labels/{id}", &[], r#"{"name":"mine"}"#),
     ("PUT", "/mail/templates/{id}", &[], r#"{"name":"mine","subject":"mine","text":"mine"}"#),
     ("PATCH", "/ai/conversations/{id}", &[], r#"{"title":"mine"}"#),
-    ("PATCH", "/ai/projects/{id}", &[], r#"{"name":"mine","private":false}"#),
+    ("PATCH", "/ai/projects/{id}", &[], r#"{"name":"mine","audience":"home"}"#),
     ("POST", "/ai/projects/{id}/things", &["files"], r#"["$id"]"#),
     ("PATCH", "/ai/schedules/{id}", &[], r#"{"enabled":false}"#),
     ("POST", "/ai/conversations", &["ai/projects"], r#"{"title":"in yours","project":"$id"}"#),
