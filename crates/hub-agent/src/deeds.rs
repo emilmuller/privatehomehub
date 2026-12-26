@@ -1408,7 +1408,8 @@ pub static DEEDS: &[Deed] = &[
         "/background",
         Looks,
         "",
-        "The person's background: what is behind Home on a tablet on the wall, and what they see when they sign in.",
+        "The person's background: what is behind the start window on a PC, which opens with the app and has all their \
+         apps, behind Home on other computers and on a tablet on the wall, and what they see when they sign in.",
     ),
     deed(
         "background.choose",
@@ -1421,7 +1422,7 @@ pub static DEEDS: &[Deed] = &[
         "Chooses the person's background on all their devices. Something moves in every scene, such as falling snow. The \
          photo of the day is one of the best photos that everyone at home can see, and another one every day. Anyone in \
          the room can see it, so ask before you use a private photo. home.wish with the thing `background` hides it \
-         from Home.",
+         everywhere but at the sign-in, which is None in Settings > Background.",
     ),
     deed(
         "home.page",

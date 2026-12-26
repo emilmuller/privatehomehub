@@ -251,7 +251,7 @@ static PORTRAITS: LazyLock<[(Hsla, Hsla); 12]> = LazyLock::new(|| {
     ];
     HUES.map(|hue| {
         let color = rgb(hue.fill(false)).into();
-        (legible(color, white(), 2.9), legible(color, white(), 4.2))
+        (legible(color, white(), 3.7), legible(color, white(), 5.2))
     })
 });
 

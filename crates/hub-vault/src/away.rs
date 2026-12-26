@@ -1,23 +1,24 @@
 //! Who gets to the door of the hub from outside, and whether there is one.
 
 use hub_live::To;
-use hub_protocol::AWAY;
+use hub_protocol::{AWAY, FromAnywhere};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::{DEVICE_IDLE_DAYS, Result, SignedInDevice, Vault};
+use crate::{BROWSER_HOURS, BROWSER_IDLE_MINUTES, DEVICE_IDLE_DAYS, Result, SignedInDevice, Vault};
 
 /// More than anybody has. The ones that came last count.
 const MOST: i32 = 50;
 
 impl Vault {
-    /// Whether the owner wants devices to reach the hub when they are not at home.
-    pub async fn away(&self) -> Result<bool> {
-        Ok(sqlx::query_scalar("select away from hub").fetch_one(&self.pool).await?)
+    /// Who the owner wants to reach the hub when they are not at home.
+    pub async fn from_anywhere(&self) -> Result<FromAnywhere> {
+        let (on, browsers) = sqlx::query_as("select away, browsers from hub").fetch_one(&self.pool).await?;
+        Ok(FromAnywhere { on, browsers })
     }
 
-    pub async fn set_away(&self, on: bool) -> Result<()> {
-        sqlx::query("update hub set away = $1").bind(on).execute(&self.pool).await?;
+    pub async fn set_from_anywhere(&self, FromAnywhere { on, browsers }: FromAnywhere) -> Result<()> {
+        sqlx::query("update hub set away = $1, browsers = $2").bind(on).bind(browsers).execute(&self.pool).await?;
         self.live.tell(To::Everyone, AWAY);
         Ok(())
     }
@@ -33,6 +34,30 @@ impl Vault {
         .bind(DEVICE_IDLE_DAYS)
         .fetch_one(&self.pool)
         .await?)
+    }
+
+    /// Signs out the browsers that nobody uses any more, or `all` of them. They do not get to the door any more either.
+    /// Returns whose they were.
+    pub async fn end_browsers(&self, all: bool) -> Result<Vec<Uuid>> {
+        let mut gone: Vec<Uuid> = sqlx::query_scalar(
+            "with gone as (
+                 delete from devices
+                 where kind = 'browser' and ($1 or last_seen_at < now() - make_interval(mins => $2)
+                                                or signed_in_at < now() - make_interval(hours => $3))
+                 returning user_id, key_thumbprint),
+             unknown as (
+                 delete from known_devices k using gone
+                 where k.user_id = gone.user_id and k.key_thumbprint = gone.key_thumbprint)
+             select user_id from gone",
+        )
+        .bind(all)
+        .bind(BROWSER_IDLE_MINUTES)
+        .bind(BROWSER_HOURS)
+        .fetch_all(&self.pool)
+        .await?;
+        gone.sort();
+        gone.dedup();
+        Ok(gone)
     }
 
     /// Notes what the network layer calls this device.

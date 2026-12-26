@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use gpui_kit::{AnyView, App, BorrowAppContext, Context, Global, Hsla, SharedString, Task, Window};
+use gpui_kit::{AnyView, App, BorrowAppContext, Context, Global, SharedString, Task, Window};
 use hub_client::protocol::Audience;
 use hub_ui::{Button, Icon};
 use uuid::Uuid;
@@ -35,7 +35,8 @@ impl Create {
 #[derive(Clone)]
 pub struct Hit {
     pub icon: Icon,
-    pub color: Option<Hsla>,
+    /// Whether the icon has the accent color, because this one matters more than the others.
+    pub is_accent: bool,
     pub title: SharedString,
     pub note: SharedString,
     /// Who can see it, if it is something that the hub keeps for somebody.
@@ -62,7 +63,7 @@ impl Hit {
     ) -> Self {
         Self {
             icon,
-            color: None,
+            is_accent: false,
             title: title.into(),
             note: note.into(),
             seen_by: None,
