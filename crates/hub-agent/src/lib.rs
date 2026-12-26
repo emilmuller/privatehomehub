@@ -817,6 +817,11 @@ impl Agents {
         Ok(self.account(user, person).await?.notify(None, title, text, false).await?)
     }
 
+    /// Somebody has given one of their devices another name.
+    pub async fn devices_renamed(&self, user: Uuid, person: Uuid) -> anyhow::Result<()> {
+        self.account(user, person).await?.names_of_computers().await
+    }
+
     /// Says when somebody has to put money into the account with a provider, or a new key into the settings.
     pub fn troubles(&self) -> watch::Receiver<Option<AiTrouble>> {
         self.0.shared.standins.listen()

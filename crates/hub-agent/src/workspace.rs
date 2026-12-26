@@ -1,14 +1,19 @@
-//! Where a conversation works that has no folder from its project: in a folder of its own, on one of the person's
-//! computers. It gets that when it needs one for the first time, so nobody has to think of it. They can choose another
-//! folder at any time, on any of their computers.
+//! Where a conversation works. One that has no folder from its project gets one of its own on one of the person's computers,
+//! when it needs one for the first time, so nobody has to think of it. They can choose another folder at any time, on any of
+//! their computers.
+//!
+//! It can use several computers, with one folder on each: the main place, and those that it is [also on](Conversation). The AI
+//! names another computer when that suits a part of the work better, and gets a folder there in the same way. For a project
+//! with a folder, that counts for all of its conversations, so that what was built there once is still there the next time.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use hub_protocol::ai::{
-    Computer, Freedom,
-    computer::Surroundings,
+    Computer, Conversation, Freedom,
+    computer::{Rules, Surroundings},
     computers::{AboutComputer, Ask, KnownComputer},
 };
+use hub_protocol::projects::ProjectChange;
 use sqlx::types::Json;
 use uuid::Uuid;
 
@@ -16,23 +21,31 @@ use crate::{account::Account, books::Talk, computers::NotDone, finds::CONVERSATI
 
 /// The topic that says where a conversation works.
 pub const PLACE: &str = "Where you work";
+const COMPUTERS: &str = "Computers of this person";
 
 impl Account {
     /// Gives a conversation a folder of its own, on that computer if one is named. Otherwise it is the one that somebody
-    /// writes on, or one that all of their devices may use.
+    /// writes on, or one that all of their devices may use. If it has a place there already, it is that one.
     pub async fn give_folder(self: &Arc<Self>, talk: &Talk, on: Option<Uuid>) -> Result<Computer, NotDone> {
         // Helpers begin at the same moment, and share the folder of whoever has sent them.
         let _turn = self.computers.giving.lock().await;
         let first = self.first_of(talk).await?;
-        let computer = match first.shown.computer.clone() {
-            Some(computer) if on.is_none_or(|on| on == computer.device_id) => computer,
-            _ => self.new_folder(&first, on).await?,
+        let there = |talk: &Talk| match on {
+            Some(on) => talk.shown.place_on(on).cloned(),
+            None => talk.shown.computer.clone(),
+        };
+        if let Some(there) = there(talk) {
+            return Ok(there);
+        }
+        let computer = match there(&first) {
+            Some(computer) => computer,
+            None => self.new_folder(&first, on).await?,
         };
         // One that goes to another computer goes alone.
         if on.is_none() && first.shown.id != talk.shown.id && first.shown.computer.is_none() {
             self.work_there(first.shown.id, Some(&computer)).await?;
         }
-        self.work_there(talk.shown.id, Some(&computer)).await?;
+        self.also_work_there(talk, &computer).await?;
         Ok(computer)
     }
 
@@ -58,11 +71,15 @@ impl Account {
         };
         let mut trouble = None;
         for computer in usable {
-            let ask = Ask::OwnFolder {
-                conversation: talk.shown.id,
-                name: talk.shown.title.clone(),
-                is_from_here: is_from_here(computer, talk),
+            let project = match talk.shown.project.filter(|_| talk.is_in_a_folder) {
+                Some(project) => Some(self.project(project).await.map_err(anyhow::Error::from)?),
+                None => None,
             };
+            let (conversation, name) = match project {
+                Some(project) => (project.id, project.name),
+                None => (talk.shown.id, talk.shown.title.clone()),
+            };
+            let ask = Ask::OwnFolder { conversation, name, is_from_here: is_from_here(computer, talk) };
             match self.ask_computer(computer.id, ask).await {
                 Ok(folder) => {
                     return Ok(Computer {
@@ -80,12 +97,53 @@ impl Account {
         Err(trouble.unwrap_or_else(|| NotDone::NoneIsReady(what_is_missing(&known))))
     }
 
-    /// From now on a conversation works somewhere else, or nowhere until it needs a folder again.
+    /// From now on a conversation works mainly somewhere else, or nowhere until it needs a folder again.
     pub async fn work_there(self: &Arc<Self>, id: Uuid, computer: Option<&Computer>) -> anyhow::Result<()> {
-        let talk = self.books.set_workspace(id, computer).await?;
-        if let Some(computer) = computer {
-            self.books.move_work_to(id, computer.device_id).await?;
+        let Some(before) = self.books.talk(id).await? else { return Ok(()) };
+        if before.is_in_a_folder {
+            // The project says where that is, and the conversation which one comes first.
+            if let Some(place) = computer.and_then(|computer| before.shown.place_on(computer.device_id)) {
+                self.show(self.books.work_mainly_on(id, place.device_id).await?.shown);
+            }
+            return Ok(());
         }
+        let Conversation { computer: was, mut also_on, .. } = before.shown;
+        match computer {
+            Some(computer) => also_on.retain(|place| place.device_id != computer.device_id),
+            None => also_on.clear(),
+        }
+        if let (Some(was), Some(computer)) = (was, computer) {
+            self.books.move_work(id, was.device_id, computer.device_id).await?;
+        }
+        self.places_are(id, computer, &also_on).await
+    }
+
+    /// From now on a conversation works there as well, or only there if it had no place yet. A place that it had on the same
+    /// computer is replaced, and an empty folder ends the work there.
+    pub async fn also_work_there(self: &Arc<Self>, talk: &Talk, computer: &Computer) -> anyhow::Result<()> {
+        let Conversation { id, computer: main, mut also_on, project, .. } = talk.shown.clone();
+        let is_main = main.as_ref().is_none_or(|main| main.device_id == computer.device_id);
+        match project.filter(|_| talk.is_in_a_folder) {
+            Some(project) => {
+                let change = ProjectChange { also_on: Some(computer.clone()), ..ProjectChange::default() };
+                self.change_project(project, change, true).await?;
+                Ok(())
+            }
+            None if is_main => self.work_there(id, Some(computer).filter(|computer| !computer.folder.is_empty())).await,
+            None => {
+                computer.clone().put_among(&mut also_on);
+                self.places_are(id, main.as_ref(), &also_on).await
+            }
+        }
+    }
+
+    pub(crate) async fn places_are(
+        self: &Arc<Self>,
+        id: Uuid,
+        main: Option<&Computer>,
+        also_on: &[Computer],
+    ) -> anyhow::Result<()> {
+        let talk = self.books.set_places(id, main, also_on).await?;
         self.changed(CONVERSATIONS, id);
         self.show(talk.shown);
         // What waits for a yes may be allowed now.
@@ -93,20 +151,17 @@ impl Account {
         Ok(())
     }
 
-    /// Everything about the place where a conversation works that the AI should know before it begins there.
-    pub async fn workplace(&self, talk: &Talk, computer: &Computer) -> anyhow::Result<Vec<(String, String)>> {
-        let mut shown = talk.shown.clone();
-        shown.computer = Some(computer.clone());
-        Ok(topics(computer, self.look_around(&shown).await.as_ref(), &self.known_computers().await?))
-    }
-
-    /// The same for one that may not have a place yet. It gets one when it does something there, and not before.
+    /// Everything about the place where a conversation works that the AI should know before it begins there. One that has none
+    /// yet gets it when it does something there, and not before.
     pub async fn place_for(&self, talk: &Talk) -> Result<Vec<(String, String)>, NotDone> {
         let first = self.first_of(talk).await?;
-        if let Some(computer) = talk.shown.computer.as_ref().or(first.shown.computer.as_ref()) {
-            return Ok(self.workplace(talk, computer).await?);
-        }
         let known = self.known_computers().await?;
+        if let Some(computer) = talk.shown.computer.as_ref().or(first.shown.computer.as_ref()) {
+            let around = self.look_around(talk.shown.id, computer).await;
+            let mut topics = topics(computer, around.as_ref(), &known);
+            topics.extend(all_computers(talk, &known));
+            return Ok(topics);
+        }
         let usable = usable(&known, &first);
         let computer = usable.first().ok_or_else(|| NotDone::NoneIsReady(what_is_missing(&known)))?;
         let place = format!(
@@ -118,7 +173,7 @@ impl Account {
         let mut topics = vec![(PLACE.to_owned(), place)];
         topics.extend(folder::what_it_may(Freedom::Files, about));
         topics.push(("The computer".to_owned(), folder::system_and_programs(&system, &about.programs)));
-        topics.extend(others(computer.id, &known));
+        topics.extend(all_computers(talk, &known));
         Ok(topics)
     }
 
@@ -136,13 +191,15 @@ fn is_from_here(computer: &KnownComputer, talk: &Talk) -> bool {
     talk.written_on == Some(computer.id)
 }
 
+/// Whether a conversation gets a folder on it. The person has said so on that computer.
+fn is_allowed(computer: &KnownComputer, talk: &Talk) -> bool {
+    let about = &computer.about;
+    about.is_for_every_chat && (is_from_here(computer, talk) || about.is_shared)
+}
+
 /// The computers where a conversation can get a folder of its own right now, the best one first.
 fn usable<'a>(known: &'a [KnownComputer], talk: &Talk) -> Vec<&'a KnownComputer> {
-    let can_be_used = |computer: &&KnownComputer| {
-        let about = &computer.about;
-        computer.is_on && about.is_for_every_chat && (is_from_here(computer, talk) || about.is_shared)
-    };
-    let mut usable: Vec<_> = known.iter().filter(can_be_used).collect();
+    let mut usable: Vec<_> = known.iter().filter(|computer| computer.is_on && is_allowed(computer, talk)).collect();
     usable.sort_by_key(|computer| !is_from_here(computer, talk));
     usable
 }
@@ -180,16 +237,66 @@ pub fn topics(computer: &Computer, around: Option<&Surroundings>, known: &[Known
     let mut topics = vec![(PLACE.to_owned(), place)];
     let about = known.iter().find(|known| known.id == computer.device_id).map(|known| &known.about);
     topics.extend(folder::topics(computer, about.unwrap_or(&AboutComputer::default()), around));
-    topics.extend(others(computer.device_id, known));
     topics
 }
 
-fn others(computer: Uuid, known: &[KnownComputer]) -> Option<(String, String)> {
-    let others = known.iter().filter(|other| other.id != computer).map(|other| {
-        let on = if other.is_on { "on" } else { "off" };
-        let has = std::iter::once(&other.about.system).chain(&other.about.programs).filter(|one| !one.is_empty());
-        format!("- “{}” ({on}): {}", other.name, has.map(String::as_str).collect::<Vec<_>>().join(", "))
+/// How a topic is called that is about another place than the main one.
+pub fn on(computer: &str, topic: &str) -> String {
+    format!("On “{computer}”: {topic}")
+}
+
+/// Each computer once. One can be there twice, because it runs the app and the helper, and then the one where the
+/// conversation works counts, or else the one that is on.
+pub fn each_once<'a>(known: &'a [KnownComputer], talk: &Talk) -> Vec<&'a KnownComputer> {
+    let mut all: Vec<&KnownComputer> = known.iter().collect();
+    all.sort_by_key(|computer| talk.shown.place_on(computer.id).is_none());
+    let mut seen = HashSet::new();
+    all.retain(|computer| {
+        seen.insert(match computer.about.machine.as_str() {
+            "" => (computer.name.to_lowercase(), computer.platform.as_str()),
+            machine => (machine.to_owned(), ""),
+        })
     });
-    let others = others.collect::<Vec<_>>().join("\n");
-    (!others.is_empty()).then(|| ("Other computers of this person".into(), others))
+    all
+}
+
+/// The topic about rules that lie in a place of a conversation.
+pub fn rules(talk: &Conversation, place: Option<&Computer>, rules: &Rules) -> (String, String) {
+    let (topic, text) = folder::rules_of_a_project(rules);
+    let is_main = |place: &&Computer| talk.computer.as_ref().is_some_and(|main| main.device_id == place.device_id);
+    (place.filter(|place| !is_main(place)).map_or(topic.clone(), |place| on(&place.name, &topic)), text)
+}
+
+const CHOOSING: &str = "\
+Name one in `computer` to do a part of the work there. Where you have no folder yet, you get one the first time. Stay where \
+you are unless another one is clearly better for a part: it has a program that the part needs, such as Xcode for an iPhone \
+app, or the part takes long and it is much stronger. Say in a few words where you go and why. Several can work at the same \
+time. Files don't come along by themselves.";
+
+/// What the AI can choose from. Nothing if there is only one.
+pub fn all_computers(talk: &Talk, known: &[KnownComputer]) -> Option<(String, String)> {
+    let all = each_once(known, talk);
+    let line = |computer: &&KnownComputer| {
+        let is_main = talk.shown.computer.as_ref().is_some_and(|main| main.device_id == computer.id);
+        let has_place = talk.shown.place_on(computer.id).is_some();
+        let state = match computer.is_on {
+            false => "off, or the hub's app isn't open there",
+            true if !has_place && !is_allowed(computer, talk) => {
+                "on, but the person has to allow it there first, in Settings > Computers"
+            }
+            true => "on",
+        };
+        let place = match (is_main, has_place) {
+            (true, _) => ", where you work",
+            (_, true) => ", with a folder for you",
+            _ => "",
+        };
+        let writes = if is_from_here(computer, talk) { ", where the person writes" } else { "" };
+        let AboutComputer { system, programs, .. } = &computer.about;
+        let has = [system.clone(), computer.about.strength().unwrap_or_default(), programs.join(", ")];
+        let has: Vec<_> = has.into_iter().filter(|one| !one.is_empty()).collect();
+        format!("- “{}” ({state}{place}{writes}): {}", computer.name, has.join(". "))
+    };
+    let lines: Vec<_> = all.iter().map(line).collect();
+    (lines.len() > 1).then(|| (COMPUTERS.to_owned(), format!("{CHOOSING}\n{}", lines.join("\n"))))
 }
