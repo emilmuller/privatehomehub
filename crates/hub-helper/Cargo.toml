@@ -28,5 +28,12 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+axum.workspace = true
+hub-postgres.workspace = true
+hub-server.workspace = true
+image.workspace = true
+sqlx.workspace = true
+
 [lints]
 workspace = true

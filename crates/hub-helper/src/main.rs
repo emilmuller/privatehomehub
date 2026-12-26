@@ -7,7 +7,7 @@ mod kept;
 mod update;
 mod work;
 
-use std::process::ExitCode;
+use std::{path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
@@ -29,6 +29,9 @@ struct Arguments {
     /// Work until this window is closed instead of starting automatically with the computer.
     #[arg(long)]
     here: bool,
+    /// Keep everything in this folder, to try something out.
+    #[arg(long, global = true, hide = true, value_name = "FOLDER")]
+    data: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -57,7 +60,7 @@ async fn main() -> ExitCode {
 }
 
 async fn run(arguments: Arguments) -> anyhow::Result<()> {
-    let kept = Kept::open()?;
+    let kept = Kept::open(arguments.data)?;
     match arguments.command {
         Some(Command::Status) => status(&kept).await,
         Some(Command::Disconnect) => disconnect(&kept).await,
@@ -82,7 +85,7 @@ async fn begin(kept: &Kept, hub: Option<&str>, here: bool) -> anyhow::Result<()>
             worker
         }
     };
-    if !here && let Err(error) = start_automatically() {
+    if !here && let Err(error) = start_automatically(kept) {
         println!("The helper can't start automatically on this computer: {error:#}");
     } else if !here {
         println!("The assistant can use it now, also after a restart. You can close this window.");
@@ -104,18 +107,19 @@ async fn status(kept: &Kept) -> anyhow::Result<()> {
         Err(error) if error.is_signed_out() => println!("Someone removed this computer from the hub."),
         Err(_) => println!("Connected to “{}”, but the hub can't be reached right now.", worker.hub().info().name),
     }
-    let starts = entry().and_then(|entry| entry.is_on()).unwrap_or(false);
+    let starts = entry(kept).and_then(|entry| entry.is_on()).unwrap_or(false);
     println!("Starts automatically: {}", if starts { "yes" } else { "no" });
     Ok(())
 }
 
 async fn disconnect(kept: &Kept) -> anyhow::Result<()> {
     let Some(worker) = kept.worker()? else { bail!("This computer isn't connected to a hub.") };
-    if let Ok(entry) = entry() {
+    if let Ok(entry) = entry(kept) {
         let _ = entry.stop();
         entry.set(false)?;
     }
-    if let Err(error) = worker.sign_out().await.or_else(|error| if error.is_signed_out() { Ok(()) } else { Err(error) }) {
+    if let Err(error) = worker.sign_out().await.or_else(|error| if error.is_signed_out() { Ok(()) } else { Err(error) })
+    {
         println!("The hub can't be reached. Also remove this computer in the app: Settings > Computers. ({error})");
     }
     kept.forget()?;
@@ -123,8 +127,8 @@ async fn disconnect(kept: &Kept) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn start_automatically() -> anyhow::Result<()> {
-    let entry = entry()?;
+fn start_automatically(kept: &Kept) -> anyhow::Result<()> {
+    let entry = entry(kept)?;
     entry.set(true)?;
     if !entry.start()? {
         bail!("only the app can do that on this system");
@@ -133,8 +137,14 @@ fn start_automatically() -> anyhow::Result<()> {
 }
 
 /// Starts this program with the computer.
-fn entry() -> anyhow::Result<Entry> {
+fn entry(kept: &Kept) -> anyhow::Result<Entry> {
     let path = std::env::current_exe().context("this program doesn't know where it is")?;
+    if kept.is_trial {
+        let folder = kept.folder().to_str().context("the folder has an unusual name")?;
+        let (name, title) = (&format!("{}-trial", kept::NAME), "Private Home Hub Helper (trial)");
+        let arguments = &["work".into(), "--data".into(), folder.into()];
+        return Entry::new(&Program { name, title, path: &path, arguments });
+    }
     let title = "Private Home Hub Helper";
     Entry::new(&Program { name: kept::NAME, title, path: &path, arguments: &["work".into()] })
 }
@@ -145,7 +155,7 @@ fn shown_program() -> String {
 
 /// Whoever this computer worked for has removed it.
 fn is_removed(kept: &Kept) -> anyhow::Result<()> {
-    if let Ok(entry) = entry() {
+    if let Ok(entry) = entry(kept) {
         // What runs is this, and it ends right after.
         entry.set(false)?;
     }

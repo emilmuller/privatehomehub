@@ -9,24 +9,24 @@ use hub_client::{SavedWorker, Worker};
 
 /// Of the folder with everything the helper keeps, and of the program in the settings of the computer.
 pub const NAME: &str = "private-home-hub-helper";
-/// Names another folder, to try something out.
-const ELSEWHERE: &str = "HOMEHUB_HELPER_DATA";
-
 /// What the helper remembers. It contains the key with which this computer is somebody's, so only they can read it.
 pub struct Kept {
     folder: PathBuf,
+    /// Whether this is only to try something out, beside the helper that really works here.
+    pub is_trial: bool,
 }
 
 impl Kept {
-    pub fn open() -> anyhow::Result<Self> {
-        let folder = match std::env::var_os(ELSEWHERE) {
-            Some(folder) => folder.into(),
+    pub fn open(elsewhere: Option<PathBuf>) -> anyhow::Result<Self> {
+        let is_trial = elsewhere.is_some();
+        let folder = match elsewhere {
+            Some(folder) => std::path::absolute(folder)?,
             None => dirs::data_local_dir().context("this user has no folder for programs")?.join(NAME),
         };
         fs::create_dir_all(&folder).with_context(|| format!("Couldn't create {}", folder.display()))?;
         #[cfg(unix)]
         fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-        Ok(Self { folder })
+        Ok(Self { folder, is_trial })
     }
 
     pub fn folder(&self) -> &Path {
