@@ -77,7 +77,7 @@ pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> i
                     window.paint_quad(quad(bounds, corners, c.subtle_hover, px(0.), none, BorderStyle::Solid));
                 }
                 Side::Ai => {
-                    window.paint_quad(quad(bounds, corners, c.card, px(1.), c.card_border, BorderStyle::Solid));
+                    window.paint_quad(quad(bounds, corners, c.card, px(0.), none, BorderStyle::Solid));
                 }
             }
         },

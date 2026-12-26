@@ -7,6 +7,12 @@ use hub_ui::{ActiveStyle, Style, StyledText, Swatch, Swatches, contrast, legible
 
 /// Lets people pick a colour. One that came from another service stays among them.
 pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
+    let label = div().text_label(&cx.style()).child("Color");
+    div().flex().flex_col().gap(px(6.)).child(label).child(swatches(current, on_pick, cx)).into_any_element()
+}
+
+/// The same without a label, for a place where everybody sees what gets the color.
+pub fn swatches(current: &str, on_pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> Swatches {
     let style = cx.style();
     let foreign = Hue::written(current).is_none().then(|| (current.to_owned(), "Custom"));
     let ours = Hue::ALL.map(|hue| (hue.hex().to_owned(), hue.name()));
@@ -15,15 +21,7 @@ pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App)
     let dots = dots.map(|(color, name)| Swatch { color: Tint::of(color, &style).plain, name: name.into(), icon: None });
     let dots = dots.collect();
     let picked = colors.iter().position(|color| color.eq_ignore_ascii_case(current));
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(div().text_label(&style).child("Color"))
-        .child(Swatches::new("color", "Color", dots, picked, move |index, window, cx| {
-            on_pick(colors[index].clone(), window, cx);
-        }))
-        .into_any_element()
+    Swatches::new("color", "Color", dots, picked, move |index, window, cx| on_pick(colors[index].clone(), window, cx))
 }
 
 #[derive(Clone, Copy)]

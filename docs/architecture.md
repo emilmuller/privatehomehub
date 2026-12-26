@@ -154,6 +154,7 @@ flowchart LR
     agent --> facts
     wiki --> index
     posts --> index
+    posts --> chooses
     reader --> vision
     files --> web
     server --> updates[hub-updates]
@@ -243,7 +244,7 @@ flowchart LR
 | `hub-pretend-storage` | A made-up storage service that speaks S3 (with Deep Archive) and WebDAV, and remembers everything it was sent, for tests |
 | `hub-written` | What people write: which signs mean what, such as stars around bold words, and the same in plain words for lists and notifications |
 | `hub-talk` | Hearts and comments about anything, at home and between homes. The features bring the things. |
-| `hub-posts` | Posts of the family, and those that friends show them |
+| `hub-posts` | Posts of the family, and those that friends show them, and the wall with notes for everybody at home |
 | `hub-to-dos` | What the hub found for somebody to do, such as in an email: puts it on their list, remembers where it came from, and says when somebody has changed it |
 | `hub-notice` | The one place for what any part of the hub notices: asks them all, puts what matters first, remembers what somebody does not want to hear |
 | `hub-front` | Chooses what is on each person's Home: asks all parts of the hub what they have for it, and the assistant what of it is worth a look now |
@@ -317,7 +318,7 @@ flowchart LR
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
 | `hub-accounts-ui` | Letting the hub into an account at another service, for mail, calendars, both or a subscription, and the page **Accounts** in the settings |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
-| `hub-posts-ui` | The page with posts, and the place to write one |
+| `hub-posts-ui` | The page with posts and the wall, the place to write a post or a note, and the wall for the widget and Home |
 | `hub-chat-ui` | The screens for talking to the AI, for projects, and for choosing the AI |
 | `hub-messages-ui` | The screens for chats between people, and those who share where they are, for the page with the map. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
@@ -700,7 +701,7 @@ What stands on them is in `hub-widgets-ui`. `Kind` is what a widget can show, an
 - In the app, `home/front.rs` keeps the page still while somebody looks at it. What was chosen in the meantime waits until they come back to the window. Only what is no longer true goes at once, and what is urgent comes at once. So does what somebody brings back with *Undo*. The first things wait for each other and come together.
 - **Home is like the desktop of a Mac**: a whole and sharp picture, and on it the greeting, one row of panes and the bar. There are four panes at most, all of them equally high, and they fill the row together (`stand` and `shelf` in `hub-ui/src/shelf.rs`). What there is to do is always one pane with up to three rows, whether that is a notice or something left to set up (`home/tiles.rs`). An offer says in `HomeSize` how much it has to show, and that decides how wide its pane is. In a narrow window there are more rows. When a pane comes or goes, the others glide to where they stand then. Nobody arranges any of that by hand: people decide what they never want to see, and the hub does the rest. A view gets the room that its pane has (`HomeTile::inside`) and shows as much as fits well. All of them use the same names, rows, large numbers and icons (`home_tile.rs`). On a photo, panes are clear glass and what is on them is white.
 
-**Nothing personal is on Home**, because somebody else may look at the screen. No offer has anything in it that somebody wrote: no chats, emails, letters or posts. Something in a private calendar is a "Private event" (`Plan::covered` in the app, `brief.rs` on the hub), private notices are only counted, and the private screens of the AI say nothing there. "Needs attention", which opens from the bell, shows them after a click, until it is closed again.
+**Nothing personal is on Home**, because somebody else may look at the screen. No offer has anything in it that somebody wrote: no chats, emails, letters or posts. The one exception are the notes on the wall, because they are written for everybody who walks past, as on the door of a fridge, and the place to write one says that everyone at home sees it. Something in a private calendar is a "Private event" (`Plan::covered` in the app, `brief.rs` on the hub), private notices are only counted, and the private screens of the AI say nothing there. "Needs attention", which opens from the bell, shows them after a click, until it is closed again.
 
 **The icons** are our own (`hub-icons`). `drawings.txt` describes them on a grid of 24 by 24, a few words for each shape, and the program draws each one for the number of pixels it gets on this screen: edges and lines lie on whole pixels, and details that do not fit are left out. So they are as sharp at 150 % as at 100 %. Every icon is drawn in lines in the color of the text, with a detail in the accent color, for menus, buttons and lists. Things, such as a calendar, are also painted, in the colors of macOS: the weather, a folder, a heart. A large icon that is not given a color shows itself that way, and a small one with `.painted()`. The painted ones share one small family, blue in three depths with grey and white. Amber, red and green are only there where they say something, and amber is never next to blue. Tests keep it at that. On a button that has a color itself the lines are all in one color, without anybody asking for it. A new icon is a few lines in `drawings.txt`, and `cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 calendar` shows it. The hub uses the same list, so the AI knows which icons it can give the screens it makes.
 
@@ -1631,6 +1632,14 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 - All posts at home can be found, also by what people say about them and also those of other homes (`find.rs`). They stand on the shelf of the family, because everybody at home sees them. As soon as somebody from another home wrote a part of it, a post has the label `OUTSIDE`, so nobody takes it for something the family knows.
 - Other homes keep the words and the list of photos, and compare them with ours when something changes. The photos themselves come from our hub when somebody looks at them, without the place where they were taken.
 - In the app, photos from a computer are only uploaded once somebody presses *Post*. So nobody sees what somebody only tried.
+
+**The wall** is for what is only of use at home, and often only for a while: "At the store, back soon", the Wi-Fi password, that the dishwasher is clean. What hangs there is called a *note*. It is a post with a `Note` in it (`Post::note`), so it has photos, hearts and comments like any other, and what is about posts works for it as well. What is different is in `wall.rs`:
+
+- A note never leaves the home. It has no list of homes that could be set by mistake, `Subject` says for it that no other home sees it, and making a note of a post ends all shares of that post. `between.rs` never hands one out.
+- Everybody at home can remove a note, as from a real wall, and only its author can edit it. What was removed is in the *Note history* for `DAYS_NOTES_ARE_KEPT` days, with who removed it, and can be restored from there.
+- A note is removed automatically when it is of no use any more. The author chooses a time, or that it stays, or leaves that to the assistant. Then the small model reads the note and says until when it makes sense, and why, in a few words (`stays.rs`). Both are shown on the note, and the author can choose something else. What it cannot tell stays. Without an AI every note stays until somebody removes it.
+- `GET /posts` has no notes in it, `GET /wall` has nothing else. In the app there is one `Notes` for the page, the widget and Home, and `note::paper` draws a note in whatever room it gets: the fewer words, the larger they are, so that a note can be read from a few steps away.
+- The assistant can read, write, change, remove and restore notes (`wall.*` in `deeds.rs`).
 
 ## Backups
 
