@@ -208,7 +208,8 @@ impl Render for Import {
         let add = Button::new("add", if is_one { "Add" } else { "Import" })
             .primary()
             .busy(self.busy)
-            .disabled(self.calendar.is_none() || self.file.count == 0)
+            .disabled(self.file.count == 0)
+            .needs(self.calendar.is_none().then_some("Select a calendar"))
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div().flex().flex_col().child(dialog_content(content, window, cx)).child(dialog_buttons(add, cancel, None, cx))

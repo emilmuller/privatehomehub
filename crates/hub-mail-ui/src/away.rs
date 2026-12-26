@@ -240,7 +240,8 @@ impl Render for Reply {
             let save = Button::new("save-away", if self.mailbox.away.is_some() { "Save" } else { "Turn on" })
                 .primary()
                 .busy(self.busy)
-                .disabled(is_empty || !self.is_changed)
+                .disabled(!self.is_changed)
+                .needs(is_empty.then_some("Write a reply"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     let away = this.away(cx);
                     this.save(away, window, cx);

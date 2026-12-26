@@ -432,7 +432,7 @@ impl Render for Form {
         let save = Button::new("save", "Save")
             .primary()
             .busy(self.busy)
-            .disabled(!has_name)
+            .needs((!has_name).then_some("Enter a name"))
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
