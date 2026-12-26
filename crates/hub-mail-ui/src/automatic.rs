@@ -1,27 +1,22 @@
-//! What the assistant does with new mail by itself, for each mailbox: whether it does, how the person wants it, and what
-//! became of every email.
-
-use std::rc::Rc;
+//! What the assistant does with new mail by itself, for each mailbox: whether it sees it, how much it does, how the
+//! person wants it, and what became of every email.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, online};
-use hub_chat_ui::handling::{Arrivals, Needs};
+use hub_chat_ui::handling::Arrivals;
 use hub_client::protocol::{
-    mail::{Change, MailAccess},
+    mail::Change,
     wiki::{AppliesTo, Topic},
 };
 use hub_ui::{ActiveStyle, Button, Card, StyledText};
 use hub_wiki_ui::Instructions;
 use uuid::Uuid;
 
-use crate::{mailbox::add_mailbox, post::Post};
+use crate::{access::MailboxAccess, mailbox::add_mailbox, post::Post};
 
 /// What people call what comes in here.
 pub const EMAIL: &str = "email";
-
-/// The least that the assistant has to be allowed to do with a mailbox before it handles what comes in there.
-pub const ENOUGH: MailAccess = MailAccess::Organize;
 
 pub struct Automatic {
     post: Entity<Post>,
@@ -44,14 +39,15 @@ impl Automatic {
     /// The mailboxes as they are now. What is shown of one stays when something else changes.
     fn take_in(&mut self, cx: &mut Context<Self>) {
         let Some(all) = self.post.read(cx).mailboxes.ready() else { return };
-        let all: Vec<_> = all.iter().map(|one| (one.id, one.address.clone(), one.details.access)).collect();
+        let all: Vec<_> = all.iter().map(|one| (one.id, one.address.clone())).collect();
         let mut known = std::mem::take(&mut self.mailboxes);
-        for (id, address, access) in all {
+        for (id, address) in all {
             let view = match known.iter().position(|(known, ..)| *known == id) {
                 Some(place) => known.swap_remove(place).2,
                 None => {
+                    let access = cx.new(|cx| MailboxAccess::new(id, cx));
                     let view = cx.new(|cx| {
-                        Arrivals::at(Topic::mail_account(id), EMAIL, cx).marks_unread(|mail, cx| {
+                        Arrivals::at(Topic::mail_account(id), EMAIL, access, cx).marks_unread(|mail, cx| {
                             let session = Account::session(cx);
                             online(cx, async move { session.change_mail(vec![mail], Change::Read(false)).await })
                         })
@@ -60,13 +56,6 @@ impl Automatic {
                     view
                 }
             };
-            let needs = (access < ENOUGH).then(|| Needs {
-                words: format!("Turning this on changes its access to {}.", ENOUGH.name()).into(),
-                see_to: Rc::new(move |cx: &mut App| {
-                    Post::of(cx).update(cx, |post, cx| post.let_assistant(id, ENOUGH, cx))
-                }),
-            });
-            view.update(cx, |view, cx| view.set_needs(needs, cx));
             self.mailboxes.push((id, address.into(), view));
         }
         cx.notify();

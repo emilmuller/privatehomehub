@@ -1,7 +1,7 @@
 //! What comes in from others, such as new mail, and what the AI does about it by itself.
 //!
-//! People turn it on for one place, such as a mailbox, which is a [`Topic`]. From then on the hub does not tell them about
-//! everything that comes in there. The AI looks at it first and decides, by what they have written down for this topic in
+//! It does that where people let it work freely, such as in one mailbox, which is a [`Topic`]. From then on the hub does not
+//! tell them about everything that comes in there. The AI looks at it first and decides, by what they have written down for this topic in
 //! their wiki: it is nothing that they have to hear of right away, or they are told what it says, or there is something to
 //! do. Then the AI does its work, in a conversation of its own each time, like a [task](crate::tasks). So it can use
 //! everything that it has, what needs a yes waits for one, and what it did can be undone.
@@ -21,7 +21,7 @@ use hub_ai::{Effort, Message, Model, ToolDefinition};
 use hub_protocol::{
     Audience,
     ai::{
-        AiChoice, AiEvent, AiUse, ConversationKind, TaskRun, When,
+        AiChoice, AiEvent, AiUse, Autonomy, AutonomySettings, ChooseLevel, ConversationKind, TaskRun, When,
         handling::{CameFrom, Handled, Handling, Outcome, Reading, Told},
     },
     mail::{Change, ChangeThreads},
@@ -39,7 +39,7 @@ use crate::{
     Agents, AskError, HubRequest,
     account::{Account, WorksFor},
     books::{from_word, word},
-    clock, journal, knowledge,
+    clock, ideas, journal, knowledge,
     secrecy::Secrecy,
     standins::Candidate,
     tasks::{self, Brief},
@@ -182,11 +182,27 @@ pub fn instructions(topic: &Topic, person: &str) -> String {
 impl Agents {
     /// Since when the AI handles what comes in there. None if it does not.
     pub async fn handles(&self, user: Uuid, person: Uuid, topic: &Topic) -> anyhow::Result<Option<Timestamp>> {
-        // Whoever never used the AI has turned nothing on.
+        // Whoever never used the AI has chosen nothing.
         if !self.0.books.is_there(user).await? {
             return Ok(None);
         }
-        Ok(since(&*self.account(user, person).await?, topic).await?)
+        let account = self.account(user, person).await?;
+        let since = since(&account, topic).await?;
+        let works_freely = account.autonomy_in(topic) == Autonomy::WorksFreely;
+        if since.is_some() == works_freely {
+            return Ok(since);
+        }
+        turn(&account, topic, works_freely).await?;
+        Ok(self::since(&account, topic).await?)
+    }
+
+    /// How much the AI does there by itself.
+    pub async fn autonomy(&self, user: Uuid, person: Uuid, topic: &Topic) -> anyhow::Result<Autonomy> {
+        if !self.0.books.is_there(user).await? {
+            let chosen = AutonomySettings::default().at_most(self.0.shared.settings.household().most);
+            return Ok(chosen.of(topic));
+        }
+        Ok(self.account(user, person).await?.autonomy_in(topic))
     }
 
     /// Hands over what has come in there. What the AI has already got is left out, and so is everything if it is turned off.
@@ -222,6 +238,7 @@ impl Agents {
                 .bind(Json(topic))
                 .execute(&account.books.pool)
                 .await?;
+            ideas::choose_level(&account, ChooseLevel { topic: topic.clone(), level: None }).await?;
             account.emit(AiEvent::HandlingChanged);
         }
         Ok(())
@@ -237,8 +254,8 @@ async fn since(account: &Account, topic: &Topic) -> sqlx::Result<Option<Timestam
     Ok(since.map(|since| since.to_jiff()))
 }
 
-/// Turns it on or off.
-pub async fn turn(account: &Account, topic: &Topic, is_on: bool) -> anyhow::Result<()> {
+/// Begins with it or ends it.
+async fn turn(account: &Account, topic: &Topic, is_on: bool) -> anyhow::Result<()> {
     let pool = &account.books.pool;
     let done = sqlx::query(
         "update schedules set enabled = $2, problem = null,
@@ -713,8 +730,10 @@ async fn begin(account: &Arc<Account>) -> anyhow::Result<()> {
         if tasks::is_too_often(account, row.schedule_id).await? {
             let noun = noun(&row.source.0);
             let problem = format!(
-                "Paused because unusually many {noun}s took work in one day. Turn it on again if that's right."
+                "Paused because unusually many {noun}s took work in one day. Choose “Works freely” again if that's right."
             );
+            let level = ChooseLevel { topic: row.source.0.clone(), level: Some(Autonomy::HelpsOut) };
+            ideas::choose_level(account, level).await?;
             sqlx::query("update schedules set enabled = false, problem = $2 where id = $1")
                 .bind(row.schedule_id)
                 .bind(&problem)

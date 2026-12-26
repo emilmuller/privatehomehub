@@ -17,7 +17,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         calendar::{Calendar, EventDetails},
-        mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, MailAccess, Mailbox, ReplyIdea, SendDraft, Wish},
+        mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, Mailbox, ReplyIdea, SendDraft, Wish},
     },
 };
 use hub_ui::{
@@ -672,12 +672,7 @@ impl Composer {
 
     /// Where the assistant gets told what to say. It doesn't help with a mailbox that it has no access to.
     fn helper(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self
-            .post
-            .read(cx)
-            .mailbox(self.draft.content.mailbox)
-            .is_some_and(|one| one.details.access == MailAccess::Off)
-        {
+        if self.post.read(cx).mailbox(self.draft.content.mailbox).is_some_and(|one| !one.details.assistant) {
             return None;
         }
         let style = cx.style();

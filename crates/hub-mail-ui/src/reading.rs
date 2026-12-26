@@ -38,8 +38,8 @@ use hub_client::{
         Audience,
         contacts::{CONTACTS, KNOWN},
         mail::{
-            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail, MailAccess,
-            NewDraft, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
+            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail, NewDraft,
+            ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
         },
         notices::{Thing, ThingKind},
         papers::Paper,
@@ -861,8 +861,8 @@ impl Reading {
 
     /// Whether the assistant may read it and write about it.
     fn helps_with(&self, line: &ThreadLine, cx: &App) -> bool {
-        let access = self.post.read(cx).mailbox(line.mailbox).map(|mailbox| mailbox.details.access);
-        !line.is_doubtful && access.is_some_and(|access| access != MailAccess::Off)
+        let mailbox = self.post.read(cx).mailbox(line.mailbox);
+        !line.is_doubtful && mailbox.is_some_and(|mailbox| mailbox.details.assistant)
     }
 
     fn summarize(&mut self, window: &mut Window, cx: &mut Context<Self>) {

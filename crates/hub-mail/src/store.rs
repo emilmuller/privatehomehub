@@ -6,8 +6,8 @@ use hub_protocol::{
     calendar::EventDetails,
     mail::{
         AboutAddress, Author, Away, Change, Counts, Did, Doubt, Draft, DraftContent, DraftState, Erase, FindNews,
-        FindThreads, Folder, FolderRole, Kind, Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Original,
-        Party, Place, Reminder, Tells, Thread, ThreadLine, Threads, ToDo,
+        FindThreads, Folder, FolderRole, Kind, Mail, MailFile, MailNews, MailboxDetails, NewMail, Original, Party,
+        Place, Reminder, Tells, Thread, ThreadLine, Threads, ToDo,
     },
 };
 use hub_search::Folded;
@@ -105,24 +105,19 @@ pub struct MailboxRow {
     pub address: String,
     pub name: String,
     pub signature: String,
-    pub access: String,
+    pub assistant: bool,
     pub away: Option<Json<Away>>,
     pub loads_pictures: bool,
     pub syncs_drafts: bool,
     pub follows_up: bool,
 }
 
-const MAILBOX: &str = "id, address, name, signature, access, away, loads_pictures, syncs_drafts, follows_up";
+const MAILBOX: &str = "id, address, name, signature, assistant, away, loads_pictures, syncs_drafts, follows_up";
 
 impl MailboxRow {
-    pub fn access(&self) -> MailAccess {
-        from_word(&self.access).unwrap_or(MailAccess::Off)
-    }
-
-    /// Fails unless the assistant may do this much here.
-    pub fn allow(&self, needs: MailAccess) -> Result<()> {
-        let access = self.access();
-        if access < needs { Err(MailError::NotAllowed { address: self.address.clone(), access }) } else { Ok(()) }
+    /// Fails unless the assistant gets to see this mailbox.
+    pub fn allow(&self) -> Result<()> {
+        if self.assistant { Ok(()) } else { Err(MailError::NotAllowed { address: self.address.clone() }) }
     }
 }
 
@@ -513,7 +508,7 @@ impl Store {
 
     /// The same without the mail that the assistant must not see.
     pub async fn for_the_assistant(self) -> Result<Self> {
-        let only = sqlx::query_scalar("select id from mailboxes where access <> 'off'").fetch_all(&self.pool).await?;
+        let only = sqlx::query_scalar("select id from mailboxes where assistant").fetch_all(&self.pool).await?;
         Ok(Self { only: Some(only), ..self })
     }
 
@@ -549,14 +544,14 @@ impl Store {
 
     pub async fn change_mailbox(&self, id: Uuid, details: &MailboxDetails) -> Result<()> {
         sqlx::query(
-            "update mailboxes set name = $2, signature = $3, access = $4, loads_pictures = $5, syncs_drafts = $6,
+            "update mailboxes set name = $2, signature = $3, assistant = $4, loads_pictures = $5, syncs_drafts = $6,
                  follows_up = $7
              where id = $1",
         )
         .bind(id)
         .bind(details.name.trim())
         .bind(details.signature.trim_end())
-        .bind(word(details.access))
+        .bind(details.assistant)
         .bind(details.loads_pictures)
         .bind(details.syncs_drafts)
         .bind(details.follows_up)
@@ -1287,7 +1282,7 @@ impl Store {
     /// assistant.
     pub async fn findable(&self) -> Result<Vec<(Uuid, bool, bool)>> {
         let query = format!(
-            "select m.id, m.is_mine, b.access = 'off' from mails m join mailboxes b on b.id = m.mailbox
+            "select m.id, m.is_mine, not b.assistant from mails m join mailboxes b on b.id = m.mailbox
              where {FINDABLE} order by m.at desc"
         );
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).fetch_all(&self.pool).await?)
@@ -1296,7 +1291,7 @@ impl Store {
     /// Which of these the assistant must not see.
     pub async fn hidden(&self, ids: &[Uuid]) -> Result<HashSet<Uuid>> {
         let hidden: Vec<Uuid> = sqlx::query_scalar(
-            "select m.id from mails m join mailboxes b on b.id = m.mailbox where m.id = any($1) and b.access = 'off'",
+            "select m.id from mails m join mailboxes b on b.id = m.mailbox where m.id = any($1) and not b.assistant",
         )
         .bind(ids)
         .fetch_all(&self.pool)
@@ -1512,16 +1507,17 @@ impl Store {
 
     // Sorting
 
-    /// New conversations that the AI has not looked at.
-    pub async fn unsorted(&self, most: i64) -> Result<Vec<Uuid>> {
+    /// New conversations in these mailboxes that the AI has not looked at.
+    pub async fn unsorted(&self, mailboxes: &[Uuid], most: i64) -> Result<Vec<Uuid>> {
         Ok(sqlx::query_scalar(
-            "select t.id from threads t join mailboxes b on b.id = t.mailbox
-             where b.access in ('organize', 'send') and t.sorted_at is null and t.roles @> '{inbox}'
+            "select t.id from threads t
+             where t.mailbox = any($2) and t.sorted_at is null and t.roles @> '{inbox}'
                  and t.at > now() - interval '7 days'
                  and exists (select from mails m where m.thread = t.id and not m.is_mine)
              order by t.at desc limit $1",
         )
         .bind(most)
+        .bind(mailboxes)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -1570,16 +1566,16 @@ impl Store {
         Ok(())
     }
 
-    /// Conversations that the AI should read as a whole.
-    pub async fn undigested(&self, most: i64) -> Result<Vec<Uuid>> {
+    /// Conversations in these mailboxes that the AI should read as a whole.
+    pub async fn undigested(&self, mailboxes: &[Uuid], most: i64) -> Result<Vec<Uuid>> {
         let query = format!(
-            "select t.id from threads t join mailboxes b on b.id = t.mailbox
-             where t.wants_digest and t.sorted_at is not null and b.access in ('organize', 'send') and {IN_INBOX}
+            "select t.id from threads t
+             where t.wants_digest and t.sorted_at is not null and t.mailbox = any($2) and {IN_INBOX}
                  -- Whoever pretends to be somebody else should not get an answer that is ready to send.
                  and not t.is_doubtful and t.at > now() - interval '7 days'
              order by t.at desc limit $1"
         );
-        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query)).bind(most).fetch_all(&self.pool).await?)
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query)).bind(most).bind(mailboxes).fetch_all(&self.pool).await?)
     }
 
     /// `is_asked` if the person wanted to read a summary, so nothing new has come.

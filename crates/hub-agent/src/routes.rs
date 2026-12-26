@@ -19,15 +19,15 @@ use hub_protocol::{
     activity::ModelRequest,
     ai::{
         AiEvent, AiMaySee, AiOffer, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiSpending, AiStatus,
-        AiTrouble, AiUse, AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChooseEffort, ChooseForUse,
-        ChooseModel, Computer, Content, Conversation, ConversationChange, ConversationDetails, ConversationKind,
-        FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation,
-        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
-        SkillName, SkillVersion, Undone, Viewers, WaitsFor, Website,
+        AiTrouble, AiUse, AiUseNow, AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChooseEffort,
+        ChooseForUse, ChooseLevel, ChooseModel, Computer, Content, Conversation, ConversationChange,
+        ConversationDetails, ConversationKind, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee,
+        LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued,
+        Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Viewers, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
         computers::{Ask, ComputerCall, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
-        handling::{Handled, Handling, SetHandling},
+        handling::{Handled, Handling},
     },
     changes::DeletedBy,
     data::{ChatCopy, DATA_FORMAT},
@@ -128,7 +128,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/schedules", get(schedules).post(add_task))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/conversations/{id}/undo", post(undo_run))
-        .route("/handling", get(handling_of).put(turn_handling))
+        .route("/handling", get(handling_of))
         .route("/handled/{kind}/{id}", get(handled))
         .route("/ideas", get(ideas))
         .route("/ideas/look", post(look_around))
@@ -137,6 +137,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/sharing/check", post(check_sharing))
         .route("/sharing/check/{id}", put(answer_doubt))
         .route("/autonomy", put(choose_autonomy))
+        .route("/autonomy/area", put(choose_level))
         .route("/autonomy/household", put(choose_for_the_household))
         .route("/notifications", get(notifications))
         .route("/notifications/read", post(read_notifications))
@@ -1123,15 +1124,6 @@ async fn handling_of(mine: Mine, Query(ComesIn { topic }): Query<ComesIn>) -> Re
     Ok(Json(handling::show(&mine.account, &topic).await?))
 }
 
-async fn turn_handling(mine: Mine, change: Sent<SetHandling>) -> Reply<Handling> {
-    let SetHandling { topic, is_on } = change?.0;
-    if is_on && mine.account.models().is_empty() {
-        return Err(ApiError::bad_request("Set up an AI model first"));
-    }
-    handling::turn(&mine.account, &topic, is_on).await?;
-    Ok(Json(handling::show(&mine.account, &topic).await?))
-}
-
 /// What it did about one thing, such as a conversation by mail.
 async fn handled(mine: Mine, Path((kind, id)): Path<(String, String)>) -> Reply<Vec<Handled>> {
     let thing = handling::thing(&kind, id).ok_or_else(ApiError::not_found)?;
@@ -1146,6 +1138,16 @@ async fn ideas(mine: Mine) -> Reply<Ideas> {
 
 async fn choose_autonomy(mine: Mine, settings: Sent<AutonomySettings>) -> Reply<()> {
     ideas::choose(&mine.account, &settings?.0).await?;
+    Ok(Json(()))
+}
+
+/// How much it does in one area or mailbox.
+async fn choose_level(mine: Mine, level: Sent<ChooseLevel>) -> Reply<()> {
+    let level = level?.0;
+    if level.level == Some(Autonomy::WorksFreely) && mine.account.models().is_empty() {
+        return Err(ApiError::bad_request("Set up an AI model first"));
+    }
+    ideas::choose_level(&mine.account, level).await?;
     Ok(Json(()))
 }
 

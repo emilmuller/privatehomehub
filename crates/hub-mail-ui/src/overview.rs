@@ -11,9 +11,7 @@ use hub_app::{
 };
 use hub_client::protocol::{
     contacts::{CONTACTS, KNOWN},
-    mail::{
-        AnswerInvitation, Change, Invitation, MAIL, MailAccess, Overview as Found, OverviewLine, ReplyIdea, ThreadLine,
-    },
+    mail::{AnswerInvitation, Change, Invitation, MAIL, Overview as Found, OverviewLine, ReplyIdea, ThreadLine},
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Field, Icon, Kind, Scrolls, StyledText, Tick, motion::Appears, smooth, to_go_to,
@@ -178,7 +176,7 @@ impl Overview {
         let (mail, shown) = one.invitation.as_ref()?;
         let (id, mail) = (one.line.id, *mail);
         let mailbox = self.post.read(cx).mailbox(one.line.mailbox);
-        let can_write = mailbox.is_some_and(|mailbox| mailbox.details.access != MailAccess::Off);
+        let can_write = mailbox.is_some_and(|mailbox| mailbox.details.assistant);
         let shown = Shown { mail, invitation: shown, size: Size::Small, can_write };
         let this = cx.weak_entity();
         let on = move |deed: Deed, _: &mut Window, cx: &mut App| {

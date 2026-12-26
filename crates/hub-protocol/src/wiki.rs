@@ -55,7 +55,7 @@ pub enum AppliesTo {
 }
 
 /// Something that people can give instructions for, such as all mail or one project. It is written as one word, too.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
 pub struct Topic {
     /// Such as `mail`.
@@ -86,6 +86,11 @@ impl Topic {
 
     pub fn project(id: Uuid) -> Self {
         Self { part: PROJECT.into(), thing: Some(id) }
+    }
+
+    /// All of one part of what the hub does.
+    pub fn all(part: &str) -> Self {
+        Self { part: part.into(), thing: None }
     }
 
     /// Whether the AI works in there, and has its instructions in front of it anyway.

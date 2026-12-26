@@ -1,8 +1,8 @@
 //! The mail of the person the AI works for. In a chat with others these tools do not exist.
 //!
 //! Everything goes through the routes of the app, so it is the mail of that person and nobody else's. The routes know that
-//! the AI asks, and stop it where the person has not allowed it that much ([`MailAccess`]). Nothing leaves without a yes
-//! from them. It is for exactly the mail that they saw, or for good for whoever gets it.
+//! the AI asks, and stop it in mailboxes that the person has closed to it. Nothing leaves without a yes from them. It is for
+//! exactly the mail that they saw, or for good for whoever gets it.
 
 use bytes::Bytes;
 use hub_protocol::{
@@ -10,9 +10,10 @@ use hub_protocol::{
     changes::{ChangedThing, How, Said},
     mail::{
         Author, Begins, Change, ChangeThreads, Deed as Happened, Doubt, Draft, DraftContent, DraftState, FindThreads,
-        Folder, FolderRole, Kind, Label, Last, Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft,
-        Thread, ThreadLine, Threads,
+        Folder, FolderRole, Kind, Label, Last, Mail, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread,
+        ThreadLine, Threads, closed_to_the_assistant,
     },
+    wiki::Topic,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
@@ -208,8 +209,8 @@ fn line(thread: &ThreadLine, mailboxes: &[Mailbox], zone: &TimeZone) -> String {
 
 /// A line for each mailbox that the assistant has no access to, so that it does not say that there is nothing.
 fn closed<'a>(mailboxes: impl Iterator<Item = &'a Mailbox>) -> Vec<String> {
-    let closed = mailboxes.filter(|one| one.details.access == MailAccess::Off);
-    closed.map(|one| format!("Not searched: {}.", one.details.access.refusal(&one.address))).collect()
+    let closed = mailboxes.filter(|one| !one.details.assistant);
+    closed.map(|one| format!("Not searched: {}.", closed_to_the_assistant(&one.address))).collect()
 }
 
 /// The same for a search of everything.
@@ -267,7 +268,7 @@ pub(super) async fn list(
             (_, Some(_)) => "No mail there fits this",
             _ => "It is empty",
         };
-        let open = mailboxes.iter().filter(|one| one.details.access != MailAccess::Off);
+        let open = mailboxes.iter().filter(|one| one.details.assistant);
         let names: Vec<_> = open.map(|one| one.address.as_str()).collect();
         let text = format!("{which}. Connected mailboxes: {}.", names.join(", "));
         let text = [text].into_iter().chain(closed).collect::<Vec<_>>().join("\n");
@@ -587,6 +588,12 @@ impl Job for ChangeMail {
         if input.ids.is_empty() {
             return Err(Failure("Say which conversations".into()));
         }
+        if work.is_unasked() {
+            for id in &input.ids {
+                let thread: Thread = get(work, format!("/mail/threads/{id}")).await?;
+                may_act_in(work, thread.line.mailbox)?;
+            }
+        }
         let change = match input.what {
             Deed::MarkRead => Change::Read(true),
             Deed::MarkUnread => Change::Read(false),
@@ -803,7 +810,7 @@ impl Job for WriteMail {
     const ABOUT: &'static str = "Writes an email for the person and saves it as a draft, which they find under Mail \
                                  in the app. Nothing is sent. Never make up a fact or a promise. Use it whenever they \
                                  want something written to someone outside, then show them the text or, if they want \
-                                 it sent, use send_mail. If your access to the mailbox is not enough, write the text \
+                                 it sent, use send_mail. If you have no access to the mailbox, write the text \
                                  in your answer instead.";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Mail);
@@ -837,6 +844,12 @@ impl Job for WriteMail {
             Some(id) => get(work, format!("/mail/drafts/{id}")).await?,
             None => {
                 let draft: Draft = post(work, "/mail/drafts", &NewDraft { mailbox, begins }).await?;
+                // Without an address, the hub has chosen one.
+                if let Err(why) = may_act_in(work, draft.content.mailbox) {
+                    let _: Value =
+                        ask(&work.account, "DELETE", format!("/mail/drafts/{}", draft.id), None::<&()>).await?;
+                    return Err(why);
+                }
                 let subject = input.subject.as_deref().filter(|subject| !subject.trim().is_empty());
                 let told = ChangedThing::new(How::Added, "mail", draft.id, subject.unwrap_or("Draft"));
                 work.can_go_back(Back::Draft { id: draft.id }, vec![told]).await?;
@@ -888,10 +901,20 @@ impl SendMailInput {
 
 /// The hub says the same when something is sent. Nobody should be asked about something that cannot happen.
 pub(super) fn may_send(mailbox: &Mailbox) -> Result<(), Failure> {
-    match mailbox.details.access < MailAccess::Send {
-        true => Err(Failure(mailbox.details.access.refusal(&mailbox.address))),
-        false => Ok(()),
+    if mailbox.details.assistant { Ok(()) } else { Err(Failure(closed_to_the_assistant(&mailbox.address))) }
+}
+
+/// What nobody has asked for only happens in mailboxes where the person wants that.
+pub(super) fn may_act_in(work: &Work, mailbox: Uuid) -> Result<(), Failure> {
+    let topic = Topic::mail_account(mailbox);
+    if !work.is_unasked() || work.account.autonomy_in(&topic).acts() {
+        return Ok(());
     }
+    Err(Failure(
+        "Nothing was changed. In this mailbox, the person wants you to change nothing without asking. Make it a part of \
+         what you suggest"
+            .into(),
+    ))
 }
 
 async fn as_it_was(work: &Work, input: &SendMailInput) -> Result<Letter, Failure> {

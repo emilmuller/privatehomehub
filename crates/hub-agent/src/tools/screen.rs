@@ -335,7 +335,7 @@ impl Job for SaveScreen {
                 "{ONLY_ADMINISTRATORS_REPLACE} Say so, and offer both: private for only this person, or asking an administrator."
             )));
         }
-        if !work.may_replace() {
+        if !work.may_replace(Area::Plans) {
             // It may go on with what it has just made itself.
             let is_theirs = match &before {
                 Some(row) => !work.has_made(row.id).await?,
@@ -428,7 +428,7 @@ impl Job for RemoveScreen {
     fn cannot_undo(work: &Work, input: &Self::Input) -> Option<String> {
         match input.place {
             Place::Home | Place::Group(_) => Some(OF_OTHERS.into()),
-            Place::Private => (!work.may_replace()).then(|| "This is a page that someone uses".into()),
+            Place::Private => (!work.may_replace(Area::Plans)).then(|| "This is a page that someone uses".into()),
         }
     }
 

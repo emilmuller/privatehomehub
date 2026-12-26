@@ -138,9 +138,14 @@ impl Post {
 
     /// Everyone at home whose apps may listen.
     pub fn emit_to_everyone(&self, event: &AiEvent) {
-        let accounts = self.agents().map(|agents| agents.opened()).unwrap_or_default();
-        let people = accounts.iter().filter(|account| matches!(account.works_for, WorksFor::Person { .. }));
-        people.for_each(|account| account.emit(event.clone()));
+        self.people().iter().for_each(|account| account.emit(event.clone()));
+    }
+
+    /// Everyone at home whose AI is in use.
+    pub fn people(&self) -> Vec<Arc<Account>> {
+        let mut accounts = self.agents().map(|agents| agents.opened()).unwrap_or_default();
+        accounts.retain(|account| matches!(account.works_for, WorksFor::Person { .. }));
+        accounts
     }
 
     /// Those at home who are called on, or everyone if nobody is.

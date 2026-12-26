@@ -10,7 +10,7 @@ use hub_protocol::{
     calendar::When,
     mail::{
         self, AnswerInvitation, Change, ChangeThreads, Changed, Draft, DraftState, FindThreads, Invitation,
-        InvitationState, MailAccess, News, Party, Place, Reminder, SendDraft, TellGuests, ThreadLine,
+        InvitationState, News, Party, Place, Reminder, SendDraft, TellGuests, ThreadLine,
     },
     notices::{Does, NOTICES, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
@@ -414,7 +414,7 @@ impl Lookout for Mail {
             // The assistant reads the overview as well.
             let is_closed = |line: &ThreadLine| {
                 let its = mailboxes.iter().find(|mailbox| mailbox.id == line.mailbox);
-                its.is_none_or(|mailbox| mailbox.details.access == MailAccess::Off)
+                its.is_none_or(|mailbox| !mailbox.details.assistant)
             };
             let open = |lines: Vec<ThreadLine>| lines.into_iter().filter(|line| !is_closed(line)).collect::<Vec<_>>();
             let (to_do, waiting) = (open(to_do), open(waiting));
