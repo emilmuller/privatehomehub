@@ -29,7 +29,7 @@ use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    Account, HomePeople, Loaded, can_undo, did_not_work, failure, go_to_screen_called, gone, online, seen_by,
+    Account, AskHub, HomePeople, Loaded, can_undo, did_not_work, failure, go_to_screen_called, gone, online, seen_by,
     seen_by_means,
 };
 
@@ -194,20 +194,16 @@ impl Adding {
         let Some(task) = self.form.read(cx).value(cx).filter(|_| !self.is_busy) else { return };
         (self.is_busy, self.trouble) = (true, None);
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.add_task(&task).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update_in(cx, |this, window, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok(id) => {
-                        can_undo(async move |session| session.take_back_task(id).await, cx);
-                        close_dialog(window, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, async move { session.add_task(&task).await }, |this, answer, window, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok(id) => {
+                    can_undo(async move |session| session.take_back_task(id).await, cx);
+                    close_dialog(window, cx);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

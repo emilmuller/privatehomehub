@@ -10,7 +10,7 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Role, ScrollEvent, SharedString, Size,
     Task, Window, black, canvas, div, point, px, size, white,
 };
-use hub_app::{Account, HomeAssistant, Loaded, PICTURES, ask_file, failure, online, words};
+use hub_app::{Account, AskHub, HomeAssistant, Loaded, PICTURES, ask_file, failure, online, words};
 use hub_client::{
     Error, Session,
     protocol::{Face, FileKind, Person, PreviewSize, Tagged, WallPhoto},
@@ -220,29 +220,29 @@ impl Choosing {
         self.opening = Some(source.clone());
         self.trouble = None;
         let (session, person, from) = (Account::session(cx), self.subject.person, source.clone());
-        let answer = online(cx, async move {
-            let (bytes, face) = match from {
-                Source::Computer(file) => (read(file).await?, None),
-                Source::Hub(photo) => {
-                    let (preview, face) =
-                        tokio::join!(session.preview(photo, PreviewSize::Large), face_of(&session, photo, person));
-                    (preview?.to_vec(), face)
-                }
-            };
-            let open = move || {
-                let picture = hub_media::open(&bytes).map_err(|_| None)?;
-                let too_large = picture.width().max(picture.height()) > LARGEST;
-                let picture = if too_large { picture.thumbnail(LARGEST, LARGEST) } else { picture };
-                let shown = for_screen(picture.thumbnail(1600, 1600).into_rgba8());
-                let haze = for_screen(picture.thumbnail(48, 48).fast_blur(3.).into_rgba8());
-                let cut = Cut::start(picture.width(), picture.height(), face);
-                Ok((Arc::new(picture), shown, haze, cut))
-            };
-            tokio::task::spawn_blocking(open).await.expect("opening a picture does not panic")
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                let (bytes, face) = match from {
+                    Source::Computer(file) => (read(file).await?, None),
+                    Source::Hub(photo) => {
+                        let (preview, face) =
+                            tokio::join!(session.preview(photo, PreviewSize::Large), face_of(&session, photo, person));
+                        (preview?.to_vec(), face)
+                    }
+                };
+                let open = move || {
+                    let picture = hub_media::open(&bytes).map_err(|_| None)?;
+                    let too_large = picture.width().max(picture.height()) > LARGEST;
+                    let picture = if too_large { picture.thumbnail(LARGEST, LARGEST) } else { picture };
+                    let shown = for_screen(picture.thumbnail(1600, 1600).into_rgba8());
+                    let haze = for_screen(picture.thumbnail(48, 48).fast_blur(3.).into_rgba8());
+                    let cut = Cut::start(picture.width(), picture.height(), face);
+                    Ok((Arc::new(picture), shown, haze, cut))
+                };
+                tokio::task::spawn_blocking(open).await.expect("opening a picture does not panic")
+            },
+            |this, answer, window, cx| {
                 // Somebody may have picked another one already.
                 if this.opening.as_ref() != Some(&source) {
                     return;
@@ -264,8 +264,8 @@ impl Choosing {
                     }
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

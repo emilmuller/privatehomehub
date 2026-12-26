@@ -5,7 +5,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, Pixels, Role, SharedString, Window,
     div, px,
 };
-use hub_app::{Account, AiSeesRows, Loaded, did_not_work, failure, online, words};
+use hub_app::{Account, AiSeesRows, AskHub, Loaded, did_not_work, failure, online, words};
 use hub_client::{
     Error, Session,
     protocol::{Audience, Deed, DeedKind, KeepsOrder, PhotosWaiting, ai::AiSees},
@@ -53,13 +53,9 @@ impl Order {
     where
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
     }
@@ -77,19 +73,15 @@ impl Order {
 
     fn clear_copies(&mut self, deed: Uuid, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.clear_copies(deed).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(ids) => {
-                        this.trouble = None;
-                        out_of_the_trash(ids, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(async move { session.clear_copies(deed).await }, |this, answer, cx| {
+            match answer {
+                Ok(ids) => {
+                    this.trouble = None;
+                    out_of_the_trash(ids, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }

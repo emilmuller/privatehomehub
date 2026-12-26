@@ -10,6 +10,7 @@ publish.workspace = true
 aws-lc-rs.workspace = true
 data-encoding.workspace = true
 futures.workspace = true
+parking_lot.workspace = true
 reqwest = { workspace = true, features = ["rustls", "stream", "system-proxy"] }
 thiserror.workspace = true
 tokio.workspace = true

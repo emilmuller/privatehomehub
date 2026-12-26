@@ -16,7 +16,7 @@ use hub_calls::{CallView, Ending, Setup, Stage};
 use hub_client::{
     Chats, Hub, Session, SignUp,
     messenger::{ChatKind, View},
-    protocol::Audience,
+    protocol::{Audience, FromAnywhere},
 };
 use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
 
@@ -52,7 +52,7 @@ async fn home(folder: &Path) -> Outcome {
     let anna = emil.add_person("Anna").await?;
     let link = emil.invite(anna.id, false).await?.link.parse()?;
     let anna = Hub::from_link(&link).await?.sign_up(&link, form("anna", "Anna")).await?;
-    emil.open_from_anywhere(true).await?;
+    emil.set_from_anywhere(FromAnywhere { on: true, browsers: false }).await?;
     let mut changes = Box::pin(emil.changes());
     let has_place = |session: &Session| serde_json::to_value(session.save()).is_ok_and(|it| it.get("place").is_some());
     while !has_place(&emil) {

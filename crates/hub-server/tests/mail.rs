@@ -2,10 +2,7 @@
 
 mod common;
 
-use std::{
-    sync::{Arc, Mutex, MutexGuard},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use common::{TestHub, family, owner, refusal};
 use data_encoding::BASE64;
@@ -28,6 +25,7 @@ use hub_client::{
 };
 use hub_pretend_mail::{PretendMail, Skills};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 const EMIL: &str = "emil@post.example";
@@ -1128,15 +1126,11 @@ async fn what_cannot_be_sent_is_tried_again_and_said() {
     hub.running.stop().await.unwrap();
 }
 
-fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
-    what.lock().unwrap()
-}
-
 /// A site that writes down what somebody asked it for.
 async fn site(asked: Arc<Mutex<Vec<String>>>) -> String {
     let png = BASE64.decode(PIXELS.as_bytes()).unwrap();
     let answer = move |address: axum::http::Uri| {
-        lock(&asked).push(address.path().to_owned());
+        asked.lock().push(address.path().to_owned());
         async move { if address.path().ends_with(".png") { Ok(png) } else { Err(axum::http::StatusCode::NOT_FOUND) } }
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1168,7 +1162,7 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     let line = threads(&emil, INBOX, |found| found.len() == 1).await.remove(0);
     let seen = asked.clone();
     within("the pictures", move || {
-        let count = lock(&seen).len();
+        let count = seen.lock().len();
         Box::pin(async move { (count == 2).then_some(()) })
     })
     .await;
@@ -1186,7 +1180,7 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     })
     .await;
     // Reading it says nothing to the shop, and what counts readers was never asked for.
-    let mut all = lock(&asked).clone();
+    let mut all = asked.lock().clone();
     all.sort();
     assert_eq!(all, ["/one-gone.jpg", "/one.png"]);
     let not_found = |error: Error| refusal(error) == ProblemCode::NotFound;
@@ -1203,12 +1197,12 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     let page = emil.mail_page(mail.id).await.unwrap();
     assert!(page.holds_back && !page.reaches_out);
     assert!(not_found(emil.mail_picture(mail.id, 0).await.unwrap_err()));
-    assert_eq!(lock(&asked).len(), 2);
+    assert_eq!(asked.lock().len(), 2);
     emil.show_mail_pictures(mail.id).await.unwrap();
     let page = emil.mail_page(mail.id).await.unwrap();
     assert!(!page.holds_back && page.reaches_out);
     emil.mail_picture(mail.id, 0).await.unwrap();
-    assert_eq!(lock(&asked).last().unwrap(), "/two.png");
+    assert_eq!(asked.lock().last().unwrap(), "/two.png");
     hub.running.stop().await.unwrap();
 }
 

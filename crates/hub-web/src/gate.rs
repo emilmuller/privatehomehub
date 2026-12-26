@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     ops::Deref,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -19,8 +19,9 @@ use axum::{
 use data_encoding::BASE64URL_NOPAD;
 use hub_crypto::{device::Proof, secret::random_bytes};
 use hub_home::{Asking, Doer};
-use hub_protocol::{ProblemCode, Role, emergency::EMERGENCY_HEADER};
+use hub_protocol::{DeviceKind, ProblemCode, Role, emergency::EMERGENCY_HEADER};
 use hub_vault::{SignedInDevice, Vault};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::ApiError;
@@ -96,8 +97,11 @@ impl Gate {
         if device.key_thumbprint != proof.key.thumbprint() || !self.first_use(proof.id) {
             return Err(signed_out());
         }
-        if device.is_helper && !is_for_helpers(uri(parts).path()) {
+        if device.kind == DeviceKind::Helper && !is_for_helpers(uri(parts).path()) {
             return Err(ApiError::new(ProblemCode::NotAllowed, "This computer can only work for the assistant"));
+        }
+        if device.kind == DeviceKind::Browser && is_lasting(&parts.method, uri(parts).path()) {
+            return Err(ApiError::new(ProblemCode::NotAllowed, "Use the app on one of your own devices for this"));
         }
         let device = match header(parts, &EMERGENCY) {
             Some(person) => self.in_an_emergency(&device, person, parts).await?,
@@ -128,7 +132,7 @@ impl Gate {
     /// Only called for valid signatures of signed-in devices, so strangers cannot fill the list.
     fn first_use(&self, proof_id: String) -> bool {
         let now = Instant::now();
-        let mut seen = self.0.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = self.0.seen.lock();
         if seen.len() > 10_000 {
             seen.retain(|_, used| now - *used < 2 * NONCE_PERIOD);
         }
@@ -156,6 +160,27 @@ fn url(parts: &Parts) -> Option<String> {
 /// into the computer it runs on gets no further.
 fn is_for_helpers(path: &str) -> bool {
     path.starts_with("/v1/ai/computer/") || matches!(path, "/v1/hub/way" | "/v1/auth/sign-out")
+}
+
+/// What would let somebody in for longer than a browser stays signed in, or a program or another home. It may be on a
+/// computer that others use too, so nothing that is done there may outlive it.
+fn is_lasting(method: &Method, path: &str) -> bool {
+    let parts: Vec<_> = path.split('/').skip(2).collect();
+    if parts[..] == ["backups", "recovery-key"] {
+        return true;
+    }
+    [Method::POST, Method::PUT, Method::PATCH].contains(method)
+        && matches!(
+            parts[..],
+            ["apps" | "connectors" | "packages" | "passkeys" | "plugins", ..]
+                | ["auth", "browser"]
+                | ["auth", "code", ..]
+                | ["computers", "arriving", _, "allow"]
+                | ["emergency-access", "contacts", _]
+                | ["homes", "invitations" | "received", ..]
+                | ["hub", "away"]
+                | ["people", _, "invite" | "password-link"]
+        )
 }
 
 /// What `hub-export` asks for in an emergency: files, calendars, contacts and the wiki. Emails, messages and chats with

@@ -112,6 +112,7 @@ pub(crate) fn init(platform: Platform, cx: &mut App) {
 }
 
 /// Other colours need another style, which every window makes sure of when it hears about this.
+#[cfg(not(target_family = "wasm"))]
 fn learn(system: System, cx: &mut App) {
     if *cx.global::<System>() != system {
         cx.update_global::<System, _>(|current, _| *current = system);

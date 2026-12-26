@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use hub_app::moments;
 use hub_app::{
-    AccessChip, Account, HomeAssistant, Loaded, TasksOf, color_of_due, failure, go_to_screen_called, on_change, online,
+    AccessChip, Account, AskHub, HomeAssistant, Loaded, TasksOf, color_of_due, failure, go_to_screen_called, on_change,
     online_aside, open,
     words::{ago, capital, due, short_time},
 };
@@ -345,17 +345,13 @@ impl Reading {
     {
         self.busy = Some(busy);
         self.said = None;
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                this.busy = None;
-                match answer {
-                    Ok(value) => done(this, value, window, cx),
-                    Err(error) => this.said = Some((Tone::Critical, failure(&error, cx))),
-                }
-                cx.notify();
-            })
+        cx.ask_in(window, call(Account::session(cx)), |this, answer, window, cx| {
+            this.busy = None;
+            match answer {
+                Ok(value) => done(this, value, window, cx),
+                Err(error) => this.said = Some((Tone::Critical, failure(&error, cx))),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

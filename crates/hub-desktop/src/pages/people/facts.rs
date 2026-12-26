@@ -5,7 +5,8 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{
-    AccessChip, Account, Circles, Loaded, can_undo, did_not_work, failure, gone, online, seen_by_means, visible_to,
+    AccessChip, Account, AskHub, Circles, Loaded, can_undo, did_not_work, failure, gone, online, seen_by_means,
+    visible_to,
 };
 use hub_client::{
     Session,
@@ -207,24 +208,20 @@ impl Form {
         }
         (self.busy, self.trouble) = (true, None);
         let (session, before, id) = (Account::session(cx), self.before.clone(), fact.id);
-        let answer = online(cx, async move { session.save_fact(&fact).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(_) => {
-                        let back = async move |session: Session| match before {
-                            Some(before) => session.save_fact(&before).await.map(drop),
-                            None => session.remove_fact(id).await,
-                        };
-                        can_undo(back, cx);
-                        close_dialog(window, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, async move { session.save_fact(&fact).await }, move |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(_) => {
+                    let back = async move |session: Session| match before {
+                        Some(before) => session.save_fact(&before).await.map(drop),
+                        None => session.remove_fact(id).await,
+                    };
+                    can_undo(back, cx);
+                    close_dialog(window, cx);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

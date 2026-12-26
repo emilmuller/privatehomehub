@@ -2,37 +2,39 @@
 
 use std::collections::HashMap;
 
-use hub_home::{Home, HomeConnection, Part};
+use hub_home::{Home, HomeConnection, Tables};
 use hub_protocol::{Audience, day::Piece};
 use jiff::civil::Date;
 use jiff_sqlx::ToSqlx;
-use sqlx::{AssertSqlSafe, migrate::Migrator, types::Json};
+use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::{Result, nature::Nature};
 
-const NATURES: &[Part] = &[
-    ("plan_natures", "words", "text"),
-    ("plan_natures", "event", "uuid"),
-    ("plan_natures", "outside", "boolean"),
-    ("plan_natures", "visit", "boolean"),
-    ("plan_natures", "away", "boolean"),
-    ("plan_natures", "no_ride", "boolean"),
-];
-const WORDS: &[Part] = &[
-    ("day_words", "day", "date"),
-    ("day_words", "facts", "text"),
-    ("day_words", "pieces", "jsonb"),
-    ("day_words", "time_zone", "text"),
-    ("day_words", "clock_24", "boolean"),
-    ("day_words", "made_at", "timestamp with time zone"),
-];
-
-static FOR_NATURES: Migrator = sqlx::migrate!("migrations/natures");
-static FOR_WORDS: Migrator = sqlx::migrate!("migrations/words");
-/// Which of them a database has had.
-const NATURES_DONE: &str = "_nature_migrations";
-const WORDS_DONE: &str = "_day_word_migrations";
+static NATURES: Tables = Tables::new(
+    || sqlx::migrate!("migrations/natures"),
+    "_nature_migrations",
+    &[
+        ("plan_natures", "words", "text"),
+        ("plan_natures", "event", "uuid"),
+        ("plan_natures", "outside", "boolean"),
+        ("plan_natures", "visit", "boolean"),
+        ("plan_natures", "away", "boolean"),
+        ("plan_natures", "no_ride", "boolean"),
+    ],
+);
+static WORDS: Tables = Tables::new(
+    || sqlx::migrate!("migrations/words"),
+    "_day_word_migrations",
+    &[
+        ("day_words", "day", "date"),
+        ("day_words", "facts", "text"),
+        ("day_words", "pieces", "jsonb"),
+        ("day_words", "time_zone", "text"),
+        ("day_words", "clock_24", "boolean"),
+        ("day_words", "made_at", "timestamp with time zone"),
+    ],
+);
 
 /// In the database of whoever can see the plans. Only the one of a person has words for days.
 pub struct Store(Home);
@@ -47,42 +49,11 @@ impl Store {
     /// Gets the database ready. Cheap after the first time, so it is done for every request: going back to an old
     /// restore point can take the tables away while the hub runs.
     pub async fn open(home: Home, audience: Audience) -> Result<Self> {
-        /// Only one at a time, so that nobody sees half of it.
-        static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        let store = Self(home);
-        store.0.needs(NATURES);
-        let is_private = audience == Audience::Private;
-        if is_private {
-            store.0.needs(WORDS);
+        NATURES.furnish(&home).await?;
+        if audience == Audience::Private {
+            WORDS.furnish(&home).await?;
         }
-        let is_ready = async || {
-            anyhow::Ok(
-                store.has_all(&FOR_NATURES, NATURES_DONE).await?
-                    && (!is_private || store.has_all(&FOR_WORDS, WORDS_DONE).await?),
-            )
-        };
-        if !is_ready().await? {
-            let _one = PREPARING.lock().await;
-            if !is_ready().await? {
-                store.0.update(sqlx::migrate!("migrations/natures"), NATURES_DONE).await?;
-                if is_private {
-                    store.0.update(sqlx::migrate!("migrations/words"), WORDS_DONE).await?;
-                }
-            }
-        }
-        Ok(store)
-    }
-
-    async fn has_all(&self, migrations: &Migrator, done: &str) -> Result<bool> {
-        let mut connection = self.connection().await?;
-        let there: bool =
-            sqlx::query_scalar("select to_regclass($1) is not null").bind(done).fetch_one(&mut *connection).await?;
-        if !there {
-            return Ok(false);
-        }
-        let newest = format!("select max(version) from {done} where success");
-        let newest: Option<i64> = sqlx::query_scalar(AssertSqlSafe(newest)).fetch_one(&mut *connection).await?;
-        Ok(newest >= migrations.iter().map(|migration| migration.version).max())
+        Ok(Self(home))
     }
 
     async fn connection(&self) -> Result<HomeConnection> {

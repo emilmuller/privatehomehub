@@ -13,7 +13,7 @@ use gpui_kit::{
     SharedString, Subscription, Window, canvas, div, point, px,
 };
 use hub_app::{
-    Account, can_restore, failure, half_written, keep_half_written, online,
+    Account, AskHub, can_restore, failure, half_written, keep_half_written, online,
     words::{ago, capital},
 };
 use hub_client::{
@@ -159,14 +159,10 @@ impl Conversation {
         self.trouble = None;
         let number = self.pending.set_heart(on);
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.set_heart(about, on).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.pending.heart_answered(number, answer.is_ok());
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(async move { session.set_heart(about, on).await }, move |this, answer, cx| {
+            this.pending.heart_answered(number, answer.is_ok());
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
         cx.notify();

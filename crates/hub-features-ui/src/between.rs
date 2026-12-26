@@ -4,7 +4,7 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, gone, online, words::ago};
+use hub_app::{Account, AskHub, Loaded, failure, gone, online, words::ago};
 use hub_client::{
     Session,
     protocol::{
@@ -79,7 +79,7 @@ impl Send {
         [self.title.read(cx).value().trim().to_owned(), text(&self.missing), text(&self.idea)]
     }
 
-    fn go(&mut self, home: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+    fn go(&mut self, home: Uuid, cx: &mut Context<Self>) {
         let [title, missing, idea] = self.written(cx);
         if self.busy || title.is_empty() {
             return;
@@ -87,17 +87,13 @@ impl Send {
         (self.busy, self.trouble) = (true, None);
         let this = SendHomeRequest { home, request: self.request, title, missing, idea };
         let session = Account::session(cx);
-        let sent = online(cx, async move { session.send_home_request(&this).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let sent = sent.await;
-            _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                match sent {
-                    Ok(()) => this.is_sent = true,
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask(async move { session.send_home_request(&this).await }, |this, sent, cx| {
+            this.busy = false;
+            match sent {
+                Ok(()) => this.is_sent = true,
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -144,9 +140,9 @@ impl Render for Send {
         };
         let home = to.map(|home| home.id);
         let go = Button::new("send", "Send").primary().needs(missing).busy(self.busy).on_click(cx.listener(
-            move |this, _, window, cx| {
+            move |this, _, _, cx| {
                 if let Some(home) = home {
-                    this.go(home, window, cx);
+                    this.go(home, cx);
                 }
             },
         ));

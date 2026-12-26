@@ -1483,7 +1483,14 @@ impl HubWindow {
             place: Place::of(window),
             signed: None,
             _follows: Style::follow_system(window, cx),
-            _others: [faces, lists, moved, signs, cx.observe_global::<HubIs>(|_, cx| cx.notify()), follow_window(window, cx)],
+            _others: [
+                faces,
+                lists,
+                moved,
+                signs,
+                cx.observe_global::<HubIs>(|_, cx| cx.notify()),
+                follow_window(window, cx),
+            ],
         }
     }
 

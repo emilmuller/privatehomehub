@@ -227,16 +227,16 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct Shelf(std::sync::Mutex<Option<Vec<u8>>>);
+    struct Shelf(parking_lot::Mutex<Option<Vec<u8>>>);
 
     impl Keep for Shelf {
         fn read(&self) -> BoxFuture<'_, io::Result<Option<Vec<u8>>>> {
-            Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
+            Box::pin(async { Ok(self.0.lock().clone()) })
         }
 
         fn write(&self, encrypted: Vec<u8>) -> BoxFuture<'_, io::Result<()>> {
             Box::pin(async {
-                *self.0.lock().unwrap() = Some(encrypted);
+                *self.0.lock() = Some(encrypted);
                 Ok(())
             })
         }
@@ -266,7 +266,7 @@ mod tests {
         }
         close(&profile, &folder).await.unwrap();
         assert!(!folder.exists());
-        assert!(!String::from_utf8_lossy(shelf.0.lock().unwrap().as_ref().unwrap()).contains("signed in"));
+        assert!(!String::from_utf8_lossy(shelf.0.lock().as_ref().unwrap()).contains("signed in"));
 
         assert_eq!(open(&profile, &folder).await.unwrap(), Some("/usr/bin/chrome".into()));
         assert_eq!(fs::read_to_string(folder.join("Default/Network/Cookies")).unwrap(), "signed in");

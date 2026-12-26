@@ -17,9 +17,9 @@ use gpui_kit::{
     black, canvas, div, hsla, point, px, size, white,
 };
 use hub_app::{
-    AccessChip, Account, AddWho, Asks, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing, ToShare, WhoPicked,
-    add_to_do, add_to_do_button, did_not_work, failure, keep_clear, on_change, online, online_aside, open_window, share, show,
-    show_on_desktop_words, words,
+    AccessChip, Account, AddWho, AskHub, Asks, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing, ToShare,
+    WhoPicked, add_to_do, add_to_do_button, did_not_work, failure, keep_clear, on_change, online, online_aside,
+    open_window, share, show, show_on_desktop_words, words,
 };
 use hub_client::{
     Error, Session, Topic,
@@ -284,29 +284,25 @@ impl Viewer {
     fn load(&mut self, cx: &mut Context<Self>) {
         let (session, id) = (Account::session(cx), self.current());
         TasksOf::turn_to(&mut self.tasks, about(id), cx);
-        let answer = online(cx, async move { session.details(id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                // Somebody may have gone on to the next one by now.
-                if this.current() == id {
-                    this.stale = false;
-                    match answer {
-                        Ok(details) => {
-                            this.follow_edit(&details.file, cx);
-                            this.conversation.update(cx, |conversation, cx| {
-                                conversation.hear(Topic::File(id), &details.talk, cx);
-                            });
-                            this.details = Loaded::Ready(details);
-                            if std::mem::take(&mut this.wants_film) {
-                                this.begin_film(cx);
-                            }
+        cx.ask(async move { session.details(id).await }, move |this, answer, cx| {
+            // Somebody may have gone on to the next one by now.
+            if this.current() == id {
+                this.stale = false;
+                match answer {
+                    Ok(details) => {
+                        this.follow_edit(&details.file, cx);
+                        this.conversation.update(cx, |conversation, cx| {
+                            conversation.hear(Topic::File(id), &details.talk, cx);
+                        });
+                        this.details = Loaded::Ready(details);
+                        if std::mem::take(&mut this.wants_film) {
+                            this.begin_film(cx);
                         }
-                        Err(error) => this.trouble = Some(failure(&error, cx)),
                     }
-                    cx.notify();
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
-            })
+                cx.notify();
+            }
         })
         .detach();
     }
@@ -578,21 +574,17 @@ impl Viewer {
     /// Goes into the photos that show nearly the same as this one.
     fn show_alike(&mut self, cx: &mut Context<Self>) {
         let (session, id) = (Account::session(cx), self.current());
-        let answer = online(cx, async move { session.photos_alike(id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| match answer {
-                Ok(alike) if this.current() == id && this.outside.is_none() => {
-                    let Some(index) = alike.iter().position(|photo| photo.id == id) else { return };
-                    this.outside = Some((this.photos.clone(), this.index));
-                    this.change_to(Arc::new(alike), index, cx);
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            })
+        cx.ask(async move { session.photos_alike(id).await }, move |this, answer, cx| match answer {
+            Ok(alike) if this.current() == id && this.outside.is_none() => {
+                let Some(index) = alike.iter().position(|photo| photo.id == id) else { return };
+                this.outside = Some((this.photos.clone(), this.index));
+                this.change_to(Arc::new(alike), index, cx);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                this.trouble = Some(failure(&error, cx));
+                cx.notify();
+            }
         })
         .detach();
     }
@@ -614,31 +606,27 @@ impl Viewer {
     ) where
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
-        let answer = online(cx, call(Account::session(cx)));
         self.busy = true;
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.busy = false;
-                this.trouble = answer.as_ref().err().map(|error| failure(error, cx));
-                cx.notify();
-                if answer.is_err() {
-                    return;
-                }
-                let Some((photos, index)) = &mut this.outside else { return };
-                let Some(best) = left.first() else { return };
-                let photos = Arc::make_mut(photos);
-                photos[*index] = WallPhoto { alike: left.len() as u32 - 1, ..best.clone() };
-                if let Some(apart) = apart {
-                    photos.insert(*index + 1, WallPhoto { alike: 0, ..apart });
-                }
-                this.share_roll(cx);
-                if left.len() > 1 {
-                    this.change_to(Arc::new(left), 0, cx);
-                } else {
-                    this.leave_alike(cx);
-                }
-            })
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.busy = false;
+            this.trouble = answer.as_ref().err().map(|error| failure(error, cx));
+            cx.notify();
+            if answer.is_err() {
+                return;
+            }
+            let Some((photos, index)) = &mut this.outside else { return };
+            let Some(best) = left.first() else { return };
+            let photos = Arc::make_mut(photos);
+            photos[*index] = WallPhoto { alike: left.len() as u32 - 1, ..best.clone() };
+            if let Some(apart) = apart {
+                photos.insert(*index + 1, WallPhoto { alike: 0, ..apart });
+            }
+            this.share_roll(cx);
+            if left.len() > 1 {
+                this.change_to(Arc::new(left), 0, cx);
+            } else {
+                this.leave_alike(cx);
+            }
         })
         .detach();
         cx.notify();
@@ -733,19 +721,15 @@ impl Viewer {
     where
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
-        let answer = online(cx, call(Account::session(cx), self.current()));
         self.busy = true;
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.busy = false;
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                // Changes are heard from the hub. After a failure, nothing changed and the screen may be ahead.
-                if this.trouble.is_some() {
-                    this.load(cx);
-                }
-                cx.notify();
-            })
+        cx.ask(call(Account::session(cx), self.current()), |this, answer, cx| {
+            this.busy = false;
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            // Changes are heard from the hub. After a failure, nothing changed and the screen may be ahead.
+            if this.trouble.is_some() {
+                this.load(cx);
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -1684,20 +1668,20 @@ impl Late {
     fn new(photo: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let tab = InTab::here(window, cx);
         let session = Account::session(cx);
-        let answer = online(cx, async move {
-            let details = session.details(photo).await?;
-            // The other pictures of its document are next to it.
-            Ok::<Vec<WallPhoto>, Error>(match &details.file.within {
-                Some(within) => {
-                    let inside = session.details(within.document).await?.inside;
-                    inside.iter().filter(|file| file.has_preview).filter_map(as_photo).collect()
-                }
-                None => as_photo(&details.file).into_iter().collect(),
-            })
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                let details = session.details(photo).await?;
+                // The other pictures of its document are next to it.
+                Ok::<Vec<WallPhoto>, Error>(match &details.file.within {
+                    Some(within) => {
+                        let inside = session.details(within.document).await?.inside;
+                        inside.iter().filter(|file| file.has_preview).filter_map(as_photo).collect()
+                    }
+                    None => as_photo(&details.file).into_iter().collect(),
+                })
+            },
+            move |this, answer, window, cx| {
                 match answer {
                     Ok(photos) => match photos.iter().position(|it| it.id == photo) {
                         Some(index) => {
@@ -1710,8 +1694,8 @@ impl Late {
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         Self { viewer: None, trouble: None }
     }
