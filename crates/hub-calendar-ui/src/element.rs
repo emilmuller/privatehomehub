@@ -237,7 +237,7 @@ impl Seen {
             .gap(px(10.))
             .min_h(px(34.))
             .px(px(10.))
-            .child(div().flex_none().w(px(4.)).h(px(20.)).rounded_full().bg(self.tint(occurrence, style).solid))
+            .child(div().flex_none().w(px(4.)).h(px(20.)).rounded_full().bg(self.tint(occurrence, style).plain))
             .child(div().flex_none().w(px(68.)).text_caption(style).child(when))
             .child(
                 div()

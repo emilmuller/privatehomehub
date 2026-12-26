@@ -84,9 +84,9 @@ impl Which {
                     .size(px(18.))
                     .rounded(px(5.))
                     .border_2()
-                    .border_color(tint.solid)
+                    .border_color(tint.plain)
                     .when(is_picked, |this| {
-                        this.bg(tint.solid).child(Icon::Check.size(px(12.)).text_color(tint.on_solid))
+                        this.bg(tint.plain).child(Icon::Check.size(px(12.)).text_color(tint.on_plain))
                     }),
             )
             .child(div().flex_1().min_w_0().truncate().text_body(&style).child(calendar.name.clone()))

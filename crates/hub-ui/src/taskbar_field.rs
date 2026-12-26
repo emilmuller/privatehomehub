@@ -10,16 +10,16 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Bounds, Pixels, SvgRenderer};
+use hub_glass::spark::{Mood, REACH};
 
-use crate::Icon;
-
-/// What the field shows.
+/// What the field shows, beside the icon of the assistant.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldLook {
-    pub icon: Icon,
     pub words: String,
-    /// Something is going on behind it, so it glows a little.
-    pub is_busy: bool,
+    /// What the icon does.
+    pub mood: Mood,
+    /// The icon stands still and only shows by its form what it does. Here the processor draws it.
+    pub is_still: bool,
     /// It waits for somebody, so it has a dot.
     pub calls: bool,
 }
@@ -64,6 +64,33 @@ const WIDE: (f32, f32) = (176., 10.);
 const NARROW: (f32, f32) = (36., 4.);
 /// The same height as the search of Windows, on a taskbar that is high enough.
 const HEIGHT: f32 = 32.;
+
+/// The icon, which is as large as those that Windows has there.
+const ICON: f32 = 18.;
+
+/// Where the icon and its glow are on the field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct IconPlace {
+    left: i32,
+    top: i32,
+    side: u32,
+}
+
+impl IconPlace {
+    fn on((width, height): (u32, u32), scale: f32) -> Self {
+        let side = (ICON * REACH * scale).round() as u32;
+        // The same number of pixels above and below it.
+        let side = side + (side + height) % 2;
+        let glow = (side as f32 - ICON * scale) / 2.;
+        let left =
+            if has_words(width, height) { (9. * scale - glow).round() } else { (width as f32 - side as f32) / 2. };
+        Self { left: left as i32, top: (height as i32 - side as i32) / 2, side }
+    }
+}
+
+fn has_words(width: u32, height: u32) -> bool {
+    width > height * 2
+}
 
 /// A place for the field on the taskbar, from its left end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,9 +161,9 @@ impl Looks {
     }
 }
 
-/// How it is drawn. The taskbar has its own colors, whatever the app has.
-fn picture(look: &FieldLook, (width, height): (u32, u32), scale: f32, is_dark: bool, is_lit: bool) -> Option<String> {
-    let (wide, high) = (width as f32, height as f32);
+/// How it is drawn, without the icon. The taskbar has its own colors, whatever the app has.
+fn picture(look: &FieldLook, area: (u32, u32), scale: f32, is_dark: bool, is_lit: bool) -> String {
+    let (wide, high) = (area.0 as f32, area.1 as f32);
     let (ground, ink, words) = if is_dark { ("white", "white", 0.82) } else { ("white", "black", 0.74) };
     let (fill, edge) = match (is_dark, is_lit) {
         (true, false) => (0.07, 0.08),
@@ -144,33 +171,39 @@ fn picture(look: &FieldLook, (width, height): (u32, u32), scale: f32, is_dark: b
         (false, false) => (0.6, 0.08),
         (false, true) => (0.92, 0.12),
     };
-    let side = (18. * scale).round();
-    let has_words = wide > high * 2.;
-    let left = if has_words { 9. * scale } else { (wide - side) / 2. };
-    let icon = hub_icons::svg(look.icon.name(), side as u32, hub_icons::Layer::Colors)?;
-    let icon = icon.replacen("<svg ", &format!(r#"<svg x="{left}" y="{}" "#, (high - side) / 2.), 1);
+    let has_words = has_words(area.0, area.1);
     let size = 13. * scale;
     let text = has_words.then(|| {
         let safe = look.words.replace('&', "&amp;").replace('<', "&lt;");
         format!(
             r#"<text x="{}" y="{}" font-family="Segoe UI Variable Text, Segoe UI, Onest, sans-serif" font-size="{size}" fill="{ink}" fill-opacity="{words}">{safe}</text>"#,
-            left + side + 8. * scale,
+            (9. + ICON + 8.) * scale,
             high / 2. + size * 0.355,
         )
     });
+    // Without words it is at the edge, beside the icon.
     let dot = look.calls.then(|| {
-        let (radius, inset) = (3.5 * scale, if has_words { high / 2. } else { 10. * scale });
-        let y = if has_words { high / 2. } else { 10. * scale };
-        format!(r##"<circle cx="{}" cy="{y}" r="{radius}" fill="#e8590c"/>"##, wide - inset)
+        let radius = 3.5 * scale;
+        let (x, y) = if has_words { (wide - high / 2., high / 2.) } else { (wide - 6. * scale, 6. * scale) };
+        format!(r##"<circle cx="{x}" cy="{y}" r="{radius}" fill="#e8590c"/>"##)
     });
-    Some(format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><rect x="0.5" y="0.5" width="{}" height="{}" rx="{}" fill="{ground}" fill-opacity="{fill}" stroke="{ink}" stroke-opacity="{edge}"/>{icon}{}{}</svg>"#,
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{wide}" height="{high}"><rect x="0.5" y="0.5" width="{}" height="{}" rx="{}" fill="{ground}" fill-opacity="{fill}" stroke="{ink}" stroke-opacity="{edge}"/>{}{}</svg>"#,
         wide - 1.,
         high - 1.,
         (high - 1.) / 2.,
         text.unwrap_or_default(),
         dot.unwrap_or_default(),
-    ))
+    )
+}
+
+/// The icon at rest, in the middle of its place, for a computer that can't draw it alive.
+fn still_icon(IconPlace { side, .. }: IconPlace) -> Option<String> {
+    let icon = (side as f32 / REACH).round();
+    let glow = (side as f32 - icon) / 2.;
+    let drawn = hub_icons::svg("assistant", icon as u32, hub_icons::Layer::Colors)?;
+    let drawn = drawn.replacen("<svg ", &format!(r#"<svg x="{glow}" y="{glow}" "#), 1);
+    Some(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}">{drawn}</svg>"#))
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -266,13 +299,19 @@ mod tests {
 
     #[test]
     fn it_can_be_painted() {
-        let look = FieldLook { icon: Icon::Assistant, words: "Q&A <now>".into(), is_busy: false, calls: true };
+        let look = FieldLook { words: "Q&A <now>".into(), mood: Mood::Resting, is_still: false, calls: true };
         let painter = SvgRenderer::new(Arc::new(()));
-        for (width, is_dark) in [(264, true), (60, false)] {
-            let svg = picture(&look, (width, 48), 1.5, is_dark, false).unwrap();
-            let image = paint_wide(&svg, (width, 48), &painter).unwrap();
-            assert_eq!(image.dimensions(), (width, 48));
-            assert!(image.get_pixel(width / 2, 4)[3] > 0 && image.get_pixel(0, 0)[3] < 40);
+        for (area, scale, is_dark) in [((264, 48), 1.5, true), ((60, 48), 1.5, false), ((176, 32), 1., true)] {
+            let image = paint_wide(&picture(&look, area, scale, is_dark, false), area, &painter).unwrap();
+            assert_eq!(image.dimensions(), area);
+            assert!(image.get_pixel(area.0 / 2, 4)[3] > 0 && image.get_pixel(0, 0)[3] < 40);
+
+            let place = IconPlace::on(area, scale);
+            let side = place.side as i32;
+            assert_eq!(place.top * 2 + side, area.1 as i32);
+            assert!(place.left >= 0 && place.top >= 0 && place.left + side <= area.0 as i32);
+            let icon = paint_wide(&still_icon(place).unwrap(), (place.side, place.side), &painter).unwrap();
+            assert!(icon.pixels().any(|pixel| pixel[3] == 255) && icon.get_pixel(0, 0)[3] == 0);
         }
     }
 }

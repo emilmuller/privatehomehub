@@ -318,7 +318,7 @@ impl RenderOnce for Door {
             .justify_center()
             .size(px(44.))
             .rounded_full()
-            .when(opens, |this| this.bg(c.accent).text_color(c.on_accent))
+            .when(opens, |this| this.bg(c.accent_ground).text_color(c.on_accent))
             .when(!opens, |this| this.bg(c.subtle_hover).text_color(c.text_secondary))
             .child(self.icon.size(px(20.)));
         let words = div()
@@ -475,7 +475,7 @@ impl RenderOnce for Launcher {
 
 /// How many new things there are, in a list.
 pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
-    number(count, style.colors.accent, style.colors.on_accent, style)
+    number(count, style.colors.accent_ground, style.colors.on_accent, style)
 }
 
 /// The same on the icon of an app, where it is red as everywhere else.

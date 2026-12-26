@@ -1,0 +1,32 @@
+[package]
+name = "hub-libraries"
+description = "Gets the JavaScript libraries that programs of the AI use, and puts them together so that a sealed page can load them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+aws-lc-rs.workspace = true
+blake3.workspace = true
+data-encoding.workspace = true
+flate2.workspace = true
+futures.workspace = true
+hub-sealed.workspace = true
+nodejs-semver.workspace = true
+reqwest = { workspace = true, features = ["rustls", "gzip", "system-proxy"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sqlx.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "process", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

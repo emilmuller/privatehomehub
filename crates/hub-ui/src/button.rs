@@ -396,7 +396,7 @@ fn surfaces(kind: Kind, is_disabled: bool, c: &Colors) -> [Surface; 2] {
         return [(if kind == Kind::Subtle { none } else { c.control_disabled }, none); 2];
     }
     match kind {
-        Kind::Primary => [(c.accent, none), (c.accent_hover, none)],
+        Kind::Primary => [(c.accent_ground, none), (c.accent_hover, none)],
         Kind::Standard => [(c.control, none), (c.control_hover, none)],
         Kind::Subtle => [(none, none), (c.subtle_hover, none)],
         Kind::Danger => [(c.control, none), (c.critical_background, none)],

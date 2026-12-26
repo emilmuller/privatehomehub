@@ -1,7 +1,12 @@
 //! Reads what a program returned, and says exactly what is wrong with it. The AI corrects itself with that.
 
+use std::collections::HashSet;
+
 use hub_design::compare;
-use hub_protocol::screens::{Look, Part};
+use hub_protocol::{
+    design::Node,
+    screens::{Look, OnDevice, Part},
+};
 use serde_json::Value;
 
 use crate::{
@@ -10,6 +15,8 @@ use crate::{
 };
 
 const LARGEST_DRAWING: usize = 200_000;
+/// Whatever is larger than this has a picture or a library written into it.
+const LARGEST_PAGE: usize = 1_500_000;
 
 pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError> {
     let mut looks = Vec::new();
@@ -22,7 +29,9 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
         if doubt {
             compare(&value["parts"], &serde_json::to_value(&look.parts).unwrap_or_default(), "", &mut doubts);
         }
+        let mut look = look;
         drawings(&look.parts)?;
+        programs(&mut look.parts)?;
         Ok(look)
     };
     let mut additions = Vec::new();
@@ -117,6 +126,49 @@ pub(crate) fn drawings(parts: &[Part]) -> std::result::Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Gives everything that runs on devices a name of its own.
+fn programs(parts: &mut [Part]) -> std::result::Result<(), String> {
+    let mut names = HashSet::new();
+    each_on_device(parts, &mut |program| {
+        if program.page.trim().is_empty() {
+            return Err("on_device: It needs a function or HTML, such as on_device(hub => { … })".into());
+        }
+        if program.page.len() > LARGEST_PAGE {
+            return Err("on_device: It is too large. Hand over what it shows as data, and import libraries".into());
+        }
+        let mut number = 1;
+        let given = std::mem::take(&mut program.id);
+        program.id.clone_from(&given);
+        while !names.insert(program.id.clone()) {
+            number += 1;
+            program.id = format!("{given}#{number}");
+        }
+        Ok(())
+    })
+}
+
+/// Visits everything that runs on devices, also in designs.
+pub fn each_on_device<E>(
+    parts: &mut [Part],
+    visit: &mut impl FnMut(&mut OnDevice) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    fn in_node<E>(
+        node: &mut Node,
+        visit: &mut impl FnMut(&mut OnDevice) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        if let Some(part) = &mut node.part {
+            each_on_device(std::slice::from_mut(part), visit)?;
+        }
+        node.inside.iter_mut().try_for_each(|node| in_node(node, visit))
+    }
+    parts.iter_mut().try_for_each(|part| match part {
+        Part::OnDevice(program) => visit(program),
+        Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => each_on_device(parts, visit),
+        Part::Design(node) => in_node(node, visit),
+        _ => Ok(()),
+    })
 }
 
 /// Where the smallest part is that cannot be read.
