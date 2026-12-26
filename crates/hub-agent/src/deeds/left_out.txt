@@ -226,6 +226,10 @@ GET /posts/{id}
 POST /calendars/{id}/share
 DELETE /shares/{area}/{item}/homes/{home}
 
+# With the tool use_to_dos
+GET /to-dos/lists/{id}
+GET /to-dos/{id}
+
 # With the tool whereabouts
 GET /chats/positions
 
@@ -379,6 +383,8 @@ DELETE /ai/queued/{id}
 POST /ai/sharing/check
 PUT /ai/sharing/check/{id}
 GET /ai/status
+POST /ai/sharing/check
+PUT /ai/sharing/check/{id}
 POST /ai/tidy
 GET /app/extra/{fingerprint}
 GET /app/package/{target}

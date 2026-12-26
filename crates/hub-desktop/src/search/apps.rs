@@ -5,11 +5,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Pixels, Role, SharedString, Stateful, Window, div, px};
 use hub_ui::{ActiveStyle, AppIcon, Icon, RightClickMenu, StyledText, high, icon_badge};
 
-use super::{APPS, BESIDE, Finder, SEARCH, WIDTH};
+use super::{APPS, BESIDE, Finder, WIDTH};
 use crate::{
     desk::{self, HOME},
     dock::{self, Entry, choices},
-    floating,
 };
 
 const PLATE: Pixels = px(44.);
@@ -46,7 +45,13 @@ pub(super) fn fit(widths: &[Pixels]) -> bool {
     widths.iter().map(|width| columns(*width)).sum::<usize>() <= APPS
 }
 
-pub(super) fn tile(entry: &Entry, is_chosen: bool, cx: &mut Context<Finder>) -> Stateful<Div> {
+/// `leave` makes room for what somebody chooses from the menu of the app.
+pub(super) fn tile(
+    entry: &Entry,
+    is_chosen: bool,
+    leave: fn(&mut Window, &mut App),
+    cx: &mut Context<Finder>,
+) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
     let label = match entry.waiting {
@@ -77,7 +82,7 @@ pub(super) fn tile(entry: &Entry, is_chosen: bool, cx: &mut Context<Finder>) -> 
                 let (options, choices) = choices(&key, cx);
                 (options, move |index: usize, window: &mut Window, cx: &mut App| {
                     if choices[index].leads_away() {
-                        floating::close(SEARCH, window, cx);
+                        leave(window, cx);
                     }
                     choices[index].take(cx);
                 })

@@ -352,6 +352,18 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("a sentence that someone wants to keep of them for years") {
         return Say { text: "yes", ..Say::default() };
     }
+    if is_told("Their home hub keeps a to-do list for each of them") {
+        // The same numbers as above. Bob takes the sledges up.
+        let new = question.split_once("<new>").map_or("", |(_, new)| new);
+        let said = new.lines().find(|line| line.contains("i'll do it tonight"));
+        let number = said.and_then(|line| line.split(' ').next()?.parse::<u32>().ok());
+        let today = jiff::ZonedDateTime::now().date();
+        let made = number.map(|number| format!("{number} | Bob Berg | {today} | Get the sledges from the cellar"));
+        return Say { made: made.unwrap_or_else(|| "none".into()), ..Say::default() };
+    }
+    if is_told("something that would go on the to-do list of one of the people") {
+        return Say { text: "yes", ..Say::default() };
+    }
     if is_told("You sort what is on a family's calendar") {
         return Say { made: day::natures(&question), ..Say::default() };
     }
