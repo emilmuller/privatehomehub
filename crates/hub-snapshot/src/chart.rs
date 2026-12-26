@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use hub_design::{number, steps};
+use hub_design::{number, slopes, steps};
 use hub_protocol::screens::{ChartKind, Color, Label, Series};
 use serde_json::{Value, json};
 
@@ -52,10 +52,15 @@ fn plot(kind: ChartKind, labels: &[Label], series: &[Series], unit: Option<&str>
         }
         let known: Vec<_> = one.values.iter().enumerate().map(|(label, value)| Some((label, (*value)?))).collect();
         for run in known.split(Option::is_none) {
-            let mut path = String::new();
-            for (label, value) in run.iter().flatten() {
-                let letter = if path.is_empty() { 'M' } else { 'L' };
-                let _ = write!(path, "{letter}{:.1} {:.1} ", slot * (*label as f64 + 0.5), down(*value));
+            let place = |(label, value): &(usize, f64)| ((slot * (*label as f64 + 0.5)) as f32, down(*value) as f32);
+            let points: Vec<_> = run.iter().flatten().map(place).collect();
+            let mut path = points.first().map(|(x, y)| format!("M{x:.1} {y:.1}")).unwrap_or_default();
+            for (pair, steep) in points.windows(2).zip(slopes(&points).windows(2)) {
+                let ((x, y), (to_x, to_y)) = (pair[0], pair[1]);
+                let third = (to_x - x) / 3.;
+                let (leaves, arrives) = (y + third * steep[0], to_y - third * steep[1]);
+                let _ =
+                    write!(path, " C{:.1} {leaves:.1} {:.1} {arrives:.1} {to_x:.1} {to_y:.1}", x + third, to_x - third);
             }
             let look = format!("stroke-{color}");
             shapes.push(shape("path", json!({ "d": path, "fill": "none", "stroke-width": 2.25, "class": look })));

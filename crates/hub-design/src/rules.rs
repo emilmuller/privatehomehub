@@ -20,10 +20,10 @@ pub fn is_large(size: f32, weight: u16) -> bool {
     size >= 24. || size >= 18. && weight >= 600
 }
 
-/// Whether the digits of these words are all as wide as each other. Those that change every second are. Large ones that
-/// stand still would only look as if there were gaps between them, whatever their design says.
+/// Whether the digits of these words are all as wide as each other. Those that change every second are. A time that
+/// changes every minute and large numbers would only look as if there were gaps in them, whatever their design says.
 pub fn has_even_digits(span: &Span, says_so: bool, size: f32, now: Timestamp) -> bool {
-    span.live.as_ref().is_some_and(|live| live.ticks(now)) || says_so && size < 18.
+    span.live.as_ref().map_or(says_so && size < 18., |live| live.ticks(now))
 }
 
 /// Whether an icon has one color, that of the words around it, instead of its own ones. It has where somebody chose a
@@ -142,6 +142,20 @@ pub fn steps(lowest: f64, highest: f64) -> Vec<f64> {
     (first..=last).map(|times| times as f64 * step).collect()
 }
 
+/// How steep a smooth line is at each of these points, which lie from left to right. It goes through all of them and
+/// never beyond them, so it shows no values that were not there, and it has no steps where the values change evenly.
+pub fn slopes(points: &[(f32, f32)]) -> Vec<f32> {
+    let steep = |pair: &[(f32, f32)]| (pair[1].1 - pair[0].1) / (pair[1].0 - pair[0].0).max(f32::EPSILON);
+    let between: Vec<f32> = points.windows(2).map(steep).collect();
+    let (Some(first), Some(last)) = (between.first(), between.last()) else { return vec![0.; points.len()] };
+    // The harmonic mean of both sides stays below three times either of them, which is as far as it may go.
+    let at = |sides: &[f32]| match sides {
+        [before, after] if before * after > 0. => 2. * before * after / (before + after),
+        _ => 0.,
+    };
+    std::iter::once(*first).chain(between.windows(2).map(at)).chain([*last]).collect()
+}
+
 impl Scheme {
     /// The colors of a fill, as they look on what is behind it.
     pub fn stops(&self, fill: &Fill, behind: &Surface) -> Vec<(Rgba, f32)> {
@@ -235,6 +249,14 @@ mod tests {
             let steps = steps(low, high);
             assert!(steps[0] <= low && steps[steps.len() - 1] >= high && steps.len() < 9, "{steps:?}");
         }
+    }
+
+    #[test]
+    fn a_line_through_even_values_is_straight() {
+        assert_eq!(slopes(&[(0., 4.), (1., 3.), (2., 2.), (3., 1.)]), [-1.; 4]);
+        // Level where it turns, so it stays between its values.
+        assert_eq!(slopes(&[(0., 0.), (1., 2.), (2., 0.)]), [2., 0., -2.]);
+        assert_eq!(slopes(&[(0., 1.)]), [0.]);
     }
 
     #[test]

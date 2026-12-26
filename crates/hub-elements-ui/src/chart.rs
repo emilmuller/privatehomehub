@@ -9,7 +9,7 @@ use gpui_kit::{
     Window, canvas, div, fill, linear_color_stop, linear_gradient, point, px, relative, size,
 };
 use hub_client::protocol::screens::{ChartKind, Label, Series};
-use hub_design::{number, steps};
+use hub_design::{number, slopes, steps};
 use hub_ui::{Style, StyledText, motion::settle};
 
 use crate::paint;
@@ -286,11 +286,13 @@ fn curves(
     }
 }
 
-/// A smooth line that goes through all points and never beyond them, so it shows no values that were not there.
+/// Draws on from the first of the points to the last, see [`slopes`].
 fn follow(path: &mut PathBuilder, points: &[Point<Pixels>]) {
-    for pair in points.windows(2) {
-        let half = (pair[1].x - pair[0].x) / 2.;
-        path.cubic_bezier_to(pair[1], point(pair[0].x + half, pair[0].y), point(pair[1].x - half, pair[1].y));
+    let steep = slopes(&points.iter().map(|at| (at.x.as_f32(), at.y.as_f32())).collect::<Vec<_>>());
+    for (pair, steep) in points.windows(2).zip(steep.windows(2)) {
+        let third = (pair[1].x - pair[0].x) / 3.;
+        let (leaves, arrives) = (point(third, third * steep[0]), point(third, third * steep[1]));
+        path.cubic_bezier_to(pair[1], pair[0] + leaves, pair[1] - arrives);
     }
 }
 
