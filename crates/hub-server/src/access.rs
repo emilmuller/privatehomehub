@@ -8,7 +8,7 @@ use hub_changes::Viewer;
 use hub_index::{HomeSource, Key, Reader, Thing};
 use hub_protocol::{
     Audience,
-    access::{Access, Added, AppMay, AssistantMay, Kept, KeptIn, SeenElsewhere, SharedAs, Standing, Through},
+    access::{Access, Added, AppMay, AssistantMay, Kept, KeptIn, SeenElsewhere, SharedAs, Standing, Through, Unasked},
     apps::{self, ConnectedApp},
     homes::{FILES, Sharing},
     search::Named,
@@ -114,6 +114,10 @@ async fn access(State(app): State<App>, me: SignedIn, Json(which): Json<Named>) 
         true => Some(AssistantMay {
             can_read,
             sent_to: app.agents.sends_to(me.user_id, me.person_id).await.map_err(ApiError::internal)?,
+            unasked: match which.source == FILES && thing.kind == "photo" {
+                true => Some(unasked(&app, &me, audience).await),
+                false => None,
+            },
         }),
         false => None,
     };
@@ -137,6 +141,19 @@ async fn access(State(app): State<App>, me: SignedIn, Json(which): Json<Named>) 
         apps,
         kept: Kept { place, backups },
     }))
+}
+
+/// Whether the AI looks at photos that these people can see, which it does to put them in order.
+async fn unasked(app: &App, me: &SignedIn, audience: Audience) -> Unasked {
+    let whose = match audience {
+        Audience::Home => (None, None),
+        Audience::Circle(circle) => (Some(circle), None),
+        Audience::Private => (Some(me.user_id), Some((me.user_id, me.person_id))),
+    };
+    match app.agents.looks_at_photos(whose).await {
+        Some((model, _)) => Unasked::On(model),
+        None => Unasked::Off,
+    }
 }
 
 /// Whether an app of theirs can read something of this kind.

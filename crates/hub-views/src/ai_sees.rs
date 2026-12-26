@@ -127,7 +127,7 @@ fn costs<'a>(one: &'a AiMaySee, these: &[&AiMaySee]) -> Option<Costs<'a>> {
 }
 
 /// Who runs it, unless its name says so.
-fn with_provider(model: &AiChoice) -> String {
+pub fn with_provider(model: &AiChoice) -> String {
     match model.name.contains(&model.provider) {
         true => model.name.clone(),
         false => format!("{} from {}", model.name, model.provider),

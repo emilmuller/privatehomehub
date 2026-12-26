@@ -4,12 +4,13 @@ use hub_protocol::{
     activity::ModelRequest,
     ai::{
         AiEffort, AiEvent, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer,
-        AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort, ChooseForUse, ChooseModel,
-        Content, Conversation, ConversationChange, ConversationDetails, FirstWords, Helper, HouseholdAutonomy, Ideas,
-        InView, LetAiSee, LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission,
-        Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
+        Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort, ChooseForUse,
+        ChooseLevel, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails, FirstWords, Helper,
+        HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask,
+        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
+        SkillVersion, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
-        handling::{Handled, Handling, SetHandling},
+        handling::{Handled, Handling},
     },
     changes::DeletedBy,
     data::ChatCopy,
@@ -348,10 +349,6 @@ impl Ai {
         read(session.send(Method::GET, "/ai/handling", |request| request.query(&topic)).await?).await
     }
 
-    pub async fn turn_handling(&self, topic: &Topic, is_on: bool) -> Result<Handling, Error> {
-        self.with(Method::PUT, "/handling", &SetHandling { topic: topic.clone(), is_on }).await
-    }
-
     /// What the AI did about one thing that came in, such as a conversation by mail.
     pub async fn handled(&self, thing: &Thing) -> Result<Vec<Handled>, Error> {
         let kind = serde_json::to_value(thing.kind).unwrap_or_default();
@@ -366,6 +363,11 @@ impl Ai {
     /// How much the AI does without being asked in this person's own things.
     pub async fn choose_autonomy(&self, settings: &AutonomySettings) -> Result<(), Error> {
         self.with(Method::PUT, "/autonomy", settings).await
+    }
+
+    /// The same in one place, such as a mailbox. With no level it is as in everything.
+    pub async fn choose_level(&self, topic: Topic, level: Option<Autonomy>) -> Result<(), Error> {
+        self.with(Method::PUT, "/autonomy/area", &ChooseLevel { topic, level }).await
     }
 
     /// What the owner decides about that for everyone.

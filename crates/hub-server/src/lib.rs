@@ -36,7 +36,13 @@ mod throttle;
 mod trial;
 mod wiki_data;
 
-use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    io,
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
@@ -71,7 +77,7 @@ use hub_plugins::Plugins;
 use hub_posts::Posts;
 use hub_protocol::{
     Audience, HubKey, HubLink, RestorePoint, RestorePointReason,
-    ai::Absence,
+    ai::{Absence, Autonomy},
     normalize_username,
     notices::{Thing, ThingKind},
     wiki::Topic,
@@ -295,6 +301,8 @@ impl Hub {
         // The parts that notice something are added below, once they are there.
         let notices = Notices::new(databases.private_homes.clone(), live.clone());
         let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
+        // Mail reads what is new with the help of the assistant, so it comes later.
+        let mail_there: Arc<OnceLock<Mail>> = Arc::default();
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             era: era.clone(),
@@ -314,6 +322,14 @@ impl Hub {
             has_mail: {
                 let accounts = outside_accounts.clone();
                 Box::new(move |user| hub_mail::is_used_by(&accounts, user))
+            },
+            on_levels: {
+                let mail = mail_there.clone();
+                Box::new(move |user| {
+                    if let Some(mail) = mail.get() {
+                        mail.levels_changed(user);
+                    }
+                })
             },
             devices: {
                 let vault = databases.vault.clone();
@@ -420,6 +436,10 @@ impl Hub {
             journal: journal.clone(),
             contacts: contacts.clone(),
             to_dos: to_dos.clone(),
+            has_ai: Box::new({
+                let agents = agents.clone();
+                move || agents.is_ready()
+            }),
             sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
             tasks: tasks(agents.clone(), databases.vault.clone()),
@@ -431,6 +451,7 @@ impl Hub {
             }),
             pretend: config.mail_service.clone(),
         })?;
+        let _ = mail_there.set(mail.clone());
         wikis.add_topics(Arc::new(mail.clone()));
         wikis.show_data(Arc::new(wiki_data::OnPages(screens.clone())));
         let posts = Posts::open(hub_posts::Setup {
@@ -948,6 +969,13 @@ impl MailHandler {
 }
 
 impl hub_mail::Handler for MailHandler {
+    fn autonomy(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<Autonomy>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            self.agents.autonomy(user, person, &Topic::mail_account(mailbox)).await
+        })
+    }
+
     fn since(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Timestamp>>> {
         Box::pin(async move {
             let (user, person) = self.owner(user).await?;
@@ -962,6 +990,8 @@ impl hub_mail::Handler for MailHandler {
                 id: mail.mail,
                 thing: Thing { kind: ThingKind::Mail, id: mail.thread.to_string() },
                 from: mail.from,
+                address: mail.address,
+                written_by: mail.written_by,
                 title: mail.subject,
                 text: mail.text,
                 facts: mail.facts,

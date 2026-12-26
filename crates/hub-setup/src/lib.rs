@@ -168,6 +168,8 @@ pub enum Error {
     /// The hub is there, and says itself why it does not run.
     #[error("{0}")]
     Hub(String),
+    #[error("the hub stopped without an error message")]
+    Silent,
     #[error(transparent)]
     Release(#[from] hub_release::Error),
     #[error("the connection was lost: {0}")]

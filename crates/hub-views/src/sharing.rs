@@ -1,8 +1,9 @@
 //! Who can see something: what other homes can do with it, and what people should know before they share it. Who at home
 //! can see it is in [`who`](crate::who).
 
-use hub_protocol::homes::{
-    ALBUMS, Access, CALENDARS, CONTACTS, FILES, HomeState, OtherHome, SCREENS, Sharing, THINGS, WIKI,
+use hub_protocol::{
+    access::{AboutToShare, Reach},
+    homes::{ALBUMS, Access, CALENDARS, CONTACTS, FILES, HomeState, OtherHome, SCREENS, Sharing, THINGS, WIKI},
 };
 
 /// What another home can do, such as `Can view`.
@@ -24,7 +25,7 @@ pub fn access_means(access: Access) -> &'static str {
 }
 
 /// What people should know before they share something of this part of the hub with another home.
-pub fn before_sharing(area: &str) -> &'static str {
+pub fn what_comes_along(area: &str) -> &'static str {
     match area {
         CALENDARS => "They also see events you add later.",
         ALBUMS => {
@@ -39,6 +40,28 @@ pub fn before_sharing(area: &str) -> &'static str {
             "They see the page as it is and as it changes. Events, photos, files and devices on it aren't shared."
         }
         _ => "They also see what you add later.",
+    }
+}
+
+/// What the assistant hears of something in this part of the hub before others see it. `items` are the ids of all that is
+/// shared at once.
+pub fn about_to_share<'a>(area: &str, name: &str, items: impl Iterator<Item = &'a str>, reach: Reach) -> AboutToShare {
+    let kind = match area {
+        CALENDARS => "calendar",
+        ALBUMS => "album",
+        FILES => "file",
+        CONTACTS => "contact",
+        SCREENS | WIKI => "page",
+        _ => "list",
+    };
+    AboutToShare {
+        kind: kind.into(),
+        text: name.into(),
+        files: items.filter(|_| area == FILES).filter_map(|item| item.parse().ok()).collect(),
+        reach,
+        for_some: true,
+        for_nobody: true,
+        instead: Vec::new(),
     }
 }
 

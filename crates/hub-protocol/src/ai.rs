@@ -28,6 +28,7 @@ use crate::{
     known_look::from_elsewhere,
     notices::{Notice, Thing},
     screens::Look,
+    wiki::Topic,
 };
 
 /// Whether the AI can be used, and what this person may choose from.
@@ -505,7 +506,8 @@ pub enum ConversationKind {
     Idea,
 }
 
-/// How much the AI does that nobody has asked for.
+/// How much the AI does that nobody has asked for. The same four words stand everywhere where people decide that, and each
+/// place says what they mean there.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Autonomy {
@@ -520,6 +522,25 @@ pub enum Autonomy {
     WorksFreely,
 }
 
+impl Autonomy {
+    pub const ALL: [Self; 4] = [Self::OnlyWhenAsked, Self::Suggests, Self::HelpsOut, Self::WorksFreely];
+
+    /// What people call it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OnlyWhenAsked => "Only when asked",
+            Self::Suggests => "Suggests",
+            Self::HelpsOut => "Helps out",
+            Self::WorksFreely => "Works freely",
+        }
+    }
+
+    /// Whether it changes something by itself.
+    pub fn acts(self) -> bool {
+        self >= Self::HelpsOut
+    }
+}
+
 /// What the AI can change without being asked, once it does more than suggest. All of it can be undone, apart from what
 /// it has said to someone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -528,7 +549,7 @@ pub enum Area {
     /// Events, lists and everything else that people keep track of.
     Plans,
     Files,
-    /// Where it is, and drafts. Without being asked it never sends one.
+    /// Where it is, and drafts. Without being asked it never sends one. Each mailbox can have a level of its own.
     Mail,
     /// Questions to people at home, when nobody else knows. What it has to tell them stands in its report.
     Messages,
@@ -536,18 +557,77 @@ pub enum Area {
 }
 
 impl Area {
-    /// In somebody's own things.
-    pub const OF_A_PERSON: [Self; 3] = [Self::Plans, Self::Files, Self::Mail];
+    /// In somebody's own things, besides mail.
+    pub const OF_A_PERSON: [Self; 2] = [Self::Plans, Self::Files];
     /// In what everyone at home shares.
     pub const OF_THE_HOUSEHOLD: [Self; 4] = [Self::Plans, Self::Files, Self::Messages, Self::Devices];
+
+    /// What people call it, where they choose how much the AI does there.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plans => "Calendars and lists",
+            Self::Files => "Files and albums",
+            Self::Mail => "Email",
+            Self::Messages => "Questions to people at home",
+            Self::Devices => "Lights and devices",
+        }
+    }
+
+    pub fn topic(self) -> Topic {
+        Topic::all(match self {
+            Self::Plans => "plans",
+            Self::Files => "files",
+            Self::Mail => "mail",
+            Self::Messages => "messages",
+            Self::Devices => "devices",
+        })
+    }
 }
 
+/// How much the AI does by itself, in everything and in some of it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutonomySettings {
+    /// Wherever people have not chosen another one.
     pub level: Autonomy,
-    /// Where it asks first, whatever the level is.
-    #[serde(default)]
-    pub asks: Vec<Area>,
+    /// Where they want more or less of it, such as in their files or in one mailbox.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub areas: BTreeMap<Topic, Autonomy>,
+}
+
+impl AutonomySettings {
+    /// What counts there: the level of this one, of what it is a part of, or the one for everything.
+    pub fn of(&self, topic: &Topic) -> Autonomy {
+        let own = topic.with_all_above().into_iter().rev().find_map(|topic| self.areas.get(&topic).copied());
+        own.unwrap_or(self.level)
+    }
+
+    /// The highest level that there is anywhere.
+    pub fn highest(&self) -> Autonomy {
+        self.areas.values().copied().fold(self.level, Autonomy::max)
+    }
+
+    /// With none, it is as in everything from now on.
+    pub fn choose(&mut self, topic: Topic, level: Option<Autonomy>) {
+        match level {
+            Some(level) => _ = self.areas.insert(topic, level),
+            None => _ = self.areas.remove(&topic),
+        }
+    }
+
+    /// As far as somebody allows it who may allow less.
+    pub fn at_most(mut self, most: Autonomy) -> Self {
+        self.level = self.level.min(most);
+        self.areas.values_mut().for_each(|level| *level = (*level).min(most));
+        self
+    }
+}
+
+/// How much the AI does by itself in one place, such as a mailbox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChooseLevel {
+    pub topic: Topic,
+    /// None if it is as in everything.
+    pub level: Option<Autonomy>,
 }
 
 /// What the owner decides for everyone.
@@ -947,6 +1027,27 @@ pub struct Entry {
     pub body: EntryBody,
 }
 
+/// What the work of a helper changed outside of its conversation.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effects {
+    /// What left the home.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sent: Vec<Sent>,
+    /// The [`Change`](crate::changes::Change) that it may have made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deed: Option<Uuid>,
+    /// What it saved, changed or deleted in the hub, and who could see that right afterwards.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub saved: Vec<Saved>,
+}
+
+impl Effects {
+    pub fn is_empty(&self) -> bool {
+        self.sent.is_empty() && self.deed.is_none() && self.saved.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EntryBody {
@@ -959,6 +1060,9 @@ pub enum EntryBody {
         /// What a helper found out, which is long and first of all for the AI.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         report: Option<String>,
+        /// What that helper did.
+        #[serde(default, skip_serializing_if = "Effects::is_empty")]
+        effects: Effects,
     },
     Ai {
         parts: Vec<AiPart>,

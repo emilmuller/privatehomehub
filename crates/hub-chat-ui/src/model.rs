@@ -9,10 +9,7 @@ use hub_client::{
     protocol::ai::{AiChoice, AiEffort},
 };
 use hub_ui::{Button, Icon, Kind, Picked, Tools, menu};
-use hub_views::{
-    conversations::model_in_use,
-    models::{self, EFFORTS, sources::OWN_COMPUTER, where_it_runs},
-};
+use hub_views::models::{self, EFFORTS, sources::OWN_COMPUTER, where_it_runs, with_effort};
 
 use crate::{
     assistant::Assistant,
@@ -72,6 +69,20 @@ pub fn where_it_goes(what: &str, cx: &mut App) -> String {
     models::where_it_goes(what, status.map(|status| status.sends_to.as_slice()))
 }
 
+/// The model of a chat that has one of its own, such as that of a helper. What somebody chooses for themselves changes
+/// nothing there.
+pub fn of_its_own(name: Option<&String>, effort: Option<AiEffort>, cx: &mut App) -> Option<Button> {
+    if name.is_none() && effort.is_none() {
+        return None;
+    }
+    let listening = Assistant::listening(cx);
+    let status = listening.read(cx).status()?;
+    let name = name.or(status.model.as_ref())?;
+    let choice = status.models.iter().find(|one| one.name == *name)?;
+    let shown = with_effort(&choice.name, effort.unwrap_or(status.effort));
+    Some(Button::new("own-model", shown).icon(icon(choice)).kind(Kind::Subtle).hint(where_it_runs(choice)))
+}
+
 impl Render for ModelInUse {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let listening = Assistant::listening(cx);
@@ -99,8 +110,8 @@ impl Render for ModelInUse {
         }
         options.push(Picked::from("Manage models").icon(Icon::Chip).divided());
         let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
-        let name = model_in_use(status).unwrap_or_default();
-        let trigger = Button::new("model", name).icon(icon).kind(Kind::Subtle).opens_menu();
+        let trigger =
+            Button::new("model", with_effort(&now.name, status.effort)).icon(icon).kind(Kind::Subtle).opens_menu();
         let trigger = match &self.trouble {
             Some(trouble) => trigger.hint(trouble.clone()),
             None => trigger,

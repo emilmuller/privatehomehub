@@ -4,14 +4,13 @@
 use std::collections::HashSet;
 
 use hub_protocol::{
-    ai::{AiEffort, AiStatus, Conversation, ConversationKind, ConversationState, Freedom, Notification},
+    ai::{Autonomy, Conversation, ConversationKind, ConversationState, Freedom, Notification},
     changes::Change,
     projects::Project,
 };
+use hub_words::many;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
-
-use crate::models::effort_name;
 
 /// Somebody who has read something may want to see it once more for so long.
 const LATELY: SignedDuration = SignedDuration::from_hours(12);
@@ -156,44 +155,53 @@ pub fn put(all: &mut Vec<Conversation>, conversation: Conversation) -> bool {
     is_done
 }
 
-/// What the assistant did in a step or a chat that can go back, and whether all of it has.
-pub fn undoable(changes: &[Change]) -> Option<(Vec<Uuid>, bool)> {
-    let changes = changes.iter().filter(|change| change.can_undo);
-    let (undone, there): (Vec<_>, Vec<_>) = changes.partition(|change| change.undone.is_some());
-    let ids = |all: Vec<&Change>| all.into_iter().map(|change| change.id).collect::<Vec<_>>();
-    match (there.is_empty(), undone.is_empty()) {
-        (true, true) => None,
-        (true, false) => Some((ids(undone), true)),
-        (false, _) => Some((ids(there), false)),
-    }
+/// How all that the assistant changed for an answer goes back, or is done again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WayBack {
+    /// In this order, because an earlier change may be about the same things.
+    pub changes: Vec<Uuid>,
+    /// Everything is undone, so it only can be done again.
+    pub is_undone: bool,
+    /// Such as `Undo 3 changes`.
+    pub words: String,
 }
 
-/// The model that answers and how hard it thinks, such as `Claude Opus 5, high`. The usual effort goes without saying.
-pub fn model_in_use(status: &AiStatus) -> Option<String> {
-    let model = status.models.iter().find(|one| Some(&one.name) == status.model.as_ref())?;
-    Some(match status.effort {
-        AiEffort::Medium => model.name.clone(),
-        effort => format!("{}, {}", model.name, effort_name(effort)),
-    })
+impl WayBack {
+    /// `changes` come with the last one first. Nothing if none of them can go back.
+    pub fn of(changes: &[Change]) -> Option<Self> {
+        let changes = changes.iter().filter(|change| change.can_undo);
+        let (undone, done): (Vec<_>, Vec<_>) = changes.partition(|change| change.undone.is_some());
+        let is_undone = done.is_empty();
+        let changes = if is_undone { undone } else { done };
+        let does = if is_undone { "Redo" } else { "Undo" };
+        let words = match changes.iter().map(|change| change.things.len() + change.more).sum() {
+            0 => return None,
+            1 => does.into(),
+            count => format!("{does} {}", many(count, "change", "changes")),
+        };
+        Some(Self { changes: changes.iter().map(|change| change.id).collect(), is_undone, words })
+    }
 }
 
 /// How freely the assistant works in a folder of a computer, from the least on.
 pub const FREEDOMS: [Freedom; 4] = [Freedom::Look, Freedom::Ask, Freedom::Files, Freedom::Everything];
 
-/// What that is called, and what it means. In a sandbox, a command can do no more than change files, so it needs no
+/// What that is called, in the words that say how much it does everywhere else, and what it means. In a sandbox, a command can do no more than change files, so it needs no
 /// question of its own there.
 pub fn freedom_in_words(freedom: Freedom, has_sandbox: bool) -> (&'static str, &'static str) {
     match freedom {
         Freedom::Look => ("Read only", "Reads files and makes a plan, but changes nothing"),
-        Freedom::Ask => ("Ask before changes", "Asks before each change and each command"),
+        Freedom::Ask => (Autonomy::Suggests.name(), "Asks before each change and each command"),
         Freedom::Files if has_sandbox => {
-            ("Edit and run", "Edits files and runs commands in a sandbox, asks if it needs more access")
+            (Autonomy::HelpsOut.name(), "Edits files and runs commands in a sandbox, asks if it needs more access")
         }
-        Freedom::Files => ("Edit files", "Edits files without asking, asks before running commands"),
+        Freedom::Files => (Autonomy::HelpsOut.name(), "Edits files without asking, asks before running commands"),
         Freedom::Everything if has_sandbox => {
-            ("Full access", "Runs commands without a sandbox, asks before leaving this folder")
+            (Autonomy::WorksFreely.name(), "Runs commands without a sandbox, asks before leaving this folder")
         }
-        Freedom::Everything => ("Full access", "Edits files and runs commands, asks before leaving this folder"),
+        Freedom::Everything => {
+            (Autonomy::WorksFreely.name(), "Edits files and runs commands, asks before leaving this folder")
+        }
     }
 }
 
