@@ -53,3 +53,38 @@ button: 1339-1444 Messages - 1 running window (Window: 0x70302)
 5768 362x172 at 1548,564 [GpuiFast::Window] For you
 3336 1920x1080 at 0,0 [Progman] Program Manager
 --- and after Explorer has started again
+closed: 
+field: 1532 1040 1708 1072
+476-521 Start (StartButton)
+523-743 Search (SearchButton)
+745-789 Task View (TaskViewButton)
+789-833 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+833-877 Microsoft Edge pinned (Appid: MSEdge)
+877-982 Messages - 1 running window (Window: 0x70302)
+982-1149 Performance Options - 1 running window (Window: 0x20036)
+1149-1329 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 1 running window (Window: 0x20176)
+1329-1444 Pick an app - 1 running window (Window: 0x10354)
+1718-1750 Show Hidden Icons (SystemTrayIcon)
+1750-1778 Network Network
+Internet access
+
+Connecting to Ethernet... (SystemTrayIcon)
+1778-1806 Volume No audio device is installed (SystemTrayIcon)
+1806-1880 Clock 4:55 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1880-1908 Notifications 3 new notifications (Do not disturb on) (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
+button: 877-982 Messages - 1 running window (Window: 0x70302)
+--- from the pin after that
+10348 1920x48 at 0,1032 [Shell_TrayWnd] 
+5768 996x728 at 924,8 [GpuiFast::Window] Messages   <- in front
+10348 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1188 346x267 at 104,73 [#32770] Performance Options
+4092 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+10188 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+5768 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+5768 362x172 at 1548,200 [GpuiFast::Window] Weather
+5768 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5768 362x172 at 1548,564 [GpuiFast::Window] For you
+10348 1920x1080 at 0,0 [Progman] Program Manager
+closed: 
