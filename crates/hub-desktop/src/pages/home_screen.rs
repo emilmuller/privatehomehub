@@ -2,17 +2,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Part, Section, go_to};
 use hub_client::protocol::front::{ChosenBy, HomeKind, HomeThing, Wish};
+use hub_day_ui::{Front, why};
 use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Button, Card, Icon, Segmented, StyledText, heading, on_desktop, on_off, page, row, switch};
 use hub_widgets_ui::WIDGETS;
 
 use uuid::Uuid;
 
-use crate::{
-    desk,
-    home::front::{Front, why},
-    look,
-};
+use crate::{desk, look};
 
 pub const HOME_SCREEN: Section = Section::new("home-screen", "Home screen", Icon::Home, |window, cx| {
     cx.new(|cx| HomeScreenPage::new(window, cx)).into()

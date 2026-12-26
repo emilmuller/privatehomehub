@@ -2,9 +2,11 @@
 //!
 //! [`widgets`] knows which ones somebody has on this computer and opens a window for each. [`places`] works out where they
 //! can be, [`kinds`] is what they can show, and [`face`] draws that with what the other parts of the app bring.
+//! What [`for_you`] shows is chosen by the hub.
 //! [`gallery`] is the window to choose them, and [`samples`] shows somebody what there is.
 
 mod face;
+mod for_you;
 mod gallery;
 mod kinds;
 mod places;

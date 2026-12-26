@@ -20,9 +20,7 @@ use hub_ui::{close_dialogs, on_desktop, scroll_to_place};
 use crate::{
     NAME, as_apps, assistant_panel, at_taskbar,
     desktop::{self, Desktop},
-    floating, handing,
-    home::front::opened,
-    look, menus,
+    floating, handing, look, menus,
     pages::CUSTOMIZE,
     quick_add,
     remember::{self, Known, Person, WayIn},
@@ -342,7 +340,7 @@ pub fn open(key: &str, cx: &mut App) {
     if let Some(section) = section(key).filter(|section| section.setting || section.within.is_some()) {
         go(Goal::Section(section.id), None, cx);
     } else if let Some(thing) = thing(key, cx) {
-        opened(key, cx);
+        hub_day_ui::opened(key, cx);
         show(thing, cx);
     } else {
         open_hub(cx);
@@ -387,7 +385,7 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
         }
     };
     if let Some(thing) = thing {
-        opened(&thing.key, cx);
+        hub_day_ui::opened(&thing.key, cx);
         show_and(thing, then, cx);
     }
 }

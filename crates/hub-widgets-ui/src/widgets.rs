@@ -118,10 +118,8 @@ impl Widgets {
             arranging: None,
         };
         if kept.is_none() {
-            for (kind, extent) in
-                [(Kind::Events, Extent::Medium), (Kind::Weather, Extent::Medium), (Kind::Attention, Extent::Medium)]
-            {
-                this.put(kind, extent, cx);
+            for kind in [Kind::Events, Kind::Weather, Kind::Attention, Kind::ForYou] {
+                this.put(kind, Extent::Medium, cx);
             }
             this.save(cx);
         }
@@ -150,6 +148,11 @@ impl Widgets {
         self.changed(cx);
     }
 
+    /// Whether what this shows is on the desktop anyway, in any size.
+    pub fn shows(&self, kind: Kind) -> bool {
+        self.all.iter().any(|placed| placed.kind == kind)
+    }
+
     pub fn has(&self, kind: Kind, extent: Extent) -> Option<Uuid> {
         self.all.iter().find(|placed| placed.kind == kind && placed.extent == extent).map(|placed| placed.id)
     }
@@ -164,11 +167,10 @@ impl Widgets {
 
     /// Puts one of this kind on the desktop if there is none, whatever its size.
     pub fn have(&mut self, kind: Kind, cx: &mut Context<Self>) {
-        if self.is_off || self.all.iter().all(|placed| placed.kind != kind) {
-            match self.all.iter().any(|placed| placed.kind == kind) {
-                true => self.turn(true, cx),
-                false => self.add(kind, kind.extents()[0], cx),
-            }
+        match self.shows(kind) {
+            false => self.add(kind, kind.extents()[0], cx),
+            true if self.is_off => self.turn(true, cx),
+            true => {}
         }
     }
 
