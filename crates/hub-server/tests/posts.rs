@@ -3,7 +3,7 @@
 mod common;
 
 use common::{
-    TestHub, family, form,
+    TestHub, family, family_with_leo, form,
     friends::{Friends, friends, is_here, until, upload},
     hears, refusal,
 };
@@ -22,7 +22,13 @@ const PHOTO: &[u8] = include_bytes!("../../hub-media/tests/samples/placed.jpg");
 const VIDEO: &[u8] = include_bytes!("../../hub-media/tests/samples/placed.mov");
 
 fn new(text: &str, photos: &[Uuid], homes: &[Uuid]) -> NewPost {
-    NewPost { id: Some(Uuid::now_v7()), text: text.into(), photos: photos.into(), homes: homes.into(), at: None }
+    NewPost {
+        id: Some(Uuid::now_v7()),
+        text: text.into(),
+        photos: photos.into(),
+        homes: homes.into(),
+        ..NewPost::default()
+    }
 }
 
 /// The posts that somebody finds, each with the part that fits.
@@ -179,6 +185,88 @@ async fn posts_at_home() {
 
 fn note(post: &Post) -> &Note {
     post.note.as_ref().unwrap()
+}
+
+#[tokio::test]
+async fn a_post_for_a_group_is_for_nobody_else() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let mut people = Vec::new();
+    for session in [&emil, &anna] {
+        people.push(session.me().await.unwrap().person.id);
+    }
+    let parents = Audience::Circle(emil.add_group("Parents".into(), people).await.unwrap().id);
+    for session in [&emil, &anna, &leo] {
+        session.posts(20).await.unwrap();
+    }
+    let start = leo.said_since(Topics::Posts, None).await.unwrap().now;
+
+    // Its photo is for the group from then on, as one in a post for everybody would be for everybody.
+    let photo = upload(&emil, Audience::Private, "present.jpg", PHOTO).await;
+    let secret = NewPost { audience: parents, ..new("The quokka is a present for Leo", &[photo.id], &[]) };
+    // Nobody can write to a group that they are not in, or hear from the answer that there is one.
+    assert_eq!(refusal(leo.write_post(&new_for(parents)).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(
+        refusal(leo.write_post(&new_for(Audience::Circle(Uuid::now_v7()))).await.unwrap_err()),
+        ProblemCode::NotFound
+    );
+    assert_eq!(refusal(emil.write_post(&new_for(Audience::Private)).await.unwrap_err()), ProblemCode::BadRequest);
+    let post = emil.write_post(&secret).await.unwrap();
+    let everyone = emil.write_post(&new("Dinner is ready", &[], &[])).await.unwrap();
+    assert_eq!((post.audience, everyone.audience), (parents, Audience::Home));
+    assert_eq!(emil.file(photo.id).await.unwrap().space, parents);
+
+    let about = Topic::Post(post.id);
+    emil.add_comment(about, "Hide the quokka well").await.unwrap();
+    let seen = anna.posts(20).await.unwrap();
+    assert_eq!((texts(&seen.posts), seen.unseen), (vec!["Dinner is ready", "The quokka is a present for Leo"], 2));
+    assert_eq!(anna.one_post(post.id).await.unwrap().audience, parents);
+    until("the photo for Anna", || async { anna.preview(photo.id, PreviewSize::Small).await.ok() }).await;
+    until("Anna finds it", || async { find(&anna, "quokka").await.into_iter().next() }).await;
+
+    // For Leo it isn't there, whichever way they ask.
+    let seen = leo.posts(20).await.unwrap();
+    assert_eq!((texts(&seen.posts), seen.unseen), (vec!["Dinner is ready"], 1));
+    assert_eq!(refusal(leo.one_post(post.id).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(leo.add_comment(about, "?").await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(leo.set_heart(about, true).await.unwrap_err()), ProblemCode::NotFound);
+    assert!(leo.said_since(Topics::Posts, Some(start)).await.unwrap().said.is_empty());
+    assert!(leo.file(photo.id).await.is_err() && leo.preview(photo.id, PreviewSize::Small).await.is_err());
+    assert!(find(&leo, "quokka").await.is_empty());
+    let standing = leo.standing(&[Named::post(post.id)]).await.unwrap_or_default();
+    assert!(standing.iter().all(|standing| standing.homes.is_empty()));
+    let mut home = hub.home().await;
+    let named: i64 = sqlx::query_scalar("select count(*) from entities where name like '%quokka%'")
+        .fetch_one(&mut home)
+        .await
+        .unwrap();
+    assert_eq!(named, 0, "the database of everyone at home doesn't know it");
+
+    // Everybody at home sees the wall.
+    assert_eq!(refusal(emil.put_on_wall(post.id).await.unwrap_err()), ProblemCode::NotAllowed);
+
+    // Nobody but its author decides who sees it, and then everything about it follows.
+    let for_all = ChangePost { audience: Some(Audience::Home), ..ChangePost::default() };
+    assert!(anna.change_post(post.id, &for_all).await.is_err());
+    assert!(leo.change_post(post.id, &for_all).await.is_err());
+    assert_eq!(emil.change_post(post.id, &for_all).await.unwrap().audience, Audience::Home);
+    assert_eq!(said(&leo.one_post(post.id).await.unwrap()), ["Hide the quokka well"]);
+    assert_eq!(leo.file(photo.id).await.unwrap().space, Audience::Home);
+    until("Leo finds it", || async { find(&leo, "quokka").await.into_iter().next() }).await;
+
+    let for_parents = ChangePost { audience: Some(parents), ..ChangePost::default() };
+    emil.change_post(everyone.id, &for_parents).await.unwrap();
+    assert_eq!(refusal(leo.one_post(everyone.id).await.unwrap_err()), ProblemCode::NotFound);
+    until("Leo doesn't find it anymore", || async { find(&leo, "dinner").await.is_empty().then_some(()) }).await;
+    until("Anna still finds it", || async { find(&anna, "dinner").await.into_iter().next() }).await;
+
+    // Deleted things of a group stay with the group as well.
+    emil.delete_post(everyone.id).await.unwrap();
+    assert!(anna.posts(20).await.unwrap().posts.iter().all(|post| post.id != everyone.id));
+}
+
+fn new_for(audience: Audience) -> NewPost {
+    NewPost { audience, ..new("Hello", &[], &[]) }
 }
 
 #[tokio::test]

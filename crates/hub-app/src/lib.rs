@@ -123,7 +123,9 @@ pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation, your};
-pub use saved_places::{SavedPicked, SavedPlaces, icon_of, says_nothing};
+pub use saved_places::{
+    PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, places_in, says_nothing, show_in, undo_show_in,
+};
 pub use section::{
     AI_MODELS, ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
     OWN_MODELS_BY_TASK, PEOPLE, Part, Section, access_rows, app_settings, go_to, go_to_and, go_to_part, go_to_screen,
@@ -137,7 +139,7 @@ pub use to_dos::{
 };
 pub use told::Told;
 pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
-pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to};
+pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,

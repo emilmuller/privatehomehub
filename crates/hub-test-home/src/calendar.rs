@@ -3,7 +3,7 @@
 use anyhow::Context;
 use hub_client::{
     Session,
-    protocol::{Audience, Location, calendar::*},
+    protocol::{Audience, Location, ShowPlace, ShownIn, calendar::*},
 };
 use hub_colors::Hue;
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
@@ -128,7 +128,7 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
         longitude: 75.819,
         country: Some("IN".into()),
     };
-    bob.add_world_place(&jaipur).await?;
+    bob.show_location(&ShowPlace { place: jaipur, shown_in: ShownIn::CLOCK }).await?;
     let ready = |country: &str, region: Option<&str>, kind: Option<&str>| CalendarContent::Holidays {
         country: Some(country.into()),
         region: region.map(Into::into),

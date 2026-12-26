@@ -164,7 +164,7 @@ fn signing_in(work: &Work, who: Who, connector: &Offered) -> Output {
         Ok(ConnectorState::SignIn { reason }) => reason,
         _ => None,
     };
-    Output::waits(WaitsFor::SignIn { connector: connector.id, name: connector.name.clone(), reason }, None)
+    Output::waits(WaitsFor::Connect { connector: connector.id, name: connector.name.clone(), reason }, None)
 }
 
 /// `GitHub__create_issue`. No two tools of a connector have the same.
@@ -268,13 +268,13 @@ impl Served {
         let who = format!("{name}, a service outside of the home ({}). Nobody else at home", self.connector.site);
         let what = format!("{} in {name}\n{details}", self.tool.title);
         let judged = format!("connector:{id}:{}:{what}", work.talk.shown.id);
-        let known = lock(&work.account.judged_steps).get(&judged).copied();
+        let known = lock(&work.account.judged_requests).get(&judged).copied();
         let is_wanted = match known {
             Some(is_wanted) => is_wanted,
             None => {
                 let plan = consent::Plan { who: &who, what: &what, is_question: false, knows_more: true };
                 let is_wanted = consent::is_wanted(work, &[], &plan).await?;
-                lock(&work.account.judged_steps).insert(judged, is_wanted);
+                lock(&work.account.judged_requests).insert(judged, is_wanted);
                 is_wanted
             }
         };

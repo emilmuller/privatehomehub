@@ -6,8 +6,8 @@ use std::{
 };
 
 use futures::Stream;
-use hub_browser::{Browsers, Sight, View};
-use hub_protocol::ai::browser::{BrowserNews, pack_news, pack_picture};
+use hub_browser::{Browsers, Progress, Sight, View};
+use hub_protocol::ai::browser::{BrowserNews, SignInState, pack_news, pack_picture};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 use uuid::Uuid;
 
@@ -94,6 +94,15 @@ fn pack(sight: Sight) -> Vec<u8> {
         Sight::Size(size) => BrowserNews::Size { width: size.width, height: size.height },
         Sight::Page { address, title } => BrowserNews::Page { address, title },
         Sight::Pointer((x, y)) => BrowserNews::Pointer { x, y },
+        Sight::SignIn(progress) => BrowserNews::SignIn {
+            is: match progress {
+                Progress::ByHand => SignInState::ByHand,
+                Progress::Goes => SignInState::Goes,
+                Progress::Theirs => SignInState::Theirs,
+                Progress::Waits => SignInState::Waits,
+                Progress::Done => SignInState::Done,
+            },
+        },
         Sight::Gone => BrowserNews::Gone,
     };
     pack_news(&news)

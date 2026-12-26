@@ -16,7 +16,7 @@ use crate::{
     items::{Item, blob_id, preview_name},
 };
 
-const TRIES: i32 = 3;
+pub(crate) const TRIES: i32 = 3;
 
 /// What a PDF is stored as, whatever the app said that added it.
 pub(crate) const PDF: &str = "application/pdf";

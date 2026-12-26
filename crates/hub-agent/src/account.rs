@@ -103,8 +103,10 @@ pub struct Account {
     pub running: Running,
     /// Calls that wait for an answer while an older connector waits on its connection, see [`hub_connectors::Then::Open`].
     pub open_calls: Mutex<HashMap<Uuid, hub_connectors::Open>>,
-    /// Which steps on websites and in connectors need a yes, by what was asked about them.
-    pub judged_steps: Mutex<HashMap<String, bool>>,
+    /// Whether somebody asked for what a connector is about to send, by what was asked about it.
+    pub judged_requests: Mutex<HashMap<String, bool>>,
+    /// Which steps on websites need a yes, by what was asked about them.
+    pub judged_steps: Mutex<HashMap<String, crate::tools::Counts>>,
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<RunningCommand>>,
     background: Mutex<Vec<JoinHandle<()>>>,
@@ -164,6 +166,7 @@ impl Account {
             computers: Computers::default(),
             running: Running::default(),
             open_calls: Mutex::default(),
+            judged_requests: Mutex::default(),
             judged_steps: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
@@ -291,6 +294,22 @@ impl Account {
         let _ = self.events.send(event);
     }
 
+    /// Remembers a permission, for one conversation or for good.
+    pub async fn allow(&self, key: &str, talk: Option<Uuid>) -> sqlx::Result<()> {
+        self.books.allow(key, talk).await?;
+        if talk.is_none() {
+            self.emit(AiEvent::PermissionsChanged);
+        }
+        Ok(())
+    }
+
+    /// Takes back what was allowed for good.
+    pub async fn disallow(&self, key: &str) -> sqlx::Result<()> {
+        self.books.disallow(key).await?;
+        self.emit(AiEvent::PermissionsChanged);
+        Ok(())
+    }
+
     /// There are other models now, or this person has chosen another one.
     pub fn models_changed(&self, event: AiEvent) {
         self.emit(event);
@@ -409,12 +428,33 @@ impl Account {
 
     /// Who works on this conversation, the chosen model first.
     pub async fn line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
-        Ok(self.hub.settings.line(self.work_of(talk), &self.wishes_in(talk).await?))
+        self.line_in(talk, self.work_of(talk)).await
     }
 
     /// Who does small jobs around this conversation, such as finding a title for it.
     pub async fn small_line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
-        Ok(self.hub.settings.line(AiUse::Small, &self.wishes_in(talk).await?))
+        self.line_in(talk, AiUse::Small).await
+    }
+
+    pub async fn line_in(&self, talk: &Conversation, what: AiUse) -> sqlx::Result<Vec<Candidate>> {
+        let reader = self.chosen_for_websites(talk.id).await?;
+        // Nobody else gets to read what was meant for one that is gone.
+        if reader.is_some_and(|name| !self.models().iter().any(|one| one.choice.name == name)) {
+            return Ok(Vec::new());
+        }
+        Ok(self.hub.settings.line(what, &self.wishes_in(talk).await?))
+    }
+
+    /// Who outside of the home reads what comes up in this conversation, such as `Claude`. None if it stays at home.
+    /// `chosen` is the AI that goes on with it, if that is another one than now.
+    pub async fn reads_outside(&self, talk: &Conversation, chosen: Option<String>) -> sqlx::Result<Option<String>> {
+        let line = match chosen {
+            Some(name) => {
+                self.hub.settings.line(self.work_of(talk), &Wishes { model: Some(name), ..self.without_wishes() })
+            }
+            None => self.line(talk).await?,
+        };
+        Ok(line.into_iter().find(|one| !one.choice.at_home).map(|one| one.choice.provider))
     }
 
     /// Who does this kind of work outside of a conversation.
@@ -435,12 +475,14 @@ impl Account {
         }
     }
 
-    /// What somebody chose. A conversation can have a model of its own, which goes before everything else.
+    /// What somebody chose. A conversation can have a model of its own, which goes before everything else, except for the
+    /// one that was chosen for a website that was used there.
     pub async fn wishes_in(&self, talk: &Conversation) -> sqlx::Result<Wishes> {
         let all = self.wishes().await?;
         let effort = talk.effort.or(all.effort);
-        Ok(match &talk.model {
-            Some(name) => Wishes { model: Some(name.clone()), effort, ..self.without_wishes() },
+        let chosen = self.chosen_for_websites(talk.id).await?.or_else(|| talk.model.clone());
+        Ok(match chosen {
+            Some(name) => Wishes { model: Some(name), effort, ..self.without_wishes() },
             None => Wishes { effort, ..all },
         })
     }

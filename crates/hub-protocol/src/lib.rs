@@ -79,8 +79,8 @@ pub use live::Changed;
 pub use messages::*;
 pub use names::{NameError, clean_name, file_name, normalize_password, normalize_username};
 pub use place::{
-    AllowWeather, ChangePlace, FindPlaces, Location, MapArea, MapPlace, NewHubName, NewPlace, Outside, PhotosThere,
-    SavePlace, SavedPlace, StartByItself, Weather,
+    AllowWeather, ChangePlace, FindPlaces, Location, MOST_CLOCKS, MapArea, MapPlace, NewHubName, NewPlace, Outside,
+    PhotosThere, PlaceShown, SavePlace, SavedPlace, ShowPlace, ShownIn, StartByItself, Weather,
 };
 pub use posts::*;
 pub use problem::{Problem, ProblemCode};
