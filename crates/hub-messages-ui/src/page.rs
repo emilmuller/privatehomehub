@@ -31,6 +31,7 @@ use uuid::Uuid;
 use crate::{
     MESSAGES,
     assistants::ai_face,
+    calls,
     chats::Chats,
     composer::Composer,
     conversation::Conversation,
@@ -540,7 +541,7 @@ impl Messages {
         // Whose hub it goes to is the first thing to know about somebody who lives elsewhere.
         let home = others(chat).next().filter(|_| names.len() < 2 && !chat.gone).and_then(|other| other.home.as_ref());
         let ais: Vec<&MemberView> = chat.ais().collect();
-        let going = hub_calls_ui::going(chat.id, cx);
+        let going = calls::going(chat.id, cx);
         // Next to the call, the face alone says it, so that the name of the chat keeps its room.
         let has_words = going.is_none() && room >= wide(ROOM_FOR_WORDS);
         let ai = (!ais.is_empty()).then(|| {
@@ -623,7 +624,7 @@ impl Messages {
                 false if going.is_here => "Call in progress".to_owned(),
                 false => "Join".to_owned(),
             };
-            let green = hub_calls_ui::green();
+            let green = calls::green();
             toolbar = toolbar.right(
                 div()
                     .id("join")
@@ -640,7 +641,7 @@ impl Messages {
                     .border_1()
                     .border_color(green.opacity(0.4))
                     .hover(|this| this.border_color(green))
-                    .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx))
+                    .on_click(move |_, _, cx| calls::call(id, false, cx))
                     .child(
                         Icon::Named(if going.video { "video-call" } else { "call" })
                             .size(px(16.))
@@ -649,26 +650,26 @@ impl Messages {
                     )
                     .child(div().text_caption(&style).text_color(c.text).child(words)),
             );
-        } else if hub_calls_ui::can_call(chat, cx) && room < wide(ROOM_FOR_CALLS) {
+        } else if calls::can_call(chat, cx) && room < wide(ROOM_FOR_CALLS) {
             // One button for both leaves the name of the chat its room.
             let trigger = Button::icon_only("call", Icon::Named("call"), "Call");
             let options = vec!["Voice call".into(), "Video call".into()];
-            let call = move |index, _: &mut Window, cx: &mut App| hub_calls_ui::call(id, index == 1, cx);
+            let call = move |index, _: &mut Window, cx: &mut App| calls::call(id, index == 1, cx);
             toolbar = toolbar.right(menu("call-menu", trigger, Anchor::TopRight, options, call));
-        } else if hub_calls_ui::can_call(chat, cx) {
+        } else if calls::can_call(chat, cx) {
             toolbar = toolbar
                 .right(
                     Button::icon_only("call", Icon::Named("call"), "Voice call")
-                        .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx)),
+                        .on_click(move |_, _, cx| calls::call(id, false, cx)),
                 )
                 .right(
                     Button::icon_only("video-call", Icon::Named("video-call"), "Video call")
-                        .on_click(move |_, _, cx| hub_calls_ui::call(id, true, cx)),
+                        .on_click(move |_, _, cx| calls::call(id, true, cx)),
                 );
-        } else if hub_calls_ui::can_meet(chat, cx) {
+        } else if calls::can_meet(chat, cx) {
             toolbar = toolbar.right(
                 Button::icon_only("start-meeting", Icon::Named("video-call"), "Start meeting")
-                    .on_click(move |_, _, cx| hub_calls_ui::meet(id, true, cx)),
+                    .on_click(move |_, _, cx| calls::meet(id, true, cx)),
             );
         }
         if self.only.is_none() {

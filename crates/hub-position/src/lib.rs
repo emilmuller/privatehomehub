@@ -40,7 +40,7 @@ pub fn is_possible() -> bool {
 pub fn follow() -> UnboundedReceiver<Found> {
     let (found, positions) = unbounded_channel();
     match made_up() {
-        Some(walk) => drop(tokio::spawn(walk.go(found))),
+        Some(walk) => drop(hub_tasks::spawn(walk.go(found))),
         None => follow_system(found),
     }
     positions
@@ -84,7 +84,7 @@ impl Walk {
             if found.send(Ok(self.at(f64::from(step)))).is_err() {
                 return;
             }
-            tokio::time::sleep(if self.walks { Duration::from_secs(3) } else { AGAIN }).await;
+            hub_tasks::sleep(if self.walks { Duration::from_secs(3) } else { AGAIN }).await;
         }
     }
 

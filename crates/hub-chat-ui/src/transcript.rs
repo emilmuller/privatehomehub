@@ -6,7 +6,7 @@ use std::{
     ops::Range,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use futures::future::BoxFuture;
@@ -39,6 +39,7 @@ use hub_connectors_ui::{Answered, Questions, sentence, sign_in_again};
 use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
 use hub_files_ui::open_by_id;
 use hub_papers_ui::Suggestions;
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone, high,
     motion::{Moves as _, ROOM},

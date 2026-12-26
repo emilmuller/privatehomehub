@@ -8,9 +8,10 @@ use std::{
 
 use gpui_kit::{App, Context, Entity, SharedString, Task};
 use hub_app::{Account, failure, keep, online};
-use hub_calls_ui::voice::{self, Playing, VoiceFile, VoicePlayer, trouble_in_words};
 use hub_client::{Error, messenger::Attachment};
 use uuid::Uuid;
+
+use crate::calls::voice::{self, Playing, VoiceFile, VoicePlayer, trouble_in_words};
 
 /// How many stay in memory. A minute takes about 250 KB.
 const MOST: usize = 60;
@@ -128,7 +129,7 @@ impl Voices {
         let (session, sent) = (Account::session(cx), file.into());
         let answer = online(cx, async move {
             let bytes = session.chat_file(chat, &sent).await?;
-            let opened = tokio::task::spawn_blocking(move || {
+            let opened = hub_tasks::spawn_blocking(move || {
                 let file = VoiceFile::open(bytes)?;
                 Some(Voice { waves: file.waves().into(), file: Arc::new(file) })
             });

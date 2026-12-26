@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::base::motion::transition;
@@ -19,6 +19,7 @@ use gpui_kit::{
 use hub_app::online;
 use hub_client::protocol::ai::page::Device;
 use hub_local::{Held, Press, Sight, Size, View, in_browsers, size};
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Icon, StyledText, high,
     motion::{MOVES, Moves as _, USUAL},
@@ -26,7 +27,8 @@ use hub_ui::{
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
-use crate::hands::Hands;
+use super::Hands;
+use crate::watch::for_screen;
 
 /// A page is laid out anew once its pane keeps its size for so long, and not at every step while it glides.
 const SETTLED: Duration = Duration::from_millis(120);
@@ -73,7 +75,7 @@ impl Preview {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Hands::of_the_ai(cx).read(cx).works.pages().sharp(window.scale_factor());
+        pages(cx).sharp(window.scale_factor());
         let mut this = Self {
             conversation,
             folder: folder.to_owned(),
@@ -450,18 +452,6 @@ impl Preview {
             screen.size_full().into_any_element()
         }
     }
-}
-
-/// Not much wider than it is shown, because the screen leaves out
-/// rows of pixels when it makes something a lot smaller, and nobody can read what is left.
-pub fn for_screen(picture: &[u8], wide: Option<Pixels>) -> Option<Arc<RenderImage>> {
-    let mut pixels = image::load_from_memory(picture).ok()?.into_rgba8();
-    let wide = wide.map(f32::from).filter(|wide| *wide >= 1. && *wide * 1.3 < pixels.width() as f32);
-    if let Some(wide) = wide {
-        let high = wide * pixels.height() as f32 / pixels.width() as f32;
-        pixels = image::imageops::thumbnail(&pixels, wide.round() as u32, high.round().max(1.) as u32);
-    }
-    Some(hub_ui::for_screen(pixels))
 }
 
 impl Render for Preview {

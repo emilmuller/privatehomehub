@@ -5,12 +5,13 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::{App, Context, Entity};
 use hub_app::{Account, keep, online};
 use hub_map::{Map, Pack, Piece, Tile, Town};
+use hub_tasks::Instant;
 
 /// In bytes. A large city takes about fifty million.
 const ROOM: usize = 220 << 20;

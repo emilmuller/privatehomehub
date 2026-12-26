@@ -55,8 +55,7 @@ impl Files {
             return;
         }
         let (session, chat, id, sent) = (Account::session(cx), self.chat, file.id, file.into());
-        let folder = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir);
-        let path = open::free_path(&folder, &file.name);
+        let path = open::to_downloads(&file.name);
         let answer = online(cx, async move {
             session.save_chat_file(chat, &sent, &path).await?;
             Ok::<_, hub_client::Error>(path)

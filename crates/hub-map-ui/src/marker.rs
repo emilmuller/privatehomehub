@@ -1,6 +1,6 @@
 use std::{
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::prelude::*;
@@ -9,6 +9,7 @@ use gpui_kit::{
     black, canvas, div, img, point, px,
 };
 use hub_map::{Spot, World};
+use hub_tasks::Instant;
 use hub_ui::{ActiveStyle, Avatar, Icon, OnGlass, Picture, StyledText, glass};
 use uuid::Uuid;
 

@@ -77,7 +77,7 @@ impl Reading {
         let (session, index) = (Account::session(cx), file.index);
         let fetch = async move |path: PathBuf| {
             let content = session.mail_file(mail, index).await?;
-            tokio::fs::write(path, content).await.map_err(|error| Error::Disk(error.into()))
+            hub_disk::write(path, content).await.map_err(|error| Error::Disk(error.into()))
         };
         // Each file of a mail has a place of its own.
         let id = Uuid::from_u128(mail.as_u128() ^ (u128::from(index) + 1));
@@ -130,7 +130,7 @@ impl Reading {
                 let mut names = Vec::new();
                 for (file, path) in files.into_iter().zip(paths) {
                     let content = session.mail_file(mail, file.index).await?;
-                    tokio::fs::write(path, content).await.map_err(|error| Error::Disk(error.into()))?;
+                    hub_disk::write(path, content).await.map_err(|error| Error::Disk(error.into()))?;
                     names.push(file.name);
                 }
                 Ok(names)

@@ -64,6 +64,24 @@ where
     })
 }
 
+/// Has a file brought here and shows where it is, for what this computer shouldn't open by itself.
+pub fn reveal<F>(
+    id: Uuid,
+    name: &str,
+    fetch: impl FnOnce(PathBuf) -> F + Send + 'static,
+    cx: &mut App,
+) -> Task<Result<(), Error>>
+where
+    F: Future<Output = Result<(), Error>> + Send + 'static,
+{
+    let ready = bring(id, name, fetch, cx);
+    cx.spawn(async move |cx| {
+        let path = ready.await?;
+        cx.update(|cx| cx.reveal_path(&path));
+        Ok(())
+    })
+}
+
 /// A place in a folder for each of these, without writing over anything.
 pub fn free_paths<'a>(folder: &Path, names: impl IntoIterator<Item = &'a str>) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = Vec::new();
@@ -76,6 +94,17 @@ pub fn free_paths<'a>(folder: &Path, names: impl IntoIterator<Item = &'a str>) -
         paths.push(folder.join(name));
     }
     paths
+}
+
+/// Where a file of this name goes among the downloads, without writing over anything.
+#[cfg(not(target_family = "wasm"))]
+pub fn to_downloads(name: &str) -> PathBuf {
+    free_path(&dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir), name)
+}
+
+#[cfg(target_family = "wasm")]
+pub fn to_downloads(name: &str) -> PathBuf {
+    hub_disk::to_downloads(&safe_name(name))
 }
 
 pub fn free_path(folder: &Path, name: &str) -> PathBuf {

@@ -6,10 +6,11 @@ use std::convert::Infallible;
 use hub_protocol::{
     Problem, ProblemCode,
     accounts::{FinishSignIn, Part},
+    connectors::HubThere,
 };
 use uuid::Uuid;
 
-use crate::{Error, Session};
+use crate::{ConnectorPage, Error, Session};
 
 pub struct PageSignIn(Infallible);
 
@@ -21,8 +22,7 @@ impl PageSignIn {
         _: Option<String>,
         _: Option<Uuid>,
     ) -> Result<Self, Error> {
-        let title = "Use the app on one of your own devices for this".into();
-        Err(Error::Refused(Problem { status: 403, code: ProblemCode::NotAllowed, title }))
+        Err(only_in_the_app())
     }
 
     pub fn address(&self) -> &str {
@@ -32,4 +32,16 @@ impl PageSignIn {
     pub async fn answer(self) -> Option<FinishSignIn> {
         match self.0 {}
     }
+}
+
+impl Session {
+    pub async fn sign_in_to_connector(&self, _: Uuid, _: Option<HubThere>) -> Result<ConnectorPage, Error> {
+        Err(only_in_the_app())
+    }
+}
+
+/// The hub says the same about what a browser may not do.
+fn only_in_the_app() -> Error {
+    let title = "Use the app on one of your own devices for this".into();
+    Error::Refused(Problem { status: 403, code: ProblemCode::NotAllowed, title })
 }

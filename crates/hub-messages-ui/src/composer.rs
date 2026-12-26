@@ -26,6 +26,7 @@ use speaking::{Speaking, Voice};
 use uuid::Uuid;
 
 use crate::{
+    calls::CAN_RECORD,
     chats::Chats,
     how_long::{Done, HowLong, To},
 };
@@ -349,7 +350,7 @@ impl Composer {
             () if is_ready && is_change => Sends::Change,
             () if is_ready => Sends::Message,
             // Whoever has not written anything can say it.
-            () if !is_change && self.speaking.is_none() => Sends::Voice,
+            () if CAN_RECORD && !is_change && self.speaking.is_none() => Sends::Voice,
             () => Sends::Nothing,
         };
         SendButton::new(

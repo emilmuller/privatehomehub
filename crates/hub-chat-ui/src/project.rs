@@ -508,7 +508,7 @@ impl NewProjectForm {
         cx.observe(&assistant, |_, _, cx| cx.notify()).detach();
         let computer = match folder {
             Folder::New(computer) | Folder::Existing(computer, _) => computer,
-            Folder::None => hands::here(cx),
+            Folder::None => hands::first(cx),
         };
         Self {
             name,
@@ -677,6 +677,8 @@ impl Render for NewProjectForm {
         let is_empty = self.name.read(cx).value().trim().is_empty();
         let trouble =
             self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Couldn't create the project").text(words));
+        // In a browser there may be no computer that can be used right now.
+        let has_computer = self.folder != Folder::None || !hands::computers(cx).0.is_empty();
         let content = div()
             .flex()
             .flex_col()
@@ -686,7 +688,7 @@ impl Render for NewProjectForm {
                     .child(form_name(self.icon.clone(), Field::new(&self.name, "Name")))
                     .child(LongField::new(&self.about, "Instructions (optional)")),
             )
-            .child(FormGroup::new().child(self.who(cx)).child(self.where_it_is(cx)));
+            .child(FormGroup::new().child(self.who(cx)).children(has_computer.then(|| self.where_it_is(cx))));
         let content = dialog_content(content, window, cx);
         let create = Button::new("create", "Create")
             .primary()

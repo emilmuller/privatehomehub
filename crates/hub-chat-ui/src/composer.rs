@@ -14,7 +14,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, App, ClipboardEntry, ClipboardItem, Context, EntityId, EventEmitter,
-    ExternalPaths, Focusable, Pixels, Role, SharedString, Subscription, Task, Window, div, img, px, white,
+    ExternalPaths, Focusable, Image, Pixels, Role, SharedString, Subscription, Task, Window, div, img, px, white,
 };
 use hub_app::{
     Account, DraggedFiles, HomeAssistant, ask_files, failure, half_written, keep_half_written, online, seen_by_icon,
@@ -356,11 +356,8 @@ impl Composer {
         for entry in item.entries() {
             match entry {
                 ClipboardEntry::Image(image) => {
-                    match attached::pasted(image) {
-                        Some(Found::Picture(picture)) => self.attached.push(Attached::Picture(picture)),
-                        Some(Found::File(path)) => self.upload(path, window, cx),
-                        None => continue,
-                    }
+                    let Some(name) = attached::name_of_pasted(image) else { continue };
+                    self.add_pasted(name, image.clone(), window, cx);
                     found = true;
                 }
                 ClipboardEntry::ExternalPaths(paths) if paths.paths().iter().any(|path| path.is_file()) => {
@@ -389,19 +386,36 @@ impl Composer {
     /// Pictures are for the AI to look at right away. Everything else is uploaded, and it reads that when it has to.
     fn add_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         self.trouble = None;
+        let found = online(cx, attached::read(paths));
         cx.spawn_in(window, async move |this, cx| {
-            let found = cx.background_executor().spawn(async move { attached::read(paths) }).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                for one in found {
-                    match one {
-                        Found::Picture(picture) => this.attached.push(Attached::Picture(picture)),
-                        Found::File(path) => this.upload(path, window, cx),
-                    }
-                }
-                cx.notify();
-            });
+            let found = found.await;
+            let _ = this.update_in(cx, |this, window, cx| found.into_iter().for_each(|one| this.add(one, window, cx)));
         })
         .detach();
+    }
+
+    fn add_pasted(&mut self, name: String, image: Image, window: &mut Window, cx: &mut Context<Self>) {
+        self.trouble = None;
+        let pasted = online(cx, attached::pasted(name, image));
+        cx.spawn_in(window, async move |this, cx| {
+            let pasted = pasted.await;
+            this.update_in(cx, |this, window, cx| match pasted {
+                Ok(found) => this.add(found, window, cx),
+                Err(error) => {
+                    this.trouble = Some(format!("Couldn't paste the picture. {error}").into());
+                    cx.notify();
+                }
+            })
+        })
+        .detach();
+    }
+
+    fn add(&mut self, found: Found, window: &mut Window, cx: &mut Context<Self>) {
+        match found {
+            Found::Picture(picture) => self.attached.push(Attached::Picture(picture)),
+            Found::File(path) => self.upload(path, window, cx),
+        }
+        cx.notify();
     }
 
     fn upload(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -533,13 +547,13 @@ impl Composer {
         let (computer, folder, is_here) = (workplace.computer, workplace.folder.clone(), workplace.is_here);
         let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let called = name.clone();
-        let packed = cx.background_spawn(async move {
+        let packed = online(cx, async move {
             if is_here {
                 return Ok(Ask::BringIn { folder, file: file.to_string_lossy().into_owned() });
             }
-            match std::fs::metadata(&file).map(|about| about.len()) {
+            match hub_disk::size(&file).await {
                 Ok(size) if size > LARGEST_FILE => Err("It's larger than 16 MB.".into()),
-                _ => match std::fs::read(&file) {
+                _ => match hub_disk::read(&file).await {
                     Ok(data) => Ok(Ask::AddFile { folder, name, data: data.into() }),
                     Err(error) => Err(SharedString::from(error.to_string())),
                 },

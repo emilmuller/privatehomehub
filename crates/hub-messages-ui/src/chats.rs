@@ -3,9 +3,10 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    io::ErrorKind,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use futures::{Stream, StreamExt, stream};
@@ -14,7 +15,6 @@ use hub_app::{
     About, Account, Nudge, Or, Says, follow, is_home, keep, nudge, nudge_all, online, own_folder, run_with, set_badges,
     shown_in, take_back, window_used_last,
 };
-use hub_calls_ui::Calls;
 use hub_client::{
     Chats as Client, Error,
     messenger::{Address, ChatKind, ChatView, Content, Error as ChatError, Message, Position, Sharing, View, Wish},
@@ -26,11 +26,12 @@ use hub_client::{
     say_where,
 };
 use hub_position::Problem;
+use hub_tasks::Instant;
 use hub_views::chat::{self, Writer, in_short, newest, title_of_news};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{MESSAGES, group::show_pictures, group_photos::GroupPhotos, page, places::Places};
+use crate::{MESSAGES, calls::Calls, group::show_pictures, group_photos::GroupPhotos, page, places::Places};
 
 /// How long the chats take to catch up once the hub answers. Whatever comes until then was said earlier, and the numbers
 /// on the left are enough for it.
@@ -76,7 +77,7 @@ impl Chats {
 
     fn new(cx: &mut Context<Self>) -> Self {
         let (session, news) = (Account::session(cx), Account::news(cx));
-        let folder = own_folder(cx).unwrap_or_else(std::env::temp_dir).join("chats");
+        let folder = own_folder(cx).unwrap_or_else(hub_disk::for_now).join("chats");
         let opened = online(cx, async move { session.open_chats(&folder).await });
         let keeps_up = cx.spawn(async move |this, cx| {
             let client = match opened.await {
@@ -85,6 +86,10 @@ impl Chats {
                     let words = cx.update(|cx| match &error {
                         Error::Protocol => {
                             "Your chats are open in another window of this app. Close it and try again.".into()
+                        }
+                        // A page keeps nothing, and the chats are only on the devices of the people in them.
+                        Error::Disk(why) if why.kind() == ErrorKind::Unsupported => {
+                            "Private chats aren't available in a browser yet. Open them in the app.".into()
                         }
                         error => hub_app::failure(error, cx),
                     });

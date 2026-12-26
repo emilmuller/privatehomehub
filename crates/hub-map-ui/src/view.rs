@@ -2,7 +2,7 @@ use std::{
     cell::Cell as Shared,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::prelude::*;
@@ -13,6 +13,7 @@ use gpui_kit::{
     quad, rgb, size,
 };
 use hub_map::{Lettering, Sight, Spot, Tile, World};
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, OnGlass, StyledText, capsule,
     motion::{Appears, Opener},

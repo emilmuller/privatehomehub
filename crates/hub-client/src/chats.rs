@@ -66,9 +66,9 @@ impl Session {
                 // Whoever was signed in a moment ago may still be closing the file.
                 Err(Error::Protocol) if tries < 5 => {
                     tries += 1;
-                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    hub_tasks::sleep(Duration::from_millis(300)).await;
                 }
-                Err(Error::Unreachable) => tokio::time::sleep(Duration::from_secs(2)).await,
+                Err(Error::Unreachable) => hub_tasks::sleep(Duration::from_secs(2)).await,
                 other => return other,
             }
         }

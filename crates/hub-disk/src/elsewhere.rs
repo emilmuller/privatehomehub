@@ -1,13 +1,15 @@
 use std::{
     fs::DirBuilder,
-    io,
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
 
 use uuid::Uuid;
 
+/// The size of a file. A folder has none.
 pub async fn size(path: impl AsRef<Path>) -> io::Result<u64> {
-    Ok(tokio::fs::metadata(path).await?.len())
+    let about = tokio::fs::metadata(path).await?;
+    if about.is_dir() { Err(ErrorKind::IsADirectory.into()) } else { Ok(about.len()) }
 }
 
 /// Removes a folder with everything in it.

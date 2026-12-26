@@ -20,9 +20,10 @@ use peniko::Blob;
 
 use crate::{Link, Look, Over, PIECE, Paper, Piece, Said, dark::Dark};
 
-/// Nobody writes an email with more than this in it, or with as much inside each other.
+/// Nobody writes an email with more than this in it.
 const MOST_NODES: usize = 60_000;
-const DEEPEST: usize = 600;
+/// Nor with as much inside each other. A browser has less room for that, and nobody can ask it for more.
+const DEEPEST: usize = if cfg!(target_family = "wasm") { 200 } else { 600 };
 /// How high the window is that a page believes to be in, in points.
 const WINDOW: f32 = 800.;
 /// The highest page, in points.
@@ -73,7 +74,7 @@ fn with_fonts(mut fonts: FontContext, added: &[&'static [u8]]) -> FontContext {
 
 /// Looks for the fonts now, so that the first page doesn't have to wait for that.
 pub fn get_ready() {
-    // Whoever draws a page finds out if there is no thread to be had.
+    // Whoever draws a page finds out if there is no thread to be had. A browser has none, and no fonts to look for.
     let _ = std::thread::Builder::new().name("fonts".into()).spawn(|| {
         LazyLock::force(&FONTS);
     });

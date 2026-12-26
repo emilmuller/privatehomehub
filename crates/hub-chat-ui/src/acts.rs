@@ -25,7 +25,7 @@ use crate::{
     links::open_link,
     look,
     model_input::{self, Of},
-    preview::for_screen,
+    watch::for_screen,
 };
 
 /// What a search shows before somebody wants all of it.

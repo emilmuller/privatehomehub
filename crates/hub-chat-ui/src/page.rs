@@ -5,7 +5,7 @@ mod panel;
 
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -46,11 +46,11 @@ use crate::{
     jobs::{self, Jobs},
     list::{self, List},
     model::{self, ModelInUse},
-    preview::Preview,
     project::{self, Folder},
     setup::{self, Setup},
     start::GREETING,
     tasks::ShowChat,
+    this_computer::Previews,
     timeline::Timeline,
     transcript::{Transcript, message},
 };
@@ -86,12 +86,8 @@ pub struct Page {
     pub(crate) details: Option<Entity<Details>>,
     /// The command in the background whose output is in view.
     pub(crate) watched: Option<SharedString>,
-    /// The page that the AI makes in the open chat.
-    pub(crate) preview: Option<Entity<Preview>>,
-    /// The chats whose pages the person wants to see, and an address to open there.
-    pub(crate) previewed: HashMap<Uuid, Option<String>>,
-    /// Those where they have closed it, so that it does not come back by itself.
-    pub(crate) unwatched: HashSet<Uuid>,
+    /// The pages that the AI makes on this computer.
+    pub(crate) previews: Previews,
     /// Something did not work, in words for the person.
     trouble: Option<SharedString>,
     /// The same as `shown`, for the assistant.
@@ -224,9 +220,7 @@ impl Page {
             list: List::new(cx),
             details: None,
             watched: None,
-            preview: None,
-            previewed: HashMap::new(),
-            unwatched: HashSet::new(),
+            previews: Previews::default(),
             trouble: None,
             in_view,
             left: None,

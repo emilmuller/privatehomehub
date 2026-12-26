@@ -87,8 +87,7 @@ pub use calendar::Birthday;
 pub use chat_files::SentFile;
 pub use chats::{Chats, HubPost};
 pub use computers::{Arriving, Choosing, SavedWorker, Wanted, Worker};
-#[cfg(not(target_family = "wasm"))]
-pub use connector_sign_in::ConnectorPage;
+pub use connectors::ConnectorPage;
 #[cfg(not(target_family = "wasm"))]
 pub use disk::fingerprint;
 pub use error::Error;

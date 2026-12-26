@@ -491,7 +491,7 @@ impl Composer {
             self.bring(
                 name.clone(),
                 async move |session: Session, id| {
-                    let content = tokio::fs::read(&path).await.map_err(|error| Error::Disk(error.into()))?;
+                    let content = hub_disk::read(&path).await.map_err(|error| Error::Disk(error.into()))?;
                     session.attach_to_mail(id, &name, "application/octet-stream", content).await
                 },
                 window,

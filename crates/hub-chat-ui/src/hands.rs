@@ -1,93 +1,18 @@
 //! The computers that the AI works on for this person, and what people ask them for. One of them is the one that this app
-//! runs on, where it works for as long as somebody is signed in, wherever they are in the app. The others are reached
-//! through the hub, and everything works the same there.
+//! runs on, see `this_computer`. The others are reached through the hub, and everything works the same there.
 
-use std::{path::Path, sync::Arc};
-
-use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
-use hub_app::{
-    Account, ask_folder, failure, folder, go_to, is_test_copy, keep, kept, online, online_at_quit, own_folder,
-    stay_awake,
-};
+use gpui_kit::{App, SharedString, Task, Window};
+use hub_app::{Account, failure, go_to, kept, online};
 use hub_client::protocol::ai::{
     Computer, Freedom,
     computers::{Ask, KeepFile, KnownComputer},
 };
-use hub_local::{Calls, Folders, History, Pages, Python, Runner, this_computer};
 use hub_ui::{Icon, Picked};
 use serde::de::DeserializeOwned;
-use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, browse::browse, computers::COMPUTERS};
-
-pub struct Hands {
-    pub folders: Arc<Folders>,
-    pub works: Arc<hub_local::Hands>,
-    /// The work ends when this is dropped, which happens when the person signs out.
-    _work: oneshot::Sender<()>,
-}
-
-impl Hands {
-    pub fn of_the_ai(cx: &mut App) -> Entity<Self> {
-        keep(cx, Self::new)
-    }
-
-    fn new(cx: &mut Context<Self>) -> Self {
-        let Account { session, me } = cx.global::<Account>().clone();
-        let place = own_folder(cx).unwrap_or_else(std::env::temp_dir);
-        let folders = Folders::open(place.join("folders-for-the-ai.json"), me.user_id);
-        // Trying things out leaves nothing among somebody's documents.
-        let folders = Arc::new(if is_test_copy() { folders.with_documents(place.join("documents")) } else { folders });
-        let history = History::open(&place.join("changes-by-the-ai.redb"));
-        let history = history.inspect_err(|error| tracing::warn!("Nothing can be undone: {error}")).ok();
-        let calls = Calls::open(&place.join("calls-of-the-ai.redb"));
-        let calls = calls.inspect_err(|error| tracing::warn!("Calls cannot be written down: {error}")).ok();
-        let pages = Pages::new(place.join("browser"));
-        // Everyone who uses this computer can share it.
-        let tools = folder().unwrap_or_else(std::env::temp_dir);
-        let (python, runner) = (Python::new(tools.join("python")), Runner::new(tools, place.join("commands")));
-        let history = history.map(Arc::new);
-        let works = hub_local::Hands::new(session.worker(), folders.clone(), history, calls, pages, python, runner);
-        keep_awake(&works, cx);
-        let (work, end) = oneshot::channel();
-        let working = works.clone().work();
-        online(cx, async move {
-            tokio::select! {
-                () = working => {}
-                _ = end => {}
-            }
-        })
-        .detach();
-        // The browser would go on without the app.
-        cx.on_app_quit(|this: &mut Self, cx| {
-            let works = this.works.clone();
-            online_at_quit(cx, async move { works.pages().stop().await })
-        })
-        .detach();
-        Self { folders, works, _work: work }
-    }
-}
-
-/// The computer does not go to sleep in the middle of something, also when somebody asked for it on their phone.
-fn keep_awake(works: &hub_local::Hands, cx: &mut Context<Hands>) {
-    let mut is_busy = works.is_busy();
-    cx.spawn(async move |this, cx| {
-        let mut _awake = None;
-        loop {
-            let busy = *is_busy.borrow_and_update();
-            _awake = busy.then(|| cx.update(|cx| stay_awake("The assistant is working", cx)));
-            if is_busy.changed().await.is_err() || this.upgrade().is_none() {
-                return;
-            }
-        }
-    })
-    .detach();
-}
-
-pub fn start(cx: &mut App) {
-    Hands::of_the_ai(cx);
-}
+pub use crate::this_computer::{show_folder, start};
+use crate::{assistant::Assistant, browse::browse, computers::COMPUTERS, this_computer};
 
 /// What went wrong, in words for people.
 pub type Told<T> = Result<T, SharedString>;
@@ -95,15 +20,6 @@ pub type Told<T> = Result<T, SharedString>;
 /// The one that this app runs on.
 pub fn here(cx: &App) -> Uuid {
     cx.global::<Account>().me.device_id
-}
-
-/// Shows the folder on the screen of this computer. The one of a chat isn't there while it's empty.
-pub fn show_folder(computer: &Computer, cx: &App) {
-    let folder = Path::new(&computer.folder);
-    if computer.is_own {
-        let _ = std::fs::create_dir_all(folder);
-    }
-    cx.open_with_system(folder);
 }
 
 /// Whether this is the computer that a conversation works on.
@@ -158,9 +74,7 @@ pub const OFF: &str = "Off or not connected";
 /// Asks one of the person's computers for something. Each [`Ask`] says what it is answered with.
 pub fn ask<T: DeserializeOwned + Send + 'static>(computer: Uuid, ask: Ask, cx: &mut App) -> Task<Told<T>> {
     if computer == here(cx) {
-        let works = Hands::of_the_ai(cx).read(cx).works.clone();
-        let answer = online(cx, async move { works.answer(ask).await });
-        return cx.spawn(async move |_| answer.await.map_err(SharedString::from));
+        return this_computer::ask(ask, cx);
     }
     let ai = Account::session(cx).ai();
     let answer = online(cx, async move { ai.ask_computer(computer, &ask).await });
@@ -213,10 +127,12 @@ pub fn set_freedom(computer: &Computer, freedom: Freedom, cx: &mut App) -> Task<
 
 fn in_folder(computer: Uuid, folder: String, freedom: Freedom, cx: &mut App) -> Computer {
     let known = Assistant::listening(cx).read(cx).computer(computer).cloned();
-    let here = this_computer(computer, &hub_local::Chosen { folder: folder.into(), freedom });
-    match known.filter(|known| known.id != self::here(cx)) {
-        Some(known) => Computer { name: known.name, platform: known.platform, ..here },
-        None => here,
+    match known.filter(|known| known.id != here(cx)) {
+        Some(known) => {
+            let (device_id, name, platform) = (computer, known.name, known.platform);
+            Computer { device_id, name, folder, platform, freedom, is_own: false }
+        }
+        None => this_computer::with_folder(computer, folder, freedom),
     }
 }
 
@@ -224,8 +140,7 @@ fn in_folder(computer: Uuid, folder: String, freedom: Freedom, cx: &mut App) -> 
 pub fn pick_folder(computer: Uuid, window: &mut Window, cx: &mut App) -> Task<Option<String>> {
     const TITLE: &str = "Select a project folder";
     if computer == here(cx) {
-        let chosen = ask_folder(TITLE, window);
-        return cx.spawn(async move |_| Some(chosen.await?.to_string_lossy().into_owned()));
+        return this_computer::pick_folder(TITLE, window, cx);
     }
     browse(TITLE, computer, window, cx)
 }
@@ -247,7 +162,10 @@ pub enum Where {
 pub fn computers(cx: &mut App) -> (Vec<(Uuid, SharedString)>, Vec<(SharedString, &'static str)>) {
     let here = here(cx);
     let known = Assistant::listening(cx).read(cx).computers().ready().cloned().unwrap_or_default();
-    let mut ready = vec![(here, "This computer".into())];
+    let mut ready = Vec::new();
+    if this_computer::IS_FOR_THE_AI {
+        ready.push((here, "This computer".into()));
+    }
     let mut others = Vec::new();
     for computer in known.into_iter().filter(|computer| computer.id != here) {
         match (computer.is_on, computer.about.is_shared) {
@@ -257,6 +175,11 @@ pub fn computers(cx: &mut App) -> (Vec<(Uuid, SharedString)>, Vec<(SharedString,
         }
     }
     (ready, others)
+}
+
+/// The one that somebody most likely means.
+pub fn first(cx: &mut App) -> Uuid {
+    computers(cx).0.first().map_or(here(cx), |(id, _)| *id)
 }
 
 /// The way to those that cannot be chosen right now, and to new ones.

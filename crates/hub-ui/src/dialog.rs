@@ -436,9 +436,7 @@ impl Render for DialogWindow {
             .scrolls()
             .font_family(style.text_font.clone())
             .text_body(&style)
-            .when(HAS_LINE, |this| {
-                this.border_1().border_color(cx.theme().border)
-            })
+            .when(HAS_LINE, |this| this.border_1().border_color(cx.theme().border))
             .child(div().relative().flex().flex_col().w_full().children(bar).child(content).child(measure));
         // Lists that open are not part of what is measured or scrolls.
         div()

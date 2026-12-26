@@ -78,7 +78,7 @@ impl Importer {
         self.trouble = None;
         let hints = hints(cx);
         let chosen = paths.clone();
-        let found = online(cx, async move { tokio::task::spawn_blocking(move || look(paths, &hints)).await });
+        let found = online(cx, async move { hub_tasks::spawn_blocking(move || look(paths, &hints)).await });
         self.work = Some(cx.spawn(async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
