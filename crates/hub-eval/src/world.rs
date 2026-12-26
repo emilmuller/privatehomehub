@@ -47,7 +47,7 @@ const ARRIVES: Duration = Duration::from_secs(2);
 pub struct Check {
     pub what: String,
     pub passed: bool,
-    /// Helps to understand why it failed.
+    /// Helps to understand why it failed, or how it passed.
     pub saw: Option<String>,
 }
 
@@ -461,9 +461,9 @@ impl World {
         self.checks.push(Check { what: what.into(), passed, saw: None });
     }
 
-    /// Like [`World::check`], and notes what was there if it was wrong.
+    /// Like [`World::check`], and notes what was there.
     pub fn check_saw(&mut self, what: &str, passed: bool, saw: impl std::fmt::Display) {
-        let saw = (!passed).then(|| saw.to_string().chars().take(300).collect());
+        let saw = Some(saw.to_string().chars().take(4000).collect());
         self.checks.push(Check { what: what.into(), passed, saw });
     }
 
