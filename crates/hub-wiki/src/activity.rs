@@ -235,7 +235,9 @@ impl Wiki {
         }
         for line in gone {
             let after = replaced.get(&line.id).copied();
-            if after.is_some_and(|after| stays.contains(&after)) || !line.cites.iter().all(|cite| there.contains_key(&cite.source)) {
+            if after.is_some_and(|after| stays.contains(&after))
+                || !line.cites.iter().all(|cite| there.contains_key(&cite.source))
+            {
                 continue;
             }
             // Somebody wants it like that, so the keeper leaves it alone from now on.

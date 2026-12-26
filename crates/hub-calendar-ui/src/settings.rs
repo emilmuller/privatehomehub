@@ -13,7 +13,7 @@ use hub_client::{
     },
 };
 use hub_ui::{ActiveStyle, Button, Card, Icon, heading, page, row};
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 
 use crate::{
     TOPICS,
@@ -44,7 +44,7 @@ async fn fetch(session: Session) -> Result<All, Error> {
 }
 
 fn known((calendars, people): &All) -> Known {
-    let now = Zoned::now();
+    let now = ZonedDateTime::now();
     let (calendars, people) = (Arc::new(calendars.clone()), Arc::new(people.clone()));
     Known { calendars, people, today: now.date(), zone: now.time_zone().clone() }
 }
