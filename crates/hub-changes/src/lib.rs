@@ -6,6 +6,7 @@
 
 mod activity;
 mod routes;
+mod trash;
 mod words;
 
 use std::{
@@ -24,6 +25,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 pub use routes::router;
+pub use trash::{Deleted, Trash, who_deletes};
 use words::{Names, Row};
 
 /// How many people get at once.

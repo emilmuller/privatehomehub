@@ -156,6 +156,7 @@ pub async fn bring(home: &Home, copy: &DataCopy) -> Result<BroughtData> {
             brought.left_out.push(format!("{}: this table doesn't fit into this hub", in_words(&table.name)));
             continue;
         };
+        tracing::debug!(table = table.name, new = arrived.new, "Brought rows from another hub");
         brought.new += arrived.new;
         let words = match arrived.left_out {
             // A link only says that two things have to do with each other. Nobody misses it without one of them.

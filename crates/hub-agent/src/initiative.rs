@@ -199,6 +199,7 @@ pub async fn run(account: Arc<Account>) {
             ideas::forget_old_ones(&account).await?;
             backs::forget_old_ones(&account).await?;
             tasks::forget_old_ones(&account).await?;
+            account.forget_deleted_talks().await?;
             let moment = Moment::now(&account).await?;
             if moment.is_day() {
                 ideas::say_what_waited(&account).await?;

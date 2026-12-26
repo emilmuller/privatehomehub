@@ -152,12 +152,18 @@ async fn people_take_their_things_along() {
     let is_for_a_hub = |name: &&String| name.starts_with("Data/") || name.starts_with("For another hub/");
     let (tables, rest): (BTreeSet<String>, BTreeSet<String>) = all.iter().cloned().partition(|name| is_for_a_hub(&name));
     assert_eq!(rest, wanted.map(str::to_owned).into());
-    let exact = ["Data/Private.json", "Files.json", "Wiki.json"].map(|name| format!("For another hub/{name}"));
-    assert_eq!(tables, exact.into());
+    let known = [
+        // Everybody starts with one.
+        "Data/Private/To do lists.csv",
+        "For another hub/Data/Private.json",
+        "For another hub/Files.json",
+        "For another hub/Wiki.json",
+    ];
+    assert_eq!(tables, known.map(str::to_owned).into());
     assert_eq!(outcome, Outcome { files: all.len(), left_out: vec![] });
     let heard = heard.into_inner().unwrap();
-    let last = heard.last().unwrap();
-    assert_eq!((last.part, last.done), (Part::Files, last.all));
+    let last = heard.iter().rfind(|now| now.part == Part::Files).unwrap();
+    assert_eq!(last.done, last.all);
     let read = |name: &str| std::fs::read_to_string(mine.folder.join(name)).unwrap();
     assert_eq!(read("Private/Taxes/letter.txt"), "letter.txt");
     // It also says who wrote it, and where each line is from. Pages that are not there are no links.
@@ -210,8 +216,8 @@ async fn people_take_their_things_along() {
     hub.running.stop().await.unwrap();
 }
 
-fn photo() -> Vec<u8> {
-    let picture = image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, 7]));
+fn photo(seed: u8) -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, seed]));
     let mut jpeg = std::io::Cursor::new(Vec::new());
     picture.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
     jpeg.into_inner()
@@ -244,7 +250,8 @@ async fn everything_comes_along_to_another_hub() {
         NewFolder { space: Audience::Private, parent: None, name: "Taxes".into(), keep_out_of_photos: false };
     let taxes = emil.create_folder(&new_folder).await.unwrap();
     emil.upload(&on_disk("letter.txt", b"Dear Emil"), Audience::Private, Some(taxes.id), |_| {}).await.unwrap();
-    let lake = emil.upload(&on_disk("lake.jpg", &photo()), Audience::Private, None, |_| {}).await.unwrap();
+    let lake = emil.upload(&on_disk("lake.jpg", &photo(7)), Audience::Private, None, |_| {}).await.unwrap();
+    let sea = emil.upload(&on_disk("sea.jpg", &photo(9)), Audience::Private, None, |_| {}).await.unwrap();
     let album = NewAlbum { space: Audience::Private, name: "Summer".into() };
     emil.add_to_album(emil.create_album(&album).await.unwrap().id, lake.id).await.unwrap();
     emil.add_comment(Topic::File(lake.id), "The first swim").await.unwrap();
@@ -261,10 +268,11 @@ async fn everything_comes_along_to_another_hub() {
     let mut private = database(&old, "private", me.user_id).await;
     let shoes = Uuid::now_v7();
     let made = format!(
-        "insert into to_dos (list, name, who)
+        "insert into entities (id, kind, name)
+             values ('{me}', 'person', 'Emil Müller'), ('{her}', 'person', 'Anna'), ('{shoes}', 'fact', 'Shoe size');
+         insert into people (id) values ('{me}'), ('{her}');
+         insert into to_dos (list, name, who)
              select id, 'Call the bank', '{me}' from entities where kind = 'list' and name = 'Tasks';
-         insert into entities (id, kind, name) values ('{her}', 'person', 'Anna'), ('{shoes}', 'fact', 'Shoe size');
-         insert into people (id) values ('{her}');
          insert into facts (id, about, value) values ('{shoes}', '{her}', '39');
          create table plants (id int generated always as identity primary key, name text not null, photo uuid);
          comment on table plants is 'What grows in the garden';
@@ -305,7 +313,7 @@ async fn everything_comes_along_to_another_hub() {
         sources: vec![],
     };
     emil.save_wiki_page(&page).await.unwrap();
-    let swim = NewPost { text: "What a day".into(), photos: vec![lake.id], ..NewPost::default() };
+    let swim = NewPost { text: "What a day".into(), photos: vec![sea.id], ..NewPost::default() };
     let swim = emil.write_post(&swim).await.unwrap();
     anna.add_comment(Topic::Post(swim.id), "Lovely").await.unwrap();
 
@@ -323,7 +331,7 @@ async fn everything_comes_along_to_another_hub() {
     assert!(photos.contains(",Summer,,Emil Müller,Emil Müller: The first swim\r\n"), "{photos}");
     let post = all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("What a day.md")).unwrap();
     let post = read(post);
-    assert!(post.contains("\nWhat a day\n") && post.contains("lake.jpg)") && post.contains("\nLovely\n"), "{post}");
+    assert!(post.contains("\nWhat a day\n") && post.contains("sea.jpg)") && post.contains("\nLovely\n"), "{post}");
 
     // Somebody else set up the other hub, and in it Emil goes by the same name.
     let there = owner(&new).await;
@@ -339,7 +347,7 @@ async fn everything_comes_along_to_another_hub() {
     let choices = Choices { with_posts: true, ..Choices::default() };
     let outcome = bring(&choices).await;
     assert_eq!(outcome.failed, []);
-    assert_eq!((outcome.photos, outcome.files, outcome.pages, outcome.posts, outcome.assistant), (1, 1, 1, 1, 1));
+    assert_eq!((outcome.photos, outcome.files, outcome.pages, outcome.posts, outcome.assistant), (2, 1, 1, 1, 1));
     assert!(outcome.entries > 0);
 
     let me = there.me().await.unwrap();
@@ -363,7 +371,9 @@ async fn everything_comes_along_to_another_hub() {
     let tree = there.tree(None).await.unwrap().items;
     let letter = tree.iter().find(|item| item.name == "letter.txt").unwrap();
     assert_eq!(tree.iter().find(|item| Some(item.id) == letter.parent).unwrap().name, "Taxes");
-    let lake = tree.iter().find(|item| item.name == "lake.jpg").unwrap();
+    let [lake, sea] = ["lake.jpg", "sea.jpg"].map(|name| tree.iter().find(|item| item.name == name).unwrap());
+    // Everyone at home sees a post, and nothing else that came along.
+    assert_eq!((lake.space, sea.space), (Audience::Private, Audience::Home));
     assert_eq!(one::<Uuid>(&mut private, "select photo from plants where name = 'Rose'").await, lake.id);
     let details = there.details(lake.id).await.unwrap();
     assert_eq!((details.albums.len(), details.talk.hearts.len()), (1, 1));
@@ -372,7 +382,7 @@ async fn everything_comes_along_to_another_hub() {
     assert!(pages.iter().any(|page| page.folder == "House" && page.name == "Boiler" && page.of == Audience::Private));
     let posts = there.all_posts().await.unwrap();
     assert_eq!((posts.len(), posts[0].text.as_str(), posts[0].at), (1, "What a day", swim.at));
-    assert_eq!(posts[0].photos[0].id, lake.id);
+    assert_eq!(posts[0].photos[0].id, sea.id);
 
     let asked = there.ai().conversation(chat).await.unwrap().entries.remove(0).body;
     let EntryBody::Person { content } = asked else { panic!("{asked:?}") };

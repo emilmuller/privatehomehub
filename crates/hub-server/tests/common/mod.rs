@@ -67,8 +67,9 @@ impl TestHub {
     }
 
     pub async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
+        let usual = "warn,hub_server=info,hub_messenger=debug,hub_homes=debug,hub_bridge=debug";
         let _ = tracing_subscriber::fmt()
-            .with_env_filter("warn,hub_server=info,hub_messenger=debug,hub_homes=debug,hub_bridge=debug")
+            .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| usual.into()))
             .with_test_writer()
             .try_init();
         let folder = tempfile::tempdir().unwrap();

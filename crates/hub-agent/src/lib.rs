@@ -17,6 +17,7 @@ mod clock;
 mod computers;
 mod context;
 mod deeds;
+mod deleted;
 mod engines;
 mod finds;
 mod folder;

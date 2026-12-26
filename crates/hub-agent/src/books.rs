@@ -519,6 +519,7 @@ impl Books {
     pub async fn open(database: &AccountDatabase<'_>) -> anyhow::Result<Self> {
         let pool = database.pool();
         sqlx::migrate!().run(&pool).await?;
+        sqlx::raw_sql(hub_postgres::trash::TABLES).execute(&pool).await?;
         Ok(Self { pool })
     }
 

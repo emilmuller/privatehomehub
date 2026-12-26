@@ -45,6 +45,10 @@ const STAYS: [&str; 12] = [
 /// again if somebody wants that.
 const ONLY_TO_READ: [&str; 2] = ["papers", "paper_proposals"];
 
+/// These are in databases of their own, and the hub gives each one that it has a row in `entities`. One from another hub only
+/// needs a row if something else in the copy mentions it, such as a fact about a photo.
+const ELSEWHERE: [&str; 6] = ["album", "file", "folder", "photo", "post", "video"];
+
 /// Every hub begins with some of these. If both have one with the same name, what is in them comes together.
 const BEGINS_WITH: [&str; 2] = ["calendar", "list"];
 
@@ -99,6 +103,7 @@ async fn bring_data(
     let home = home_of(family.clone(), &private, &me, to).await?;
     copy.tables.retain(|table| ![&STAYS[..], &ONLY_TO_READ].concat().contains(&table.name.as_str()));
     without_built_in(&mut copy);
+    without_what_is_elsewhere(&mut copy);
     let people = same_people(&copy, me.person_id, &family).await?;
     for (_, (id, name)) in &people {
         home.ensure_person(*id, name).await?;
@@ -155,6 +160,26 @@ fn without_built_in(copy: &mut DataCopy) {
     for table in copy.tables.iter_mut().filter(|table| table.name == "screens") {
         table.rows.retain(|row| id(&read(row), "screen").is_some_and(|screen| changed.contains(&screen)));
     }
+}
+
+fn without_what_is_elsewhere(copy: &mut DataCopy) {
+    let elsewhere: HashSet<Uuid> = rows(copy, "entities")
+        .filter(|row| ELSEWHERE.contains(&text(row, "kind")))
+        .filter_map(|row| id(&row, "id"))
+        .collect();
+    let others = copy.tables.iter().filter(|table| table.name != "entities").flat_map(|table| &table.rows);
+    let mentioned: HashSet<Uuid> = others.flat_map(|row| ids_in(row.get())).filter(|id| elsewhere.contains(id)).collect();
+    for table in copy.tables.iter_mut().filter(|table| table.name == "entities") {
+        table.rows.retain(|row| {
+            id(&read(row), "id").is_none_or(|id| !elsewhere.contains(&id) || mentioned.contains(&id))
+        });
+    }
+}
+
+/// Every id that a text has, such as in the address of a photo.
+fn ids_in(text: &str) -> impl Iterator<Item = Uuid> {
+    const LENGTH: usize = 36;
+    text.match_indices('-').filter_map(|(at, _)| text.get(at.checked_sub(8)?..at - 8 + LENGTH)?.parse().ok())
 }
 
 /// Who somebody is here, by their id in the copy. Whoever brings it is the one who took it out, and the others are known by

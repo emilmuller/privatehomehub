@@ -13,6 +13,7 @@ use hub_protocol::{
     ai::{Conversation, ConversationKind, Cost, CostOf, Made},
 };
 use jiff::Timestamp;
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
@@ -264,6 +265,24 @@ impl Account {
         for owner in self.owners() {
             if let Err(error) = self.hub.journal.rename(owner, &key(talk), &title(talk)).await {
                 tracing::warn!("The title of a chat could not be changed in Activity: {error}");
+            }
+        }
+    }
+
+    /// The lines about a conversation, by whose they are.
+    pub async fn activity_of(&self, talk: &Conversation) -> hub_home::Result<Vec<(Option<Uuid>, Vec<Value>)>> {
+        let mut all = Vec::new();
+        for owner in self.owners() {
+            all.push((owner, self.hub.journal.lines(owner, &key(talk)).await?));
+        }
+        Ok(all)
+    }
+
+    /// The other way around, once somebody has restored the conversation.
+    pub async fn bring_activity_back(&self, lines: Vec<(Option<Uuid>, Vec<Value>)>) {
+        for (owner, lines) in lines {
+            if let Err(error) = self.hub.journal.bring_back(owner, &lines).await {
+                tracing::warn!("What happened in a conversation could not be restored in Activity: {error}");
             }
         }
     }

@@ -26,6 +26,7 @@ use hub_protocol::{
         computer::{ComputerNews, RunningCommand},
         computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
     },
+    changes::DeletedBy,
     data::{ChatCopy, DATA_FORMAT},
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens,
@@ -542,22 +543,10 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     Ok(Json(talk.shown))
 }
 
-async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
-    let account = &mine.account;
+async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
     let talk = mine.talk(id).await?;
-    // The work on it notices that there is nothing left to work on.
-    let done = sqlx::query("delete from conversations where id = $1").bind(id).execute(&account.books.pool).await?;
-    if done.rows_affected() == 0 {
-        return Err(ApiError::not_found());
-    }
-    account.forget_activity(&talk.shown).await;
-    account.nudge(id);
-    account.forget_commands(id);
-    account.changed(CONVERSATIONS, id);
-    account.emit(AiEvent::ConversationDeleted { conversation: id });
-    account.tell_computers(&ComputerEvent::ConversationDeleted { conversation: id });
-    account.schedules_changed();
-    Ok(Json(()))
+    let change = mine.account.delete_talk(&talk, mine.who.person_id).await?.ok_or_else(ApiError::not_found)?;
+    Ok(Json(DeletedBy { change }))
 }
 
 async fn send(mine: Mine, Path(id): Path<Uuid>, message: Sent<NewMessage>) -> Reply<Queued> {
