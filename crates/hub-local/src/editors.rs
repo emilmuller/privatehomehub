@@ -41,7 +41,7 @@ impl CodeEditor {
         command.args(self.before).arg(place);
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut command, crate::process::NO_WINDOW);
+        std::os::windows::process::CommandExt::creation_flags(&mut command, hub_shell::NO_WINDOW);
         let mut child = command.spawn()?;
         // It is over once the window is open. Without this, Unix would keep what is left of it.
         std::thread::spawn(move || child.wait());

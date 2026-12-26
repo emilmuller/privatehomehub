@@ -206,6 +206,8 @@ mod tests {
     fn the_memory_of_a_repository_is_found() {
         let place = tempfile::tempdir().unwrap();
         let place = place.path().canonicalize().unwrap();
+        // git doesn't understand this way to write it, which Windows prefers.
+        let place = PathBuf::from(place.to_str().unwrap().trim_start_matches(r"\\?\"));
         let person = Person { home: place.join("home"), ..Person::default() };
         let (first, other) = (place.join("home/first"), place.join("home/other"));
         fs::create_dir_all(first.join("app/src")).unwrap();
