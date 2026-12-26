@@ -270,7 +270,7 @@ impl Account {
     }
 
     /// The lines about a conversation, by whose they are.
-    pub async fn activity_of(&self, talk: &Conversation) -> hub_home::Result<Vec<(Option<Uuid>, Vec<Value>)>> {
+    pub async fn activity_of(&self, talk: &Conversation) -> anyhow::Result<Vec<(Option<Uuid>, Vec<Value>)>> {
         let mut all = Vec::new();
         for owner in self.owners() {
             all.push((owner, self.hub.journal.lines(owner, &key(talk)).await?));
