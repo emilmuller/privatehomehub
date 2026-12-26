@@ -21,10 +21,39 @@ body {
 #loading progress {
   width: 220px;
 }
+/* The windows in the page, see `in_page.rs` in vendor/gpui-fast-web. */
+.gpui-window {
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.14),
+    0 14px 44px rgb(0 0 0 / 0.26);
+}
+.gpui-window[data-maximized] {
+  border-radius: 0;
+}
+.gpui-window[data-see-through] {
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .gpui-window[data-shown] {
+    animation: opens 0.14s ease-out;
+  }
+  @keyframes opens {
+    from {
+      opacity: 0;
+      scale: 0.98;
+    }
+  }
+}
 @media (prefers-color-scheme: dark) {
   html,
   body {
     background: #202020;
     color: #fff;
+  }
+  .gpui-window {
+    box-shadow:
+      0 0 0 1px rgb(255 255 255 / 0.16),
+      0 14px 44px rgb(0 0 0 / 0.5);
   }
 }

@@ -41,6 +41,8 @@ const TITLE: Pixels = px(42.);
 const SIDE: Pixels = px(22.);
 /// How wide a question is.
 const QUESTION: Pixels = px(280.);
+/// Whether it draws the line around itself. Elsewhere the system does it, or the page in a browser.
+const HAS_LINE: bool = !cfg!(any(target_os = "windows", target_os = "macos", target_family = "wasm"));
 /// How much more something can need that people look at for a while.
 const ROOM_TO_GROW: Pixels = px(96.);
 
@@ -428,7 +430,7 @@ impl Render for DialogWindow {
             .scrolls()
             .font_family(style.text_font.clone())
             .text_body(&style)
-            .when(!cfg!(any(target_os = "windows", target_os = "macos")), |this| {
+            .when(HAS_LINE, |this| {
                 this.border_1().border_color(cx.theme().border)
             })
             .child(div().relative().flex().flex_col().w_full().children(bar).child(content).child(measure));
@@ -448,7 +450,7 @@ impl Render for DialogWindow {
 pub fn dialog_room(window: &Window, cx: &App) -> Size<Pixels> {
     // The title, the buttons and a line that says what went wrong.
     let height = most(window, cx) - px(170.);
-    let line = if cfg!(any(target_os = "windows", target_os = "macos")) { px(0.) } else { px(1.) };
+    let line = if HAS_LINE { px(1.) } else { px(0.) };
     size(window.viewport_size().width - (SIDE + line) * 2., height)
 }
 

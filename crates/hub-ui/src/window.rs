@@ -349,8 +349,8 @@ pub fn app_window_options(
         }),
         app_owns_titlebar_drag: true,
         app_id: Some(app_id.to_owned()),
-        // Windows and macOS put glass behind it, see `window_glass.rs`.
-        window_background: if cfg!(any(target_os = "windows", target_os = "macos")) {
+        // Windows and macOS put glass behind it, see `window_glass.rs`. In a browser there is nothing behind it.
+        window_background: if cfg!(any(target_os = "windows", target_os = "macos", target_family = "wasm")) {
             WindowBackgroundAppearance::Opaque
         } else {
             WindowBackgroundAppearance::Transparent
@@ -583,13 +583,15 @@ pub(crate) fn close_button(window: &Window, cx: &App) -> Option<impl IntoElement
 /// As Windows draws them, and as high as the row that they are in.
 fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     let style = cx.style();
-    // A tab in a browser has none of these.
-    if style.platform == Platform::MacOs || cfg!(target_family = "wasm") {
+    let offers = window.window_controls();
+    // A tab in a browser has none of these, but the windows in it do.
+    if style.platform == Platform::MacOs || cfg!(target_family = "wasm") && !offers.maximize {
         return None;
     }
+    let controls = controls.iter().filter(|control| **control != Control::Minimize || offers.minimize);
     let c = &style.colors;
     let color = if window.is_window_active() { c.text } else { c.text_tertiary };
-    let buttons = controls.iter().map(|&control| {
+    let buttons = controls.map(|&control| {
         let (hover, pressed, over) = match control {
             Control::Close => (rgb(0xc42b1c).into(), Hsla { a: 0.9, ..rgb(0xc42b1c).into() }, white()),
             _ => (c.subtle_hover, c.subtle_pressed, color),
