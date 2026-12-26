@@ -1161,14 +1161,14 @@ pub fn aside(words: SharedString, cx: &App) -> AnyElement {
 fn new_line(cx: &App) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
-    let line = || div().flex_1().h(px(1.)).bg(c.waiting.opacity(0.5));
+    let line = || div().flex_1().h(px(1.)).bg(c.accent.opacity(0.35));
     div()
         .w_full()
         .flex()
         .items_center()
         .gap(px(12.))
         .child(line())
-        .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).text_color(c.waiting_text).child("New"))
+        .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).text_color(c.accent_text).child("New"))
         .child(line())
         .into_any_element()
 }

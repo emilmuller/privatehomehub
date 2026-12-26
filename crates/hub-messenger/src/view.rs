@@ -50,8 +50,13 @@ impl View {
 
     /// How many messages this person has not seen, in all chats that are not muted.
     pub fn unread(&self) -> usize {
+        self.unread_in_each().map(|(_, unread)| unread).sum()
+    }
+
+    /// The same for each of those chats.
+    pub fn unread_in_each(&self) -> impl Iterator<Item = (Uuid, usize)> {
         let now = Timestamp::now();
-        self.chats.iter().filter(|chat| !chat.options.is_muted(now)).map(|chat| chat.unread).sum()
+        self.chats.iter().filter(move |chat| !chat.options.is_muted(now)).map(|chat| (chat.id, chat.unread))
     }
 }
 

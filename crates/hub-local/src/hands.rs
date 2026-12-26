@@ -13,6 +13,7 @@ use hub_client::{
 };
 use hub_python::Python;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use tokio::{
     sync::{mpsc, watch},
     task::AbortHandle,
@@ -27,6 +28,7 @@ use crate::{
     history::History,
     lock,
     pages::Pages,
+    parcels,
     shell::Shell,
     tools::Tools,
 };
@@ -127,7 +129,7 @@ impl Hands {
                 Some(ComputerEvent::Ask { id, ask }) => {
                     let hands = self.clone();
                     tokio::spawn(async move {
-                        let told = match hands.tools.answer(ask, false).await {
+                        let told = match hands.answer_from_afar(ask).await {
                             Ok(answer) => Told::Well { answer },
                             Err(why) => Told::Wrong { why },
                         };
@@ -146,6 +148,20 @@ impl Hands {
                 Some(ComputerEvent::Unknown) => {}
                 None => return,
             }
+        }
+    }
+
+    /// What somebody asks for from another device, and what the hub needs for the AI.
+    async fn answer_from_afar(&self, ask: Ask) -> Result<Value, String> {
+        let (worker, folders) = (&self.worker, &self.tools.folders);
+        match ask {
+            Ask::Fetch { folder, name, parcel } => {
+                parcels::fetch(worker, folders, &folder, &name, parcel).await.map(Value::String)
+            }
+            Ask::Send { folder, path, parcel } => {
+                parcels::send(worker, folders, &folder, &path, parcel).await.map(|()| Value::Null)
+            }
+            ask => self.tools.answer(ask, false).await,
         }
     }
 

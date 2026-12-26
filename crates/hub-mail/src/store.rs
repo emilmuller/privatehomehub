@@ -6,8 +6,8 @@ use hub_protocol::{
     calendar::EventDetails,
     mail::{
         AboutAddress, Author, Away, Change, Counts, Did, Doubt, Draft, DraftContent, DraftState, Erase, FindNews,
-        FindThreads, Folder, FolderRole, Kind, Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Party,
-        Place, Thread, ThreadLine, Threads, ToDo,
+        FindThreads, Folder, FolderRole, Kind, Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Original,
+        Party, Place, Thread, ThreadLine, Threads, ToDo,
     },
 };
 use hub_search::Folded;
@@ -317,8 +317,13 @@ pub struct DraftRow {
     /// Whether the signature and what it answers go below the text.
     pub signs: bool,
     pub quotes: bool,
-    /// The conversation of the mail it answers.
+    /// The conversation of the mail it answers or passes on, who sent that and when.
     pub thread: Option<Uuid>,
+    pub from: Option<Json<Party>>,
+    pub from_at: Option<SqlTimestamp>,
+    pub from_designed: bool,
+    /// Whether what goes out below it is here already.
+    pub has_original: bool,
     /// Whether the service has it like this.
     pub is_synced: bool,
 }
@@ -327,7 +332,9 @@ pub struct DraftRow {
 const DRAFT: &str =
     "select d.id, d.mailbox, d.receivers, d.copied, d.hidden, d.subject, d.body, d.answers, d.passes_on, d.state,
          d.until, d.problem, d.by_ai, d.remind_at, d.event, d.event_for, d.answer, d.sent_by_assistant, d.scheduled,
-         d.failing_since, d.changed_at, d.styled, d.signs, d.quotes, m.thread,
+         d.failing_since, d.changed_at, d.styled, d.signs, d.quotes, m.thread, m.sender as from, m.at as from_at,
+         coalesce(m.is_designed, false) as from_designed,
+         exists (select from draft_originals o where o.draft = d.id) as has_original,
          exists (select from draft_copies c where c.draft = d.id and c.mailbox = d.mailbox and c.version = d.changed_at)
              as is_synced
      from drafts d left join mails m on m.id = coalesce(d.answers, d.passes_on)
@@ -349,7 +356,7 @@ fn draft(row: DraftRow, files: Vec<DraftFile>) -> Draft {
         files: files.collect(),
         thread: row.thread.filter(|_| row.answers.is_some()),
         state: row.state(),
-        quotes: row.answers.or(row.passes_on).filter(|_| row.quotes),
+        original: row.original(),
         by_ai: row.by_ai,
         is_styled: row.styled,
         is_synced: row.is_synced,
@@ -359,6 +366,18 @@ fn draft(row: DraftRow, files: Vec<DraftFile>) -> Draft {
 }
 
 impl DraftRow {
+    fn original(&self) -> Option<Original> {
+        let mail = self.answers.or(self.passes_on);
+        (self.has_original || mail.is_some()).then(|| Original {
+            // The mail of an answer stays known for as long as that has a place in a conversation.
+            is_passed_on: self.answers.is_none(),
+            is_designed: self.from_designed,
+            mail,
+            from: self.from.as_ref().map(|from| from.0.clone()),
+            at: self.from_at.map(|at| at.to_jiff()),
+        })
+    }
+
     pub fn state(&self) -> DraftState {
         match self.state.as_str() {
             "waiting" => DraftState::Waiting {
@@ -379,6 +398,8 @@ impl DraftRow {
             bcc: self.hidden.0.clone(),
             subject: self.subject.clone(),
             text: self.body.clone(),
+            signs: self.signs,
+            quotes: self.quotes,
             event: self.event.as_ref().map(|event| event.0.clone()),
             answer: self.answer.as_deref().and_then(from_word),
         }
@@ -1560,10 +1581,11 @@ impl Store {
     pub async fn drafts(&self) -> Result<Vec<Draft>> {
         let query = format!("{DRAFT} order by d.changed_at desc");
         let rows: Vec<DraftRow> = sqlx::query_as(sqlx::AssertSqlSafe(query)).fetch_all(&self.pool).await?;
-        let all: Vec<(Uuid, i64, String, String, i32)> =
-            sqlx::query_as("select draft, id, name, mime, octet_length(content) from draft_files order by id")
-                .fetch_all(&self.pool)
-                .await?;
+        let all: Vec<(Uuid, i64, String, String, i32)> = sqlx::query_as(
+            "select draft, id, name, mime, octet_length(content) from draft_files where not below order by id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
         let mut files: HashMap<Uuid, Vec<DraftFile>> = HashMap::new();
         for (of, index, name, mime, size) in all {
             files.entry(of).or_default().push((index, name, mime, size));
@@ -1585,7 +1607,7 @@ impl Store {
     pub async fn draft(&self, id: Uuid) -> Result<Draft> {
         let row = self.draft_row(id).await?;
         let files = sqlx::query_as(
-            "select id, name, mime, octet_length(content) from draft_files where draft = $1 order by id",
+            "select id, name, mime, octet_length(content) from draft_files where draft = $1 and not below order by id",
         )
         .bind(id)
         .fetch_all(&self.pool)
@@ -1607,8 +1629,8 @@ impl Store {
         passes_on: Option<Uuid>,
     ) -> Result<Uuid> {
         Ok(sqlx::query_scalar(
-            "insert into drafts (mailbox, receivers, copied, hidden, subject, body, answers, passes_on, answer)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id",
+            "insert into drafts (mailbox, receivers, copied, hidden, subject, body, answers, passes_on, answer, signs, quotes)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id",
         )
         .bind(content.mailbox)
         .bind(Json(&content.to))
@@ -1619,6 +1641,8 @@ impl Store {
         .bind(answers)
         .bind(passes_on)
         .bind(content.answer.map(word))
+        .bind(content.signs)
+        .bind(content.quotes)
         .fetch_one(&self.pool)
         .await?)
     }
@@ -1626,10 +1650,15 @@ impl Store {
     /// Changes what somebody is writing. Nothing that is about to go out or did changes any more.
     pub async fn change_draft(&self, id: Uuid, content: &DraftContent, by_ai: bool) -> Result<()> {
         let changed = sqlx::query(
-            "update drafts set mailbox = $2, receivers = $3, copied = $4, hidden = $5, subject = $6, body = $7,
-                 by_ai = $8, event = $9, answer = $10, state = 'writing', problem = null, changed_at = now(),
-                 page = case when body = $7 then page end, styled = styled and body = $7
-             where id = $1 and state in ('writing', 'failed')",
+            // What another program made of it is right as long as all that is in it stays.
+            "with same as (
+                 select id, body = $7 and signs = $11 and quotes = $12 as is_same from drafts
+                 where id = $1 and state in ('writing', 'failed') for update),
+             gone as (delete from draft_files f using same where f.draft = same.id and f.below and not same.is_same)
+             update drafts d set mailbox = $2, receivers = $3, copied = $4, hidden = $5, subject = $6, body = $7,
+                 by_ai = $8, event = $9, answer = $10, signs = $11, quotes = $12, state = 'writing', problem = null,
+                 changed_at = now(), page = case when is_same then page end, styled = styled and is_same
+             from same where d.id = same.id",
         )
         .bind(id)
         .bind(content.mailbox)
@@ -1641,6 +1670,8 @@ impl Store {
         .bind(by_ai)
         .bind(content.event.as_ref().map(Json))
         .bind(content.answer.map(word))
+        .bind(content.signs)
+        .bind(content.quotes)
         .execute(&self.pool)
         .await?;
         if changed.rows_affected() == 0 {

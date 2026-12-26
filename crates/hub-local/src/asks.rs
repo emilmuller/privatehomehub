@@ -2,6 +2,7 @@
 //! their devices. The AI has tools of its own.
 
 use std::{
+    collections::HashSet,
     ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
@@ -18,8 +19,9 @@ use serde_json::Value;
 use crate::{
     commands::Happened,
     folder::look_around,
-    folders::Folders,
+    folders::{Folders, Inside},
     history::History,
+    parcels::measure,
     place::{bring_in, free_name, inside, is_of_a_hub, name, names},
     tools::Tools,
 };
@@ -87,6 +89,7 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
                 return told(around);
             }
             // The first look at a large folder takes a moment. The first command does not have to wait for it.
+            let folder = folder.to_path_buf();
             std::thread::spawn(move || history.map(|history| history.look(&folder)));
             told(around)
         }
@@ -106,16 +109,17 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
                     "This computer isn't used in every chat. Turn that on there, in Settings > Computers".into()
                 );
             }
-            let make = || {
-                let folder = own_folder(folders.documents(), &name)?;
+            let make = |taken: &HashSet<PathBuf>| {
+                let folder = own_folder(folders.documents(), &name, taken)?;
                 // From now on, everything that somebody else puts there is noticed.
                 history.map(|history| history.look(&folder));
                 Ok(folder)
             };
-            told(folders.own(conversation, make).map_err(|error| in_words(&error))?.to_string_lossy())
+            let folder = folders.own(conversation, make).and_then(|folder| folders.enter(folder));
+            told(folder.map_err(|error| in_words(&error))?.to_string_lossy())
         }
         Ask::UseFolder { folder, freedom } => {
-            let folder = PathBuf::from(folder);
+            let folder = folders.enter(PathBuf::from(folder)).map_err(|error| in_words(&error))?;
             let known = folders.freedom(&folder);
             if known.is_none() || freedom.is_some_and(|freedom| Some(freedom) != known) {
                 may_choose()?;
@@ -123,7 +127,7 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
             if !folder.is_absolute() {
                 return Err("This isn't a complete path to a folder".into());
             }
-            fs::read_dir(&folder).map_err(|error| in_words(&error))?;
+            fs::read_dir(&*folder).map_err(|error| in_words(&error))?;
             if folder.ancestors().any(is_of_a_hub) {
                 return Err("This folder belongs to the hub itself".into());
             }
@@ -165,15 +169,18 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
             let is_undone = (!undone.is_empty()).then(|| undone.iter().all(|undone| *undone));
             told(StepsThere { changes: history.together(&steps).unwrap_or_default(), is_undone })
         }
-        // They are not only about files.
-        Ask::Undo { .. } | Ask::StopCommand { .. } => Err("This can't be done here".into()),
+        Ask::Measure { folder, path } => told(measure(folders, &folder, &path)?),
+        // They need more than the files.
+        Ask::Undo { .. } | Ask::StopCommand { .. } | Ask::Fetch { .. } | Ask::Send { .. } => {
+            Err("This can't be done here".into())
+        }
     }
 }
 
-fn chosen(folders: &Folders, folder: &str) -> Result<PathBuf, String> {
+pub fn chosen<'a>(folders: &'a Folders, folder: &str) -> Result<Inside<'a>, String> {
     let folder = PathBuf::from(folder);
     match folders.freedom(&folder) {
-        Some(_) => Ok(folder),
+        Some(_) => folders.enter(folder).map_err(|error| in_words(&error)),
         None => Err("This folder wasn't selected on this computer".into()),
     }
 }
@@ -190,7 +197,7 @@ fn undo(
     history.undo(&chosen(folders, folder)?, steps, again, anyway).map_err(|error| error.to_string())
 }
 
-fn in_words(error: &io::Error) -> String {
+pub fn in_words(error: &io::Error) -> String {
     match error.kind() {
         // Apple protects some folders, and asks on the screen of that computer.
         io::ErrorKind::PermissionDenied if cfg!(target_os = "macos") => {
@@ -208,7 +215,7 @@ fn in_words(error: &io::Error) -> String {
 const PROJECTS: &str = "Projects";
 
 /// A new folder for one conversation, where the person finds it again.
-fn own_folder(documents: &Path, name: &str) -> io::Result<PathBuf> {
+fn own_folder(documents: &Path, name: &str, taken: &HashSet<PathBuf>) -> io::Result<PathBuf> {
     /// Windows does not get along with long paths.
     const LONGEST: usize = 48;
     let mut name = tame(name);
@@ -224,6 +231,10 @@ fn own_folder(documents: &Path, name: &str) -> io::Result<PathBuf> {
     let mut number = 1;
     loop {
         let folder = all.join(if number == 1 { name.clone() } else { format!("{name} ({number})") });
+        if taken.contains(&folder) {
+            number += 1;
+            continue;
+        }
         match fs::create_dir(&folder) {
             Ok(()) => return Ok(folder),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
@@ -241,7 +252,7 @@ fn new_folder(name: &str, within: &Path) -> io::Result<PathBuf> {
 }
 
 /// Windows does not take some letters, and neither a point at the end.
-fn tame(name: &str) -> String {
+pub fn tame(name: &str) -> String {
     let is_bad = |letter: char| letter.is_control() || r#"<>:"/\|?*"#.contains(letter);
     let name: String = name.chars().map(|letter| if is_bad(letter) { ' ' } else { letter }).collect();
     name.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches(['.', ' ']).to_owned()

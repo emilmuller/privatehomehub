@@ -23,8 +23,7 @@ use hub_map::{Palette, Sight, Spot};
 use hub_map_ui::{MapEvent, MapView, Marker, Wish, on_wish, show_on_map, symbol, take_wish};
 use hub_messages_ui::{OnSharer, ShareWhere, Sharers, Somebody, find_people_on_map};
 use hub_ui::{
-    ActiveStyle, AfterClick, AskName, Icon, ListKey, ListKeys, PAGE_RADIUS, Rows, Toolbar, close_list, screen_behind,
-    with_list,
+    ActiveStyle, AfterClick, AskName, Icon, ListKey, ListKeys, Rows, Toolbar, close_list, screen_behind, with_list,
 };
 use jiff::{ToSpan, ZonedDateTime};
 use uuid::Uuid;
@@ -214,8 +213,7 @@ impl MapPage {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let keys = ListKeys::new(cx);
         keys.focus(window, cx);
-        let (map, sharers) =
-            (cx.new(|cx| MapView::new(cx).rounded(PAGE_RADIUS)), cx.new(|cx| Sharers::new(keys.clone(), cx)));
+        let (map, sharers) = (cx.new(|cx| MapView::new(cx).whole_page()), cx.new(|cx| Sharers::new(keys.clone(), cx)));
         let page = cx.entity().downgrade();
         let card = cx.new(|cx| Card::new(page, cx));
         let words = cx.new(|cx| InputState::new(window, cx).placeholder("Search for a place or address"));

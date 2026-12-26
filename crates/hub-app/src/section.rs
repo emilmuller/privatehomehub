@@ -101,7 +101,6 @@ pub struct Section {
     pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
     pub opens: Option<fn(&Reference, &App) -> Option<Go>>,
     pub size: (f32, f32),
-    pub tabbed: bool,
     pub comes_back: bool,
     pub find: Option<Find>,
     pub take: Option<fn(&[PathBuf], &mut App) -> Vec<Taker>>,
@@ -168,7 +167,6 @@ impl Section {
             things: None,
             opens: None,
             size: (1080., 740.),
-            tabbed: false,
             comes_back: false,
             find: None,
             take: None,
@@ -237,12 +235,6 @@ impl Section {
         self
     }
 
-    /// People often have several places of it open, so its window has a row of tabs from the start.
-    pub const fn tabbed(mut self) -> Self {
-        self.tabbed = true;
-        self
-    }
-
     /// It opens with what somebody saw there last, see [`Thing::comes_back`].
     pub const fn comes_back(mut self) -> Self {
         self.comes_back = true;
@@ -258,7 +250,6 @@ impl Section {
         open: impl Fn(&mut Window, &mut App) -> V + 'static,
     ) -> Thing {
         let thing = Thing::new(key, self.name, self.icon, self.size, open).whole();
-        let thing = if self.tabbed { thing.tabbed() } else { thing };
         if self.comes_back { thing.comes_back() } else { thing }
     }
 
@@ -351,24 +342,56 @@ pub fn access_rows(cx: &mut App) -> Vec<AnyView> {
 
 /// How many things wait in each section. Home shows it.
 #[derive(Default)]
-pub struct Badges(HashMap<&'static str, usize>);
+pub struct Badges(HashMap<&'static str, Waiting>);
+
+/// What somebody has not seen yet in one section.
+#[derive(Default, PartialEq)]
+struct Waiting {
+    count: usize,
+    /// How much of that is in what can have a window of its own, by its key.
+    within: HashMap<SharedString, usize>,
+}
+
+impl Waiting {
+    fn new(each: impl IntoIterator<Item = (Option<SharedString>, usize)>) -> Self {
+        let mut waiting = Self::default();
+        for (key, count) in each {
+            waiting.count += count;
+            if let Some(key) = key.filter(|_| count > 0) {
+                *waiting.within.entry(key).or_default() += count;
+            }
+        }
+        waiting
+    }
+}
 
 impl Global for Badges {}
 
 impl Badges {
+    #[cfg(test)]
+    pub(crate) fn with<const N: usize>(mut self, section: &'static str, each: [(&'static str, usize); N]) -> Self {
+        self.0.insert(section, Waiting::new(each.map(|(key, count)| (Some(key.into()), count))));
+        self
+    }
+
     pub fn of(section: &'static str, cx: &App) -> usize {
-        cx.try_global::<Self>().and_then(|badges| badges.0.get(section).copied()).unwrap_or(0)
+        cx.try_global::<Self>().and_then(|badges| badges.0.get(section)).map_or(0, |waiting| waiting.count)
+    }
+
+    /// How many of them are in the thing with this key.
+    pub(crate) fn within(&self, key: &str) -> usize {
+        self.0.values().find_map(|waiting| waiting.within.get(key).copied()).unwrap_or(0)
     }
 
     /// Every section that has some.
     pub fn all(&self) -> impl Iterator<Item = (&'static str, usize)> {
-        self.0.iter().map(|(section, count)| (*section, *count))
+        self.0.iter().map(|(section, waiting)| (*section, waiting.count))
     }
 }
 
 impl<const N: usize> From<[(&'static str, usize); N]> for Badges {
     fn from(badges: [(&'static str, usize); N]) -> Self {
-        Self(badges.into())
+        Self(badges.map(|(section, count)| (section, Waiting { count, ..Waiting::default() })).into())
     }
 }
 
@@ -379,8 +402,20 @@ pub fn when_badges(then: fn(&mut App), cx: &mut App) {
 
 /// Says how many things in a section somebody has not seen yet.
 pub fn set_badge(section: &'static str, count: usize, cx: &mut App) {
-    if Badges::of(section, cx) != count {
-        cx.default_global::<Badges>().0.insert(section, count);
+    set_waiting(section, Waiting { count, ..Waiting::default() }, cx);
+}
+
+/// The same for a section whose things can have windows of their own, such as chats. `each` is where something waits:
+/// the key of its window, or nothing if it has none, and how much that is. The same key may come more than once.
+pub fn set_badges(section: &'static str, each: impl IntoIterator<Item = (Option<SharedString>, usize)>, cx: &mut App) {
+    set_waiting(section, Waiting::new(each), cx);
+}
+
+fn set_waiting(section: &'static str, waiting: Waiting, cx: &mut App) {
+    let badges = cx.default_global::<Badges>();
+    // Whoever follows it only hears of what is really new.
+    if badges.0.get(section).is_none_or(|before| *before != waiting) {
+        badges.0.insert(section, waiting);
     }
 }
 

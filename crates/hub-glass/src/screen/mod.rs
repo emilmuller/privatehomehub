@@ -23,7 +23,7 @@ use windows::{
     UI::{
         Color,
         Composition::{
-            CompositionBrush, CompositionEffectFactory, CompositionMappingMode, CompositionRadialGradientBrush,
+            CompositionBrush, CompositionEffectFactory, CompositionLinearGradientBrush, CompositionMappingMode,
             CompositionRoundedRectangleGeometry, CompositionStretch, CompositionSurfaceBrush, CompositionVisualSurface,
             Compositor, ContainerVisual, Desktop::DesktopWindowTarget, SpriteVisual, Visual,
         },
@@ -35,6 +35,7 @@ use windows::{
             Direct3D::D3D_DRIVER_TYPE_HARDWARE,
             Direct3D11::{D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice},
             DirectComposition::IDCompositionDesktopDevice,
+            Dwm::DwmExtendFrameIntoClientArea,
             Dxgi::IDXGIDevice,
             Gdi::ClientToScreen,
         },
@@ -45,7 +46,7 @@ use windows::{
         },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
-            HiDpi::GetDpiForWindow,
+            Controls::MARGINS,
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GW_HWNDNEXT, GetClientRect, GetDesktopWindow, GetPropW,
@@ -75,6 +76,8 @@ pub struct Look {
     pub blur: f32,
     /// What the glass does to light and colors.
     pub through: Through,
+    /// Whether Windows draws it as a dark window, whose shadow is stronger.
+    pub is_dark: bool,
     /// How dark the shadow is in its corners, where 1 goes with the one that Windows gives to the window in use.
     pub shadow: f32,
 }
@@ -93,7 +96,11 @@ impl ScreenGlass {
         // SAFETY: the pane lives until the window forgets about it, which happens in `drop`.
         unsafe { SetWindowSubclass(window, Some(listen), SUBCLASS, Rc::as_ptr(&pane) as usize).ok()? };
         PANES.with_borrow_mut(|panes| panes.push(Rc::downgrade(&pane)));
-        Ok(Self(pane))
+        let made = Self(pane);
+        // Windows draws one row of its title bar at the top. Where it rounds the corners, that would be seen through ours.
+        // With a frame below that row it leaves out the title bar.
+        frame_below(window, 1)?;
+        Ok(made)
     }
 
     pub fn change(&self, look: Look) -> Result<()> {
@@ -122,6 +129,8 @@ impl Drop for ScreenGlass {
     fn drop(&mut self) {
         let window = self.0.borrow().window;
         crate::set_radius(window.0 as isize, 0.);
+        // The window may be gone already.
+        let _ = frame_below(window, 0);
         // SAFETY: takes away what `new` has added. It may have gone with the window already.
         let _ = unsafe { RemoveWindowSubclass(window, Some(listen), SUBCLASS) };
         // SAFETY: the same.
@@ -130,6 +139,14 @@ impl Drop for ScreenGlass {
             panes.retain(|pane| pane.upgrade().is_some_and(|pane| !Rc::ptr_eq(&pane, &self.0)))
         });
     }
+}
+
+/// How many pixels the frame that Windows draws goes below the top of what the window draws. On the other sides it would be
+/// seen as a line.
+fn frame_below(window: HWND, far: i32) -> Result<()> {
+    let sides = MARGINS { cyTopHeight: far, ..Default::default() };
+    // SAFETY: only reads the numbers.
+    unsafe { DwmExtendFrameIntoClientArea(window, &sides) }
 }
 
 /// What all windows on this thread share.
@@ -225,9 +242,7 @@ impl Pane {
     fn build(&mut self, look: Look) -> Result<()> {
         self.look = look;
         crate::set_radius(self.window.0 as isize, look.radius);
-        // SAFETY: only asks.
-        let unit = unsafe { GetDpiForWindow(self.window) } as f32 / 96.;
-        let layers = Layers::new(&self.shared.compositor, self, unit)?;
+        let layers = Layers::new(&self.shared.compositor, self)?;
         self.root.Children()?.InsertAtTop(&layers.all)?;
         // Both changes are seen in the same frame.
         let before = self.layers.replace(layers);
@@ -273,29 +288,26 @@ struct Layers {
     glass: ContainerVisual,
     /// As large as the window, and with its corners.
     shape: CompositionRoundedRectangleGeometry,
-    /// What Windows shows of the window, whose corners are less round.
-    cut: CompositionRoundedRectangleGeometry,
     corners: Vec<Corner>,
     frosted: Vec<Frosted>,
     margin: i32,
 }
 
 impl Layers {
-    fn new(compositor: &Compositor, pane: &Pane, unit: f32) -> Result<Self> {
+    fn new(compositor: &Compositor, pane: &Pane) -> Result<Self> {
         let look = pane.look;
         let all = compositor.CreateContainerVisual()?;
         let shape = compositor.CreateRoundedRectangleGeometry()?;
         shape.SetCornerRadius(Vector2 { X: look.radius, Y: look.radius })?;
-        let cut = compositor.CreateRoundedRectangleGeometry()?;
-        cut.SetOffset(Vector2 { X: FRAME, Y: 0. })?;
-        cut.SetCornerRadius(Vector2 { X: ROUND * unit, Y: ROUND * unit })?;
         let glass = compositor.CreateContainerVisual()?;
         let mut corners = Vec::new();
         if look.radius > 0. {
             glass.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
             let outside = compositor.CreateContainerVisual()?;
             outside.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
-            outside.SetClip(&compositor.CreateGeometricClipWithGeometry(&cut)?)?;
+            // Windows cuts its own corners off all of this. If we did it as well, both would leave a little of what is below
+            // on the same pixels, such as the buttons that Windows draws there.
+            outside.SetClip(&compositor.CreateInsetClipWithInsets(FRAME, 0., FRAME, FRAME)?)?;
             for at in [[0., 0.], [1., 0.], [0., 1.], [1., 1.]] {
                 let corner = Corner::new(compositor, &pane.others.visual, at, &look)?;
                 outside.Children()?.InsertAtTop(&corner.all)?;
@@ -314,7 +326,7 @@ impl Layers {
             frosted.push(part);
         }
         let margin = (look.blur * 3.).ceil() as i32;
-        Ok(Self { all, glass, shape, cut, corners, frosted, margin })
+        Ok(Self { all, glass, shape, corners, frosted, margin })
     }
 
     /// `window` is its inside, and `at` is where on the screen that begins.
@@ -323,7 +335,6 @@ impl Layers {
         self.all.SetSize(size)?;
         self.glass.SetSize(size)?;
         self.shape.SetSize(size)?;
-        self.cut.SetSize(Vector2 { X: (size.X - 2. * FRAME).max(0.), Y: (size.Y - FRAME).max(0.) })?;
         let on_screens = Vector2 { X: (at.x - screens.left) as f32, Y: (at.y - screens.top) as f32 };
         self.corners.iter().try_for_each(|corner| corner.fit(on_screens, size))?;
         let parts = if parts.is_empty() { &[window] } else { parts };
@@ -433,27 +444,31 @@ fn as_it_is(compositor: &Compositor, picture: &CompositionVisualSurface) -> Resu
     Ok(brush)
 }
 
-/// How round Windows makes the corners of what it shows of a window, in units. It says 8, but 6 is what it does, which is
-/// measured with 1.5 pixels for each unit.
-const ROUND: f32 = 6.;
 /// How many pixels on the left, on the right and at the bottom are already in the shadow that Windows draws.
 const FRAME: f32 = 1.;
 
 /// Windows cuts the corners of a window less than ours are round, and its shadow begins only there. This is the shadow
 /// between the two, as dark as the one that it goes on with.
-fn shadow(compositor: &Compositor, [right, down]: [f32; 2], look: &Look) -> Result<CompositionRadialGradientBrush> {
-    /// How dark it is right at the glass and at the corner of the window, above and below.
-    const ABOVE: [f32; 2] = [0.07, 0.045];
-    const BELOW: [f32; 2] = [0.18, 0.14];
-    let [glass, corner] = if down > 0. { BELOW } else { ABOVE };
+fn shadow(compositor: &Compositor, [right, down]: [f32; 2], look: &Look) -> Result<CompositionLinearGradientBrush> {
+    /// How dark it is where our corner begins above or below, in the middle of it, and where it ends at the side. Measured
+    /// with 1.5 pixels for each unit, at a window in use.
+    const ABOVE: [f32; 3] = [0.082, 0.077, 0.101];
+    const BELOW: [f32; 3] = [0.241, 0.211, 0.204];
+    const ABOVE_DARK: [f32; 3] = [0.196, 0.17, 0.243];
+    const BELOW_DARK: [f32; 3] = [0.49, 0.41, 0.42];
     let radius = look.radius;
-    let brush = compositor.CreateRadialGradientBrush()?;
+    let brush = compositor.CreateLinearGradientBrush()?;
     brush.SetMappingMode(CompositionMappingMode::Absolute)?;
-    brush.SetEllipseCenter(Vector2 { X: radius * (1. - right), Y: radius * (1. - down) })?;
-    let far = radius * std::f32::consts::SQRT_2;
-    brush.SetEllipseRadius(Vector2 { X: far, Y: far })?;
-    for (place, dark) in [(1. / std::f32::consts::SQRT_2, glass), (1., corner)] {
-        let color = Color { A: (dark * look.shadow * 255.) as u8, R: 0, G: 0, B: 0 };
+    brush.SetStartPoint(Vector2 { X: radius * (1. - right), Y: radius * down })?;
+    brush.SetEndPoint(Vector2 { X: radius * right, Y: radius * (1. - down) })?;
+    let darkness = match (down > 0., look.is_dark) {
+        (false, false) => ABOVE,
+        (true, false) => BELOW,
+        (false, true) => ABOVE_DARK,
+        (true, true) => BELOW_DARK,
+    };
+    for (place, dark) in [0., 0.5, 1.].into_iter().zip(darkness) {
+        let color = Color { A: (dark * look.shadow * 255.).round() as u8, R: 0, G: 0, B: 0 };
         brush.ColorStops()?.Append(&compositor.CreateColorGradientStopWithOffsetAndColor(place, color)?)?;
     }
     Ok(brush)

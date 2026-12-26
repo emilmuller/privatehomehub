@@ -55,7 +55,7 @@ impl Artist<'_, '_, '_, '_> {
         let same = self.scheme.paint(around.words.ink(None), Use::Shape, &around.on);
         // The app writes in a cut of the font for each size, which a drawing does not know.
         let font = &self.draw.style.text_font;
-        let font = format!("{}, Onest, sans-serif", font.split(" Variable").next().unwrap_or(font));
+        let font = format!("{}, Inter, sans-serif", font.split(" Variable").next().unwrap_or(font));
         let begin = format!("{path} ");
         let pointed = self.state.pointed.iter().find_map(|path| path.strip_prefix(&begin)).map(str::to_owned);
         let there = hub_design::Around {

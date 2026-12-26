@@ -129,7 +129,7 @@ mod tests {
         let [dark, light] = ["#202020", "#f0f0f0"].map(str::to_owned);
         Look {
             is_dark: true,
-            fonts: vec!["Onest".into()],
+            fonts: vec!["Inter".into()],
             mono_font: "Lilex".into(),
             size: 14,
             ground: dark.clone(),

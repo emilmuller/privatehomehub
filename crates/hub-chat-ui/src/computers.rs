@@ -16,8 +16,8 @@ use hub_client::{
 };
 use hub_local::Folders;
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, CodeField, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog, heading,
-    on_off, open_dialog, page, row, smooth,
+    ActiveStyle, Asked, Button, Card, CodeField, Copyable, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog,
+    heading, on_off, open_dialog, page, row, smooth,
 };
 use uuid::Uuid;
 
@@ -165,7 +165,7 @@ impl Computers {
             .into_any_element()
     }
 
-    /// Those that ask for it on the network right now.
+    /// Those that ask for it on the network right now, and how others get to ask.
     fn arriving(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let color = cx.style().colors.accent_text;
         let arriving = self.arriving.ready().map(Vec::as_slice).unwrap_or_default();
@@ -179,15 +179,20 @@ impl Computers {
             row(front, computer.name.clone(), words, vec![connect.into_any_element()], index == 0, cx)
         });
         let rows = rows.collect::<Vec<_>>();
-        (!rows.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(heading("Add a computer", "Found on your network.", cx))
-                .child(Card::new().flush().children(rows))
-                .into_any_element()
-        })
+        let command = hub_release::helper_command();
+        let words = match (&command, rows.is_empty()) {
+            (None, true) => return None,
+            (None, false) => "Found on your network.",
+            (Some(_), true) => {
+                "On Windows, sign in to the app there. On a Mac or Linux computer, run this command in the terminal, and \
+                 the computer appears here."
+            }
+            (Some(_), false) => "Found on your network. To add another Mac or Linux computer, run this command there.",
+        };
+        let command = command.map(|command| Card::new().flush().child(Copyable::new("helper", "Command", command)));
+        let rows = (!rows.is_empty()).then(|| Card::new().flush().children(rows));
+        let all = div().flex().flex_col().gap(px(10.)).child(heading("Add a computer", words, cx));
+        Some(all.child(smooth("found").children(rows)).children(command).into_any_element())
     }
 }
 

@@ -30,7 +30,6 @@ use uuid::Uuid;
 pub const WIKI: Section = Section::new("wiki", "Wiki", Icon::Book, |window, cx| WikiPages::of(window, cx).into())
     .about("Facts about your family and home")
     .size(SIZE.0, SIZE.1)
-    .tabbed()
     .things(|key, _| Some(thing_at(Here::from_key(key)?, "Wiki".into())))
     .opens(opens)
     .creates("New page", |window, cx| {
@@ -45,7 +44,7 @@ const LIST: (&str, f32) = ("wiki-list", 260.);
 /// The wiki with this in front, for a window or a tab of its own.
 fn thing_at(here: Here, title: SharedString) -> Thing {
     let make = move |window: &mut Window, cx: &mut App| WikiPages::at(here, window, cx);
-    Thing::new(here.key(), title, WIKI.icon, SIZE, make).tabbed()
+    Thing::new(here.key(), title, WIKI.icon, SIZE, make)
 }
 
 /// Opens a page of the wiki, from anywhere in the app.

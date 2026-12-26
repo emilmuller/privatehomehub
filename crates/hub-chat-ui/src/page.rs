@@ -745,23 +745,18 @@ impl Page {
                 .child(Icon::ChevronRight.size(px(11.)).text_color(cx.style().colors.text_tertiary));
             toolbar = toolbar.lead(way);
         }
-        let mut tools = Vec::new();
         if has_model {
-            tools.push(model.into_any_element());
+            toolbar = toolbar.right(model);
         }
-        tools.extend(
-            [self.preview_button(cx), self.folder_button(cx).filter(|_| !is_start)]
-                .into_iter()
-                .flatten()
-                .map(|b| b.into_any_element()),
-        );
+        let buttons = [self.preview_button(cx), self.folder_button(cx).filter(|_| !is_start)];
+        toolbar = buttons.into_iter().flatten().fold(toolbar, Toolbar::right);
         if let Some(id) = self.open_id(cx) {
             let more = Button::icon_only("chat-menu", Icon::More, "More").on_click(cx.listener(
                 move |this, event: &gpui_kit::ClickEvent, window, cx| this.chat_menu(id, event.position(), window, cx),
             ));
-            tools.push(more.into_any_element());
+            toolbar = toolbar.right(more);
         }
-        tools.into_iter().fold(toolbar, Toolbar::right)
+        toolbar
     }
 }
 
@@ -774,12 +769,12 @@ impl Render for Page {
             Loaded::Ready(_) => {}
             other => {
                 let waiting = other.show(cx, |_| div().into_any_element());
-                return pane.child(self.toolbar(window, cx)).child(div().p(px(40.)).child(waiting));
+                return on_page(pane.child(self.toolbar(window, cx)).child(div().p(px(40.)).child(waiting)));
             }
         }
         if let Some(setup) = &self.setup {
-            let setup = div().flex_1().min_h_0().child(on_page(setup.clone()));
-            return pane.child(Toolbar::new(ASSISTANT.name)).child(setup);
+            let setup = div().flex_1().min_h_0().child(setup.clone());
+            return on_page(pane.child(Toolbar::new(ASSISTANT.name)).child(setup));
         }
         let main = match &self.shown {
             Shown::Tasks => self.jobs(cx).into_any_element(),
@@ -787,7 +782,8 @@ impl Render for Page {
         };
         let room = self.room(window, cx);
         let main = self.with_preview(main, room, window, cx);
-        let pane = pane.child(self.toolbar(window, cx)).child(div().flex_1().min_h_0().w_full().child(on_page(main)));
+        let main = div().flex_1().min_h_0().w_full().child(main);
+        let pane = on_page(pane.child(self.toolbar(window, cx)).child(main));
         match self.place {
             Place::Window => {
                 let list = self.list(window, cx);

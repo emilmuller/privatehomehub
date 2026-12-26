@@ -75,6 +75,7 @@ mod tests {
             protocol: Protocol::Claude,
             base_url: base_url.map(Into::into),
             api_key: key.then(|| "key".into()),
+            plan: false,
         };
         Model {
             endpoint,

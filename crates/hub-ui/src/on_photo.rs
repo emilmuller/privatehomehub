@@ -3,7 +3,7 @@ use std::{panic::Location, sync::Arc};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyImageCache, App, Bounds, Context, ElementId, Global, GlobalElementId, ImageCache, ImageCacheError,
-    ImgResourceLoader, InspectorElementId, LayoutId, Pixels, RenderImage, Resource, TextStyleRefinement, Window, px,
+    ImgResourceLoader, InspectorElementId, LayoutId, Pixels, RenderImage, Resource, TextStyleRefinement, Window,
 };
 
 use crate::{
@@ -30,8 +30,6 @@ fn its_style(cx: &App) -> Arc<Style> {
     let mut style = if own.dark { Style::clone(&own) } else { own.by_night(cx) };
     style.colors = style.colors.on_photo();
     style.on_photo = true;
-    // Plain capsules, as macOS has them on glass and on pictures.
-    style.metrics.button_radius = px(100.);
     Arc::new(style)
 }
 
@@ -41,6 +39,26 @@ pub fn by_night<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut C
     let night = Arc::new(cx.style().by_night(cx));
     let content = lend(&night, cx, |cx| draw(cx).into_any_element());
     OnPhoto(content, |cx| Arc::new(cx.style().by_night(cx)))
+}
+
+/// Draws a row of the list that a window is about, such as the chats, the emails or the settings. The one where somebody
+/// is has the accent color, and everything in it gets the colors that read well there.
+pub fn main_row<V, E: IntoElement>(
+    is_here: bool,
+    cx: &mut Context<V>,
+    draw: impl FnOnce(&mut Context<V>) -> E,
+) -> AnyElement {
+    if !is_here {
+        return draw(cx).into_any_element();
+    }
+    let content = lend(&on_accent(cx), cx, |cx| draw(cx).into_any_element());
+    OnPhoto(content, on_accent).into_any_element()
+}
+
+fn on_accent(cx: &App) -> Arc<Style> {
+    let mut style = Style::clone(&cx.style());
+    style.colors = style.colors.on_selected();
+    Arc::new(style)
 }
 
 /// Draws something that opens over a photo and has a ground of its own, such as a menu. It gets the colours of the app

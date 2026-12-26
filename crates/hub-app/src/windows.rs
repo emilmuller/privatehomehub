@@ -21,7 +21,7 @@ use gpui_kit::{
     size,
 };
 use hub_ui::{
-    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, OnGlass, Picked, Sign, Style, StyledText,
+    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, LIGHTS, OnGlass, Picked, Sign, Style, StyledText,
     app_window_options, drag_area, forget_window, glass, glides, ground, high, keep_on_top, mark_windows, menu_layer,
     open_menu, progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face,
     set_window_icon, show_window_menu, smooth, turns, window_buttons, window_line, window_menu_arrow,
@@ -52,8 +52,7 @@ fn mark() -> Option<SharedString> {
 }
 
 /// How high the row of tabs is.
-const STRIP: Pixels = px(42.);
-const TAB_RADIUS: Pixels = px(9.);
+const STRIP: Pixels = px(46.);
 /// How many closed tabs and windows can come back.
 const CLOSED: usize = 20;
 
@@ -73,8 +72,6 @@ pub struct Thing {
     /// How large its window is the first time.
     pub size: Size<Pixels>,
     pub least: Size<Pixels>,
-    /// People often have several of these open, so its window has a row of tabs from the start.
-    tabbed: bool,
     /// The page of a whole section, where it can show anything it has.
     whole: bool,
     /// See [`Thing::comes_back`].
@@ -100,7 +97,6 @@ impl Thing {
             sign: sign.into(),
             size: size(px(width), px(height)),
             least: size(px(340.), px(300.)),
-            tabbed: false,
             whole: false,
             comes_back: false,
             rail: 0.,
@@ -111,11 +107,6 @@ impl Thing {
 
     pub fn least(mut self, width: f32, height: f32) -> Self {
         self.least = size(px(width), px(height));
-        self
-    }
-
-    pub fn tabbed(mut self) -> Self {
-        self.tabbed = true;
         self
     }
 
@@ -248,6 +239,16 @@ impl Global for Places {}
 struct Shows {
     keys: Vec<SharedString>,
     active: usize,
+    /// Whether the active one is the page of a whole section, and not only one thing of it.
+    whole: bool,
+}
+
+/// What somebody sees in a window.
+#[derive(Clone)]
+pub(crate) struct Seen {
+    pub key: SharedString,
+    /// See [`Shows::whole`].
+    pub whole: bool,
 }
 
 /// Set whenever that changes, for whoever wants to know.
@@ -820,9 +821,14 @@ pub(crate) fn when_shown(then: fn(&mut App), cx: &mut App) {
     cx.observe_global::<Shown>(then).detach();
 }
 
-/// All windows that stay, with the key of what each one shows. Home has none.
-pub(crate) fn windows_and_what_they_show(cx: &App) -> Vec<(AnyWindowHandle, Option<SharedString>)> {
-    cx.global::<Open>().used.iter().map(|window| (*window, shown_in(window.window_id(), cx))).collect()
+/// All windows that stay, with what each one shows. Home shows nothing of that kind.
+pub(crate) fn windows_and_what_they_show(cx: &App) -> Vec<(AnyWindowHandle, Option<Seen>)> {
+    let open = cx.global::<Open>();
+    let seen = |window: &AnyWindowHandle| {
+        let shows = open.shows.get(&window.window_id())?;
+        Some(Seen { key: shows.keys.get(shows.active)?.clone(), whole: shows.whole })
+    };
+    open.used.iter().map(|window| (*window, seen(window))).collect()
 }
 
 /// Brings a window to the front.
@@ -1024,8 +1030,7 @@ struct HubWindow {
     _others: [Subscription; 4],
 }
 
-/// How wide a tab is while there is room, and how wide if there is none.
-const TAB: Pixels = px(220.);
+/// How wide a tab is if there is no room for more.
 const TAB_LEAST: Pixels = px(38.);
 
 /// A tab under the pointer of somebody.
@@ -1105,9 +1110,9 @@ impl HubWindow {
         Saved { tabs, active: self.active, place: self.place, on_top: self.on_top }
     }
 
-    /// Whether there is a row of tabs.
+    /// Whether there is a row of tabs. As on a Mac, a single one needs none.
     fn has_strip(&self) -> bool {
-        self.tabs.len() > 1 || self.tabs.iter().any(|tab| tab.made.tabbed)
+        self.tabs.len() > 1
     }
 
     /// Tells everybody else what it shows: the pages, which ask how much room they have, and the taskbar.
@@ -1116,7 +1121,9 @@ impl HubWindow {
         let Tab { made, view, .. } = self.shown();
         set_rail(made.rail, window, cx);
         set_arranged(made.how_arranged.and_then(|how| how(view, cx)), window, cx);
-        let shows = Shows { keys: self.tabs.iter().map(|tab| tab.key.clone()).collect(), active: self.active };
+        let keys = self.tabs.iter().map(|tab| tab.key.clone()).collect();
+        let Tab { made, key, .. } = self.shown();
+        let shows = Shows { keys, active: self.active, whole: made.whole || !key.contains(':') };
         cx.global_mut::<Open>().shows.insert(window.window_handle().window_id(), shows);
         cx.set_global(Shown);
         // As programs do it: what is open, and then in what.
@@ -1332,7 +1339,7 @@ impl HubWindow {
             true => (true, room >= px(100.)),
             false => (room >= px(110.), room >= px(60.)),
         };
-        let least = if is_active { px(64.) } else { TAB_LEAST };
+        let least = if is_active { px(74.) } else { TAB_LEAST };
         let id = tab.id;
         let (sign, title) = (tab.sign.clone(), tab.title.clone());
         let group = SharedString::from(format!("tab-{id}"));
@@ -1346,17 +1353,17 @@ impl HubWindow {
             .block_mouse_except_scroll()
             .relative()
             .flex()
-            .flex_shrink(1.)
-            .w(TAB)
+            // They share the row, as in Safari.
+            .flex_1()
             .min_w(least)
             .overflow_hidden()
-            .h(high(32.))
+            .h(high(30.))
             .items_center()
-            .gap(px(8.))
-            .pl(px(10.))
-            .pr(px(4.))
-            .rounded(TAB_RADIUS)
-            .text_body(&style)
+            .justify_center()
+            .gap(px(7.))
+            .px(px(if has_button { 28. } else { 8. }))
+            .rounded(high(30.) / 2.)
+            .text_caption(&style)
             .map(|this| match is_active {
                 true => this.bg(c.in_front),
                 false => this.text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)),
@@ -1397,16 +1404,21 @@ impl HubWindow {
                 this.dropped(at, window, cx);
             }))
             .child(div().relative().flex_none().child(tab.sign.small()))
-            .child(div().relative().flex_1().min_w_0().truncate().children(has_name.then(|| tab.title.clone())))
+            .children(has_name.then(|| div().relative().min_w_0().truncate().child(tab.title.clone())))
             .when(!has_button || !has_name, |this| {
                 let title = tab.title.clone();
                 this.tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             })
+            // As in Safari it is at the left, and there once the pointer is on the tab.
             .children(has_button.then(|| {
                 div()
-                    .relative()
-                    .flex_none()
-                    .when(!is_active, |this| this.invisible().group_hover(group, |this| this.visible()))
+                    .absolute()
+                    .left(px(5.))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .when(has_name, |this| this.invisible().group_hover(group, |this| this.visible()))
                     .child(
                         div()
                             .id(("close-tab", id))
@@ -1415,8 +1427,8 @@ impl HubWindow {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(24.))
-                            .rounded(px(5.))
+                            .size(px(20.))
+                            .rounded_full()
                             .hover(|this| this.bg(style.colors.subtle_pressed))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1424,7 +1436,7 @@ impl HubWindow {
                                     this.close(at, window, cx);
                                 }
                             }))
-                            .child(Icon::Close.size(px(12.))),
+                            .child(Icon::Close.size(px(11.))),
                     )
             }))
     }
@@ -1457,8 +1469,6 @@ impl HubWindow {
 
     /// The row of tabs. It moves the window, like any title bar.
     fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let mac = style.platform == hub_ui::Platform::MacOs;
         // What is left beside the buttons, about.
         let room = window.viewport_size().width - px(300.);
         let room = room / self.tabs.len() as f32;
@@ -1478,14 +1488,14 @@ impl HubWindow {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .pl(px(if mac { 78. } else { 8. }))
-                    .gap(px(2.))
+                    .pl(LIGHTS)
+                    .gap(px(4.))
                     // They get narrower to make room for more of them, and after that they can be scrolled.
                     .child(
                         div()
                             .id("row")
                             .flex()
-                            .flex_shrink(1.)
+                            .flex_1()
                             .min_w_0()
                             .items_center()
                             .gap(px(4.))
@@ -1505,13 +1515,13 @@ impl HubWindow {
                             )
                             .children(window_menu_arrow(window, cx)),
                     )
-                    .child(div().id("after-tabs").flex_1().min_w(px(40.)).h_full().on_drop(cx.listener(
+                    .child(div().id("after-tabs").flex_none().w(px(40.)).h_full().on_drop(cx.listener(
                         |this, _: &TabRef, window, cx| {
                             this.dropped(this.tabs.len(), window, cx);
                         },
                     ))),
             )
-            .when(!mac, |this| this.child(window_buttons(&style, window)))
+            .children(window_buttons(STRIP, window, cx))
     }
 }
 

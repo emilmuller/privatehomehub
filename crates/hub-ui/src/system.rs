@@ -28,8 +28,9 @@ impl Accent {
         // A bright yellow gets black letters. Everything else gets white ones, if it takes little to get there.
         let deep = legible(color, white, 4.5);
         let fill = if color.l - deep.l < 0.2 { deep } else { color };
-        let bright = legible(color, night, 5.);
-        Self { light: Shades { fill, text: deep }, dark: Shades { fill: bright, text: legible(color, night, 7.) } }
+        // The same at night, as in macOS, unless it would be lost on a dark page.
+        let by_night = legible(fill, night, 3.);
+        Self { light: Shades { fill, text: deep }, dark: Shades { fill: by_night, text: legible(color, night, 7.) } }
     }
 }
 
@@ -45,11 +46,13 @@ pub(crate) struct System {
 
 impl Global for System {}
 
+/// The blue of macOS.
+const BLUE: u32 = 0x0070f5;
+
 impl System {
     fn usual(platform: Platform) -> Self {
         let accent = match platform {
-            Platform::Windows => 0x0078d4,
-            Platform::MacOs => 0x007aff,
+            Platform::Windows | Platform::MacOs => BLUE,
             Platform::Gnome => 0x3584e4,
         };
         Self { accent: Accent::from_one(rgb(accent)), transparency: true, text: 1. }
@@ -108,13 +111,14 @@ pub(crate) fn wants_motion() -> bool {
 #[cfg(target_os = "windows")]
 mod windows_11 {
     use futures::{StreamExt, channel::mpsc};
-    use gpui_kit::{App, Global, Hsla, Rgba, Window};
+    use gpui_kit::{App, Global, Window};
     use windows::{
         Foundation::TypedEventHandler,
         UI::ViewManagement::{UIColorType, UISettings},
     };
 
-    use super::{Accent, Shades, System, learn};
+    use super::{Accent, BLUE, System, learn};
+    use crate::colors::rgb;
 
     /// Windows stops telling once this is gone.
     struct Settings(#[expect(dead_code, reason = "kept alive")] UISettings);
@@ -158,19 +162,17 @@ mod windows_11 {
         .detach();
     }
 
-    /// The same shades that the controls of Windows 11 use.
     fn ask() -> windows::core::Result<System> {
         let settings = UISettings::new()?;
-        let color = |kind| {
-            let color = settings.GetColorValue(kind)?;
-            let part = |value: u8| f32::from(value) / 255.;
-            windows::core::Result::Ok(Hsla::from(Rgba { r: part(color.R), g: part(color.G), b: part(color.B), a: 1. }))
+        let color = settings.GetColorValue(UIColorType::Accent)?;
+        // Whoever never chose one gets our blue and not that of Windows.
+        let accent = match (color.R, color.G, color.B) {
+            (0x00, 0x78, 0xd4 | 0xd7) => rgb(BLUE),
+            (r, g, b) => rgb(u32::from_be_bytes([0, r, g, b])),
         };
-        let light = Shades { fill: color(UIColorType::AccentDark1)?, text: color(UIColorType::AccentDark2)? };
-        let dark = Shades { fill: color(UIColorType::AccentLight2)?, text: color(UIColorType::AccentLight3)? };
         let transparency = settings.AdvancedEffectsEnabled()?;
         let text = settings.TextScaleFactor()? as f32;
-        Ok(System { accent: Accent { light, dark }, transparency, text })
+        Ok(System { accent: Accent::from_one(accent), transparency, text })
     }
 
     pub fn wants_motion() -> bool {

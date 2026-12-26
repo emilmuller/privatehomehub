@@ -5,8 +5,8 @@ use std::{collections::HashSet, ops::Range};
 use gpui_kit::component::input::Escape;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, ElementId, Empty, ExternalPaths, MouseButton, MouseDownEvent, Pixels,
-    Point, Role, SharedString, Stateful, Window, div, px, size, uniform_list,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Empty, ExternalPaths, MouseButton, MouseDownEvent,
+    Pixels, Point, Role, SharedString, Stateful, Window, div, px, size, uniform_list,
 };
 use hub_app::{
     Circles, DraggedFiles, Loaded, OtherHomes, could_not_load, edit_group, faces, is_anything_done, things_for, undo,
@@ -27,6 +27,7 @@ use super::{
     icon_of,
     keys::keys,
     order::{self, Column},
+    picture_of,
     places::Where,
     things,
 };
@@ -62,6 +63,9 @@ impl Lassoed for Explorer {
         self.look_aside(cx);
     }
 }
+
+/// The entries of a menu, and what they do.
+pub type Offers = (Vec<Picked>, Box<dyn Fn(usize, &mut Window, &mut App)>);
 
 impl Explorer {
     pub fn look(&self, cx: &App) -> Look {
@@ -321,15 +325,26 @@ impl Explorer {
     }
 
     fn picture(&self, file: &File, size: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(it) = as_photo(file).filter(|_| file.has_preview) {
-            let radius = px(if size > 60. { 5. } else { 3. });
-            let picture = photo(&it, size > 300., radius, 1., &self.pictures, window, cx);
+        if let Some(it) = picture_of(file) {
+            let is_page = as_photo(file).is_none();
+            let radius = px(match size > 60. {
+                true if !is_page => 5.,
+                true => 3.,
+                false => 2.,
+            });
+            // The words on a page need all the pixels there are.
+            let picture = photo(&it, size > if is_page { 150. } else { 300. }, radius, 1., &self.pictures, window, cx);
             // In its own shape, so that it can be told whether a photo is upright.
             let (width, height) = (file.width.unwrap_or(1).max(1) as f32, file.height.unwrap_or(1).max(1) as f32);
             let fits = size / width.max(height);
             let least = size * 0.4;
             let (width, height) = ((width * fits).max(least), (height * fits).max(least));
-            return div().relative().w(px(width)).h(px(height)).child(picture).into_any_element();
+            let picture = div().relative().w(px(width)).h(px(height)).child(picture);
+            // Paper is white, and so is what it lies on.
+            let line = cx.style().colors.card_border;
+            let edge = div().absolute().inset_0().rounded(radius).border_1().border_color(line);
+            let on_paper = |this: Div| this.rounded(radius).shadow_sm().child(edge);
+            return picture.when(is_page, on_paper).into_any_element();
         }
         // Systems draw their largest ones for this size, and nobody needs larger ones.
         let size = px(size.min(if size > 60. { 128. } else { 32. }));
@@ -653,6 +668,13 @@ impl Explorer {
             self.chosen.only(file.id);
             self.look_aside(cx);
         }
+        let (options, pick) = self.offers_of_chosen(cx);
+        open_menu(at, options, pick, window, cx);
+        cx.notify();
+    }
+
+    /// What can be done with what is chosen.
+    pub fn offers_of_chosen(&self, cx: &mut Context<Self>) -> Offers {
         let files = self.all_chosen();
         let mut deeds = self.deeds(&files, cx);
         if files.len() == 1 {
@@ -666,15 +688,20 @@ impl Explorer {
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.act(deeds[index], &files, window, cx));
         };
+        (options, Box::new(pick))
+    }
+
+    pub fn menu_of_nothing(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.chosen.clear();
+        let (options, pick) = self.offers_of_nothing(cx);
         open_menu(at, options, pick, window, cx);
         cx.notify();
     }
 
     /// What can be done where nothing is.
-    pub fn menu_of_nothing(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn offers_of_nothing(&self, cx: &mut Context<Self>) -> Offers {
         type Act = Box<dyn Fn(&mut Explorer, &mut Window, &mut Context<Explorer>)>;
-        window.focus(&self.focus, cx);
-        self.chosen.clear();
         let mut all: Vec<(Picked, Act)> = Vec::new();
         if let Some(target) = self.folders.read(cx).target(&self.here) {
             all.push((
@@ -720,7 +747,6 @@ impl Explorer {
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| acts[index](page, window, cx));
         };
-        open_menu(at, options, pick, window, cx);
-        cx.notify();
+        (options, Box::new(pick))
     }
 }

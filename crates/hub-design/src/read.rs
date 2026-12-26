@@ -89,7 +89,13 @@ impl<'a> Reader<'a> {
                 Some(piece) => line.push(piece),
                 None => {
                     nodes.extend(lined_up(std::mem::take(&mut line), from));
-                    nodes.extend(self.node(value, from, turn, depth)?);
+                    nodes.extend(self.node(value, from, turn, depth)?.map(|mut placed| {
+                        // Those are only as wide as what is in them, also as a block.
+                        if !matches!(value["tag"].as_str(), Some("button" | "table")) {
+                            fill(&mut placed.node);
+                        }
+                        placed
+                    }));
                 }
             }
         }
@@ -607,6 +613,24 @@ fn children(value: &Value) -> &[Value] {
     value["inside"].as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
+/// In a block, a box takes all the room there is. Its sides only share what is left when it may not be that wide, as with
+/// `mx-auto max-w-md`. Boxes with a place of their own are as narrow as what is in them instead.
+fn fill(node: &mut Node) {
+    let place = &mut node.place;
+    let sides = [1, 3].map(|side| place.margin[side] == Some(Length::Auto));
+    let has_own_size = node.icon.is_some() || node.photo.is_some() || node.drawing.is_some();
+    if sides == [false; 2] || place.width.is_some() || place.floats || has_own_size {
+        return;
+    }
+    if place.most[0].is_some() {
+        place.width = Some(Length::Share(Amount::Always(1.)));
+    } else {
+        for side in [1, 3].into_iter().zip(sides).filter_map(|(side, is_auto)| is_auto.then_some(side)) {
+            place.margin[side] = None;
+        }
+    }
+}
+
 /// Every space, tab and new line is one space, as in HTML. One that does not break a line stays.
 fn squeezed(text: &str) -> String {
     let mut told = String::with_capacity(text.len());
@@ -706,7 +730,30 @@ fn told(mut spans: Vec<Span>) -> Option<Node> {
         spans.pop();
     }
     spans.retain(|span| !span.text.is_empty());
+    spans.iter_mut().filter(|span| span.live.is_none()).for_each(|span| keep_units(&mut span.text));
     (!spans.is_empty()).then(|| Node { words: spans, ..Node::default() })
+}
+
+/// A number and its unit are never on two lines, such as `2 min` or `13 891 kr`.
+fn keep_units(text: &mut String) {
+    const LONGEST_UNIT: usize = 4;
+    let is_unit = |rest: &str| {
+        let letters = rest.chars().take_while(|letter| !matches!(letter, ' ' | '.' | ',' | ')' | '/' | '\n')).count();
+        (1..=LONGEST_UNIT).contains(&letters)
+    };
+    let mut before = ' ';
+    let found: Vec<_> = text
+        .char_indices()
+        .filter(|(at, letter)| {
+            let is_between = *letter == ' ' && before.is_ascii_digit() && is_unit(&text[at + 1..]);
+            before = *letter;
+            is_between
+        })
+        .map(|(at, _)| at)
+        .collect();
+    for at in found.into_iter().rev() {
+        text.replace_range(at..=at, "\u{a0}");
+    }
 }
 
 /// Puts a dot or a number in front of each.

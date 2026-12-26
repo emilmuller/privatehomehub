@@ -34,8 +34,8 @@ mod shows {
             Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
             Graphics::{
                 Dwm::{
-                    DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWINDOWATTRIBUTE, DwmFlush,
-                    DwmSetWindowAttribute,
+                    DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+                    DWMWINDOWATTRIBUTE, DwmFlush, DwmSetWindowAttribute,
                 },
                 Gdi::*,
             },
@@ -300,6 +300,7 @@ mod shows {
             radius: 25.5,
             blur: 75.,
             through: Through { light: 0.45, color: [2.1, 0.9, 2.3], toward: 0.12 },
+            is_dark: false,
             shadow: 1.,
         }
     }
@@ -373,14 +374,22 @@ mod shows {
 
         // How dark the shadow is that Windows draws, and what it does at the corners.
         paint(below, |_, _| 0xffffff);
-        for (name, corners, in_use) in [("2-in-use", 2, true), ("2-not-in-use", 2, false), ("3-square", 1, false)] {
+        let shown = [
+            ("2-in-use", 2, true, false),
+            ("2-not-in-use", 2, false, false),
+            ("2-dark-in-use", 2, true, true),
+            ("2-dark-not-in-use", 2, false, true),
+            ("3-square", 1, false, false),
+        ];
+        for (name, corners, in_use, is_dark) in shown {
+            attribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, u32::from(is_dark))?;
             attribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, corners)?;
             unsafe {
                 let _ = SetForegroundWindow(if in_use { window } else { below });
                 // The board must not be in front of it.
                 SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;
             }
-            glass.change(Look { shadow: if in_use { 1. } else { 0.6 }, ..look() })?;
+            glass.change(Look { shadow: if in_use { 1. } else { 0.77 }, is_dark, ..look() })?;
             wait(400);
             println!("{name}: really {}", unsafe { GetForegroundWindow() } == window);
             let pixels = save(folder, name)?;

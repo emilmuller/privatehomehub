@@ -51,6 +51,8 @@ pub struct Colors {
     pub waiting_text: Hsla,
     pub waiting_background: Hsla,
 
+    /// Behind the number on the icon of an app.
+    pub alert: Hsla,
     pub critical: Hsla,
     pub critical_background: Hsla,
     /// Behind a warning that somebody may get hurt, solid and the same everywhere. White words read well on it.
@@ -75,6 +77,8 @@ pub struct Colors {
 
     pub subtle_hover: Hsla,
     pub subtle_pressed: Hsla,
+    /// The row of a list where somebody is.
+    pub here: Hsla,
     pub divider: Hsla,
 
     /// The tone that everything else is made from.
@@ -229,36 +233,64 @@ impl Colors {
             on_waiting: rgb(0x2b1700),
             waiting_text: legible(either(rgb(0x8f4e00), rgb(0xffc766)), ground, 4.55),
             waiting_background: either(clear(0xffb02e, 0.2), clear(0xffb02e, 0.13)),
+            alert: rgb(0xe5342b),
             critical: legible(either(rgb(0xb3261e), rgb(CRITICAL_BY_NIGHT)), ground, 4.55),
             danger: rgb(0xb3261e),
             critical_background: either(clear(0xc42b1c, 0.08), clear(0xff5f6d, 0.15)),
             added: either(rgb(0x12733a), rgb(0x6fdc95)),
             added_line: either(rgb(0x14a44d), rgb(0x4fd183)),
             removed_line: either(rgb(0xe23b30), rgb(0xff7a88)),
-            control: either(clear(WHITE, 0.72), ink(0.062)),
-            control_hover: either(clear(0xf6f6f6, 0.72), ink(0.095)),
-            control_pressed: either(clear(0xeeeeee, 0.6), ink(0.036)),
-            control_disabled: ink(either_f(dark, 0.03, 0.04)),
-            control_border: ink(either_f(dark, 0.12, 0.09)),
-            field: either(clear(WHITE, 0.8), ink(0.062)),
+            // Filled and without a line around them, as on a Mac. Only what people write in has a line.
+            control: ink(either_f(dark, 0.06, 0.1)),
+            control_hover: ink(either_f(dark, 0.09, 0.14)),
+            control_pressed: ink(either_f(dark, 0.14, 0.19)),
+            control_disabled: ink(either_f(dark, 0.035, 0.05)),
+            control_border: ink(either_f(dark, 0.06, 0.07)),
+            field: either(clear(WHITE, 0.85), ink(0.062)),
             field_focused: either(rgb(WHITE), greys.window.opacity(0.7)),
             field_edge: ink(either_f(dark, 0.15, 0.12)),
             code: over(ink(either_f(dark, 0.045, 0.065)), greys.flyout),
             subtle_hover: ink(either_f(dark, 0.045, 0.065)),
-            subtle_pressed: ink(either_f(dark, 0.03, 0.045)),
+            subtle_pressed: ink(either_f(dark, 0.08, 0.1)),
+            here: ink(0.1),
             divider: ink(either_f(dark, 0.08, 0.085)),
             window: greys.window,
             page,
             pane,
             hardest: ground,
             in_front: clear(WHITE, either_f(dark, 0.85, 0.11)),
-            card: either(clear(WHITE, 0.7), ink(0.05)),
-            card_border: ink(either_f(dark, 0.075, 0.075)),
+            card: ink(either_f(dark, 0.032, 0.05)),
+            card_border: ink(either_f(dark, 0.028, 0.035)),
             flyout: greys.flyout,
             flyout_border: ink(either_f(dark, 0.1, 0.11)),
             shadow: clear(BLACK, either_f(dark, 0.16, 0.42)),
-            focus_outer: if platform == Platform::Windows { ink(0.9) } else { fill },
+            focus_outer: fill,
             focus_inner: either(clear(WHITE, 0.9), clear(BLACK, 0.7)),
+        }
+    }
+
+    /// For what lies on the accent color, such as the selected row of a list.
+    pub fn on_selected(&self) -> Self {
+        let ink = |opacity| self.on_accent.opacity(opacity);
+        Self {
+            text: ink(1.),
+            text_secondary: ink(0.86),
+            text_tertiary: ink(0.78),
+            text_disabled: ink(0.5),
+            accent_text: ink(1.),
+            accent: ink(1.),
+            accent_hover: ink(0.9),
+            accent_pressed: ink(0.8),
+            on_accent: self.accent,
+            critical: ink(1.),
+            control: ink(0.2),
+            control_hover: ink(0.28),
+            control_pressed: ink(0.34),
+            subtle_hover: ink(0.14),
+            subtle_pressed: ink(0.22),
+            here: self.accent,
+            divider: ink(0.2),
+            ..self.clone()
         }
     }
 
@@ -282,13 +314,14 @@ impl Colors {
             critical: rgb(CRITICAL_BY_NIGHT),
             control: white(0.14),
             control_hover: white(0.22),
-            control_pressed: white(0.1),
+            control_pressed: white(0.3),
             control_border: white(0.),
             field: white(0.1),
             field_focused: clear(BLACK, 0.4),
             field_edge: white(0.22),
             subtle_hover: white(0.1),
-            subtle_pressed: white(0.06),
+            subtle_pressed: white(0.18),
+            here: white(0.18),
             divider: white(0.12),
             // What lies there is a part of the picture that got lighter. It has no edge.
             card: white(0.12),

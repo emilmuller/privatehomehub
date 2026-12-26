@@ -5,27 +5,29 @@
 //! screen(Toolbar::new("Files").right(new_folder), body)
 //! ```
 
-use std::{collections::HashMap, rc::Rc};
+use std::{any::Any, collections::HashMap, rc::Rc};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Global, KeyDownEvent, MouseButton, Pixels, Point,
-    Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, linear_color_stop, linear_gradient, point,
-    px, relative, size,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Global, GlobalElementId, InspectorElementId,
+    KeyDownEvent, LayoutId, MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea,
+    WindowId, canvas, div, fill, linear_color_stop, linear_gradient, point, px, size,
 };
 
 use crate::{
-    ActiveStyle, Icon, Platform, Reachable, Sign, StyledText,
+    ActiveStyle, Icon, OnGlass, Reachable, Sign, Style, StyledText,
     arranged::{self, WithBeside, called_here, width_beside},
     button::{Button, OnClick},
+    choose::{Menu, Segmented, asked_about},
     drawer::{self, WhereButton, list_folds},
+    glass::capsule,
     high,
     icon::SizedIcon,
     logo,
     pull::pull_edge,
     wide,
-    window::window_buttons,
+    window::{LIGHTS, window_buttons},
     window_glass::{self, page_fill},
 };
 
@@ -37,6 +39,10 @@ struct Around {
     /// What a list on the left takes that stays while pages change, at the usual text size.
     rail: f32,
     has_menu: bool,
+    /// Whether what is drawn right now belongs to a page that has its tools above it, see [`Beneath`].
+    is_beneath: bool,
+    /// How much has scrolled away behind these tools.
+    gone: Pixels,
 }
 
 impl Around {
@@ -151,18 +157,18 @@ pub(crate) fn is_at_top(window: &Window, cx: &App) -> bool {
     around(window, cx).strip <= px(0.)
 }
 
-/// The room that a page has from left to right, below its toolbar.
+/// The room that a page has from left to right.
 pub fn page_width(window: &Window, cx: &App) -> Pixels {
     let whole = whole_page_width(window, cx);
-    whole - width_beside(whole, window, cx) - AROUND_PAGE * 2.
+    whole - width_beside(whole, window, cx)
 }
 
-/// The same with what is beside it and around it, see [`Arranged`](crate::Arranged).
+/// The same with what is beside it, see [`Arranged`](crate::Arranged).
 pub(crate) fn whole_page_width(window: &Window, cx: &App) -> Pixels {
     window.viewport_size().width - around(window, cx).rail()
 }
 
-/// Where the page is in its window, with its toolbar and with what is around it.
+/// Where the page is in its window, with its toolbar.
 pub fn page_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
     let around = around(window, cx);
     let (strip, rail) = (around.strip, around.rail());
@@ -170,12 +176,105 @@ pub fn page_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
     Bounds { origin: point(rail, strip), size: size(whole.width - rail, whole.height - strip) }
 }
 
-/// A toolbar with less room than this has its quieter words under the title and not after it.
+/// A toolbar with less room than this leaves its quieter words out where its title opens the list.
 const ROOM_FOR_ONE_LINE: f32 = 560.;
 /// About what the list takes that is beside an inner toolbar.
 const LIST: f32 = 280.;
 /// A list that hangs under its name is a little wider than most are beside a page.
 const LEAST_UNDER_NAME: f32 = 250.;
+
+/// Something that people do on a [`Toolbar`].
+struct Tool {
+    draw: Box<dyn FnOnce(bool) -> AnyElement>,
+    /// Whether it stands on a ground that the toolbar gives it. Something with a color of its own does not.
+    is_on_ground: bool,
+    /// Only an icon. Those next to each other share one ground, so that few shapes stand on the bar.
+    is_quiet: bool,
+}
+
+impl Tool {
+    fn new<T: IntoElement + 'static>(tool: T) -> Self {
+        let it: &dyn Any = &tool;
+        let (button, menu) = (it.downcast_ref::<Button>(), it.downcast_ref::<Menu>());
+        let is_quiet = button.is_some_and(Button::is_quiet) || menu.is_some_and(Menu::is_quiet);
+        let is_colored = button.is_some_and(Button::is_colored);
+        let is_on_ground = !is_colored && (button.is_some() || menu.is_some() || it.is::<Segmented>());
+        let draw = |mut tool: T, in_group| {
+            let it: &mut dyn Any = &mut tool;
+            if let Some(button) = it.downcast_mut::<Button>() {
+                button.put_in_toolbar(in_group);
+            } else if let Some(menu) = it.downcast_mut::<Menu>() {
+                menu.put_in_toolbar(in_group);
+            } else if let Some(views) = it.downcast_mut::<Segmented>() {
+                views.put_in_toolbar();
+            }
+            tool.into_any_element()
+        };
+        Self { draw: Box::new(move |in_group| draw(tool, in_group)), is_on_ground, is_quiet }
+    }
+}
+
+/// What the tools of a group float on: a round piece of glass over the page. `is_parted` puts a line between them, for
+/// steps back and forward.
+fn group(tools: Vec<Tool>, is_parted: bool, style: &Style) -> Div {
+    let height = style.metrics.tool_height;
+    let mut drawn = Vec::new();
+    for tool in tools {
+        if is_parted && !drawn.is_empty() {
+            drawn.push(div().flex_none().w(px(1.)).h(px(16.)).bg(style.colors.divider).into_any_element());
+        }
+        drawn.push((tool.draw)(true));
+    }
+    let ground = div().relative().flex().flex_none().items_center().h(height).rounded(height / 2.);
+    // They are not for moving the window, and without `occlude` Windows would take every click on them for that.
+    ground
+        .on_glass(capsule(height / 2.))
+        .occlude()
+        .child(div().relative().flex().items_center().gap(px(1.)).children(drawn))
+}
+
+/// Tools in their order. Icons next to each other are a group, and everything else has a ground of its own.
+fn tools(tools: Vec<Tool>, cx: &App) -> Vec<Div> {
+    let style = cx.style();
+    let mut groups: Vec<(bool, Vec<Tool>)> = Vec::new();
+    for tool in tools {
+        match groups.last_mut() {
+            Some((true, group)) if tool.is_quiet => group.push(tool),
+            _ => groups.push((tool.is_quiet, vec![tool])),
+        }
+    }
+    let alone =
+        |tools: Vec<Tool>| div().flex_none().occlude().children(tools.into_iter().map(|tool| (tool.draw)(false)));
+    let draw = |tools: Vec<Tool>| match tools.iter().all(|tool| tool.is_on_ground) {
+        true => group(tools, false, &style),
+        false => alone(tools),
+    };
+    groups.into_iter().map(|(_, tools)| draw(tools)).collect()
+}
+
+/// Tools that belong together and share one ground, such as those beside the title of a list, or the steps to the days
+/// before and after with the word for today between them.
+#[derive(IntoElement, Default)]
+pub struct Tools(Vec<Tool>);
+
+impl Tools {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn tool(mut self, tool: impl IntoElement + 'static) -> Self {
+        self.0.push(Tool::new(tool));
+        self
+    }
+}
+
+impl RenderOnce for Tools {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let is_group = !self.0.is_empty() && self.0.iter().all(|tool| tool.is_on_ground);
+        let row = div().flex().flex_none().items_center().gap(px(8.));
+        if is_group { row.child(group(self.0, true, &cx.style())) } else { row.children(tools(self.0, cx)) }
+    }
+}
 
 /// The top of a page. It moves the window, and has the tools of the page and the buttons of the window in it.
 #[derive(IntoElement, Default)]
@@ -183,10 +282,11 @@ pub struct Toolbar {
     sign: Option<AnyElement>,
     lead: Option<AnyElement>,
     title: SharedString,
+    goes_on: Option<SharedString>,
     detail: Option<SharedString>,
-    left: Vec<AnyElement>,
-    middle: Option<AnyElement>,
-    right: Vec<AnyElement>,
+    left: Vec<Tool>,
+    middle: Option<Tool>,
+    right: Vec<Tool>,
     inner: bool,
     opens_list: bool,
     places: Option<SharedString>,
@@ -231,27 +331,35 @@ impl Toolbar {
         self
     }
 
-    /// Quieter words after the title.
+    /// How the title goes on in thinner letters, such as the year after a month. Both are larger then, because the title is
+    /// what people look for on this page.
+    pub fn goes_on(mut self, words: impl Into<SharedString>) -> Self {
+        self.goes_on = Some(words.into());
+        self
+    }
+
+    /// Quieter words under the title.
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into()).filter(|detail: &SharedString| !detail.is_empty());
         self
     }
 
     /// A tool next to the title.
-    pub fn left(mut self, tool: impl IntoElement) -> Self {
-        self.left.push(tool.into_any_element());
+    pub fn left(mut self, tool: impl IntoElement + 'static) -> Self {
+        self.left.push(Tool::new(tool));
         self
     }
 
     /// In the middle of the window. It gets narrower and makes room when what is at both ends needs it.
-    pub fn middle(mut self, tool: impl IntoElement) -> Self {
-        self.middle = Some(tool.into_any_element());
+    pub fn middle(mut self, tool: impl IntoElement + 'static) -> Self {
+        self.middle = Some(Tool::new(tool));
         self
     }
 
-    /// A tool at the other end.
-    pub fn right(mut self, tool: impl IntoElement) -> Self {
-        self.right.push(tool.into_any_element());
+    /// A tool at the other end. Icons that stand next to each other become one group. A toolbar has at most three groups,
+    /// and the main action is the last one.
+    pub fn right(mut self, tool: impl IntoElement + 'static) -> Self {
+        self.right.push(Tool::new(tool));
         self
     }
 
@@ -333,7 +441,8 @@ impl RenderOnce for Toolbar {
         let edge = if inner { px(16.) } else { edge(window, cx) };
         let at_top = is_at_top(window, cx);
         let room = page_width(window, cx) - px(if inner { LIST } else { 0. });
-        let is_stacked = self.detail.is_some() && name.is_none() && room < px(ROOM_FOR_ONE_LINE);
+        // As in macOS the quieter words are under the title.
+        let is_stacked = self.detail.is_some() && name.is_none();
         let menu = window_menu_button(window, cx).filter(|_| at_top && !inner && around(window, cx).rail <= 0.);
         let sign = self.sign.filter(|_| menu.is_none() || !has_sign(window, cx));
         // In a narrow window a name that opens the list needs all of the room.
@@ -351,12 +460,18 @@ impl RenderOnce for Toolbar {
                 .text_color(c.text_tertiary)
                 .child(detail)
         });
+        let goes_on = self.goes_on.filter(|_| name.is_none());
         // Without a title the quieter words are in the middle, not on its line.
         let title = match name {
             Some(name) => Some(WhereButton(name).into_any_element()),
+            None if let Some(words) = goes_on => {
+                let words = div().font_weight(FontWeight::LIGHT).child(words);
+                let title = div().flex().gap(px(7.)).truncate().text_title(&style);
+                Some(title.child(self.title).child(words).into_any_element())
+            }
             None => Some(self.title).filter(|title| !title.is_empty()).map(|title| {
                 div()
-                    .text_subtitle(&style)
+                    .map(|this| if is_stacked { this.text_strong(&style) } else { this.text_subtitle(&style) })
                     .truncate()
                     .when(!active, |this| this.text_color(c.text_secondary))
                     .child(title)
@@ -396,25 +511,23 @@ impl RenderOnce for Toolbar {
                 .into_any_element(),
             None => div().flex().min_w_0().items_center().gap(px(6.)).children(sign).child(title).into_any_element(),
         };
-        // Tools are not for moving the window. Without this Windows would take every click on them for that.
-        let tools = |tools: Vec<AnyElement>| tools.into_iter().map(|tool| div().flex_none().occlude().child(tool));
-        let has_buttons = at_top && style.platform != Platform::MacOs;
-        let buttons = has_buttons.then(|| window_buttons(&style, window));
+        let has_buttons = !inner && has_buttons(window, cx);
+        let buttons = has_buttons.then(|| window_buttons(style.metrics.title_bar_height, window, cx)).flatten();
         let lead = div()
             .relative()
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap(px(6.))
+            .gap(px(8.))
             .pl(edge)
             .children(menu)
             .children(before)
             .children(lead)
             // Something else can be in its place, such as a path.
             .children(has_title.then(|| div().flex().min_w_0().pr(px(8.)).child(title)))
-            .children(tools(self.left));
-        let right = tools(self.right);
+            .children(tools(self.left, cx));
+        let right = tools(self.right, cx);
         let bar = div()
             .id("title-bar")
             .relative()
@@ -423,7 +536,7 @@ impl RenderOnce for Toolbar {
             .w_full()
             .h(style.metrics.title_bar_height)
             .child(drag_area());
-        match self.middle {
+        match self.middle.map(|tool| tools(vec![tool], cx)) {
             // What is at both ends takes the same room, as long as there is enough for it.
             Some(middle) => {
                 let side = |this: Div| {
@@ -433,18 +546,18 @@ impl RenderOnce for Toolbar {
                     this
                 };
                 bar.child(side(lead).pr(px(12.)))
-                    .child(div().relative().flex().flex_initial().min_w_0().items_center().occlude().child(middle))
+                    .child(div().relative().flex().flex_initial().min_w_0().items_center().occlude().children(middle))
                     .child(
                         side(div())
                             .relative()
                             .flex()
                             .justify_end()
-                            .child(div().flex().items_center().gap(px(6.)).pl(px(12.)).pr(px(8.)).children(right))
-                            .children(buttons),
+                            .child(div().flex().items_center().gap(px(8.)).pl(px(12.)).pr(px(10.)).children(right)),
                     )
             }
-            None => bar.child(lead.pr(px(8.)).child(div().flex_1()).children(right)).children(buttons),
+            None => bar.child(lead.pr(px(10.)).child(div().flex_1()).children(right)),
         }
+        .children(buttons)
     }
 }
 
@@ -458,11 +571,9 @@ pub fn to_go_to(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
 pub(crate) fn marked(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
-    let side = relative(0.27);
-    let mark = || div().absolute().left_0().top(side).bottom(side).w(px(3.)).rounded_full().bg(c.accent);
     row.relative().rounded(style.metrics.control_radius).map(|this| match is_here {
-        true => this.bg(c.subtle_pressed).child(mark()),
-        false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
+        true => this.bg(c.here),
+        false => this.active(|this| this.bg(c.subtle_hover)).child(asked_about(style.metrics.control_radius)),
     })
 }
 
@@ -488,13 +599,12 @@ pub fn side_item(
     is_here: bool,
     cx: &App,
 ) -> Stateful<Div> {
-    side_item_with(id, side_icon(icon, is_here, cx), name, count, is_here, cx)
+    side_item_with(id, side_icon(icon, cx), name, count, is_here, cx)
 }
 
 /// An icon in front of the name of such a row.
-pub fn side_icon(icon: Icon, is_here: bool, cx: &App) -> SizedIcon {
-    let c = &cx.style().colors;
-    icon.size(wide(16.)).flex_none().text_color(if is_here { c.accent_text } else { c.text_secondary })
+pub fn side_icon(icon: Icon, cx: &App) -> SizedIcon {
+    icon.size(wide(18.)).flex_none().text_color(cx.style().colors.accent)
 }
 
 /// The same with anything of 16 pixels in front of the name, such as the icon of a folder.
@@ -529,14 +639,11 @@ pub(crate) fn item(
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(9.))
-        .h(high(30.))
+        .gap(px(8.))
+        .h(style.metrics.row_height)
         .px(px(10.))
         .text_body(&style)
-        .map(|this| match is_here {
-            true => this.font_weight(FontWeight::MEDIUM),
-            false => this.text_color(c.text_secondary),
-        })
+        .when(is_here, |this| this.font_weight(FontWeight::SEMIBOLD))
         .child(front)
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(count)))
@@ -548,37 +655,44 @@ pub fn side_heading(words: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .flex_none()
         .px(px(10.))
-        .pt(px(14.))
+        .pt(px(16.))
         .pb(px(4.))
         .text_caption(&style)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(style.colors.text_tertiary)
         .child(words.into())
 }
 
 /// How far from the left the title bar can begin to say something.
 fn edge(window: &Window, cx: &App) -> Pixels {
-    let around = around(window, cx);
-    let at_top = around.strip <= px(0.);
-    match cx.style().platform {
-        // The traffic lights of macOS stand here.
-        Platform::MacOs if at_top && around.rail <= 0. => px(84.),
-        // The button in the corner has room of its own around it.
-        _ if at_top && around.has_menu && around.rail <= 0. => px(9.),
+    let has_buttons = has_buttons(window, cx);
+    match around(window, cx).has_menu {
+        // The button with the menu has room of its own around it.
+        true if has_buttons => LIGHTS - px(4.),
+        _ if has_buttons => LIGHTS,
         _ => px(16.),
     }
 }
 
-/// The top of a list that reaches up to the top of the window. It moves the window like the rest of the title bar.
-pub fn side_title(title: impl Into<SharedString>, tools: impl IntoElement, window: &Window, cx: &App) -> Div {
+/// Whether the buttons of the window are in the upper left corner of the page.
+fn has_buttons(window: &Window, cx: &App) -> bool {
+    is_at_top(window, cx) && around(window, cx).rail <= 0.
+}
+
+/// The top of a list that reaches up to the top of the window, with what people do there. It moves the window like the
+/// rest of the title bar. Its title is only told where the list hangs under it, because the page beside it says where
+/// somebody is.
+pub fn side_title(title: impl Into<SharedString>, tools: Tools, window: &Window, cx: &App) -> Div {
     let style = cx.style();
-    let title = called_here(title.into(), window, cx);
     // The list hangs under its name then, which is on the title bar.
     if list_folds(window, cx) {
+        let title = called_here(title.into(), window, cx);
         let title = div().flex_1().min_w_0().truncate().text_caption(&style).child(title);
         let title = title.text_color(style.colors.text_tertiary);
         return div().flex().flex_none().items_center().h(high(40.)).pl(px(18.)).pr(px(8.)).child(title).child(tools);
     }
     let menu = window_menu_button(window, cx).filter(|_| is_at_top(window, cx));
+    let buttons = has_buttons(window, cx).then(|| window_buttons(style.metrics.title_bar_height, window, cx)).flatten();
     div()
         .relative()
         .flex()
@@ -590,13 +704,14 @@ pub fn side_title(title: impl Into<SharedString>, tools: impl IntoElement, windo
         .pl(edge(window, cx))
         .pr(px(8.))
         .child(drag_area())
+        .children(buttons)
         .children(menu)
-        .child(div().relative().flex_1().min_w_0().truncate().text_subtitle(&style).child(title))
+        .child(div().flex_1())
         .child(div().relative().flex_none().occlude().child(tools))
 }
 
 /// The top of a second list between the first one and the page, such as the messages of a mailbox.
-pub fn list_title(title: impl Into<SharedString>, tools: impl IntoElement, cx: &App) -> Div {
+pub fn list_title(title: impl Into<SharedString>, tools: Tools, cx: &App) -> Div {
     let style = cx.style();
     div()
         .relative()
@@ -630,26 +745,129 @@ pub fn drag_area() -> impl IntoElement {
         })
 }
 
-/// How much of the glass of its window is around a page, and how round its corners are. That goes with the corners of the
-/// window, which are this much further out.
-pub(crate) const AROUND_PAGE: Pixels = px(8.);
-pub const PAGE_RADIUS: Pixels = px(12.);
-
-/// A page: its tools at the top, right on the glass of the window, and under them what it is about, on a calmer place.
+/// A page: its tools at the top, and under them what it is about. All of it lies on one calmer place that goes up to the
+/// edges of the window, as in macOS.
 pub fn screen(toolbar: Toolbar, body: impl IntoElement, _: &App) -> Div {
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .child(toolbar)
-        .child(div().flex().flex_1().min_h_0().w_full().child(WithBeside(on_page(body).into_any_element())))
+    on_page(below(toolbar, body))
 }
 
-/// Puts something on the calmer place that a page is, with a little of the window around it, see [`page_fill`].
+pub(crate) fn below(toolbar: Toolbar, body: impl IntoElement) -> Div {
+    let body = div().flex().flex_1().min_h_0().w_full().child(WithBeside(body.into_any_element()));
+    // The tools are drawn after the page, because they float over what scrolls there.
+    let tools = div().relative().flex_none().w_full().child(tools_veil()).child(toolbar);
+    div().size_full().flex().flex_col_reverse().child(Beneath(body.into_any_element())).child(tools)
+}
+
+/// What a page has below its tools. A box in it that begins right there goes on behind them when somebody scrolls, see
+/// [`goes_behind`].
+struct Beneath(AnyElement);
+
+impl Beneath {
+    fn draw<T>(window: &mut Window, cx: &mut App, draw: impl FnOnce(&mut Window, &mut App) -> T) -> T {
+        let before = around(window, cx).is_beneath;
+        change_around(window, cx, |around| around.is_beneath = true);
+        let drawn = draw(window, cx);
+        change_around(window, cx, |around| around.is_beneath = before);
+        drawn
+    }
+}
+
+impl Element for Beneath {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.0.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        change_around(window, cx, |around| around.gone = px(0.));
+        Self::draw(window, cx, |window, cx| self.0.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Self::draw(window, cx, |window, cx| self.0.paint(window, cx));
+    }
+}
+
+/// How far a box that scrolls goes on behind the tools of its page, if it begins right below them.
+pub(crate) fn goes_behind(at: Bounds<Pixels>, window: &Window, cx: &App) -> Option<Pixels> {
+    let around = around(window, cx);
+    let height = cx.style().metrics.title_bar_height;
+    (around.is_beneath && (at.top() - around.strip - height).abs() < px(1.5)).then_some(height)
+}
+
+/// Says how much of such a box has scrolled away behind the tools.
+pub(crate) fn went_behind(gone: Pixels, window: &Window, cx: &mut App) {
+    change_around(window, cx, |around| around.gone = around.gone.max(gone));
+}
+
+/// Keeps tools easy to read while something is behind them. Before anything has scrolled there it is not there at all.
+fn tools_veil() -> impl IntoElement {
+    let paint = |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
+        let shown = (around(window, cx).gone / px(14.)).clamp(0., 1.);
+        if shown <= 0. {
+            return;
+        }
+        let style = cx.style();
+        let (page, line) = (style.colors.pane, style.colors.divider);
+        let veil = linear_gradient(
+            180.,
+            linear_color_stop(page.opacity(0.97 * shown), 0.),
+            linear_color_stop(page.opacity(0.84 * shown), 1.),
+        );
+        window.paint_quad(fill(bounds, veil));
+        let edge = Bounds::new(point(bounds.left(), bounds.bottom() - px(1.)), size(bounds.size.width, px(1.)));
+        window.paint_quad(fill(edge, line.opacity(shown)));
+    };
+    canvas(|_, _, _| {}, paint).absolute().inset_0()
+}
+
+/// Puts something on the calmer place that a page is, together with its tools, see [`page_fill`].
 pub fn on_page(content: impl IntoElement) -> Div {
-    let content = div().relative().size_full().overflow_hidden().child(content);
-    let page = div().relative().size_full().child(page_fill(PAGE_RADIUS)).child(content);
-    div().size_full().px(AROUND_PAGE).pb(AROUND_PAGE).child(page)
+    div().relative().size_full().child(page_fill()).child(div().relative().size_full().child(content))
+}
+
+/// The line that is under the tools once something has scrolled there. Before that there is none, because nothing has to
+/// be told apart. `at` is what scrolls, and `gone` how much of it is out of view above.
+pub(crate) fn scroll_edge(at: Bounds<Pixels>, gone: Pixels, window: &mut Window, cx: &mut App) {
+    let tools_end = around(window, cx).strip + cx.style().metrics.title_bar_height;
+    if gone > px(0.) && (at.top() - tools_end).abs() < px(1.5) {
+        let color = cx.style().colors.divider;
+        let line = Bounds::new(at.origin, size(at.size.width, px(1.)));
+        window.paint_quad(fill(line, color.opacity((gone / px(10.)).min(1.))));
+    }
 }
 
 /// The same for a page that goes on behind its tools, up to the top of the window, such as a map. It fades there, so that
@@ -663,7 +881,7 @@ pub fn screen_behind(toolbar: Toolbar, body: impl IntoElement, cx: &App) -> Div 
     div()
         .relative()
         .size_full()
-        .bg(pane)
+        .child(page_fill())
         .child(div().flex().size_full().child(WithBeside(body.into_any_element())))
         .child(at_top().h(style.metrics.title_bar_height * 1.6).bg(veil))
         .child(at_top().child(toolbar))
@@ -732,8 +950,8 @@ pub struct Side {
 }
 
 impl Side {
-    /// For a list that is something to read itself, such as the letters of a mailbox. It lies on a page of its own, below
-    /// its [title](list_title).
+    /// For a list that is something to read itself, such as the letters of a mailbox. It lies on a page of its own,
+    /// together with its [title](list_title).
     pub fn is_page(self) -> Self {
         Self { is_page: true, ..self }
     }
@@ -780,14 +998,12 @@ impl RenderOnce for Side {
             return div().flex().flex_col().min_h_0().w(width).max_w_full().child(content);
         }
         let list = div().relative().flex_none().w(px(width)).h_full().overflow_hidden();
-        if is_page {
-            let top = cx.style().metrics.title_bar_height;
-            let page = div().absolute().top(top).bottom(AROUND_PAGE).left(AROUND_PAGE).right_0();
-            let content = div().relative().size_full().pl(AROUND_PAGE).pb(AROUND_PAGE).child(content);
-            return list.child(page.child(page_fill(PAGE_RADIUS))).child(content);
+        // A side list and a page are told apart by their tone, and two pages by a line.
+        if !is_page {
+            return list.child(content);
         }
-        let list = list.pb(AROUND_PAGE).child(content);
-        // The page has some room around it already.
-        if edge == Edge::Left { list.pl(AROUND_PAGE) } else { list.pr(AROUND_PAGE) }
+        let list = list.border_color(cx.style().colors.divider);
+        let list = if edge == Edge::Left { list.border_r_1() } else { list.border_l_1() };
+        list.child(on_page(content))
     }
 }

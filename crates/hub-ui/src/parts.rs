@@ -241,11 +241,9 @@ impl RenderOnce for Notice {
             .flex()
             .w_full()
             .gap(px(12.))
-            .px(px(14.))
+            .px(px(16.))
             .py(px(12.))
-            .rounded(style.metrics.control_radius + px(2.))
-            .border_1()
-            .border_color(color.opacity(0.22))
+            .rounded(style.metrics.card_radius)
             .bg(background)
             .child(icon.size(px(16.)).mt(px(1.5)).text_color(color))
             .child(
@@ -461,8 +459,6 @@ impl Launcher {
 impl RenderOnce for Launcher {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         const DOT: Pixels = px(4.);
-        /// The red that numbers on icons have on every phone and every Mac.
-        const NEWS: u32 = 0xf0383b;
         let style = cx.style();
         let c = &style.colors;
         let focus = KeyboardFocus::of(&self.id, window, cx);
@@ -474,14 +470,8 @@ impl RenderOnce for Launcher {
         let Pose { size, plate, lift } = self.pose;
         let (aside, under) = ((size.width - plate) / 2., (size.height - plate) / 2.);
         let round = plate * Self::ROUND;
-        let badge = (self.waiting > 0).then(|| {
-            div().absolute().top(px(-6.)).left(plate - px(13.)).child(number(
-                self.waiting,
-                rgb(NEWS).into(),
-                white(),
-                &style,
-            ))
-        });
+        let badge = (self.waiting > 0)
+            .then(|| div().absolute().top(px(-6.)).left(plate - px(13.)).child(icon_badge(self.waiting, &style)));
         // It gives way at once.
         let pressed = div()
             .id("pressed")
@@ -523,9 +513,14 @@ impl RenderOnce for Launcher {
     }
 }
 
-/// A small lamp with the number of new things in it.
+/// How many new things there are, in a list.
 pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
-    number(count, style.colors.waiting, style.colors.on_waiting, style)
+    number(count, style.colors.accent, style.colors.on_accent, style)
+}
+
+/// The same on the icon of an app, where it is red as everywhere else.
+pub fn icon_badge(count: usize, style: &Style) -> impl IntoElement + use<> {
+    number(count, style.colors.alert, gpui_kit::white(), style)
 }
 
 /// The same for what nobody wants to be reminded of, such as a muted chat.

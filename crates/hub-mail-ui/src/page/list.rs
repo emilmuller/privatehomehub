@@ -101,9 +101,23 @@ impl MailPage {
         });
         let chips: Vec<_> = chips.collect();
         let chips = (!chips.is_empty()).then(|| div().flex().flex_wrap().gap(px(6.)).children(chips));
+        let subscriptions = (place == Place::Inbox(Some(Kind::News)) && words.is_empty()).then(|| {
+            let mailbox = self.mailbox;
+            Button::icon_only("subscriptions", Icon::Settings, "Manage subscriptions").on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.go_to(Here::Settings(Topic::Subscriptions), mailbox, window, cx);
+                },
+            ))
+        });
         let head = match is_alone {
-            true => Toolbar::new(title).inner().right(div().children(filter)).into_any_element(),
-            false => list_title(title, div().children(filter), cx).into_any_element(),
+            true => {
+                let bar = subscriptions.into_iter().fold(Toolbar::new(title).inner(), Toolbar::right);
+                filter.into_iter().fold(bar, Toolbar::right).into_any_element()
+            }
+            false => {
+                let tools = subscriptions.into_iter().fold(Tools::new(), Tools::tool);
+                list_title(title, filter.into_iter().fold(tools, Tools::tool), cx).into_any_element()
+            }
         };
         let kinds = match place {
             Place::Inbox(kind) => Some(self.kinds(kind, cx)),
@@ -144,9 +158,9 @@ impl MailPage {
                     .child(smooth("mail-needs").in_gap(px(10.)).children(needs)),
             )
             .child(div().flex_1().min_h_0().child(content));
+        let content = div().size_full().flex().flex_col().child(head).child(div().flex_1().min_h_0().child(content));
         // Beside another page, the list lies on one of its own already.
         let content = if is_alone { on_page(content) } else { content };
-        let content = div().size_full().flex().flex_col().child(head).child(div().flex_1().min_h_0().child(content));
         let on_key = cx.listener(|this, key: &ListKey, window, cx| this.on_key(*key, window, cx));
         self.keys
             .around(div(), self.rows(cx), move |key, window, cx| on_key(&key, window, cx))
@@ -245,17 +259,8 @@ impl MailPage {
             });
         };
         let segments = Segmented::of("kinds", names.into(), at, pick);
-        let subscriptions = (here == Some(Kind::News)).then(|| {
-            let mailbox = self.mailbox;
-            Button::icon_only("subscriptions", Icon::Settings, "Manage subscriptions").on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.go_to(Here::Settings(Topic::Subscriptions), mailbox, window, cx);
-                },
-            ))
-        });
         // Large text can need more room than the list has.
-        let segments = div().id("kinds-room").min_w_0().overflow_x_scroll().child(segments);
-        div().flex().items_center().justify_between().child(segments).children(subscriptions).into_any_element()
+        div().id("kinds-room").flex().min_w_0().overflow_x_scroll().child(segments).into_any_element()
     }
 
     /// Lets everything in the list glide to where it is now.
@@ -299,7 +304,9 @@ impl MailPage {
                 let labels = labels.iter().filter(|label| line.labels.contains(&label.id) && Some(label.id) != here);
                 let labels: Vec<&Label> = labels.collect();
                 let look = lines::Look { mine: &mine, labels: &labels, is_chosen, says_to_answer };
-                this.placed(line.id, this.row(line, &look, is_open || is_chosen, &now, cx))
+                let is_here = is_open || is_chosen;
+                let row = main_row(is_here, cx, |cx| this.row(line, &look, is_here, &now, cx));
+                this.placed(line.id, row)
             });
             rows.collect::<Vec<_>>()
         });

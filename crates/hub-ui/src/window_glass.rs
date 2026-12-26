@@ -177,10 +177,11 @@ pub fn window_line() -> impl IntoElement {
     canvas(|_, _, _| {}, paint).absolute().inset_0()
 }
 
-/// Where people read and work: a calmer place on the glass of the window. Put it in like [`ground`](crate::ground).
-pub fn page_fill(radius: Pixels) -> impl IntoElement {
+/// Where people read and work: a calmer place on the glass of the window, up to its edges. Put it in like
+/// [`ground`](crate::ground).
+pub fn page_fill() -> impl IntoElement {
     let paint = move |bounds, (), window: &mut Window, cx: &mut App| {
-        window.paint_quad(fill(bounds, cx.style().colors.page).corner_radii(radius));
+        window.paint_quad(fill(bounds, cx.style().colors.page));
     };
     canvas(|_, _, _| {}, paint).absolute().inset_0()
 }
@@ -313,7 +314,8 @@ mod windows_11 {
             radius: if is_round(window) { (RADIUS * unit).round() } else { 0. },
             blur: much.blur() * unit,
             through: clear_tone(style.colors.window, style.dark, much).1,
-            shadow: if window.is_window_active() { 1. } else { 0.6 },
+            is_dark: style.dark,
+            shadow: if window.is_window_active() { 1. } else { 0.77 },
         };
         if let Some(glass) = &pane.glass {
             if let Err(error) = glass.change(look) {

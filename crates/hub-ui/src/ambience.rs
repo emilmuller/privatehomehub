@@ -7,11 +7,11 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Global, ObjectFit, Pixels, RenderImage, div, img, linear_color_stop, linear_gradient, px};
+use gpui_kit::{App, Corners, Div, Global, Pixels, RenderImage, Rgba, Window, canvas, div, px};
 use image::{Frame, RgbaImage, imageops::FilterType};
 use uuid::Uuid;
 
-use crate::{ActiveStyle, Toolbar, arranged::WithBeside, colors_of, faces::Faces, page_fill};
+use crate::{ActiveStyle, Toolbar, colors_of, faces::Faces, frame::below, on_page};
 
 /// So few pixels of the picture are left, across and down.
 const LEFT: (u32, u32) = (5, 3);
@@ -26,75 +26,71 @@ const DARK: f32 = 0.42;
 /// Black gets this much light, of 255.
 const DARKEST: f32 = 80.;
 
-/// What was worked out already, by the picture it came from.
+/// What was worked out already, by whom it's about, and the picture it came from.
 #[derive(Default)]
-struct Known(Mutex<HashMap<Uuid, (usize, Arc<RenderImage>)>>);
+struct Known(Mutex<HashMap<String, (usize, Arc<RenderImage>)>>);
 
 impl Global for Known {}
 
 /// A page about somebody or something, with the colors of its picture behind its top. Without a picture they are the ones
 /// that stand for the name.
 pub fn screen_about(picture: Option<Uuid>, name: &str, toolbar: Toolbar, body: impl IntoElement, cx: &mut App) -> Div {
-    let light = ambience(picture, name, cx);
-    let body = div().flex().flex_1().min_h_0().w_full().child(WithBeside(body.into_any_element()));
-    let page = div().relative().size_full().flex().flex_col().child(toolbar).child(body);
-    div().relative().size_full().child(page_fill(px(0.))).child(light).child(page)
-}
-
-fn ambience(of: Option<Uuid>, name: &str, cx: &mut App) -> Div {
-    let style = cx.style();
-    let pane = style.colors.pane;
-    let much = if style.dark { DARK } else { LIGHT };
-    let blurred = of.and_then(|of| blurred(of, cx));
-    let (light, deep) = colors_of(name);
-    let colors = div().absolute().inset_0().opacity(much);
-    let colors = match blurred {
-        Some(picture) => {
-            colors.child(img(picture).absolute().top_0().left_0().w_full().h(HIGH).object_fit(ObjectFit::Fill))
-        }
-        None => colors.bg(linear_gradient(105., linear_color_stop(light, 0.), linear_color_stop(deep, 1.))),
+    let much = if cx.style().dark { DARK } else { LIGHT };
+    let light = light_of(picture, name, cx);
+    let paint = move |bounds, (), window: &mut Window, _: &mut App| {
+        let _ = window.paint_image(bounds, bounds, Corners::default(), light.clone(), 0, false);
     };
-    let fades = linear_gradient(180., linear_color_stop(pane.opacity(0.), 0.), linear_color_stop(pane, 1.));
-    div().absolute().top_0().left_0().right_0().h(HIGH).child(colors).child(div().absolute().inset_0().bg(fades))
+    let light = canvas(|_, _, _| {}, paint).size_full();
+    let light = div().absolute().top_0().left_0().right_0().h(HIGH).opacity(much).child(light);
+    on_page(div().relative().size_full().child(light).child(below(toolbar, body).absolute().inset_0()))
 }
 
-fn blurred(of: Uuid, cx: &mut App) -> Option<Arc<RenderImage>> {
-    let whole = cx.global::<Faces>().whole(of)?;
+fn light_of(of: Option<Uuid>, name: &str, cx: &mut App) -> Arc<RenderImage> {
+    let whole = of.and_then(|of| cx.global::<Faces>().whole(of));
     // Another picture of the same person lies somewhere else.
-    let which = Arc::as_ptr(&whole) as usize;
+    let which = whole.as_ref().map_or(0, |whole| Arc::as_ptr(whole) as usize);
+    let of = of.map_or_else(|| name.to_owned(), |of| of.to_string());
     let known = cx.default_global::<Known>();
     let mut known = known.0.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, picture)) = known.get(&of).filter(|(known, _)| *known == which) {
-        return Some(picture.clone());
+        return picture.clone();
     }
-    let picture = Arc::new(RenderImage::new(vec![Frame::new(only_its_light(&whole))]));
+    let light = match whole {
+        Some(whole) => only_its_light(&whole),
+        None => {
+            let (light, deep) = colors_of(name);
+            let bytes =
+                [light, deep].map(|color| Rgba::from(color).into()).map(|color: u32| image::Rgba(color.to_be_bytes()));
+            only_its_light(&RgbaImage::from_fn(2, 1, |x, _| bytes[x as usize]))
+        }
+    };
+    let picture = Arc::new(RenderImage::new(vec![Frame::new(light)]));
     known.insert(of, (which, picture.clone()));
-    Some(picture)
+    picture
 }
 
-/// Blue first, as the graphics card wants it.
+/// Blue first, as the graphics card wants it. It fades out at the bottom.
 fn only_its_light(picture: &RgbaImage) -> RgbaImage {
     let small = image::imageops::resize(picture, LEFT.0, LEFT.1, FilterType::Triangle);
     let mut large = image::imageops::resize(&small, SIZE.0, SIZE.1, FilterType::CatmullRom);
-    for pixel in large.pixels_mut() {
+    for (_, down, pixel) in large.enumerate_pixels_mut() {
         let [red, green, blue, _] = pixel.0.map(f32::from);
         // What is mixed from many colors gets grey. This brings some of the color back, and makes light of a dark picture.
         let grey = red * 0.3 + green * 0.59 + blue * 0.11;
         let more = |color: f32| (DARKEST + grey * (1. - DARKEST / 255.) + (color - grey) * 1.8).clamp(0., 255.) as u8;
-        pixel.0 = [more(blue), more(green), more(red), 255];
+        let left = 1. - down as f32 / (SIZE.1 - 1) as f32;
+        pixel.0 = [more(blue), more(green), more(red), (255. * left * left * (3. - 2. * left)) as u8];
     }
     large
 }
 
 #[cfg(test)]
 mod tests {
-    use image::Rgba;
-
     use super::*;
 
     #[test]
     fn only_the_light_of_a_picture_is_left() {
-        let half = |x, _| if x < 32 { Rgba([220, 40, 40, 255]) } else { Rgba([30, 60, 200, 255]) };
+        let half = |x, _| if x < 32 { image::Rgba([220, 40, 40, 255]) } else { image::Rgba([30, 60, 200, 255]) };
         let light = only_its_light(&RgbaImage::from_fn(64, 64, half));
         assert_eq!(light.dimensions(), SIZE);
         let (left, right) = (light.get_pixel(4, 60), light.get_pixel(315, 60));

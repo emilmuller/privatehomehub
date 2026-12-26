@@ -297,6 +297,7 @@ impl RepeatChoice {
             _ => this.customize(window, cx),
         });
         Choice::new("repeat", options, selected)
+            .in_form()
             .placeholder("Repeat")
             .on_pick(move |index, window, cx| pick(&index, window, cx))
     }

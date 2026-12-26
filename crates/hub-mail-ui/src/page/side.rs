@@ -1,5 +1,7 @@
 //! The places on the left. Conversations can be dropped on them.
 
+use gpui_kit::component::Selectable;
+
 use super::*;
 use crate::labels;
 
@@ -28,11 +30,11 @@ impl MailPage {
                 (here, place) => here == Here::In(place) && !is_searching,
             };
             let mailbox = self.mailbox;
-            let item = self.place_item(name, side_icon(icon, is_here, cx), name, count, is_here, cx).on_click(
-                cx.listener(move |this, _, window, cx| {
+            let item = self.place_item(name, side_icon(icon, cx), name, count, is_here, cx).on_click(cx.listener(
+                move |this, _, window, cx| {
                     this.go_to(Here::In(place), mailbox, window, cx);
-                }),
-            );
+                },
+            ));
             let taken = match place {
                 Place::Inbox(_) => Change::Move(FolderRole::Inbox),
                 Place::ToAnswer => Change::ToAnswer(true),
@@ -47,7 +49,7 @@ impl MailPage {
         let of_writing = |here: Here, name: &'static str, icon: Icon, count: usize, cx: &mut Context<Self>| {
             let mailbox = self.mailbox;
             let is_here = self.here == here && !is_searching;
-            self.place_item(name, side_icon(icon, is_here, cx), name, number(count as u32), is_here, cx)
+            self.place_item(name, side_icon(icon, cx), name, number(count as u32), is_here, cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.go_to(here, mailbox, window, cx)))
         };
         let snoozed = item(Place::Snoozed, None, cx)
@@ -115,16 +117,13 @@ impl MailPage {
             .child(new_label);
         let is_settings = matches!(self.here, Here::Settings(_));
         let mailbox = self.mailbox;
-        let tools = div()
-            .flex()
-            .child(
-                Button::icon_only("mail-settings", Icon::Settings, "Mail settings")
-                    .kind(if is_settings { Look::Standard } else { Look::Subtle })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.go_to(Here::Settings(Topic::Rules), mailbox, window, cx);
-                    })),
-            )
-            .child(
+        let tools = Tools::new()
+            .tool(Button::icon_only("mail-settings", Icon::Settings, "Mail settings").selected(is_settings).on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.go_to(Here::Settings(Topic::Rules), mailbox, window, cx);
+                }),
+            ))
+            .tool(
                 Button::icon_only("write", Icon::Compose, "New email")
                     .on_click(cx.listener(|this, _, window, cx| this.write_new(window, cx))),
             );
@@ -228,7 +227,7 @@ impl MailPage {
         let count = Some(folder.unread).filter(|count| *count > 0).map(|count| count.to_string().into());
         let mailbox = self.mailbox;
         let is_here = self.here == place && !is_searching;
-        let icon = side_icon(Icon::Folder, is_here, cx);
+        let icon = side_icon(Icon::Folder, cx);
         let item = self
             .place_item(folder.id, icon, folder.name.clone(), count, is_here, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.go_to(place, mailbox, window, cx)));

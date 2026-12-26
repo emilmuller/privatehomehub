@@ -16,6 +16,11 @@ use crate::{Error, Result};
 pub enum Part {
     Hub,
     App,
+    /// What the AI works with on computers without the app.
+    Helper,
+    /// Something that a later version has.
+    #[serde(other)]
+    Other,
 }
 
 /// The programs of one part for one system, in one file.
@@ -42,6 +47,8 @@ impl Part {
         match self {
             Self::Hub => "hub",
             Self::App => "app",
+            Self::Helper => "helper",
+            Self::Other => "other",
         }
     }
 }

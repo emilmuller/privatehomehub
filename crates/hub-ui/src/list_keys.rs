@@ -7,8 +7,8 @@ use std::{
 use gpui_kit::component::input::{Escape, MoveDown};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, BorderStyle, Bounds, Div, ElementId, FocusHandle, KeyDownEvent, Pixels, Point, Role, ScrollHandle,
-    SharedString, Stateful, UniformListScrollHandle, Window, canvas, point, px, quad, size,
+    App, Bounds, Div, ElementId, FocusHandle, KeyDownEvent, Pixels, Point, Role, ScrollHandle, SharedString, Stateful,
+    UniformListScrollHandle, Window, canvas, fill, point, px, size,
 };
 
 use crate::{
@@ -176,11 +176,11 @@ impl ListKeys {
     ) -> E {
         let at = here.and_then(|here| rows.iter().position(|(row, _)| row == here));
         let list = match at {
-            Some(_) => list,
-            None => {
+            None if !rows.is_empty() => {
                 let rings = rings(&cx.style());
                 list.focus_visible(move |this| this.shadow(rings))
             }
+            _ => list,
         };
         let (count, rows): (_, Rc<[_]>) = (rows.len(), rows.into());
         let names = rows.clone();
@@ -279,7 +279,8 @@ impl ListKeys {
         self.field(field, known, on_key, clear)
     }
 
-    /// Makes this one of the rows. The selected one looks like where somebody is in every other list.
+    /// Makes this one of the rows. The selected one looks like where somebody is in every other list. In the list that a
+    /// window is about it is of the accent color, see [`main_row`](crate::main_row).
     pub fn row(&self, row: Stateful<Div>, is_selected: bool, cx: &App) -> Stateful<Div> {
         let row = marked(row, is_selected, cx).role(Role::ListItem).aria_selected(is_selected);
         if is_selected { row.child(self.mark(cx)) } else { row }
@@ -307,11 +308,11 @@ impl ListKeys {
         is_selected: bool,
         cx: &App,
     ) -> Stateful<Div> {
-        self.item_with(id, side_icon(icon, is_selected, cx), name, None, is_selected, cx)
+        self.item_with(id, side_icon(icon, cx), name, None, is_selected, cx)
     }
 
-    /// Keeps the selected row in view. It takes on some of the accent color while the keys go to its list, as in the file
-    /// managers of Windows and macOS, so that of several lists people see which one they are in.
+    /// Keeps the selected row in view. It takes on some of the accent color while the keys go to its list, so that of
+    /// several lists people see which one they are in.
     fn mark(&self, cx: &App) -> impl IntoElement + use<> {
         let (is_new, scroll, spot) = (self.is_new.clone(), self.scroll.clone(), self.spot.clone());
         let (focus, style) = (self.focus.clone(), cx.style());
@@ -329,11 +330,9 @@ impl ListKeys {
                 }
             },
             move |bounds, (), window, _| {
-                if focus.is_focused(window) {
-                    let accent = style.colors.accent;
-                    let edge = accent.opacity(if window.last_input_was_keyboard() { 0.8 } else { 0.3 });
-                    let (radius, tint) = (style.metrics.control_radius, accent.opacity(0.08));
-                    window.paint_quad(quad(bounds, radius, tint, px(1.), edge, BorderStyle::Solid));
+                if focus.is_focused(window) && window.last_input_was_keyboard() {
+                    let tint = style.colors.accent.opacity(0.18);
+                    window.paint_quad(fill(bounds, tint).corner_radii(style.metrics.control_radius));
                 }
             },
         )

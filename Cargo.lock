@@ -2816,6 +2816,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "css-inline"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c81740e0338b4fec000f729756a200e910c2970ae5dd369c9ef511d95294b5a"
+dependencies = [
+ "cssparser",
+ "hashbrown 0.17.2",
+ "html5ever 0.40.1",
+ "memchr",
+ "percent-encoding",
+ "precomputed-hash",
+ "rustc-hash 2.1.5",
+ "selectors",
+ "smallvec",
+ "url",
+]
+
+[[package]]
 name = "cssparser"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7106,6 +7124,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-autostart"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "auto-launch",
+ "dirs 7.0.0",
+ "rustix",
+ "tracing",
+]
+
+[[package]]
 name = "hub-away"
 version = "0.1.0"
 dependencies = [
@@ -7429,6 +7458,7 @@ dependencies = [
  "hub-files-ui",
  "hub-local",
  "hub-papers-ui",
+ "hub-release",
  "hub-sites",
  "hub-ui",
  "image",
@@ -7998,6 +8028,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-helper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "dirs 7.0.0",
+ "futures",
+ "hub-autostart",
+ "hub-client",
+ "hub-local",
+ "hub-postgres",
+ "hub-release",
+ "hub-server",
+ "image",
+ "keepawake",
+ "self-replace",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "hub-home"
 version = "0.1.0"
 dependencies = [
@@ -8291,6 +8348,7 @@ dependencies = [
  "axum",
  "blake3",
  "bytes",
+ "css-inline",
  "data-encoding",
  "futures",
  "htmd",
@@ -8313,6 +8371,7 @@ dependencies = [
  "hub-search",
  "hub-sites",
  "hub-web",
+ "image",
  "jiff 1.1.1",
  "jiff-sqlx",
  "mail-builder 2.0.2",
@@ -9086,7 +9145,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-stream",
- "auto-launch",
  "aws-lc-rs",
  "axum",
  "axum-server",
@@ -9102,6 +9160,7 @@ dependencies = [
  "hub-ai",
  "hub-apps",
  "hub-atlas",
+ "hub-autostart",
  "hub-away",
  "hub-backup",
  "hub-blobs",

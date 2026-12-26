@@ -291,7 +291,6 @@ impl Render for NewMeeting {
             .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(words));
         div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
             Button::new("start", "Start meeting")
-                .icon(Icon::Named("video-call"))
                 .primary()
                 .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
             Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),

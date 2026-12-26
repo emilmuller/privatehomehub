@@ -182,12 +182,10 @@ impl Render for Shown {
         let screen = self.screen.and_then(|id| self.screens.read(cx).get(id));
         let open = screen.map(|screen| {
             let id = screen.id;
-            Button::new("open-page", format!("Open {}", screen.name))
-                .icon(hub_elements_ui::icon(&screen.icon))
-                .on_click(move |_, window, cx| {
-                    close_dialog(window, cx);
-                    go_to_screen(id, cx);
-                })
+            Button::new("open-page", format!("Open {}", screen.name)).on_click(move |_, window, cx| {
+                close_dialog(window, cx);
+                go_to_screen(id, cx);
+            })
         });
         let entry = self.entry.show(cx, |entry| {
             let parts = entry.parts.iter().enumerate();

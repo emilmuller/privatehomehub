@@ -3,6 +3,8 @@
 //! What somebody writes is on the hub from the first word, so they can go on with it on another device. After "send" it
 //! waits a moment, in which they can still stop it. If the service cannot be reached then, the hub tries again for a day.
 
+use std::iter;
+
 use hub_ai::{Message, Stop, ToolDefinition};
 use hub_calendar::{CalendarError, Viewer};
 use hub_protocol::{
@@ -98,11 +100,6 @@ fn receivers(mail: &MailRow, mailbox: &MailboxRow, everybody: bool) -> (Vec<Part
     (to, cc)
 }
 
-/// The line above an earlier mail. Everybody can read a date like this, whatever their language is.
-fn introduction(mail: &MailRow, zone: &TimeZone) -> String {
-    format!("{}, {}:", zone.to_datetime(mail.at.to_jiff()).strftime("%Y-%m-%d %H:%M"), mail.sender.0)
-}
-
 /// What a mail is made for.
 #[derive(Clone, Copy)]
 pub(crate) enum As<'a> {
@@ -117,11 +114,11 @@ pub(crate) fn signature_page(mailbox: &MailboxRow) -> String {
     format!("<div>-- <br>{}</div>", hub_format::to_page(&mailbox.signature))
 }
 
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-fn from_markdown(text: &str) -> String {
+pub(crate) fn from_markdown(text: &str) -> String {
     ammonia::clean(&markdown::to_html(text))
 }
 
@@ -184,24 +181,17 @@ impl Mail {
             (None, None) => first,
         };
         self.allow(reader, &store, &[mailbox.id], MailAccess::Organize).await?;
-        let mut content = DraftContent {
-            mailbox: mailbox.id,
-            to: vec![],
-            cc: vec![],
-            bcc: vec![],
-            subject: String::new(),
-            text: String::new(),
-            event: None,
-            answer: None,
-        };
+        let mut content = DraftContent::new(mailbox.id);
         let (mut answers, mut passes_on, mut files) = (None, None, vec![]);
         if let (Some(mail), Some(begins)) = (begins_with, new.begins) {
             let bare = bare_subject(&mail.subject);
             if matches!(begins, Begins::PassOn(_)) {
                 content.subject = format!("Fwd: {bare}");
                 passes_on = Some(mail.id);
-                for file in &mail.files.0 {
-                    files.push(self.file(reader, mail.id, file.index).await?);
+                if !mail.files.is_empty() {
+                    let raw = self.raw(reader, mail.id).await?;
+                    let read = tokio::task::spawn_blocking(move || content::passed_on(&raw, &mail.files)).await;
+                    files = read.map_err(|_| MailError::Invalid("This email can't be forwarded".into()))?;
                 }
             } else {
                 (content.to, content.cc) = receivers(&mail, &mailbox, matches!(begins, Begins::AnswerAll(_)));
@@ -212,6 +202,12 @@ impl Mail {
         let id = store.add_draft(&content, answers, passes_on).await?;
         for (file, content) in files {
             store.add_draft_file(id, &file.name, &file.mime, &content).await?;
+        }
+        // It goes out as it is now, even if somebody deletes the original meanwhile.
+        if passes_on.is_some()
+            && let Err(stopped) = self.original(reader.user, &store, &store.draft_row(id).await?).await
+        {
+            tracing::info!("What somebody passes on has to wait until the draft goes out: {stopped}");
         }
         self.drafts_changed(reader.user);
         self.shown(reader, &store, id).await
@@ -373,7 +369,7 @@ impl Mail {
         self.drafts_changed(user);
         let give = async {
             let mailbox = store.mailbox(row.mailbox).await?;
-            let raw = self.compose(&store, &row, &mailbox, As::Sent).await?;
+            let raw = self.compose(user, &store, &row, &mailbox, As::Sent).await?;
             let content = row.content();
             let everybody: Vec<String> =
                 [content.to, content.cc, content.bcc].into_iter().flatten().map(|party| party.address).collect();
@@ -513,12 +509,12 @@ impl Mail {
 
     pub(crate) async fn compose(
         &self,
+        user: Uuid,
         store: &Store,
         row: &DraftRow,
         mailbox: &MailboxRow,
         what: As<'_>,
-    ) -> Result<Vec<u8>> {
-        let zone = self.zone().await;
+    ) -> Result<Vec<u8>, Stopped> {
         let content = row.content();
         let (mut text, mut page) = (hub_format::to_plain(content.text.trim_end()), hub_format::to_page(&content.text));
         // Nobody changed what another program made of it, so it goes out like that.
@@ -540,6 +536,16 @@ impl Mail {
             page += &signature_page(mailbox);
         }
         let quotes = answer.is_none() && row.quotes && ready.is_none();
+        let below = if quotes { self.below(user, store, row).await? } else { None }.unwrap_or_default();
+        if !below.html.is_empty() {
+            text += &format!("\n\n{}", below.plain);
+            page += &below.html;
+        }
+        if ready.is_none() {
+            let head = format!("<meta charset=\"utf-8\">{}", below.styles);
+            page = format!("<!doctype html><html><head>{head}</head><body>{page}</body></html>");
+        }
+
         let id = match what {
             As::Sent => new_id(mailbox),
             As::Draft(id) => id.to_owned(),
@@ -558,66 +564,50 @@ impl Mail {
             mail = mail.bcc(addresses(&content.bcc));
         }
         // The original can have gone meanwhile.
-        if let Some(Ok(original)) = match row.answers {
-            Some(id) => Some(store.mail(id).await),
+        let original = match row.answers.or(row.passes_on) {
+            Some(id) => store.mail(id).await.ok(),
             None => None,
-        } {
-            if quotes {
-                let above = introduction(&original, &zone);
-                let quoted: Vec<_> = original.body.lines().map(|line| format!("> {line}")).collect();
-                text += &format!("\n\n{above}\n{}", quoted.join("\n"));
-                page += &format!(
-                    "<div class=\"gmail_quote\"><div>{}</div><blockquote type=\"cite\">{}</blockquote></div>",
-                    escaped(&above),
-                    from_markdown(&original.body)
-                );
-            }
-            let mut refs = original.refs.clone();
-            refs.push(original.message_id.clone());
-            mail = mail.in_reply_to(original.message_id).references(refs);
-        }
-        if let Some(Ok(original)) = match row.passes_on {
-            Some(id) => Some(store.mail(id).await),
-            None => None,
-        } {
-            let to: Vec<_> = original.receivers.iter().map(ToString::to_string).collect();
-            let head = [
-                "-------- Forwarded mail --------".to_owned(),
-                format!("From: {}", original.sender.0),
-                format!("Date: {}", zone.to_datetime(original.at.to_jiff()).strftime("%Y-%m-%d %H:%M")),
-                format!("Subject: {}", original.subject),
-                format!("To: {}", to.join(", ")),
-            ];
-            if quotes {
-                let whole = [original.body.as_str(), original.quoted.as_str()].join("\n\n");
-                text += &format!("\n\n{}\n\n{}", head.join("\n"), whole.trim());
-                let head: Vec<_> = head.iter().map(|line| escaped(line)).collect();
-                page +=
-                    &format!("<div class=\"gmail_quote\"><p>{}</p>{}</div>", head.join("<br>"), from_markdown(&whole));
-            }
-            // So that whoever goes on with it still knows what it passes on.
-            if matches!(what, As::Draft(_)) {
-                mail = mail.references(original.message_id);
-            }
-        }
-        let page = if ready.is_some() { page } else { format!("<!doctype html><html><body>{page}</body></html>") };
-        mail = match answer {
-            None => mail.text_body(text).html_body(page),
-            // The calendars of others only look for it here (RFC 6047, 2.4). The last one is what a program should prefer.
-            Some(file) => {
-                let kind = ContentType::new("text/calendar").attribute("method", "REPLY").attribute("charset", "utf-8");
-                let all = [("text/plain", text), ("text/html", page)].map(|(kind, text)| MimePart::new(kind, text));
-                let all = all.into_iter().chain([MimePart::new(kind, file)]).collect::<Vec<_>>();
-                mail.body(MimePart::new("multipart/alternative", all))
-            }
         };
-        for (name, mime, cid, content) in store.draft_files(row.id).await? {
-            mail = match cid.filter(|_| ready.is_some()) {
-                Some(cid) => mail.inline(ContentType::new(mime).attribute("name", name), cid, content),
-                None => mail.attachment(mime, name, content),
+        if let Some(original) = original {
+            let mut refs = original.refs;
+            refs.push(original.message_id.clone());
+            mail = match what {
+                _ if row.answers.is_some() => mail.in_reply_to(original.message_id).references(refs),
+                // So that whoever goes on with it still knows what it passes on.
+                As::Draft(_) => mail.references(original.message_id),
+                As::Sent => mail,
             };
         }
-        mail.write_to_vec().map_err(|_| MailError::Invalid("This message can't be sent".into()))
+
+        let mut words = vec![MimePart::new("text/plain", text), MimePart::new("text/html", page)];
+        // The calendars of others only look for it here (RFC 6047, 2.4). The last one is what a program should prefer.
+        words.extend(answer.map(|file| {
+            let kind = ContentType::new("text/calendar").attribute("method", "REPLY").attribute("charset", "utf-8");
+            MimePart::new(kind, file)
+        }));
+        let (mut shown, mut files) = (vec![], vec![]);
+        for (name, mime, cid, content) in store.draft_files(row.id).await? {
+            match cid.filter(|_| ready.is_some()) {
+                Some(cid) => shown.push((name, mime, cid, content)),
+                None => files.push(MimePart::new(mime, content).attachment(name)),
+            }
+        }
+        shown.extend(below.pictures.into_iter().enumerate().map(|(at, (cid, mime, content))| {
+            let ending = mime.rsplit('/').next().unwrap_or("png").to_owned();
+            (format!("picture-{}.{ending}", at + 1), mime, cid, content)
+        }));
+        let mut body = MimePart::new("multipart/alternative", words);
+        if !shown.is_empty() {
+            let shown = shown.into_iter().map(|(name, mime, cid, content)| {
+                MimePart::new(ContentType::new(mime).attribute("name", name), content).inline().cid(cid)
+            });
+            body = MimePart::new("multipart/related", iter::once(body).chain(shown).collect::<Vec<_>>());
+        }
+        if !files.is_empty() {
+            body = MimePart::new("multipart/mixed", iter::once(body).chain(files).collect::<Vec<_>>());
+        }
+        let raw = mail.body(body).write_to_vec();
+        Ok(raw.map_err(|_| MailError::Invalid("This message can't be sent".into()))?)
     }
 
     pub(crate) async fn zone(&self) -> TimeZone {

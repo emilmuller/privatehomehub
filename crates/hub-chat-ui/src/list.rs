@@ -23,8 +23,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, OnGlass, Picked, Scrolls, Side,
-    StyledText, Sure, fold_arrow, glass, high, in_order, name_and_time, open_menu, side, side_heading, side_item,
-    side_title, smooth,
+    StyledText, Sure, Tools, fold_arrow, glass, high, in_order, main_row, name_and_time, open_menu, side, side_heading,
+    side_item, side_title, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -208,7 +208,7 @@ impl Page {
             .size_full()
             .flex()
             .flex_col()
-            .child(side_title(ASSISTANT.name, div(), window, cx))
+            .child(side_title(ASSISTANT.name, Tools::new(), window, cx))
             .child(div().flex_none().px(px(10.)).pb(px(8.)).child(new))
             .child(field.flex_none().px(px(10.)).pb(px(4.)))
             .child(
@@ -464,7 +464,11 @@ impl Page {
         cx.notify();
     }
 
-    pub(crate) fn line(&self, chat: &Conversation, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn line(&self, chat: &Conversation, cx: &mut Context<Self>) -> AnyElement {
+        main_row(self.open_id(cx) == Some(chat.id), cx, |cx| self.draw_line(chat, cx))
+    }
+
+    fn draw_line(&self, chat: &Conversation, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = chat.id;

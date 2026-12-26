@@ -52,6 +52,7 @@ mod halo;
 mod home_tile;
 mod icon;
 mod icon_choice;
+mod icon_tile;
 mod in_front;
 mod in_view;
 #[cfg(target_os = "windows")]
@@ -131,10 +132,10 @@ pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
-    Edge, KnownSides, PAGE_RADIUS, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, on_page,
-    page_bounds, page_width, screen, screen_behind, set_corner, set_rail, set_strip, show_window_menu, side,
-    side_heading, side_icon, side_item, side_item_with, side_title, side_width, side_widths, status_bar, to_go_to,
-    up_and_down, window_menu_arrow, window_menu_button,
+    Edge, KnownSides, Side, Toolbar, Tools, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,
+    page_width, screen, screen_behind, set_corner, set_rail, set_strip, show_window_menu, side, side_heading,
+    side_icon, side_item, side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, up_and_down,
+    window_menu_arrow, window_menu_button,
 };
 pub use glass::{
     FLOATING_SHADOW, Glass, OnGlass, Touch, capsule, clear_glass, floating_sheet, glass, is_glass, pane, paper, raised,
@@ -149,6 +150,7 @@ pub use home_tile::{
 };
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
+pub use icon_tile::icon_tile;
 pub use in_front::in_front;
 pub use in_view::InView;
 #[cfg(target_os = "windows")]
@@ -158,14 +160,14 @@ pub use list_keys::{ListKey, ListKeys, Rows};
 pub use moving::MovingPicture;
 pub use name::AskName;
 pub use nearby::Nearby;
-pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
+pub use on_photo::{OnPhoto, by_night, main_row, on_photo, over_photo};
 pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, heading, note_width, page, page_column, row};
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, details_row, fold_arrow, front, head, name_and_time,
-    plate, progress_ring, progress_ring_on, quiet_badge, two_lines, words_below,
+    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, details_row, fold_arrow, front, head, icon_badge,
+    name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, two_lines, words_below,
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
@@ -199,7 +201,7 @@ pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
-    CAN_STAY_ON_TOP, TitleBar, app_window_options, hide_from_captures, is_screen_taken, keep_on_top,
+    CAN_STAY_ON_TOP, LIGHTS, TitleBar, app_window_options, hide_from_captures, is_screen_taken, keep_on_top,
     let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
     see_through, set_title, take_clicks_in, window_buttons, window_options,
 };

@@ -180,6 +180,7 @@ impl Custom {
             .child(div().w(px(72.)).flex_none().child(Field::new(&self.count, "Repeat every").bare().large()))
             .child(
                 Choice::new("unit", units, at)
+                    .in_form()
                     .placeholder("Custom")
                     .width(px(150.))
                     .on_pick(move |at, window, cx| pick(&at, window, cx)),

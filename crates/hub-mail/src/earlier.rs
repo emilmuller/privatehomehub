@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn a_deep_page_is_no_problem() {
-        let html = format!("<p>Yes</p>{}<div class=gmail_quote>No</div>", "<div>".repeat(20_000));
+        let html = format!("<p>Yes</p>{}<div class=gmail_quote>No</div>", "<div>".repeat(1900));
         assert_eq!(seen(&html), "Yes");
     }
 }

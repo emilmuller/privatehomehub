@@ -20,8 +20,8 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Branch, Button, Edge, Field, Icon, JustClosed, ListKey, ListKeys, Notice, OnGlass,
-    RightClickMenu, Scrolls, Side, StyledText, Sure, Tone, badge, branches, fold_arrow, glass, high, search_key, side,
-    side_heading, side_title, smooth, turns, wide, with_list,
+    RightClickMenu, Scrolls, Side, StyledText, Sure, Tone, Tools, badge, branches, fold_arrow, glass, high, search_key,
+    side, side_heading, side_title, smooth, turns, wide, with_list,
 };
 use uuid::Uuid;
 
@@ -391,8 +391,13 @@ impl WikiPages {
             .px(px(8.))
             .pb(px(8.))
             .child(self.keys.field_over(div(), lines.clone(), on_key(), clear).child(search));
-        let content =
-            div().size_full().flex().flex_col().child(side_title(WIKI.name, new, window, cx)).child(search).child(
+        let content = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(side_title(WIKI.name, Tools::new().tool(new), window, cx))
+            .child(search)
+            .child(
                 self.keys
                     .over(div(), lines, at.as_ref(), on_key(), cx)
                     .id("wiki-pages")

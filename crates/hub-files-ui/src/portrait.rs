@@ -669,7 +669,6 @@ impl Render for Choosing {
         let has_picture = self.subject.person.filter(|person| Faces::knows(*person, cx) && self.chosen.is_none());
         let remove = has_picture.map(|person| {
             Button::new("remove", "Remove picture")
-                .icon(Icon::Delete)
                 .disabled(self.saving)
                 .on_click(cx.listener(move |this, _, window, cx| this.remove(person, window, cx)))
                 .into_any_element()

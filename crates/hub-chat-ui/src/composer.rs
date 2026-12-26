@@ -643,7 +643,7 @@ impl Composer {
         let hint = SharedString::from(format!("{place} {}", computer.folder));
         let off = (!hands::is_on(computer.device_id, cx))
             .then(|| div().flex_none().text_color(c.waiting_text).child(hands::OFF));
-        let folder = PathBuf::from(&computer.folder);
+        let shown = computer.clone();
         div()
             .id("place")
             .flex()
@@ -659,7 +659,7 @@ impl Composer {
                     .aria_label("Open the folder")
                     .cursor_pointer()
                     .hover(|this| this.bg(c.subtle_hover))
-                    .on_click(move |_, _, cx| cx.open_with_system(&folder))
+                    .on_click(move |_, _, cx| hands::show_folder(&shown, cx))
             })
             .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
             .letters(style.metrics.caption)
