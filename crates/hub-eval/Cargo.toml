@@ -13,6 +13,7 @@ base64.workspace = true
 clap.workspace = true
 fastrand = "2.3"
 futures.workspace = true
+hub-agent-files.workspace = true
 hub-ai.workspace = true
 hub-client.workspace = true
 hub-design.workspace = true

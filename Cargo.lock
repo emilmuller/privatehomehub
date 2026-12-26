@@ -7906,6 +7906,7 @@ dependencies = [
  "clap",
  "fastrand",
  "futures",
+ "hub-agent-files",
  "hub-ai",
  "hub-client",
  "hub-design",

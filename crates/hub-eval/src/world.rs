@@ -10,6 +10,7 @@ use std::{
 use anyhow::{Context, bail};
 use axum::{Router, extract::State, http::Uri, response::Html};
 use base64::{Engine, prelude::BASE64_STANDARD};
+use hub_agent_files::skill::Skill;
 use hub_ai::{Message, Price, Reply, Request, Usage};
 use hub_client::{
     Hub as FoundHub, Session, SignUp,
@@ -183,15 +184,15 @@ impl World {
             judge: models.judge.clone(),
             judge_price: models.judge_price,
             judged: Usage::default(),
-            skill: models.skill.as_ref().map(|(name, _)| name.clone()),
+            skill: models.skill.as_ref().map(|skill| skill.name.clone()),
         };
-        if let Some((name, text)) = &models.skill {
+        if let Some(Skill { name, about, text, .. }) = &models.skill {
             let page = SaveWikiPage {
                 of: Audience::Home,
                 id: None,
                 folder: "Instructions".into(),
                 name: name.clone(),
-                about: name.clone(),
+                about: about.clone(),
                 always: false,
                 applies_to: Some(AppliesTo::WhenItFits),
                 private: false,
