@@ -9,7 +9,7 @@ use std::{
     fs, io,
     path::PathBuf,
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -275,6 +275,8 @@ struct Open {
     shows: HashMap<WindowId, Shows>,
     /// What is opening at this very moment, and what happens as soon as it is there.
     opening: HashMap<SharedString, Vec<Then>>,
+    /// How many times somebody gets many windows back right now.
+    returning: usize,
     /// The last one at the end.
     closed: Vec<Saved>,
     /// All windows that something can be dropped on, the one that was used last at the end.
@@ -719,60 +721,124 @@ pub fn is_on_top(window: WindowId, cx: &App) -> bool {
 
 /// Opens a window. `at` is where it goes.
 fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &mut App) {
-    let Some(first) = things.get(active).or(things.first()).cloned() else { return };
-    let hides_list = cx.global::<Places>().without_list.contains(&first.place_name(&first.key));
-    let options = app_window_options(first.title.clone(), app_id(), at, first.least);
-    // It shows itself once it has everything, so nobody sees it empty.
-    let (options, arrival) = (WindowOptions { show: false, ..options }, Arrival::new(cx));
-    hub_ui::mark("a window is asked for");
-    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-        hub_ui::mark("the window is there");
-        let view = cx.new(|cx| HubWindow::new(on_top, window, cx));
-        let handle = window.window_handle();
-        // Pages ask for it while they are made.
-        cx.global_mut::<Open>().windows.push((handle, view.clone()));
-        if hides_list {
-            hub_ui::start_without_list(window, cx);
-        }
-        view.update(cx, |view, cx| {
-            for thing in things {
-                view.add(thing, None, window, cx);
+    let Some(opening) = Opening::new(things, active, at, on_top, cx) else { return };
+    cx.spawn(async move |cx| drop(opening.show(cx).await)).detach();
+}
+
+/// A window on its way. It is there, but nobody sees it.
+struct Opening {
+    first: Thing,
+    window: Task<Option<AnyWindowHandle>>,
+    arrival: Arrival,
+}
+
+impl Opening {
+    fn new(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &mut App) -> Option<Self> {
+        let first = things.get(active).or(things.first())?.clone();
+        let hides_list = cx.global::<Places>().without_list.contains(&first.place_name(&first.key));
+        let options = app_window_options(first.title.clone(), app_id(), at, first.least);
+        // It shows itself once it has everything, so nobody sees it empty.
+        let (options, arrival) = (WindowOptions { show: false, ..options }, Arrival::new(cx));
+        hub_ui::mark("a window is asked for");
+        let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+            hub_ui::mark("the window is there");
+            let view = cx.new(|cx| HubWindow::new(on_top, window, cx));
+            let handle = window.window_handle();
+            // Pages ask for it while they are made.
+            cx.global_mut::<Open>().windows.push((handle, view.clone()));
+            if hides_list {
+                hub_ui::start_without_list(window, cx);
             }
-            view.turn_to(active.min(view.tabs.len() - 1), window, cx);
+            view.update(cx, |view, cx| {
+                for thing in things {
+                    view.add(thing, None, window, cx);
+                }
+                view.turn_to(active.min(view.tabs.len() - 1), window, cx);
+            });
+            hub_ui::mark("its page is made");
+            view
         });
-        hub_ui::mark("its page is made");
-        view
-    });
-    cx.spawn(async move |cx| {
-        let opened = opening.await;
+        let window = cx.spawn(async move |_| match opening.await {
+            Ok((window, _)) => Some(window),
+            Err(error) => {
+                tracing::error!(%error, "a window could not be opened");
+                None
+            }
+        });
+        Some(Self { first, window, arrival })
+    }
+
+    /// One that somebody had open before.
+    fn saved(saved: &Saved, cx: &mut App) -> Option<Self> {
+        // What has become a part of something else by now is there already, wherever that is open.
+        let things: Vec<_> =
+            saved.tabs.iter().filter_map(|key| thing(key, cx).filter(|thing| thing.key == *key)).collect();
+        let first = things.first()?;
+        let place = saved.place.and_then(|place| place.bounds(cx)).unwrap_or_else(|| place_for(first, cx));
+        Self::new(things, saved.active, place, saved.on_top, cx)
+    }
+
+    /// Gives back its window, which may take a moment longer until it is in front.
+    async fn show(self, cx: &mut gpui_kit::AsyncApp) -> Option<AnyWindowHandle> {
+        let Self { first, window, arrival } = self;
+        let opened = window.await;
         hub_ui::mark("the page is drawn, and waits for what it shows");
         arrival.complete(cx).await;
         hub_ui::mark("the window has everything");
         cx.update(|cx| {
             let then = cx.global_mut::<Open>().opening.remove(&first.opens_as()).unwrap_or_default();
-            match opened {
-                Ok((handle, _)) => {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        window.activate_window();
-                        for then in then {
-                            then(window, cx);
-                        }
-                    });
-                }
-                Err(error) => tracing::error!(%error, "a window could not be opened"),
+            if let Some(window) = opened {
+                let _ = window.update(cx, |_, window, cx| {
+                    window.activate_window();
+                    for then in then {
+                        then(window, cx);
+                    }
+                });
             }
             save_soon(cx);
         });
-    })
-    .detach();
+        opened
+    }
 }
 
 fn open_saved(saved: &Saved, cx: &mut App) {
-    // What has become a part of something else by now is there already, wherever that is open.
-    let things: Vec<_> = saved.tabs.iter().filter_map(|key| thing(key, cx).filter(|thing| thing.key == *key)).collect();
-    let Some(first) = things.first() else { return };
-    let place = saved.place.and_then(|place| place.bounds(cx)).unwrap_or_else(|| place_for(first, cx));
-    open(things, saved.active, place, saved.on_top, cx);
+    if let Some(opening) = Opening::saved(saved, cx) {
+        cx.spawn(async move |cx| drop(opening.show(cx).await)).detach();
+    }
+}
+
+/// Opens many of them with a breath after each, so that whatever is on the screen goes on moving. The last one is in
+/// front.
+fn open_all(windows: Vec<Saved>, cx: &mut App) {
+    const BREATH: Duration = Duration::from_millis(8);
+    /// The system may not let it come to the front at all.
+    const LONGEST: Duration = Duration::from_millis(400);
+
+    if windows.is_empty() {
+        return;
+    }
+    let who = cx.global::<Account>().me.user_id;
+    cx.global_mut::<Open>().returning += 1;
+    cx.spawn(async move |cx| {
+        let mut all = Vec::new();
+        for saved in windows {
+            let is_still_there = |cx: &App| Account::is_in(cx) && cx.global::<Account>().me.user_id == who;
+            all.extend(cx.update(|cx| is_still_there(cx).then(|| Opening::saved(&saved, cx)).flatten()));
+            cx.background_executor().timer(BREATH).await;
+        }
+        for opening in all {
+            let (window, asked) = (opening.show(cx).await, Instant::now());
+            let comes = |window: AnyWindowHandle, cx: &mut App| {
+                window.update(cx, |_, window, _| !window.is_window_active()).unwrap_or(false)
+            };
+            cx.background_executor().timer(BREATH).await;
+            while asked.elapsed() < LONGEST && window.is_some_and(|window| cx.update(|cx| comes(window, cx))) {
+                cx.background_executor().timer(BREATH).await;
+            }
+        }
+        cx.update(|cx| cx.global_mut::<Open>().returning -= 1);
+    })
+    .detach();
 }
 
 fn view_of(window: WindowId, cx: &App) -> Option<Entity<HubWindow>> {
@@ -813,7 +879,8 @@ pub fn own_window(key: &str, cx: &App) -> Option<AnyWindowHandle> {
 
 /// Whether something is opening right now. It has been asked for, but nobody can see it yet.
 pub fn is_opening(cx: &App) -> bool {
-    !cx.global::<Open>().opening.is_empty()
+    let open = cx.global::<Open>();
+    open.returning > 0 || !open.opening.is_empty()
 }
 
 /// Whether a window shows this, or anything of a section if it is one.
@@ -928,10 +995,9 @@ pub fn reopen_windows(cx: &mut App) -> bool {
     let known = places.waiting.take().or_else(|| places.open.remove(&me));
     let is_there = |saved: &Saved| saved.tabs.iter().all(|key| own_window(key, cx).is_some());
     let windows: Vec<_> = known.unwrap_or_default().into_iter().filter(|saved| !is_there(saved)).collect();
-    for saved in &windows {
-        open_saved(saved, cx);
-    }
-    !windows.is_empty()
+    let is_any = !windows.is_empty();
+    open_all(windows, cx);
+    is_any
 }
 
 /// The names of the sets of windows that this person has.
@@ -991,9 +1057,7 @@ pub fn open_window_set(name: &str, cx: &mut App) {
         for window in same {
             let _ = window.update(cx, |_, window, _| window.remove_window());
         }
-        for saved in &set.windows {
-            open_saved(saved, cx);
-        }
+        open_all(set.windows, cx);
     });
 }
 
