@@ -11,7 +11,7 @@ use std::{
 
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
 use hub_app::{
-    Account, AskHub, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, on_change, online, run_with,
+    Account, AskHub, InTab, Loaded, can_restore, failure, is_somebody_here, keep, on_ai_news, on_change, online,
     set_badges,
 };
 use hub_client::{
@@ -72,19 +72,10 @@ impl EventEmitter<Trouble> for Assistant {}
 impl Assistant {
     pub fn listening(cx: &mut App) -> Entity<Self> {
         keep(cx, |cx| {
-            let mut events = follow(cx, Account::session(cx).ai().events());
-            let hears = cx.spawn(async move |this, cx| {
-                while let Some(event) = events.recv().await {
-                    let heard = this.update(cx, |this: &mut Self, cx| {
-                        this.apply(event.clone(), cx);
-                        cx.emit(event);
-                    });
-                    if heard.is_err() {
-                        break;
-                    }
-                }
+            on_ai_news(cx, |this: &mut Self, event, cx| {
+                this.apply(event.clone(), cx);
+                cx.emit(event.clone());
             });
-            run_with(hears, cx);
             Loaded::follow(
                 cx,
                 projects::TOPICS,

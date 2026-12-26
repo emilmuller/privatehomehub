@@ -39,6 +39,7 @@ pub fn icon(deed: Deed) -> Icon {
         Deed::Pin | Deed::Unpin => Icon::Named("pin"),
         Deed::Rename => Icon::Named("rename"),
         Deed::Share => Icon::Named("share"),
+        Deed::Organize => Icon::Assistant,
         Deed::Dismiss | Deed::OutOfPhotos => Icon::Named("eye-off"),
         Deed::Background => Icon::Named("wallpaper"),
         Deed::OnDesktop | Deed::OnHome => Icon::Named("computer"),
@@ -91,7 +92,9 @@ pub fn is_cut(id: Uuid, cx: &App) -> bool {
 impl Explorer {
     pub fn deeds(&self, files: &[File], cx: &App) -> Vec<Deed> {
         let (pinned, can_paste) = (self.habits.read(cx).pinned(), || self.can_paste(cx));
-        Setting { here: &self.here, pinned, has_desktop: has_place(cx), can_paste: &can_paste }.deeds(files)
+        let can_organize = self.organizer.read(cx).is_ready;
+        Setting { here: &self.here, pinned, has_desktop: has_place(cx), can_organize, can_paste: &can_paste }
+            .deeds(files)
     }
 
     pub fn act(&mut self, deed: Deed, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
@@ -152,6 +155,10 @@ impl Explorer {
             (Deed::Share, _) => {
                 let all = files.iter().map(|file| (file.id, file.space));
                 share(ToShare::all(FILES, all, things(files.len())), window, cx);
+            }
+            (Deed::Organize, _) => {
+                let ids = files.iter().map(|file| file.id).collect();
+                self.organizer.update(cx, |organizer, cx| organizer.organize(ids, cx));
             }
             (Deed::Dismiss, _) => {
                 self.choose_next(files, cx);

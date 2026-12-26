@@ -3,6 +3,7 @@
 pub mod deeds;
 pub mod merge;
 pub mod order;
+pub mod organized;
 pub mod places;
 pub mod text;
 

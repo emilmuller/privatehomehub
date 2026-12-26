@@ -307,6 +307,10 @@ impl Explorer {
             .items_center()
             .child(div().flex().w_full().min_h(px(120.)).items_center().justify_center().child(shown))
             .child(div().w_full().pt(px(14.)).text_strong(&style).child(file.title().to_owned()))
+            .children((!file.about.is_empty()).then(|| {
+                let words = div().w_full().pt(px(4.)).text_caption(&style).text_color(c.text_secondary);
+                words.child(file.about.clone())
+            }))
             .child(facts_of(facts, access, cx))
             .children(tasks)
             .children(enclosed)

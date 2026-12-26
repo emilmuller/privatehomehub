@@ -16,8 +16,8 @@ use gpui_kit::{
 };
 use hub_app::{Account, AskHub, Doing, Offer, done_doing, failure, go_to, now_doing, seen_by, seen_by_icon};
 use hub_client::{
-    Session,
-    protocol::{Audience, Destination, NewFolder},
+    Error, Progress, Session,
+    protocol::{Audience, Destination, File, NewFolder, free_name},
 };
 use hub_ui::{
     ActiveStyle, Button, Icon, StyledText, glass,
@@ -26,7 +26,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::{files::FILES, photos, pick};
+use crate::{files::FILES, organizer::Organizer, photos, pick};
 
 /// For [`now_doing`].
 const DOING: &str = "uploads";
@@ -34,11 +34,49 @@ const DOING: &str = "uploads";
 /// At the same time. Two keep the line busy while the hub thinks about one of them.
 const AT_ONCE: usize = 2;
 
+/// Where files go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Goes {
+    To(Destination),
+    /// The assistant finds a place for each of them. Until then they are private.
+    Organized,
+}
+
+impl From<Destination> for Goes {
+    fn from(target: Destination) -> Self {
+        Self::To(target)
+    }
+}
+
+impl Goes {
+    pub(crate) async fn upload(
+        self,
+        session: &Session,
+        path: &Path,
+        progress: impl FnMut(Progress),
+    ) -> Result<File, Error> {
+        match self {
+            Self::To(target) => session.upload(path, target.space, target.parent, progress).await,
+            Self::Organized => session.upload_unsorted(path, progress).await,
+        }
+    }
+}
+
+/// A file on this computer that is to be uploaded.
+struct Found {
+    path: PathBuf,
+    goes: Goes,
+    /// Whether the assistant finds a place for it or for the folder that it is in.
+    is_organized: bool,
+    size: u64,
+}
+
 struct Item {
     id: usize,
     name: SharedString,
     path: PathBuf,
-    target: Destination,
+    goes: Goes,
+    is_organized: bool,
     size: u64,
     sent: Arc<AtomicU64>,
     state: State,
@@ -60,6 +98,10 @@ pub struct Uploads {
     watching: bool,
     /// The section where somebody asked for them.
     place: &'static str,
+    /// What the assistant is to organize, which the [`Organizer`] does not know of yet: the files that are on the hub, and
+    /// the folders that are still being filled.
+    arrived: Vec<Uuid>,
+    filling: Vec<Uuid>,
 }
 
 struct Shared(Entity<Uploads>);
@@ -75,67 +117,105 @@ impl Uploads {
         {
             return uploads.clone();
         }
-        let uploads =
-            cx.new(|_| Self { user, items: Vec::new(), last_id: 0, looking: false, watching: false, place: FILES.id });
+        let uploads = cx.new(|_| Self {
+            user,
+            items: Vec::new(),
+            last_id: 0,
+            looking: false,
+            watching: false,
+            place: FILES.id,
+            arrived: Vec::new(),
+            filling: Vec::new(),
+        });
         cx.set_global(Shared(uploads.clone()));
         uploads
     }
 
     /// Uploads files, and folders with everything in them. `pictures` leaves out everything else.
-    pub fn add(&mut self, paths: Vec<PathBuf>, target: Destination, pictures: bool, cx: &mut Context<Self>) {
+    pub fn add(&mut self, paths: Vec<PathBuf>, goes: impl Into<Goes>, pictures: bool, cx: &mut Context<Self>) {
+        let goes = goes.into();
         self.looking = true;
         self.place = if pictures { photos::PHOTOS.id } else { FILES.id };
         let session = Account::session(cx);
         cx.ask(
             async move {
-                let mut found = Vec::new();
+                let (mut found, mut folders) = (Vec::new(), Vec::new());
                 for path in paths {
-                    let result = if pictures {
-                        tokio::task::spawn_blocking(move || pictures_in(&path))
-                            .await
-                            .unwrap_or_else(|crashed| Err(crashed.into()))
-                            .map(|paths| {
-                                found.extend(paths.into_iter().map(|path| (path, target)));
-                            })
-                    } else {
-                        all_in(&session, path, target, &mut found).await
+                    let result = match goes {
+                        _ if pictures => {
+                            let within = tokio::task::spawn_blocking(move || pictures_in(&path)).await;
+                            let within = within.unwrap_or_else(|crashed| Err(crashed.into()));
+                            within.map(|paths| found.extend(paths.into_iter().map(|path| (path, goes))))
+                        }
+                        Goes::Organized if !path.is_dir() => {
+                            found.push((path, goes));
+                            Ok(())
+                        }
+                        Goes::Organized => organized_in(&session, path, &mut found, &mut folders).await,
+                        Goes::To(target) => all_in(&session, path, target, &mut found).await,
                     };
                     if let Err(error) = result {
                         tracing::warn!(%error, "a folder could not be read completely");
                     }
                 }
                 let mut sized = Vec::new();
-                for (path, target) in found {
+                for (path, to) in found {
                     let size = tokio::fs::metadata(&path).await.map_or(0, |meta| meta.len());
-                    sized.push((path, target, size));
+                    sized.push(Found { path, goes: to, is_organized: goes == Goes::Organized, size });
                 }
-                sized
+                (sized, folders)
             },
-            |this, found, cx| {
+            |this, (found, folders), cx| {
                 this.looking = false;
                 // What went well before is no longer interesting.
                 if !this.busy() {
                     this.items.clear();
                 }
-                for (path, target, size) in found {
+                this.filling.extend(folders);
+                for Found { path, goes, is_organized, size } in found {
                     this.last_id += 1;
                     this.items.push(Item {
                         id: this.last_id,
                         name: path.file_name().unwrap_or_default().to_string_lossy().into_owned().into(),
                         path,
-                        target,
+                        goes,
+                        is_organized,
                         size,
                         sent: Arc::default(),
                         state: State::Waiting,
                     });
                 }
                 this.send_more(cx);
+                this.hand_over(cx);
                 this.watch(cx);
                 cx.notify();
             },
         )
         .detach();
         cx.notify();
+    }
+
+    /// Leaves to the assistant what has arrived. A folder waits until everything is in it.
+    fn hand_over(&mut self, cx: &mut Context<Self>) {
+        let mut organized = self.items.iter().filter(|item| item.is_organized);
+        if organized.clone().any(|item| matches!(item.state, State::Waiting | State::Sending)) {
+            return;
+        }
+        let is_full = organized.all(|item| matches!(item.state, State::Done));
+        let folders = if is_full { std::mem::take(&mut self.filling) } else { Vec::new() };
+        let arrived = std::mem::take(&mut self.arrived);
+        if arrived.is_empty() && folders.is_empty() {
+            return;
+        }
+        Organizer::of(cx).update(cx, |organizer, cx| {
+            organizer.add(arrived, cx);
+            organizer.organize(folders, cx);
+        });
+    }
+
+    /// Whether everything is with the assistant now, which has more to say about it.
+    fn is_handed_over(&self) -> bool {
+        self.items.iter().all(|item| item.is_organized && matches!(item.state, State::Done))
     }
 
     fn busy(&self) -> bool {
@@ -182,7 +262,8 @@ impl Uploads {
         }
         if !self.busy() {
             let words = self.failed().next().cloned().unwrap_or_default();
-            return done_doing(DOING, Some((self.result().into(), words)), cx);
+            let result = (!self.is_handed_over()).then(|| (self.result().into(), words));
+            return done_doing(DOING, result, cx);
         }
         let (place, all) = (self.place, self.items.len());
         let doing = Doing {
@@ -201,22 +282,26 @@ impl Uploads {
         for _ in sending..AT_ONCE {
             let Some(item) = self.items.iter_mut().find(|item| matches!(item.state, State::Waiting)) else { return };
             item.state = State::Sending;
-            let (id, path, target, sent) = (item.id, item.path.clone(), item.target, item.sent.clone());
+            let (id, path, goes, sent) = (item.id, item.path.clone(), item.goes, item.sent.clone());
             let session = Account::session(cx);
             cx.ask(
                 async move {
-                    let progress = |progress: hub_client::Progress| sent.store(progress.sent, Ordering::Relaxed);
-                    session.upload(&path, target.space, target.parent, progress).await
+                    let progress = |progress: Progress| sent.store(progress.sent, Ordering::Relaxed);
+                    goes.upload(&session, &path, progress).await
                 },
                 move |this, answer, cx| {
                     let state = match answer {
-                        Ok(_) => State::Done,
+                        Ok(file) => {
+                            this.arrived.extend((goes == Goes::Organized).then_some(file.id));
+                            State::Done
+                        }
                         Err(error) => State::Failed(failure(&error, cx)),
                     };
                     if let Some(item) = this.items.iter_mut().find(|item| item.id == id) {
                         item.state = state;
                     }
                     this.send_more(cx);
+                    this.hand_over(cx);
                     cx.notify();
                 },
             )
@@ -243,8 +328,14 @@ impl Uploads {
                     Err(_) => return,
                 }
             }
-            let _ = this.update(cx, |this, _| this.watching = false);
-            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let handed_over = this.update(cx, |this, _| {
+                this.watching = false;
+                this.is_handed_over()
+            });
+            // The card of the assistant takes the place of this one.
+            if !handed_over.unwrap_or(true) {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+            }
             let _ = this.update(cx, |this, cx| {
                 if this.items.iter().all(|item| matches!(item.state, State::Done)) {
                     this.items.clear();
@@ -300,23 +391,59 @@ pub(crate) fn pictures_in(path: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+fn name_of(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+async fn make_folder(session: &Session, name: String, at: Destination) -> std::io::Result<Destination> {
+    let folder = NewFolder { space: at.space, parent: at.parent, name, keep_out_of_photos: false };
+    let folder = session.create_folder(&folder).await.map_err(std::io::Error::other)?;
+    Ok(Destination { parent: Some(folder.id), ..at })
+}
+
+/// Makes a folder for the assistant to organize as a whole, once everything is in it. Its id goes to `folders`.
+pub(crate) async fn organized_in<T: From<Destination>>(
+    session: &Session,
+    path: PathBuf,
+    found: &mut Vec<(PathBuf, T)>,
+    folders: &mut Vec<Uuid>,
+) -> std::io::Result<()> {
+    let at = Destination { space: Audience::Private, parent: None };
+    // One of the same name may be there already, and what is in that has its place.
+    let there = session.folders().await.map_err(std::io::Error::other)?;
+    let is_taken = |name: &str| {
+        let mut there = there.iter().filter(|folder| folder.space == at.space && folder.parent.is_none());
+        there.any(|folder| folder.name.eq_ignore_ascii_case(name))
+    };
+    let target = make_folder(session, free_name(&name_of(&path), true, is_taken), at).await?;
+    folders.extend(target.parent);
+    fill(session, path, target, found).await
+}
+
 /// Makes the same folders on the hub, and lists the files that go into them.
-pub(crate) async fn all_in(
+pub(crate) async fn all_in<T: From<Destination>>(
     session: &Session,
     path: PathBuf,
     target: Destination,
-    found: &mut Vec<(PathBuf, Destination)>,
+    found: &mut Vec<(PathBuf, T)>,
 ) -> std::io::Result<()> {
     if !path.is_dir() {
-        found.push((path, target));
+        found.push((path, target.into()));
         return Ok(());
     }
+    let target = make_folder(session, name_of(&path), target).await?;
+    fill(session, path, target, found).await
+}
+
+/// Lists what goes into a folder that is on the hub, and makes the folders in it.
+async fn fill<T: From<Destination>>(
+    session: &Session,
+    path: PathBuf,
+    target: Destination,
+    found: &mut Vec<(PathBuf, T)>,
+) -> std::io::Result<()> {
     let mut folders = vec![(path, target)];
     while let Some((path, target)) = folders.pop() {
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let folder = NewFolder { space: target.space, parent: target.parent, name, keep_out_of_photos: false };
-        let folder = session.create_folder(&folder).await.map_err(std::io::Error::other)?;
-        let target = Destination { parent: Some(folder.id), ..target };
         let mut entries = tokio::fs::read_dir(&path).await?;
         while let Some(entry) = entries.next_entry().await? {
             let kind = entry.file_type().await?;
@@ -324,9 +451,10 @@ pub(crate) async fn all_in(
                 continue;
             }
             if kind.is_dir() {
-                folders.push((entry.path(), target));
+                let inner = make_folder(session, name_of(&entry.path()), target).await?;
+                folders.push((entry.path(), inner));
             } else if kind.is_file() {
-                found.push((entry.path(), target));
+                found.push((entry.path(), target.into()));
             }
         }
     }
@@ -338,9 +466,11 @@ impl Render for Uploads {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
+        let corner = div().absolute().right(px(28.)).bottom(px(28.)).flex().flex_col().items_end().gap(px(12.));
+        let corner = corner.child(Organizer::of(cx));
         let there = self.looking || !self.items.is_empty();
         if !there {
-            return div();
+            return corner;
         }
         let failed = self.failed().next().cloned();
         let share = follow("uploads-share", self.share(), PROGRESS, window, cx);
@@ -402,6 +532,8 @@ impl Render for Uploads {
                             Button::icon_only("uploads-close", Icon::Close, "Close").on_click(cx.listener(
                                 |this, _, _, cx| {
                                     this.items.clear();
+                                    // What did arrive is still to be organized.
+                                    this.hand_over(cx);
                                     cx.notify();
                                 },
                             )),
@@ -409,7 +541,7 @@ impl Render for Uploads {
                     }),
             )
         };
-        div().absolute().right(px(28.)).bottom(px(28.)).child(card.alerts("uploads-come"))
+        corner.child(card.alerts("uploads-come"))
     }
 }
 
@@ -421,77 +553,83 @@ pub fn ask_and_upload_for(space: Audience, window: &mut Window, cx: &mut App) {
 /// Lets people drop files on the page of a group.
 pub fn drop_for(page: Stateful<Div>, space: Audience, cx: &mut App) -> Stateful<Div> {
     let uploads = Uploads::of(cx);
-    drop_zone(page, uploads, Some(Destination { space, parent: None }), false, cx)
+    drop_zone(page, &uploads, Some(Destination { space, parent: None }.into()), false, cx)
 }
 
-/// Lets people drop files on a page. Without a folder to put them in, they choose who may see them by where they drop
-/// them.
+/// Lets people drop files on a page. Without a place to put them, they choose one by where they drop them.
 pub fn drop_zone(
     page: Stateful<Div>,
-    uploads: Entity<Uploads>,
-    folder: Option<Destination>,
+    uploads: &Entity<Uploads>,
+    goes: Option<Goes>,
     pictures: bool,
-    cx: &App,
+    cx: &mut App,
 ) -> Stateful<Div> {
+    let lands: Vec<Stateful<Div>> = match goes {
+        Some(goes) => vec![land(uploads, goes, pictures, cx)],
+        None => {
+            let to = |space| Goes::To(Destination { space, parent: None });
+            let organized = Organizer::is_ready(cx).then_some(Goes::Organized);
+            let all = organized.into_iter().chain([to(Audience::Home), to(Audience::Private)]);
+            all.map(|goes| land(uploads, goes, pictures, cx)).collect()
+        }
+    };
+    page.child(only_while_dragging().p(px(28.)).flex().gap(px(20.)).children(lands))
+}
+
+/// Something above a page that is only there while files of this computer are dragged over that.
+pub fn only_while_dragging() -> Div {
+    // The style of a group would not do: an element without anything of its own to watch never gets it.
+    div().absolute().inset_0().invisible().drag_over::<ExternalPaths>(|this, _, _, _| this.visible())
+}
+
+/// Where files can be dropped, with what happens to them there.
+fn land(uploads: &Entity<Uploads>, goes: Goes, pictures: bool, cx: &App) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
-    let half = |target: Destination, icon: Icon, title: SharedString, text: &'static str| {
-        let uploads = uploads.clone();
-        let (glow, line) = (c.selected, c.selected_border);
-        div().id(title.clone()).relative().flex_1().rounded(px(28.)).child(glass(px(28.))).child(
-            div()
-                .id("inside")
-                .relative()
-                .size_full()
-                .rounded(px(28.))
-                .border_2()
-                .border_color(Hsla { a: 0., ..line })
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(glow).border_color(line))
-                .on_drop(move |paths: &ExternalPaths, _, cx| {
-                    let paths = paths.paths().to_vec();
-                    uploads.update(cx, |uploads, cx| uploads.add(paths, target, pictures, cx));
-                })
-                .child(icon.size(px(40.)).text_color(c.accent_text))
-                .child(div().text_title(&style).child(title))
-                .child(div().text_body(&style).text_color(c.text_secondary).child(text)),
-        )
-    };
-    let halves = match folder {
-        Some(target @ Destination { space: Audience::Circle(_), parent: None }) => {
-            let title = format!("Drop to share with {}", seen_by(target.space, cx));
-            vec![half(target, seen_by_icon(target.space), title.into(), "Everyone in the group can see the files.")]
+    let (icon, title, text): (Icon, SharedString, &str) = match goes {
+        Goes::Organized => {
+            (Icon::Assistant, "Organize automatically".into(), "They stay private until you share them.")
         }
-        Some(target) => vec![half(target, Icon::Upload, "Drop to upload".into(), "Files are added to this folder.")],
-        None => vec![
-            half(
-                Destination { space: Audience::Home, parent: None },
-                Icon::People,
-                "Everyone at home".into(),
-                "Anyone at home can see them.",
-            ),
-            half(
-                Destination { space: Audience::Private, parent: None },
-                Icon::Lock,
-                "Private".into(),
-                "Nobody else can see them, not even administrators.",
-            ),
-        ],
+        Goes::To(Destination { space: space @ Audience::Circle(_), parent: None }) => {
+            let title = format!("Drop to share with {}", seen_by(space, cx));
+            (seen_by_icon(space), title.into(), "Everyone in the group can see the files.")
+        }
+        Goes::To(Destination { space: Audience::Home, parent: None }) => {
+            (Icon::People, "Everyone at home".into(), "Anyone at home can see them.")
+        }
+        Goes::To(Destination { space: Audience::Private, parent: None }) => {
+            (Icon::Lock, "Private".into(), "Nobody else can see them, not even administrators.")
+        }
+        Goes::To(_) => (Icon::Upload, "Drop to upload".into(), "Files are added to this folder."),
     };
-    page.child(
-        div()
-            .absolute()
-            .inset_0()
-            .p(px(28.))
+    let radius = px(28.);
+    div().id(title.clone()).relative().flex_1().rounded(radius).child(glass(radius)).child(
+        takes_drops(uploads, goes, pictures, cx)
+            .relative()
+            .size_full()
+            .rounded(radius)
             .flex()
-            .gap(px(20.))
-            .invisible()
-            // The style of a group would not do: an element without anything of its own to watch never gets it.
-            .drag_over::<ExternalPaths>(|this, _, _, _| this.visible())
-            .children(halves),
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .child(icon.size(px(40.)).text_color(c.accent_text))
+            .child(div().text_title(&style).child(title))
+            .child(div().text_body(&style).text_color(c.text_secondary).text_center().child(text)),
     )
+}
+
+/// Lights up when files are over it, and uploads what is dropped on it.
+pub fn takes_drops(uploads: &Entity<Uploads>, goes: Goes, pictures: bool, cx: &App) -> Stateful<Div> {
+    let (uploads, c) = (uploads.clone(), cx.style().colors.clone());
+    let (glow, line) = (c.selected, c.selected_border);
+    div()
+        .id("inside")
+        .border_2()
+        .border_color(Hsla { a: 0., ..line })
+        .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(glow).border_color(line))
+        .on_drop(move |paths: &ExternalPaths, _, cx| {
+            let paths = paths.paths().to_vec();
+            uploads.update(cx, |uploads, cx| uploads.add(paths, goes, pictures, cx));
+        })
 }

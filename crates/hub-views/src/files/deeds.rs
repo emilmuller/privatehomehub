@@ -29,6 +29,8 @@ pub enum Deed {
     Rename,
     /// Asks who can see it, at home and in other homes.
     Share,
+    /// Has the assistant find a place for it.
+    Organize,
     /// Takes what another home shares off the pages here.
     Dismiss,
     Background,
@@ -64,6 +66,7 @@ impl Deed {
             Self::Unpin => "Unpin from sidebar",
             Self::Rename => "Rename",
             Self::Share => "Share",
+            Self::Organize => "Organize automatically",
             Self::Dismiss => "Hide",
             Self::Background => "Set as background",
             Self::OnDesktop => "Show on desktop",
@@ -105,6 +108,8 @@ pub struct Setting<'a> {
     pub pinned: &'a [Uuid],
     /// Widgets are on the desktop, and not on Home.
     pub has_desktop: bool,
+    /// There is an AI that can find a place for something.
+    pub can_organize: bool,
     /// Something was cut or copied. It is only asked when it matters, because that can take a while.
     pub can_paste: &'a dyn Fn() -> bool,
 }
@@ -128,7 +133,10 @@ impl Setting<'_> {
             return self.deeds_elsewhere(files);
         }
         let [file] = files else {
-            return vec![Deed::Save, Deed::Cut, Deed::Copy, Deed::Share, Deed::Trash];
+            let mut deeds = vec![Deed::Save, Deed::Cut, Deed::Copy, Deed::Share];
+            deeds.extend(self.can_organize.then_some(Deed::Organize));
+            deeds.push(Deed::Trash);
+            return deeds;
         };
         let is_folder = file.kind == FileKind::Folder;
         let mut deeds = match file.kind {
@@ -150,6 +158,7 @@ impl Setting<'_> {
             deeds.push(Deed::Paste);
         }
         deeds.extend([Deed::Rename, Deed::Share]);
+        deeds.extend(self.can_organize.then_some(Deed::Organize));
         match file.kind {
             FileKind::Photo => {
                 deeds.push(Deed::Background);
@@ -244,7 +253,7 @@ mod tests {
     use crate::files::tests::file;
 
     fn deeds(here: &Where, files: &[File]) -> Vec<Deed> {
-        Setting { here, pinned: &[], has_desktop: true, can_paste: &|| true }.deeds(files)
+        Setting { here, pinned: &[], has_desktop: true, can_organize: true, can_paste: &|| true }.deeds(files)
     }
 
     #[test]
@@ -280,6 +289,7 @@ mod tests {
             (files.len(), copy)
         };
         let both = [folder.clone(), letter];
+        assert!(deeds(&Where::Recent, &both).contains(&Deed::Organize));
         assert_eq!(put(&both, Some(folder.id), false), (1, false));
         assert_eq!(put(&both, None, false), (0, false));
         assert_eq!(put(&both, None, true), (2, true));

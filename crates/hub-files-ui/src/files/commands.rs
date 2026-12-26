@@ -11,7 +11,7 @@ use super::{
     habits::View,
     keys::keys,
 };
-use crate::pick::{self, Wanted};
+use crate::pick;
 
 /// With less room than this, the menus have what is not needed all the time.
 const ROOM_FOR_ALL: f32 = 640.;
@@ -54,6 +54,9 @@ impl Explorer {
         if self.here == Where::Trash {
             return toolbar.right(button(Deed::Erase, cx)).right(button(Deed::BringBack, cx));
         }
+        // Nobody uploads anything into what was found, but the assistant has a place for it.
+        let target = self.folders.read(cx).target(&self.here);
+        let toolbar = toolbar.right(pick::upload_files(self.uploads.clone(), target, has_room, cx));
         let tools = Tools::new().tool(self.new_menu(cx));
         let tools = if has_room { tools.tool(button(Deed::Share, cx)).tool(button(Deed::Trash, cx)) } else { tools };
         toolbar.right(tools.tool(self.more_menu(!shows_views, cx)))
@@ -63,19 +66,14 @@ impl Explorer {
         // Nobody can put anything into what was found, but the button keeps its place.
         let target = self.folders.read(cx).target(&self.here);
         let button = Button::icon_only("add", Icon::Add, "New").disabled(target.is_none());
-        let (uploads, page) = (self.uploads.clone(), cx.weak_entity());
+        let page = cx.weak_entity();
         let options = vec![
             Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
             Picked::from("New note").icon(Icon::Notes),
-            Picked::from("Upload files").icon(Icon::File).divided(),
-            Picked::from("Upload folder").icon(Icon::Upload),
         ];
-        let pick = move |index: usize, window: &mut Window, cx: &mut App| match (index, target) {
-            (0, _) => drop(page.update(cx, |page, cx| page.make_folder(cx))),
-            (1, _) => drop(page.update(cx, |page, cx| page.make_note(cx))),
-            (2, Some(target)) => pick::ask_for(uploads.clone(), target, Wanted::Files, window, cx),
-            (_, Some(target)) => pick::ask_for(uploads.clone(), target, Wanted::Folder, window, cx),
-            _ => {}
+        let pick = move |index: usize, _: &mut Window, cx: &mut App| match index {
+            0 => drop(page.update(cx, |page, cx| page.make_folder(cx))),
+            _ => drop(page.update(cx, |page, cx| page.make_note(cx))),
         };
         menu("add-menu", button, Anchor::TopLeft, options, pick)
     }

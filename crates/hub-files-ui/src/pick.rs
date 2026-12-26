@@ -3,26 +3,86 @@
 use std::{path::PathBuf, pin::Pin, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
+use gpui_kit::{Anchor, AnyElement, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
 use hub_app::{AddWho, WhoPicked, ask_files, ask_folders, ask_for_whom, ask_hub, for_whom};
 use hub_client::{
     Session,
     protocol::{Album, Audience, Destination, NewAlbum, Tagged},
 };
-use hub_ui::{AskName, Button, Icon, Kind, Picked, menu};
+use hub_ui::{AskName, Button, Icon, Kind, Menu, Picked, Tools, menu};
 use hub_views::people::Known;
 use uuid::Uuid;
 
-use crate::uploads::{PHOTOS, Uploads};
+use crate::{
+    organizer::Organizer,
+    uploads::{Goes, PHOTOS, Uploads},
+};
 
-/// Asks for files and who may see them.
-pub fn upload_button(uploads: Entity<Uploads>, cx: &App) -> impl IntoElement + use<> {
-    let trigger = Button::new("upload", "Upload photos").icon(Icon::Upload).primary().folds();
-    for_whom("upload-menu", trigger, cx, move |space, window, cx| photos_for(space, uploads.clone(), window, cx))
+/// Uploads photos, and the assistant puts them where they belong. The arrow beside it is for whoever wants to choose who may
+/// see them, which everyone has to where there is no AI.
+pub fn upload_photos(uploads: Entity<Uploads>, cx: &mut App) -> AnyElement {
+    let is_ready = Organizer::is_ready(cx);
+    let button = || Button::new("upload", "Upload photos").icon(Icon::Upload).folds();
+    let trigger = if is_ready { arrow() } else { button().primary() };
+    let choose = {
+        let uploads = uploads.clone();
+        for_whom("upload-menu", trigger, cx, move |space, window, cx| photos_for(space, uploads.clone(), window, cx))
+    };
+    if !is_ready {
+        return choose.into_any_element();
+    }
+    let upload = button().on_click(move |_, window, cx| {
+        ask_for(uploads.clone(), Goes::Organized, Wanted::Photos, window, cx);
+    });
+    Tools::new().tool(upload).tool(choose).into_any_element()
+}
+
+fn arrow() -> Button {
+    Button::arrow_only("upload-choices", false, "More upload options")
+}
+
+/// The same for files of any kind. `here` is the folder that somebody looks at, if things can be put into that.
+pub fn upload_files(uploads: Entity<Uploads>, here: Option<Destination>, has_room: bool, cx: &mut App) -> Tools {
+    let is_ready = Organizer::is_ready(cx);
+    let private = Destination { space: Audience::Private, parent: None };
+    let usual = if is_ready { Goes::Organized } else { here.unwrap_or(private).into() };
+    let button = match has_room {
+        true => Button::new("upload", "Upload").icon(Icon::Upload),
+        false => Button::icon_only("upload", Icon::Upload, "Upload files"),
+    };
+    let upload = {
+        let uploads = uploads.clone();
+        button.on_click(move |_, window, cx| ask_for(uploads.clone(), usual, Wanted::Files, window, cx))
+    };
+    Tools::new().tool(upload).tool(where_to(uploads, here.unwrap_or(private), here.is_some(), is_ready))
+}
+
+/// Whether the assistant finds a place for them or they go into this folder.
+fn where_to(uploads: Entity<Uploads>, folder: Destination, is_here: bool, is_ready: bool) -> Menu {
+    let both = |heading: &'static str| {
+        let files = Picked::from("Upload files").icon(Icon::File).heading(heading);
+        [files, Picked::from("Upload folder").icon(Icon::Folder)]
+    };
+    let [files, folders] = both("Organize automatically");
+    let (mut options, mut ways) = (Vec::new(), Vec::new());
+    if is_ready {
+        options.extend([files, folders]);
+        ways.extend([(Goes::Organized, Wanted::Files), (Goes::Organized, Wanted::Folder)]);
+    }
+    let [files, folders] = both(if is_here { "To this folder" } else { "To your private files" });
+    options.extend([if is_ready { files.divided() } else { files }, folders]);
+    ways.extend([(folder.into(), Wanted::Files), (folder.into(), Wanted::Folder)]);
+    menu("upload-menu", arrow(), Anchor::TopRight, options, move |index, window, cx| {
+        let (goes, wanted) = ways[index];
+        ask_for(uploads.clone(), goes, wanted, window, cx);
+    })
 }
 
 /// The same from the keyboard and from other places in the app.
 pub fn ask_for_photos(uploads: Entity<Uploads>, window: &mut Window, cx: &mut App) {
+    if Organizer::is_ready(cx) {
+        return ask_for(uploads, Goes::Organized, Wanted::Photos, window, cx);
+    }
     // Under the button, which is beside those of the window.
     let place = point(window.viewport_size().width - px(300.), px(44.));
     ask_for_whom(place, None, move |space, window, cx| photos_for(space, uploads.clone(), window, cx), window, cx);
@@ -39,7 +99,8 @@ pub enum Wanted {
     Folder,
 }
 
-pub fn ask_for(uploads: Entity<Uploads>, target: Destination, wanted: Wanted, window: &Window, cx: &mut App) {
+pub fn ask_for(uploads: Entity<Uploads>, goes: impl Into<Goes>, wanted: Wanted, window: &Window, cx: &mut App) {
+    let goes = goes.into();
     let asked: Pin<Box<dyn Future<Output = Vec<PathBuf>>>> = match wanted {
         Wanted::Photos => Box::pin(ask_files("Upload photos and videos", Some(PHOTOS), window)),
         Wanted::Files => Box::pin(ask_files("Upload files", None, window)),
@@ -48,7 +109,7 @@ pub fn ask_for(uploads: Entity<Uploads>, target: Destination, wanted: Wanted, wi
     cx.spawn(async move |cx| {
         let paths = asked.await;
         if !paths.is_empty() {
-            uploads.update(cx, |uploads, cx| uploads.add(paths, target, wanted == Wanted::Photos, cx));
+            uploads.update(cx, |uploads, cx| uploads.add(paths, goes, wanted == Wanted::Photos, cx));
         }
     })
     .detach();

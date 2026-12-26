@@ -6,6 +6,7 @@
 //!   when somebody else changes it, and [`could_not_load`] says that it did not come, with a way to try again.
 //! - A [`Thing`] is what a window or a tab shows, such as a section, a chat or a photo. [`show`] opens it, or finds the
 //!   window that has it already. [`InTab::shows`] is how a page says what it shows now.
+//! - [`on_ai_news`] tells what happens with the assistant, over one line for the whole app.
 //! - [`keep`] holds on to something for as long as somebody is signed in, and [`keep_in`] for as long as its tab is open.
 //! - [`keep_half_written`] remembers what somebody has begun to write, for when they come back to it.
 //! - [`own_folder`] is where the app keeps what belongs to whoever is signed in.
@@ -37,6 +38,7 @@
 //! - [`words`] says things the way the whole app says them.
 
 mod access;
+mod ai_news;
 mod ai_sees;
 mod arranged;
 mod ask_files;
@@ -87,6 +89,7 @@ mod windows;
 pub mod words;
 
 pub use access::{AccessChip, Fact, stands, you_and};
+pub use ai_news::on_ai_news;
 pub use ai_sees::{AiSeesRows, AskAiSees};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
