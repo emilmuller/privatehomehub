@@ -32,20 +32,22 @@ impl Export<'_> {
             let mut chat = Chat::new(view.id, to, &view.title, &mut names);
             for message in view.messages.iter() {
                 let words = match &message.body {
-                    Body::Text { text, files, .. } => {
+                    Body::Text { text, files, unknown, .. } => {
                         for file in files {
                             self.attach(&mut chat, message.at, &message.name, file).await?;
                         }
-                        text.as_str()
+                        let words = std::iter::once(text).chain(unknown).filter(|words| !words.is_empty());
+                        words.cloned().collect::<Vec<_>>().join("\n")
                     }
-                    Body::Location { .. } => "Shared location",
-                    Body::Call { video: true, .. } => "Video call",
-                    Body::Call { video: false, .. } => "Voice call",
-                    Body::TakenBack => "This message was deleted",
-                    Body::Unreadable => "This message can't be read on this device",
+                    Body::Location { .. } => "Shared location".into(),
+                    Body::Call { video: true, .. } => "Video call".into(),
+                    Body::Call { video: false, .. } => "Voice call".into(),
+                    Body::TakenBack => "This message was deleted".into(),
+                    Body::Unreadable => "This message can't be read on this device".into(),
+                    Body::Unknown => "This message isn't supported by this version of the app".into(),
                     Body::Event(_) => continue,
                 };
-                chat.say(message.at, &message.name, words);
+                chat.say(message.at, &message.name, &words);
             }
             self.write(chat.folder.join(CHAT), chat.text).await?;
         }

@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use hub_app::{Deed, Front, Hit, HomeLocation, Live, LiveAbout, Says, end_live, every_minute, keep, show_live, words};
 use hub_client::messenger::{Address, Message, Position, Sharing};
-use hub_map_ui::{Looks, Marker, Pieces, SURE, Spot, Wish};
+use hub_map_ui::{Looks, Marker, Names, SURE, Spot, Wish};
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, ListKeys, OnGlass, StyledText, glass, high, smooth};
 use hub_views::chat::first_name;
 use jiff::{Timestamp, ZonedDateTime};
@@ -129,7 +129,7 @@ impl Somebody {
         let place = match home {
             true if unsure < SURE => Some("At home".into()),
             true => Some("Near home".into()),
-            false => Pieces::of(cx).update(cx, |pieces, cx| pieces.name(spot, unsure, cx)),
+            false => Names::of(cx).update(cx, |names, cx| names.name(spot, unsure, cx)),
         };
         let speed = position.speed.filter(|speed| *speed > ON_THE_WAY && !self.is_old());
         let more = match speed {
@@ -208,13 +208,13 @@ impl EventEmitter<OnSharer> for Sharers {}
 
 impl Sharers {
     pub fn new(keys: ListKeys, cx: &mut Context<Self>) -> Self {
-        let (chats, places, pieces) = (Chats::of(cx), Places::of(cx), Pieces::of(cx));
+        let (chats, places, names) = (Chats::of(cx), Places::of(cx), Names::of(cx));
         let changes = [
             cx.observe(&chats, |this, _, cx| this.arrange(cx)),
             cx.observe(&places, |this, _, cx| this.arrange(cx)),
             cx.observe_global::<HomeLocation>(Self::arrange),
             // Places have names once their part of the map is there.
-            cx.observe(&pieces, |_, _, cx| cx.notify()),
+            cx.observe(&names, |_, _, cx| cx.notify()),
         ];
         let people = Somebody::all(cx);
         Self { keys, people, selected: None, _changes: changes }

@@ -7533,6 +7533,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-conformance"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "futures",
+ "hub-bridge",
+ "hub-protocol",
+ "hub-tls",
+ "serde_json",
+ "tokio",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "hub-contacts"
 version = "0.1.0"
 dependencies = [
@@ -8110,6 +8127,7 @@ dependencies = [
  "futures",
  "hub-autostart",
  "hub-client",
+ "hub-conformance",
  "hub-licenses",
  "hub-local",
  "hub-postgres",
@@ -8168,6 +8186,7 @@ dependencies = [
  "hub-words",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "percent-encoding",
  "serde",
  "serde_json",
  "sqlx",
@@ -8980,6 +8999,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "unicode-normalization",
@@ -9281,6 +9301,7 @@ dependencies = [
  "hub-changes",
  "hub-chat-ai",
  "hub-client",
+ "hub-conformance",
  "hub-contacts",
  "hub-crypto",
  "hub-day",
@@ -9510,6 +9531,7 @@ dependencies = [
 name = "hub-talk"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "blake3",
  "hub-homes",
@@ -9845,6 +9867,7 @@ dependencies = [
 name = "hub-wiki-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui-kit",
  "hub-app",
  "hub-client",

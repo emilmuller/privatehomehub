@@ -11,6 +11,7 @@ mod change;
 mod deeds;
 mod editor;
 mod instructions;
+mod live;
 mod memories;
 mod overview;
 mod page;

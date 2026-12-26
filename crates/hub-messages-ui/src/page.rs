@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Pixels, Role, SharedString,
-    Stateful, Subscription, Task, Window, div, px,
+    Stateful, StyleRefinement, Subscription, Task, Window, div, px,
 };
 use hub_app::{
     AccessChip, BRING, Fact, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept,
@@ -234,7 +234,7 @@ impl Messages {
     }
 
     fn is_group(&self, id: Uuid, cx: &App) -> bool {
-        self.chats.read(cx).view().chat(id).is_some_and(|chat| chat.kind == ChatKind::Group && !chat.gone)
+        self.chats.read(cx).view().chat(id).is_some_and(|chat| chat.kind == ChatKind::Group && chat.can_be_changed())
     }
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
@@ -1125,7 +1125,9 @@ impl Render for Messages {
                 // One that was deleted has no name any more, and is only seen while it goes.
                 let chat = view.chat(open.read(cx).id).cloned();
                 let header = chat.map_or_else(|| Toolbar::new("").inner(), |chat| self.header(&chat, room, cx));
-                screen(header, open.clone(), cx).into_any_element()
+                // What moves in it, such as a map, is drawn again on its own.
+                let chat = open.clone().cached(StyleRefinement::default().size_full());
+                screen(header, chat, cx).into_any_element()
             }
             Beside::Nothing => {
                 let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name });

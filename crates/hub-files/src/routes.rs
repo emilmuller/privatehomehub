@@ -16,9 +16,9 @@ use hub_blobs::ByteStream;
 use hub_homes::{FromHome, Homes};
 use hub_protocol::{
     Album, Audience, Bytes, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace,
-    Found, HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload,
-    PhotoFacts, PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree, UploadState,
-    WallPhoto, homes::ALBUMS,
+    Found, HomePhotos, InPhotos, KeepPhoto, KeepsOrder, List, Location, MapArea, NewAlbum, NewFolder, NewTag,
+    NewUpload, PhotoFacts, PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree,
+    UploadState, WallPhoto, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -479,8 +479,8 @@ pub fn between_homes(files: Files, homes: Homes) -> Router {
         .with_state(BetweenHomesState { files, homes })
 }
 
-async fn lent(State(files): State<Files>, home: FromHome) -> Reply<Vec<Lent>> {
-    Ok(Json(files.lent(home.id).await?))
+async fn lent(State(files): State<Files>, home: FromHome) -> Reply<List<Lent>> {
+    Ok(Json(List::whole(files.lent(home.id).await?)))
 }
 
 async fn lent_photos(
@@ -488,7 +488,7 @@ async fn lent_photos(
     home: FromHome,
     Path(album): Path<Uuid>,
     Query(q): Query<AfterQuery>,
-) -> Reply<Vec<LentPhoto>> {
+) -> Reply<List<LentPhoto>> {
     Ok(Json(files.lent_photos(home.id, album, q.after).await?))
 }
 
@@ -506,7 +506,7 @@ async fn lent_inside(
     home: FromHome,
     Path((thing, folder)): Path<(Uuid, Uuid)>,
     Query(q): Query<AfterQuery>,
-) -> Reply<Vec<LentPhoto>> {
+) -> Reply<List<LentPhoto>> {
     Ok(Json(files.lent_inside(home.id, thing, folder, q.after).await?))
 }
 

@@ -107,7 +107,12 @@ impl Render for Details {
         };
         let id = chat.id;
         let is_group = chat.kind == ChatKind::Group;
-        let can_change = !chat.gone;
+        let can_change = chat.can_be_changed();
+        let other_rules = chat.has_other_rules.then(|| {
+            let words = "Some settings of this chat aren't available because this version of the app doesn't \
+                         support them. An update may add them.";
+            div().text_caption(&style).child(words)
+        });
         let group = group_of(&chat, cx);
         // The people of the home whose group it is look after it.
         let is_theirs = chat.guest_of.is_some();
@@ -134,9 +139,15 @@ impl Render for Details {
                 .children((can_change && !is_theirs).then_some(rename))
         });
         let not_there = not_there(&chat, cx);
-        let content = div().flex().flex_col().gap(px(18.)).children(head).child(who).children(not_there).when(
-            can_change,
-            |this| {
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .children(head)
+            .child(who)
+            .children(not_there)
+            .children(other_rules)
+            .when(can_change, |this| {
                 let assistants = match chat.homes.as_slice() {
                     &[HomeView { key: home, .. }] => {
                         let change = move |this: &mut Self, on, cx: &mut Context<Self>| {
@@ -147,9 +158,8 @@ impl Render for Details {
                     _ => assistants::list(&chat, cx),
                 };
                 this.child(assistants).child(MeetingLink::new(&chat))
-            },
-        );
-        let below = (is_group && can_change).then(|| {
+            });
+        let below = (is_group && !chat.gone).then(|| {
             let is_ours = group.is_some();
             let add = Button::new("add-people", if is_ours { "Add or remove people" } else { "Add people" });
             let add = add.icon(Icon::PersonAdd).on_click(move |_, window, cx| match group.clone() {
@@ -162,7 +172,7 @@ impl Render for Details {
                 .flex()
                 .items_center()
                 .pt(px(18.))
-                .children((!is_theirs).then_some(add))
+                .children((can_change && !is_theirs).then_some(add))
                 .child(div().flex_1())
                 .child(go.on_click(move |_, window, cx| leave(id, window, cx)))
         });
@@ -193,7 +203,7 @@ fn acts(
     if !member.is_me && !chat.gone {
         all.push((Picked::from("Verify safety number").icon(Icon::Shield), Act::Check));
         let is_admin = chat.me().is_some_and(|me| me.role == MemberRole::Admin);
-        if chat.kind == ChatKind::Group && is_admin {
+        if chat.kind == ChatKind::Group && is_admin && chat.can_be_changed() {
             // Who is in a group at home is the same everywhere, so somebody is taken out of all of it.
             let is_in_group = chat.group.is_some() && member.home.is_none();
             if let Some(group) = group_of(chat, cx).filter(|_| is_in_group) {

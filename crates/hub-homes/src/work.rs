@@ -17,7 +17,11 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 use crate::{
-    FromHome, HomeNews, Homes, HomesError, Porter, Result, door::Resident, json, learn::MOST_TOPICS, sharing::SHARED,
+    FromHome, HomeNews, Homes, HomesError, Porter, Result,
+    ask::json,
+    door::{Card, Resident},
+    learn::{FIRST_PAUSE, LONGEST_PAUSE, MOST_TOPICS},
+    sharing::SHARED,
 };
 
 /// Looks after what nobody noticed.
@@ -120,7 +124,7 @@ impl Homes {
                         tracing::warn!(%error, "it could not be noted that a connection has ended");
                     }
                 }
-                Ok(News::Rerouted(_)) => self.changed(),
+                Ok(News::Rerouted(_) | News::OtherVersion(_)) => self.changed(),
                 Ok(News::Moved) => self.introduce_everywhere(),
                 Err(RecvError::Lagged(_)) => {
                     self.changed();
@@ -152,15 +156,15 @@ impl Homes {
         }
     }
 
-    /// Says what this home is called and where it is now.
+    /// Says what this home is called, where it is now and what its hub can do, and hears the same from them.
     async fn introduce(&self, home: &FromHome) {
         let Ok(bridge) = self.bridge() else { return };
         if !bridge.is_here(home.key) {
             return;
         }
         let introduced = async {
-            let card = self.card(bridge.place()).await?;
-            self.post::<()>(home.id, "/card", &card).await
+            let theirs: Card = self.post(home.id, "/card", &self.card(bridge.place()).await?).await?;
+            self.introduced(home, theirs).await
         };
         match introduced.await {
             Ok(()) => self.note_introduced(home),
@@ -224,8 +228,7 @@ impl Homes {
     }
 
     async fn try_learn_people(&self, home: &FromHome) -> Result<()> {
-        let mut people: Vec<Resident> = self.get(home.id, "/people").await?;
-        people.truncate(MOST_PEOPLE);
+        let mut people: Vec<Resident> = self.list(home.id, "/people", MOST_PEOPLE).await?;
         people.retain_mut(|person| {
             let name = hub_protocol::clean_name(&person.name);
             name.map(|name| person.name = name).is_ok()
@@ -260,14 +263,27 @@ impl Homes {
         delivering.insert(home, false);
         let homes = self.clone();
         tokio::spawn(async move {
+            let mut pause = FIRST_PAUSE;
             loop {
-                if let Err(error) = homes.deliver_all(home).await {
+                let failed = homes.deliver_all(home).await.err();
+                if let Some(error) = &failed {
                     tracing::debug!(%error, "something still waits for another home");
                 }
-                let mut delivering = homes.0.delivering.lock().unwrap_or_else(PoisonError::into_inner);
-                if !delivering.insert(home, false).unwrap_or(false) {
-                    delivering.remove(&home);
-                    return;
+                // Once they are back, somebody begins again.
+                let is_again = failed.is_some() && homes.is_here(home);
+                {
+                    let mut delivering = homes.0.delivering.lock().unwrap_or_else(PoisonError::into_inner);
+                    if !delivering.insert(home, false).unwrap_or(false) && !is_again {
+                        delivering.remove(&home);
+                        return;
+                    }
+                }
+                match is_again {
+                    true => {
+                        tokio::time::sleep(pause).await;
+                        pause = (pause * 2).min(LONGEST_PAUSE);
+                    }
+                    false => pause = FIRST_PAUSE,
                 }
             }
         });
@@ -275,12 +291,14 @@ impl Homes {
 
     async fn deliver_all(&self, home: Uuid) -> Result<()> {
         while let Some(first) = self.0.store.first_waiting(home).await? {
-            match Self::read::<serde_json::Value>(self.ask(home, json(&first.path, first.body)?).await?).await {
-                // It understood, and does not want it. Asking again would only hold up the rest.
-                Err(HomesError::Answered(problem)) if (400..500).contains(&problem.status) && problem.status != 429 => {
-                    tracing::warn!(id = %first.id, path = first.path, %problem, "another home refused something");
+            let answer = self.ask(home, json(&first.path, first.body)?).await?;
+            if let Err(error) = Self::read::<()>(answer).await {
+                // It understood and does not want it, or it will not understand it tomorrow either. Asking again would only
+                // hold up the rest. So would a hub that is broken for good, or pretends to be.
+                if !error.is_final() && !self.0.store.fails(first.number).await? {
+                    return Err(error);
                 }
-                other => drop(other?),
+                tracing::warn!(id = %first.id, path = first.path, %error, "another home did not take something");
             }
             self.0.store.arrived(first.number).await?;
         }

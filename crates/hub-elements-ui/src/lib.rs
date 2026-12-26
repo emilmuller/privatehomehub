@@ -36,11 +36,11 @@ mod screens;
 pub mod written;
 
 pub use additions::{Additions, additions};
-pub use change::{Half, ask_for_change, ask_to_remove};
+pub use change::{Half, ask_for_change, ask_to_change, ask_to_remove};
 pub use figures::{ready, with_figures};
 pub use gallery::Gallery;
 pub use live::{Live, Program, Room};
-pub use own::{Pressed, asks, draws, shows_photos};
+pub use own::{Pressed, asks, draws, press, shows_photos};
 pub use screens::{SCREEN, Screens};
 
 use hub_ui::Icon;

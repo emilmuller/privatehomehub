@@ -48,6 +48,9 @@ impl MailPage {
             return;
         }
         self.trouble = None;
+        if change == Change::Read(false) && self.opened(cx).is_some_and(|open| threads.contains(&open)) {
+            self.keep_unread(cx);
+        }
         let place = self.place(cx);
         let session = Account::session(cx);
         // What takes it back has to be known before anything changes.
@@ -274,7 +277,7 @@ impl MailPage {
         self.asked += 1;
         self.is_loading_more = false;
         let alter = |line: &mut ThreadLine| match change {
-            Change::Read(on) => line.unread = !on,
+            Change::Read(on) => (line.unread, line.read_by_assistant) = (!on, false),
             Change::Flag(on) => line.flagged = on,
             Change::ToAnswer(on) => line.to_answer = on,
             Change::Done(on) => {

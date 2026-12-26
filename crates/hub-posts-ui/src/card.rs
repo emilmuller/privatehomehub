@@ -363,6 +363,23 @@ impl PostCard {
         Some(smooth("words").child(words).children(rest).into_any_element())
     }
 
+    /// What else is in a post from a hub that has more features, in the words that came with it.
+    fn extras(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let style = cx.style();
+        let c = &style.colors;
+        let all = self.post.extras.iter().map(|extra| {
+            div()
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(style.metrics.control_radius)
+                .bg(c.subtle_hover)
+                .child(div().text_body(&style).child(extra.text.clone()))
+                .child(div().text_caption(&style).text_color(c.text_secondary).child("Not supported by your hub"))
+        });
+        let all: Vec<_> = all.collect();
+        (!all.is_empty()).then(|| div().flex().flex_col().gap(px(8.)).children(all).into_any_element())
+    }
+
     fn photos(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.shots.is_empty() {
             return None;
@@ -461,6 +478,7 @@ impl Render for PostCard {
         let style = cx.style();
         let head = self.head(cx);
         let words = self.words(cx);
+        let extras = self.extras(cx);
         let photos = self.photos(window, cx);
         let leaving = self.leaving(window, cx);
         let talk = leaving.is_none().then(|| self.conversation.clone());
@@ -476,6 +494,7 @@ impl Render for PostCard {
             .children(paper)
             .child(head)
             .children(words)
+            .children(extras)
             .children(photos)
             .children(end)
             // Glides from the one to the other when the post has arrived.

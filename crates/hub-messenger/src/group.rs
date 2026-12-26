@@ -137,6 +137,19 @@ impl Device {
         })
     }
 
+    /// What this device knows, and a few numbers that nobody does. That there are always some of those makes sure that
+    /// every app can live with those of newer ones.
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::new(
+            Some(&[ProtocolVersion::Mls10]),
+            Some(&[SUITE]),
+            Some(&[ExtensionType::Unknown(STATE)]),
+            None,
+            Some(&[CredentialType::Basic]),
+        )
+        .with_grease(self.provider.rand())
+    }
+
     fn credential(&self) -> CredentialWithKey {
         CredentialWithKey {
             credential: BasicCredential::new(self.certificate.to_bytes()).into(),
@@ -254,7 +267,7 @@ impl Device {
             .max_past_epochs(0)
             .use_ratchet_tree_extension(true)
             .sender_ratchet_configuration(ratchet())
-            .capabilities(capabilities())
+            .capabilities(self.capabilities())
             .with_group_context_extensions(extensions(state)?)
             .build();
         let group =
@@ -305,10 +318,11 @@ impl Device {
         if me.identity != self.identity.public() {
             return Err(Error::OtherIdentity);
         }
+        let capabilities = self.capabilities();
         let (group, bundle) = verified
             .build_group(&self.provider, self.credential())
             .map_err(broken)?
-            .leaf_node_parameters(LeafNodeParameters::builder().with_capabilities(capabilities()).build())
+            .leaf_node_parameters(LeafNodeParameters::builder().with_capabilities(capabilities).build())
             .load_psks(self.provider.storage())
             .map_err(broken)?
             .create_group_info(true)
@@ -382,13 +396,14 @@ impl Device {
             }
         }
         let is_new = self.state(chat)? != *state;
+        let capabilities = self.capabilities();
         // Borrowed one by one, because the provider is needed while the group is changed.
         let Self { provider, signer, groups, .. } = self;
         let group = groups.get_mut(&chat).ok_or(Error::NotInChat)?;
         let mut builder = group
             .commit_builder()
             .force_self_update(true)
-            .leaf_node_parameters(LeafNodeParameters::builder().with_capabilities(capabilities()).build())
+            .leaf_node_parameters(LeafNodeParameters::builder().with_capabilities(capabilities).build())
             .propose_removals(removed);
         if is_new {
             builder = builder.propose_group_context_extensions(extensions(state)?).map_err(broken)?;
@@ -467,7 +482,10 @@ impl Device {
         if comes_in && before != after {
             return Err(Error::Forged("a change by someone at the door"));
         }
-        before.may_become(&after, author.address, leaving)?;
+        before.may_become(&after, author.address, leaving).map_err(|error| match error {
+            Error::Forged(why) => Error::NotAllowed { why, by: author.address, changed: after.changed },
+            other => other,
+        })?;
         if let Some(leaf) = staged.update_path_leaf_node() {
             check_device(&after, leaf.credential().serialized_content(), leaf.signature_key().as_slice())?;
         }
@@ -521,16 +539,6 @@ fn ratchet() -> SenderRatchetConfiguration {
     SenderRatchetConfiguration::new(0, 10_000)
 }
 
-fn capabilities() -> Capabilities {
-    Capabilities::new(
-        Some(&[ProtocolVersion::Mls10]),
-        Some(&[SUITE]),
-        Some(&[ExtensionType::Unknown(STATE)]),
-        None,
-        Some(&[CredentialType::Basic]),
-    )
-}
-
 fn extensions(state: &ChatState) -> Result<Extensions<GroupContext>, Error> {
     let required = RequiredCapabilitiesExtension::new(&[ExtensionType::Unknown(STATE)], &[], &[CredentialType::Basic]);
     Extensions::try_from(vec![
@@ -564,8 +572,9 @@ fn check_device(state: &ChatState, credential: &[u8], device_key: &[u8]) -> Resu
 mod tests {
     use super::*;
     use crate::state::{ChatKind, Member, MemberRole};
-    use hub_protocol::{Bytes, HubKey, chats::Sealed};
+    use hub_protocol::{Bytes, HubKey, chats::Sealed, known::More};
     use jiff::Timestamp;
+    use openmls::prelude::ProposalType;
 
     struct Person {
         key: AccountKey,
@@ -589,6 +598,7 @@ mod tests {
                 home: "Home".into(),
                 identity: self.device().identity.public(),
                 role,
+                newer: Default::default(),
             }
         }
     }
@@ -622,6 +632,7 @@ mod tests {
             link: None,
             group: None,
             changed: Timestamp::now(),
+            needs: Vec::new(),
             newer: Default::default(),
         };
         let mut alice_pc = alice.device();
@@ -648,7 +659,7 @@ mod tests {
         // Bob is not an admin, so nobody accepts that he removes Alice.
         let only_bob = ChatState { members: vec![bob.member(MemberRole::Member)], ..state.clone() };
         let coup = bob_pc.prepare(chat, &only_bob, |_, _| true).unwrap();
-        assert!(matches!(alice_pc.open(chat, &coup.data, &[]), Err(Error::Forged(_))));
+        assert!(matches!(alice_pc.open(chat, &coup.data, &[]), Err(Error::NotAllowed { .. })));
         bob_pc.discard(chat).unwrap();
 
         // He may change the name. Alice's own change at the same moment loses.
@@ -689,6 +700,7 @@ mod tests {
             link: None,
             group: None,
             changed: Timestamp::now(),
+            needs: Vec::new(),
             newer: Default::default(),
         };
         let mut alice_pc = alice.device();
@@ -708,5 +720,70 @@ mod tests {
         assert!(!bob_pc.has_old_self(chat).unwrap());
         alice_pc.open(chat, &tidied.data, &[]).unwrap();
         assert_eq!(read(alice_pc.open(chat, &bob_pc.seal(chat, b"back").unwrap(), &[]).unwrap()), "back");
+    }
+
+    /// A newer app says that it can do things that nobody here has heard of, and has something in its leaf.
+    fn from_the_future(device: &Device) -> LeafNodeParameters {
+        const NEW: u16 = 0xF0C2;
+        let known = device.capabilities();
+        let capabilities = Capabilities::builder()
+            .versions(vec![ProtocolVersion::Mls10, ProtocolVersion::Other(2)])
+            .ciphersuites(vec![SUITE])
+            .extensions([known.extensions(), &[ExtensionType::Unknown(NEW)]].concat())
+            .proposals([known.proposals(), &[ProposalType::Custom(NEW)]].concat())
+            .credentials([known.credentials(), &[CredentialType::Other(NEW)]].concat())
+            .with_grease(device.provider.rand())
+            .build();
+        let extension = Extension::Unknown(NEW, UnknownExtension(b"something".to_vec()));
+        LeafNodeParameters::builder()
+            .with_capabilities(capabilities)
+            .with_extensions(Extensions::single(extension).unwrap())
+            .build()
+    }
+
+    #[test]
+    fn a_newer_app_does_not_disturb_older_ones() {
+        let (alice, bob) = (Person::new(), Person::new());
+        let chat = Uuid::new_v4();
+        let mut newer = More::new();
+        newer.insert("io.github.anna.mood".into(), "good".into());
+        let bob_there = Member { newer: newer.clone(), ..bob.member(MemberRole::Member) };
+        let state = ChatState {
+            kind: ChatKind::Group,
+            title: "Family".into(),
+            emoji: String::new(),
+            photo: None,
+            members: vec![alice.member(MemberRole::Admin), bob_there],
+            asked: Vec::new(),
+            link: None,
+            group: None,
+            changed: Timestamp::now(),
+            needs: Vec::new(),
+            newer: newer.clone(),
+        };
+        let (mut alice_pc, mut bob_pc) = (alice.device(), bob.device());
+        let door = alice_pc.create(chat, &state).unwrap().door;
+        let joined = join(&mut bob_pc, chat, &door, &bob).unwrap();
+        alice_pc.open(chat, &joined.data, &[]).unwrap();
+
+        let parameters = from_the_future(&bob_pc);
+        let Device { provider, signer, groups, .. } = &mut bob_pc;
+        let group = groups.get_mut(&chat).unwrap();
+        let update = group.self_update(&*provider, signer, parameters).unwrap();
+        alice_pc.open(chat, &update.into_commit().tls_serialize_detached().unwrap(), &[]).unwrap();
+        bob_pc.confirm(chat).unwrap();
+
+        // Both can go on, and an older app changes only what it knows.
+        let renamed = ChatState { title: "The Bergs".into(), ..alice_pc.state(chat).unwrap() };
+        let change = alice_pc.prepare(chat, &renamed, |_, _| true).unwrap();
+        alice_pc.confirm(chat).unwrap();
+        bob_pc.open(chat, &change.data, &[]).unwrap();
+        let after = bob_pc.state(chat).unwrap();
+        assert_eq!((after.title.as_str(), &after.newer, &after.members[1].newer), ("The Bergs", &newer, &newer));
+        assert_eq!(read(alice_pc.open(chat, &bob_pc.seal(chat, b"hi").unwrap(), &[]).unwrap()), "hi");
+
+        // And somebody who comes in later finds a leaf that is new to them.
+        let joined = join(&mut alice.device(), chat, &change.change.door, &alice).unwrap();
+        bob_pc.open(chat, &joined.data, &[]).unwrap();
     }
 }

@@ -76,6 +76,7 @@ mod tests {
             is_mine: false,
             is_new: false,
             talk: Talk::default(),
+            extras: vec![],
             note: Some(Note {
                 color: "#FFCC00".into(),
                 until: until.map(|until| until.parse().unwrap()),
