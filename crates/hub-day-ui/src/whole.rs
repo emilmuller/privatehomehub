@@ -1,9 +1,7 @@
 //! Everything that needs somebody. Home shows it over the page, and it has a window of its own.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, SharedString, Task, Window, div, px,
-};
+use gpui_kit::{Anchor, AnyElement, App, Context, Entity, EventEmitter, Pixels, SharedString, Task, Window, div, px};
 use hub_app::{AccessChip, Account, AskHub, Fact, Loaded, Section, Seen, can_undo, failure, keep_in, online};
 use hub_chat_ui::levels::Levels;
 use hub_client::protocol::{

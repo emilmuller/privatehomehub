@@ -336,7 +336,6 @@ impl ContactsPage {
 
     fn row(&self, contact: &Contact, is_selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let c = &style.colors;
         let id = contact.id;
         let about = if self.chosen.contains(&id) { self.meant(cx) } else { vec![contact.clone()] };
         // What tells most about them, as long as it is one line.
