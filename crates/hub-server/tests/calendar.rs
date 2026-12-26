@@ -558,7 +558,7 @@ async fn what_there_is_to_do_is_in_a_calendar_of_its_own() {
             action: action.into(),
             with: Default::default(),
             values: serde_json::from_value(values).unwrap(),
-            of: None,
+            ..Doing::default()
         }),
         ..Touch::default()
     };

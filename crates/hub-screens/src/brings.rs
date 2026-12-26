@@ -25,6 +25,9 @@ pub struct Brings {
     pub replaces: Option<String>,
     /// `rules`: what it puts right in the background.
     pub rules: Option<Rules>,
+    /// `everything`: what a private one is called that also shows what others with its name have.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub everything: Option<String>,
     /// `draw`: it is an element for other programs, and has none of the above.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub element: Option<Element>,
