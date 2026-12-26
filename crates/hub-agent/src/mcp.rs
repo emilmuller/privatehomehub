@@ -51,12 +51,14 @@ pub const AREA: Area = Area {
 };
 
 /// Those that work without one of the hub's own conversations, and whether they need access to private things.
-const OFFERED: [(&str, bool); 11] = [
+const OFFERED: [(&str, bool); 13] = [
     ("search", false),
     ("describe_data", false),
     ("query", false),
     ("change_data", false),
     ("agenda", false),
+    ("save_event", false),
+    ("delete_event", false),
     ("read_document", true),
     ("browse_files", true),
     ("read_page", true),
