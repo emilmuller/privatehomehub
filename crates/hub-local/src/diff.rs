@@ -9,6 +9,9 @@ use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput, UnifiedDi
 const LONGEST: usize = 24_000;
 /// Comparing larger files takes too long for what it is worth.
 const LARGEST: usize = 2 * 1024 * 1024;
+/// Everything a step can say about changes together, in characters.
+const LONGEST_TOGETHER: usize = 60_000;
+const MOST_SHOWN: usize = 100;
 
 fn compare<'a>(old: &'a str, new: &'a str) -> (InternedInput<&'a str>, Diff) {
     let input = InternedInput::new(old, new);
@@ -59,27 +62,61 @@ pub fn differences(old: &str, new: &str) -> String {
     diff.unified_diff(&BasicLineDiffPrinter(&input.interner), config, &input).to_string()
 }
 
-/// What to show of a change. `None` stands for a file that is not there.
-pub fn change(path: String, old: Option<&[u8]>, new: Option<&[u8]>) -> FileChange {
-    let kind = match (old, new) {
-        (None, _) => ChangeKind::Created,
-        (_, None) => ChangeKind::Deleted,
+/// What a step says about the files that it has changed: only the first ones if there are many.
+pub struct Changes {
+    pub shown: Vec<FileChange>,
+    room: usize,
+}
+
+impl Changes {
+    pub fn none() -> Self {
+        Self { shown: Vec::new(), room: LONGEST_TOGETHER }
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.shown.len() >= MOST_SHOWN
+    }
+
+    pub fn add(&mut self, path: String, old: Option<&[u8]>, new: Option<&[u8]>) {
+        if self.is_full() {
+            return;
+        }
+        let mut change = change(path, old, new);
+        match self.room.checked_sub(change.diff.len()) {
+            Some(left) => self.room = left,
+            None => change.diff.clear(),
+        }
+        self.shown.push(change);
+    }
+}
+
+/// A change of which only the file is shown.
+pub fn only_named(path: String, was_there: bool, is_there: bool) -> FileChange {
+    let kind = match (was_there, is_there) {
+        (false, _) => ChangeKind::Created,
+        (_, false) => ChangeKind::Deleted,
         _ => ChangeKind::Changed,
     };
+    FileChange { path, kind, added: 0, removed: 0, diff: String::new() }
+}
+
+/// What to show of a change. `None` stands for a file that is not there.
+pub fn change(path: String, old: Option<&[u8]>, new: Option<&[u8]>) -> FileChange {
+    let named = only_named(path, old.is_some(), new.is_some());
     let text = |bytes: Option<&[u8]>| match bytes {
         None => Some(String::new()),
         Some(bytes) if bytes.len() > LARGEST || bytes.iter().take(8000).any(|byte| *byte == 0) => None,
         Some(bytes) => Some(String::from_utf8_lossy(bytes).replace("\r\n", "\n")),
     };
     let (Some(old), Some(new)) = (text(old), text(new)) else {
-        return FileChange { path, kind, added: 0, removed: 0, diff: String::new() };
+        return named;
     };
     let (input, diff) = compare(&old, &new);
     let (added, removed) = (diff.count_additions() as usize, diff.count_removals() as usize);
     let text =
         diff.unified_diff(&BasicLineDiffPrinter(&input.interner), UnifiedDiffConfig::default(), &input).to_string();
     let text = if text.len() > LONGEST { String::new() } else { text };
-    FileChange { path, kind, added, removed, diff: text }
+    FileChange { added, removed, diff: text, ..named }
 }
 
 #[cfg(test)]

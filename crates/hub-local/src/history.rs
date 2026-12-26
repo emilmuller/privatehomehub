@@ -21,7 +21,8 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTran
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    diff, files, lock,
+    diff::{self, Changes},
+    files, lock,
     place::{inside, name, to_change, walk},
 };
 
@@ -34,12 +35,11 @@ const STEPS: TableDefinition<&str, &[u8]> = TableDefinition::new("steps");
 /// In a folder with more files than this, only what the tools for files do can be undone.
 const MOST_FILES: usize = 30_000;
 /// Larger files are not kept, so they cannot be brought back.
-const LARGEST_FILE: u64 = 8 * 1024 * 1024;
+pub const LARGEST_FILE: u64 = 8 * 1024 * 1024;
 const TOO_LARGE: Hash = [0; 32];
+/// What some steps can say together about what they changed, in characters.
+const LONGEST_OF_ALL_STEPS: usize = 2_000_000;
 const KEPT_FOR: SignedDuration = SignedDuration::from_hours(30 * 24);
-/// Everything a step can say about changes together, in characters.
-const LONGEST_DIFFS: usize = 60_000;
-const MOST_SHOWN: usize = 100;
 
 type Hash = [u8; 32];
 
@@ -64,6 +64,14 @@ struct KeptFile {
     /// Nothing when it was not there.
     before: Option<Hash>,
     after: Option<Hash>,
+}
+
+/// What is in a file.
+#[derive(Debug, Clone, Copy)]
+pub enum Content<'a> {
+    Known(&'a [u8]),
+    /// It is not kept, so it cannot be brought back.
+    TooLarge,
 }
 
 struct Difference {
@@ -139,13 +147,25 @@ impl History {
 
     /// Remembers one file that a step has changed.
     pub fn keep(&self, step: &Step, folder: &Path, path: &str, before: Option<&[u8]>, after: Option<&[u8]>) {
+        self.keep_all(step, folder, &[(path, before.map(Content::Known), after.map(Content::Known))]);
+    }
+
+    /// The same for several files, each with how it was before and how it is now.
+    pub fn keep_all(&self, step: &Step, folder: &Path, files: &[(&str, Option<Content>, Option<Content>)]) {
         let _turn = lock(&self.turn);
         let keep = || -> Result<()> {
             let write = self.book.begin_write()?;
-            let hash = |bytes: Option<&[u8]>| bytes.map(|bytes| put_away(&write, bytes)).transpose();
-            let file = KeptFile { path: path.into(), before: hash(before)?, after: hash(after)? };
-            now_known(&write, folder, [(path, file.after)])?;
-            add(&write, step, folder, vec![file])?;
+            let hash = |content: Option<Content>| match content {
+                Some(Content::Known(bytes)) => put_away(&write, bytes).map(Some),
+                Some(Content::TooLarge) => Ok(Some(TOO_LARGE)),
+                None => Ok(None),
+            };
+            let kept = files.iter().map(|(path, before, after)| {
+                Ok(KeptFile { path: (*path).into(), before: hash(*before)?, after: hash(*after)? })
+            });
+            let kept = kept.collect::<Result<Vec<_>>>()?;
+            now_known(&write, folder, kept.iter().map(|file| (file.path.as_str(), file.after)))?;
+            add(&write, step, folder, kept)?;
             write.commit()?;
             Ok(())
         };
@@ -182,19 +202,16 @@ impl History {
             let write = self.book.begin_write()?;
             add(&write, step, folder, files.collect())?;
             write.commit()?;
-            let mut room = LONGEST_DIFFS;
-            let shown = differences.into_iter().take(MOST_SHOWN).map(|now| {
+            let mut changes = Changes::none();
+            for now in differences {
+                if changes.is_full() {
+                    break;
+                }
                 let before = now.before.map(|hash| self.content(&hash)).transpose()?;
                 let before = before.map(Option::unwrap_or_default);
-                let after = now.after.as_ref().map(|(_, bytes)| &bytes[..]);
-                let mut change = diff::change(now.path, before.as_deref(), after);
-                match room.checked_sub(change.diff.len()) {
-                    Some(left) => room = left,
-                    None => change.diff.clear(),
-                }
-                Ok(change)
-            });
-            shown.collect()
+                changes.add(now.path, before.as_deref(), now.after.as_ref().map(|(_, bytes)| &bytes[..]));
+            }
+            Ok(changes.shown)
         };
         look().unwrap_or_else(|error| {
             tracing::warn!("What a command has changed cannot be seen: {error}");
@@ -297,11 +314,19 @@ impl History {
         }
         let content = |hash: Option<Hash>| hash.map(|hash| self.content(&hash)).transpose().map(Option::flatten);
         let mut changes = Vec::new();
+        let mut room = LONGEST_OF_ALL_STEPS;
         for (path, (before, after)) in files {
             if before == after || [before, after].contains(&Some(TOO_LARGE)) {
                 continue;
             }
-            changes.push(diff::change(path, content(before)?.as_deref(), content(after)?.as_deref()));
+            // Somebody who has copied a whole project wants to see which files came, not each line of them.
+            if room == 0 {
+                changes.push(diff::only_named(path, before.is_some(), after.is_some()));
+                continue;
+            }
+            let change = diff::change(path, content(before)?.as_deref(), content(after)?.as_deref());
+            room = room.saturating_sub(change.diff.len());
+            changes.push(change);
         }
         Ok(changes)
     }

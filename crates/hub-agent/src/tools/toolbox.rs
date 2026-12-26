@@ -14,9 +14,9 @@ use hub_ai::ToolDefinition;
 use hub_protocol::ai::ConversationKind;
 
 use super::{
-    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element,
-    event, feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page, piece,
-    places, plugin, project, schedule, screen, script, served, visit, whereabouts,
+    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, carry, computer, copy, data, delegate,
+    element, event, feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page,
+    piece, places, plugin, project, schedule, screen, script, served, visit, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -51,7 +51,7 @@ impl Group {
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
             || self.name == PROJECTS && talk.shown.project.is_some()
-            || self.name == COMPUTER && talk.is_in_a_folder
+            || [COMPUTER, LOOK_AT_PAGES].contains(&self.name) && talk.is_in_a_folder
     }
 }
 
@@ -70,6 +70,7 @@ const FILES: &str = "files";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
 const COMPUTER: &str = "computer";
+const LOOK_AT_PAGES: &str = "look_at_pages";
 
 /// The tool for one of the [`deeds::PARTS`].
 const fn of(part: usize) -> &'static str {
@@ -80,7 +81,7 @@ const GROUPS: &[Group] = &[
     Group {
         name: COMPUTER,
         about: "make files: pictures, charts, documents, sounds, websites and apps, and run Python and any command on a \
-            computer of the person",
+            computer of the person. Websites need look_at_pages too",
         tools: &[
             <computer::RunPython as Job>::NAME,
             <computer::RunCommand as Job>::NAME,
@@ -91,11 +92,18 @@ const GROUPS: &[Group] = &[
             <computer::EditFile as Job>::NAME,
             <computer::LookAtRunning as Job>::NAME,
             <computer::StopRunning as Job>::NAME,
-            <computer::UsePage as Job>::NAME,
             <computer::UseComputer as Job>::NAME,
             <carry::BringFiles as Job>::NAME,
             <carry::SaveToHub as Job>::NAME,
+            <copy::CopyFiles as Job>::NAME,
         ],
+        guides: &[Guide::Making],
+        kinds: &[],
+    },
+    Group {
+        name: LOOK_AT_PAGES,
+        about: "see a website or app that you make on a computer the way people see it, and try it out",
+        tools: &[<computer::UsePage as Job>::NAME],
         guides: &[Guide::Making],
         kinds: &[],
     },

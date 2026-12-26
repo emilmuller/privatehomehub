@@ -28,7 +28,8 @@ use uuid::Uuid;
 use crate::{
     about::{Strength, machine, programs, strength, system},
     calls::{self, Calls, Earlier, Letter, only_looks},
-    commands::{Commands, Happened},
+    commands::{Commands, Happened, heavy_at_once},
+    copies,
     folders::Folders,
     history::{History, Trouble},
     lock,
@@ -90,7 +91,7 @@ impl Hands {
     ) -> Arc<Self> {
         let (tell, happened) = mpsc::unbounded_channel();
         let book = book.map(Arc::new);
-        let commands = Commands::new(tell, book.clone());
+        let commands = Commands::new(tell, book.clone(), heavy_at_once(strength()));
         let (python, runner) = (Arc::new(python), Arc::new(runner));
         let tools = Tools { folders, history, commands, pages, python, runner, desks: Mutex::default() };
         Arc::new(Self {
@@ -221,6 +222,14 @@ impl Hands {
             Ask::Send { folder, path, parcel } => {
                 parcels::send(worker, folders, &folder, &path, parcel).await.map(|()| Value::Null)
             }
+            Ask::SendFiles { folder, paths, parcel } => {
+                copies::send_files(worker, folders, folder, paths, parcel).await.map(|()| Value::Null)
+            }
+            Ask::TakeFiles { folder, files, parcel, is_all_own, step } => {
+                let wanted = copies::Wanted { folder, files, parcel, is_all_own, step };
+                let taken = copies::take_files(worker, folders, self.tools.history.clone(), wanted).await?;
+                serde_json::to_value(taken).map_err(|error| error.to_string())
+            }
             ask => self.tools.answer(ask, false).await,
         }
     }
@@ -249,6 +258,7 @@ impl Hands {
                 graphics,
                 has_sandbox: hub_sandbox::is_possible(),
                 has_sandbox_for_commands: hub_shell::has_sandbox(),
+                can_copy: true,
                 is_for_every_chat: folders.is_for_every_chat(),
                 is_shared: folders.is_shared(),
             },

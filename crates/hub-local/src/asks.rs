@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::{
     commands::Happened,
+    copies::compare,
     folder::look_around,
     folders::{Folders, Inside},
     history::History,
@@ -65,7 +66,7 @@ impl Tools {
 }
 
 /// Files can take a while, so they are not for the threads that everything else runs on.
-async fn on_the_side<T: Send + 'static>(
+pub async fn on_the_side<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(work).await.map_err(|error| error.to_string())?
@@ -172,10 +173,14 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
             told(StepsThere { changes: history.together(&steps).unwrap_or_default(), is_undone })
         }
         Ask::Measure { folder, path } => told(measure(folders, &folder, &path)?),
+        Ask::Compare { folder, paths } => told(compare(folders, history.as_deref(), &folder, &paths)?),
         // They need more than the files.
-        Ask::Undo { .. } | Ask::StopCommand { .. } | Ask::Fetch { .. } | Ask::Send { .. } => {
-            Err("This can't be done here".into())
-        }
+        Ask::Undo { .. }
+        | Ask::StopCommand { .. }
+        | Ask::Fetch { .. }
+        | Ask::Send { .. }
+        | Ask::SendFiles { .. }
+        | Ask::TakeFiles { .. } => Err("This can't be done here".into()),
     }
 }
 

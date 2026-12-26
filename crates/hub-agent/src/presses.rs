@@ -68,6 +68,7 @@ const ONLY_THE_ASSISTANT: &[&str] = &[
     "use_computer",
     "bring_files",
     "save_to_hub",
+    "copy_files",
     "visit_site",
     "browser_open",
     "browser_use",

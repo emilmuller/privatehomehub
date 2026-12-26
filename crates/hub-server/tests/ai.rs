@@ -5376,7 +5376,8 @@ impl OtherComputer {
         let folders = Arc::new(folders.with_documents(place.join("documents")));
         folders.share(true).unwrap();
         folders.let_every_chat(true).unwrap();
-        let hands = hands_in(place, self.worker.clone(), folders, None);
+        let history = hub_local::History::open(&place.join("history.redb")).unwrap();
+        let hands = hands_in(place, self.worker.clone(), folders, Some(Arc::new(history)));
         hands.stand_for("another computer");
         let work = tokio::spawn(hands.work());
         self.until(ai, true).await;
@@ -5569,6 +5570,107 @@ async fn it_goes_on_with_the_others_when_a_computer_goes_off() {
     let hears_it =
         |details: &ConversationDetails| answers(details).iter().any(|text| text.contains("All 12 tests pass"));
     until(&ai, id, "the late result", hears_it).await;
+    desk_works.abort();
+    mac_works.abort();
+}
+
+#[tokio::test]
+async fn it_takes_work_from_one_computer_to_another() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let desk_name = Arc::new(std::sync::OnceLock::<String>::new());
+    let name = desk_name.clone();
+    let mac = OtherComputer::NAME;
+    model(&emil, 100_000, move |seen| {
+        let here = |command: &str| ("run_command", json!({ "command": command }));
+        let there = |command: &str| ("run_command", json!({ "command": command, "computer": mac }));
+        let copy = |input: Value| ("copy_files", input);
+        let to_the_mac = || copy(json!({ "from": name.get().unwrap(), "computer": mac }));
+        let all = |calls: Vec<_>| Say { calls, ..Say::default() };
+        match seen.last().as_str() {
+            last if last.contains("Begin there") => OtherComputer::first(),
+            // Each step needs the one before, on whichever computer that is.
+            last if last.contains("Take it there") => all(vec![
+                here("sleep 1; printf '#!/bin/sh\necho built > app.txt\n' > build.sh; echo log > .gitignore; echo 1 > log"),
+                to_the_mac(),
+                there("./build.sh && ls -a"),
+                copy(json!({ "from": mac })),
+            ]),
+            last if last.contains("Change both") => {
+                all(vec![here("echo desk > app.txt; rm build.sh"), there("echo mac > app.txt; echo new > mac.txt"), to_the_mac()])
+            }
+            last if last.contains("Take the one of the desk") => {
+                let from = name.get().unwrap();
+                all(vec![copy(json!({ "from": from, "computer": mac, "paths": ["app.txt", "log"], "replace": ["app.txt"] }))])
+            }
+            last if last.contains("What isn't there") => {
+                all(vec![copy(json!({ "from": mac, "paths": ["nowhere"] })), copy(json!({ "from": mac, "computer": mac }))])
+            }
+            _ => say("Done"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let desk = TheirComputer::new(&emil).await;
+    let desk_works = tokio::spawn(desk.hands.clone().work());
+    let mac = OtherComputer::new(&hub, &emil).await;
+    let mac_works = mac.on(&ai).await;
+    let (project, id) = desk.start(&ai, Freedom::Everything).await;
+    mac.begin(&ai, project, id).await;
+    let shown = ai.conversation(id).await.unwrap().conversation;
+    let there = std::path::PathBuf::from(&shown.also_on[0].folder);
+    desk_name.set(shown.computer.unwrap().name).unwrap();
+    let read = |folder: &std::path::Path, file: &str| {
+        std::fs::read_to_string(folder.join(file)).map_or("nothing".into(), |text| text.trim().to_owned())
+    };
+
+    ai.say(id, "Take it there").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let outputs = results(&details);
+    let [.., (_, false), (copied, false), (built, false), (back, false)] = &outputs[..] else { panic!("{outputs:?}") };
+    assert!(copied.contains("New on “Emil's MacBook”") && copied.contains("- build.sh"), "{copied}");
+    assert!(!built.contains("log"), "{built}");
+    assert!(back.contains("- app.txt") && back.contains("- begun.txt") && !back.contains("build.sh"), "{back}");
+    assert_eq!((read(&desk.folder, "app.txt"), read(&there, "app.txt")), ("built".into(), "built".into()));
+
+    // Nobody loses what they did on one side, and what was deleted goes away on both.
+    ai.say(id, "Change both").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (copied, failed) = results(&details).pop().unwrap();
+    assert!(!failed && copied.contains("different on both") && copied.contains("- app.txt"), "{copied}");
+    assert!(copied.contains("Deleted on") && copied.contains("- build.sh"), "{copied}");
+    assert_eq!((read(&there, "app.txt"), read(&there, "build.sh")), ("mac".into(), "nothing".into()));
+    ai.say(id, "Take the one of the desk").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(
+        (read(&there, "app.txt"), read(&there, "log"), read(&there, "mac.txt")),
+        ("desk".into(), "1".into(), "new".into())
+    );
+
+    // People see what has changed and where, and can undo it.
+    let changed = details.entries.iter().rev().find_map(|entry| match &entry.body {
+        EntryBody::Result { changes, changed_on: Some(place), call, ran_on: Some(ran_on), .. }
+            if !changes.is_empty() =>
+        {
+            assert_eq!(ran_on.device_id, place.device_id);
+            Some((changes.clone(), place.clone(), call.clone()))
+        }
+        _ => None,
+    });
+    let (changes, place, call) = changed.unwrap();
+    assert_eq!(changes.iter().map(|change| &*change.path).collect::<Vec<_>>(), ["app.txt", "log"]);
+    assert_eq!(place.device_id, mac.id);
+    let step = Step { conversation: id, call };
+    let ask = Ask::Undo { folder: place.folder, steps: vec![step], again: false, anyway: false };
+    let undone: Undone = ai.ask_computer(place.device_id, &ask).await.unwrap();
+    assert_eq!(undone, Undone::Done(vec!["app.txt".into(), "log".into()]));
+    assert_eq!((read(&there, "app.txt"), read(&there, "log")), ("mac".into(), "nothing".into()));
+
+    ai.say(id, "What isn't there").await.unwrap();
+    let outputs = results(&until_idle(&ai, id).await);
+    let [.., (nowhere, true), (same, true)] = &outputs[..] else { panic!("{outputs:?}") };
+    assert!(nowhere.contains("There is no nowhere on “Emil's MacBook”"), "{nowhere}");
+    assert!(same.contains("Both are the same computer"), "{same}");
     desk_works.abort();
     mac_works.abort();
 }

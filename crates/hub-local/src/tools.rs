@@ -91,7 +91,7 @@ impl Tools {
             "edit_file" => |here, input| files::edit(here, &read(input)?),
             "run_command" => {
                 let (input, runner) = (read(input)?, self.runner.clone());
-                let run = self.commands.run_in_shell(runner, folder, &step, &input, in_sandbox);
+                let run = self.commands.run_in_shell(runner, folder, &step, &input, in_sandbox, call.heavy);
                 return self.watch(folder, &step, run).await;
             }
             "run_python" => {

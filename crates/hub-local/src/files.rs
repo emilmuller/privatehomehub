@@ -135,7 +135,7 @@ fn similar(place: &Path) -> String {
     }
 }
 
-fn is_text(bytes: &[u8]) -> bool {
+pub fn is_text(bytes: &[u8]) -> bool {
     !bytes.iter().take(8000).any(|byte| *byte == 0)
 }
 

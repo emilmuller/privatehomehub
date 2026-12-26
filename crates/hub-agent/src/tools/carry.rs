@@ -51,6 +51,7 @@ impl Job for BringFiles {
         Python and commands can use them. The originals stay as they are. search finds their ids.";
     const CHANGES: bool = true;
     const IS_ON_THE_COMPUTER: bool = true;
+    const IS_WITH_THE_HUB: bool = true;
 
     fn title(input: &Self::Input) -> String {
         match (&input.what.of_page, input.what.ids.len()) {
@@ -217,6 +218,7 @@ impl Job for SaveToHub {
         already, so only do this when they want to keep, share or use it elsewhere.";
     const CHANGES: bool = true;
     const IS_ON_THE_COMPUTER: bool = true;
+    const IS_WITH_THE_HUB: bool = true;
 
     fn title(input: &Self::Input) -> String {
         match &input.what.paths[..] {

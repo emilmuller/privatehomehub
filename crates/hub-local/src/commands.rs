@@ -25,6 +25,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
+    about::Strength,
     calls::{Calls, Going, printed_by, write_down},
     lock,
     printed::{Copy, Printed},
@@ -42,6 +43,10 @@ const BEAT: Duration = Duration::from_millis(200);
 const KEPT: usize = 20;
 /// How long the end of a command is told again when the hub didn't get it.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// How often a command that waits for its turn looks whether it can begin.
+const LOOKS_AGAIN: Duration = Duration::from_secs(2);
+/// What has printed nothing for this long isn't building anything. Others don't wait for it any more.
+const SILENCE: Duration = Duration::from_secs(10 * 60);
 /// What people see of a running command, in characters.
 const SHOWN: usize = 4000;
 
@@ -66,7 +71,10 @@ pub enum Happened {
 }
 
 pub struct Commands {
-    all: Mutex<Vec<Arc<Job>>>,
+    /// In the order in which they came.
+    all: Arc<Mutex<Vec<Arc<Job>>>>,
+    /// How many of the heavy ones run at the same time. The others wait for their turn.
+    heavy_at_once: usize,
     tell: UnboundedSender<Happened>,
     /// Remembers what still runs and keeps what it prints, for when this app is closed in the middle of it.
     book: Option<Arc<Calls>>,
@@ -80,6 +88,8 @@ struct Job {
     started_at: Timestamp,
     /// The AI goes on once it is over. Otherwise it is something like a server.
     is_awaited: bool,
+    /// What in it keeps all of the computer busy, such as `cargo test`.
+    heavy: Option<String>,
     /// When it last printed something, or began.
     last: Mutex<Instant>,
     printed: Mutex<(Printed, Option<Copy>)>,
@@ -102,8 +112,8 @@ struct Job {
 }
 
 impl Commands {
-    pub fn new(tell: UnboundedSender<Happened>, book: Option<Arc<Calls>>) -> Self {
-        Self { all: Mutex::default(), tell, book }
+    pub fn new(tell: UnboundedSender<Happened>, book: Option<Arc<Calls>>, heavy_at_once: usize) -> Self {
+        Self { all: Arc::default(), heavy_at_once, tell, book }
     }
 
     /// Runs a command in the shell, see [`run`](Self::run).
@@ -114,6 +124,7 @@ impl Commands {
         step: &Step,
         input: &Program,
         in_sandbox: bool,
+        heavy: Option<String>,
     ) -> Result<String, String> {
         let order = Order {
             folder: folder.to_owned(),
@@ -125,7 +136,7 @@ impl Commands {
             goes_with_app: input.background,
         };
         let begin = async move |tell: Tell| runner.start(order, Arc::new(move |line: &str| tell.tell(line))).await;
-        self.run(step, input, begin).await.map_err(|printed| {
+        self.run_in_turn(step, input, heavy, begin).await.map_err(|printed| {
             let lower = printed.to_lowercase();
             let is_denied = in_sandbox && DENIED.iter().any(|words| lower.contains(words));
             if !is_denied {
@@ -135,16 +146,38 @@ impl Commands {
         })
     }
 
-    /// Runs what `begin` starts, and waits for it as long as the AI wants. Whoever stops waiting for this stops the
-    /// command. Before `begin` starts it, it may prepare something and tell people what that is.
+    /// Runs something that doesn't need all of the computer, see [`run_in_turn`](Self::run_in_turn).
     pub async fn run<F>(&self, step: &Step, input: &Program, begin: impl FnOnce(Tell) -> F) -> Result<String, String>
     where
         F: Future<Output = Result<Process, String>> + Send + 'static,
     {
-        let job = self.add(step, input);
+        self.run_in_turn(step, input, None, begin).await
+    }
+
+    /// Runs what `begin` starts, and waits for it as long as the AI wants. Whoever stops waiting for this stops the
+    /// command. Before `begin` starts it, it may prepare something and tell people what that is.
+    async fn run_in_turn<F>(
+        &self,
+        step: &Step,
+        input: &Program,
+        heavy: Option<String>,
+        begin: impl FnOnce(Tell) -> F,
+    ) -> Result<String, String>
+    where
+        F: Future<Output = Result<Process, String>> + Send + 'static,
+    {
+        let job = self.add(step, input, heavy);
         tokio::spawn(show(job.clone(), self.tell.clone()));
         let book = self.book.as_ref().map(Arc::downgrade);
-        tokio::spawn(keep(job.clone(), begin(Tell(job.clone())), self.tell.clone(), book));
+        let (all, begin) = (self.all.clone(), begin(Tell(job.clone())));
+        let in_turn = {
+            let (job, at_once) = (job.clone(), self.heavy_at_once);
+            async move {
+                take_turn(&all, &job, at_once).await;
+                begin.await
+            }
+        };
+        tokio::spawn(keep(job.clone(), in_turn, self.tell.clone(), book));
         let mut waiting = StopOnDrop(Some(job.clone()));
         if input.background {
             job.settle(BEGINNING, QUIET).await;
@@ -192,7 +225,7 @@ impl Commands {
         }
     }
 
-    fn add(&self, step: &Step, input: &Program) -> Arc<Job> {
+    fn add(&self, step: &Step, input: &Program, heavy: Option<String>) -> Arc<Job> {
         let mut all = lock(&self.all);
         let mine = |job: &&Arc<Job>| job.step.conversation == step.conversation;
         let number = all.iter().filter(mine).map(|job| job.number).max().unwrap_or(0) + 1;
@@ -208,6 +241,7 @@ impl Commands {
             purpose: input.purpose.clone(),
             started_at: Timestamp::now(),
             is_awaited: !input.background,
+            heavy,
             last: Mutex::new(Instant::now()),
             printed: Mutex::new((Printed::default(), copy)),
             more: watch::Sender::new(0),
@@ -345,6 +379,39 @@ impl Drop for Commands {
     fn drop(&mut self) {
         lock(&self.all).iter().for_each(|job| job.stop.notify_one());
     }
+}
+
+/// A computer that builds several things at once isn't sooner done with any of them, and may run out of memory.
+pub fn heavy_at_once(strength: &Strength) -> usize {
+    const GB: u64 = 1024 * 1024 * 1024;
+    let by_memory = usize::try_from(strength.memory / (16 * GB)).unwrap_or(1);
+    (strength.cores / 8).min(by_memory).clamp(1, 4)
+}
+
+/// Waits until few enough of the heavy commands that came before this one still run.
+async fn take_turn(all: &Mutex<Vec<Arc<Job>>>, job: &Arc<Job>, at_once: usize) {
+    let mut has_told = false;
+    loop {
+        let Some(first) = in_the_way(&lock(all), job, at_once) else { return };
+        if !has_told {
+            let what = first.heavy.as_deref().unwrap_or(&first.command);
+            let place = if first.step.conversation == job.step.conversation { "" } else { " in another chat" };
+            Tell(job.clone()).tell(&format!("Waiting for `{what}`{place}"));
+            has_told = true;
+        }
+        // Another one can end sooner, or turn out to be a server.
+        let _ = timeout(LOOKS_AGAIN, first.end()).await;
+    }
+}
+
+/// The first of those that this one has to wait for.
+fn in_the_way(all: &[Arc<Job>], job: &Arc<Job>, at_once: usize) -> Option<Arc<Job>> {
+    job.heavy.as_ref()?;
+    let is_at_work = |other: &Job| !*other.has_begun.borrow() || lock(&other.last).elapsed() < SILENCE;
+    let earlier = all.iter().take_while(|other| !Arc::ptr_eq(other, job));
+    let mut ahead = earlier.filter(|other| other.heavy.is_some() && other.is_running() && is_at_work(other));
+    let first = ahead.next()?;
+    (1 + ahead.count() >= at_once).then(|| first.clone())
 }
 
 struct StopOnDrop(Option<Arc<Job>>);

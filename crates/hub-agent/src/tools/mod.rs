@@ -11,6 +11,7 @@ mod carry;
 mod commands;
 mod computer;
 pub mod consent;
+mod copy;
 mod data;
 mod delegate;
 mod detail;
@@ -60,7 +61,9 @@ mod words;
 pub use ask::{AnswerFor, AskWhoSees};
 pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
-pub use computer::{got as got_place, place_of, wanted as wanted_computer};
+pub use commands::heavy;
+pub use computer::{got as got_place, place_of, runs_by_itself, wanted as wanted_computer};
+pub use copy::places_of;
 pub use data::{look, shape, tables};
 pub use element::{known as known_elements, tag_of as element_tag};
 pub use given::in_words;
@@ -373,6 +376,8 @@ trait Job: Send + Sync + 'static {
     const CHANGES: bool = false;
     /// The app on the person's computer does it, one after another when something changes there.
     const IS_ON_THE_COMPUTER: bool = false;
+    /// The hub takes part in what happens there, so the computer can't put it after what it does already.
+    const IS_WITH_THE_HUB: bool = false;
     /// So many characters of the result reach the AI. The rest is cut off, so a tool that can say more says itself what is
     /// missing, see [`Work::room`].
     const LONGEST: usize = 30_000;
@@ -433,6 +438,9 @@ pub trait Tool: Send + Sync {
     fn name(&self) -> &str;
     fn changes(&self) -> bool;
     fn is_on_the_computer(&self) -> bool;
+    fn is_with_the_hub(&self) -> bool {
+        false
+    }
     fn longest(&self) -> usize;
     fn is_offered(&self, talk: &Talk) -> bool;
     fn definition(&self) -> ToolDefinition;
@@ -580,6 +588,10 @@ impl<J: Job> Tool for Hidden<J> {
 
     fn is_on_the_computer(&self) -> bool {
         J::IS_ON_THE_COMPUTER
+    }
+
+    fn is_with_the_hub(&self) -> bool {
+        J::IS_WITH_THE_HUB
     }
 
     fn longest(&self) -> usize {
@@ -730,6 +742,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<computer::UsePage>(),
         hidden::<carry::BringFiles>(),
         hidden::<carry::SaveToHub>(),
+        hidden::<copy::CopyFiles>(),
     ]
 });
 
@@ -1256,6 +1269,7 @@ mod tests {
         "bring_files",
         "browser_look",
         "change_mail",
+        "copy_files",
         "delegate",
         "delete_mail_permanently",
         "describe_data",

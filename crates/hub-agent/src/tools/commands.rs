@@ -826,6 +826,113 @@ const FAMILIES: &[&str] = &[
 const RUN_SCRIPTS: &[&str] =
     &["node", "python", "python3", "py", "ruby", "perl", "php", "tsx", "ts-node", "java", "lua", "rscript", "julia"];
 
+/// Programs that build or test something, and use all of a computer for it.
+const HEAVY: &[&str] = &[
+    "make",
+    "gmake",
+    "nmake",
+    "ninja",
+    "msbuild",
+    "xcodebuild",
+    "gradle",
+    "gradlew",
+    "mvn",
+    "mvnw",
+    "bazel",
+    "buck2",
+    "ctest",
+    "pytest",
+    "tox",
+    "nox",
+    "jest",
+    "vitest",
+    "playwright",
+    "cypress",
+    "webpack",
+    "vite",
+    "tsc",
+    "turbo",
+    "nx",
+    "next",
+    "pyinstaller",
+    "electron-builder",
+    "tauri",
+    "flutter",
+    "fastlane",
+    "ffmpeg",
+    "blender",
+];
+
+/// Programs that do many things, of which these are heavy.
+const SOMETIMES_HEAVY: &[&str] = &[
+    "cargo", "go", "dotnet", "swift", "npm", "pnpm", "yarn", "bun", "deno", "cmake", "docker", "podman", "zig", "sbt",
+    "stack", "cabal", "mix", "rake", "just", "task", "composer", "gem",
+];
+const HEAVY_DEEDS: &[&str] = &[
+    "build",
+    "b",
+    "test",
+    "tests",
+    "t",
+    "nextest",
+    "check",
+    "clippy",
+    "run",
+    "r",
+    "bench",
+    "doc",
+    "install",
+    "vet",
+    "publish",
+    "pack",
+    "compile",
+    "bundle",
+    "typecheck",
+    "lint",
+    "e2e",
+    "package",
+    "dist",
+    "release",
+    "assemble",
+];
+
+/// They only start another program.
+const START_OTHERS: &[&str] = &[
+    "npx", "bunx", "pnpx", "uv", "uvx", "poetry", "pipenv", "python", "python3", "py", "bundle", "time", "nice", "env",
+    "npm", "pnpm", "yarn", "bun", "dotnet", "arch",
+];
+
+/// What in a command keeps all of a computer busy for a while, such as `cargo test`.
+pub fn heavy(command: &str) -> Option<String> {
+    let parts = parts(command).map(|parts| parts.into_iter().map(|part| part.words).collect());
+    parts.unwrap_or_else(|| loosely(command)).iter().find_map(|words| heavy_in(words))
+}
+
+fn heavy_in(words: &[String]) -> Option<String> {
+    let program = name(words.first()?);
+    // Such as `cargo +nightly test --release`.
+    let given: Vec<_> = words[1..].iter().filter(|word| !is_flag(word) && !word.starts_with('+')).take(3).collect();
+    if HEAVY.contains(&program.as_str()) && !asks_about_itself(words) {
+        return Some(program);
+    }
+    if START_OTHERS.contains(&program.as_str())
+        && let Some(at) = given.iter().position(|word| HEAVY.contains(&name(word).as_str()))
+    {
+        return Some(name(given[at]));
+    }
+    let deed = given.first().filter(|_| SOMETIMES_HEAVY.contains(&program.as_str()))?;
+    // Scripts of a project have names such as `test:unit`. What `run` starts is known by that name.
+    let is_script = matches!(program.as_str(), "npm" | "pnpm" | "yarn" | "bun" | "deno" | "docker" | "podman");
+    let script =
+        given.get(1).filter(|_| is_script && matches!(deed.as_str(), "run" | "run-script" | "compose" | "task"));
+    let is_heavy = |deed: &str| HEAVY_DEEDS.contains(&deed) && !(is_script && ["run", "r", "install"].contains(&deed));
+    let deed = script.unwrap_or(deed);
+    deed.split([':', '-', '_', '.']).any(is_heavy).then(|| match script {
+        Some(script) => format!("{program} run {script}"),
+        None => format!("{program} {deed}"),
+    })
+}
+
 /// What stays the same when somebody does such a thing again.
 fn kind(words: &[String]) -> Option<String> {
     let program = name(words.first()?);
@@ -860,6 +967,41 @@ mod tests {
 
     fn kinds(command: &str) -> Option<Vec<String>> {
         judge(command).kinds
+    }
+
+    #[test]
+    fn what_builds_and_tests_is_heavy() {
+        for (command, what) in [
+            ("cargo +nightly test -p shop --lib", "cargo test"),
+            ("cd app && RUST_LOG=info cargo build --release 2>&1 | tail -5", "cargo build"),
+            ("npm run test:unit -- --watch=false", "npm run test:unit"),
+            ("npm test", "npm test"),
+            ("npx tsc --noEmit", "tsc"),
+            ("python -m pytest tests", "pytest"),
+            ("uv run pytest", "pytest"),
+            ("./gradlew assembleDebug", "gradlew"),
+            ("xcodebuild -scheme Shop build", "xcodebuild"),
+            ("for app in a b; do make -C $app; done", "make"),
+            ("dotnet build shop.sln", "dotnet build"),
+        ] {
+            assert_eq!(heavy(command).as_deref(), Some(what), "{command}");
+        }
+        for command in [
+            "git status",
+            "grep -rn make src",
+            "cat Makefile",
+            "cargo --version",
+            "npm run dev",
+            "npm install",
+            "cargo fmt",
+            "python build.py",
+            "docker compose up",
+            "go version",
+            "echo test",
+            "make --version",
+        ] {
+            assert_eq!(heavy(command), None, "{command}");
+        }
     }
 
     #[test]

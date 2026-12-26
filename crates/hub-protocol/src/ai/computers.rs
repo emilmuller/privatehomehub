@@ -64,6 +64,9 @@ pub struct ComputerCall {
     /// the tools for files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elsewhere: Option<String>,
+    /// What in a command keeps all of a computer busy, such as `cargo test`. Only a few of those run at a time there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heavy: Option<String>,
     pub name: String,
     pub input: Value,
 }
@@ -123,6 +126,8 @@ pub struct AboutComputer {
     /// Whether commands can run there in a sandbox as well. They reach the folder, installed programs, and the places
     /// where packages come from.
     pub has_sandbox_for_commands: bool,
+    /// Whether it can copy files to and from another computer, see [`Ask::TakeFiles`].
+    pub can_copy: bool,
     /// Whether every conversation gets a folder there when it needs one. Otherwise only those have one for which the person
     /// has chosen it.
     pub is_for_every_chat: bool,
@@ -249,6 +254,27 @@ pub enum Ask {
     Measure { folder: String, path: String },
     /// Sends a file to the hub, however large. Answered with nothing.
     Send { folder: String, path: String, parcel: Uuid },
+    /// What lies in a folder, to compare it with one on another computer. Answered with [`FilesThere`].
+    Compare {
+        folder: String,
+        /// Files and folders in it. If there are none, everything but what `.gitignore` leaves out.
+        #[serde(default)]
+        paths: Vec<String>,
+    },
+    /// Sends several files to the hub in one parcel. Answered with nothing.
+    SendFiles { folder: String, paths: Vec<String>, parcel: Uuid },
+    /// Makes a folder like one on another computer, in a step that can be undone. Answered with [`FilesTaken`].
+    TakeFiles {
+        folder: String,
+        files: Vec<FileToTake>,
+        /// With everything that isn't deleted.
+        #[serde(default)]
+        parcel: Option<Uuid>,
+        /// As in [`FilesThere::is_all_own`] of the other folder.
+        #[serde(default)]
+        is_all_own: bool,
+        step: Step,
+    },
     /// Copies a file from the same computer into a folder, unless it is in there already. Answered with what it is called
     /// there.
     BringIn { folder: String, file: String },
@@ -306,6 +332,54 @@ pub struct FileKnown {
     pub size: u64,
     /// The BLAKE3 of what is in it.
     pub content: Bytes,
+}
+
+/// What lies in a folder of one of the person's computers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesThere {
+    pub files: Vec<FileInFolder>,
+    /// What was asked for and isn't there.
+    #[serde(default)]
+    pub missing: Vec<String>,
+    /// Everything in the folder was made in the conversation that it belongs to, so nothing private of the person can be
+    /// in it.
+    #[serde(default)]
+    pub is_all_own: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileInFolder {
+    /// Relative to the folder, with `/` on every system.
+    pub path: String,
+    pub size: u64,
+    /// The BLAKE3 of what is in it. A text has the same one on every system, however its lines end there.
+    pub content: Bytes,
+}
+
+/// What becomes of a file when a folder is made like one on another computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileToTake {
+    pub path: String,
+    /// How it has to be, as [`FileInFolder::content`], or it stays as it is. None if it must not be there.
+    pub before: Option<Bytes>,
+    /// None to delete it.
+    pub after: Option<Bytes>,
+}
+
+/// What came of [`Ask::TakeFiles`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesTaken {
+    /// Only the first ones if there are many.
+    pub changes: Vec<FileChange>,
+    /// What stayed as it was.
+    pub left: Vec<FileLeft>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileLeft {
+    pub path: String,
+    /// In words for the AI.
+    pub why: String,
 }
 
 /// A file from the folder of a conversation that the person wants to have among their own files.

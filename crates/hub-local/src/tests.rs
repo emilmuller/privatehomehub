@@ -43,7 +43,7 @@ fn computer() -> Computer {
     let tools = Tools {
         folders: Arc::new(folders),
         history: Some(Arc::new(history)),
-        commands: Commands::new(tell, None),
+        commands: Commands::new(tell, None, 1),
         pages: Pages::new(place.path().join("browser")),
         python: Arc::new(Python::new(place.path().join("python"))),
         runner: runner(place.path()),
@@ -62,7 +62,18 @@ impl Computer {
         let in_sandbox = name == "run_python" && hub_sandbox::is_possible();
         let (id, conversation, call, name) = (Uuid::now_v7(), Uuid::nil(), call.into(), name.into());
         self.tools
-            .perform(ComputerCall { id, conversation, call, answer, folder, in_sandbox, elsewhere: None, name, input })
+            .perform(ComputerCall {
+                id,
+                conversation,
+                call,
+                answer,
+                folder,
+                in_sandbox,
+                elsewhere: None,
+                heavy: None,
+                name,
+                input,
+            })
             .await
     }
 
@@ -76,6 +87,7 @@ impl Computer {
             folder: self.folder.to_string_lossy().into_owned(),
             in_sandbox: false,
             elsewhere: Some(folder.to_string_lossy().into_owned()),
+            heavy: None,
             name: name.into(),
             input,
         };
@@ -133,7 +145,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
     let other = Tools {
         folders: Arc::new(other),
         history: None,
-        commands: Commands::new(tell, None),
+        commands: Commands::new(tell, None, 1),
         pages: Pages::new(here.place.path().join("other")),
         python: Arc::new(Python::new(here.place.path().join("python"))),
         runner: runner(here.place.path()),
@@ -147,6 +159,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
         folder: here.folder.to_str().unwrap().into(),
         in_sandbox: false,
         elsewhere: None,
+        heavy: None,
         name: "list_files".into(),
         input: json!({}),
     };
@@ -613,4 +626,45 @@ async fn files_in_another_folder_that_somebody_allowed() {
         let refused = here.does_elsewhere("4", &there.join("link"), "read_file", input).await.unwrap_err();
         assert!(refused.contains("leads to /etc"), "{refused}");
     }
+}
+
+#[tokio::test]
+async fn heavy_commands_wait_for_their_turn() {
+    let mut here = computer();
+    let run = |conversation: Uuid, call: &str, command: &str, heavy: Option<&str>| {
+        here.tools.perform(ComputerCall {
+            id: Uuid::now_v7(),
+            conversation,
+            call: call.into(),
+            answer: Uuid::nil(),
+            folder: here.folder.to_string_lossy().into_owned(),
+            in_sandbox: false,
+            elsewhere: None,
+            heavy: heavy.map(str::to_owned),
+            name: "run_command".into(),
+            input: json!({ "command": command, "seconds": 2 }),
+        })
+    };
+    let [one, other] = [Uuid::from_u128(1), Uuid::from_u128(2)];
+    let began = std::time::Instant::now();
+    let light = async {
+        run(other, "light", "echo light", None).await.unwrap();
+        began.elapsed()
+    };
+    // The wait doesn't count for how long somebody wants to wait for the command itself.
+    let (first, light, second) = tokio::join!(
+        run(one, "first", "sleep 3; echo first >> order.txt", Some("cargo test")),
+        light,
+        run(other, "second", "echo second >> order.txt; cat order.txt", Some("npm test")),
+    );
+    assert!(first.unwrap().output.contains("Still running"));
+    assert!(light < std::time::Duration::from_secs(2), "{light:?}");
+    assert_eq!(second.unwrap().output.trim(), "first\nsecond");
+    let mut waits = false;
+    while let Ok(told) = here.told.try_recv() {
+        if let Happened::Now(command, _) = told {
+            waits |= command.printed.contains("Waiting for `cargo test` in another chat");
+        }
+    }
+    assert!(waits);
 }

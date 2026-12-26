@@ -1280,24 +1280,17 @@ impl Thread {
                 None => return Ok(()),
             },
         };
-        let extras = work.extras_of(&call.call.id);
-        let pictures = [pictures, extras.pictures].concat();
-        let changed_on = place_of(call, &work.talk.shown).filter(|_| !changes.is_empty()).map(|place| {
-            let other = other_folder(place, &call.call.name, &call.call.input);
-            Computer { folder: other.map_or(place.folder.clone(), |other| other.folder), ..place.clone() }
-        });
+        let mut extras = work.extras_of(&call.call.id);
+        let pictures = [pictures, std::mem::take(&mut extras.pictures)].concat();
+        if !changes.is_empty() {
+            extras.changed_on = place_of(call, &work.talk.shown).map(|place| {
+                let other = other_folder(place, &call.call.name, &call.call.input);
+                Computer { folder: other.map_or(place.folder.clone(), |other| other.folder), ..place.clone() }
+            });
+            extras.changes = changes;
+        }
         let ran_on = runs_on(&work.talk.shown, call, call.waits_for.as_ref());
-        let mut extras = Extras {
-            pictures,
-            changes,
-            rules,
-            changed_on,
-            ran_on,
-            deed: extras.deed.or(deed),
-            allowed,
-            record,
-            ..extras
-        };
+        let mut extras = Extras { pictures, rules, ran_on, deed: extras.deed.or(deed), allowed, record, ..extras };
         let (output, failed) = match result {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
@@ -1690,16 +1683,25 @@ pub fn runs_on(talk: &Conversation, call: &StoredCall, waits_for: Option<&WaitsF
 /// after it sees the change, also if somebody has to allow it first. Different computers don't wait for each other. Each
 /// keeps the order of what it has been given by itself, but it does not know of a change that still needs a yes.
 fn held(calls: &[StoredCall], talk: &Conversation, changes: impl Fn(&StoredCall) -> bool) -> Vec<bool> {
-    let on = |call: &StoredCall| tools::place_of(talk, &call.call.input).map(|place| place.device_id);
+    let on = |call: &StoredCall| {
+        tools::places_of(talk, &call.call.name, &call.call.input).map(|place| place.device_id).collect::<Vec<_>>()
+    };
     let is_same_place =
         |one: &StoredCall, other: &StoredCall| match (is_on_the_computer(one), is_on_the_computer(other)) {
-            (true, true) => on(one) == on(other),
+            (true, true) => {
+                let (one, other) = (on(one), on(other));
+                one.iter().any(|place| other.contains(place)) || one == other
+            }
             _ => is_about_the_computer(one) == is_about_the_computer(other),
         };
     let is_ahead = |earlier: &StoredCall, call: &StoredCall| {
         // An answer in words can take days, and changes nothing that others look at. Who can see something has to be clear
         // before it is saved.
-        let is_given = matches!(earlier.waits_for, Some(WaitsFor::Computer { .. } | WaitsFor::Question { .. }));
+        let is_given = match earlier.waits_for {
+            Some(WaitsFor::Computer { .. }) => !tools::own(&call.call.name).is_some_and(|tool| tool.is_with_the_hub()),
+            Some(WaitsFor::Question { .. }) => true,
+            _ => false,
+        };
         let is_open = earlier.state != CallState::Done && !is_given;
         is_open && is_same_place(earlier, call) && (changes(earlier) || changes(call))
     };
@@ -1714,6 +1716,9 @@ pub fn computer_call(call: &StoredCall, head: Option<Uuid>, place: &Computer, in
         input["path"] = there.path.into();
         there.folder
     });
+    // What goes on in the background, such as a server, has to be there at once.
+    let is_awaited = call.call.name == "run_command" && input["background"] != true;
+    let heavy = input["command"].as_str().filter(|_| is_awaited).and_then(tools::heavy);
     ComputerCall {
         id: call.id,
         conversation: call.conversation,
@@ -1722,6 +1727,7 @@ pub fn computer_call(call: &StoredCall, head: Option<Uuid>, place: &Computer, in
         folder: place.folder.clone(),
         in_sandbox,
         elsewhere,
+        heavy,
         name: call.call.name.clone(),
         input,
     }

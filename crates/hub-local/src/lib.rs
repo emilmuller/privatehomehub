@@ -15,6 +15,7 @@ mod about;
 mod asks;
 mod calls;
 mod commands;
+mod copies;
 mod desk;
 mod diff;
 mod edit;

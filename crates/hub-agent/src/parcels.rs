@@ -4,20 +4,24 @@
 
 use std::{
     collections::HashMap,
+    io,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use axum::body::{Body, Bytes};
+use futures::StreamExt;
 use hub_files::{FilesError, Viewer};
 use hub_protocol::{
     Destination, File, NewUpload, UploadState,
     ai::{
         Computer,
-        computers::{Ask, FileKnown},
+        computers::{Ask, FileKnown, FileToTake, FilesTaken, Step},
     },
 };
 use serde_json::Value;
+use tokio::sync::{mpsc, oneshot};
+use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 
 use crate::{
@@ -46,6 +50,43 @@ pub enum Load {
     File(Viewer, Uuid),
     /// It becomes this upload.
     Upload(Viewer, Uuid),
+    /// It goes on to another computer.
+    Passage(Arc<Passage>),
+}
+
+type Piece = Result<Bytes, io::Error>;
+
+/// Files on their way from one computer to another. They go through the hub as they come, and nothing of them stays here.
+pub struct Passage {
+    /// Says as well that something is coming.
+    way_in: Mutex<Option<(oneshot::Sender<()>, mpsc::Sender<Piece>)>>,
+    way_out: Mutex<Option<mpsc::Receiver<Piece>>>,
+}
+
+impl Passage {
+    /// Also returns what says that something is coming.
+    fn new() -> (Arc<Self>, oneshot::Receiver<()>) {
+        /// Pieces that may wait here for the slower one of the two.
+        const MOST_WAITING: usize = 16;
+        let (pieces, way_out) = mpsc::channel(MOST_WAITING);
+        let (begins, has_begun) = oneshot::channel();
+        let (way_in, way_out) = (Mutex::new(Some((begins, pieces))), Mutex::new(Some(way_out)));
+        (Arc::new(Self { way_in, way_out }), has_begun)
+    }
+
+    /// Passes on what comes in. If that breaks off, the other side hears it, and does not take it for the end.
+    async fn pass(&self, body: Body) -> Option<Result<(), FilesError>> {
+        let (begins, pieces) = lock(&self.way_in).take()?;
+        let _ = begins.send(());
+        let mut body = body.into_data_stream();
+        while let Some(piece) = body.next().await {
+            let is_broken = piece.is_err();
+            if pieces.send(piece.map_err(io::Error::other)).await.is_err() || is_broken {
+                return Some(Err(FilesError::BadRequest("The other computer didn't take all of it".into())));
+            }
+        }
+        Some(Ok(()))
+    }
 }
 
 /// Takes the parcel back as soon as nobody waits for it any more.
@@ -137,14 +178,58 @@ impl Account {
             Load::File(viewer, file) => {
                 Some(self.hub.files.content(&viewer, file, 0..size, None).await.map(Body::from_stream))
             }
+            Load::Passage(passage) => {
+                let way_out = lock(&passage.way_out).take()?;
+                Some(Ok(Body::from_stream(ReceiverStream::new(way_out))))
+            }
             Load::Upload(..) => None,
         }
     }
 
     /// Fills the parcel that this computer was asked for.
     pub async fn fill(self: &Arc<Self>, device: Uuid, id: Uuid, body: Body) -> Option<Result<(), FilesError>> {
-        let Load::Upload(viewer, upload) = self.computers.parcels.open(id, device)?.load else { return None };
-        Some(self.hub.files.receive(&viewer, upload, 0, body.into_data_stream()).await.map(drop))
+        match self.computers.parcels.open(id, device)?.load {
+            Load::Upload(viewer, upload) => {
+                Some(self.hub.files.receive(&viewer, upload, 0, body.into_data_stream()).await.map(drop))
+            }
+            Load::Passage(passage) => passage.pass(body).await,
+            Load::Loose(_) | Load::File(..) => None,
+        }
+    }
+
+    /// Makes a folder on one computer like one on another, as far as `files` say.
+    pub async fn pass_on(
+        &self,
+        from: &Computer,
+        to: &Computer,
+        files: Vec<FileToTake>,
+        size: u64,
+        is_all_own: bool,
+        step: Step,
+    ) -> Result<FilesTaken, NotDone> {
+        let paths: Vec<_> = files.iter().filter(|file| file.after.is_some()).map(|file| file.path.clone()).collect();
+        let take = |parcel| async move {
+            let ask = Ask::TakeFiles { folder: to.folder.clone(), files, parcel, is_all_own, step };
+            Ok(understood(self.ask_computer(to.device_id, ask).await?)?)
+        };
+        if paths.is_empty() {
+            return take(None).await;
+        }
+        let (passage, has_begun) = Passage::new();
+        let parcels = &self.computers.parcels;
+        let sent = parcels.pack(from.device_id, size, Load::Passage(passage.clone()));
+        let arriving = parcels.pack(to.device_id, size, Load::Passage(passage));
+        let send = async {
+            let ask = Ask::SendFiles { folder: from.folder.clone(), paths, parcel: sent.1 };
+            self.ask_computer(from.device_id, ask).await
+        };
+        let take = async {
+            // Packing takes a moment, and until then there is nothing to wait for.
+            has_begun.await.map_err(|_| NotDone::IsSilent(from.name.clone()))?;
+            take(Some(arriving.1)).await
+        };
+        // If one of them can't, the other one stops.
+        Ok(futures::try_join!(send, take)?.1)
     }
 }
 

@@ -54,7 +54,7 @@ impl<T> There<T> {
 }
 
 /// The place with this name, or the main one.
-fn place_called<'a>(talk: &'a Conversation, name: Option<&str>) -> Option<&'a Computer> {
+pub(super) fn place_called<'a>(talk: &'a Conversation, name: Option<&str>) -> Option<&'a Computer> {
     match name.map(plain).filter(|name| !name.is_empty()) {
         Some(name) => talk.places().find(|place| plain(&place.name) == name),
         None => talk.computer.as_ref(),
@@ -142,7 +142,7 @@ fn is_this_computer(url: &Url) -> bool {
 }
 
 /// Other programs start what stands in these files without asking anybody.
-pub(super) fn runs_by_itself(path: &str) -> bool {
+pub fn runs_by_itself(path: &str) -> bool {
     let path = path.replace('\\', "/").to_lowercase();
     let mut steps = path.split('/');
     steps.any(|step| [".vscode", ".idea", ".husky", ".githooks", ".envrc", ".devcontainer"].contains(&step))

@@ -38,6 +38,9 @@ const GONE_AFTER: Duration = Duration::from_secs(15);
 /// Large files and slow networks included.
 const LONGEST: Duration = Duration::from_secs(30);
 
+/// Reading all of a large folder.
+const LONGEST_WITH_ALL_FILES: Duration = Duration::from_secs(10 * 60);
+
 /// Characters of a result that comes when nobody waits for it any more.
 const LONGEST_NEWS: usize = 20_000;
 
@@ -345,6 +348,10 @@ impl Account {
         // What is large takes its time.
         let longest = match &ask {
             Ask::Fetch { parcel, .. } | Ask::Send { parcel, .. } => LONGEST + self.computers.parcels.takes(*parcel),
+            Ask::Compare { .. } => LONGEST_WITH_ALL_FILES,
+            Ask::SendFiles { parcel, .. } | Ask::TakeFiles { parcel: Some(parcel), .. } => {
+                LONGEST_WITH_ALL_FILES + self.computers.parcels.takes(*parcel)
+            }
             _ => LONGEST,
         };
         match self.answer_of(computer, ask, longest).await {
@@ -358,9 +365,20 @@ impl Account {
         let (id, (tell, told)) = (Uuid::now_v7(), oneshot::channel());
         lock(&self.computers.asked).insert(id, (computer, tell));
         self.tell_computer(computer, &ComputerEvent::Ask { id, ask });
-        let told = tokio::time::timeout(longest, told).await;
+        let is_gone = async {
+            loop {
+                tokio::time::sleep(GONE_AFTER).await;
+                if !self.is_connected(computer) && self.is_off_since(computer).is_ok() {
+                    return;
+                }
+            }
+        };
+        let told = tokio::select! {
+            told = tokio::time::timeout(longest, told) => told.ok().and_then(Result::ok),
+            () = is_gone => None,
+        };
         lock(&self.computers.asked).remove(&id);
-        told.ok()?.ok()
+        told
     }
 
     /// Takes what a computer answers. False if nobody has asked it, or not any more.
