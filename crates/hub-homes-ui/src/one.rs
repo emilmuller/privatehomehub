@@ -5,7 +5,9 @@ use std::{collections::HashSet, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Div, Role as Aria, SharedString, WeakEntity, Window, div, px};
 use hub_app::{HomePeople, ToShare, access_words, hide_shared, words::ago};
-use hub_client::protocol::homes::{ALBUMS, Access, CALENDARS, FILES, HomeState, Homes, OtherHome, PEOPLE, Way};
+use hub_client::protocol::homes::{
+    ALBUMS, Access, CALENDARS, FILES, Feature, HomeState, Homes, OnlyOne, OtherHome, PEOPLE, Way,
+};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Card, DetailRows, Details, Icon, Kind, Picked, StyledText, Sure, Toolbar, heading,
     home_sign, in_order, menu, pt,
@@ -13,12 +15,13 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    look::{COMPARE, area, index_of, numbers, who_is_found},
+    look::{COMPARE, area, feature, index_of, numbers, who_is_found},
     page::{HomesPage, Wish},
 };
 
 fn state(home: &OtherHome) -> String {
     match home.state {
+        _ if home.needs_update => "Can't connect. Your hub and theirs need compatible versions. Update both".into(),
         HomeState::Here => "Online".into(),
         HomeState::Away { since: Some(since) } => format!("Last seen {}", ago(since)),
         HomeState::Away { since: None } => "Offline".into(),
@@ -162,7 +165,7 @@ fn line(icon: Icon, name: String, words: String, is_hidden: bool, cx: &App) -> D
 }
 
 /// What there is to know about it, each on a card of its own.
-fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> [Card; 5] {
+fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Card> {
     let style = cx.style();
     let c = &style.colors;
     let quiet = |words: &'static str| div().text_body(&style).text_color(c.text_secondary).child(words);
@@ -232,6 +235,11 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> [Card; 5
 
     let received = home.received.iter().map(|got| {
         let (icon, kind) = area(&got.area);
+        let known = home.only.there.iter().find(|one| one.name == got.area).map(feature);
+        let kind = match got.is_supported {
+            true => kind.to_owned(),
+            false => format!("{}, not supported by your hub", known.unwrap_or_else(|| kind.to_owned())),
+        };
         let by = home.people.iter().find(|person| Some(person.id) == got.by);
         let by = by.map(|by| format!(", shared by {}", by.name)).unwrap_or_default();
         let words = format!("{kind}, {}{by}, {}", quietly(got.access), ago(got.since));
@@ -265,7 +273,40 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> [Card; 5
                 .child(numbers),
         )
         .child(Details::new(("connection", index_of(id)), connection(home)));
-    [who, received, sees, finds, connection]
+    let mut parts = vec![who, received, sees, finds];
+    parts.extend(differences(home, cx));
+    parts.push(connection);
+    parts
+}
+
+/// What only one of the two hubs can do. Usually that is nothing, and then nobody has to think about it.
+fn differences(home: &OtherHome, cx: &App) -> Option<Card> {
+    let style = cx.style();
+    let c = &style.colors;
+    let OnlyOne { here, there } = &home.only;
+    if here.is_empty() && there.is_empty() {
+        return None;
+    }
+    let list = |title: &'static str, all: &[Feature]| {
+        let lines = all.iter().map(|one| {
+            let about = one.about.iter().map(|about| {
+                let about = about.split_whitespace().collect::<Vec<_>>().join(" ");
+                div().text_caption(&style).text_color(c.text_secondary).line_clamp(3).child(about)
+            });
+            div().py(px(4.)).child(div().text_body(&style).child(feature(one))).children(about.collect::<Vec<_>>())
+        });
+        let lines: Vec<_> = lines.collect();
+        let title = div().text_caption(&style).text_color(c.text_secondary).child(title);
+        (!lines.is_empty()).then(|| div().flex().flex_col().child(title).children(lines))
+    };
+    let content = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .children(list("Only on their hub", there))
+        .children(list("Only on your hub", here));
+    let words = "Your hub and theirs have different versions. You can use everything together that both support.";
+    Some(Card::new().child(heading("Different features", words, cx)).child(content))
 }
 
 /// How what is sent gets there, and who could read it on the way.
@@ -278,8 +319,11 @@ fn connection(home: &OtherHome) -> DetailRows {
         ],
         None => vec!["Offline. The hub reconnects automatically".to_owned()],
     };
+    let runs = home.software.iter().map(|software| format!("{} {}", software.name, software.version));
+    let from = home.software.iter().filter_map(|software| software.source.clone());
     DetailRows::new()
         .lines("Connection", way)
+        .lines("Their hub", runs.chain(from).collect::<Vec<_>>())
         .lines(
             "Encryption",
             [
