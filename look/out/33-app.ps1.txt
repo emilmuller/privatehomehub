@@ -1,0 +1,142 @@
+--- started
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+7696 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+9504 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+11228 1196x788 at 0,244 [GpuiFast::Window] Wiki
+11228 1116x748 at 804,8 [GpuiFast::Window] Files
+11228 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11228 362x172 at 1548,200 [GpuiFast::Window] Weather
+11228 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+11228 362x172 at 1548,564 [GpuiFast::Window] For you
+7696 1920x1080 at 0,0 [Progman] Program Manager   <- in front
+[2m2026-12-26T23:12:59.342360Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
+[2m2026-12-26T23:12:59.353292Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Microsoft Basic Render Driver
+[2m2026-12-26T23:12:59.357067Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-26T23:12:59.358956Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-26T23:13:00.813553Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-26T23:13:00.818829Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+--- errors
+--- what the windows say
+[Wiki]
+TitleBar "Wiki" at 8,252 1180x23
+MenuBar "System Menu Bar" at 8,252 22x22
+MenuItem "System" at 8,252 22x22
+Button "Menu" at 21,255 30x30
+Button "New page" at 182,252 36x36
+Button "Hide sidebar" at 224,252 36x36
+Edit "Search the wiki" at 51,297 198x28
+ListItem "Overview" at 16,334 244x32
+ListItem "Memories" at 16,367 244x32
+ListItem "Instructions" at 16,400 244x32
+ListItem "Tables" at 16,433 244x32
+ListItem "House" at 16,503 244x32
+ListItem "Boiler" at 16,536 244x30
+ListItem "Home insurance" at 16,567 244x30
+ListItem "Paint" at 16,598 244x30
+ListItem "People" at 16,629 244x32
+ListItem "Emma" at 16,662 244x30
+ListItem "Leo" at 16,693 244x30
+ListItem "Rose" at 16,724 244x30
+ListItem "Trips" at 16,755 244x32
+ListItem "Cabin in Geilo" at 16,788 244x30
+ListItem "Garden" at 16,819 244x30
+ListItem "Nora" at 16,850 244x30
+ListItem "Presents" at 16,918 244x32
+ListItem "Alice" at 16,951 244x30
+ListItem "Presents" at 16,982 244x30
+Button "Review" at 1070,452 77x30
+Button "Dismiss" at 979,510 81x30
+Button "Answer" at 1068,510 79x30
+Button "Dismiss" at 979,568 81x30
+Button "Answer" at 1068,568 79x30
+TabItem "Everything" at 298,670 97x30
+TabItem "People" at 395,670 70x30
+TabItem "Assistant" at 465,670 86x30
+TabItem "Hub" at 551,670 52x30
+TabItem "Sent outside" at 603,670 108x30
+Button "Minimize" at 1050,244 46x52
+Button "Maximize" at 1096,244 46x52
+Button "Close" at 1142,244 46x52
+[Files]
+TitleBar "Files" at 812,16 1100x23
+MenuBar "System Menu Bar" at 812,16 22x22
+MenuItem "System" at 812,16 22x22
+Button "Menu" at 825,19 30x30
+Button "Hide sidebar" at 984,16 36x36
+ListItem "Recent" at 820,60 200x32
+TabItem "Photos" at 820,93 200x32
+ListItem "Everyone at home" at 820,163 200x32
+ListItem "Cabin guide" at 820,196 200x32
+ListItem "Garden plans" at 820,229 200x32
+ListItem "Holidays" at 820,262 200x32
+ListItem "House" at 820,295 200x32
+ListItem "Recipes" at 820,328 200x32
+ListItem "School" at 820,361 200x32
+ListItem "Private" at 820,394 200x32
+ListItem "Paperwork" at 820,427 200x32
+ListItem "Family" at 820,460 200x32
+ListItem "New Year's Eve" at 820,493 200x32
+ListItem "Parents" at 820,526 200x32
+ListItem "Rose's birthday" at 820,559 200x32
+ListItem "Summer house" at 820,592 200x32
+ListItem "Weekend at the cabin" at 820,625 200x32
+ListItem "Trash" at 820,669 200x32
+Button "Back (Alt+Left)" at 1048,16 36x36
+Button "Forward (Alt+Right)" at 1087,16 36x36
+Button "Enclosing folders" at 1125,20 152x28
+Button "View" at 1295,16 36x36
+Button "Sort" at 1334,16 36x36
+Button "New" at 1378,16 36x36
+Button "Share" at 1417,16 36x36
+Button "Move to trash (Delete)" at 1456,16 36x36
+Button "More" at 1495,16 36x36
+Edit "Search" at 1576,20 175x28
+Button "Minimize" at 1774,8 46x52
+Button "Maximize" at 1820,8 46x52
+Button "Close" at 1866,8 46x52
+ListItem "Cabin guide" at 1046,74 163x168
+CheckBox "Select" at 1077,75 32x32
+ListItem "Garden plans" at 1217,74 163x168
+CheckBox "Select" at 1248,75 32x32
+ListItem "Holidays" at 1388,74 163x168
+CheckBox "Select" at 1419,75 32x32
+ListItem "House" at 1559,74 163x168
+CheckBox "Select" at 1590,75 32x32
+ListItem "Recipes" at 1730,74 163x168
+CheckBox "Select" at 1761,75 32x32
+ListItem "School" at 1046,250 163x168
+CheckBox "Select" at 1077,251 32x32
+ListItem "Birthday playlist.mp3" at 1217,250 163x168
+CheckBox "Select" at 1248,251 32x32
+ListItem "Emergency numbers.pdf" at 1388,250 163x168
+CheckBox "Select" at 1419,251 32x32
+ListItem "Packing list.md" at 1559,250 163x168
+CheckBox "Select" at 1590,251 32x32
+ListItem "Wifi for guests.txt" at 1730,250 163x168
+CheckBox "Select" at 1761,251 32x32
+[Upcoming events]
+TitleBar "Upcoming events" at 1556,26 346x23
+Hyperlink "Upcoming events" at 1556,18 346x164
+Hyperlink "Playdate with Leo. 2 pm. Tomorrow" at 1662,34 230x43
+Hyperlink "Call with Boston. 4:30 pm. Tomorrow" at 1662,77 230x43
+Hyperlink "Private event. 4:45 pm. Tomorrow" at 1662,120 230x43
+[Weather]
+TitleBar "Weather" at 1556,208 346x23
+Hyperlink "Weather. 20°. Snow starts in 7 min" at 1556,200 346x164
+[Needs attention]
+TitleBar "Needs attention" at 1556,390 346x23
+Hyperlink "Needs attention" at 1556,382 346x164
+Hyperlink "Nobody can pick up Leo from a playdate. Tomorrow at 5 pm. You have a private event, and Al" at 1566,424 326x43
+Button "Dismiss" at 1778,433 24x24
+Button "Ask Rose" at 1808,433 76x24
+Hyperlink "Nobody can take Leo to judo. Tomorrow at 5 pm. You have a private event, and Alice has Cal" at 1566,477 326x43
+Button "Dismiss" at 1778,486 24x24
+Button "Ask Rose" at 1808,486 76x24
+[For you]
+TitleBar "For you" at 1556,572 346x23
+Hyperlink "Family schedule" at 1556,564 346x164
+Button "Private event" at 1784,606 19x16
+Button "Call with Boston" at 1779,623 29x16
+Button "Playdate with Leo" at 1731,657 58x16
+Button "Judo with Leo" at 1789,657 19x16
+
