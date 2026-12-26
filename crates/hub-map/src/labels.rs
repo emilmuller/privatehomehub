@@ -128,7 +128,8 @@ pub struct Labels {
     pub sights: Vec<Sight>,
 }
 
-pub fn labels(map: &Map, frame: &Frame, letters: &Lettering, colors: &Palette) -> Option<Labels> {
+/// `taken` is where something else will lie on them, so nothing is written there.
+pub fn labels(map: &Map, frame: &Frame, letters: &Lettering, colors: &Palette, taken: &[Room]) -> Option<Labels> {
     let size = |length: f32| (length * frame.scale).round().max(1.) as u32;
     let pixmap = Pixmap::new(size(frame.width), size(frame.height))?;
     let mut seen = HashSet::new();
@@ -169,12 +170,13 @@ pub fn labels(map: &Map, frame: &Frame, letters: &Lettering, colors: &Palette) -
         icons: HashMap::new(),
         sights: Vec::new(),
     };
+    writer.taken.add(taken);
     names.finish().into_iter().for_each(|name| writer.put(name));
     Some(Labels { picture: writer.pixmap.into(), sights: writer.sights })
 }
 
 /// The room that something takes: left, top, right and bottom.
-pub(crate) type Room = [f32; 4];
+pub type Room = [f32; 4];
 
 /// Where there is something already.
 #[derive(Default)]

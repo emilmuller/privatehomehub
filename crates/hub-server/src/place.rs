@@ -10,7 +10,7 @@ use axum::{
     routing::{get, put},
 };
 use hub_home::{Entry, Home, Journal, PrivateHomes};
-use hub_protocol::{Audience, Location, NewPerson, NewPlace, SavePlace, SavedPlace};
+use hub_protocol::{Audience, ChangePlace, Location, NewPlace, SavePlace, SavedPlace};
 use hub_vault::SignedInDevice;
 use hub_web::{Administrator, ApiError, SignedIn};
 use reqwest::Client;
@@ -24,7 +24,7 @@ pub fn router() -> Router<App> {
         .route("/home/location", get(location).put(set_location))
         .route("/locations", get(search))
         .route("/places", get(places).post(save_place))
-        .route("/places/{id}", put(rename_place).delete(remove_place))
+        .route("/places/{id}", put(change_place).delete(remove_place))
 }
 
 async fn location(State(home): State<Home>, _: SignedIn) -> Result<Json<Option<Location>>, ApiError> {
@@ -68,8 +68,9 @@ async fn save_place(
     SignedIn { device: me, .. }: SignedIn,
     Json(SavePlace { audience, place }): Json<SavePlace>,
 ) -> Result<Json<SavedPlace>, ApiError> {
-    let NewPlace { name, address, latitude, longitude } = place;
-    let place = NewPlace { name: one_line(&name)?, address: tidy(&address), latitude, longitude };
+    let NewPlace { name, address, latitude, longitude, icon } = place;
+    let (name, icon) = (one_line(&name)?, known_icon(icon)?);
+    let place = NewPlace { name, address: tidy(&address), latitude, longitude, icon };
     let on_earth = (-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude);
     if !on_earth || place.address.len() > 500 {
         return Err(ApiError::bad_request("a place needs coordinates on Earth"));
@@ -81,16 +82,16 @@ async fn save_place(
     Ok(Json(SavedPlace { id: home.add_place(&place).await?, audience, place }))
 }
 
-async fn rename_place(
+async fn change_place(
     State(home): State<Home>,
     State(private): State<PrivateHomes>,
     SignedIn { device: me, .. }: SignedIn,
     Path(id): Path<Uuid>,
-    Json(NewPerson { name }): Json<NewPerson>,
+    Json(ChangePlace { name, icon }): Json<ChangePlace>,
 ) -> Result<StatusCode, ApiError> {
-    let name = one_line(&name)?;
+    let change = ChangePlace { name: one_line(&name)?, icon: known_icon(icon)? };
     for home in homes(home, &private, &me).await? {
-        if home.rename_place(id, &name).await? {
+        if home.change_place(id, &change).await? {
             return Ok(StatusCode::NO_CONTENT);
         }
     }
@@ -127,6 +128,15 @@ fn one_line(name: &str) -> Result<String, ApiError> {
         1..=200 => Ok(name),
         _ => Err(ApiError::bad_request("a place needs a name")),
     }
+}
+
+/// Written in the one way that all apps know, so that they can look it up.
+fn known_icon(icon: Option<String>) -> Result<Option<String>, ApiError> {
+    let known = |icon: String| match hub_emoji::find(&icon) {
+        Some(emoji) => Ok(emoji.as_str().to_owned()),
+        None => Err(ApiError::bad_request("an icon must be one emoji, such as ⚽")),
+    };
+    icon.filter(|icon| !icon.is_empty()).map(known).transpose()
 }
 
 #[derive(Deserialize)]

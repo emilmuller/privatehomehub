@@ -31,6 +31,7 @@ mod places;
 mod previews;
 mod routes;
 mod search;
+mod seen;
 mod sets;
 mod sweep;
 mod talk;
@@ -63,7 +64,8 @@ pub use error::{FilesError, Result};
 pub use lending::{Reach, SharedAlbums, SharedFiles};
 pub use order::{Diary, DiaryDay};
 pub use routes::{between_homes, router};
-pub use texts::{FileText, TextPage};
+pub use seen::{Closely, Loose, Seen, Shows};
+pub use texts::{FileText, LooseText, TextPage};
 
 /// Everything about files. Cheap to clone.
 #[derive(Clone)]
