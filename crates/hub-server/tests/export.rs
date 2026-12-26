@@ -154,10 +154,10 @@ async fn people_take_their_things_along() {
     let page = read("Wiki/Private/Money/Tax  2026.md");
     let (head, text) = page.strip_prefix("---\n").unwrap().split_once("\n---\n").unwrap();
     let begin = "type: Wiki page\ntitle: \"Tax: 2026\"\ndescription: \"What to deduct\"\ntags: [\"Money\"]\n\
-                 generated: { by: \"human:Emil Müller\", at: \"";
+                 generated: { by: \"human:Emil-Müller\", at: \"";
     assert!(head.starts_with(begin), "{head}");
     assert!(head.contains("\nsources:\n  - id: \"emil-müller\"\n    resource: \"urn:uuid:"), "{head}");
-    assert!(head.contains("\n    author: \"human:Emil Müller\"\n"), "{head}");
+    assert!(head.contains("\n    author: \"human:Emil-Müller\"\n"), "{head}");
     let begin = "\n# Tax: 2026\n\nTrips to Oslo, see the index of prices [^emil-müller]\n\n[^emil-müller]: written here, ";
     assert!(text.starts_with(begin), "{text}");
     let index = read("Wiki/Private/Money/Index (2).md");

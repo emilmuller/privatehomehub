@@ -293,8 +293,9 @@ fn index(cards: &[WikiCard], places: &Places, notes: &[Place]) -> String {
     text
 }
 
+/// A person as the format names them, which is without spaces.
 fn human(name: &str) -> String {
-    format!("human:{}", one_line(name))
+    format!("human:{}", name.split_whitespace().collect::<Vec<_>>().join("-"))
 }
 
 /// A text as YAML has it. Every text in JSON is one in YAML too.
@@ -424,12 +425,12 @@ sources:
   - id: "emma-berg"
     resource: "urn:uuid:00000000-0000-0000-0000-000000000000"
     title: "“Ask him”, Emma Berg"
-    author: "human:Emma Berg"
+    author: "human:Emma-Berg"
     last_modified: "1970-01-01T00:00:00Z"
   - id: "emma-berg-2"
     resource: "https://boiler.example/a"
     title: "boiler.example"
-    author: "human:Emma Berg"
+    author: "human:Emma-Berg"
 ---
 
 # Boiler: "Old"
