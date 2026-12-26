@@ -75,7 +75,7 @@ pub fn code(contents: &Contents, style: &Style) -> AnyElement {
         .text_code(style)
         .child(contents.program.clone());
     let details = Details::new("code", DetailRows::new().whole(code)).alone("Code");
-    div().mx(px(-20.)).child(details).into_any_element()
+    div().mx(px(-14.)).child(details).into_any_element()
 }
 
 pub fn trouble(words: Option<SharedString>) -> Option<Notice> {
