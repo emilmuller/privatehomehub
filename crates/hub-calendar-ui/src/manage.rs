@@ -20,6 +20,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
+    editor::name_in_list,
     elsewhere::Elsewhere,
     holidays::{HolidayPicker, HolidaysPicked, Picked, home_country},
     page::Known,
@@ -475,7 +476,7 @@ impl CalendarEditor {
                             cx.notify();
                         }))
                         .child(div().size(px(10.)).rounded_full().bg(tint.solid))
-                        .child(div().flex_1().text_body(&style).child(calendar.details.name.clone()))
+                        .child(div().flex_1().text_body(&style).child(name_in_list(calendar, cx)))
                         .when(picked, |this| this.child(Icon::Check.size(px(16.)).text_color(c.accent_text)))
                         .into_any_element()
                 });

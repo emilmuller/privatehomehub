@@ -12,15 +12,15 @@ pub const MARK: &str = " data-earlier=\"\"";
 
 /// A step on the way through a page.
 #[derive(Clone)]
-struct Step<'t> {
-    node: Node<'t>,
+pub struct Step<'t> {
+    pub node: Node<'t>,
     /// For the beginning of something, the step where it ends. What ends is its own end.
-    end: usize,
-    is_end: bool,
+    pub end: usize,
+    pub is_end: bool,
 }
 
 /// What is in a page, in the order in which somebody reads it. Pages can be deeper than any stack.
-fn steps(root: Node<'_>) -> Vec<Step<'_>> {
+pub fn steps(root: Node<'_>) -> Vec<Step<'_>> {
     let mut steps: Vec<Step<'_>> = vec![];
     let mut open = vec![];
     let mut next = Some(root);
@@ -55,7 +55,7 @@ fn words<'n>(step: &'n Step<'_>) -> Option<String> {
 }
 
 /// From where to where a page repeats what somebody wrote before. `None` if nobody can tell.
-fn repeated(steps: &[Step<'_>]) -> Option<(usize, usize)> {
+pub fn repeated(steps: &[Step<'_>]) -> Option<(usize, usize)> {
     let opens = |step: &Step<'_>| !step.is_end && step.node.node_type() == NodeType::Element;
     let marks = steps.iter().enumerate().filter(|(_, step)| opens(step) && repeats(&step.node));
     let (mut begin, mut end) = (None, None);

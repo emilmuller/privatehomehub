@@ -103,7 +103,7 @@ To add an external calendar, select **+** in the calendar. Paste the link of a p
 
 ### Mail
 
-Open **Mail** and add a mailbox from Gmail, Outlook, iCloud or another IMAP provider. Your mail stays with your provider, and changes sync both ways. If you want your calendars from the same account as well, turn on **Calendar** when you sign in. **Settings**, then **Accounts** shows all your accounts and what each is used for. The assistant sorts newsletters, summarizes messages, drafts replies and adds dates and bills to your calendar. Nobody else at home can see your mail, not even through the assistant.
+Open **Mail** and add a mailbox from Gmail, Outlook, iCloud or another IMAP provider. Your mail stays with your provider, and changes sync both ways, drafts included. If you want your calendars from the same account as well, turn on **Calendar** when you sign in. **Settings**, then **Accounts** shows all your accounts and what each is used for. The assistant sorts newsletters, summarizes messages, drafts replies and adds dates and bills to your calendar. Nobody else at home can see your mail, not even through the assistant.
 
 ### Plugins
 

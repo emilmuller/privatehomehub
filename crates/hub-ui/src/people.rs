@@ -4,7 +4,7 @@ use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Hsla, ObjectFit, Pixels, Role, SharedString, Window, div, img,
-    linear_color_stop, linear_gradient, px, rgb, transparent_black, white,
+    linear_color_stop, linear_gradient, px, rgb, size, transparent_black, white,
 };
 use uuid::Uuid;
 
@@ -15,6 +15,7 @@ use crate::{
     focus::KeyboardFocus,
     motion::{Warm, blend, hovered},
     progress_ring_on,
+    travel::{Travels, travels},
 };
 
 /// A person as a circle: the picture they chose, or else a colour with their initials. The same name always gets the
@@ -54,6 +55,13 @@ impl Avatar {
     pub fn size(mut self, size: Pixels) -> Self {
         self.size = size;
         self
+    }
+
+    /// It goes along from one page to the next, see [`travels`](crate::travels). For somebody whose page opens with a click
+    /// on their picture, or on what is around it.
+    pub fn travels(self) -> Travels {
+        let id = self.person.map_or_else(|| ElementId::Name(self.name.clone()), ElementId::Uuid);
+        travels(id, size(self.size, self.size), |size, _, _| self.size(size.width))
     }
 
     /// For something other than a person, such as a [`GROUP`].
@@ -216,6 +224,12 @@ pub fn home_sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
         .child(Icon::Home.size(size * 0.5).plain())
 }
 
+/// The same, which goes along from the card of a home to its page, see [`travels`](crate::travels).
+pub fn home_sign_of(home: Uuid, name: &str, wide: Pixels) -> Travels {
+    let name = name.to_owned();
+    travels(home, size(wide, wide), move |size, _, _| home_sign(&name, size.width))
+}
+
 /// The two colours that stand for a name, light and deep. The same name always gets the same ones.
 pub fn colors_of(name: &str) -> (Hsla, Hsla) {
     let (light, deep) = PORTRAITS[portrait(name)];
@@ -241,6 +255,7 @@ pub struct Portrait {
     id: ElementId,
     who: Who,
     person: Option<Uuid>,
+    travels: bool,
     note: Option<SharedString>,
     locked: bool,
     busy: bool,
@@ -282,6 +297,7 @@ impl Portrait {
             id: id.into(),
             who,
             person: None,
+            travels: false,
             note: None,
             locked: false,
             busy: false,
@@ -299,6 +315,12 @@ impl Portrait {
     /// Whose picture it is, see [`Avatar::of`].
     pub fn of(mut self, person: impl Into<Option<Uuid>>) -> Self {
         self.person = person.into();
+        self
+    }
+
+    /// The picture goes along to what a click opens, see [`Avatar::travels`].
+    pub fn travels(mut self) -> Self {
+        self.travels = true;
         self
     }
 
@@ -353,7 +375,9 @@ impl RenderOnce for Portrait {
         let (name, spoken, face) = match self.who {
             Who::Person(name, call) => {
                 let spoken = if removes { format!("Remove {name}").into() } else { name.clone() };
-                (call, spoken, Avatar::new(name).of(self.person).size(FACE).into_any_element())
+                let face = Avatar::new(name).of(self.person).size(FACE);
+                let face = if self.travels { face.travels().into_any_element() } else { face.into_any_element() };
+                (call, spoken, face)
             }
             Who::Somebody(label) => {
                 let place = div()

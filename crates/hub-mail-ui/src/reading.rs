@@ -838,7 +838,7 @@ impl Reading {
             chips.push(state(Icon::Named("mute"), words, Some(("Unmute", Change::Mute(false)))));
         }
         // Nobody should have to guess who has put it there.
-        let service = post.mailbox(line.mailbox).map_or("your mail service", words::service);
+        let service = post.mailbox(line.mailbox).map_or("your email provider", words::service);
         let moved = thread.moved.as_ref().and_then(|deed| Some((activity::moved(deed, service, cx)?, deed)));
         let by = match moved {
             Some((words, deed)) => Some((words, activity::sign(&deed.by))),

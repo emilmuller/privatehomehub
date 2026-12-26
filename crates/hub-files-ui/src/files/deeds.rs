@@ -22,6 +22,8 @@ use crate::{on_home::show_on_home, pictures::open_elsewhere, uploads::Target};
 /// What can be done with something that is chosen.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Deed {
+    /// Shows what is in it, large above the others.
+    Preview,
     Open,
     /// What the app shows itself, in the program somebody likes to use for it.
     Elsewhere,
@@ -56,7 +58,8 @@ pub enum Deed {
 impl Deed {
     pub fn looks(self) -> (Icon, &'static str, &'static str) {
         match self {
-            Self::Open => (Icon::Eye, "Open", "Enter"),
+            Self::Preview => (Icon::Eye, "Preview", "Space"),
+            Self::Open => (Icon::File, "Open", "Enter"),
             Self::Elsewhere => (Icon::Apart, "Open in another app", ""),
             Self::Document => (Icon::File, "Open document", ""),
             Self::Find => (Icon::Folder, "Show in folder", ""),
@@ -306,6 +309,7 @@ impl Explorer {
                     open_document(within, cx);
                 }
             }
+            (Deed::Preview, _) => self.turn_preview(window, cx),
             (Deed::Open, [file, ..]) => self.click(file, window, cx),
             (Deed::Elsewhere, [file, ..]) => {
                 let opened = open_elsewhere(file, cx);

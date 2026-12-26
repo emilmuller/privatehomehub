@@ -8,10 +8,11 @@ use gpui_kit::{
     AnimationExt, AnyElement, BoxShadow, Context, Div, FontWeight, Hsla, SharedString, SpringAnimation, Window, div,
     linear_color_stop, linear_gradient, px, relative,
 };
-use hub_client::protocol::screens::{Act, Button as ButtonPart, Color, Part, Size, TableColumn, TableRow};
+use hub_app::HomePeople;
+use hub_client::protocol::screens::{Act, Button as ButtonPart, Choice, Color, Part, Size, TableColumn, TableRow};
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, Slider, Style, StyledText, Tile, Tone,
-    code_colors,
+    ActiveStyle, Avatar, Button, Card, FaceTab, FaceTabs, Field, Icon, Kind, Notice, Segmented, Slider, Style,
+    StyledText, Tile, Tone, code_colors,
     motion::{GLIDE, Rise},
     paper, pt,
 };
@@ -181,6 +182,19 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                     page.remember([(name.clone(), value.into())].into_iter().collect(), cx);
                 });
                 let id = SharedString::from(path.to_owned());
+                if options.iter().any(|option| option.person.is_some()) {
+                    let tab = |option: &Choice| FaceTab {
+                        name: option.label.clone().into(),
+                        face: option
+                            .person
+                            .as_ref()
+                            .map(|name| Avatar::new(name.clone()).of(HomePeople::called(name, self.cx))),
+                        progress: option.progress,
+                    };
+                    let tabs = options.iter().map(tab).collect();
+                    let tabs = FaceTabs::new(id, tabs, selected, move |index, window, cx| pick(&index, window, cx));
+                    return div().w_full().child(tabs).into_any_element();
+                }
                 let tabs = Segmented::of(id, names, selected, move |index, window, cx| pick(&index, window, cx));
                 div().flex().child(tabs).into_any_element()
             }
