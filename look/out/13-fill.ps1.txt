@@ -1,0 +1,18 @@
+press Plant at 1576 374
+press Where at 1581 414
+nothing is called Water every â€¦ days
+--- what it says
+[Plants]
+TitleBar "Plants" at 1192,352 720x23
+MenuBar "System Menu Bar" at 1192,352 22x22
+MenuItem "System" at 1192,352 22x22
+Button "Watered" at 1732,594 30x30
+Button "Delete" at 1764,594 30x30
+Button "Add a plant" at 1212,657 127x30
+Button "Menu" at 1205,355 30x30
+Button "End trial" at 1613,355 83x30
+Button "Add" at 1704,352 60x36
+Button "Minimize" at 1774,344 46x52
+Button "Maximize" at 1820,344 46x52
+Button "Close" at 1866,344 46x52
+
