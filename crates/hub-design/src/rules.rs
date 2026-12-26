@@ -70,7 +70,10 @@ fn narrowest<M: Measure>(node: &Node, around: &M::Words, is_whole: bool, by: &M)
         Some(Length::Auto) | None => {}
     }
     let words = by.inside(around, node);
-    let is_whole = node.text.whole.unwrap_or(is_whole);
+    let letters = || node.words.iter().map(|span| span.text.chars().count()).sum::<usize>();
+    // A badge is one thing, and not some words that happen to have a color behind them.
+    let is_badge = node.paint.back.is_some() && !node.words.is_empty() && letters() <= LONGEST_WORD;
+    let is_whole = node.text.whole.unwrap_or(is_whole || is_badge);
     let inside = || node.inside.iter().map(|child| narrowest(child, &words, is_whole, by));
     let inner = match place.order {
         _ if place.cuts || place.scrolls || node.text.lines.is_some() => 0.,
@@ -115,7 +118,7 @@ pub fn number(value: f64, unit: Option<&str>) -> String {
     let mut grouped = String::new();
     for (index, digit) in whole.chars().enumerate() {
         if index > 0 && (whole.len() - index).is_multiple_of(3) {
-            grouped.push('\u{202f}');
+            grouped.push('\u{a0}');
         }
         grouped.push(digit);
     }
@@ -204,11 +207,14 @@ mod tests {
         assert_eq!(least(&split), 30.);
         split.text.whole = Some(true);
         assert_eq!(least(&split), 90.);
+        let mut badge = words("2 min late");
+        badge.paint.back = Some(Fill::Plain(Ink::role(Role::Accent)));
+        assert_eq!(least(&badge), 100.);
     }
 
     #[test]
     fn numbers_read_well() {
-        assert_eq!(number(12345.6, Some("kr")), "12\u{202f}346\u{a0}kr");
+        assert_eq!(number(12345.6, Some("kr")), "12\u{a0}346\u{a0}kr");
         assert_eq!((number(-2.5, None), number(0.1 + 0.2, None)), ("−2.5".into(), "0.3".into()));
     }
 
