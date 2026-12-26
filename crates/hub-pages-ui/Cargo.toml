@@ -1,0 +1,53 @@
+[package]
+name = "hub-pages-ui"
+description = "Home, the bar with every page, the settings, and where a click leads, on every device"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+gpui-kit.workspace = true
+hub-activity-ui.workspace = true
+hub-add-ons-ui.workspace = true
+hub-app.workspace = true
+hub-atlas-ui.workspace = true
+hub-calendar-ui.workspace = true
+hub-chat-ui.workspace = true
+hub-client.workspace = true
+hub-colors.workspace = true
+hub-connections-ui.workspace = true
+hub-day-ui.workspace = true
+hub-disk.workspace = true
+hub-elements-ui.workspace = true
+hub-features-ui.workspace = true
+hub-files-ui.workspace = true
+hub-find-ui.workspace = true
+hub-homes-ui.workspace = true
+hub-house-ui.workspace = true
+hub-licenses.workspace = true
+hub-mail-ui.workspace = true
+hub-map-ui.workspace = true
+hub-messages-ui.workspace = true
+hub-posts-ui.workspace = true
+hub-release.workspace = true
+hub-screens-ui.workspace = true
+hub-tasks.workspace = true
+hub-ui.workspace = true
+hub-views.workspace = true
+hub-weather-ui.workspace = true
+hub-widgets-ui.workspace = true
+hub-wiki-ui.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1.55.0", features = ["macros"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+hub-export-ui.workspace = true
+
+[lints]
+workspace = true

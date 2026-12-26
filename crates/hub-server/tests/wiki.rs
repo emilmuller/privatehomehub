@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{TestHub, family, friends::until, hears};
+use common::{TestHub, connect, family, friends::until, hears, role};
 use futures::StreamExt;
 use hub_client::{
     Session,
@@ -129,6 +129,12 @@ async fn a_change_in_the_wiki_can_be_undone() {
     assert_eq!((thing.name.as_str(), thing.how, thing.source()), ("Heating", How::Changed, WIKI));
     let fields: Vec<&str> = thing.fields.iter().map(|field| field.name.as_str()).collect();
     assert_eq!(fields, ["Name", "Text"]);
+    // Edits from before Activity had them only know the account.
+    let mut wiki = connect(&role(hub.folder.path(), "wiki", "hub_wiki")).await;
+    sqlx::query("update edits set person = null").execute(&mut wiki).await.unwrap();
+    for (change, who) in done(&emil).await.into_iter().zip([&anna, &emil]) {
+        assert_eq!(change.by.unwrap().id, who.me().await.unwrap().person.id);
+    }
 
     // As often as somebody wants, and it stays one line in Activity.
     let (before, after) = (("Boiler", "Serviced in May"), ("Heating", "Serviced in June"));

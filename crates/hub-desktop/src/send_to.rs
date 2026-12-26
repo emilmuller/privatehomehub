@@ -11,9 +11,10 @@ use gpui_kit::{
     Window, actions, div, img, px, size,
 };
 use hub_app::Taker;
+use hub_pages_ui::sections::sections;
 use hub_ui::{ActiveStyle, Follows, Icon, Scrolls, Style, StyledText, high};
 
-use crate::{floating, sections::sections};
+use crate::floating;
 
 actions!(send_to, [Up, Down, Take, Leave]);
 

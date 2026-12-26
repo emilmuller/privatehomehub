@@ -4,18 +4,31 @@
 //! with a [`ReleaseKey`], and nobody installs anything before [`Sealed::open`] has checked that. So it does not matter
 //! where a release comes from: a website, the hub at home or a memory stick. See [`Source`].
 
+//!
+//! A page in a browser is always the newest one, so there it only knows where others get the app.
+
+#[cfg(not(target_family = "wasm"))]
+mod error;
+#[cfg(not(target_family = "wasm"))]
 mod key;
+#[cfg(not(target_family = "wasm"))]
 mod package;
+mod place;
+#[cfg(not(target_family = "wasm"))]
 mod release;
+#[cfg(not(target_family = "wasm"))]
 mod source;
 
-use reqwest::Url;
-
-pub use key::{Fingerprint, ReleaseKey};
-pub use package::{Download, Package, Part, fingerprint, pack, unpack, unpack_from};
-pub use release::{Release, Sealed};
+#[cfg(not(target_family = "wasm"))]
+pub use self::{
+    error::{Error, Result},
+    key::{Fingerprint, ReleaseKey},
+    package::{Download, Package, Part, fingerprint, pack, unpack, unpack_from},
+    release::{Release, Sealed},
+    source::{RELEASE_FILE, Saving, save},
+};
+pub use place::Source;
 pub use semver::Version;
-pub use source::{RELEASE_FILE, Saving, Source, save};
 
 /// The version of this program. The computer that builds a release sets it. Every release is newer than what somebody
 /// builds from source, so its installer can replace that.
@@ -70,7 +83,7 @@ pub fn relay_command(secret: &str) -> Option<String> {
     Some(format!("curl -fsSL {} | sh -s -- --secret={secret}", script("relay.sh")?))
 }
 
-fn script(name: &str) -> Option<Url> {
+fn script(name: &str) -> Option<url::Url> {
     let source: Source = RELEASES.parse().ok()?;
     source.script(name).filter(|_| trusts_somebody())
 }
@@ -78,26 +91,3 @@ fn script(name: &str) -> Option<Url> {
 pub fn version() -> Version {
     VERSION.parse().expect("the version of this program is one")
 }
-
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error("this version isn't signed by the makers of Private Home Hub")]
-    NotGenuine,
-    #[error("the download is damaged")]
-    Damaged,
-    #[error("there is no package for {TARGET} in this version")]
-    NothingForThisSystem,
-    #[error("there is no version here yet")]
-    Nothing,
-    /// This program is too old for the newest version, and the one in between isn't there.
-    #[error("version {0} has to be installed first, but it isn't available there")]
-    First(Version),
-    #[error("the release key is incorrect")]
-    Key,
-    #[error("updates can't be downloaded: {0}")]
-    Web(#[from] reqwest::Error),
-    #[error(transparent)]
-    Disk(#[from] std::io::Error),
-}
-
-pub type Result<T, E = Error> = std::result::Result<T, E>;

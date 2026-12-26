@@ -5,7 +5,7 @@
 //! urgent, or they decided something themselves, here or in the settings. Only what is no longer true goes at once, and comes
 //! back if it is again.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::{App, Context, Entity, Task};
 use hub_app::{Account, HomeBackground, can_undo, did_not_work, gone, keep, on_any_change, online};
@@ -16,6 +16,7 @@ use hub_client::{
         front::{HomeKind, HomePage, HomePlaced, HomeSize, HomeThing, HomeWish, Wish},
     },
 };
+use hub_tasks::Instant;
 use hub_ui::{on_desktop::has_place, region};
 use hub_views::home::{meanwhile, obey};
 

@@ -13,7 +13,7 @@ use std::{
 use axum::{
     Router,
     body::{Body, Bytes},
-    extract::Query,
+    extract::{DefaultBodyLimit, Query},
     http::HeaderMap,
     routing::{get, post},
 };
@@ -60,7 +60,8 @@ async fn hub(identity: &HubIdentity, lasts: Duration) -> SocketAddr {
                         (count < 3).then(|| (Ok::<_, io::Error>(format!("{count} ")), count + 1))
                     }))
                 }),
-            );
+            )
+            .layer(DefaultBodyLimit::disable());
     let tls = TlsAcceptor::from(Arc::new(identity.server_config().unwrap()));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -101,9 +102,8 @@ async fn says_what_the_hub_needs_to_hear() {
     let large: Vec<u8> = (0..5_000_000u32).map(|n| n as u8).collect();
     let pieces: Vec<_> = large.chunks(100_000).map(|piece| Ok::<_, io::Error>(piece.to_vec())).collect();
     let build = client.post("https://hub/echo").header(CONTENT_TYPE, "application/octet-stream");
-    // More than the hub takes at once, so it only looks at how it begins.
     let answer = build.body(hub_http::Body::wrap_stream(stream::iter(pieces))).send().await.unwrap();
-    assert!(answer.status().as_u16() == 413 || answer.bytes().await.unwrap() == large);
+    assert!(answer.bytes().await.unwrap() == large);
     assert!(dialled.load(Relaxed) <= 2, "one after the other goes over the same line");
 }
 
