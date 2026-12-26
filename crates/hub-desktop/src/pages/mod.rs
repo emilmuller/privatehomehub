@@ -4,6 +4,7 @@ mod customize;
 mod default_apps;
 mod files;
 mod home_screen;
+mod licenses;
 mod notifications;
 mod people;
 mod quick_add;

@@ -10,7 +10,7 @@ use std::{
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use gpui_kit::{Bounds, SvgRenderer, point, px, size};
@@ -29,8 +29,8 @@ use windows::{
         },
         UI::{
             Accessibility::{
-                CUIAutomation, HWINEVENTHOOK, IUIAutomation, SetWinEventHook, TreeScope_Descendants,
-                UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UnhookWinEvent,
+                CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
+                UIA_ButtonControlTypeId, UIA_ControlTypePropertyId,
             },
             Controls::WM_MOUSELEAVE,
             HiDpi::GetDpiForWindow,
@@ -41,15 +41,11 @@ use windows::{
     core::{BOOL, HSTRING, PCWSTR, Result, w},
 };
 
-use super::{FieldDeed, FieldLook, HEIGHT, Room, find_room, picture};
+use super::{FieldDeed, FieldLook, HEIGHT, Looks, Room, find_room, picture};
 use crate::window_icon::paint_wide;
 
 type Does = Box<dyn Fn(FieldDeed) + Send>;
 
-/// The taskbar moves what is on it for a moment when a program opens.
-const SETTLED: [Duration; 2] = [Duration::from_millis(150), Duration::from_millis(700)];
-/// How often it looks for changes that nobody tells it about, such as another icon beside the clock.
-const LOOK_AGAIN: Duration = Duration::from_secs(4);
 /// Something new for the thread with the windows is in its channel.
 const ORDER: u32 = WM_APP;
 const MOVES: usize = 1;
@@ -66,8 +62,10 @@ const BREATH: f32 = 2400.;
 /// For the one that looks for room.
 enum Told {
     Look(FieldLook),
-    /// Something else is in front, so the taskbar may have changed.
+    /// A window has opened, closed, or come to the front, so the taskbar may have changed.
     Changed,
+    /// A window has another title.
+    Renamed,
     End,
 }
 
@@ -123,7 +121,7 @@ impl Field {
         windows.inspect_err(|error| tracing::warn!(%error, "there is no field on the taskbar")).ok()?;
         let owner = owner.recv().ok()?;
         let looks = thread::Builder::new().name("taskbar room".into()).spawn(move || {
-            Looks { look, painter, orders: order, owner, before: None, drawn: None }.run(&told);
+            Finder { look, painter, orders: order, owner, before: None, drawn: None }.run(&told);
         });
         looks.inspect_err(|error| tracing::warn!(%error, "there is no field on the taskbar")).ok()?;
         Some(Self(tell))
@@ -142,7 +140,7 @@ impl Drop for Field {
 
 // Where there is room
 
-struct Looks {
+struct Finder {
     look: FieldLook,
     painter: SvgRenderer,
     orders: Sender<Order>,
@@ -170,7 +168,7 @@ struct Taskbar {
     is_dark: bool,
 }
 
-impl Looks {
+impl Finder {
     fn run(mut self, told: &Receiver<Told>) {
         // SAFETY: this thread has not begun anything with COM yet, and ends it below.
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -193,26 +191,19 @@ impl Looks {
     }
 
     fn look_after(&mut self, told: &Receiver<Told>, eyes: &IUIAutomation) {
-        // When it looks again, soonest first.
-        let mut times = vec![Instant::now()];
+        let mut looks = Looks::at(Instant::now());
         loop {
-            let now = Instant::now();
-            let next = times.first().copied().unwrap_or(now + LOOK_AGAIN);
-            match told.recv_timeout(next.saturating_duration_since(now)) {
+            match told.recv_timeout(looks.next.saturating_duration_since(Instant::now())) {
                 Ok(Told::Look(look)) => {
                     self.look = look;
-                    times = vec![Instant::now()];
+                    looks.next = Instant::now();
                 }
-                Ok(Told::Changed) => times = SETTLED.map(|after| Instant::now() + after).to_vec(),
+                Ok(Told::Changed) => looks.changed(Instant::now()),
+                Ok(Told::Renamed) => looks.renamed(Instant::now()),
                 Ok(Told::End) | Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {
-                    if !times.is_empty() {
-                        times.remove(0);
-                    }
-                    if times.is_empty() {
-                        times.push(Instant::now() + LOOK_AGAIN);
-                    }
                     self.see(eyes);
+                    looks.looked(Instant::now());
                 }
             }
         }
@@ -374,9 +365,11 @@ struct Here {
     moves: bool,
     /// Until the next picture, in milliseconds.
     pace: u32,
-    is_pressed: bool,
-    /// Explorer says with this that there is a new taskbar.
+    /// Since when somebody presses it.
+    pressed: Option<Instant>,
+    /// Explorer says with this that there is a new taskbar, and Windows that something happened to a window.
     new_taskbar: u32,
+    of_windows: u32,
 }
 
 impl Here {
@@ -396,8 +389,9 @@ impl Here {
             busy: None,
             moves: false,
             pace: 0,
-            is_pressed: false,
+            pressed: None,
             new_taskbar: 0,
+            of_windows: 0,
         }
     }
 
@@ -577,14 +571,15 @@ fn run(mut here: Here, ready: &Sender<isize>) {
         Err(error) => return tracing::warn!(%error, "there is no field on the taskbar"),
     };
     here.owner = owner;
-    // SAFETY: only gives a number to a name.
-    here.new_taskbar = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    // SAFETY: gives numbers to names, and asks for what the taskbar hears too. That ends with the window.
+    unsafe {
+        here.new_taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
+        here.of_windows = RegisterWindowMessageW(w!("SHELLHOOK"));
+        if !RegisterShellHookWindow(owner).as_bool() {
+            tracing::debug!(error = ?GetLastError(), "the field does not hear of windows that open");
+        }
+    }
     HERE.set(Some(here));
-    // SAFETY: the function is there as long as the program is, and it is called on this thread.
-    let hook = unsafe {
-        let (event, flags) = (EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-        SetWinEventHook(event, event, None, Some(on_other_in_front), 0, 0, flags)
-    };
     let _ = ready.send(owner.0 as isize);
     let mut message = MSG::default();
     // SAFETY: the loop of this thread.
@@ -593,13 +588,8 @@ fn run(mut here: Here, ready: &Sender<isize>) {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
-        let _ = UnhookWinEvent(hook);
     }
     HERE.set(None);
-}
-
-unsafe extern "system" fn on_other_in_front(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-    has_changed();
 }
 
 fn has_changed() {
@@ -643,6 +633,11 @@ fn hear_owner(owner: HWND, message: u32, w: WPARAM) -> Option<LRESULT> {
             }
         }
         _ if with(|here| here.new_taskbar == message).unwrap_or(false) => has_changed(),
+        _ if with(|here| here.of_windows == message).unwrap_or(false) => match w.0 as u32 & !HSHELL_HIGHBIT {
+            HSHELL_WINDOWCREATED | HSHELL_WINDOWDESTROYED | HSHELL_WINDOWACTIVATED => has_changed(),
+            HSHELL_REDRAW => drop(with(|here| drop(here.tell.send(Told::Renamed)))),
+            _ => {}
+        },
         _ => return None,
     }
     Some(LRESULT(0))
@@ -650,8 +645,11 @@ fn hear_owner(owner: HWND, message: u32, w: WPARAM) -> Option<LRESULT> {
 
 fn hear_field(field: HWND, message: u32) -> Option<LRESULT> {
     match message {
-        // Whatever somebody works with stays in front, and hears of the keys.
-        WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
+        // Whatever somebody works with stays in front, and hears of the keys. This comes before the button is down.
+        WM_MOUSEACTIVATE => {
+            with(|here| here.pressed = Some(Instant::now()));
+            return Some(LRESULT(MA_NOACTIVATE as isize));
+        }
         WM_MOUSEMOVE => {
             with(|here| {
                 if here.light.1 == 0. {
@@ -669,22 +667,26 @@ fn hear_field(field: HWND, message: u32) -> Option<LRESULT> {
         }
         WM_MOUSELEAVE => {
             with(|here| {
-                here.is_pressed = false;
+                here.pressed = None;
                 here.turn_to(0.);
             });
         }
-        WM_LBUTTONDOWN => drop(with(|here| here.is_pressed = true)),
+        WM_LBUTTONDOWN => drop(with(|here| here.pressed = here.pressed.or(Some(Instant::now())))),
         WM_LBUTTONUP => {
             with(|here| {
-                if mem::take(&mut here.is_pressed)
+                if let Some(pressed) = here.pressed.take()
                     && let Some(place) = place_of(field)
                 {
-                    (here.does)(FieldDeed::Clicked(place));
+                    (here.does)(FieldDeed::Clicked(place, pressed));
                 }
             });
         }
         WM_RBUTTONUP => {
-            let chosen = with(|here| (here.owner, here.menu.clone())).and_then(|(owner, menu)| ask(owner, &menu));
+            let chosen = with(|here| {
+                here.pressed = None;
+                (here.owner, here.menu.clone())
+            })
+            .and_then(|(owner, menu)| ask(owner, &menu));
             if let Some(chosen) = chosen {
                 with(|here| (here.does)(FieldDeed::Chosen(chosen)));
             }
