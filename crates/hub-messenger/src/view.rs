@@ -409,6 +409,8 @@ pub(crate) fn chat<'a>(
                 Body::Text { .. } | Body::Location { .. } | Body::Call { end: CallEnd::Missed, .. } | Body::Unreadable
             )
     };
+    // The same on all devices, also on one that has only now come in. Before it is in, it doesn't know better.
+    let quiet_since = Some(row.state.changed).filter(|changed| *changed != Timestamp::default()).unwrap_or(row.since);
     ChatView {
         id: row.id,
         kind: row.state.kind,
@@ -431,7 +433,7 @@ pub(crate) fn chat<'a>(
         waits_for: (row.hub.as_ref().filter(|hub| hub.is_out_of_reach()))
             .and_then(|hub| names.home_with(hub.keeper))
             .filter(|_| !row.gone),
-        at: messages.last().map_or(row.since, |message| message.at),
+        at: messages.last().map_or(quiet_since, |message| message.at),
         messages: messages.into(),
         forgotten,
         growing: Vec::new(),
