@@ -438,6 +438,15 @@ pub static DEEDS: &[Deed] = &[
         "The model for everything that you do for this person. conversations.change is for only one conversation.",
     ),
     deed(
+        "assistant.effort",
+        "PUT",
+        "/ai/effort",
+        Mine,
+        "{ effort: \"low\" | \"medium\" | \"high\" | \"highest\" | null /* null for the usual effort of each model */ }",
+        "How hard you think about everything that this person says. More takes longer and costs more. conversations.change \
+         is for only one conversation.",
+    ),
+    deed(
         "assistant.autonomy",
         "PUT",
         "/ai/autonomy",
@@ -527,9 +536,27 @@ pub static DEEDS: &[Deed] = &[
         "PATCH",
         "/ai/conversations/{id}",
         Mine,
-        "{ id, title?: string, archived?: boolean, model?: string /* empty for the usual one */ }",
-        "Renames or archives a conversation of the person with the assistant, or takes another model for it. Undo it with \
-         the old values.",
+        "{ id, title?: string, archived?: boolean, model?: string /* empty for the usual one */, effort?: \"low\" | \"medium\" | \
+         \"high\" | \"highest\" | null /* how hard it thinks, null for the usual effort of the model */ }",
+        "Renames or archives a conversation of the person with the assistant, or takes another model or effort for it. Undo \
+         it with the old values.",
+    ),
+    deed(
+        "conversations.helpers",
+        "GET",
+        "/ai/conversations/{id}/helpers",
+        Looks,
+        "{ id }",
+        "The helpers of a conversation: what each one does right now, its model and effort, how long it has worked, and what \
+         that cost in dollars.",
+    ),
+    deed(
+        "conversations.stop",
+        "POST",
+        "/ai/conversations/{id}/stop",
+        Mine,
+        "{ id }",
+        "Stops what the assistant or a helper does in a conversation right now. What it did until then stays.",
     ),
     deed(
         "conversations.delete",

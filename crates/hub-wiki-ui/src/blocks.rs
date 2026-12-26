@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use hub_client::protocol::{
     Audience,
-    wiki::{LinePart, WikiLine, WikiPage},
+    wiki::{LinePart, WikiLine, WikiPage, WikiValueNow},
+    wiki_data::{LiveBlock, fence},
 };
 use uuid::Uuid;
 
@@ -23,6 +24,12 @@ pub enum Target {
     Page(Audience, Uuid),
     /// There is no page with this name yet.
     NewPage(String),
+    /// Something from the databases.
+    Value {
+        asks: String,
+        /// Why it cannot be shown.
+        problem: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +40,8 @@ pub struct Block {
     pub gap: bool,
     /// How large it is, for a heading.
     pub heading: Option<usize>,
+    /// The text of its line if that shows data. It has no words then.
+    pub data: Option<String>,
 }
 
 /// What stands below each other on the page.
@@ -76,12 +85,10 @@ pub fn pieces(page: &WikiPage, numbers: &[u32]) -> (Vec<Piece>, Vec<Target>) {
             continue;
         }
         let mut together = vec![line];
-        let mut is_open = is_fence(line);
         while let Some((_, next)) = lines.next_if(|(_, next)| {
             let is_free = !conflicts.iter().any(|conflict| conflict.contains(&next.number));
-            is_open || (is_free && !next.gap && goes_on(&page.lines[at], next))
+            is_free && !next.gap && goes_on(&page.lines[at], next)
         }) {
-            is_open ^= is_fence(next);
             together.push(next);
         }
         pieces.push(Piece::Block(work.block(&together)));
@@ -107,10 +114,6 @@ fn conflicts(lines: &[WikiLine]) -> Vec<BTreeSet<u32>> {
         all.push(conflict);
     }
     all
-}
-
-fn is_fence(line: &WikiLine) -> bool {
-    line.text.trim_start().starts_with("```")
 }
 
 /// Whether a line belongs to what begins with `first`: another row of the table, or something under the item of a list.
@@ -164,10 +167,13 @@ pub fn heading(text: &str) -> Option<usize> {
 
 impl Work<'_> {
     fn block(&mut self, lines: &[&WikiLine]) -> Block {
-        let is_code = is_fence(lines[0]);
+        let is_code = fence(&lines[0].text).is_some();
+        let data = LiveBlock::read(&lines[0].text).map(|_| lines[0].text.clone());
+        // Its rows say where they are from.
+        let lines_to_read = if data.is_some() { &[] } else { lines };
         let mut markdown = String::new();
         let mut later = String::new();
-        for line in lines {
+        for line in lines_to_read {
             let notes = self.notes(line);
             if is_code {
                 // Nothing in it is a link, and the sources stand under it.
@@ -191,6 +197,7 @@ impl Work<'_> {
             markdown,
             gap: lines[0].gap,
             heading: heading(&lines[0].text),
+            data,
         }
     }
 
@@ -231,6 +238,15 @@ impl Work<'_> {
         for part in self.page.parts(line) {
             match part {
                 LinePart::Text(text) => done += text,
+                LinePart::Value { asks, is } => {
+                    let (words, problem) = match is {
+                        Some(WikiValueNow::Text(now)) => (now.as_str(), None),
+                        Some(WikiValueNow::Problem(problem)) => ("(error)", Some(problem.clone())),
+                        None => ("…", None),
+                    };
+                    done += &format!("[{}]({SCHEME}{})", as_words(words), self.targets.len());
+                    self.targets.push(Target::Value { asks: asks.into(), problem });
+                }
                 LinePart::Link { name, words, to } => {
                     let words = words.replace('[', "\\[").replace(']', "\\]");
                     done += &format!("[{words}]({SCHEME}{})", self.targets.len());
@@ -241,6 +257,17 @@ impl Work<'_> {
         }
         done
     }
+}
+
+/// These words the way they are written in Markdown, where none of them is a sign.
+fn as_words(words: &str) -> String {
+    let is_sign = |letter: char| letter.is_ascii_punctuation() && !matches!(letter, '.' | ',' | ':' | ';' | '%' | '/');
+    let mut written = String::with_capacity(words.len());
+    for letter in words.chars().map(|letter| if letter == '\n' { ' ' } else { letter }) {
+        written.extend(is_sign(letter).then_some('\\'));
+        written.push(letter);
+    }
+    written
 }
 
 /// The text of the page with one of its lines changed. Nothing takes the line away, and `after` puts new ones behind it.
@@ -283,7 +310,7 @@ pub enum Change {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::wiki::{WikiCard, WikiCite, WikiLink, WikiMention};
+    use hub_client::protocol::wiki::{WikiCard, WikiCite, WikiLink, WikiMention, WikiValue};
     use jiff::Timestamp;
 
     use super::*;
@@ -330,6 +357,7 @@ mod tests {
             text: String::new(),
             links: vec![WikiLink { name: "Football".into(), of: Audience::Private, page: Uuid::max() }],
             linked_from: vec![],
+            values: vec![],
         }
     }
 
@@ -355,9 +383,7 @@ mod tests {
             ("| day | what |", &[], None),
             ("|---|---|", &[], None),
             ("| Monday | gym |", &[3], None),
-            ("```", &[], None),
-            ("[[not a link]]", &[2], None),
-            ("```", &[], None),
+            ("```\n[[not a link]]\n```", &[2], None),
         ]);
         let (pieces, targets) = pieces(&page, &[1, 2, 3]);
         assert_eq!(
@@ -387,6 +413,26 @@ mod tests {
         assert_eq!(texts(&pieces), ["[Emma](wiki:0) takes the bus to [Football](wiki:1) with [Leo](wiki:2)\n"]);
         let (home, club) = (Target::Page(Audience::Home, Uuid::nil()), Target::Page(Audience::Private, Uuid::max()));
         assert_eq!(targets, [home.clone(), club, home]);
+    }
+
+    #[test]
+    fn what_comes_from_the_databases_is_told_apart() {
+        let table = "```live\nselect day from services\n```";
+        let mut page = page(&[
+            ("Paid `= sum(paid) from services` on `= max(day) from services`, not `= nothing`", &[], None),
+            (table, &[1], None),
+        ]);
+        let value = |asks: &str, is| WikiValue { asks: asks.into(), is };
+        page.values = vec![
+            value("sum(paid) from services", WikiValueNow::Text("12*50 [kr]".into())),
+            value("nothing", WikiValueNow::Problem("There is no column “nothing”".into())),
+        ];
+        let (pieces, targets) = pieces(&page, &[1]);
+        assert_eq!(texts(&pieces), ["Paid [12\\*50 \\[kr\\]](wiki:0) on […](wiki:1), not [\\(error\\)](wiki:2)\n", ""]);
+        let Target::Value { asks, problem: Some(problem) } = &targets[2] else { panic!("{targets:?}") };
+        assert_eq!((asks.as_str(), problem.as_str()), ("nothing", "There is no column “nothing”"));
+        assert!(matches!(&pieces[1], Piece::Block(block) if block.data.as_deref() == Some(table)));
+        assert!(matches!(&pieces[0], Piece::Block(block) if block.data.is_none()));
     }
 
     #[test]

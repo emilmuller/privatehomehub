@@ -34,6 +34,7 @@ mod space;
 mod start_by_itself;
 mod throttle;
 mod trial;
+mod wiki_data;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -87,7 +88,9 @@ use uuid::Uuid;
 
 pub use config::Config;
 pub use control::stop;
-pub use install::{Installed, install, stop_kept};
+#[cfg(windows)]
+pub use install::wake;
+pub use install::{Installed, Wishes, ensure_administrator, install, stop_kept, uninstall};
 pub use program::{LOG, program};
 pub use restore::restore_here;
 pub use run::{End, run};
@@ -186,7 +189,9 @@ impl Hub {
             setup_link_file: data.join(SETUP_LINK_FILE),
         });
         let setup_link = prepare_setup(&databases, &about).await?;
-        tokio::fs::write(data.join(KEY_FILE), about.key.to_string()).await?;
+        let key = about.key.to_string();
+        tokio::fs::write(data.join(KEY_FILE), &key).await?;
+        hub_service::tell_all(KEY_FILE, &key)?;
 
         let era = hub_backup::era(&data)?;
         let store = hub_backup::open_store(&data).await?;
@@ -419,6 +424,7 @@ impl Hub {
             pretend: config.mail_service.clone(),
         })?;
         wikis.add_topics(Arc::new(mail.clone()));
+        wikis.show_data(Arc::new(wiki_data::OnPages(screens.clone())));
         let posts = Posts::open(hub_posts::Setup {
             pool: databases.posts.clone(),
             home: databases.home.clone(),

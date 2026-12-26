@@ -15,7 +15,7 @@ use hub_client::{
     Error,
     protocol::{
         Audience,
-        wiki::{LinePart, WikiCard, WikiPage, WikiSource, with_notes},
+        wiki::{LinePart, WikiCard, WikiPage, WikiSource, WikiValueNow, with_notes},
     },
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -46,7 +46,7 @@ impl Export<'_> {
         let places = Places::new(&cards, &self.tops().await?, notes);
         for (done, card) in cards.iter().enumerate() {
             self.tell(Part::Wiki, done, cards.len());
-            let page = self.session.wiki_page(card.of, card.id).await?;
+            let page = self.session.wiki_page_as_text(card.of, card.id).await?;
             if let Some(place) = places.of(card.of, card.id) {
                 self.write(to.join(place.path()), markdown(&page, place, &places)).await?;
             }
@@ -239,6 +239,8 @@ fn with_links(page: &WikiPage, line: usize, place: &Place, places: &Places) -> S
             }
             None => words.to_owned(),
         },
+        LinePart::Value { is: Some(WikiValueNow::Text(now)), .. } => now.clone(),
+        LinePart::Value { asks, .. } => format!("`= {asks}`"),
     };
     page.parts(&page.lines[line]).into_iter().map(in_markdown).collect()
 }
@@ -415,6 +417,7 @@ mod tests {
             text: "Leo [^1]\n\n[^1]: Invoice no. 12 (file)\n[^2]: “Ask him”, Emma Berg\n[^3]: boiler.example\n".into(),
             links: vec![WikiLink { name: "Bills".into(), of: Audience::Private, page: BILL }],
             linked_from: vec![],
+            values: vec![],
         };
         let wanted = r#"---
 type: Wiki page

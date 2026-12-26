@@ -27,6 +27,7 @@ mod groups;
 mod guides;
 mod handling;
 mod happenings;
+mod helpers;
 mod hidden;
 mod ideas;
 mod initiative;
