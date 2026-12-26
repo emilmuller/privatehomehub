@@ -1,0 +1,34 @@
+field: 1556 1040 1732 1072
+468-513 Start (StartButton)
+515-735 Search (SearchButton)
+737-781 Task View (TaskViewButton)
+781-825 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+825-869 Microsoft Edge pinned (Appid: MSEdge)
+869-974 Messages - 2 running windows (Window: 0x5d0304)
+974-1093 Contact info - 2 running windows (Window: 0x1b0138)
+1093-1273 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 2 running windows (Window: 0x20176)
+1273-1453 C:\Users\runneradmin\AppData\Local\Programs\PrivateHomeHub\homehub.exe - 2 running windows (Window: 0x4902dc)
+1742-1774 Show Hidden Icons (SystemTrayIcon)
+1774-1802 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1802-1830 Volume No audio device is installed (SystemTrayIcon)
+1830-1908 Clock 5:59 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
+--- with a small window
+12576 1920x48 at 0,1032 [Shell_TrayWnd] 
+7948 416x481 at 1330,8 [GpuiFast::Window] Contact info   <- in front
+7948 996x728 at 924,8 [GpuiFast::Window] Messages
+12576 1920x1032 at 0,0 [ApplicationFrameWindow] 
+12576 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4092 1129x635 at 174,182 [CASCADIA_HOSTING_WINDOW_CLASS] C:\Users\runneradmin\AppData\Local\Programs\PrivateHomeHub\homehub.exe
+4092 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+7948 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+7948 362x172 at 1548,200 [GpuiFast::Window] Weather
+7948 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+7948 362x172 at 1548,564 [GpuiFast::Window] For you
+12576 1920x1080 at 0,0 [Progman] Program Manager
+closed: Messages; Contact info; 
