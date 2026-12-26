@@ -132,7 +132,8 @@ impl AddOns {
             }
             None => None,
         };
-        let site = Site { audience: trial.audience.0, own: &copy, family: &self.0.setup.home };
+        let setup = &self.0.setup;
+        let site = Site { audience: trial.audience.0, own: &copy, family: &setup.home, libraries: &setup.libraries };
         let installed = install(&site, package, &received.home_name, there, &self.viewer(me).await?, me).await?;
         let row: TrialRow = sqlx::query_as(
             "update trials set guest = $2, screen = $3, since = now() where id = $1

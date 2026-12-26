@@ -169,8 +169,9 @@ pub const HOUSE: usize = 9;
 pub const APP: usize = 10;
 pub const HUB: usize = 11;
 pub const ASSISTANT: usize = 12;
+pub const TO_DOS: usize = 13;
 
-pub const PARTS: [Part; 13] = [
+pub const PARTS: [Part; 14] = [
     Part {
         tool: "use_people",
         about: "the people at home, what is good to know about them, contacts and groups",
@@ -199,8 +200,8 @@ pub const PARTS: [Part; 13] = [
     Part { tool: "use_house", about: "the devices in the house and plugins", names: &["house", "plugins"] },
     Part {
         tool: "use_app",
-        about: "the app itself: its pages, feature requests, Home, notices, projects and muted chats",
-        names: &["app", "features", "add_ons", "home", "notices", "projects", "chats"],
+        about: "the app itself: its pages, feature requests, Home, the background, notices, projects and muted chats",
+        names: &["app", "features", "add_ons", "home", "background", "notices", "projects", "chats"],
     },
     Part {
         tool: "use_hub",
@@ -212,6 +213,11 @@ pub const PARTS: [Part; 13] = [
         about: "you: your name, which models you use and what they cost, how much you do without being asked, your \
                 conversations, and websites where you are signed in",
         names: &["assistant", "conversations", "websites"],
+    },
+    Part {
+        tool: "use_to_dos",
+        about: "to-dos that lead back to an email, a letter, an event, a file, a message or anything else in the app",
+        names: &["to_dos"],
     },
 ];
 
@@ -562,9 +568,10 @@ pub static DEEDS: &[Deed] = &[
         "conversations.delete",
         "DELETE",
         "/ai/conversations/{id}",
-        Final,
+        Mine,
         "{ id }",
-        "Deletes a conversation of the person with the assistant for good. What was made in it stays.",
+        "Deletes a conversation of the person with the assistant. What was made in it stays. Undo it with changes.undo \
+         within 30 days.",
     ),
     deed(
         "websites.list",
@@ -712,9 +719,10 @@ pub static DEEDS: &[Deed] = &[
         "projects.remove",
         "DELETE",
         "/ai/projects/{id}",
-        Final,
+        Shared,
         "{ id }",
-        "Deletes a project. Its conversations stay, and so does everything that belongs to it.",
+        "Deletes a project. Its conversations stay, and so does everything that belongs to it. Undo it with changes.undo \
+         within 30 days.",
     ),
     // Calendars
     deed(
@@ -765,7 +773,14 @@ pub static DEEDS: &[Deed] = &[
         "Give all of it as calendars.list shows it, with what should be different. Undo it the same way.",
     )
     .tells(Tells::WhoeverSeesIt("/shares/calendars/{id}")),
-    deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
+    deed(
+        "calendars.delete",
+        "DELETE",
+        "/calendars/{id}",
+        Shared,
+        "{ id }",
+        "With all events in it. Undo it with changes.undo within 30 days. One of an account has to be connected again.",
+    ),
     deed(
         "calendars.of_account",
         "GET",
@@ -880,6 +895,50 @@ pub static DEEDS: &[Deed] = &[
         "{ kind: string, wanted: boolean }",
         "Whether the person wants to hear of a sort of notice at all. Only when they say so.",
     ),
+    // To-dos. The tables behind the page To-do are also there for change_data.
+    deed("to_dos.lists", "GET", "/to-dos/lists", Looks, "", "The lists that the person can add to, and who can see each.")
+        .says_who(),
+    deed(
+        "to_dos.list",
+        "GET",
+        "/to-dos?kind&id",
+        Looks,
+        "{ kind?: \"mail\" | \"paper\" | \"event\" | \"file\" | \"conversation\" | \"chat\" | \"person\", id? }",
+        "Everything on the lists that the person can see, or only what there is to do because of an email conversation, a \
+         letter, an event, a file, a chat between people, a conversation with you or a person.",
+    ),
+    deed(
+        "to_dos.add",
+        "POST",
+        "/to-dos",
+        Shared,
+        "{ list: id, name: \"Pay the invoice\", due?: \"2027-01-14\", notes?: string, who?: id of the person who does it, \
+         source?: { thing: { kind, id } as to_dos.list takes it, title: what people know it by, such as the subject, \
+         audience: \"private\" | \"home\" | the one of a group /* who can open it */ } }",
+        "Adds a task that leads back to its source, and shows it there too. Whoever can't open the source doesn't hear of \
+         it. Undo it with to_dos.remove.",
+    )
+    .tells(Tells::WhoeverSeesIt("/to-dos/lists/{list}")),
+    deed(
+        "to_dos.tick",
+        "POST",
+        "/to-dos/{id}/tick",
+        Shared,
+        "{ id, is_done: boolean }",
+        "Checks a task off, or opens it again.",
+    )
+    .tells(Tells::WhoeverSeesIt("/to-dos/{id}")),
+    deed(
+        "to_dos.judge",
+        "POST",
+        "/to-dos/{id}/judge",
+        Mine,
+        "{ id, is_wrong: boolean }",
+        "Takes a task off the list that the hub found by itself and that is nothing to do, and the hub learns from it. \
+         Undo it with is_wrong: false.",
+    ),
+    deed("to_dos.remove", "DELETE", "/to-dos/{id}", Shared, "{ id }", "Removes a task. Undo it with changes.undo.")
+        .tells(Tells::WhoeverSeesIt("/to-dos/{id}")),
     // Letters
     deed(
         "letters.list",
@@ -1034,9 +1093,9 @@ pub static DEEDS: &[Deed] = &[
         "photos.remove_comment",
         "DELETE",
         "/files/{id}/comments/{comment}",
-        Final,
+        Shared,
         "{ id, comment: id from photos.details }",
-        "Deletes a comment of the person on a photo.",
+        "Deletes a comment of the person on a photo. Undo it with changes.undo within 30 days.",
     ),
     deed(
         "photos.people",
@@ -1164,7 +1223,14 @@ pub static DEEDS: &[Deed] = &[
         "{ id, text?: string, photos?: ids, homes?: ids }",
         "Changes a post of the person. What you give takes the place of what was there.",
     ),
-    deed("posts.remove", "DELETE", "/posts/{id}", Final, "{ id }", "Deletes a post, with all that was said about it."),
+    deed(
+        "posts.remove",
+        "DELETE",
+        "/posts/{id}",
+        Shared,
+        "{ id }",
+        "Deletes a post, with all that was said about it. Undo it with changes.undo within 30 days.",
+    ),
     deed("posts.talk", "GET", "/posts/{id}/talk", Looks, "{ id }", "The comments on a post, and who liked it."),
     deed(
         "posts.comment",
@@ -1178,9 +1244,9 @@ pub static DEEDS: &[Deed] = &[
         "posts.remove_comment",
         "DELETE",
         "/posts/{id}/comments/{comment}",
-        Final,
+        Shared,
         "{ id, comment: id from posts.talk }",
-        "Deletes a comment of the person.",
+        "Deletes a comment of the person. Undo it with changes.undo within 30 days.",
     ),
     deed("posts.heart", "PUT", "/posts/{id}/heart", Shared, "{ id }", "The person likes a post. Undo it with posts.no_heart."),
     deed("posts.no_heart", "DELETE", "/posts/{id}/heart", Shared, "{ id }", "Undo it with posts.heart."),
@@ -1216,9 +1282,30 @@ pub static DEEDS: &[Deed] = &[
         "/photos/home",
         Mine,
         "{ photo: id | null }",
-        "Keeps one photo on the person's Home and in their photo widget. With null the hub chooses another one of the \
-         best every day, as usual. Whether there is a photo at all on Home, or the earth, or neither, is decided with \
-         home.wish for the things `photo` and `earth`.",
+        "Keeps one photo in the person's photo widget. With null the hub chooses another one of the best every day, as \
+         usual. For the picture behind everything on Home, use background.choose.",
+    ),
+    deed(
+        "background.get",
+        "GET",
+        "/background",
+        Looks,
+        "",
+        "The person's background: what is behind Home on a tablet on the wall, what they see when they sign in, and the \
+         wallpaper of their PC if they turned that on there.",
+    ),
+    deed(
+        "background.choose",
+        "PUT",
+        "/background",
+        Mine,
+        "{ kind: \"photo_of_the_day\" } | { kind: \"photo\", id: id of a photo } | { kind: \"scene\", id: \"earth\" | \
+         \"snowy-church\" | \"northern-lights\" | \"winter-forest\" | \"lofoten\" | \"udaipur\" | \"cherry-blossoms\" | \
+         \"beech-forest\" | \"moon\" | \"mars\" }",
+        "Chooses the person's background on all their devices. Something moves in every scene, such as falling snow. The \
+         photo of the day is one of the best photos that everyone at home can see, and another one every day. Anyone in \
+         the room can see it, so ask before you use a private photo. home.wish with the thing `background` hides it \
+         from Home.",
     ),
     deed(
         "home.page",

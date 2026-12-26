@@ -205,15 +205,16 @@ impl Page {
         }
     }
 
+    /// One of the family's goes away for everyone, so that takes a second click.
     pub(crate) fn delete_project(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let assistant = self.assistant.clone();
         let Some(project) = assistant.read(cx).project(id).cloned() else { return };
-        let whose = if project.private { "" } else { " for everyone at home" };
-        let words = format!(
-            "This deletes the project and its instructions{whose}. Its chats move to your other chats, and its files stay \
-             where they are."
-        );
         let act = move |cx: &mut App| assistant.update(cx, |assistant, cx| assistant.remove_project(id, cx));
+        if project.private {
+            return act(cx);
+        }
+        let words = "This deletes the project and its instructions for everyone at home. Its chats move to everyone's \
+                     other chats, and its files stay where they are. You can restore it in Activity for 30 days.";
         Sure::ask(format!("Delete “{}”?", project.name), words, "Delete", "Cancel", act, window, cx);
     }
 

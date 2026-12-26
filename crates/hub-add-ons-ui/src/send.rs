@@ -15,7 +15,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::parts::{code, permissions, saves, trouble};
+use crate::parts::{code, libraries, permissions, saves, trouble};
 
 pub fn send(screen: Uuid, name: &str, window: &mut Window, cx: &mut App) {
     let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Send::new(screen, window, cx));
@@ -147,6 +147,7 @@ impl Render for Send {
             .children(Self::warning(&ready.private))
             .child(permissions(&ready.contents.needs, &style))
             .children(saves(&ready.contents, &style))
+            .children(libraries(&ready.contents, &style))
             .child(code(&ready.contents, &style));
         let can_take_it = to.is_some_and(|to| ready.to.iter().any(|home| home.id == to && home.can_take_it));
         let missing = match (to, can_take_it) {

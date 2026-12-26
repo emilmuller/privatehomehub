@@ -17,6 +17,7 @@ mod facts;
 mod family;
 mod features;
 mod files;
+mod fork;
 mod friends;
 mod groups;
 mod guests;
@@ -71,6 +72,9 @@ struct Arguments {
     /// Start a second home as well, with friends who are connected with this one: kari and nils, with the same password.
     #[arg(long)]
     friends: bool,
+    /// Let these friends run their own version of the hub, with features that the first home does not have.
+    #[arg(long, requires = "friends")]
+    fork: bool,
     /// Write down what everybody sees in the home that is running, or say what is different from what was written down.
     #[arg(long, value_name = "FILE")]
     look: Option<PathBuf>,
@@ -102,7 +106,8 @@ async fn start() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let arguments = Arguments::parse();
-    let Arguments { mut config, look, practice_restore, practice_backup, practice_restore_from, ai, .. } = arguments;
+    let Arguments { mut config, look, fork, practice_restore, practice_backup, practice_restore_from, ai, .. } =
+        arguments;
     let loses_home = practice_restore || practice_backup.is_some();
     let fresh = arguments.fresh || loses_home;
     // What changes by itself in the meantime would look like something that did not come back.
@@ -151,7 +156,7 @@ async fn start() -> anyhow::Result<()> {
         // Such as when somebody has chosen another password meanwhile.
         tracing::warn!("What is new cannot be tried in this home: {error:#}");
     }
-    let friends = if friends { Some(friends::start(&config, hub.address, &data).await?) } else { None };
+    let friends = if friends { Some(friends::start(&config, hub.address, &data, fork).await?) } else { None };
     if let Some(folder) = practice_backup {
         return practice::lose(hub, &data, friends.is_some(), &folder).await;
     }

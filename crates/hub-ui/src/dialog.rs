@@ -90,7 +90,7 @@ impl Global for Waiting {}
 /// Makes a window wait for this dialog until that is closed.
 fn holds_up(window: AnyWindowHandle, cx: &mut Context<DialogWindow>) {
     // The window may be the one that something is being done to.
-    let draw = move |cx: &mut App| cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.refresh())));
+    let draw = move |cx: &mut App| cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.draw_changed())));
     *cx.default_global::<Waiting>().0.entry(window.window_id()).or_default() += 1;
     draw(cx);
     cx.on_release(move |_, cx| {

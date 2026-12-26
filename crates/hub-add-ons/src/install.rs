@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use hub_home::{Asking, Home, Limits};
+use hub_libraries::Libraries;
 use hub_protocol::{
     Audience,
     add_ons::{Area, FORMAT, Package},
@@ -21,6 +22,9 @@ use crate::{AddOnsError, Result, needs, tables};
 
 const MOST_ELEMENTS: usize = 40;
 const MOST_KINDS: usize = 30;
+/// For one page. More than this none needs.
+const MOST_PROGRAMS: usize = 12;
+const MOST_LIBRARIES: usize = 20;
 const LONGEST_NAME: usize = 60;
 const LONGEST_ABOUT: usize = 500;
 /// For one that this hub doesn't have.
@@ -51,6 +55,12 @@ pub fn read(package: &Value) -> Result<Package, String> {
     if package.elements.len() > MOST_ELEMENTS || !package.elements.iter().map(|one| &one.tag).all(is_one) {
         return Err(damaged("Its elements make no sense".into()));
     }
+    let is_list = |list: &Vec<String>| {
+        list.len() <= MOST_LIBRARIES && list.iter().all(|written| hub_libraries::library_name(written).is_some())
+    };
+    if package.libraries.len() > MOST_PROGRAMS || !package.libraries.iter().all(is_list) {
+        return Err(damaged("It uses libraries that can't exist".into()));
+    }
     if package.program.trim().is_empty() || is_element(&package.program) {
         return Err(damaged("It has no page".into()));
     }
@@ -73,6 +83,7 @@ pub struct Site<'a> {
     pub audience: Audience,
     pub own: &'a Home,
     pub family: &'a Home,
+    pub libraries: &'a Libraries,
 }
 
 /// One that is there.
@@ -96,6 +107,9 @@ pub async fn install(
     viewer: &Viewer,
     me: Asking,
 ) -> Result<Installed> {
+    for list in &package.libraries {
+        site.libraries.get_sent(list).await?;
+    }
     let is_new = there.is_none();
     let There { guest, screen } = there.unwrap_or_else(|| There { guest: Uuid::now_v7(), screen: Uuid::now_v7() });
     let before = if is_new { None } else { site.own.guest(guest).await?.map(|(_, limits)| limits) };

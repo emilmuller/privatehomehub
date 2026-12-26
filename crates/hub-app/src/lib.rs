@@ -14,6 +14,7 @@
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers. While it does not, pages go on with what this computer kept of its answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
+//! - [`HomeBackground`] is the picture or the scene that somebody chose for behind it all.
 //! - [`OtherHomes`] are the homes of friends, and what each of them sees.
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
 //! - [`share`] asks who can see something, whatever it is, and [`before_sharing`] lets the assistant have a look at it
@@ -39,6 +40,7 @@ mod ai_sees;
 mod arranged;
 mod ask_files;
 mod audience;
+mod background;
 mod before_sharing;
 mod changed;
 mod doing;
@@ -70,6 +72,7 @@ mod share;
 mod takes;
 mod taskbar;
 pub mod tint;
+mod to_dos;
 mod undo;
 mod visible;
 mod who;
@@ -84,6 +87,7 @@ pub use audience::{
     Circles, audiences, faces, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_picture,
     seen_by_whom, things_for, who_can_see,
 };
+pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
 pub use changed::{change_details, changed_things, told, turn_back};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
@@ -113,7 +117,7 @@ pub use nudge::{
     nudge, nudge_all, nudges, others_watch, reveals, take_back, tell_about, tells_about,
 };
 pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
-pub use own::{copies_of, forget_account, own_folder};
+pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation, your};
@@ -125,16 +129,20 @@ pub use section::{
 pub use share::{ToShare, access_words, hide_shared, share};
 pub use takes::Taker;
 pub use taskbar::{OPEN, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
-pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
+pub use to_dos::{
+    TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, task_line, tick_task,
+};
+pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
 pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to};
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
-    count_window, follow_window, forget_window_set, frame, frame_on, gather, is_home, is_looked_at, is_on_top,
-    is_opening, is_test_copy, keep_windows_for_later, new_tab, next_tab, on_windows_change, open_tab, open_window,
-    open_window_set, own_section, own_window, plain_frame, remember_window, reopen_windows, save_window_set,
-    save_windows, show, show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing,
-    usual_place, when_none_is_left, window_count, window_sets, window_used_last,
+    count_window, desktop_frame, follow_start_window, follow_window, forget_window_set, frame, frame_on, gather,
+    had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy, keep_windows_for_later, known_place,
+    new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame,
+    remember_window, reopen_windows, save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in,
+    stay_on_top, tab_count, tab_to_window, thing, usual_place, when_none_is_left, window_count, window_sets,
+    window_used_last,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};

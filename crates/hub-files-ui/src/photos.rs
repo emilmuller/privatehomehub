@@ -16,9 +16,10 @@ use gpui_kit::{
     div, point, px, size,
 };
 use hub_app::{
-    AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub,
-    can_undo, could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in,
-    offer_access, on_change, online, seen_by, seen_by_icon, share, show, soon, who_can_see, words,
+    AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
+    ToShare, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and,
+    gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show, soon,
+    who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -44,9 +45,9 @@ use uuid::Uuid;
 
 use crate::{
     cover::{portrait, with_missing},
-    files::as_photo,
+    files::{as_photo, source_of_photo},
     library::Library,
-    on_home::{self, show_on_home},
+    on_desktop::{has_widget, show_on_desktop},
     order::{Order, OrderEvent, OrderRow},
     pick,
     pictures::Pictures,
@@ -802,11 +803,12 @@ impl Photos {
         // A video would not hold still behind words, and there is only one place for a photo.
         let is_video = self.shown.iter().flat_map(|shown| shown.iter()).any(|it| it.id == photo && it.video);
         if !is_video && self.chosen.len() <= 1 {
-            let show = move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-                show_on_home(photo, cx);
-            };
-            let (icon, name) = on_home::offer(cx);
-            all.push((Picked::from(name).icon(icon), Box::new(show)));
+            let behind = Picked::from("Set as background").icon(Icon::Named("wallpaper"));
+            all.push((behind, Box::new(move |_, _, cx| HomeBackground::choose_photo(photo, cx))));
+            if has_widget(cx) {
+                let show = Picked::from("Show on desktop").icon(Icon::Named("computer"));
+                all.push((show, Box::new(move |_, _, cx| show_on_desktop(photo, cx))));
+            }
         }
         if let Showing::Album(album) = self.showing {
             let leave: Does = Box::new(move |this, _, cx| {
@@ -822,6 +824,11 @@ impl Photos {
             all.push((Picked::from("Remove from album").icon(Icon::Album), leave));
         }
         all.push((Picked::from("Share").icon(Icon::Named("share")), with_all(Self::share_chosen)));
+        let shown = self.shown.iter().flat_map(|shown| shown.iter()).find(|it| it.id == photo);
+        if let Some(source) = shown.filter(|_| self.chosen.len() <= 1).map(source_of_photo) {
+            let add: Does = Box::new(move |_, window, cx| add_to_do(source.clone(), "", window, cx));
+            all.push((Picked::from("Add to To-do").icon(Icon::Named("chores")), add));
+        }
         if matches!(self.showing, Showing::Apart(_)) {
             let back = Picked::from("Move to main view").icon(Icon::Photos).divided();
             all.push((back, with_all(|this, _, cx| this.sort_chosen(None, cx))));

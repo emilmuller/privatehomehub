@@ -7,14 +7,15 @@ use hub_calendar_ui::{open_event_of, show_day};
 use hub_client::protocol::notices::{Thing, ThingKind};
 use hub_features_ui::open_by_id;
 use hub_files_ui::BACKUPS;
-use hub_mail_ui::{open_draft, show_thread};
+use hub_mail_ui::{open_draft, show_place, show_thread};
+use hub_messages_ui::show_message;
 use hub_weather_ui::WEATHER;
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
 /// Shows it, next to where somebody clicked if it is small.
 pub fn open(thing: &Thing, window: &mut Window, cx: &mut App) {
-    let (id, day) = thing.id_and_day();
+    let (id, day) = thing.id_and_part();
     match (thing.kind, id.parse()) {
         (ThingKind::Event, Ok(event)) => {
             let day = day.and_then(|day| day.parse().ok()).unwrap_or_else(|| ZonedDateTime::now().date());
@@ -38,17 +39,22 @@ pub fn open_from_afar(thing: &Thing, cx: &mut App) {
         })
     });
     if !matches!(opened, Some(Ok(()))) {
-        let day = thing.id_and_day().1.and_then(|day| day.parse().ok());
+        let day = thing.id_and_part().1.and_then(|day| day.parse().ok());
         show_day(day.unwrap_or_else(|| ZonedDateTime::now().date()), cx);
     }
 }
 
 /// Shows what has a window of its own.
 fn open_window(thing: &Thing, cx: &mut App) {
-    let (id, _) = thing.id_and_day();
+    let (id, part) = thing.id_and_part();
     match (thing.kind, id.parse().ok()) {
         (ThingKind::Paper, Some(paper)) => open_paper(paper, cx),
         (ThingKind::Mail, Some(thread)) => show_thread(thread, cx),
+        (ThingKind::MailList, _) => {
+            if let Ok(place) = serde_json::from_value(serde_json::json!({ "in": id })) {
+                show_place(place, cx);
+            }
+        }
         (ThingKind::Draft, Some(draft)) => open_draft(draft, cx),
         (ThingKind::Screen, Some(screen)) => go_to_screen(screen, cx),
         (ThingKind::Day, _) => {
@@ -64,10 +70,15 @@ fn open_window(thing: &Thing, cx: &mut App) {
         (ThingKind::FeatureRequest, _) => go_to_part("customize", "Feature requests", cx),
         (ThingKind::AddOn, _) => go_to_part("customize", hub_add_ons_ui::PLACE, cx),
         (ThingKind::Contacts, _) => go_to_part("people", "Contacts", cx),
+        (ThingKind::Wiki, _) if id.is_empty() => go_to("wiki", cx),
+        (ThingKind::Wiki, _) => show_key(&format!("wiki:page/{id}"), cx),
         (ThingKind::File, _) => show_key(&format!("photos:{id}"), cx),
         (ThingKind::Person, _) => show_key(&format!("people:{id}"), cx),
         (ThingKind::Post, _) => show_key(&format!("posts:{id}"), cx),
         (ThingKind::Chat, _) => show_key(&format!("{}:{id}", hub_chat_ui::ASSISTANT.id), cx),
+        (ThingKind::Conversation, Some(chat)) if part.is_some() => {
+            show_message(chat, part.and_then(|message| message.parse().ok()), cx);
+        }
         (ThingKind::Conversation, _) => show_key(&format!("{}:{id}", hub_messages_ui::MESSAGES.id), cx),
         _ => {}
     }

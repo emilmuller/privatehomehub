@@ -4,6 +4,7 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
+use hub_libraries::LibraryError;
 use hub_protocol::add_ons::{AddAddOn, AddOns as Overview, Added, Review, SendAddOn, Sendable, Trial};
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use uuid::Uuid;
@@ -37,7 +38,13 @@ impl From<AddOnsError> for ApiError {
             AddOnsError::Home(error) => error.into(),
             AddOnsError::Homes(error) => error.into(),
             AddOnsError::Features(error) => error.into(),
-            AddOnsError::Database(error) => error.into(),
+            AddOnsError::Library(LibraryError::Offline(_)) => {
+                Self::refused("Couldn't download the libraries of this add-on. Check the hub's internet connection")
+            }
+            AddOnsError::Library(LibraryError::Database(error)) | AddOnsError::Database(error) => error.into(),
+            AddOnsError::Library(error) => {
+                Self::refused(format!("The libraries of this add-on can't be used. {error}"))
+            }
         }
     }
 }

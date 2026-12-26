@@ -293,7 +293,6 @@ impl Quick {
     fn understood(&self, draft: &EventDraft, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
         let c = &style.colors;
-        let today = ZonedDateTime::now().date();
         let part = |icon: Icon, text: String| {
             div()
                 .flex()
@@ -311,7 +310,7 @@ impl Quick {
         let plan = self.plan();
         let is_event = plan.is_none();
         let when = plan.and_then(|(_, _, touch)| touch.when).unwrap_or_else(|| draft.when.clone());
-        let mut parts = vec![part(Icon::Clock, words::when(&when, today)).into_any_element()];
+        let mut parts = vec![part(Icon::Clock, words::when(&when)).into_any_element()];
         parts.extend(draft.repeats.clone().map(|text| part(Icon::Repeat, text).into_any_element()));
         if is_event && !draft.location.is_empty() {
             parts.push(part(Icon::Place, draft.location.clone()).into_any_element());

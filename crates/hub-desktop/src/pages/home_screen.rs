@@ -162,7 +162,7 @@ fn looks(kind: HomeKind) -> (Icon, &'static str) {
         HomeKind::House => (Icon::Home, "Lights, doors and temperature"),
         HomeKind::Wall => (Icon::Named("pin"), "Notes for everyone at home"),
         HomeKind::Photo => (Icon::Photos, "One of your best photos"),
-        HomeKind::Earth => (Icon::Globe, "The Earth from space, as it looks right now"),
+        HomeKind::Background => (Icon::Named("wallpaper"), "What you chose in Background"),
         HomeKind::SetUp => (Icon::Settings, "Suggestions for setting up your hub"),
         HomeKind::Screen => (Icon::Assistant, "Made by the assistant"),
         HomeKind::Notice | HomeKind::Other => (Icon::Assistant, ""),

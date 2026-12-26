@@ -73,7 +73,9 @@ impl Live {
             Event::Keep(value) => self.keep(&runner, value.clone(), cx),
             Event::Act { number, act, values, by_hand, window } => {
                 let number = *number;
-                if !by_hand && self.concerns_somebody(act) {
+                // What is in a file could be on its way to somebody else.
+                let has_files = runner.read(cx).has_files() && !matches!(act, Act::Set { .. });
+                if !by_hand && (has_files || self.concerns_somebody(act)) {
                     let why = "This only works right after a click or a key press".to_owned();
                     return runner.read(cx).done(number, false, Some(why));
                 }

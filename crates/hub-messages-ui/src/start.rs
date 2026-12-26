@@ -29,10 +29,12 @@ use crate::{
 
 /// What the AI does in a chat, in words everybody understands.
 const WITH_AI: &str = "It can read this chat on your hub, replies when it can help, and remembers what's worth keeping \
-     for the people in it. Everyone can see and delete what it remembers.";
+     for the people in it. Everyone can see and delete what it remembers. If someone has something to do, it goes on \
+     their own list in To-do, where only they can see it.";
 const WITH_AI_IN_A_GROUP: &str = "It can read this chat on your hub, and replies when it can help. It can use and add \
      to the group's events, files and wiki pages, and remembers what's worth keeping. Everyone in the group can see and \
-     delete what it remembers.";
+     delete what it remembers. If someone has something to do, it goes on their own list in To-do, where only they can \
+     see it.";
 const WITHOUT_AI: &str = "Only the people in the chat can read the messages.";
 
 const MEETING: &str = "Meeting";

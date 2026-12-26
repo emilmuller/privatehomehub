@@ -42,6 +42,9 @@ pub fn contents(package: &Package) -> Contents {
         needs: package.needs.clone(),
         tables: tables.collect(),
         kinds: package.kinds.iter().map(|kind| words(kind)).collect(),
+        libraries: Vec::from_iter::<BTreeSet<_>>(
+            package.libraries.iter().flatten().filter_map(|written| hub_libraries::library_name(written)).collect(),
+        ),
         program: std::iter::once(package.program.clone()).chain(elements).collect(),
     }
 }
@@ -55,6 +58,7 @@ pub fn unreadable(arrived: &Arrived, package: &Value) -> Contents {
         needs: vec![],
         tables: vec![],
         kinds: vec![],
+        libraries: vec![],
         program: package["program"].as_str().unwrap_or_default().to_owned(),
     }
 }
@@ -163,6 +167,7 @@ impl AddOns {
             tables,
             kinds: Vec::from_iter::<BTreeSet<String>>(kinds),
             needs,
+            libraries: self.0.setup.libraries.used_in(&code).await?,
         };
         if serde_json::to_vec(&package).is_ok_and(|all| all.len() > LARGEST_PACKAGE) {
             return refuse("This page is too large to be sent to another home");

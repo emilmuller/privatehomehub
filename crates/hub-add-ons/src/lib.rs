@@ -7,6 +7,9 @@
 //! into the database as a guest, see [`hub_home::Limits`]. So a page from another home gets to what the person has seen in
 //! the list and said yes to, whatever its program says or tries.
 //!
+//! **Libraries** that its programs import from npm go along as names. The hub gets them from npm itself, once somebody tries
+//! the page or adds it.
+//!
 //! **Trying it out** happens in a copy of the database ([`trial`]). Nothing there is real, and one click removes all of it.
 //!
 //! This keeps its own database, because what is in there was written by others, and the assistant reads all that is in the
@@ -27,6 +30,7 @@ use futures::future::BoxFuture;
 use hub_features::{Features, FeaturesError};
 use hub_home::{Asking, Home, HomeError, Limits, PrivateHome, PrivateHomes, RestorePoints};
 use hub_homes::{Homes, HomesError};
+use hub_libraries::{Libraries, LibraryError};
 use hub_live::{Live, To};
 use hub_protocol::{
     Audience,
@@ -60,6 +64,8 @@ pub enum AddOnsError {
     Homes(#[from] HomesError),
     #[error(transparent)]
     Features(#[from] FeaturesError),
+    #[error("a library could not be downloaded: {0}")]
+    Library(#[from] LibraryError),
     #[error("the database failed")]
     Database(#[from] sqlx::Error),
 }
@@ -76,6 +82,7 @@ pub struct Setup {
     pub private: PrivateHomes,
     pub homes: Homes,
     pub screens: Screens,
+    pub libraries: Libraries,
     pub features: Features,
     pub live: Live,
     pub is_owner: Box<IsOwner>,
@@ -303,7 +310,7 @@ impl AddOns {
         let target = self.target(me, audience).await?;
         let there = self.there(me, &received, audience).await?;
         let (own, family) = (&target.place.home, &self.0.setup.home);
-        let site = Site { audience, own, family };
+        let site = Site { audience, own, family, libraries: &self.0.setup.libraries };
         let installed = install(&site, &package, &received.home_name, there, &self.viewer(me).await?, me).await?;
         sqlx::query(
             "insert into added (guest, home, home_name, package_id, package, owner, screen, version, by_person)

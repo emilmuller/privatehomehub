@@ -20,6 +20,7 @@ mod guest;
 mod handed;
 mod heal;
 mod homes;
+mod libraries;
 mod moving;
 mod noticing;
 mod on_calendar;
@@ -42,6 +43,7 @@ pub use guest::{Brought, FromElsewhere, Guest, bring, welcome};
 pub use heal::{Broken, OnPage, Watch};
 pub use homes::{SeenPage, between_homes};
 pub use hub_design::{is_icon, no_icon};
+pub use libraries::bring_libraries;
 pub use on_page::{Asked, PageFor};
 pub use outline::outline;
 pub use routes::router;
@@ -57,6 +59,7 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use futures::future::try_join_all;
 use hub_home::{Asking, Home, HomeError, PrivateHomes};
 use hub_homes::{Homes, HomesError};
+use hub_libraries::Libraries;
 use hub_live::Live;
 use hub_plugins::Plugins;
 use hub_protocol::{
@@ -83,6 +86,9 @@ pub const PARTS: &str = include_str!("parts.md");
 
 /// How a program designs something of its own, for the AI.
 pub const DESIGNING: &str = include_str!("designing.md");
+
+/// How it writes one that runs on the device, for the AI.
+pub const PROGRAMMING: &str = include_str!("programs.md");
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {
@@ -288,6 +294,7 @@ pub struct Screens {
     plugins: Plugins,
     homes: Homes,
     live: Live,
+    libraries: Libraries,
     personal: Arc<OnceLock<Arc<dyn Personal>>>,
     trials: Arc<OnceLock<Arc<dyn Trials>>>,
 }
@@ -327,8 +334,15 @@ impl Kept {
 }
 
 impl Screens {
-    pub fn new(family: Home, private: PrivateHomes, plugins: Plugins, homes: Homes, live: Live) -> Self {
-        Self { family, private, plugins, homes, live, personal: Arc::default(), trials: Arc::default() }
+    pub fn new(
+        family: Home,
+        private: PrivateHomes,
+        plugins: Plugins,
+        homes: Homes,
+        live: Live,
+        libraries: Libraries,
+    ) -> Self {
+        Self { family, private, plugins, homes, live, libraries, personal: Arc::default(), trials: Arc::default() }
     }
 
     /// Where the pages are that somebody tries out. For when the hub starts.
@@ -472,6 +486,7 @@ impl Screens {
     async fn touched(&self, asking: Asking, id: Uuid, touch: Touch) -> Result<Look, ScreenError> {
         let viewer = self.viewer(asking, touch.time_zone.as_deref()).await?;
         let kept = match self.find(asking, id).await {
+            // The other home has said where the libraries are.
             Err(ScreenError::NotFound) => return self.visit(asking, id, touch).await,
             found => found?,
         };
@@ -519,6 +534,7 @@ impl Screens {
         if ran.asks {
             look.may_share = self.may_share(asking, row).await;
         }
+        bring_libraries(&self.libraries, &mut look).await;
         Ok(look)
     }
 

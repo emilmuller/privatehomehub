@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     add, build_own, decline, is_added,
-    parts::{code, line, part, permissions, saves, trouble},
+    parts::{code, libraries, line, part, permissions, saves, trouble},
     trying,
 };
 
@@ -202,7 +202,9 @@ impl Render for View {
             .child(Self::head(&arrived, &style))
             .children(Self::notices(&review))
             .when(works, |this| {
-                this.child(permissions(&review.contents.needs, &style)).children(saves(&review.contents, &style))
+                this.child(permissions(&review.contents.needs, &style))
+                    .children(saves(&review.contents, &style))
+                    .children(libraries(&review.contents, &style))
             })
             .child(own)
             .when(works, |this| this.child(self.who(&arrived, &style, cx)))

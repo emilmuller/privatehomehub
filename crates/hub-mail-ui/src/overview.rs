@@ -6,8 +6,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, EventEmitter, Role, SharedString, Window, div, px};
 use hub_app::{
-    Account, HomeAssistant, Loaded, failure, on_change, online, online_aside,
-    words::{many, short_time},
+    Account, HomeAssistant, Loaded, color_of_due, failure, on_change, online, online_aside,
+    words::{due, many, short_time},
 };
 use hub_client::protocol::{
     contacts::{CONTACTS, KNOWN},
@@ -18,6 +18,7 @@ use hub_client::protocol::{
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Field, Icon, Kind, Scrolls, StyledText, Tick, motion::Appears, smooth, to_go_to,
 };
+use hub_views::mail;
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -26,7 +27,7 @@ use crate::{
     ideas::ideas,
     invitation::{self, Deed, Shown, Size},
     post::Post,
-    who, words,
+    who,
 };
 
 const WIDEST: f32 = 720.;
@@ -59,18 +60,6 @@ pub enum Go {
 }
 
 impl EventEmitter<Go> for Overview {}
-
-/// The lines as they are now, and in between those that just went.
-fn with_closing(new: Vec<OverviewLine>, old: &[OverviewLine]) -> (Vec<OverviewLine>, HashSet<Uuid>) {
-    let stay: HashSet<Uuid> = new.iter().map(|one| one.line.id).collect();
-    let mut lines = new;
-    let mut closing = HashSet::new();
-    for (index, one) in old.iter().enumerate().filter(|(_, one)| !stay.contains(&one.line.id)) {
-        lines.insert(index.min(lines.len()), one.clone());
-        closing.insert(one.line.id);
-    }
-    (lines, closing)
-}
 
 impl Overview {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -121,7 +110,7 @@ impl Overview {
         if let Some(old) = self.found.ready() {
             // A second answer may come while they still close, so these go now.
             let old: Vec<_> = old.to_do.iter().filter(|one| !self.closing.contains(&one.line.id)).cloned().collect();
-            (found.to_do, self.closing) = with_closing(found.to_do, &old);
+            (found.to_do, self.closing) = mail::with_closing(found.to_do, &old);
         }
         self.found = Loaded::Ready(found);
         if self.closing.is_empty() {
@@ -205,7 +194,7 @@ impl Overview {
             .role(Role::Button)
             .aria_label(shown.invitation.details.title.clone())
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Go::Open(id))))
-            .child(invitation::invitation(&shown, on, cx));
+            .child(invitation::card(&shown, on, cx));
         Some(line.into_any_element())
     }
 
@@ -230,22 +219,22 @@ impl Overview {
         let id = line.id;
         let is_ticked = self.ticked.contains(&id);
         let mine = self.post.read(cx).addresses();
-        let who = words::people(&line.people, &mine);
+        let who = mail::people(&line.people, &mine);
         // What to do, what that is about, until when, and what a tick means.
         let (title, about, due, done) = match (line.to_do.as_ref().filter(|to_do| !to_do.is_done), &line.reminder) {
             (Some(to_do), _) => {
-                let due = to_do.due.map(|due| {
-                    let (said, urgency) = words::due(due, now.date());
-                    div().flex_none().text_color(urgency.color(c)).child(said)
+                let due = to_do.due.map(|day| {
+                    let (said, urgency) = due(day, now.date());
+                    div().flex_none().text_color(color_of_due(urgency, c)).child(said)
                 });
-                let about = format!("{who} · {}", words::subject(&line.subject));
+                let about = format!("{who} · {}", mail::subject(&line.subject));
                 (to_do.text.clone(), about, due, Change::Done(true))
             }
             (None, Some(reminder)) => {
-                let others: Vec<_> = line.people.iter().filter(|one| !words::is_mine(one, &mine)).cloned().collect();
-                let about = reminder.why.clone().unwrap_or_else(|| words::subject(&line.subject).to_string());
-                let sent = div().flex_none().child(words::sent(reminder, now.date()));
-                let title = format!("Follow up with {}", words::people(&others, &mine));
+                let others: Vec<_> = line.people.iter().filter(|one| !mail::is_mine(one, &mine)).cloned().collect();
+                let about = reminder.why.clone().unwrap_or_else(|| mail::subject(&line.subject));
+                let sent = div().flex_none().child(mail::sent(reminder, now));
+                let title = format!("Follow up with {}", mail::people(&others, &mine));
                 (title, about, Some(sent), Change::Remind(None))
             }
             (None, None) => return None,
@@ -296,10 +285,10 @@ impl Overview {
         let style = cx.style();
         let c = &style.colors;
         let mine = self.post.read(cx).addresses();
-        let who = words::people(&line.people, &mine);
+        let who = mail::people(&line.people, &mine);
         let face = line.people.last().map(|party| who::avatar(party, px(32.)));
         let id = line.id;
-        let gist = line.gist.clone().unwrap_or_else(|| words::subject(&line.subject).to_string());
+        let gist = line.gist.clone().unwrap_or_else(|| mail::subject(&line.subject));
         let row = div()
             .id(SharedString::from(format!("new-{id}")))
             .role(Role::Button)
@@ -373,7 +362,7 @@ impl Overview {
             !self.closing.contains(id) && !self.ticked.contains(id)
         });
         let (open, new) = (open.count(), found.news.len());
-        let (title, more) = words::overview(open, new);
+        let (title, more) = mail::overview(open, new);
         let card = || div().rounded(style.metrics.card_radius).bg(c.card).overflow_hidden();
         let part = |title: &'static str| div().pl(px(4.)).pt(px(8.)).text_strong(&style).child(title);
         let mut lines = Vec::new();
@@ -444,30 +433,5 @@ impl Render for Overview {
             Loaded::Ready(found) => self.all(&found.clone(), cx),
             waiting => waiting.show(cx, |_| div().into_any_element()),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn line(id: u128) -> OverviewLine {
-        let line = serde_json::json!({
-            "id": Uuid::from_u128(id), "mailbox": Uuid::nil(), "subject": "", "beginning": "", "people": [],
-            "at": "2027-01-12T10:00:00Z", "mails": 1, "unread": true, "flagged": false, "is_answered": false,
-            "to_answer": true, "has_files": false, "kind": "for_you", "to_remember": false,
-        });
-        OverviewLine { line: serde_json::from_value(line).unwrap(), replies: vec![], invitation: None }
-    }
-
-    fn ids(lines: &[OverviewLine]) -> Vec<u128> {
-        lines.iter().map(|one| one.line.id.as_u128()).collect()
-    }
-
-    #[test]
-    fn what_goes_closes_where_it_was() {
-        let (lines, closing) = with_closing(vec![line(1), line(3), line(4)], &[line(1), line(2), line(3)]);
-        assert_eq!(ids(&lines), [1, 2, 3, 4]);
-        assert_eq!(closing, HashSet::from([Uuid::from_u128(2)]));
     }
 }

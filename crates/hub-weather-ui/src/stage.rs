@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::weather::{Forecast, More, Warning, WeatherHour};
 use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, takes_steps, tools_height};
+use hub_views::weather;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
@@ -315,7 +316,7 @@ impl Stage {
         let (now, zone) = (Timestamp::now(), &self.zone);
         let today = zone.to_datetime(now).date();
         if self.time.is_now() {
-            let clock = words::clock(now, zone);
+            let clock = words::clock(zone).time(now);
             let is_elsewhere = zone.to_offset(now) != TimeZone::system().to_offset(now);
             return if is_elsewhere { format!("Now, {clock} local time") } else { format!("Now, {clock}") };
         }
@@ -327,8 +328,8 @@ impl Stage {
             _ => day.strftime("%A %-d %B").to_string(),
         };
         let clock = match hour.hours {
-            1 => words::clock(hour.from, zone),
-            _ => format!("{} to {}", words::clock(hour.from, zone), words::clock(hour.until(), zone)),
+            1 => words::clock(zone).time(hour.from),
+            _ => format!("{} to {}", words::clock(zone).time(hour.from), words::clock(zone).time(hour.until())),
         };
         format!("{day}, {clock}")
     }
@@ -338,8 +339,8 @@ impl Stage {
         let hour = &self.track.step(aim)?.hour;
         let (now, is_now, more) = (Timestamp::now(), self.time.is_now(), &self.track.more);
         let about = self.forecast.as_ref().filter(|_| is_now).map(|forecast| {
-            let coming = words::coming(forecast, now, &self.zone);
-            let lights = words::lights(forecast, self.place, now, &self.zone);
+            let coming = weather::coming(forecast, now, words::clock(&self.zone));
+            let lights = weather::lights_tonight(forecast, self.place, now, words::clock(&self.zone));
             coming.into_iter().chain(lights).collect::<Vec<_>>().join(" ")
         });
         // At another moment, only those that are in force then.
@@ -449,7 +450,7 @@ impl Stage {
             )
             .child("Forecast from")
             .child(Link::new("yr", "Yr", |_, _, cx| cx.open_url(YR)))
-            .child(format!("by MET Norway and NRK, updated {}", words::clock(forecast.made_at, zone)));
+            .child(format!("by MET Norway and NRK, updated {}", words::clock(zone).time(forecast.made_at)));
         let glass = div()
             .flex_none()
             .mx(ASIDE_GLASS)

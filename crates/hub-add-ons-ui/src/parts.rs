@@ -57,6 +57,12 @@ pub fn saves(contents: &Contents, style: &Style) -> Option<AnyElement> {
     (!lines.is_empty()).then(|| part("Data it saves", div().flex().flex_col().gap(px(6.)).children(lines), style))
 }
 
+/// What the hub downloads for it.
+pub fn libraries(contents: &Contents, style: &Style) -> Option<AnyElement> {
+    let words = format!("{}, downloaded from npm", contents.libraries.join(", "));
+    (!contents.libraries.is_empty()).then(|| part("Libraries", line(Icon::Download, words, style), style))
+}
+
 /// The program, for those who want to read it.
 pub fn code(contents: &Contents, style: &Style) -> AnyElement {
     let code = div()

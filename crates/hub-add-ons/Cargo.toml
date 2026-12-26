@@ -14,6 +14,7 @@ futures.workspace = true
 hub-features.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true
+hub-libraries.workspace = true
 hub-live.workspace = true
 hub-notice.workspace = true
 hub-postgres.workspace = true

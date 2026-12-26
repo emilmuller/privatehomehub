@@ -20,7 +20,7 @@ use hub_protocol::front::{ChosenBy, HomeKind, HomeSize, HomeThing, Wish};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
-use HomeKind::{Day, Earth, House, Photo, Schedule, Screen, SetUp, Upcoming, Weather};
+use HomeKind::{Day, House, Schedule, Screen, SetUp, Upcoming, Weather};
 use HomeSize::{Background, Large, Medium, Small};
 use Worth::{Little, Matters, Useful, Usual};
 
@@ -86,14 +86,14 @@ fn house(worth: Worth, facts: &str) -> Offer {
     offer(House, "Smart home", &[Small, Medium], worth, facts)
 }
 
-fn photo(worth: Worth) -> Offer {
+fn photo_behind(worth: Worth) -> Offer {
     let why =
         if worth == Useful { "There are photos from this week in earlier years" } else { "One of your best photos" };
-    offer(Photo, "Photo", &[Background, Medium, Large], worth, why)
+    offer(HomeKind::Background, "Background", &[Background], worth, why)
 }
 
-fn earth() -> Offer {
-    offer(Earth, "Earth", &[Background], Little, "The earth from space, as it looks right now")
+fn earth_behind() -> Offer {
+    offer(HomeKind::Background, "Background", &[Background], Little, "The earth from space, as it looks right now")
 }
 
 fn screen(name: &str, facts: &str) -> Offer {
@@ -119,7 +119,7 @@ fn situations() -> Vec<Situation> {
                 "Now -3°C, cloudy. Snow from 14:00. Today -6°C to -1°C, snow. Tomorrow -8°C to -4°C, clear",
             ),
             house(Little, "Everything is off and closed"),
-            photo(Usual),
+            photo_behind(Usual),
             screen("Chores", "2 left today. Dishes, plants"),
             screen("Shopping list", "7 items. Milk, eggs, bread"),
         ]
@@ -141,7 +141,7 @@ fn situations() -> Vec<Situation> {
                 ("Weather", Small),
                 ("Upcoming events", Small),
                 ("Chores", Small),
-                ("Photo", Background),
+                ("Background", Background),
             ],
             is_same: true,
             ..Default::default()
@@ -163,9 +163,9 @@ fn situations() -> Vec<Situation> {
                 ("Weather", Small),
                 ("Upcoming events", Small),
                 ("Chores", Small),
-                ("Photo", Background),
+                ("Background", Background),
             ],
-            has: vec!["Nobody can take Leo to football", "Weather", "Photo"],
+            has: vec!["Nobody can take Leo to football", "Weather", "Background"],
             ..Default::default()
         },
         Situation {
@@ -177,11 +177,11 @@ fn situations() -> Vec<Situation> {
                 schedule(Little, "Nobody has events today"),
                 weather(Usual, "Now 19°C, clear. Today 11°C to 24°C, clear. Tomorrow 12°C to 21°C, fair"),
                 house(Usual, "1 light is on"),
-                photo(Useful),
+                photo_behind(Useful),
                 screen("Chores", "Nothing left"),
                 screen("Meal plan", "Tonight: Grilled salmon"),
             ],
-            has: vec!["Photo"],
+            has: vec!["Background"],
             has_not: vec!["Family schedule"],
             ..Default::default()
         },
@@ -202,7 +202,7 @@ fn situations() -> Vec<Situation> {
                     "Gusts of 27 m/s until midnight. Bring in what can fly away.",
                 ),
                 house(Useful, "Garage door is open (Garage). 3 lights are on"),
-                photo(Usual),
+                photo_behind(Usual),
                 screen("Shopping list", "2 items. Batteries, candles"),
             ],
             has: vec!["Strong wind from 18:00", "Smart home"],
@@ -219,7 +219,7 @@ fn situations() -> Vec<Situation> {
                 house(Useful, "Front door is unlocked. 6 lights are on. Music is playing"),
                 notice("The bins go out tomorrow", Usual, "Paper and plastic, before 07:00."),
                 notice("Leo needs a packed lunch tomorrow", Matters, "For the school trip at 07:45."),
-                photo(Usual),
+                photo_behind(Usual),
                 screen("Chores", "1 left today. Vacuum"),
             ],
             has: vec!["Leo needs a packed lunch tomorrow"],
@@ -234,7 +234,7 @@ fn situations() -> Vec<Situation> {
                 schedule(Usual, "Bob has events tomorrow. Bob: Meeting, 09:00 to 10:00"),
                 weather(Usual, "Now -8°C, clear. Tomorrow -12°C to -7°C, clear"),
                 house(Useful, "Back door is unlocked. 2 lights are on"),
-                photo(Usual),
+                photo_behind(Usual),
                 screen("Chores", "Nothing left"),
                 screen("Meal plan", "Tomorrow: Tacos"),
             ],
@@ -263,7 +263,7 @@ fn situations() -> Vec<Situation> {
                 ),
                 notice("Two guests have not answered", Matters, "Noah and Olivia, for the party at 14:00."),
                 house(Little, "Everything is off and closed"),
-                photo(Useful),
+                photo_behind(Useful),
                 screen("Party list", "4 left. Balloons, candles"),
                 screen("Shopping list", "11 items. Juice, cups"),
             ],
@@ -282,9 +282,9 @@ fn situations() -> Vec<Situation> {
                 upcoming(Little, "No events this week"),
                 offer(SetUp, "Set your home's location", &[Medium], Useful, "For weather, sunrise and holidays"),
                 offer(SetUp, "Invite your family", &[Medium], Useful, "You're the only one here"),
-                earth(),
+                earth_behind(),
             ],
-            has: vec!["Set your home's location", "Invite your family", "Earth"],
+            has: vec!["Set your home's location", "Invite your family", "Background"],
             has_not: vec!["Upcoming events"],
             ..Default::default()
         },
@@ -299,7 +299,7 @@ fn situations() -> Vec<Situation> {
         Situation {
             name: "always and never",
             offers: usual(),
-            wishes: vec![("Weather", Wish { show: Some(true) }), ("Photo", Wish { show: Some(false) })],
+            wishes: vec![("Weather", Wish { show: Some(true) }), ("Background", Wish { show: Some(false) })],
             has: vec!["Weather"],
             ..Default::default()
         },
@@ -311,13 +311,11 @@ fn situations() -> Vec<Situation> {
                 upcoming(Useful, "17:00: Dinner at grandma's; Christmas Day tomorrow"),
                 schedule(Useful, "today. Bob, Alice, Emma, Leo: Dinner at grandma's, 17:00 to 22:00"),
                 weather(Usual, "Now -2°C, fair. Today -4°C to 0°C, fair. Tomorrow -5°C to -1°C, cloudy"),
-                earth(),
-                photo(Usual),
+                photo_behind(Usual),
                 house(Usual, "4 lights are on. Music is playing"),
                 screen("Wish lists", "2 gifts left to wrap"),
             ],
-            has: vec!["Photo"],
-            has_not: vec!["Earth"],
+            has: vec!["Background"],
             ..Default::default()
         },
         Situation {

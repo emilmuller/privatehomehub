@@ -2,7 +2,9 @@
 //! conversations: a click opens one, keys go through them, and several can be picked at once.
 
 use super::{list::nothing, *};
-use crate::{leaving, when};
+use crate::leaving;
+use hub_app::moments;
+use hub_views::{mail, moments::to_send};
 
 /// What a menu offers for one of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +106,7 @@ impl MailPage {
             return;
         }
         let opened = self.opened(cx);
-        let next = opened.filter(|id| ids.contains(id)).map(|_| next_of(&self.listed(cx), &ids));
+        let next = opened.filter(|id| ids.contains(id)).map(|_| mail::next_of(&self.listed(cx), &ids));
         if next.is_some() {
             // Otherwise it would save what is deleted.
             let answer = self.open.as_ref().and_then(|open| open.read(cx).answer.clone());
@@ -261,23 +263,23 @@ impl MailPage {
                     .px(px(28.))
                     .pt(px(4.))
                     .pb(px(40.))
-                    .child(div().text_title(&style).child(words::subject(&draft.content.subject)))
+                    .child(div().text_title(&style).child(mail::subject(&draft.content.subject)))
                     .child(leaving::card(draft, act, cx)),
             )
             .into_any_element()
     }
 
     fn reschedule(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let now = when::now();
-        let moments = when::to_send(now);
-        let options = when::options("Send later", &moments, now);
+        let now = moments::now();
+        let moments = to_send(now);
+        let options = moments::options("Send later", &moments, now);
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let this = this.clone();
             let then = move |at, _: &mut Window, cx: &mut App| {
                 let _ = this.update(cx, |this, cx| this.send_scheduled(id, Some(at), cx));
             };
-            when::picked(&moments, index, "Send later", "Schedule", then, window, cx);
+            moments::picked(&moments, index, "Send later", "Schedule", then, window, cx);
         };
         open_menu(window.mouse_position(), options, pick, window, cx);
     }
@@ -331,26 +333,5 @@ impl MailPage {
             }
         })
         .detach();
-    }
-}
-
-/// What to show once these are gone from a list: the one behind them, or the one before.
-pub(super) fn next_of(listed: &[Uuid], gone: &[Uuid]) -> Option<Uuid> {
-    let at = listed.iter().position(|id| gone.contains(id))?;
-    let stays = |id: &&Uuid| !gone.contains(id);
-    listed[at..].iter().find(stays).or(listed[..at].iter().rfind(stays)).copied()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn after_deleting_somebody_sees_the_next_one() {
-        let all: Vec<Uuid> = (1..=4).map(Uuid::from_u128).collect();
-        assert_eq!(next_of(&all, &all[1..2]), Some(all[2]));
-        assert_eq!(next_of(&all, &all[1..]), Some(all[0]), "there is none behind them");
-        assert_eq!(next_of(&all, &[all[0], all[2]]), Some(all[1]));
-        assert_eq!(next_of(&all, &all), None);
     }
 }

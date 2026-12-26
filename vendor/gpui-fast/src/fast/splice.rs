@@ -216,6 +216,8 @@ enum GapLayout {
 pub(crate) struct Splice {
     previous: usize,
     entity_updates: u64,
+    /// The same for globals: what changed before it was found out which nested views have to be built again.
+    global_changes: u64,
     kept_states: Rc<[StateRead]>,
     reads: Option<StateReadSpan>,
     gaps: Vec<Gap>,
@@ -423,6 +425,7 @@ impl Window {
         // Capture before rebuilding gaps; changes made while they render must
         // still invalidate the ancestor's aggregate on the next frame.
         let entity_updates = cx.entities.access_log.update_generation();
+        let global_changes = cx.global_generation();
         let writes_before = cx.entities.write_generation();
         let previous_layout = layout.clone();
         let engine = self.layout_engine.as_mut().unwrap();
@@ -508,6 +511,7 @@ impl Window {
         Some(Splice {
             previous,
             entity_updates,
+            global_changes,
             kept_states,
             reads: cx.state_reads_since(start),
             gaps: built,
@@ -584,6 +588,7 @@ impl Window {
         }
 
         let entity_updates = cx.entities.access_log.update_generation();
+        let global_changes = cx.global_generation();
         let kept_states = cx.states_outside_gaps(
             &record.dependencies.states,
             gaps.iter().map(|&gap| &records[gap].dependencies),
@@ -602,6 +607,7 @@ impl Window {
         Some(Splice {
             previous,
             entity_updates,
+            global_changes,
             kept_states,
             reads: cx.state_reads_since(start),
             gaps,
@@ -1042,6 +1048,7 @@ impl Window {
             offset_readers,
             layout,
             entity_updates,
+            global_changes,
             layout_writes,
             ..
         } = splice;
@@ -1194,6 +1201,7 @@ impl Window {
         dependencies.states = kept_states;
         // Advance only the aggregate; each view keeps its own read checkpoint.
         dependencies.updates = entity_updates;
+        dependencies.generation = global_changes;
         for gap in &gaps {
             let gap_id = &self.rendered_frame.retained.records[gap.record].id;
             if let Some(&gap_index) = target.by_id.get(gap_id) {

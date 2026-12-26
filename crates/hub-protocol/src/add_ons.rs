@@ -44,6 +44,9 @@ pub struct Package {
     /// What it uses that is not its own.
     #[serde(default)]
     pub needs: Vec<Need>,
+    /// What its programs import from npm, such as `three`, one list for each of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub libraries: Vec<Vec<String>>,
 }
 
 /// An element that a page uses, such as `<boarding-pass>`.
@@ -195,6 +198,9 @@ pub struct Contents {
     pub tables: Vec<TableWords>,
     /// What else it saves, such as plants.
     pub kinds: Vec<String>,
+    /// The libraries that it comes with, such as `three`. The hub gets them from npm when somebody tries or adds it.
+    #[serde(default)]
+    pub libraries: Vec<String>,
     /// The code, for those who want to read it.
     pub program: String,
 }
