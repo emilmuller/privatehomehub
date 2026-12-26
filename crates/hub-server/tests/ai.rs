@@ -7007,7 +7007,6 @@ async fn it_looks_at_photos_to_organize_them() {
     let (emil, anna) = family(&hub).await;
     let party = afternoon(&emil, "20260314", Audience::Home).await;
     let boxes = afternoon(&emil, "20260410", Audience::Home).await;
-    let secret = afternoon(&anna, "20260501", Audience::Private).await;
 
     fn pictures(seen: &Seen) -> usize {
         let parts = seen.messages().iter().filter_map(|message| message["content"].as_array()).flatten();
@@ -7041,6 +7040,8 @@ async fn it_looks_at_photos_to_organize_them() {
     emil.ai().change_settings(&settings).await.unwrap();
     let choice = ChooseForUse { what: AiUse::Photos, model: Some("Other".into()) };
     anna.ai().choose_for_use(&choice).await.unwrap();
+    // Before that, the one of the home would look at them.
+    let secret = afternoon(&anna, "20260501", Audience::Private).await;
     let asked = |day: &str| -> Vec<Seen> {
         let seen = model.seen.lock().clone().into_iter().map(Seen);
         seen.filter(|seen| !seen.0["tools"].is_null() && seen.last().contains(day)).collect()
