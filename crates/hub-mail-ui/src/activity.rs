@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, Window, div, px};
 use hub_app::{
     Account, HomeAssistant, Loaded, failure, on_change, online,
     words::{capital, day_name},
@@ -274,14 +274,7 @@ impl Activity {
         let has_input = all.iter().any(|entry| matches!(&entry.what, What::Did(deed) if deed.request.is_some()));
         let kept = has_input
             .then(|| div().text_caption(&style).child("Only you can see this. Model input is kept for 30 days."));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(20.))
-            .children(days)
-            .children(kept)
-            .appears("mail-activity")
-            .into_any_element()
+        div().flex().flex_col().gap(px(20.)).children(days).children(kept).appears("mail-activity").into_any_element()
     }
 }
 

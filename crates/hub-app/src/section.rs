@@ -452,6 +452,15 @@ pub const BRING: &str = "bring";
 /// The [`Section::id`] of the page where people decide what the assistant may do, see [`offer_access`].
 pub const ASSISTANT_MAY: &str = "assistant-mind";
 
+/// The [`Section::id`] of the page with everybody, and its [`Part`] that asks whom somebody wants to add.
+pub const PEOPLE: &str = "people";
+pub const INVITE: &str = "Invite";
+
+/// Asks whom to invite. It is the same question wherever somebody begins: someone at home, another home or a guest.
+pub fn invite(cx: &mut App) {
+    go_to_part(PEOPLE, INVITE, cx);
+}
+
 /// Opens another section, from anywhere in the app.
 pub fn go_to(section: &'static str, cx: &mut App) {
     go(Goal::Section(section), None, cx);

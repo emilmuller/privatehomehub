@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Spot, Work, is_helper, open::Opened, sharing, skill::Edit};
+use super::{Failure, Job, Output, Place, Request, Work, is_helper, open::Opened, sharing, skill::Edit};
 use crate::{
     books::Talk,
     projects::{self, ProjectError},

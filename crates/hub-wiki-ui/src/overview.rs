@@ -4,10 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, px};
 use hub_activity_ui::Activity;
-use hub_app::{
-    Account, Loaded, every_minute, failure, online, seen_by, seen_by_icon,
-    words::{ago, many},
-};
+use hub_app::{Account, Loaded, every_minute, failure, online, seen_by};
 use hub_client::protocol::{
     Audience,
     activity::Area,
@@ -21,7 +18,6 @@ use uuid::Uuid;
 
 use crate::{
     reading::Leads,
-    sign::sign,
     subject::{Pages, Subject},
 };
 
@@ -193,7 +189,6 @@ impl Overview {
         });
         rows.collect()
     }
-
 }
 
 /// Who can see something, and the page that it is on.

@@ -1,7 +1,7 @@
 use gpui_kit::SharedString;
 use hub_app::words::{listed, many};
 use hub_client::protocol::mail::{
-    Answer, Change, Doubt, Draft, Fits, FolderRole, Guest, Kind, Mail, Mailbox, Party, Place, Reminder, ToDo,
+    Answer, Change, Doubt, Draft, FolderRole, Guest, Kind, Mail, Mailbox, Party, Place, Reminder, ToDo,
 };
 use hub_ui::Icon;
 use jiff::{civil::Date, tz::TimeZone};
