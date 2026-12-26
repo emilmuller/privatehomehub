@@ -9,7 +9,7 @@ use hub_client::{
     protocol::{
         Audience,
         search::Find,
-        wiki::{NewWikiMemo, SaveWikiPage, WikiPage},
+        wiki::{AppliesTo, NewInstruction, NewWikiMemo, SaveWikiPage, Topic, WikiPage},
     },
 };
 use serde_json::{Value, json};
@@ -232,7 +232,42 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     save(&family.bob, &boiler, text).await?;
     let cabin = page(&family.alice, "Cabin in Geilo").await?;
     let text = format!("{}\n- Bring slippers, the floor in the bathroom is cold.", cabin.text);
-    save(&family.alice, &cabin, text).await
+    save(&family.alice, &cabin, text).await?;
+    for_the_parents(family).await?;
+    for (applies_to, text) in [
+        (AppliesTo::Everything, "Keep answers short, and use bullet points for lists."),
+        (AppliesTo::Everything, "I'm vegetarian. Suggest recipes without meat."),
+        (Topic::mail().into(), "Put bills into the calendar on the day they are due."),
+        (Topic::mail().into(), "Don't notify me about parcels, the app of the carrier does that."),
+    ] {
+        family.bob.instruct(&NewInstruction { of: Audience::Private, applies_to, text: text.into() }).await?;
+    }
+    Ok(())
+}
+
+/// There is a page about Leo for everyone already. This one has what only his parents need to know.
+async fn for_the_parents(family: &Family) -> anyhow::Result<()> {
+    let circles = family.bob.circles().await?;
+    let parents = circles.iter().find(|circle| circle.name.as_deref() == Some("Parents"));
+    let Some(parents) = parents.map(|parents| Audience::Circle(parents.id)) else { return Ok(()) };
+    let page = SaveWikiPage {
+        of: parents,
+        id: None,
+        folder: "Family".into(),
+        name: "Leo Berg".into(),
+        about: "Health and school, for us only".into(),
+        always: false,
+        applies_to: None,
+        private: false,
+        text: "## Health\n- Two puffs of the blue inhaler before judo.\n- Next check of his asthma in March 2027.\n\n\
+               ## School\n- Talks to the school nurse on Thursdays. Ask him about it, he likes to tell."
+            .into(),
+        version: 0,
+        shown: vec![],
+        sources: vec![],
+    };
+    family.alice.save_wiki_page(&page).await?;
+    Ok(())
 }
 
 async fn until_none_is_missing(missing: impl AsyncFn() -> anyhow::Result<Vec<&'static str>>) -> anyhow::Result<()> {

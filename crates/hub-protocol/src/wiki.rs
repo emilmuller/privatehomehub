@@ -390,18 +390,40 @@ pub struct SavedWikiPage {
     pub both: Vec<u32>,
 }
 
-/// An earlier version.
+/// What somebody did to a page. It made this version of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WikiEdit {
     pub of: Audience,
     pub page: Uuid,
+    /// The name of the page now.
     pub name: String,
+    /// The first version is the one with which the page began.
     pub version: u32,
     pub by: Option<String>,
     pub why: String,
     pub at: Timestamp,
     /// The page was removed. Going back to an earlier version restores it.
     pub is_gone: bool,
+    /// What it was called until then, if this gave it another name, and where it was, if this moved it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub former_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub former_folder: Option<String>,
+    /// The first lines that are different since then.
+    #[serde(default)]
+    pub changes: Vec<WikiChange>,
+    /// How many others there are.
+    #[serde(default)]
+    pub more: u32,
+}
+
+/// A line that came, went, or says something else now, as somebody reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
 }
 
 /// Something that the AI kept from a talk.
