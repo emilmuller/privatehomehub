@@ -6,7 +6,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::HomeAssistant;
 use hub_chat_ui::tasks::{ShowChat, Tasks};
 use hub_client::protocol::mail::MAIL;
-use hub_ui::{ActiveStyle, PAGE_WIDTH, Scrolls, Segmented, StyledText, Toolbar, motion::Appears, screen};
+use hub_ui::{PAGE_EDGE, PAGE_WIDTH, Scrolls, Segmented, Toolbar, intro, motion::Appears, screen};
 
 use crate::{access::AllAccess, automatic::Automatic, overview::Overview};
 
@@ -71,10 +71,8 @@ impl Assistant {
 
 impl Render for Assistant {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let about = |words: SharedString, part: AnyElement| {
-            let words = div().text_body(&style).text_color(style.colors.text_secondary).child(words);
-            div().flex().flex_col().gap(px(16.)).child(words).child(part).into_any_element()
+            div().flex().flex_col().gap(px(16.)).child(intro(words, cx)).child(part).into_any_element()
         };
         let tasks = format!(
             "Describe in your own words what {} should do with your mail. Tasks run on your hub, even when your computer \
@@ -117,7 +115,7 @@ impl Render for Assistant {
             .child(div().flex().child(Segmented::of("assistant-parts", names.into(), here, pick)))
             .child(div().child(part).appears(("assistant-part", here)))
             .appears("mail-assistant");
-        let page = div().id("mail-assistant").size_full().scrolls().px(px(28.)).pt(px(6.)).pb(px(36.));
+        let page = div().id("mail-assistant").size_full().scrolls().px(PAGE_EDGE).pt(px(6.)).pb(px(36.));
         screen(Toolbar::new(HomeAssistant::name(cx)).inner(), page.child(content), cx)
     }
 }

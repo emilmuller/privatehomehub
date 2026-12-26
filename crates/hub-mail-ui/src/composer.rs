@@ -430,6 +430,8 @@ impl Composer {
         if self.text.read(cx).value().trim().is_empty() && self.draft.files.is_empty() {
             let session = Account::session(cx);
             online(cx, async move { session.remove_mail_draft(id).await }).detach();
+            // A frame can still hold it when the hub says that the draft is gone, which is no news then.
+            self.let_go();
         } else {
             let (saved, post) = (self.save(cx), self.post.clone());
             cx.spawn(async move |_, cx| {
@@ -457,6 +459,8 @@ impl Composer {
         if self.is_untouched && !self.is_writing && self.draft.files.is_empty() && self.coming.is_empty() {
             let (session, id) = (Account::session(cx), self.draft.id);
             online(cx, async move { session.remove_mail_draft(id).await }).detach();
+            // A frame can still hold it when the hub says that the draft is gone, which is no news then.
+            self.let_go();
         } else {
             self.save(cx).detach();
         }
@@ -634,7 +638,7 @@ impl Composer {
                     .items_center()
                     .gap(px(8.))
                     .py(px(3.))
-                    .child(div().w(px(40.)).text_caption(&style).child("From"))
+                    .child(div().w(px(40.)).text_body(&style).text_color(style.colors.text_secondary).child("From"))
                     .child(Choice::new("from", options, here).width(px(280.)).on_pick(pick)),
                 cx,
             )
