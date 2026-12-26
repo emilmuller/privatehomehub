@@ -17,10 +17,9 @@ use hub_client::{
         Audience, HubLink, Location,
         accounts::NewAccount,
         ai::{
-            AiPart, Answer, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, EntryBody,
-            NewConversation, NewMessage, Preview, WaitsFor,
+            AiPart, Answer, Autonomy, Content, Conversation, ConversationDetails, ConversationKind, ConversationState,
+            EntryBody, NewConversation, NewMessage, Preview, WaitsFor,
         },
-        mail::{MailAccess, MailboxDetails},
         screens::{Look, Part, ShowProgram, Touch},
     },
 };
@@ -218,12 +217,12 @@ impl World {
 
     // Mail
 
-    /// Emil gets a mailbox, and the AI may do this much with it.
-    pub async fn mailbox(&self, access: MailAccess) -> anyhow::Result<Uuid> {
+    /// Emil gets a mailbox, and the AI does this much there by itself.
+    pub async fn mailbox(&self, level: Autonomy) -> anyhow::Result<Uuid> {
         let password = "password".to_owned();
         self.post.add_mailbox(ADDRESS, &password);
         let mailbox = self.emil.add_mailbox(&NewAccount::mailbox(ADDRESS, &password)).await?;
-        self.emil.change_mailbox(mailbox.id, &MailboxDetails { access, ..mailbox.details }).await?;
+        self.emil.ai().choose_level(mailbox.topic(), Some(level)).await?;
         Ok(mailbox.id)
     }
 

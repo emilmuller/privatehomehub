@@ -31,7 +31,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-hub-sky.workspace = true
+hub-sky = { workspace = true, features = ["draw"] }
 tracing-subscriber.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

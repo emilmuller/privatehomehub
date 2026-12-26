@@ -133,7 +133,12 @@ impl Explorer {
             (Deed::Rename, [file, ..]) => self.rename(file, window, cx),
             (Deed::AddToDo, [file, ..]) => {
                 let source = source_of(file.id, file.title(), file.space);
-                add_to_do(source, "", window, cx);
+                // What stands below a picture in a document has no ending.
+                let name = match file.within {
+                    Some(_) => file.title(),
+                    None => split_name(&file.name, file.kind == FileKind::Folder).0,
+                };
+                add_to_do(source, name, window, cx);
             }
             (Deed::Pin | Deed::Unpin, [file, ..]) => {
                 let id = file.id;

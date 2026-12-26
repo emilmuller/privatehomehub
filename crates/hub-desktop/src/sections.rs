@@ -61,8 +61,8 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
             hub_calls_ui::CALL_SETTINGS,
         ],
     ),
-    ("This computer", &[ours::NOTIFICATIONS, ours::QUICK_ADD, ours::FILES_HERE, ours::DEFAULT_APPS]),
-    ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS, hub_chat_ui::COMPUTERS]),
+    ("This computer", &[ours::GENERAL, ours::NOTIFICATIONS, ours::FILES_HERE, ours::DEFAULT_APPS]),
+    ("AI", &[hub_chat_ui::MIND, hub_connectors_ui::CONNECTORS, hub_chat_ui::MODELS, hub_chat_ui::COMPUTERS]),
     (
         "Your hub",
         &[ours::YOUR_HOME, hub_activity_ui::ACTIVITY, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, ours::UPDATES],

@@ -11,7 +11,8 @@ use hub_app::moments;
 use hub_app::{Account, failure, online};
 use hub_client::protocol::mail::{Away, Mailbox};
 use hub_ui::{
-    ActiveStyle, Button, Card, DateField, LongField, Notice, StyledText, Tone, date_state, on_off, smooth, switch,
+    ActiveStyle, Button, DateField, FormGroup, LongField, Notice, StyledText, Tone, date_state, form_block, intro,
+    on_off, smooth, switch,
 };
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use uuid::Uuid;
@@ -48,15 +49,9 @@ impl Replies {
 
 impl Render for Replies {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let words = "Replies to people who write while you're away, at most once every 4 days per person. Newsletters \
                      and notifications never get a reply.";
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
-            .children(self.each.iter().cloned())
+        div().flex().flex_col().gap(px(16.)).child(intro(words, cx)).children(self.each.iter().cloned())
     }
 }
 
@@ -215,7 +210,7 @@ impl Render for Reply {
             None if self.is_on => "Not turned on yet",
             None => "Off",
         };
-        let head = div()
+        let head = form_block()
             .flex()
             .items_center()
             .gap(px(12.))
@@ -229,7 +224,6 @@ impl Render for Reply {
             )
             .child(turn);
         let form = self.is_on.then(|| {
-            let is_empty = self.text.read(cx).value().trim().is_empty();
             let this = cx.weak_entity();
             let known = switch("only-known", "Only reply to people I know", self.only_known, cx, move |on, _, cx| {
                 let _ = this.update(cx, |this, cx| {
@@ -238,37 +232,30 @@ impl Render for Reply {
                     cx.notify();
                 });
             });
+            FormGroup::new()
+                .child(DateField::new(&self.from, "First day"))
+                .child(DateField::new(&self.until, "Last day").optional("Until you turn it off"))
+                .child(LongField::new(&self.text, "Message").height(px(120.)))
+                .child(known)
+        });
+        // There is nothing to save until somebody has changed something.
+        let save = self.is_changed.then(|| {
+            let is_empty = self.text.read(cx).value().trim().is_empty();
             let save = Button::new("save-away", if self.mailbox.away.is_some() { "Save" } else { "Turn on" })
                 .primary()
                 .busy(self.busy)
-                .disabled(!self.is_changed)
                 .needs(is_empty.then_some("Write a reply"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     let away = this.away(cx);
                     this.save(away, window, cx);
                 }));
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(12.))
-                        .child(DateField::new(&self.from, "First day"))
-                        .child(DateField::new(&self.until, "Last day").optional("Until you turn it off")),
-                )
-                .child(LongField::new(&self.text, "Message").height(px(120.)))
-                .child(div().flex().items_center().justify_between().child(known).child(save))
+            div().flex().justify_end().pt(px(12.)).child(save)
         });
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
-        Card::new().child(
-            div()
-                .flex()
-                .flex_col()
-                .child(head)
-                .child(smooth("away-form").children(form.map(|form| div().pt(px(16.)).child(form))))
-                .child(smooth("away-trouble").children(trouble.map(|words| div().pt(px(16.)).child(words)))),
-        )
+        div()
+            .w_full()
+            .child(FormGroup::new().child(head).child(smooth("away-form").children(form)))
+            .child(smooth("away-trouble").children(trouble.map(|words| div().pt(px(12.)).child(words))))
+            .child(smooth("away-save").children(save))
     }
 }

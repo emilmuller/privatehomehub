@@ -56,13 +56,18 @@ pub struct Editor {
 /// What a calendar is called where those of the home, of a group and of one person are in the same list. They can have the
 /// same name, such as To-do.
 pub fn name_in_list(calendar: &Calendar, cx: &App) -> String {
-    match calendar.audience {
-        Audience::Home => calendar.details.name.clone(),
-        Audience::Private => format!("{} (private)", calendar.details.name),
+    name_with_audience(&calendar.details.name, calendar.audience, cx)
+}
+
+/// The same for anything that a calendar is next to.
+pub fn name_with_audience(name: &str, audience: Audience, cx: &App) -> String {
+    match audience {
+        Audience::Home => name.to_owned(),
+        Audience::Private => format!("{name} (private)"),
         space => {
-            let (name, group) = (&calendar.details.name, seen_by(space, cx));
+            let group = seen_by(space, cx);
             // The first calendar of a group is called what the group is called.
-            if *name == *group { name.clone() } else { format!("{name} ({group})") }
+            if *name == *group { name.to_owned() } else { format!("{name} ({group})") }
         }
     }
 }

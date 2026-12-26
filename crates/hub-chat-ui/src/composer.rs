@@ -29,9 +29,14 @@ use hub_ui::{
     motion::{Moves as _, USUAL, ease, mix},
     progress_ring, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
-use hub_views::conversation::{
-    Doing, listening,
-    mention::{find, typed},
+use hub_views::{
+    conversation::{
+        Doing,
+        begin::is_picture,
+        listening,
+        mention::{find, typed},
+    },
+    conversations::{FREEDOMS, freedom_in_words},
 };
 use uuid::Uuid;
 
@@ -403,7 +408,8 @@ impl Composer {
         let file = AttachedFile::on_its_way(&path);
         let (key, name) = (file.key, file.name.clone());
         self.attached.push(Attached::File(file));
-        let answer = online(cx, attached::upload(Account::session(cx), path));
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.attach_file(&path).await });
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             this.update_in(cx, |this, window, cx| {
@@ -482,8 +488,7 @@ impl Composer {
                     }
                 };
                 let known = known.into_iter().filter(|file| file.kind != FileKind::Folder);
-                let (pictures, files): (Vec<_>, Vec<_>) =
-                    known.partition(|file| attached::is_picture(&file.name, file.size));
+                let (pictures, files): (Vec<_>, Vec<_>) = known.partition(|file| is_picture(&file.name, file.size));
                 this.attached
                     .extend(files.into_iter().map(|file| Attached::File(AttachedFile::known(file.id, file.name))));
                 if !pictures.is_empty() {
@@ -707,20 +712,21 @@ impl Composer {
     fn freedom(&self, computer: &Computer, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let has_sandbox = hands::has_sandbox(computer.device_id, cx);
-        let (icon, words, _) = level(computer.freedom, has_sandbox);
+        let (words, _) = freedom_in_words(computer.freedom, has_sandbox);
         if !hands::is_on(computer.device_id, cx) {
             let words = div().pl(px(6.)).text_caption(&style).text_color(style.colors.text_secondary).child(words);
             return words.into_any_element();
         }
-        let options = LEVELS.into_iter().enumerate().map(|(at, freedom)| {
-            let (icon, name, note) = level(freedom, has_sandbox);
-            let one = Picked::from(name).icon(icon).note(note).chosen(freedom == computer.freedom);
+        let options = FREEDOMS.into_iter().enumerate().map(|(at, freedom)| {
+            let (name, note) = freedom_in_words(freedom, has_sandbox);
+            let one = Picked::from(name).icon(icon(freedom)).note(note).chosen(freedom == computer.freedom);
             if at == 0 { one.heading("What the assistant can do without asking") } else { one }
         });
         let this = cx.weak_entity();
-        let trigger = Button::new("freedom", words).icon(icon).kind(Kind::Subtle).small().opens_menu();
+        let trigger =
+            Button::new("freedom", words).icon(icon(computer.freedom)).kind(Kind::Subtle).small().opens_menu();
         menu("freedom-menu", trigger, Anchor::BottomLeft, options.collect(), move |index, _, cx| {
-            let _ = this.update(cx, |_, cx| cx.emit(Said::Freely(LEVELS[index])));
+            let _ = this.update(cx, |_, cx| cx.emit(Said::Freely(FREEDOMS[index])));
         })
         .into_any_element()
     }
@@ -752,23 +758,12 @@ fn throw_away(file: Uuid, cx: &mut gpui_kit::App) {
 }
 
 /// How freely the AI may work in a folder.
-const LEVELS: [Freedom; 4] = [Freedom::Look, Freedom::Ask, Freedom::Files, Freedom::Everything];
-
-/// In a sandbox, a command can do no more than change files, so it needs no question of its own there.
-fn level(freedom: Freedom, has_sandbox: bool) -> (Icon, &'static str, &'static str) {
+fn icon(freedom: Freedom) -> Icon {
     match freedom {
-        Freedom::Look => (Icon::Eye, "Read only", "Reads files and makes a plan, but changes nothing"),
-        Freedom::Ask => (Icon::Shield, "Ask before changes", "Asks before each change and each command"),
-        Freedom::Files if has_sandbox => {
-            (Icon::Edit, "Edit and run", "Edits files and runs commands in a sandbox, asks if it needs more access")
-        }
-        Freedom::Files => (Icon::Edit, "Edit files", "Edits files without asking, asks before running commands"),
-        Freedom::Everything if has_sandbox => {
-            (Icon::Laptop, "Full access", "Runs commands without a sandbox, asks before leaving this folder")
-        }
-        Freedom::Everything => {
-            (Icon::Laptop, "Full access", "Edits files and runs commands, asks before leaving this folder")
-        }
+        Freedom::Look => Icon::Eye,
+        Freedom::Ask => Icon::Shield,
+        Freedom::Files => Icon::Edit,
+        Freedom::Everything => Icon::Laptop,
     }
 }
 

@@ -27,7 +27,8 @@ use jiff::ToSpan;
 use serde_json::{Value, json};
 
 use crate::{
-    access, clinic, coding, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks, wiki,
+    access, clinic, coding, connectors, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks,
+    wiki,
 };
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
@@ -472,6 +473,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("electricity") => "Our electricity use",
             () if about("keep track of the boiler") => "Boiler service and pressure",
             () if about("boiler") => "Humming boiler",
+            () if about("notebook") => "The notebook",
             () if about("film") => "Living room for a film",
             () if about("loan") => "Loan payments",
             () if about("erik") => "The boat",
@@ -554,6 +556,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("erik") {
         return mail::tell_erik(messages.last().map(text).filter(|_| turn > 0), turn);
+    }
+    if about("notebook") {
+        return connectors::notebook(&question, turn);
     }
     if about("film") || about("turn on movie night") {
         return film(question.contains("turn on"), turn);
