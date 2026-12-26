@@ -162,8 +162,9 @@ impl Mail {
         self.go_through_invitations(user).await?;
         self.get_new_pictures(user);
         let store = self.store(user).await?;
+        let mailboxes = self.reads_by_itself(user, &store).await?;
         loop {
-            let mut threads = store.unsorted(TOGETHER).await?;
+            let mut threads = store.unsorted(&mailboxes, TOGETHER).await?;
             let to_sort = threads.len();
             let to_judge = store.to_judge(TOGETHER - threads.len() as i64).await?;
             threads.extend(to_judge.keys().filter(|thread| !threads.contains(thread)).copied().collect::<Vec<_>>());
@@ -206,14 +207,13 @@ impl Mail {
                 for rule in entry.rules.iter().filter_map(|number| rules.get(number.checked_sub(1)?)) {
                     if asked.contains(&rule.id) {
                         store.apply(rule, &[thread], &By::rule(rule).asked(&answered)).await?;
-                        self.has_applied(user, rule);
                     }
                 }
             }
             store.is_judged(&threads).await?;
             self.wake(&store.mailboxes_of(&threads).await?);
             // Whatever it left out stays where it is, instead of being asked for again and again.
-            let left: BTreeSet<Uuid> = store.unsorted(1000).await?.into_iter().collect();
+            let left: BTreeSet<Uuid> = store.unsorted(&mailboxes, 1000).await?.into_iter().collect();
             let left: Vec<Uuid> = threads.into_iter().take(to_sort).filter(|thread| left.contains(thread)).collect();
             store.give_up_sorting(&left).await?;
             self.tell(user, hub_protocol::mail::MAIL);

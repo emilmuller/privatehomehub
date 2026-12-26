@@ -3,36 +3,26 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Window, div, px};
+use gpui_kit::{AnyElement, App, Window, div};
 use hub_app::HomePeople;
-use hub_client::protocol::homes::{Feature, PEOPLE};
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, switch};
+use hub_client::protocol::homes::{OtherHome, Received};
+use hub_ui::{ActiveStyle, Avatar, FORM_PICTURE, FormGroup, Icon, StyledText, form_item, form_row, on_off};
+use hub_views::homes::{self, feature, how};
 use uuid::Uuid;
-
-/// What to call something that homes can do with each other. What this app has never heard of brings its own name.
-pub fn feature(feature: &Feature) -> String {
-    match (feature.title.as_deref(), area(&feature.name)) {
-        (Some(title), _) => title.to_owned(),
-        (None, (_, "Shared")) => feature.name.clone(),
-        (None, (_, name)) => name.to_owned(),
-    }
-}
 
 /// The icon and the name of a part of the hub that homes share something of.
 pub fn area(id: &str) -> (Icon, &'static str) {
-    match id {
-        PEOPLE => (Icon::People, "People"),
-        "talk" => (Icon::Comment, "Comments"),
-        "calls" => (Icon::Named("call"), "Calls"),
-        "guests" => (Icon::Link, "Meeting links"),
-        "calendar" | "calendars" => (Icon::Calendar, "Calendar"),
-        "photos" => (Icon::Photos, "Photos"),
-        "files" => (Icon::Folder, "Files"),
-        "screens" => (Icon::Named("screen"), "Page"),
-        "posts" => (Icon::Named("posts"), "Posts"),
-        "chats" | "messages" => (Icon::Named("messages"), "Messages"),
-        _ => (Icon::Link, "Shared"),
+    homes::area(id).map_or((Icon::Named("puzzle"), "Unknown"), |(icon, name)| (Icon::Named(icon), name))
+}
+
+/// What it is that another home shares, and what can be done with it here.
+pub fn shared_with_us(home: &OtherHome, got: &Received) -> (Icon, String) {
+    let (icon, name) = area(&got.area);
+    if got.is_supported {
+        return (icon, format!("{name}{}", how(&got.area, got.access)));
     }
+    let theirs = home.only.there.iter().find(|one| one.name == got.area).map(feature);
+    (icon, format!("{}, not supported by your hub", theirs.unwrap_or_else(|| name.to_owned())))
 }
 
 type Choose = Rc<dyn Fn(Uuid, bool, &mut Window, &mut App)>;
@@ -45,7 +35,7 @@ pub fn who_is_found(
     with_others: bool,
     choose: Choose,
     cx: &App,
-) -> impl IntoElement + use<> {
+) -> FormGroup {
     let style = cx.style();
     let mut people: Vec<_> = HomePeople::all(cx).iter().collect();
     people.sort_by_key(|person| !decides_for.contains(&person.id));
@@ -56,27 +46,17 @@ pub fn who_is_found(
         }
         let control: AnyElement = if mine {
             let choose = choose.clone();
-            let label = if on { "Visible" } else { "Hidden" };
-            let switch =
-                switch(("found", index_of(id)), label, on, cx, move |on, window, cx| choose(id, on, window, cx));
-            // One below the other, whatever they say.
-            div().w(px(144.)).child(switch).into_any_element()
+            let name = format!("Visible: {}", person.name);
+            on_off(("found", index_of(id)), name, on, cx, move |on, window, cx| choose(id, on, window, cx))
+                .into_any_element()
         } else {
             let words = if on { "Visible" } else { "Hidden" };
             div().text_caption(&style).text_color(style.colors.text_secondary).child(words).into_any_element()
         };
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .min_h(px(44.))
-                .child(Avatar::new(person.name.clone()).of(id).size(px(30.)))
-                .child(div().flex_1().min_w_0().truncate().child(person.name.clone()))
-                .child(control),
-        )
+        let face = Avatar::new(person.name.clone()).of(id).size(FORM_PICTURE);
+        Some(form_item(face, person.name.clone(), "", cx).child(control))
     });
-    div().flex().flex_col().children(lines.collect::<Vec<_>>())
+    FormGroup::new().children(lines.collect::<Vec<_>>())
 }
 
 /// Ids of elements are numbers or words.
@@ -85,27 +65,13 @@ pub fn index_of(id: Uuid) -> u64 {
 }
 
 /// The numbers of both homes, for people who want to be certain that nobody sits in between.
-pub fn numbers(their_name: &str, theirs: &str, ours: &str, cx: &App) -> impl IntoElement + use<> {
+pub fn numbers(their_name: &str, theirs: &str, ours: &str, cx: &App) -> FormGroup {
     let style = cx.style();
-    let number = |label: String, number: &str| {
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(210.))
-            .gap(px(2.))
-            .px(px(14.))
-            .py(px(10.))
-            .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(label))
-            .child(div().font_family(style.mono_font.clone()).text_body(&style).child(number.to_owned()))
+    let number = |label: &str, number: &str| {
+        let number = div().font_family(style.mono_font.clone()).text_right().child(number.to_owned());
+        form_row(label.to_owned(), number.text_color(style.colors.text_secondary), cx)
     };
-    div()
-        .flex()
-        .flex_wrap()
-        .rounded(style.metrics.control_radius + px(2.))
-        .bg(style.colors.subtle_hover)
-        .child(number(their_name.to_owned(), theirs))
-        .child(number("Your home".into(), ours))
+    FormGroup::new().child(number(their_name, theirs)).child(number("Your home", ours))
 }
 
 pub const COMPARE: &str =

@@ -1,17 +1,17 @@
 //! What people work on for longer, such as a trip, a move or a website, with everything that belongs to it.
 //!
-//! A project is an entity like a person or an event. One that everybody at home has is in the home database, and one that
-//! only one person has is in their private database, so PostgreSQL keeps them apart and not a rule in here. What belongs
-//! to a project can be any other entity.
+//! A project is an entity like a person or an event. It is in the database of whoever has it: everybody at home, one
+//! person, or a group. So PostgreSQL keeps them apart and not a rule in here. What belongs to a project can be any other
+//! entity.
 //!
-//! **Privacy.** In a project of the family, somebody can have things that only they see. That these belong to it stands in
-//! their own private database, so nobody else even hears that there is something.
+//! **Privacy.** In a project that several people have, somebody can have things that not all of them see. That these belong
+//! to it stands in the database of those who do, so the others do not even hear that there is something.
 //!
 //! Which conversations belong to a project, and in which folder of a computer the AI works for it, is not in here: that
 //! belongs to one person and is kept where the AI cannot change it, in the books of `hub-agent`.
 
 use hub_home::{Home, HomeConnection, HomeError, Tables};
-use hub_protocol::projects::ProjectThing;
+use hub_protocol::{Audience, projects::ProjectThing};
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
@@ -43,11 +43,17 @@ pub struct Project {
     pub name: String,
     pub icon: String,
     pub about: String,
-    /// The person who made it.
+    /// The person who made it. Nobody else can delete it or decide who has it.
     pub made_by: Option<Uuid>,
-    /// Only one person has it.
-    pub private: bool,
+    pub audience: Audience,
     pub created_at: Timestamp,
+}
+
+impl Project {
+    /// Whether this person may delete it, and decide who has it.
+    pub fn belongs_to(&self, person: Uuid) -> bool {
+        self.audience == Audience::Private || self.made_by.is_none_or(|maker| maker == person)
+    }
 }
 
 type Row = (Uuid, String, String, String, Option<Uuid>, SqlTimestamp);
@@ -59,53 +65,58 @@ pub async fn furnish(home: Home) -> Result<()> {
     TABLES.furnish(&home).await
 }
 
-/// The projects of one person: those of the family and their own.
+/// The projects of one person: those of the family, their own, and those of the groups that they are in.
 pub struct Projects {
-    home: Home,
-    private: Home,
+    places: Vec<(Audience, Home)>,
 }
 
 impl Projects {
-    pub async fn open(home: &Home, private: &Home) -> Result<Self> {
-        TABLES.furnish(home).await?;
-        TABLES.furnish(private).await?;
-        Ok(Self { home: home.clone(), private: private.clone() })
+    /// `places` are the databases that this person gets to, and for whom each of them is. A project is looked for in the
+    /// first one first, so the one that the fewest people see has to be there.
+    pub async fn open(places: Vec<(Audience, Home)>) -> Result<Self> {
+        for (_, home) in &places {
+            TABLES.furnish(home).await?;
+        }
+        Ok(Self { places })
     }
 
-    fn place(&self, private: bool) -> &Home {
-        if private { &self.private } else { &self.home }
-    }
-
-    async fn connection(&self, private: bool) -> Result<HomeConnection> {
-        self.place(private).connection().await
+    async fn connection(&self, audience: Audience) -> Result<HomeConnection> {
+        let place = self.places.iter().find(|(place, _)| *place == audience);
+        place.ok_or(HomeError::NoSuchCircle)?.1.connection().await
     }
 
     /// Those that were made last come first.
     pub async fn all(&self) -> Result<Vec<Project>> {
         let mut all = vec![];
-        for private in [false, true] {
-            let rows: Vec<Row> = sqlx::query_as(ROWS).fetch_all(&mut *self.connection(private).await?).await?;
-            all.extend(rows.into_iter().map(|row| project(row, private)));
+        for (audience, home) in &self.places {
+            let rows: Vec<Row> = sqlx::query_as(ROWS).fetch_all(&mut *home.connection().await?).await?;
+            all.extend(rows.into_iter().map(|row| project(row, *audience)));
         }
         all.sort_by_key(|project| std::cmp::Reverse(project.created_at));
         Ok(all)
     }
 
     pub async fn one(&self, id: Uuid) -> Result<Option<Project>> {
-        for private in [true, false] {
-            let mut connection = self.connection(private).await?;
+        for (audience, home) in &self.places {
             let row: Option<Row> = sqlx::query_as(AssertSqlSafe(format!("{ROWS} where id = $1")))
                 .bind(id)
-                .fetch_optional(&mut *connection)
+                .fetch_optional(&mut *home.connection().await?)
                 .await?;
             if let Some(row) = row {
-                return Ok(Some(project(row, private)));
+                return Ok(Some(project(row, *audience)));
             }
         }
         Ok(None)
     }
 
-    pub async fn make(&self, name: &str, icon: &str, about: &str, made_by: Uuid, private: bool) -> Result<Project> {
+    pub async fn make(
+        &self,
+        name: &str,
+        icon: &str,
+        about: &str,
+        made_by: Uuid,
+        audience: Audience,
+    ) -> Result<Project> {
         let (id, created_at) = (Uuid::now_v7(), Timestamp::now());
         let project = Project {
             id,
@@ -113,16 +124,17 @@ impl Projects {
             icon: icon.into(),
             about: about.into(),
             made_by: Some(made_by),
-            private,
+            audience,
             created_at,
         };
-        self.save(&project).await?;
+        self.save(&project, audience).await?;
         Ok(project)
     }
 
-    /// Writes down a project the way it is now. If somebody else has it from now on, it moves to the other database.
-    pub async fn save(&self, project: &Project) -> Result<()> {
-        let mut connection = self.connection(project.private).await?;
+    /// Writes down a project the way it is now. If other people have it from now on than `before`, it moves to their
+    /// database.
+    pub async fn save(&self, project: &Project, before: Audience) -> Result<()> {
+        let mut connection = self.connection(project.audience).await?;
         let mut tx = connection.begin().await?;
         sqlx::query(
             "insert into entities (id, kind, name, created_at) values ($1, $2, $3, $4)
@@ -146,44 +158,61 @@ impl Projects {
         .await?;
         tx.commit().await?;
         drop(connection);
-        // It is there twice for a moment, which is better than nowhere.
-        self.move_things(project).await?;
-        self.forget(project.id, !project.private).await
-    }
-
-    /// What everybody at home can see belongs to a project of the family for everybody. The rest stays with this person.
-    async fn move_things(&self, project: &Project) -> Result<()> {
-        let known = things_of(&mut *self.connection(!project.private).await?, project.id).await?;
-        if known.is_empty() {
+        if before == project.audience {
             return Ok(());
         }
-        let theirs = match project.private {
-            true => known,
-            false => {
-                known_as(&mut *self.connection(false).await?, &known).await?.into_iter().map(|row| row.0).collect()
+        // It is there twice for a moment, which is better than nowhere.
+        self.move_things(project).await?;
+        self.give_away(project.id, before).await
+    }
+
+    /// Others have it from now on. Whoever doesn't any more finds it in the version history neither.
+    async fn give_away(&self, id: Uuid, before: Audience) -> Result<()> {
+        let mut connection = self.connection(before).await?;
+        let mut tx = connection.begin().await?;
+        forget(&mut tx, id).await?;
+        hub_home::forget_about(&mut tx, &[id]).await?;
+        Ok(tx.commit().await?)
+    }
+
+    /// Those who have the project now hear of everything in it that they can see. The rest stays with whoever sees it.
+    async fn move_things(&self, project: &Project) -> Result<()> {
+        for (audience, home) in &self.places {
+            let known = things_of(&mut *home.connection().await?, project.id).await?;
+            let known: Vec<Uuid> = known.into_iter().map(|(_, id)| id).collect();
+            if *audience == project.audience || known.is_empty() {
+                continue;
             }
-        };
-        add_to(&mut *self.connection(project.private).await?, project.id, &theirs).await?;
-        let query = sqlx::query("delete from project_things where project = $1 and thing = any($2)");
-        query.bind(project.id).bind(&theirs).execute(&mut *self.connection(!project.private).await?).await?;
+            let theirs = match project.audience {
+                Audience::Private => known,
+                _ => self.seen_by(project.audience, &known).await?,
+            };
+            add_to(&mut *self.connection(project.audience).await?, project.id, &theirs).await?;
+            let query = sqlx::query("delete from project_things where project = $1 and thing = any($2)");
+            query.bind(project.id).bind(&theirs).execute(&mut *home.connection().await?).await?;
+        }
         Ok(())
+    }
+
+    /// Which of these all of them can see. What is there for everybody at home is there for a group as well.
+    async fn seen_by(&self, audience: Audience, things: &[Uuid]) -> Result<Vec<Uuid>> {
+        let mut seen = vec![];
+        for place in if audience == Audience::Home { vec![audience] } else { vec![Audience::Home, audience] } {
+            let known = known_as(&mut *self.connection(place).await?, things).await?;
+            seen.extend(known.into_iter().map(|(id, ..)| id));
+        }
+        Ok(seen)
     }
 
     /// Whatever belonged to it stays where it is.
     pub async fn remove(&self, project: &Project) -> Result<()> {
-        self.forget(project.id, project.private).await?;
-        for private in [false, true] {
+        forget(&mut *self.connection(project.audience).await?, project.id).await?;
+        for (_, home) in &self.places {
             sqlx::query("delete from project_things where project = $1")
                 .bind(project.id)
-                .execute(&mut *self.connection(private).await?)
+                .execute(&mut *home.connection().await?)
                 .await?;
         }
-        Ok(())
-    }
-
-    async fn forget(&self, id: Uuid, private: bool) -> Result<()> {
-        let query = sqlx::query("delete from entities where id = $1 and kind = $2").bind(id).bind(KIND);
-        query.execute(&mut *self.connection(private).await?).await?;
         Ok(())
     }
 
@@ -191,21 +220,26 @@ impl Projects {
 
     /// What this person knows to belong to it, the newest last.
     pub async fn things(&self, project: Uuid) -> Result<Vec<ProjectThing>> {
-        let mut ids = things_of(&mut *self.connection(false).await?, project).await?;
-        for own in things_of(&mut *self.connection(true).await?, project).await? {
-            if !ids.contains(&own) {
-                ids.push(own);
-            }
+        let mut ids = vec![];
+        for (_, home) in &self.places {
+            ids.extend(things_of(&mut *home.connection().await?, project).await?);
         }
         if ids.is_empty() {
             return Ok(vec![]);
         }
+        ids.sort();
+        let ids: Vec<Uuid> = ids.into_iter().map(|(_, id)| id).collect();
         let mut things = vec![];
-        for private in [false, true] {
-            let known = known_as(&mut *self.connection(private).await?, &ids).await?;
-            things.extend(known.into_iter().map(|(id, kind, name)| ProjectThing { id, kind, name, private }));
+        for (audience, home) in &self.places {
+            let known = known_as(&mut *home.connection().await?, &ids).await?;
+            things.extend(known.into_iter().map(|(id, kind, name)| ProjectThing {
+                id,
+                kind,
+                name,
+                audience: *audience,
+            }));
         }
-        // Whatever is gone by now is in neither of them.
+        // Whatever is gone by now is in none of them.
         things.sort_by_key(|thing| ids.iter().position(|id| *id == thing.id));
         things.dedup_by_key(|thing| thing.id);
         Ok(things)
@@ -213,27 +247,35 @@ impl Projects {
 
     /// Returns those that are nowhere to be found.
     pub async fn add(&self, project: &Project, things: &[Uuid]) -> Result<Vec<Uuid>> {
-        let ids = |rows: Vec<Known>| rows.into_iter().map(|row| row.0).collect::<Vec<_>>();
-        let of_the_home = ids(known_as(&mut *self.connection(false).await?, things).await?);
-        let own = ids(known_as(&mut *self.connection(true).await?, things).await?);
-        let own = own.into_iter().filter(|id| !of_the_home.contains(id)).collect::<Vec<_>>();
-        add_to(&mut *self.connection(project.private).await?, project.id, &of_the_home).await?;
-        add_to(&mut *self.connection(true).await?, project.id, &own).await?;
-        Ok(things.iter().copied().filter(|id| !of_the_home.contains(id) && !own.contains(id)).collect())
+        let mut left = things.to_vec();
+        let mut for_all = vec![];
+        for (audience, home) in &self.places {
+            let known = known_as(&mut *home.connection().await?, &left).await?;
+            let known: Vec<Uuid> = known.into_iter().map(|(id, ..)| id).collect();
+            left.retain(|id| !known.contains(id));
+            // Whoever has the project hears of what everybody at home can see, and of what is in the same place.
+            if *audience == Audience::Home || project.audience == Audience::Private {
+                for_all.extend(known);
+            } else {
+                add_to(&mut *home.connection().await?, project.id, &known).await?;
+            }
+        }
+        add_to(&mut *self.connection(project.audience).await?, project.id, &for_all).await?;
+        Ok(left)
     }
 
     /// The thing itself stays.
     pub async fn take_out(&self, project: Uuid, thing: Uuid) -> Result<()> {
-        for private in [false, true] {
+        for (_, home) in &self.places {
             let query = sqlx::query("delete from project_things where project = $1 and thing = $2");
-            query.bind(project).bind(thing).execute(&mut *self.connection(private).await?).await?;
+            query.bind(project).bind(thing).execute(&mut *home.connection().await?).await?;
         }
         Ok(())
     }
 }
 
-fn project((id, name, icon, about, made_by, created_at): Row, private: bool) -> Project {
-    Project { id, name, icon, about, made_by, private, created_at: created_at.to_jiff() }
+fn project((id, name, icon, about, made_by, created_at): Row, audience: Audience) -> Project {
+    Project { id, name, icon, about, made_by, audience, created_at: created_at.to_jiff() }
 }
 
 /// The id, the kind and the name of an entity.
@@ -244,9 +286,11 @@ async fn known_as(connection: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Kno
     Ok(sqlx::query_as(query).bind(ids).fetch_all(connection).await?)
 }
 
-async fn things_of(connection: &mut PgConnection, project: Uuid) -> Result<Vec<Uuid>> {
-    let query = "select thing from project_things where project = $1 order by added_at, thing";
-    Ok(sqlx::query_scalar(query).bind(project).fetch_all(connection).await?)
+/// With the time at which each was added.
+async fn things_of(connection: &mut PgConnection, project: Uuid) -> Result<Vec<(Timestamp, Uuid)>> {
+    let query = "select added_at, thing from project_things where project = $1 order by added_at, thing";
+    let things: Vec<(SqlTimestamp, Uuid)> = sqlx::query_as(query).bind(project).fetch_all(connection).await?;
+    Ok(things.into_iter().map(|(at, thing)| (at.to_jiff(), thing)).collect())
 }
 
 async fn add_to(connection: &mut PgConnection, project: Uuid, things: &[Uuid]) -> Result<()> {
@@ -254,5 +298,12 @@ async fn add_to(connection: &mut PgConnection, project: Uuid, things: &[Uuid]) -
         let query = "insert into project_things (project, thing) select $1, unnest($2::uuid[]) on conflict do nothing";
         sqlx::query(query).bind(project).bind(things).execute(connection).await?;
     }
+    Ok(())
+}
+
+/// What belonged to it stays where it is.
+async fn forget(connection: &mut PgConnection, id: Uuid) -> Result<()> {
+    let query = sqlx::query("delete from entities where id = $1 and kind = $2").bind(id).bind(KIND);
+    query.execute(connection).await?;
     Ok(())
 }

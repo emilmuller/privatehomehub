@@ -12,8 +12,9 @@ use gpui_kit::{
 use hub_app::{Account, online};
 use hub_client::protocol::mail::Party;
 use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, glass, high, motion::Appears};
+use hub_views::mail;
 
-use crate::{who, words};
+use crate::who;
 
 pub struct Receivers {
     label: &'static str,
@@ -79,7 +80,7 @@ impl Receivers {
 
     /// Makes people out of the addresses that somebody typed or pasted.
     pub fn take_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (found, left) = words::parties(&self.typed.read(cx).value());
+        let (found, left) = mail::parties(&self.typed.read(cx).value());
         if found.is_empty() {
             return;
         }
@@ -265,7 +266,15 @@ impl Render for Receivers {
                 }
             }))
             .child(
-                div().flex_none().w(px(40.)).h(high(26.)).flex().items_center().text_caption(&style).child(self.label),
+                div()
+                    .flex_none()
+                    .w(px(40.))
+                    .h(high(26.))
+                    .flex()
+                    .items_center()
+                    .text_body(&style)
+                    .text_color(style.colors.text_secondary)
+                    .child(self.label),
             )
             .child(
                 div()

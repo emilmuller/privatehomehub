@@ -9,11 +9,12 @@ use hub_app::{
     own_folder, shown_in, take_back,
 };
 use hub_client::protocol::{
-    ai::{ConversationState, Notification, handling::CameFrom},
+    ai::{Notification, handling::CameFrom},
     mail::MAIL,
     notices::{Thing, ThingKind},
 };
-use jiff::{SignedDuration, Timestamp};
+use hub_views::notices::{beginning, missed, newest};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
@@ -21,24 +22,8 @@ use crate::{
     page,
 };
 
-/// Somebody who has read something may want to see it once more for so long.
-const LATELY: SignedDuration = SignedDuration::from_hours(12);
 /// Whoever opens the app to look at something has it in front of them by then, and needs no notification about it.
 const CATCH_UP: Duration = Duration::from_secs(3);
-
-/// The beginning of a text without its formatting, for three lines.
-///
-/// It ends with a whole word. `text_ellipsis` counts letters as if every line was full to the end, so with long words
-/// its dots can end up outside the card.
-pub fn beginning(text: &str) -> SharedString {
-    const SHOWN: usize = 88;
-    let words =
-        text.split_whitespace().map(|word| word.trim_matches(['*', '_', '`', '#'])).filter(|word| !word.is_empty());
-    let plain = words.collect::<Vec<_>>().join(" ").replace("**", "");
-    let Some((end, _)) = plain.char_indices().nth(SHOWN) else { return plain.into() };
-    let end = plain[..end].rfind(' ').unwrap_or(end);
-    format!("{}…", plain[..end].trim_end_matches([',', ';', ':', '.'])).into()
-}
 
 /// The same for one that the hub knows nothing of.
 fn chat_card(chat: Uuid) -> SharedString {
@@ -64,18 +49,6 @@ fn is_in_view(thing: &Thing, cx: &App) -> bool {
         _ => return false,
     };
     cx.active_window().and_then(|window| shown_in(window.window_id(), cx)).is_some_and(|shown| shown == section)
-}
-
-/// What came while nothing on this computer listened. `known` is what it has heard of since the app started, and
-/// everything until `old` was there before.
-fn missed(known: &[Notification], all: &[Notification], old: Timestamp) -> Vec<Uuid> {
-    let is_known = |id: Uuid| known.iter().any(|known| known.id == id);
-    let missed = all.iter().filter(|news| !news.read && news.created_at > old && !is_known(news.id));
-    missed.map(|news| news.id).collect()
-}
-
-fn newest(all: &[Notification]) -> Timestamp {
-    all.iter().map(|news| news.created_at).max().unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
 /// When the newest came that this computer knew of the last time. `None` if somebody has just signed in on it, and then
@@ -171,6 +144,7 @@ impl Assistant {
                 id: card(news.id),
                 about,
                 says: Says { everything, ..Says::from(from, "", what) },
+                thing: Some(thing.clone()),
                 open: Rc::new(move |cx| open_thing_from_afar(&thing, cx)),
                 or: None,
             };
@@ -181,7 +155,8 @@ impl Assistant {
     /// Somebody has closed this chat so recently that the hub thinks they still see it, and says nothing.
     pub(crate) fn nudge_about_chat(&self, chat: Uuid, cx: &mut Context<Self>) {
         let title = self.title_of(chat).unwrap_or_else(|| HomeAssistant::name(cx));
-        let shown = self.nudge_with(chat_card(chat), Some(chat), line(title, self.what_is_new_in(Some(chat))), cx);
+        let shown =
+            self.nudge_with(chat_card(chat), Some(chat), line(title, self.lists().what_is_new_in(Some(chat))), cx);
         cx.defer(move |cx| nudge(shown, cx));
     }
 
@@ -189,20 +164,14 @@ impl Assistant {
         Nudge {
             id,
             about: About::Assistant,
-            says: Says { everything, ..Says::from(HomeAssistant::name(cx), "", self.what_is_new_in(about)) },
+            says: Says { everything, ..Says::from(HomeAssistant::name(cx), "", self.lists().what_is_new_in(about)) },
             open: Rc::new(move |cx| match about {
                 Some(about) => page::show(about, cx),
                 None => page::begin(None, cx),
             }),
             or: None,
+            thing: about.map(|about| Thing::new(ThingKind::Chat, about)),
         }
-    }
-
-    /// Whoever reads nothing else should still know that the AI cannot go on without them.
-    fn what_is_new_in(&self, chat: Option<Uuid>) -> &'static str {
-        let chat = chat.and_then(|id| self.conversation(id));
-        let asks = chat.is_some_and(|chat| chat.state == ConversationState::Waiting);
-        if asks { "New question" } else { "New message" }
     }
 
     fn is_news_seen(&self, news: &Notification, cx: &App) -> bool {
@@ -256,40 +225,5 @@ impl Assistant {
         let is_seen = |news: &&Notification| ids.contains(&news.id) || news.conversation.is_none();
         let new = self.news.iter().filter(|news| !news.read).filter(is_seen);
         self.read(new.map(|news| news.id).collect(), cx);
-    }
-
-    /// What it said by itself lately, for whoever begins something new.
-    pub(crate) fn latest_news(&self) -> impl Iterator<Item = &Notification> {
-        const MOST: usize = 5;
-        let since = Timestamp::now() - LATELY;
-        self.news.iter().filter(move |news| !news.repeats && (!news.read || news.created_at > since)).take(MOST)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn news(id: u128, at: i64, read: bool) -> Notification {
-        Notification {
-            id: Uuid::from_u128(id),
-            title: "I need an answer from you".into(),
-            text: "Which day suits you?".into(),
-            urgent: true,
-            conversation: None,
-            repeats: true,
-            about: None,
-            created_at: Timestamp::from_second(at).unwrap(),
-            read,
-        }
-    }
-
-    #[test]
-    fn what_came_while_the_computer_was_off_is_told_once() {
-        let all = [news(4, 40, false), news(3, 30, true), news(2, 20, false), news(1, 10, false)];
-        let missed = |known: &[Notification], old| missed(known, &all, Timestamp::from_second(old).unwrap());
-        assert_eq!(missed(&[], 10), [4, 2].map(Uuid::from_u128), "whatever they have read somewhere else is no news");
-        assert_eq!(missed(&all[..1], 10), [Uuid::from_u128(2)], "it was heard after something older had been missed");
-        assert!(missed(&[], newest(&all).as_second()).is_empty(), "they have just signed in, or were told already");
     }
 }

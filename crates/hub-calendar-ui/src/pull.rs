@@ -177,7 +177,7 @@ pub fn follow(hours: Stateful<gpui_kit::Div>, cx: &mut Context<CalendarPage>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::next::tests::event;
+    use crate::drag::tests::event;
 
     #[test]
     fn a_new_event_goes_both_ways() {

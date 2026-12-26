@@ -8,13 +8,13 @@ use hub_files_ui::show_only;
 use hub_import::{GUIDES, Guide, Outcome, Progress, State};
 use hub_ui::{
     ActiveStyle, AppIcon, Button, Card, Icon, Kind, Notice, StyledText, Tone, motion::Appears, page, paper,
-    progress_ring, row, smooth,
+    progress_ring, row, section, smooth,
 };
 use uuid::Uuid;
 
 use crate::{
     BRING, connect, found, guide,
-    importer::{Importer, Now, ask, how_far, share, summary},
+    importer::{Importer, Now, ask},
 };
 
 /// The guide for whatever has no guide of its own. The place to drop things says all of it.
@@ -89,14 +89,10 @@ impl Bring {
                     })
                     .child(AppIcon::new(BRING.icon, px(56.)))
                     .child(div().pt(px(6.)).text_title(&style).child("Drop files here"))
-                    .child(
-                        div()
-                            .max_w(px(500.))
-                            .text_center()
-                            .text_body(&style)
-                            .text_color(c.text_secondary)
-                            .child("Photo folders, downloaded zip files, calendars and chats. Duplicates are skipped."),
-                    )
+                    .child(div().max_w(px(500.)).text_center().text_body(&style).text_color(c.text_secondary).child(
+                        "Photo folders, downloaded zip files, calendars, chats and the export of another hub. \
+                                    Duplicates are skipped.",
+                    ))
                     .child(buttons),
             )
             .into_any_element()
@@ -112,17 +108,11 @@ impl Bring {
         let immich = Button::new("immich", "Connect").on_click(|_, window, cx| connect::ask(window, cx));
         let immich = (Icon::Server, "Immich", "Import your library and keep new photos in sync", immich);
         let rows = guides.chain([immich]).enumerate().map(|(index, (icon, name, brings, open))| {
-            let front = icon.size(px(24.)).text_color(style.colors.accent_text);
+            let front = icon.size(px(20.)).text_color(style.colors.accent_text);
             row(front, name, brings, vec![open.into_any_element()], index == 0, cx)
         });
         let rows: Vec<_> = rows.collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(div().pt(px(8.)).text_subtitle(&style).child("Import from"))
-            .child(Card::new().flush().children(rows))
-            .into_any_element()
+        section("Import from", "", cx).child(Card::new().flush().children(rows)).into_any_element()
     }
 
     fn going(&self, progress: &Progress, cx: &Context<Self>) -> AnyElement {
@@ -147,7 +137,7 @@ impl Bring {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_subtitle(&style).child(how_far(progress)))
+                            .child(div().text_subtitle(&style).child(progress.in_words()))
                             .child(div().text_caption(&style).truncate().child(match progress.now.is_empty() {
                                 true => " ".to_owned(),
                                 false => progress.now.clone(),
@@ -163,7 +153,7 @@ impl Bring {
                     .h(px(6.))
                     .rounded_full()
                     .bg(c.control_border)
-                    .child(bar.w(relative(share(progress).clamp(0.01, 1.)))),
+                    .child(bar.w(relative(progress.share().clamp(0.01, 1.)))),
             )
             .child(div().text_caption(&style).child(
                 "You can keep using your computer. If you turn it off, the import continues the next time you open \
@@ -221,7 +211,7 @@ impl Bring {
                                                 div()
                                                     .text_body(&style)
                                                     .text_color(c.text_secondary)
-                                                    .child(summary(outcome)),
+                                                    .child(outcome.in_words()),
                                             )
                                             .children(deleted),
                                     ),

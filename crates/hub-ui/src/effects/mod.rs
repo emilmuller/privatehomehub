@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use learned::{Learned, Second};
 
+use crate::system::wants_motion;
+
 /// What there is to see, from little to everything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -162,6 +164,11 @@ pub(crate) fn observe_effects<T: 'static>(
     then: impl FnMut(&mut T, &mut Context<T>) + 'static,
 ) -> Subscription {
     cx.observe_global::<Now>(then)
+}
+
+/// Whether anything may move at all.
+pub(crate) fn may_move(cx: &App) -> bool {
+    wants_motion() && effects_choice(cx) != EffectsChoice::Always(Effects::Off)
 }
 
 /// How long the graphics card worked on a frame when something moved last, and how long it may.

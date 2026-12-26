@@ -10,6 +10,21 @@ pub fn count(number: u64) -> String {
     groups.collect::<Vec<_>>().join(",")
 }
 
+/// What something cost, such as `$1.20`.
+pub fn dollars(amount: f64) -> String {
+    money(amount, "USD")
+}
+
+/// An amount of a currency, such as `€1.20`.
+pub fn money(amount: f64, currency: &str) -> String {
+    let sign = match currency {
+        "USD" => "$",
+        "EUR" => "€",
+        other => return format!("{amount:.2} {other}"),
+    };
+    if amount > 0. && amount < 0.01 { format!("less than {sign}0.01") } else { format!("{sign}{amount:.2}") }
+}
+
 /// Such as `48 MB`.
 pub fn size(bytes: i64) -> String {
     let megabytes = bytes as f64 / 1_000_000.0;
@@ -24,7 +39,12 @@ pub fn size(bytes: i64) -> String {
 
 /// How long a video is, the way players write it.
 pub fn length(seconds: f32) -> String {
-    let whole = seconds.round().max(1.) as u64;
+    playback_time(seconds.round().max(1.))
+}
+
+/// A moment in a video or a recording, such as `0:00` for its start.
+pub fn playback_time(seconds: f32) -> String {
+    let whole = seconds as u64;
     let (hours, minutes, seconds) = (whole / 3600, whole / 60 % 60, whole % 60);
     if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
 }
@@ -38,6 +58,12 @@ mod tests {
         assert_eq!([0, 999, 1000, 1_234_567].map(count).join(" "), "0 999 1,000 1,234,567");
         assert_eq!(many(1, "photo", "photos"), "1 photo");
         assert_eq!(many(12_431, "photo", "photos"), "12,431 photos");
+    }
+
+    #[test]
+    fn a_little_money_is_not_nothing() {
+        assert_eq!([0., 0.004, 0.01, 12.5].map(dollars).join(" "), "$0.00 less than $0.01 $0.01 $12.50");
+        assert_eq!([money(1.2, "EUR"), money(1.2, "NOK")], ["€1.20", "1.20 NOK"]);
     }
 
     #[test]

@@ -3,15 +3,17 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, failure, online, words};
+use hub_app::{Account, failure, online};
 use hub_client::{
     Error, Session,
     protocol::sources::{ChangeSource, NewSource, Service, Source, SourceState},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, in_order, menu, open_dialog, progress_ring, row, smooth, switch,
+    ActiveStyle, Button, Card, Field, FormGroup, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog,
+    dialog_buttons, dialog_content, in_order, menu, open_dialog, progress_ring, region, row, smooth, switch,
 };
+use hub_views::sources::how_it_is;
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{guide::steps, page::Bring};
@@ -124,33 +126,8 @@ impl Bring {
                 }
             });
         let title = format!("{name}, {}", source.account);
-        row(front, title, how_it_is(source), vec![more.into_any_element()], first, cx).into_any_element()
-    }
-}
-
-fn how_it_is(source: &Source) -> String {
-    let count = |count: u64| words::many(count as usize, "photo or video", "photos and videos");
-    let here = format!("{} imported", count(source.here));
-    let failed = match source.failed {
-        0 => String::new(),
-        failed => format!(". {} failed and will be retried", count(failed)),
-    };
-    match &source.state {
-        _ if source.paused => format!("Paused. {here}"),
-        SourceState::Trouble { why } => {
-            // Some of them are questions.
-            let why = words::capital(why);
-            let end = if why.ends_with(['.', '?', '!']) { "" } else { "." };
-            format!("{why}{end} The hub will try again. {here}")
-        }
-        SourceState::Working if source.waiting > 0 => {
-            format!("{here}, {} remaining", words::many(source.waiting as usize, "more", "more"))
-        }
-        SourceState::Working => format!("{here}. Checking for photos…"),
-        SourceState::Done => match source.looked_at.filter(|_| source.stay_connected) {
-            Some(then) => format!("{here}{failed}. Last checked {}", words::ago(then)),
-            None => format!("{here}{failed}"),
-        },
+        row(front, title, how_it_is(source, &ZonedDateTime::now(), region()), vec![more.into_any_element()], first, cx)
+            .into_any_element()
     }
 }
 
@@ -243,27 +220,14 @@ impl Render for Form {
         let address = Field::new(&self.address, "Address of Immich")
             .hint("The same address you use in a browser. Your hub must be able to reach it.")
             .disabled(self.busy);
-        let stay = div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_strong(&style).child("Import new photos automatically"))
-                    .child(
-                        div()
-                            .text_caption(&style)
-                            .child("Checks every few minutes. If this is off, photos are imported once."),
-                    ),
-            )
-            .child(switch("stay", "", self.stay_connected, cx, move |on, _, cx| {
-                this.update(cx, |this, cx| {
-                    this.stay_connected = on;
-                    cx.notify();
-                });
-            }));
+        let stay = switch("stay", "Import new photos automatically", self.stay_connected, cx, move |on, _, cx| {
+            this.update(cx, |this, cx| {
+                this.stay_connected = on;
+                cx.notify();
+            });
+        });
+        let stay =
+            FormGroup::new().child(stay).note("Checks every few minutes. If this is off, photos are imported once.");
         let is_new = self.again.is_none();
         let where_it_is = self
             .again
@@ -274,9 +238,12 @@ impl Render for Form {
             .flex_col()
             .gap(px(16.))
             .children(where_it_is)
-            .when(is_new, |this| this.child(address))
             .child(steps(&STEPS, cx))
-            .child(Field::new(&self.key, "API key").password().disabled(self.busy))
+            .child(
+                FormGroup::new()
+                    .when(is_new, |this| this.child(address))
+                    .child(Field::new(&self.key, "API key").password().disabled(self.busy)),
+            )
             .when(is_new, |this| this.child(stay));
         div()
             .flex()

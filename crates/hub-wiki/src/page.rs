@@ -1,11 +1,15 @@
 //! Pages the way somebody may see them.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    ops::Range,
+};
 
 use hub_index::{Audience, Key, Thing};
 use hub_protocol::{
     self as protocol,
     wiki::{AppliesTo, WikiCard, WikiCite, WikiLine, WikiLink, WikiMention, WikiPage, WikiSource},
+    wiki_data::live_values,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Date as SqlDate, Timestamp as SqlTimestamp};
@@ -68,6 +72,19 @@ impl Cover {
 
     pub fn with(self, always: bool, applies_to: Option<&AppliesTo>) -> Self {
         Self { always: always && applies_to.is_none(), applies_to: applies_to.map(AppliesTo::to_string), ..self }
+    }
+
+    /// With what `to` says, wherever this still says the same as `from`.
+    pub fn back(self, from: &Self, to: &Self) -> Self {
+        fn earlier<T: PartialEq + Clone>(now: T, from: &T, to: &T) -> T {
+            if now == *from { to.clone() } else { now }
+        }
+        Self {
+            folder: earlier(self.folder, &from.folder, &to.folder),
+            name: earlier(self.name, &from.name, &to.name),
+            always: earlier(self.always, &from.always, &to.always),
+            applies_to: earlier(self.applies_to, &from.applies_to, &to.applies_to),
+        }
     }
 
     /// With what is different between these two.
@@ -323,6 +340,15 @@ impl Wiki {
         Ok(Seen { lines, sources, changed })
     }
 
+    /// The line of a page with this number, whether or not it is still there.
+    pub(crate) async fn line_ever(&self, page: Uuid, number: u32, sight: Sight) -> Result<Option<Line>> {
+        self.page_row(page).await?;
+        let query = format!("select {LINE} from lines where page = $1 and number = $2 and not about");
+        let line = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(page).bind(number as i32);
+        let line: Vec<Line> = line.fetch_all(&self.pool).await?;
+        Ok(self.seen(line, sight, false).await?.lines.into_iter().next())
+    }
+
     /// The lines of a page now, or as they were in an earlier version.
     pub(crate) async fn lines_of(&self, page: Uuid, version: Option<i32>) -> Result<Vec<Line>> {
         let query = format!(
@@ -403,6 +429,7 @@ impl Wiki {
             links,
             linked_from,
             card,
+            values: Vec::new(),
         })
     }
 
@@ -444,7 +471,9 @@ impl Wiki {
         let all = within_reach.iter().flat_map(|(of, rows)| rows.iter().map(|row| (row, (*of, row.id))));
         let mentions = Names::new(all).in_lines(lines.iter().map(|line| &line.text[..]));
         for (line, mut mentions) in lines.iter_mut().zip(mentions) {
-            mentions.retain(|mention| linked.insert(mention.to));
+            let values = live_values(&line.text);
+            let is_in_value = |at: &Range<usize>| values.iter().any(|(value, _)| value.contains(&at.start));
+            mentions.retain(|mention| !is_in_value(&mention.at) && linked.insert(mention.to));
             let shown = mentions.into_iter().map(|Mention { at, to: (of, page) }| WikiMention { at, of, page });
             line.mentions = shown.collect();
         }

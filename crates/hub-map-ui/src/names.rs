@@ -12,6 +12,9 @@ use crate::Pieces;
 /// gives a new one every ten metres.
 const LATEST: usize = 48;
 
+/// In metres.
+const NEAR: f64 = 300.;
+
 /// Observe them to draw again when a name changes. Most of the map that arrives changes none, and whoever only wants to say
 /// where somebody is has nothing to do with it.
 pub struct Names {
@@ -53,9 +56,12 @@ impl Names {
         if self.places.len() == LATEST {
             self.places.remove(0);
         }
-        self.places.push(Place { at, spot, unsure, name: None, seen: 0 });
+        // Until it is found out, somebody on the way is still where they were a moment ago.
+        let near = self.places.iter().rev().find(|place| place.at.0 == at.0 && place.spot.distance(spot) < NEAR);
+        let name = near.and_then(|place| place.name.clone());
+        self.places.push(Place { at, spot, unsure, name: name.clone(), seen: 0 });
         self.look(self.places.len() - 1.., cx);
-        None
+        name
     }
 
     /// Works out the names of these from what there is of the map, if that is more than the last time, and asks for the

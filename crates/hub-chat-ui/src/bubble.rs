@@ -91,7 +91,7 @@ pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> i
 /// the words on it have to be easy to read everywhere.
 fn said_at(said: Hsla, at: f32) -> Hsla {
     let at = at.clamp(0., 1.);
-    Hsla { h: (said.h + 0.035 * at).fract(), l: said.l * (1. - 0.16 * at), ..said }
+    Hsla { l: said.l * (1. - 0.16 * at), ..said }
 }
 
 /// Three dots for somebody who is writing. They go up and down one after the other, like something that floats. The

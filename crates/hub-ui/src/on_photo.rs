@@ -3,7 +3,7 @@ use std::{panic::Location, sync::Arc};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyImageCache, App, Bounds, Context, ElementId, Global, GlobalElementId, ImageCache, ImageCacheError,
-    ImgResourceLoader, InspectorElementId, LayoutId, Pixels, RenderImage, Resource, TextStyleRefinement, Window,
+    ImgResourceLoader, InspectorElementId, LayoutId, Pixels, RenderImage, Resource, TextStyleRefinement, Window, black,
 };
 
 use crate::{
@@ -71,11 +71,21 @@ fn on_accent(cx: &App) -> Arc<Style> {
     Arc::new(style)
 }
 
-/// Draws something that opens over a photo and has a ground of its own, such as a menu. It gets the colours of the app
-/// back.
-pub(crate) fn off_photo<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App) -> E) -> OnPhoto {
-    let content = lend(&own(cx), cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, As::Now(own))
+/// Draws something that opens on glass, such as a popover. It gets the colors of the app back, also if what opened it lies
+/// on a photo, and a field there has a ground of its own instead of glass on glass.
+pub(crate) fn on_glass<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App) -> E) -> OnPhoto {
+    let content = lend(&glassy(cx), cx, |cx| draw(cx).into_any_element());
+    OnPhoto(content, As::Now(glassy))
+}
+
+fn glassy(cx: &App) -> Arc<Style> {
+    let mut style = Style::clone(&own(cx));
+    style.on_glass = true;
+    if style.dark {
+        // Glass is lighter than a page, so a field has to be darker to be seen. As in a popover of macOS 27.
+        (style.colors.field, style.colors.field_focused) = (black().opacity(0.45), black().opacity(0.55));
+    }
+    Arc::new(style)
 }
 
 /// Keeps the style that something was made with. For what lies above all else, such as a menu: that is drawn last, when

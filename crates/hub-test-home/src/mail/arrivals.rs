@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use hub_client::protocol::{
-    ai::{ConversationState, handling::Outcome},
+    ai::{Autonomy, ConversationState, handling::Outcome},
     wiki::Topic,
 };
 use hub_pretend_mail::PretendMail;
@@ -16,15 +16,19 @@ use crate::{family::Family, files, pretend_ai::Say};
 
 const GARAGE: (&str, &str) = ("Lars at Fjord Garage", "lars@fjordgarage.example");
 const PARCELS: (&str, &str) = ("Nordpost", "no-reply@nordpost.example");
+const CLINIC: (&str, &str) = ("Fjord Clinic", "no-reply@fjordclinic.example");
 const SOUPS: (&str, &str) = ("The Slow Kitchen", "hello@slowkitchen.example");
 
 const TICKETS: &str = "Itinerary Lisbon.pdf";
+/// Bob knows of it already, so the assistant marks it as read.
+const PARCEL: &str = "Your parcel is ready for pickup";
 
 /// How the pretend AI decides: the subject, what happens, why, and what it says if it only tells Bob.
 const DECISIONS: &[(&str, &str, &str, &str, &str)] = &[
     ("Our flights to Lisbon", "work", "Has flights for your calendar", "", ""),
     ("Your car is ready", "work", "Needs to know when you pick it up", "", ""),
-    ("Your parcel is ready for pickup", "nothing", "You don't want to be notified about parcels", "", ""),
+    ("New letter from Fjord Clinic", "work", "A letter to read for you", "", ""),
+    (PARCEL, "nothing", "You don't want to be notified about parcels", "", ""),
     ("Twenty soups for January", "nothing", "Only recipes, nothing to do", "", ""),
     (
         "Forest trip on Thursday",
@@ -51,7 +55,7 @@ const LETTERS: &[Letter] = &[
         talk: "pickup",
         from: PARCELS,
         to: &[BOB],
-        subject: "Your parcel is ready for pickup",
+        subject: PARCEL,
         at: (0, 0, 41),
         text: "Your parcel 3730 4419 2210 is waiting for you at Extra Skogveien. Bring your ID, and pick it up within \
                seven days.",
@@ -81,6 +85,17 @@ const LETTERS: &[Letter] = &[
         ..EMPTY
     },
     Letter {
+        talk: "clinic",
+        from: CLINIC,
+        to: &[BOB],
+        subject: "New letter from Fjord Clinic",
+        at: (0, 0, 8),
+        text: "Hello Bob,\n\nYou have received a new letter. Log in to Fjord Clinic to read it.\n\nYou can't reply to \
+               this email.",
+        is_new: true,
+        ..EMPTY
+    },
+    Letter {
         talk: "flights",
         from: ALICE,
         to: &[BOB],
@@ -98,7 +113,7 @@ pub async fn fill(family: &Family, post: &PretendMail, samples: &std::path::Path
     let mailboxes = bob.mailboxes().await?;
     let mailbox = mailboxes.first().context("Bob has no mailbox")?;
     let topic = Topic::mail_account(mailbox.id);
-    bob.ai().turn_handling(&topic, true).await?;
+    bob.ai().choose_level(topic.clone(), Some(Autonomy::WorksFreely)).await?;
     let now = ZonedDateTime::now();
     let tickets: &'static [u8] = Box::leak(tickets(now.date()).into_boxed_slice());
     for (index, letter) in LETTERS.iter().enumerate() {
@@ -151,8 +166,11 @@ pub fn decided(question: &str) -> Value {
         let known =
             DECISIONS.iter().find(|(subject, ..)| part.contains(&format!("title: {}\n", subject.to_lowercase())));
         match known {
-            Some((_, what, why, title, text)) => {
-                json!({ "number": number, "what": what, "why": why, "title": title, "text": text })
+            Some((subject, what, why, title, text)) => {
+                let is_dealt_with = *subject == PARCEL;
+                json!({
+                    "number": number, "what": what, "why": why, "title": title, "text": text, "mark_read": is_dealt_with
+                })
             }
             None => json!({ "number": number, "what": "nothing", "why": "The pretend AI doesn't know this email" }),
         }
@@ -182,6 +200,7 @@ pub fn work(question: &str, turn: usize) -> Say {
     let Some((file, _)) = file else {
         return Say { text: "There was nothing to do.", ..Say::default() };
     };
+    let mail = question.split_once("its own is ").and_then(|(_, rest)| rest.split_once('.')).unwrap_or_default().0;
     let (there, back) = days(ZonedDateTime::now().date());
     let flight = |title: &str, start: String, end: String, zones: &str, location: &str| {
         let input = json!({
@@ -218,18 +237,22 @@ pub fn work(question: &str, turn: usize) -> Say {
             ..Say::default()
         },
         2 => Say {
-            calls: vec![(
-                "notify",
-                json!({
-                    "title": "Your flights to Lisbon are in your calendar",
-                    "text": format!(
-                        "Alice sent the tickets. You leave on {} at 07:35 and are back on {} at 22:25. I saved the PDF in \
-                         your files.",
-                        there.strftime("%A, %-d %B"),
-                        back.strftime("%A")
-                    )
-                }),
-            )],
+            calls: vec![
+                // All of it is in the calendar and in his files, so there is nothing left to read.
+                ("change_mail", json!({ "ids": [mail], "what": "mark_read" })),
+                (
+                    "notify",
+                    json!({
+                        "title": "Your flights to Lisbon are in your calendar",
+                        "text": format!(
+                            "Alice sent the tickets. You leave on {} at 07:35 and are back on {} at 22:25. I saved the PDF \
+                             in your files.",
+                            there.strftime("%A, %-d %B"),
+                            back.strftime("%A")
+                        )
+                    }),
+                ),
+            ],
             ..Say::default()
         },
         _ => {

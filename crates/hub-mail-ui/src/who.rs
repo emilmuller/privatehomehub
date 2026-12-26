@@ -8,20 +8,19 @@ use std::rc::Rc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, Focusable, Hsla, Pixels, Role, SharedString, Window, div, px,
+    AnyElement, App, ClipboardItem, Context, Entity, Focusable, Hsla, Pixels, SharedString, Window, div, px,
 };
-use hub_app::{
-    Account, Entered, HomePeople, Loaded, Relation, did_not_work, failure, on_change, online, words::many, your,
-};
+use hub_app::{Account, Entered, HomePeople, Loaded, Relation, did_not_work, failure, on_change, online, your};
 use hub_client::protocol::{
     contacts::{CONTACTS, Contacts, Introduce, KNOWN, Known, Whom},
     mail::{AboutAddress, Doubt, MAIL, Mail, Party},
 };
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, Close, Field, Icon, Kind, Notice, Peek, Picked, StyledText, Tone, close_dialog,
-    dialog_buttons, menu, open_dialog, region, smooth,
+    ActiveStyle, Asked, Avatar, Button, Close, Field, FormGroup, FormOption, Icon, Kind, Notice, Peek, Picked,
+    StyledText, Tone, close_dialog, dialog_buttons, menu, open_dialog, region, smooth,
 };
-use jiff::{Timestamp, tz::TimeZone};
+use hub_views::mail;
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 /// The picture of whoever has an address. The name alone never brings the picture of somebody at home.
@@ -132,8 +131,13 @@ fn letterhead(mail: &Letterhead, window: &mut Window, cx: &mut App) -> AnyElemen
             .child(div().flex_1().min_w_0().child(words))
     };
     let checked = (!mail.is_mine).then(|| {
-        let color = if mail.is_proven == Some(false) { c.critical } else { c.text_tertiary };
-        line(Icon::Shield, color, checked(mail.is_proven, &mail.from.address))
+        // The shield has a check mark, so it is only for what was confirmed.
+        let (icon, color) = match mail.is_proven {
+            Some(true) => (Icon::Shield, c.text_tertiary),
+            Some(false) => (Icon::Warning, c.critical),
+            None => (Icon::Info, c.text_tertiary),
+        };
+        line(icon, color, mail::checked(mail.is_proven, &mail.from.address))
     });
     let at = TimeZone::system().to_datetime(mail.at);
     let at = format!("{} at {}", at.strftime("%A %-d %B %Y"), region().time(at.time()));
@@ -142,7 +146,7 @@ fn letterhead(mail: &Letterhead, window: &mut Window, cx: &mut App) -> AnyElemen
         .w(px(400.))
         .max_h(px(420.))
         .overflow_y_scroll()
-        .p(px(14.))
+        .p(px(16.))
         .flex()
         .flex_col()
         .gap(px(12.))
@@ -161,16 +165,6 @@ fn letterhead(mail: &Letterhead, window: &mut Window, cx: &mut App) -> AnyElemen
                 .children(checked),
         )
         .into_any_element()
-}
-
-/// What the service of the mailbox says about where a mail came from.
-fn checked(is_proven: Option<bool>, address: &str) -> String {
-    let site = address.rsplit_once('@').map_or(address, |(_, site)| site);
-    match is_proven {
-        Some(true) => format!("Your email provider confirmed that this was sent from {site}."),
-        Some(false) => format!("Your email provider couldn't confirm that this was sent from {site}."),
-        None => format!("Your email provider doesn't say whether this was really sent from {site}."),
-    }
 }
 
 /// What the hub knows about an address, for as long as its card is there.
@@ -200,24 +194,6 @@ fn standing(known: &Known, cx: &App) -> String {
     }
     let whence = if known.lives_here { "Lives here" } else { "In your contacts" };
     your(&known.relation).map_or(whence.into(), |relation| format!("{relation} · {whence}"))
-}
-
-/// How much there has been with them, such as `24 emails from them, 3 from you, since May 2024`.
-fn between(about: &AboutAddress) -> String {
-    let AboutAddress { heard, written, .. } = *about;
-    let count = |count: u32| many(count as usize, "email", "emails");
-    let month = |at: Timestamp| TimeZone::system().to_datetime(at).strftime("%B %Y").to_string();
-    let since = || {
-        let first = about.first_at.map(month).filter(|first| *first != month(Timestamp::now()));
-        first.map(|first| format!(", since {first}")).unwrap_or_default()
-    };
-    match (heard, written) {
-        (0, 0) => "No emails with this address yet".into(),
-        (1, 0) => "First email from this address".into(),
-        (heard, 0) => format!("{} from them, none from you{}", count(heard), since()),
-        (0, written) => format!("{} from you, none from them{}", count(written), since()),
-        (heard, written) => format!("{} from them, {written} from you{}", count(heard), since()),
-    }
 }
 
 fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -258,7 +234,8 @@ fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: 
     // What they call themselves, where the person calls them something else.
     let calls_themselves = (known.is_some() && !party.name.is_empty() && party.name != shown.called())
         .then(|| line(Icon::People, format!("Calls themselves “{}”", party.name).into()));
-    let history = about.as_ref().map(|about| line(Icon::Named("mail"), between(about).into()));
+    let history =
+        about.as_ref().map(|about| line(Icon::Named("mail"), mail::between(about, &ZonedDateTime::now()).into()));
     let blocked = about.as_ref().and_then(|about| about.blocked_by).map(|rule| {
         let unblock = Button::new("unblock", "Unblock").small().on_click(move |_, _, cx| {
             let session = Account::session(cx);
@@ -311,12 +288,12 @@ fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: 
         .gap(px(6.))
         .children(write)
         .children(block)
-        .child(find.on_click(does(act, close, |party| Act::Find(all_with(&party)))))
+        .child(find.on_click(does(act, close, |party| Act::Find(mail::all_with(&party).into()))))
         .child(more);
 
     div()
         .w(px(330.))
-        .p(px(14.))
+        .p(px(16.))
         .flex()
         .flex_col()
         .gap(px(12.))
@@ -336,14 +313,6 @@ fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: 
         .child(deeds)
         .children(who_is_it(&shown, about.as_ref(), doubts, close, cx))
         .into_any_element()
-}
-
-/// A search for everything from and to them.
-fn all_with(party: &Party) -> SharedString {
-    match &party.known {
-        Some(known) => format!("with:\"{}\"", known.name).into(),
-        None => format!("with:{}", party.address).into(),
-    }
 }
 
 /// Copies an address, and says so.
@@ -583,50 +552,17 @@ impl WhoForm {
         cx.notify();
     }
 
-    fn offer(&self, index: usize, one: &Candidate, cx: &mut Context<Self>) -> AnyElement {
+    fn offer(&self, index: usize, one: &Candidate, cx: &mut Context<Self>) -> FormOption {
         let picked = one.clone();
         let note = your(&one.relation).map_or(one.note.clone(), |relation| format!("{relation} · {}", one.note).into());
         let face = Avatar::new(one.name.clone()).of(one.id).size(px(30.));
         let choose =
             cx.listener(move |this, _: &gpui_kit::ClickEvent, window, cx| this.choose(picked.clone(), window, cx));
-        self.row(index, face.into_any_element(), one.name.clone(), note, self.chosen == Some(one.id), cx)
+        FormOption::new(("who-may", index), one.name.clone())
+            .text(note)
+            .picture(face)
+            .chosen(self.chosen == Some(one.id))
             .on_click(choose)
-            .into_any_element()
-    }
-
-    fn row(
-        &self,
-        index: usize,
-        face: AnyElement,
-        name: SharedString,
-        note: SharedString,
-        is_chosen: bool,
-        cx: &App,
-    ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let style = cx.style();
-        let c = &style.colors;
-        div()
-            .id(("who-may", index))
-            .role(Role::RadioButton)
-            .aria_label(format!("{name}. {note}"))
-            .aria_selected(is_chosen)
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .px(px(10.))
-            .py(px(7.))
-            .rounded(style.metrics.control_radius)
-            .when(is_chosen, |this| this.bg(c.subtle_hover))
-            .hover(|this| this.bg(c.subtle_hover))
-            .child(face)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().text_body(&style).child(name))
-                    .child(div().truncate().text_caption(&style).child(note)),
-            )
-            .when(is_chosen, |this| this.child(Icon::Check.size(px(17.)).flex_none().text_color(c.accent_text)))
     }
 }
 
@@ -641,8 +577,7 @@ impl Render for WhoForm {
         let c = style.colors.clone();
         let typed: SharedString = self.name.read(cx).value().trim().to_owned().into();
         let offers = self.offers(cx);
-        let mut rows: Vec<AnyElement> =
-            offers.iter().enumerate().map(|(index, one)| self.offer(index, one, cx)).collect();
+        let mut rows: Vec<_> = offers.iter().enumerate().map(|(index, one)| self.offer(index, one, cx)).collect();
         if !typed.is_empty() {
             let plus = div()
                 .size(px(30.))
@@ -653,20 +588,15 @@ impl Render for WhoForm {
                 .rounded_full()
                 .bg(c.subtle_pressed)
                 .child(Icon::Add.size(px(16.)));
-            let words = format!("Add “{typed}” as a new contact");
-            let row = self.row(
-                rows.len(),
-                plus.into_any_element(),
-                words.into(),
-                "Only you see them".into(),
-                self.chosen.is_none(),
-                cx,
-            );
-            let new = row.on_click(cx.listener(|this, _, _, cx| {
-                this.chosen = None;
-                cx.notify();
-            }));
-            rows.push(new.into_any_element());
+            let new = FormOption::new("who-new", format!("Add “{typed}” as a new contact"))
+                .text("Only you see them")
+                .picture(plus)
+                .chosen(self.chosen.is_none())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.chosen = None;
+                    cx.notify();
+                }));
+            rows.push(new);
         }
         let title = div().flex().items_center().gap(px(12.)).child(avatar(&self.party, px(40.))).child(
             div()
@@ -696,10 +626,8 @@ impl Render for WhoForm {
             .flex_col()
             .gap(px(16.))
             .child(title)
-            .child(Field::new(&self.name, "Name"))
-            .child(div().flex().flex_col().gap(px(2.)).mt(px(-8.)).children(rows))
-            .child(self.relation.clone())
-            .child(div().text_caption(&style).child(why))
+            .child(FormGroup::new().child(Field::new(&self.name, "Name")).children(rows))
+            .child(FormGroup::new().note(why).child(self.relation.clone()))
             .child(smooth("trouble").in_gap(px(16.)).children(trouble))
             .child(dialog_buttons(
                 Button::new("save-who", "Save")
@@ -707,7 +635,7 @@ impl Render for WhoForm {
                     .busy(self.busy)
                     .needs(typed.is_empty().then_some("Enter a name"))
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                Button::new("no-who", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("no-who").on_click(|_, window, cx| close_dialog(window, cx)),
                 forget,
                 cx,
             ))
@@ -719,27 +647,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_card_says_how_much_there_has_been() {
-        let about = |heard, written| AboutAddress {
-            heard,
-            written,
-            first_at: Some("2024-05-03T12:00:00Z".parse().unwrap()),
-            ..AboutAddress::default()
-        };
-        assert_eq!(between(&AboutAddress::default()), "No emails with this address yet");
-        assert_eq!(between(&about(1, 0)), "First email from this address");
-        assert_eq!(between(&about(24, 3)), "24 emails from them, 3 from you, since May 2024");
-        assert_eq!(between(&about(2, 0)), "2 emails from them, none from you, since May 2024");
-        assert_eq!(between(&about(0, 1)), "1 email from you, none from them, since May 2024");
-    }
-
-    #[test]
-    fn a_search_finds_all_addresses_of_somebody() {
-        let party = Party::new("Rose Berg", "rose@bergs.example");
-        assert_eq!(all_with(&party), "with:rose@bergs.example");
-        let known =
-            Known { id: Uuid::nil(), name: "Mormor Rose".into(), relation: "grandmother".into(), lives_here: false };
-        assert_eq!(all_with(&Party { known: Some(known), ..party }), "with:\"Mormor Rose\"");
+    fn a_word_begins_with_what_was_typed() {
         assert!(fits("mormor rose", "ro") && !fits("mormor rose", "os"));
     }
 }

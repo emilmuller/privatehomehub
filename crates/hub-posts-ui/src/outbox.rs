@@ -1,5 +1,8 @@
-//! New posts and notes on their way to the hub. Each is a card on the page from the moment somebody presses Post. Photos from this
-//! computer leave it only then, so nobody sees what somebody only tried.
+//! New posts and notes on their way to the hub. Each is a card on the page from the moment somebody presses Post. Photos
+//! from this computer leave it only then, so nobody sees what somebody only tried.
+//!
+//! Before a post goes to other homes, the assistant has a look at whether it is meant for them, see
+//! [`before_sharing`]. The photos are on the hub by then, so it sees them too.
 
 use std::{
     collections::HashMap,
@@ -10,16 +13,19 @@ use std::{
     time::Duration,
 };
 
-use futures::{StreamExt, stream};
-use gpui_kit::{App, Context, Entity, Global, SharedString, Task};
-use hub_app::{Account, HubIs, failure, keep, online, stay_on};
+use futures::{StreamExt, channel::oneshot, stream};
+use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, Global, SharedString, Task, WeakEntity};
+use hub_app::{Account, HubIs, Settled, before_sharing, failure, keep, online, stay_on, window_used_last};
 use hub_client::{
     Error,
-    protocol::{NewNote, NewPost, Note, NoteEnd, NoteStays, Post, Talk, Who},
+    protocol::{Audience, NewNote, NewPost, Note, NoteEnd, NoteStays, Post, Talk, Who, access::Reach},
 };
 use hub_files_ui::{Here, Shot, bring_home};
+use hub_views::notes::before_other_homes_see;
 use jiff::Timestamp;
 use uuid::Uuid;
+
+use crate::notes::Notes;
 
 /// Files that go to the hub at the same time.
 const AT_ONCE: usize = 3;
@@ -30,10 +36,11 @@ pub struct Draft {
     pub id: Uuid,
     pub text: String,
     pub shots: Vec<Shot>,
-    /// Other homes that see it too. None for a note.
-    pub homes: Vec<Uuid>,
+    pub reach: Reach,
     /// It goes on the wall.
     pub note: Option<NewLook>,
+    /// It is clear that all of them should see it.
+    pub is_settled: bool,
 }
 
 /// What somebody chose for a note.
@@ -106,9 +113,40 @@ pub fn ids(shots: &[Shot]) -> Vec<Uuid> {
     shots.iter().map(Shot::id).collect()
 }
 
+/// Hears how to share it. Whoever is asked and would rather go back to it settles nothing, and this is cancelled.
+pub type Look = oneshot::Receiver<Settled>;
+
+/// Lets the assistant look at a post before others see it. `None` if no other home does.
+pub fn look(
+    text: &str,
+    shots: &[Shot],
+    reach: &Reach,
+    is_new: bool,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) -> Option<Look> {
+    if reach.homes.is_empty() {
+        return None;
+    }
+    let what = before_other_homes_see(text, ids(shots), reach, is_new);
+    let (tell, look) = oneshot::channel();
+    let go = move |settled, _: &mut _, _: &mut App| drop(tell.send(settled));
+    window.update(cx, |_, window, cx| before_sharing(what, window, cx, go)).ok()?;
+    Some(look)
+}
+
+/// Whom posts are for unless somebody says something else, and notes always.
+pub fn only_home() -> Reach {
+    Reach { audience: Audience::Home, homes: Vec::new() }
+}
+
 #[derive(Clone)]
 pub enum State {
     Leaves(Load),
+    /// The assistant looks at whether it is meant for everyone who will see it.
+    Checks,
+    /// Somebody was asked about that, and went back to it.
+    Held,
     /// The hub does not answer. It goes on by itself once the hub is back.
     Waits,
     /// The hub has it. It stays here for a while, until every page has heard of it too.
@@ -138,7 +176,8 @@ impl Leaving {
             extras: Vec::new(),
             at: self.at,
             edited: false,
-            homes: self.draft.homes.clone(),
+            audience: self.draft.reach.audience,
+            homes: self.draft.reach.homes.clone(),
             is_mine: true,
             is_new: false,
             talk: Talk::default(),
@@ -158,6 +197,11 @@ impl Leaving {
 /// All of them, the newest first, each with the work on it, which stops when that is dropped. They go on while somebody
 /// looks at something else.
 pub struct Outbox(Vec<(Leaving, Option<Task<()>>)>);
+
+/// Somebody would rather go on with this post than have it go out.
+pub struct BackTo(pub Uuid);
+
+impl EventEmitter<BackTo> for Outbox {}
 
 /// What had not arrived yet when somebody last left the app, such as because it locked, for each user. Only in memory, like
 /// what people have begun to write.
@@ -225,6 +269,10 @@ impl Outbox {
                 let Ok(Some(photos)) = this.update(cx, |this, cx| this.bring_photos(id, cx)) else { return };
                 let answer = match photos.await {
                     Ok(()) => {
+                        if let Some(look) = cx.update(|cx| Self::look(&this, id, cx)) {
+                            let settled = look.await;
+                            let _ = this.update(cx, |this, cx| this.settle(id, settled.ok(), cx));
+                        }
                         let Ok(Some(answer)) = this.update(cx, |this, cx| this.write(id, cx)) else { return };
                         answer.await
                     }
@@ -266,16 +314,53 @@ impl Outbox {
         Some(all)
     }
 
+    /// Has the assistant look at it, if other homes will see it and nobody has decided about that yet.
+    fn look(this: &WeakEntity<Self>, id: Uuid, cx: &mut App) -> Option<Look> {
+        let draft = this.read_with(cx, |this, _| Some(this.find(id)?.draft.clone())).ok()??;
+        let window = cx.active_window().or_else(|| window_used_last(cx)).filter(|_| !draft.is_settled)?;
+        let look = look(&draft.text, &draft.shots, &draft.reach, true, window, cx)?;
+        let _ = this.update(cx, |this, cx| this.is_now(id, State::Checks, cx));
+        Some(look)
+    }
+
+    /// What came of it. Without an answer it stays here.
+    fn settle(&mut self, id: Uuid, settled: Option<Settled>, cx: &mut Context<Self>) {
+        let Some(settled) = settled else {
+            self.is_now(id, State::Held, cx);
+            return cx.emit(BackTo(id));
+        };
+        let becomes_note = settled.instead.is_some();
+        let note =
+            becomes_note.then(|| NewLook { color: Notes::of(cx).read(cx).free_paper(), stays: NoteStays::default() });
+        if let Some((Leaving { draft, .. }, _)) = self.find_mut(id) {
+            draft.reach = if becomes_note { only_home() } else { settled.reach };
+            draft.note = note;
+            draft.is_settled = true;
+        }
+        self.is_now(id, State::Leaves(Load::default()), cx);
+    }
+
+    /// Lets it go out the way it is.
+    pub fn send_anyway(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if let Some((leaving, _)) = self.find_mut(id) {
+            leaving.draft.is_settled = true;
+            self.try_again(id, cx);
+        }
+    }
+
+    /// `None` if it is not to go out.
     fn write(&self, id: Uuid, cx: &App) -> Option<Task<Result<Post, Error>>> {
-        let Draft { id, text, shots, homes, note } = self.find(id)?.draft.clone();
+        let leaving = self.find(id).filter(|leaving| !matches!(leaving.state, State::Held))?;
+        let Draft { id, text, shots, reach, note, .. } = leaving.draft.clone();
         let (id, photos, session) = (Some(id), ids(&shots), Account::session(cx));
         Some(match note {
             Some(NewLook { color, stays }) => {
-                let new = NewNote { id, text, photos, color: Some(color), stays };
+                let new = NewNote { id, text, photos, color: Some(color), stays, at: None };
                 online(cx, async move { session.write_note(&new).await })
             }
             None => {
-                let new = NewPost { id, text, photos, homes, at: None };
+                let Reach { audience, homes } = reach;
+                let new = NewPost { id, text, audience, photos, homes, at: None };
                 online(cx, async move { session.write_post(&new).await })
             }
         })

@@ -10,9 +10,13 @@
 //! The lists belong to people and their assistant, who can change them in any way. If they are not there any more, or look
 //! different, nothing is lost: the part that found something still shows it itself.
 //!
+//! People can add tasks because of something as well, such as a letter or a photo, and choose the list themselves. They
+//! [`add`](ToDos::add) it, and then everything that came of a thing is [there](ToDos::of) as well.
+//!
 //! Where a task came from is in a table of its own, which stays private when a list is shown to others.
 
 mod news;
+mod routes;
 mod store;
 
 use std::{
@@ -22,19 +26,25 @@ use std::{
 
 use hub_home::{Asking, Home, HomeError, PrivateHomes};
 use hub_live::Live;
+pub use hub_protocol::to_dos::Task;
 use hub_protocol::{
     Audience,
     notices::{Thing, ThingKind},
+    to_dos::{Listed, NewTask, TaskList},
 };
 use jiff::civil::Date;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use news::News;
-use store::Store;
+pub use routes::router;
+use store::{Origin, Store};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ToDoError {
+    #[error("There is no such list or task")]
+    NotFound,
+    #[error("{0}")]
+    Invalid(&'static str),
     #[error(transparent)]
     Home(#[from] HomeError),
     #[error("the database failed")]
@@ -66,13 +76,14 @@ pub struct Found {
     pub due: Option<Date>,
 }
 
-/// How a task is now.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Task {
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub due: Option<Date>,
-    pub is_done: bool,
+impl Found {
+    fn origin(&self) -> Origin<'_> {
+        Origin { thing: &self.source, title: &self.title, found: Some(&self.name), due: self.due }
+    }
+
+    fn task(&self) -> NewTask {
+        NewTask { name: self.name.clone(), due: self.due, ..NewTask::default() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,10 +137,10 @@ impl ToDos {
 
     /// The lists that this person shares with others. One of their own may be among them by now.
     async fn shared(&self, asking: Asking) -> Result<Vec<(Audience, Store)>> {
-        let mut all = vec![(Audience::Home, Store::open(self.family.clone()).await?)];
-        for (audience, home) in self.private_homes.reach(asking.user, asking.person).await? {
+        let mut all = vec![];
+        for (audience, home) in self.private_homes.everywhere(&self.family, asking.user, asking.person).await? {
             if audience != Audience::Private {
-                all.push((audience, Store::open(home.home).await?));
+                all.push((audience, Store::open(home).await?));
             }
         }
         Ok(all)
@@ -168,7 +179,7 @@ impl ToDos {
         self.known().insert(found.id, (asking.user, found.source.kind));
         let own = self.own(asking).await?;
         let Some(before) = own.source(found.id).await? else {
-            own.add(found).await?;
+            own.add(found.id, &found.task(), Some(&found.origin())).await?;
             return Ok(State::There(Task { name: found.name.clone(), due: found.due, is_done: false }));
         };
         let Some((place, task)) = self.places(asking, &own, &[found.id]).await?.remove(&found.id) else {
@@ -188,7 +199,7 @@ impl ToDos {
         if new != task {
             place.store.change(found.id, &new).await?;
         }
-        own.found_again(found).await?;
+        own.found_again(found.id, &found.origin()).await?;
         Ok(State::There(new))
     }
 
@@ -210,18 +221,17 @@ impl ToDos {
         Ok(states.collect())
     }
 
-    /// Marks a task as done, or not any more. Nothing happens if it is gone.
-    pub async fn tick(&self, asking: Asking, id: Uuid, is_done: bool) -> Result<()> {
+    /// Marks a task as done, or not any more. Returns whether it is on any list that this person sees.
+    pub async fn tick(&self, asking: Asking, id: Uuid, is_done: bool) -> Result<bool> {
         let done = async {
             let own = self.own(asking).await?;
-            if let Some((place, task)) = self.places(asking, &own, &[id]).await?.remove(&id)
-                && task.is_done != is_done
-            {
+            let Some((place, task)) = self.places(asking, &own, &[id]).await?.remove(&id) else { return Ok(false) };
+            if task.is_done != is_done {
                 // On a private list there is nobody else who could have done it.
                 let by = (place.audience != Audience::Private).then_some(asking.person);
                 place.store.tick(id, is_done, by).await?;
             }
-            Ok(())
+            Ok(true)
         };
         unless_missing(done.await).map(Option::unwrap_or_default)
     }
@@ -251,6 +261,15 @@ impl ToDos {
         unless_missing(done.await)
     }
 
+    /// A person says that what the hub found is nothing to do, or that it is after all.
+    pub async fn judge(&self, asking: Asking, id: Uuid, is_wrong: bool) -> Result<()> {
+        let found = self.own(asking).await?.found(id).await?.ok_or(ToDoError::NotFound)?;
+        if is_wrong {
+            return self.remove(asking, id, true).await;
+        }
+        self.bring_back(asking, &found).await.map(drop)
+    }
+
     /// The person has thrown away the reason for these tasks, such as an email that is in the trash. What is done already
     /// stays, and so does what they have made more of than the hub had found, such as something that repeats.
     pub async fn withdraw(&self, asking: Asking, ids: &[Uuid]) -> Result<()> {
@@ -276,6 +295,117 @@ impl ToDos {
         unless_missing(done.await).map(Option::unwrap_or_default)
     }
 
+    /// Every list that this person can add to, their own ones first.
+    pub async fn lists(&self, asking: Asking) -> Result<Vec<TaskList>> {
+        let mut all = vec![];
+        for (audience, store) in self.all(asking).await? {
+            let lists = unless_missing(store.lists().await)?.unwrap_or_default().into_iter();
+            let list = |store::List { id, name, kind }| TaskList { id, name, kind, audience };
+            all.extend(lists.map(list));
+        }
+        all.sort_by_key(|list| match list.audience {
+            Audience::Private => 0,
+            Audience::Home => 1,
+            Audience::Circle(_) => 2,
+        });
+        Ok(all)
+    }
+
+    async fn all(&self, asking: Asking) -> Result<Vec<(Audience, Store)>> {
+        let mut all = vec![(Audience::Private, self.own(asking).await?)];
+        all.extend(self.shared(asking).await?);
+        Ok(all)
+    }
+
+    /// Adds what a person has decided to do. What it is about stays with them, unless everyone who sees the list can open
+    /// it too.
+    pub async fn add(&self, asking: Asking, new: &NewTask) -> Result<Uuid> {
+        let name = new.name.trim();
+        if name.is_empty() {
+            return Err(ToDoError::Invalid("The task needs a name"));
+        }
+        let all = self.all(asking).await?;
+        let mut place = None;
+        for (audience, store) in &all {
+            let is_here = match new.list {
+                None => *audience == Audience::Private,
+                Some(list) => {
+                    let lists = unless_missing(store.lists().await)?.unwrap_or_default();
+                    lists.iter().any(|one| one.id == list)
+                }
+            };
+            if is_here {
+                place = Some((*audience, store));
+                break;
+            }
+        }
+        let (audience, store) = place.ok_or(ToDoError::NotFound)?;
+        let id = Uuid::now_v7();
+        let origin = new.source.as_ref();
+        let origin = origin
+            .map(|source| (source, Origin { thing: &source.thing, title: &source.title, found: None, due: None }));
+        let (with_it, own) = match &origin {
+            Some((source, origin)) if source.audience == audience => (Some(origin), None),
+            Some((_, origin)) if audience == Audience::Private => (Some(origin), None),
+            origin => (None, origin.as_ref().map(|(_, origin)| origin)),
+        };
+        if let Some(origin) = own {
+            self.own(asking).await?.note(id, origin).await?;
+        }
+        // A private list is for one person anyway, and a group does not know everyone at home.
+        let who = new.who.filter(|_| audience == Audience::Home);
+        store.add(id, &NewTask { name: name.to_owned(), who, ..new.clone() }, with_it).await.map(|()| id)
+    }
+
+    /// What is on any list because of this, for whoever may see that list.
+    pub async fn of(&self, asking: Asking, thing: &Thing) -> Result<Vec<Listed>> {
+        let all = self.all(asking).await?;
+        let mut from = HashMap::new();
+        for (_, store) in &all {
+            let known = store.from(thing).await?.into_iter();
+            from.extend(known.map(|(id, thing, is_found)| (id, (thing, is_found))));
+        }
+        let ids: Vec<Uuid> = from.keys().copied().collect();
+        let mut listed = rows(&all, Some(&ids)).await?;
+        for one in &mut listed {
+            if let Some((thing, is_found)) = from.remove(&one.id) {
+                (one.about, one.is_found) = (Some(thing), is_found);
+            }
+        }
+        Ok(listed)
+    }
+
+    /// How these are. Those that are gone are left out.
+    pub async fn tasks(&self, asking: Asking, ids: &[Uuid]) -> Result<Vec<Listed>> {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        rows(&self.all(asking).await?, Some(ids)).await
+    }
+
+    /// Everything that this person can see on any list. What was done long ago is left out.
+    pub async fn everything(&self, asking: Asking) -> Result<Vec<Listed>> {
+        rows(&self.all(asking).await?, None).await
+    }
+
+    /// Takes back what a person has [added](Self::add), as if it had never been there. Returns whether it still was.
+    pub async fn take_back(&self, asking: Asking, id: Uuid) -> Result<bool> {
+        let mut was_there = false;
+        for (_, store) in self.all(asking).await? {
+            was_there |= unless_missing(store.remove(&[id]).await)?.unwrap_or_default();
+            store.forget(&[id]).await?;
+        }
+        Ok(was_there)
+    }
+
+    /// Nobody can open this any more, such as a letter that somebody has removed. The tasks stay.
+    pub async fn lose_source(&self, asking: Asking, thing: &Thing) -> Result<()> {
+        for (_, store) in self.all(asking).await? {
+            store.lose(thing).await?;
+        }
+        Ok(())
+    }
+
     /// Hears of it when tasks change that came from things of this kind.
     pub fn news(&self, kind: ThingKind) -> News {
         News::new(self.live.listen_to_rows(), self.clone(), kind)
@@ -290,6 +420,25 @@ impl ToDos {
             None => known.values().filter_map(user).collect(),
         }
     }
+}
+
+async fn rows(all: &[(Audience, Store)], ids: Option<&[Uuid]>) -> Result<Vec<Listed>> {
+    let mut listed = vec![];
+    for (audience, store) in all {
+        let rows = unless_missing(store.rows(ids).await)?.unwrap_or_default().into_iter();
+        let row = |store::Row { id, task, list, who }| Listed {
+            id,
+            task,
+            who,
+            list,
+            audience: *audience,
+            about: None,
+            is_found: false,
+        };
+        listed.extend(rows.map(row));
+    }
+    listed.sort_by_key(|one| one.task.is_done);
+    Ok(listed)
 }
 
 struct Place {

@@ -29,6 +29,11 @@ pub async fn tables_in(home: &Home, code: &str) -> Result<BTreeSet<String>> {
     Ok(named_in(&mut *home.connection().await?, code).await?.tables)
 }
 
+/// All that a program names, for whoever has to know about views and functions as well.
+pub async fn all_in(home: &Home, code: &str) -> Result<Named> {
+    named_in(&mut *home.connection().await?, code).await
+}
+
 pub(crate) async fn named_in(connection: &mut PgConnection, code: &str) -> Result<Named> {
     const NAMES: &str = "
         select c.relname::text, 'table', null

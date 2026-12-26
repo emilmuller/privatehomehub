@@ -4,13 +4,16 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{AccessChip, ToShare, hide_shared, seen_by, seen_by_icon, share};
+use hub_app::{
+    AccessChip, OnDesktop, ToShare, can_have_widgets, hide_shared, is_on_desktop, seen_by, seen_by_icon, share,
+    show_on_desktop,
+};
 use hub_client::protocol::{
     homes::SCREENS,
     screens::{Screen, Twin},
     search::Named,
 };
-use hub_elements_ui::{Half, Live, Program, Room, Screens, ask_for_change, ask_to_remove, icon};
+use hub_elements_ui::{Brought, Half, Live, Program, Room, Screens, ask_for_change, ask_to_remove, icon};
 use hub_ui::{ActiveStyle, Button, Icon, Picked, Segmented, Tone, Toolbar, menu, screen};
 use uuid::Uuid;
 
@@ -28,6 +31,7 @@ fn live(half: &Half, cx: &mut Context<ScreenPage>) -> Entity<Live> {
         name: format!("The {}", half.for_the_ai()).into(),
         room: Room::Page,
         on: None,
+        widget: None,
         is_live: true,
         touch: Rc::new(move |session, touch| Box::pin(async move { session.screen(id, &touch).await })),
         ask: Rc::new(hub_chat_ui::press),
@@ -44,7 +48,12 @@ impl ScreenPage {
             _ => id,
         };
         let screens = Screens::all(cx);
+        if can_have_widgets(cx) {
+            // They are for the menu, which has no time to ask.
+            Brought::all(cx);
+        }
         cx.observe(&screens, |this, screens, cx| {
+            this.go_to_wanted(&screens, cx);
             if let Some(screen) = screens.read(cx).get(this.screen.id)
                 && *screen != this.screen
             {
@@ -60,8 +69,33 @@ impl ScreenPage {
         })
         .detach();
         let mut this = Self { seen: screen.id, screen, lives: vec![] };
-        this.look_at(id, cx);
+        if !this.go_to_wanted(&screens, cx) {
+            this.look_at(id, cx);
+        }
         this
+    }
+
+    /// Somebody clicked something that is on this page, such as one of its lists. Gives back whether that is so.
+    fn go_to_wanted(&mut self, screens: &Entity<Screens>, cx: &mut Context<Self>) -> bool {
+        let Some((id, state)) = screens.update(cx, |screens, _| screens.wanted(&self.screen)) else { return false };
+        self.look_at(id, cx);
+        self.shown().clone().update(cx, |live, cx| live.go_to(state, cx));
+        true
+    }
+
+    /// What of this page can be on the desktop, as it is now.
+    fn on_desktop(&self, cx: &mut App) -> Option<OnDesktop> {
+        if !can_have_widgets(cx) {
+            return None;
+        }
+        let brought = Brought::all(cx).read(cx);
+        let state = self.shown().read(cx).state();
+        if let Some(widget) = brought.like(&self.screen, self.seen, state) {
+            return Some(OnDesktop::Program { screen: widget.screen, id: widget.id.clone() });
+        }
+        let has_own = brought.list().iter().any(|widget| self.screen.has(widget.screen));
+        let has_glance = Screens::all(cx).read(cx).glances().iter().any(|(screen, _)| screen.id == self.screen.id);
+        (has_glance && !has_own).then_some(OnDesktop::Glance(self.screen.id))
     }
 
     pub fn is_broken(&self, cx: &App) -> bool {
@@ -125,10 +159,12 @@ impl ScreenPage {
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
         let style = cx.style();
-        #[derive(Clone, Copy)]
+        #[derive(Clone)]
         enum Act {
+            Desktop(OnDesktop, bool),
             Change,
             Share,
+            Send,
             Hide,
             Remove,
         }
@@ -146,15 +182,33 @@ impl ScreenPage {
         };
         if self.screen.home.is_none() && self.screen.page {
             all.insert(1, (Picked::from("Share").icon(Icon::Named("share")), Act::Share));
+            // Only the home that has written it sends it.
+            if !self.screen.is_add_on {
+                let send = Picked::from("Send a copy").icon(Icon::Send).note("To another home, without your data");
+                all.insert(2, (send, Act::Send));
+            }
+        }
+        if let Some(what) = self.on_desktop(cx) {
+            let is_there = is_on_desktop(&what, cx);
+            let show = Picked::from("Show on desktop").icon(Icon::Named("computer")).chosen(is_there);
+            all.insert(0, (show, Act::Desktop(what, !is_there)));
         }
         let (options, acts): (Vec<Picked>, Vec<Act>) = all.into_iter().unzip();
         let page = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            let _ = page.update(cx, |page, cx| match acts[index] {
+            let _ = page.update(cx, |page, cx| match &acts[index] {
+                Act::Desktop(what, is_shown) => {
+                    show_on_desktop(what, *is_shown, cx);
+                    cx.notify();
+                }
                 Act::Change => ask_for_change(page.half(cx), window, cx),
                 Act::Share => {
                     let half = page.half(cx);
                     share(ToShare::new(SCREENS, half.id, half.name), window, cx);
+                }
+                Act::Send => {
+                    let half = page.half(cx);
+                    hub_add_ons_ui::send(half.id, &half.name, window, cx);
                 }
                 Act::Hide => hide_shared(vec![page.screen.id], format!("“{}”", page.screen.name), cx),
                 Act::Remove => {

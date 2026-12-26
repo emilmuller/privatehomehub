@@ -14,8 +14,6 @@ mod automatic;
 mod away;
 mod composer;
 mod designed;
-mod email;
-mod filter;
 mod ideas;
 mod invitation;
 mod keys;
@@ -32,22 +30,26 @@ mod reading;
 mod receivers;
 mod rules;
 mod settings;
+mod signs;
 mod subscriptions;
 mod templates;
 mod viewer;
-mod when;
 mod who;
-mod words;
-
-pub use email::Email;
 
 use std::rc::Rc;
 
 use gpui_kit::{App, prelude::*};
 use hub_accounts_ui::offer_part;
-use hub_app::{Account, Handed, HandedKind, Handles, Section, Taker, did_not_work, go_to_and, offer_access, online};
-use hub_client::protocol::{accounts::Part, mail::Party};
+use hub_app::{
+    Account, Handed, HandedKind, Handles, Section, Taker, Whose, did_not_work, go_to_and, offer_access, online,
+};
+use hub_client::protocol::{
+    accounts::Part,
+    mail::{Party, Place},
+};
 use hub_ui::Icon;
+pub use hub_views::mail::Email;
+pub use settings::MAIL_SETTINGS;
 use uuid::Uuid;
 
 const ENVELOPE: Icon = Icon::Named("mail");
@@ -59,7 +61,7 @@ pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| pa
     .size(1320., 840.)
     .starts(|cx| {
         drop(post::Post::of(cx));
-        offer_access(MAIL.id, |cx| cx.new(access::AccessRow::new).into(), cx);
+        offer_access(MAIL.id, Whose::Mine, |cx| cx.new(access::Mailboxes::new).into(), cx);
         offer_part(Part::Mail, mailbox::MailboxSettings::new, cx);
     })
     .opens(|thing, _| {
@@ -82,6 +84,14 @@ pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| pa
 pub fn show_thread(thread: Uuid, cx: &mut App) {
     let show = move |window: &mut gpui_kit::Window, cx: &mut App| {
         page::MailPage::of(window, cx).update(cx, |page, cx| page.show_alone(thread, window, cx));
+    };
+    go_to_and(MAIL.id, show, cx);
+}
+
+/// Shows the conversations of one place in all mailboxes, wherever somebody is in the app.
+pub fn show_place(place: Place, cx: &mut App) {
+    let show = move |window: &mut gpui_kit::Window, cx: &mut App| {
+        page::MailPage::of(window, cx).update(cx, |page, cx| page.go_to(page::Here::In(place), None, window, cx));
     };
     go_to_and(MAIL.id, show, cx);
 }

@@ -6,17 +6,20 @@ use hub_protocol::{
     Audience,
     ai::SkillName,
     wiki::{WikiPage, WikiSource},
+    wiki_data::{LiveBlock, fence},
 };
+use hub_screens::Task;
 use hub_wiki::{Ask, Cite, Evidence, Place, Sight, Step, WikiError, Write, has_id};
 use jiff::{civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::Map;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Work,
+    Failure, Job, Output, Request, Work, element,
     open::{As, Asked, Opened},
-    reading, sharing, web,
+    reading, screen, sharing, web,
 };
 use crate::{
     account::{Account, WorksFor},
@@ -138,12 +141,16 @@ async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZon
         let _ = writeln!(text, "{}", card.about);
     }
     text.push('\n');
+    let now = shelf.wiki.lines_with_data(page).await;
     for line in &page.lines {
         if line.gap {
             text.push('\n');
         }
         let marks: String = line.sources.iter().map(|cite| format!("[{}]", cite.source)).collect();
         let _ = write!(text, "{}: {} {marks}", line.number, line.text);
+        if let Some(now) = now.get(&line.number) {
+            let _ = write!(text, "\nShows now: {now}");
+        }
         let mut notes = Vec::new();
         notes.extend(line.by.as_ref().map(|by| format!("written by {by}")));
         notes.extend(line.against.map(|other| format!("line {other} says something else, and nobody has decided yet")));
@@ -200,7 +207,7 @@ fn in_words(source: &WikiSource, zone: &TimeZone) -> String {
 }
 
 async fn history(shelf: &Shelf, page: &WikiPage, zone: &TimeZone) -> hub_wiki::Result<String> {
-    let edits = shelf.wiki.history(Some(page.card.id), MOST_EDITS, shelf.sight).await?;
+    let edits = shelf.wiki.history(page.card.id, MOST_EDITS, shelf.sight).await?;
     let lines = edits.iter().map(|edit| {
         let by = edit.by.as_deref().unwrap_or("you");
         format!("- Version {}, {}, by {by}: {}", edit.version, clock::written(edit.at, zone), edit.why)
@@ -300,7 +307,11 @@ pub struct StepInput {
     /// at the end when left out.
     #[serde(default)]
     line: Option<u32>,
-    /// One line of Markdown: one statement, or a row of a table. Link other pages, people and things as [[name]].
+    /// One line of Markdown: one statement, or a row of a table. Link other pages, people and things as [[name]]. What a
+    /// table of the database has is never copied. Show it, and it stays up to date: a whole block
+    /// "```live\nselect day, done from boiler_services order by day desc\n```" is a table, and `live list`, `live line`,
+    /// `live bar` and `live donut` show the rows in that way. Between words, `` `= max(day) from boiler_services` `` is
+    /// one value. Instead of the query there can be a program as in show. These need no source.
     #[serde(default)]
     text: String,
     /// True to leave an empty line before it.
@@ -348,11 +359,9 @@ async fn stays_in_mind(work: &Work, input: &WriteInput) -> Result<Option<Request
     }
     let lines: Vec<&str> = input.steps.iter().map(|step| step.text.as_str()).collect();
     Ok(stays.then(|| Request {
-        keys: vec![],
         question: format!("Edit the page “{}”, which the assistant always follows?", input.name),
         details: lines.join("\n"),
-        can_always: false,
-        always: None,
+        ..Request::default()
     }))
 }
 
@@ -399,7 +408,8 @@ impl Job for WritePage {
         if place != own.audience.into() && work.is_tidying() {
             return Err(Failure("While tidying up you only change pages of this wiki".into()));
         }
-        let shelf = match place.made(account).await? {
+        let audience = place.made(account).await?;
+        let shelf = match audience {
             audience if audience == own.audience => own,
             Audience::Circle(group) => account.shelf_of_a_group(group).await?,
             _ => account.shelf_of_the_home().ok_or_else(|| Failure("Someone here does not live here".into()))?,
@@ -436,6 +446,7 @@ impl Job for WritePage {
                 Do::Remove => Step::Remove { number: number()?, cites },
             });
         }
+        try_out(work, audience, &steps).await?;
         let about = match input.about {
             Some(About { text, sources }) => Some((text, cites(work, &shelf, sources, &listed).await?)),
             None => None,
@@ -479,6 +490,28 @@ impl Job for WritePage {
     }
 }
 
+/// Runs the programs in new blocks the way people would, so that none of them finds a mistake first. Whatever else is wrong
+/// with a block, the wiki says.
+async fn try_out(work: &Work, audience: Audience, steps: &[Step]) -> Result<(), Failure> {
+    let account = &work.account;
+    let mut problems = vec![];
+    for step in steps {
+        let (Step::Add { text, .. } | Step::Replace { text, .. }) = step else { continue };
+        let Some(block) = LiveBlock::read(text).filter(|block| !block.is_query()) else { continue };
+        let home = account.space(audience).await?.home;
+        let (reach, viewer) = (screen::reach(account, audience, &home), screen::viewer(account).await?);
+        let ran = hub_screens::run(reach, block.code, &viewer, Map::new(), Task::Look).await;
+        if let Some(look) = ran.ok().and_then(|mut ran| ran.looks.pop()) {
+            let eyes = element::eyes(work, &look).await;
+            problems.extend(account.hub.programs.mistakes(&look, &eyes).await);
+        }
+    }
+    match problems.is_empty() {
+        true => Ok(()),
+        false => Err(Failure(format!("Nothing was written.{}", screen::correct(&problems)))),
+    }
+}
+
 /// The steps without what models put into them besides: empty lines, headings that have no step of their own, the signs that
 /// [`shown`] adds to a line, and what nothing can stand against or be replaced: a line 0, or any line of a new page.
 fn cleared(steps: Vec<StepInput>, is_new: bool) -> Vec<StepInput> {
@@ -494,6 +527,11 @@ fn cleared(steps: Vec<StepInput>, is_new: bool) -> Vec<StepInput> {
             continue;
         }
         step.space_before |= std::mem::take(&mut space_before);
+        if fence(step.text.trim()).is_some() {
+            step.text = step.text.trim().to_owned();
+            cleared.push(step);
+            continue;
+        }
         let mut lines: Vec<&str> = step.text.lines().filter(|line| !line.trim().is_empty()).collect();
         while matches!(step.r#do, Do::Add) && lines.len() > 1 && lines[0].starts_with('#') {
             cleared.push(StepInput {

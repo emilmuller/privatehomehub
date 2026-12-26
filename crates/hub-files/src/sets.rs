@@ -16,10 +16,18 @@ use crate::{
 };
 
 impl Files {
-    /// Makes a set of these photos and videos, in this order, or gives one others. Those that not everybody at home sees
-    /// are shared with them.
-    pub async fn put_together(&self, viewer: &Viewer, area: &str, set: Uuid, photos: &[Uuid]) -> Result<()> {
-        let mut private = Vec::new();
+    /// Makes a set of these photos and videos, in this order, or gives one others. `to` are everybody at home or a group,
+    /// and those that they do not see yet are shared with them.
+    pub async fn put_together(
+        &self,
+        viewer: &Viewer,
+        area: &str,
+        set: Uuid,
+        to: Audience,
+        photos: &[Uuid],
+    ) -> Result<()> {
+        let audience = viewer.audience(to)?;
+        let mut unseen = Vec::new();
         for id in photos {
             let item = self.item(viewer, *id).await?;
             if item.trashed_at.is_some() {
@@ -28,20 +36,32 @@ impl Files {
             if !matches!(item.kind.as_str(), "photo" | "video") {
                 return Err(FilesError::BadRequest("Only photos and videos can be added here".into()));
             }
-            if viewer.space(item.audience) != Audience::Home {
-                private.push(item.id);
+            match viewer.space(item.audience) {
+                Audience::Home => {}
+                space if space == to => {}
+                // It can only be with one group, and those who have it now would lose it.
+                Audience::Circle(_) if to != Audience::Home => {
+                    return Err(FilesError::BadRequest(
+                        "One of the photos belongs to another group. Add a copy of it instead".into(),
+                    ));
+                }
+                _ => unseen.push(item.id),
             }
         }
-        for id in private {
-            let move_to = Some(Destination { space: Audience::Home, parent: None });
+        for id in unseen {
+            let move_to = Some(Destination { space: to, parent: None });
             self.change(viewer, id, ChangeFile { move_to, whole: true, ..ChangeFile::default() }).await?;
         }
         let mut tx = self.0.pool.begin().await?;
-        sqlx::query("insert into sets (id, area) values ($1, $2) on conflict do nothing")
-            .bind(set)
-            .bind(area)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "insert into sets (id, area, audience) values ($1, $2, $3)
+             on conflict (id) do update set audience = excluded.audience",
+        )
+        .bind(set)
+        .bind(area)
+        .bind(Some(audience).filter(|_| to != Audience::Home))
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("delete from set_items where set_id = $1 and item <> all($2)")
             .bind(set)
             .bind(photos)
@@ -71,23 +91,30 @@ impl Files {
         struct Within {
             set_id: Uuid,
             item: Uuid,
+            audience: Option<Uuid>,
         }
-        let within: Vec<Within> =
-            sqlx::query_as("select set_id, item from set_items where set_id = any($1) order by set_id, place, item")
-                .bind(sets)
-                .fetch_all(&self.0.pool)
-                .await?;
+        let within: Vec<Within> = sqlx::query_as(
+            "select si.set_id, si.item, s.audience from set_items si join sets s on s.id = si.set_id
+             where si.set_id = any($1) order by si.set_id, si.place, si.item",
+        )
+        .bind(sets)
+        .fetch_all(&self.0.pool)
+        .await?;
         let ids: Vec<Uuid> = within.iter().map(|within| within.item).collect();
         let household = self.viewer_of_the_home().await?.audience(Audience::Home)?;
-        let query = items!("where i.id = any($1) and i.audience = $2 and i.trashed_at is null");
-        let items: Vec<Item> = sqlx::query_as(query).bind(ids).bind(household).fetch_all(&self.0.pool).await?;
+        let query = items!("where i.id = any($1) and i.trashed_at is null");
+        let items: Vec<Item> = sqlx::query_as(query).bind(ids).fetch_all(&self.0.pool).await?;
         let items: HashMap<Uuid, Item> = items.into_iter().map(|item| (item.id, item)).collect();
-        // A photo can be in several of them.
-        let found = |Within { set_id, item }| Some((set_id, items.get(&item)?.clone()));
+        // A photo can be in several of them. Those who see the set do not see one that has gone somewhere else since.
+        let found = |Within { set_id, item, audience }| {
+            let item = items.get(&item)?;
+            let is_seen = item.audience == household || Some(item.audience) == audience;
+            is_seen.then(|| (set_id, item.clone()))
+        };
         Ok(within.into_iter().filter_map(found).collect())
     }
 
-    /// What is in these sets. Anybody at home may see them.
+    /// What is in these sets. Whoever has them says who may see them.
     pub async fn sets(&self, sets: &[Uuid]) -> Result<HashMap<Uuid, Vec<WallPhoto>>> {
         let viewer = self.viewer_of_the_home().await?;
         let mut photos: HashMap<Uuid, Vec<WallPhoto>> = HashMap::new();

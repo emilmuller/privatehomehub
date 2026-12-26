@@ -13,10 +13,8 @@ use crate::{
 
 /// What the program takes to make something new, before the id of the section.
 pub const NEW: &str = "--new";
-/// What it takes to search everything.
+/// What it takes to open the search, also for a shortcut in the settings of a desktop that has no other way.
 pub const SEARCH: &str = "--search";
-/// What it takes to open quick add, for a shortcut in the settings of a desktop that has no other way.
-pub const QUICK_ADD: &str = "--quick-add";
 /// The same for the small window of the assistant.
 pub const ASSISTANT: &str = "--ask";
 

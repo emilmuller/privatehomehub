@@ -13,20 +13,24 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowBounds, WindowOptions, px, size};
 use hub_app::{
-    About, Account, Destination, Goal, Nudge, Openers, Opens, Says, Section, SignedOut, Things, Ways, app_id,
-    begin_to_use, close_own_windows, count_window, follow_arrangement, go_to, had_start_window, is_opening, keep_in,
-    keep_windows_for_later, nudge, online, open::ShowText, own_section, reopen_windows, show, show_and, show_window,
-    shown_in, usual_place,
+    About, Account, Destination, Earlier, Goal, GoesOn, Nudge, Openers, Opens, Says, Section, SignedOut, Things, Ways,
+    app_id, begin_to_use, close_own_windows, count_window, follow_arrangement, go_to, had_start_window, is_opening,
+    keep_in, keep_windows_for_later, nudge, online, open::ShowText, open_thing_from_afar, own_section, reopen_windows,
+    show, show_and, show_window, shown_in, usual_place,
 };
-use hub_screens_ui::{Screens, Whereabouts, section_thing};
+use hub_client::{
+    here::{Again, Start, try_again},
+    protocol::notices::ThingKind,
+};
+use hub_screens_ui::{Screens, section_thing};
 use hub_ui::{close_dialogs, on_desktop, scroll_to_place};
+use hub_views::screens::Whereabouts;
 
 use crate::{
     NAME, as_apps, assistant_panel, at_taskbar,
     desktop::{self, Desktop},
     floating, handing, look, menus,
     pages::CUSTOMIZE,
-    quick_add,
     remember::{self, Known, Person, WayIn},
     screenshots,
     search::{self, start},
@@ -36,7 +40,7 @@ use crate::{
     settings::Settings,
     single::Ask,
     start_by_itself,
-    welcome::{Again, Arrival, Start, try_again},
+    welcome::Arrival,
 };
 
 /// The name of the window with Home, under which its place is remembered.
@@ -85,6 +89,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(Ways(sections::way));
     cx.set_global(Opens { here: hub_day_ui::open, from_afar: hub_day_ui::open_from_afar });
     cx.set_global(Openers(handing::opener));
+    cx.set_global(GoesOn(go_on_with));
     cx.set_global(ShowText(hub_files_ui::show_sent));
     cx.observe_global::<Destination>(|cx| {
         // Taking it is a change too, which leads here once more.
@@ -314,6 +319,7 @@ fn ask_to_sign_in(cx: &mut App) {
         says: Says::openly("Sign in again to get notifications", words),
         open: Rc::new(open_hub),
         or: None,
+        thing: None,
     };
     nudge(asks, cx);
 }
@@ -331,10 +337,23 @@ pub fn does(ask: Ask, cx: &mut App) {
         Ask::Thing(key) => open(&key, cx),
         Ask::New(id) => make_new(&id, cx),
         Ask::Search => search::open(cx),
-        Ask::QuickAdd => quick_add::open(cx),
         Ask::Assistant => assistant_panel::open(cx),
         Ask::SendTo(files) => send_to::ask(files, cx),
         Ask::Open(handed) => handing::open(handed, cx),
+    };
+    when_in(act, cx);
+}
+
+/// Goes on with a notification from before the app was closed.
+fn go_on_with(Earlier { app, thing, reply }: Earlier, cx: &mut App) {
+    let act = move |cx: &mut App| match (thing, reply) {
+        (Some(chat), Some(words)) if chat.kind == ThingKind::Conversation => {
+            if let Ok(id) = chat.id.parse() {
+                hub_messages_ui::reply(id, words, cx);
+            }
+        }
+        (Some(thing), _) => open_thing_from_afar(&thing, cx),
+        (None, _) => open(app.as_deref().unwrap_or_default(), cx),
     };
     when_in(act, cx);
 }

@@ -17,50 +17,61 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, ObjectFit, SharedString, Stateful,
     Subscription, Task, Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to_part, go_to_screen_called, kept, online};
+use hub_app::{
+    AI_MODELS, Account, Loaded, changed_things, failure, go_to_part, go_to_screen_called, kept, online, show,
+    words::many,
+};
 use hub_client::{
     Session,
     protocol::{
         access::Saved,
         ai::{
             AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, Viewers, WaitsFor,
-            computer::{CommandState, RunningCommand},
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, SignIn, TheirPart, Viewers, WaitsFor,
             is_signed_out_of,
         },
+        connectors::Form,
         projects::Project,
         screens::{Look, Touch},
     },
 };
+use hub_connectors_ui::{Answered, Questions, sentence, sign_in_again};
 use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
+use hub_files_ui::open_by_id;
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, Button, DetailRows, Icon, Kind, Mood, Notice, Scrolls, Style, StyledText, Tone, dialog_content, high,
+    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone, high,
     motion::{Moves as _, ROOM},
-    open_beside, paper, smooth,
+    paper, smooth,
+};
+use hub_views::conversation::{
+    Built, Changed, Doing, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn,
+    acts::{self as did, Headline},
+    awaited,
+    code::{Code, Given},
+    is_browsing,
+    made::{in_full, in_short, read_elsewhere, sent_in_full},
 };
 use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    acts::{self, Headline, Stills},
+    acts::{self, Stills},
     assistant::Assistant,
     bubble::{self, Side},
     changes::{self, Card, Lines, Resizes},
-    code::{Code, Given},
-    exactly, hands,
+    code, exactly, hands,
     how::How,
     look,
-    made::{in_full, in_short, read_elsewhere, sent_in_full},
     model_input::Of,
     motion::{FOLDING, appear},
+    page::thing_of,
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     saved::{self, SavedCard},
-    setup::OWN_MODELS,
-    take_over,
-    talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
-    terminal,
+    setup::{LIMITS, OWN_MODELS},
+    signs::{icon_of, picture},
+    take_over, terminal,
     watch::{self, Watch},
     who_sees::who_sees,
     workplace::{Workplace, Workplaces},
@@ -96,7 +107,7 @@ struct Written {
     given: Given,
     output: Option<Code>,
     /// What the output was made of.
-    came: SharedString,
+    came: Arc<str>,
 }
 
 const SAYS_COPIED: Duration = Duration::from_secs(2);
@@ -107,13 +118,13 @@ const CONFIRMS: &str = "browser_confirm";
 enum Copied {
     Answer(usize),
     /// Of the step with this call.
-    Output(SharedString),
+    Output(Arc<str>),
 }
 
 pub struct Transcript {
     within: Option<InChat>,
     /// The steps that somebody looked into, by their calls. Only [`InChat`], where answers come without them.
-    behind: HashMap<SharedString, Behind>,
+    behind: HashMap<Arc<str>, Behind>,
     /// What people said after everything here, when that is in another place.
     said_after: Option<SharedString>,
     /// None until the hub has given the conversation one.
@@ -135,11 +146,13 @@ pub struct Transcript {
     _knows: Option<Subscription>,
     writings: Writings,
     /// The pieces of answers that were in view, by the calls that made them.
-    pieces: HashMap<SharedString, Entity<Live>>,
+    pieces: HashMap<Arc<str>, Entity<Live>>,
     /// The letters that were in view, by the calls that read them.
-    letters: HashMap<SharedString, Entity<Suggestions>>,
+    letters: HashMap<Arc<str>, Entity<Suggestions>>,
     /// The changes that the AI shows before it makes them, for as long as nobody has answered.
     planned: HashMap<Uuid, Entity<Planned>>,
+    /// What connectors want to know, with what somebody has filled in so far.
+    questions: HashMap<Uuid, Entity<Questions>>,
     /// What the AI wants to add looks like, by the calls that wait for a yes.
     samples: HashMap<Uuid, Entity<Live>>,
     /// How the answers came about that somebody looked into.
@@ -149,9 +162,9 @@ pub struct Transcript {
     /// What it saved in the hub, by the number of its row.
     saved: HashMap<usize, Entity<SavedCard>>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
-    lines: HashMap<SharedString, Rc<[(SharedString, Option<Lines>)]>>,
+    lines: HashMap<Arc<str>, Rc<[(SharedString, Option<Lines>)]>>,
     /// What went into the steps that were opened, and what came out.
-    written: HashMap<SharedString, Rc<Written>>,
+    written: HashMap<Arc<str>, Rc<Written>>,
     /// What the web pages looked like that steps opened.
     stills: Entity<Stills>,
     opened: HashSet<Fold>,
@@ -181,6 +194,8 @@ enum Fold {
     TurnStep(usize, usize),
     /// All pages that a search found, by its number in the step.
     Pages(StepPlace, usize),
+    /// Exactly what would run after somebody allows it.
+    Asked(Uuid),
 }
 
 /// Whether it is a step of an answer as a whole, the number of the row and the one of the step in it.
@@ -230,13 +245,15 @@ impl Transcript {
             title: String::new(),
             kind: ConversationKind::Chat,
             parent: None,
-            call: None,
+            calls: Vec::new(),
             state: ConversationState::Idle,
             problem: None,
             asks: None,
             model: None,
+            effort: None,
             project: project.map(|project| project.id),
             computer: project.and_then(|project| project.computer.clone()),
+            also_on: project.map(|project| project.also_on.clone()).unwrap_or_default(),
             task: None,
             archived: false,
             created_at: now,
@@ -303,7 +320,7 @@ impl Transcript {
     }
 
     /// Gets what is behind a step.
-    fn look_into(&mut self, step: SharedString, cx: &mut Context<Self>) {
+    fn look_into(&mut self, step: Arc<str>, cx: &mut Context<Self>) {
         let Some(InChat { chat, is_ours, .. }) = self.within else { return };
         if step.is_empty() || matches!(self.behind.get(&step), Some(Behind::Loading | Behind::Known(_))) {
             return;
@@ -371,6 +388,7 @@ impl Transcript {
             pieces: HashMap::new(),
             letters: HashMap::new(),
             planned: HashMap::new(),
+            questions: HashMap::new(),
             samples: HashMap::new(),
             changes: HashMap::new(),
             saved: HashMap::new(),
@@ -414,7 +432,7 @@ impl Transcript {
     }
 
     /// What the assistant does here right now, and how many letters of its answer there are, for its icon.
-    pub fn doing(&self) -> (Mood, usize) {
+    pub fn doing(&self) -> (Doing, usize) {
         self.talk.ready().map(Talk::doing).unwrap_or_default()
     }
 
@@ -632,7 +650,8 @@ impl Transcript {
         let (old, new) = (self.rows.len() - end, rows.len() - end);
         self.dates = dates;
         if start == old && start == new {
-            return;
+            // The chat can still have another name, or run something in the background.
+            return cx.notify();
         }
 
         for row in &rows[start..new] {
@@ -663,7 +682,7 @@ impl Transcript {
         // The box around a running command opens and closes, and the line under a step that says what goes on.
         let runs = |rows: &[Row], index: usize| match rows.get(index) {
             Some(Row::Work { steps, .. }) => {
-                (awaited(steps).is_some(), Headline::of(steps).now.is_some(), is_browsing(steps))
+                (awaited(steps).is_some(), Headline::of(steps, Timestamp::now()).now.is_some(), is_browsing(steps))
             }
             _ => (false, false, false),
         };
@@ -687,6 +706,7 @@ impl Transcript {
         self.look_on(cx);
         let waits = |id: &Uuid| self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.id == *id));
         self.planned.retain(|id, _| waits(id));
+        self.questions.retain(|id, _| waits(id));
         self.samples.retain(|id, _| waits(id));
         cx.emit(Moved::Rows(start..new));
         cx.notify();
@@ -814,7 +834,8 @@ impl Transcript {
             // The place of the last line, so that nothing moves when the answer is there.
             all.push(div().h(high(26.)).into_any_element());
         }
-        div().w_full().flex().flex_col().children(all).into_any_element()
+        // Other answers in the same chat count from the start as well.
+        div().id(("answer", cx.entity_id())).w_full().flex().flex_col().children(all).into_any_element()
     }
 
     /// The row that is opening or closing right now, which has another height with every frame.
@@ -848,14 +869,14 @@ impl Transcript {
         let time = self.dates.get(index).filter(|at| **at < Timestamp::MAX).map(|at| clock(*at));
         let content = match row {
             Row::Person(said) => self.person(index, said, shape, time, cx),
-            Row::Answer { number, text, is_writing } => self.answer_text(number, text, is_writing, shape, cx),
+            Row::Answer { number, text, is_writing } => self.answer_text(number, text.into(), is_writing, shape, cx),
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
             Row::Changed { number, changed } => self.changed(number, &changed, cx),
-            Row::Saved { number, saved, deeds } => self.saved(number, &saved, &deeds, cx),
+            Row::Saved { number, saved } => self.saved(number, &saved, cx),
             Row::Piece(shown) => match self.piece(&shown, cx) {
                 Some(piece) => {
                     let next = self.rows[index..].iter().find_map(|row| match row {
-                        Row::Person(said) => Some(said.text.clone()),
+                        Row::Person(said) => Some(said.text.clone().into()),
                         _ => None,
                     });
                     let answer = next.or(self.said_after.clone()).or(shape.is_past.then(SharedString::default));
@@ -870,12 +891,12 @@ impl Transcript {
             }
             Row::Foot { number, turn } => self.foot(index, number, &turn, time, window, cx),
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
-            Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, cx)).into_any_element(),
+            Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(index, call, window, cx)).into_any_element(),
             Row::Beginning => begins(cx).into_any_element(),
-            Row::Notice(text) => aside(Icon::Clock, text, cx).into_any_element(),
+            Row::Notice(text) => aside(Icon::Clock, text.into(), cx).into_any_element(),
             Row::Interrupted => aside(Icon::Info, "Stopped".into(), cx).into_any_element(),
             Row::Shortened => shortened(cx).into_any_element(),
-            Row::Problem(problem) => div().max_w(px(WIDTH)).child(self.problem(problem, cx)).into_any_element(),
+            Row::Problem(problem) => div().max_w(px(WIDTH)).child(self.problem(problem.into(), cx)).into_any_element(),
         };
         let born = self.born.get(&index).copied();
         let lit = match self.shining {
@@ -932,6 +953,7 @@ impl Transcript {
             name: format!("Output of “{}”", shown.title).into(),
             room: Room::Between,
             on: None,
+            widget: None,
             is_live: shown.is_live,
             touch,
             ask,
@@ -954,7 +976,7 @@ impl Transcript {
 
     /// What the hub would add because of a letter. It is loaded when it comes into view for the first time, and is always
     /// as it is now.
-    fn letter(&mut self, call: SharedString, paper: Uuid, cx: &mut Context<Self>) -> Entity<Suggestions> {
+    fn letter(&mut self, call: Arc<str>, paper: Uuid, cx: &mut Context<Self>) -> Entity<Suggestions> {
         if let Some(letter) = self.letters.get(&call) {
             return letter.clone();
         }
@@ -982,6 +1004,7 @@ impl Transcript {
             name: "Preview".into(),
             room: Room::Between,
             on: None,
+            widget: None,
             is_live: false,
             touch: Rc::new(move |_, _| {
                 let look = same.clone();
@@ -1017,6 +1040,31 @@ impl Transcript {
         planned
     }
 
+    /// The questions of a connector.
+    fn questions(&mut self, id: Uuid, form: Form, window: &mut Window, cx: &mut Context<Self>) -> Entity<Questions> {
+        if let Some(questions) = self.questions.get(&id) {
+            return questions.clone();
+        }
+        let questions = cx.new(|cx| Questions::new(form, window, cx));
+        cx.observe(&questions, move |this, _, cx| {
+            let is_it = |row: &Row| matches!(row, Row::Wait(call) if call.id == id);
+            if let Some(row) = this.rows.iter().position(is_it) {
+                cx.emit(Moved::Rows(row..row + 1));
+            }
+        })
+        .detach();
+        cx.subscribe(&questions, move |this, _, answered: &Answered, cx| {
+            let answer = match answered {
+                Answered::Filled(answers) => Answer::Filled { answers: answers.clone() },
+                Answered::Declined => Answer::Deny { text: String::new() },
+            };
+            this.answer(id, answer, cx);
+        })
+        .detach();
+        self.questions.insert(id, questions.clone());
+        questions
+    }
+
     /// What the AI did to files, with the way back.
     fn changed(&mut self, number: usize, changed: &Arc<Changed>, cx: &mut Context<Self>) -> AnyElement {
         let Some(id) = self.id else { return div().into_any_element() };
@@ -1041,17 +1089,11 @@ impl Transcript {
     }
 
     /// What the AI saved in the hub, and who can see it.
-    fn saved(
-        &mut self,
-        number: usize,
-        saved: &Arc<[Saved]>,
-        deeds: &Arc<[Uuid]>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn saved(&mut self, number: usize, saved: &Arc<[Saved]>, cx: &mut Context<Self>) -> AnyElement {
         let before = self.saved.get(&number).cloned();
-        let card = before.clone().filter(|card| card.read(cx).shows(saved, deeds)).unwrap_or_else(|| {
+        let card = before.clone().filter(|card| card.read(cx).shows(saved)).unwrap_or_else(|| {
             let is_open = before.is_some_and(|before| before.read(cx).is_open);
-            let card = cx.new(|cx| SavedCard::new(saved.clone(), deeds.clone(), is_open, cx));
+            let card = cx.new(|_| SavedCard::new(saved.clone(), is_open));
             let row_of = move |this: &Self| {
                 this.rows.iter().position(|row| matches!(row, Row::Saved { number: other, .. } if *other == number))
             };
@@ -1199,7 +1241,8 @@ impl Transcript {
             window,
             cx,
         );
-        let words: Vec<SharedString> = time.into_iter().chain(in_short(&turn.made, turn.took)).collect();
+        let words: Vec<SharedString> =
+            time.into_iter().chain(in_short(&turn.made, turn.took).map(Into::into)).collect();
         let words = (!words.is_empty()).then(|| {
             div()
                 .id(("how", number))
@@ -1233,6 +1276,8 @@ impl Transcript {
         let said = how.as_ref().and_then(|how| how.read(cx).said());
         let sources = acts::draw_sources(&format!("turn-{}-{number}", cx.entity_id()), &turn.sources, cx);
         div()
+            // Each has a button to undo it, and a click is only for one of them.
+            .id(("foot", number))
             .w_full()
             .flex()
             .flex_col()
@@ -1250,9 +1295,11 @@ impl Transcript {
         }
         let (of, turn) = (self.of(), turn.clone());
         let how = cx.new(|cx| How::new(turn, of, cx));
-        // It gets higher when the hub answers.
-        cx.observe(&how, |_, _, cx| {
-            cx.emit(Moved::Hold);
+        // What is open of it gets higher when the hub answers.
+        cx.observe(&how, move |this, _, cx| {
+            if this.opened.contains(&Fold::Turn(number)) {
+                cx.emit(Moved::Hold);
+            }
             cx.notify();
         })
         .detach();
@@ -1275,10 +1322,10 @@ impl Transcript {
         let is_open = self.opened.contains(&fold);
         let running = steps.iter().rev().find(|step| step.state == StepState::Running);
         let did = || steps.iter().filter(|step| step.kind != StepKind::Thinking);
-        let Headline { words, facts, now } = Headline::of(steps);
+        let Headline { words, facts, now } = Headline::of(steps, Timestamp::now());
         // Below it stands what they are called then, and nothing should be there twice.
         let is_list = steps.len() > 1;
-        let words = if is_open && is_list { acts::counted(steps.len(), "step").into() } else { words };
+        let words = if is_open && is_list { many(steps.len(), "step", "steps").into() } else { words };
         let facts = facts.filter(|_| !(is_open && is_list));
         let now = now.filter(|_| !is_open);
         let openness = transition(
@@ -1289,9 +1336,9 @@ impl Transcript {
             cx,
         );
         let front = match (running, did().next_back()) {
-            (Some(step), _) => step.kind.icon().size(px(16.)).text_color(c.text),
+            (Some(step), _) => icon_of(step.kind).size(px(16.)).text_color(c.text),
             (None, Some(last)) if last.has_failed() => Icon::Warning.size(px(16.)).text_color(c.waiting_text),
-            (None, last) => last.map_or(StepKind::Thinking, |step| step.kind).icon().size(px(16.)),
+            (None, last) => icon_of(last.map_or(StepKind::Thinking, |step| step.kind)).size(px(16.)),
         };
         // What went wrong on the way matters less once it goes on.
         let failed = match (did().filter(|step| step.has_failed()).count(), did().count()) {
@@ -1340,7 +1387,7 @@ impl Transcript {
                     // Open, it is there with all of its words.
                     .when(!is_open, |this| this.truncate())
                     .when(is_open, |this| this.py(px(6.)))
-                    .child(words),
+                    .child(SharedString::from(words)),
             )
             .children(
                 facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts)),
@@ -1388,26 +1435,15 @@ impl Transcript {
             .into_any_element()
     }
 
-    /// The work of a helper, in a window beside this one.
-    fn show_helper(&self, call: SharedString, title: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(parent) = self.id else { return };
-        let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.conversations().await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                let found = answer.map(|all| {
-                    let is_it = |one: &Conversation| one.parent == Some(parent) && one.call.as_deref() == Some(&*call);
-                    all.into_iter().find(is_it)
-                });
-                match found {
-                    Ok(Some(helper)) => Beside::open(helper.id, title, window, cx),
-                    Ok(None) => this.show_trouble("These steps are no longer available.".into(), cx),
-                    Err(error) => this.show_trouble(failure(&error, cx), cx),
-                }
-            })
-        })
-        .detach();
+    /// The chat of a helper, in a window of its own.
+    fn show_helper(&mut self, call: &str, cx: &mut Context<Self>) {
+        let is_it = |one: &&Conversation| one.parent == self.id && one.calls.iter().any(|one| one == call);
+        let listening = Assistant::listening(cx);
+        let found = listening.read(cx).conversations().iter().find(is_it);
+        match found.map(|helper| (helper.id, helper.title.clone())) {
+            Some((id, title)) => show(thing_of(id, title.into()), cx),
+            None => self.show_trouble("This helper is no longer available.".into(), cx),
+        }
     }
 
     fn is_copied(&self, what: &Copied) -> bool {
@@ -1484,10 +1520,10 @@ impl Transcript {
             Some(all)
         };
         let helper = (step.kind == StepKind::Helper && !step.call.is_empty() && self.id.is_some()).then(|| {
-            let (call, title) = (step.call.clone(), step.title.clone());
-            Button::new(("helper", place), "Show helper steps").kind(Kind::Subtle).on_click(
-                cx.listener(move |this, _, window, cx| this.show_helper(call.clone(), title.clone(), window, cx)),
-            )
+            let call = step.call.clone();
+            Button::new(("helper", place), "Show helper")
+                .kind(Kind::Subtle)
+                .on_click(cx.listener(move |this, _, _, cx| this.show_helper(&call, cx)))
         });
         let mut parts: Vec<AnyElement> = Vec::new();
         if !step.record.acts.is_empty() {
@@ -1513,23 +1549,22 @@ impl Transcript {
             None => {
                 let Written { given, output, .. } = &*self.written(step);
                 if !given.is_empty() {
-                    let values = given.draw_values(cx).map(Div::into_any_element);
-                    let codes =
-                        given.codes.iter().enumerate().map(|(at, (_, code))| {
-                            code.draw(SharedString::from(format!("given-{}-{at}", step.call)), cx)
-                        });
+                    let values = code::draw_values(given, cx).map(Div::into_any_element);
+                    let codes = given.codes.iter().enumerate().map(|(at, (_, code))| {
+                        code::draw(code, SharedString::from(format!("given-{}-{at}", step.call)), cx)
+                    });
                     parts.push(
                         exact(step.kind.input_name(), values.into_iter().chain(codes).collect()).into_any_element(),
                     );
                 }
                 if let Some(code) = output {
-                    let code = code.draw(SharedString::from(format!("output-{}", step.call)), cx);
+                    let code = code::draw(code, SharedString::from(format!("output-{}", step.call)), cx);
                     parts.push(exact(step.kind.output_name(), vec![code]).into_any_element());
                 }
             }
         }
-        parts.extend(step.pictures.iter().map(|seen| {
-            let picture = img(seen.shot.picture.clone()).max_w_full().max_h(px(320.)).rounded(px(10.));
+        parts.extend(step.pictures.iter().filter_map(|seen| picture(&seen.shot)).map(|picture| {
+            let picture = img(picture).max_w_full().max_h(px(320.)).rounded(px(10.));
             div().flex().child(picture).into_any_element()
         }));
         for (name, lines) in self.lines_of(step, cx).iter() {
@@ -1537,11 +1572,11 @@ impl Transcript {
             let lines = lines.as_ref().map(|lines| lines.draw(window, cx));
             parts.push(div().flex().flex_col().gap(px(4.)).children(name).children(lines).into_any_element());
         }
-        let made = acts::made(&step.record);
+        let made = did::made(&step.record);
         let mut sent = step.sent.to_vec();
         sent.extend(read_elsewhere(&made));
         let rows = DetailRows::new().model(in_full(&made));
-        let rows = rows.lines("Duration", step.record.milliseconds.map(acts::time));
+        let rows = rows.lines("Duration", step.record.milliseconds.map(did::time));
         let rows = if sent.is_empty() { rows } else { rows.sent(sent_in_full(&sent)) };
         let whole = step.record.whole.as_ref().map(|whole| {
             format!(
@@ -1550,7 +1585,7 @@ impl Transcript {
             )
         });
         let rows = rows.lines("Shortened", whole);
-        let rows = rows.lines("Hidden", acts::hides(step).then_some("Passwords and keys"));
+        let rows = rows.lines("Hidden", did::hides(step).then_some("Passwords and keys"));
         parts.push(rows.into_any_element());
         let links = div().flex().ml(px(-8.)).children(exactly).children(helper);
         Some(div().flex().flex_col().gap(px(6.)).children(parts).child(links))
@@ -1598,26 +1633,25 @@ impl Transcript {
         let c = &style.colors;
         let is_thought = step.kind == StepKind::Thinking;
         let (added, removed) = Changed::by(std::iter::once(step)).lines();
-        let place = match fold {
-            Fold::Work(place) | Fold::Step(_, place) | Fold::Turn(place) | Fold::TurnStep(_, place) => place,
-            Fold::Pages((.., place), _) => place,
-        };
-        let at = match fold {
+        let at @ (.., place) = match fold {
             Fold::TurnStep(number, place) => (true, number, place),
-            Fold::Step(number, _) | Fold::Work(number) | Fold::Turn(number) => (false, number, place),
+            Fold::Step(number, place) => (false, number, place),
+            Fold::Work(number) | Fold::Turn(number) => (false, number, number),
             Fold::Pages(at, _) => at,
+            // A question is not among the steps.
+            Fold::Asked(_) => (false, index, 0),
         };
         let is_open = self.opened.contains(&fold);
         let has_more = self.has_more(step);
         let facts = match step.state {
-            StepState::Running => acts::running(step.began),
-            _ => acts::facts(&[step]),
+            StepState::Running => did::running(step.began, Timestamp::now()),
+            _ => did::facts(&[step]),
         };
         let facts = facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts));
         let icon = match step.state {
-            StepState::Running => step.kind.icon().size(px(14.)).text_color(c.text),
+            StepState::Running => icon_of(step.kind).size(px(14.)).text_color(c.text),
             StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text),
-            _ => step.kind.icon().size(px(14.)).text_color(c.text_tertiary),
+            _ => icon_of(step.kind).size(px(14.)).text_color(c.text_tertiary),
         };
         let title = div()
             .id(("step", place))
@@ -1626,7 +1660,7 @@ impl Transcript {
             .gap(px(6.))
             .text_body(&style)
             .text_color(if step.state == StepState::Running { c.text } else { c.text_secondary })
-            .child(div().min_w_0().child(step.words()))
+            .child(div().min_w_0().child(SharedString::from(step.words())))
             .children(facts)
             .children(changes::counts(added, removed, cx))
             .children(step.state.problem().map(|words| failure_note(words.into(), step.has_failed(), cx)))
@@ -1673,7 +1707,7 @@ impl Transcript {
                             this.child(title)
                         } else if is_thought {
                             let thoughts = div().text_body(&style).text_color(c.text_secondary);
-                            this.child(thoughts.w_full().child(step.output.clone()))
+                            this.child(thoughts.w_full().child(SharedString::from(step.output.clone())))
                         } else {
                             this.child(title)
                         }
@@ -1687,7 +1721,7 @@ impl Transcript {
     }
 
     /// The AI needs an answer.
-    fn wait(&mut self, call: Call, cx: &mut Context<Self>) -> AnyElement {
+    fn wait(&mut self, index: usize, call: Call, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = call.id;
@@ -1703,7 +1737,7 @@ impl Transcript {
             div().relative().rounded(radius).child(paper(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
         match call.waits_for {
             Some(WaitsFor::Preview { .. }) => self.planned(call, cx).into_any_element(),
-            Some(WaitsFor::Approval { question, details, can_always, always, can_repeat, look }) => {
+            Some(WaitsFor::Approval { question, details, preview, code, can_always, always, can_repeat, look }) => {
                 let sample = look.map(|look| self.sample(id, *look, cx));
                 let page = self.watch.clone().filter(|watch| call.name == CONFIRMS && watch.read(cx).is_there());
                 let page = page.map(|watch| watch::beside_question(&watch, cx));
@@ -1711,7 +1745,19 @@ impl Transcript {
                     Button::new((name, id.as_u128() as u64), label)
                         .on_click(cx.listener(move |this, _, _, cx| this.answer(id, answer.clone(), cx)))
                 };
+                // What would be different is there in words. What makes it so is for those who want to know.
+                let things = preview.map(|preview| {
+                    let indent = px(28.);
+                    changed_things(&preview.things, preview.more, preview.audience, cx).pl(indent)
+                });
+                let fold = Fold::Asked(id);
+                let is_open = self.opened.contains(&fold);
+                let exactly = (is_open && !code.is_empty()).then(|| {
+                    let code = code::draw(&Code::asked(&call.name, &code), ("exactly", id.as_u128() as u64), cx);
+                    look::exact(&style).id("exactly").max_h(px(220.)).child(code).scrolls()
+                });
                 card.child(head(Icon::Shield, question))
+                    .children(things)
                     .children(sample.map(|sample| {
                         div()
                             .id("sample")
@@ -1736,7 +1782,7 @@ impl Transcript {
                                 if code.language.is_none() {
                                     plain(&details, &style).id("details").max_h(px(240.))
                                 } else {
-                                    let code = code.draw(("details", id.as_u128() as u64), cx);
+                                    let code = code::draw(&code, ("details", id.as_u128() as u64), cx);
                                     look::exact(&style).id("details").max_h(px(180.)).child(code)
                                 }
                             }
@@ -1761,11 +1807,17 @@ impl Transcript {
                                 this.child(button("always", words.into(), Answer::AllowAlways))
                             })
                             .child(div().flex_1())
+                            .when(!code.is_empty(), |this| {
+                                let toggle = cx.listener(move |this, _, _, cx| this.toggle(fold, index, cx));
+                                let details = Button::new(("exactly", id.as_u128() as u64), "Details");
+                                this.child(details.unfolds(is_open).kind(Kind::Subtle).on_click(toggle))
+                            })
                             .child(
                                 button("deny", "Don't allow".into(), Answer::Deny { text: String::new() })
                                     .kind(Kind::Subtle),
                             ),
                     )
+                    .child(smooth("asked").in_gap(px(14.)).children(exactly))
                     .into_any_element()
             }
             Some(WaitsFor::Folder { question, computer }) => {
@@ -1779,30 +1831,66 @@ impl Transcript {
                     .child(div().flex().justify_end().child(none))
                     .into_any_element()
             }
-            Some(WaitsFor::TakeOver { what, site, sign_in }) => {
-                let (about, button) = match &sign_in {
-                    Some(_) => (
-                        format!(
-                            "You sign in to {site} yourself. Your assistant can't see your password, and can use the \
-                             website as you afterwards."
-                        ),
-                        "Sign in",
-                    ),
-                    None => (format!("Your assistant can't see the page on {site} until you're done."), "Open page"),
-                };
+            Some(WaitsFor::TakeOver { what, site }) => {
+                let about = format!("Your assistant can't see the page on {site} until you're done.");
                 let conversation = call.conversation;
-                let open =
-                    Button::new(("take-over", id.as_u128() as u64), button).primary().on_click(move |_, window, cx| {
-                        match &sign_in {
-                            Some(address) => take_over::sign_in(address, Some(id), window, cx),
-                            None => take_over::take_over(conversation, id, window, cx),
-                        }
-                    });
+                let open = Button::new(("take-over", id.as_u128() as u64), "Open page")
+                    .primary()
+                    .on_click(move |_, window, cx| take_over::take_over(conversation, id, window, cx));
                 let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
                     cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
                 );
                 card.child(head(Icon::Globe, what))
                     .child(div().text_note(&style).text_color(c.text_secondary).child(about))
+                    .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
+                    .into_any_element()
+            }
+            Some(WaitsFor::Form { form }) => card.child(self.questions(id, form, window, cx)).into_any_element(),
+            Some(WaitsFor::Connect { connector, name, reason }) => {
+                let about = match reason {
+                    Some(reason) => format!("{} Your assistant continues once you're signed in.", sentence(&reason)),
+                    None => "Your assistant continues once you're signed in.".into(),
+                };
+                let title = format!("Sign in to {name}?");
+                let open = Button::new(("sign-in", id.as_u128() as u64), "Sign in").primary();
+                let open = open.on_click(move |_, window, cx| sign_in_again(connector, name.clone(), window, cx));
+                let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
+                    cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
+                );
+                card.child(head(Icon::Key, title))
+                    .child(div().text_note(&style).text_color(c.text_secondary).child(about))
+                    .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
+                    .into_any_element()
+            }
+            Some(WaitsFor::SignIn(sign_in)) => {
+                let status = Assistant::listening(cx).read(cx).status();
+                let has_home = status.is_some_and(|status| status.models.iter().any(|one| one.at_home));
+                let facts = sign_in_facts(&sign_in, has_home).into_iter().map(|(icon, words)| {
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .child(icon.size(px(14.)).mt(px(2.)).flex_none().text_color(c.text_secondary))
+                        .child(div().flex_1().min_w_0().text_note(&style).text_color(c.text_secondary).child(words))
+                });
+                let facts = div().flex().flex_col().gap(px(8.)).children(facts.collect::<Vec<_>>());
+                let question = sign_in.question();
+                let SignIn { address, why, about, .. } = *sign_in;
+                let open = Button::new(("sign-in", id.as_u128() as u64), "Sign in").primary().on_click(
+                    move |_, window, cx| match address.is_empty() {
+                        true => take_over::ask_where(id, window, cx),
+                        false => take_over::sign_in(&address, Some(id), window, cx),
+                    },
+                );
+                let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
+                    cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
+                );
+                let about = (!about.is_empty())
+                    .then(|| div().text_note(&style).text_color(c.text_secondary).child(SharedString::from(about)));
+                card.child(head(Icon::Globe, question))
+                    .child(
+                        div().flex().flex_col().gap(px(4.)).child(div().text_body(&style).child(why)).children(about),
+                    )
+                    .child(facts)
                     .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
                     .into_any_element()
             }
@@ -1926,7 +2014,7 @@ impl Transcript {
                             hub_accounts_ui::look_at(account.id, hub_accounts_ui::Look::SignIn, window, cx);
                         }
                         // It has been removed since, and can be added there.
-                        None => go_to_part(ASSISTANT_MAY, OWN_MODELS, cx),
+                        None => go_to_part(AI_MODELS, OWN_MODELS, cx),
                     }
                 }
                 Err(error) => {
@@ -1951,8 +2039,7 @@ impl Transcript {
             true => format!("{problem}. If you switch models, this chat is sent to a cloud provider."),
             false => problem.to_string(),
         };
-        let raise = Button::new("raise", "Raise the limit")
-            .on_click(|_, _, cx| go_to_part("ai-models", "Usage and limits", cx));
+        let raise = Button::new("raise", "Raise the limit").on_click(|_, _, cx| go_to_part(AI_MODELS, LIMITS, cx));
         let sign_in = is_signed_out_of(&problem).map(|provider| {
             let provider = provider.to_owned();
             Button::new("sign-in", "Sign in again")
@@ -2044,19 +2131,6 @@ fn letter(whole: &str, style: &Style) -> Div {
         .child(div().px(px(14.)).py(px(12.)).text_reading(style).child(text.trim_end().to_owned()))
 }
 
-/// Whether the AI uses its browser right now, or thinks about what to do there next.
-fn is_browsing(steps: &[Step]) -> bool {
-    let last = steps.iter().rev().find(|step| step.kind != StepKind::Thinking);
-    last.is_some_and(|step| step.kind == StepKind::Browser) && steps.iter().any(|step| step.state == StepState::Running)
-}
-
-/// The command that the AI waits for right now.
-fn awaited(steps: &[Step]) -> Option<Arc<RunningCommand>> {
-    let is_live = |command: &&Arc<RunningCommand>| command.state == CommandState::Running && !command.in_background;
-    let steps = steps.iter().rev().filter(|step| step.state == StepState::Running);
-    steps.filter_map(|step| step.command.as_ref()).find(is_live).cloned()
-}
-
 /// What somebody wrote, the way it looks in every chat.
 pub fn said_bubble(
     id: u64,
@@ -2071,31 +2145,29 @@ pub fn said_bubble(
     let style = cx.style();
     let ink = style.colors.on_said;
     let has_more = !said.text.is_empty() || !said.files.is_empty();
-    let pictures = (!said.pictures.is_empty()).then(|| {
-        // One is large enough to see what it is, and several stand next to each other.
-        let (widest, highest) = if said.pictures.len() == 1 { (280., 320.) } else { (150., 150.) };
-        let shots = said.pictures.iter().map(move |Shot { picture, shape, .. }| {
-            let width = f32::min(widest, highest * shape);
+    let pictures =
+        (!said.pictures.is_empty()).then(|| {
+            // One is large enough to see what it is, and several stand next to each other.
+            let (widest, highest) = if said.pictures.len() == 1 { (280., 320.) } else { (150., 150.) };
+            let shots =
+                said.pictures.iter().map(move |shot| {
+                    let width = f32::min(widest, highest * shot.shape);
+                    div().flex_none().w(px(width)).h(px(width / shot.shape)).rounded(px(9.)).overflow_hidden().children(
+                        picture(shot).map(|it| img(it).size_full().object_fit(ObjectFit::Cover).rounded(px(9.))),
+                    )
+                });
+            // As close to the edge of the bubble as it gets, which is where words have more room.
             div()
-                .flex_none()
-                .w(px(width))
-                .h(px(width / shape))
-                .rounded(px(9.))
-                .overflow_hidden()
-                .child(img(picture.clone()).size_full().object_fit(ObjectFit::Cover).rounded(px(9.)))
+                .flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .mx(px(-9.))
+                .mt(px(-3.))
+                .mb(px(if has_more { 7. } else { -3. }))
+                .children(shots)
         });
-        // As close to the edge of the bubble as it gets, which is where words have more room.
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(px(4.))
-            .mx(px(-9.))
-            .mt(px(-3.))
-            .mb(px(if has_more { 7. } else { -3. }))
-            .children(shots)
-    });
     let files = said.files.iter().enumerate().map(|(index, (file, name))| {
-        let key = format!("photos:{file}");
+        let file = *file;
         div()
             .id(SharedString::from(format!("file-{id}-{index}")))
             .role(gpui_kit::Role::Button)
@@ -2112,12 +2184,8 @@ pub fn said_bubble(
             .text_body(&style)
             .text_color(ink)
             .child(Icon::File.size(px(16.)).flex_none())
-            .child(div().min_w_0().truncate().child(name.clone()))
-            .on_click(move |_, _, cx| {
-                if let Some(thing) = hub_app::thing(&key, cx) {
-                    hub_app::show(thing, cx);
-                }
-            })
+            .child(div().min_w_0().truncate().child(SharedString::from(name.clone())))
+            .on_click(move |_, _, cx| open_by_id(file, cx))
     });
     let files = (!said.files.is_empty()).then(|| {
         let below = !said.text.is_empty();
@@ -2188,7 +2256,8 @@ fn screen_card(index: usize, built: Built, cx: &App) -> impl IntoElement + use<>
         (_, true) => "Added for everyone at home",
         (_, false) => "Added for you",
     };
-    let (name, radius) = (built.name.clone(), px(18.));
+    let (name, radius) = (SharedString::from(built.name), px(18.));
+    let title = name.clone();
     div()
         .id(("built", index))
         .relative()
@@ -2221,7 +2290,7 @@ fn screen_card(index: usize, built: Built, cx: &App) -> impl IntoElement + use<>
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_strong(&style).truncate().child(built.name))
+                .child(div().text_strong(&style).truncate().child(title))
                 .child(div().text_caption(&style).child(note)),
         )
         .child(div().text_body(&style).text_color(c.accent_text).child("Open"))
@@ -2243,35 +2312,40 @@ fn shortened(cx: &App) -> impl IntoElement + use<> {
         .child(line())
 }
 
-/// A conversation to look at in a window of its own.
-struct Beside {
-    transcript: Entity<Transcript>,
-}
-
-impl Beside {
-    fn open(id: Uuid, title: SharedString, window: &mut Window, cx: &mut App) {
-        let make = move |_: &mut Window, cx: &mut App| {
-            let transcript = Assistant::listening(cx).update(cx, |all, cx| all.beside(id, cx));
-            cx.new(|cx| {
-                cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
-                Beside { transcript }
-            })
-        };
-        open_beside(title, px(720.), make, window, cx);
+/// What somebody should know before they sign in: what they have to do, where that is and who reads the pages.
+fn sign_in_facts(sign_in: &SignIn, has_home: bool) -> Vec<(Icon, SharedString)> {
+    let mut facts: Vec<(Icon, SharedString)> = Vec::new();
+    if sign_in.site.is_empty() {
+        let words = "You haven't used this website with your assistant before. Enter the address that you always use, and \
+                     not one from the message.";
+        facts.push((Icon::Info, words.into()));
+    } else if sign_in.is_new {
+        let words = format!(
+            "You haven't used this website with your assistant before. Check that this is the right address: {}",
+            sign_in.host()
+        );
+        facts.push((Icon::Info, words.into()));
     }
-}
-
-impl Render for Beside {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.transcript.read(cx).rows().len();
-        let rows: Vec<_> = (0..count)
-            .map(|index| {
-                self.transcript.update(cx, |this, cx| {
-                    this.row(index, Shape { opens: true, closes: true, ends: true, is_past: false }, window, cx)
-                })
-            })
-            .collect();
-        let rows = div().flex().flex_col().gap(px(14.)).pb(px(8.)).children(rows);
-        dialog_content(rows, window, cx)
+    facts.push(match sign_in.their_part {
+        TheirPart::All => {
+            let words =
+                "You sign in yourself. Your hub remembers the steps for next time, but not your password or codes.";
+            (Icon::Lock, words.into())
+        }
+        TheirPart::Secrets => (Icon::Lock, "Your hub fills in the rest, and you enter your password yourself.".into()),
+        TheirPart::Approval => (Icon::Phone, "Your hub fills in everything, and you approve it on your phone.".into()),
+    });
+    if !sign_in.through.is_empty() {
+        let words = format!("The website uses {} to check who you are.", sign_in.through.join(" and "));
+        facts.push((Icon::Shield, words.into()));
     }
+    facts.push(match &sign_in.reader {
+        Some(who) => {
+            let words = format!("{who} reads the pages that your assistant opens there.");
+            let how = "To use an AI at home instead, go to Settings > Assistant > Websites.";
+            (Icon::Eye, if has_home { format!("{words} {how}").into() } else { words.into() })
+        }
+        None => (Icon::Home, "An AI at home reads the pages, so they don't leave your home.".into()),
+    });
+    facts
 }

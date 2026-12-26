@@ -269,6 +269,11 @@ pub struct Device {
     pub current: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewDeviceName {
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RestorePointReason {

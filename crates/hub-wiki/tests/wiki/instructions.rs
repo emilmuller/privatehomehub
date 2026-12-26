@@ -217,7 +217,10 @@ async fn there_is_one_page_for_each_topic() {
     mine.go_back(&emil, all[0].page, 3).await.unwrap();
     mine.drop_topic(&Topic::mail()).await.unwrap();
     assert!(mine.instructions(&[mail], Sight::All).await.unwrap().is_empty());
-    assert_eq!(mine.history(None, 1, Sight::All).await.unwrap()[0].why, "There is nothing left that it applies to");
+    assert_eq!(
+        mine.history(all[0].page, 1, Sight::All).await.unwrap()[0].why,
+        "There is nothing left that it applies to"
+    );
     // Everybody at home can say what the AI should do for all of them.
     let home = kit.wikis.home();
     home.instruct(&anna(), &AppliesTo::Everything, "Speak Norwegian").await.unwrap();

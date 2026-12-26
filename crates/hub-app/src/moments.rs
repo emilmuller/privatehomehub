@@ -5,18 +5,12 @@ use std::rc::Rc;
 
 use gpui_kit::component::date_picker::DatePickerState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{App, Context, Entity, Window, div, px};
 use hub_ui::{
-    ActiveStyle, Button, DateField, Icon, Picked, StyledText, close_dialog, date_state, dialog_buttons, open_dialog,
-    region,
+    Button, DateField, FormGroup, Icon, Picked, close_dialog, date_state, dialog_buttons, open_dialog, region,
 };
-use jiff::{Timestamp, ToSpan, civil::DateTime, tz::TimeZone};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Moment {
-    pub name: &'static str,
-    pub at: DateTime,
-}
+pub use hub_words::Moment;
+use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::DateTime, tz::TimeZone};
 
 pub fn now() -> DateTime {
     TimeZone::system().to_datetime(Timestamp::now())
@@ -26,39 +20,20 @@ pub fn timestamp(at: DateTime) -> Option<Timestamp> {
     TimeZone::system().to_timestamp(at).ok()
 }
 
-/// Such as `Today 18:00`, `Tomorrow 08:00`, `Sat 09:00` or `3 Mar 08:00`.
-pub fn said(at: DateTime, now: DateTime) -> String {
-    let (day, today) = (at.date(), now.date());
-    let time = region().time(at.time());
-    if day == today {
-        format!("Today {time}")
-    } else if day == today.saturating_add(1.day()) {
-        format!("Tomorrow {time}")
-    } else if day > today && day < today.saturating_add(7.days()) {
-        format!("{} {time}", day.strftime("%a"))
-    } else if day.year() == today.year() {
-        format!("{} {time}", day.strftime("%-d %b"))
-    } else {
-        format!("{} {time}", day.strftime("%-d %b %Y"))
-    }
-}
-
+/// Such as `Today 18:00` or `Sat 09:00`.
 pub fn said_of(at: Timestamp) -> String {
-    said(TimeZone::system().to_datetime(at), now())
+    region().ahead(TimeZone::system().to_datetime(at), now())
 }
 
 /// The same in the middle of a sentence, such as `tomorrow 08:00`.
 pub fn until(at: Timestamp) -> String {
-    until_from(at, now())
-}
-
-pub fn until_from(at: Timestamp, now: DateTime) -> String {
-    said(TimeZone::system().to_datetime(at), now).replacen("Today", "today", 1).replacen("Tomorrow", "tomorrow", 1)
+    region().until(at, &ZonedDateTime::now())
 }
 
 /// The moments for a menu, each with its time at the end of the line, and one more to pick any other.
 pub fn options(title: &'static str, moments: &[Moment], now: DateTime) -> Vec<Picked> {
-    let ones = moments.iter().map(|moment| Picked::from(moment.name).icon(Icon::Clock).keys(said(moment.at, now)));
+    let ones =
+        moments.iter().map(|moment| Picked::from(moment.name).icon(Icon::Clock).keys(region().ahead(moment.at, now)));
     let other = Picked::from("Choose date and time").icon(Icon::Calendar).divided();
     let mut all: Vec<_> = ones.chain([other]).collect();
     all[0] = all[0].clone().heading(title);
@@ -113,30 +88,23 @@ impl Asks {
 
 impl Render for Asks {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let at = self.at(cx);
-        let words: Option<SharedString> = at.is_none().then(|| "Choose a time in the future.".into());
-        let note = words
-            .map(|words| div().pt(px(6.)).text_caption(&style).text_color(style.colors.text_secondary).child(words));
+        let form = FormGroup::new().child(DateField::new(&self.when, "Date and time"));
+        let form = if at.is_none() { form.note("Choose a time in the future.") } else { form };
         let go = cx.listener(|this, _, window, cx| {
             if let Some(at) = this.at(cx) {
                 close_dialog(window, cx);
                 (this.then.clone())(at, window, cx);
             }
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(18.))
-            .child(div().child(DateField::new(&self.when, "Date and time")).children(note))
-            .child(dialog_buttons(
-                Button::new("moment", self.button)
-                    .primary()
-                    .needs(at.is_none().then_some("Select a date and time"))
-                    .on_click(go),
-                Button::new("no-moment", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
-                None,
-                cx,
-            ))
+        div().flex().flex_col().gap(px(18.)).child(form).child(dialog_buttons(
+            Button::new("moment", self.button)
+                .primary()
+                .needs(at.is_none().then_some("Select a date and time"))
+                .on_click(go),
+            Button::cancel("no-moment").on_click(|_, window, cx| close_dialog(window, cx)),
+            None,
+            cx,
+        ))
     }
 }

@@ -1,7 +1,5 @@
 //! What the AI keeps doing for whoever is signed in: a field to write it down in their own words, and what came of it.
 
-pub(crate) mod words;
-
 use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -15,12 +13,14 @@ use hub_client::{
     protocol::ai::{AiEvent, ConversationState, NewTask, Schedule, ScheduleChange, TaskRun, Undone},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Kind, StyledText, badge, go_on_with, progress_ring, row, smooth, switch,
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, Kind, StyledText, Sure, badge, edges, go_on_with, progress_ring,
+    region, row, smooth, switch,
 };
-use jiff::{SignedDuration, Timestamp, tz::TimeZone};
+use hub_views::tasks as words;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, jobs::edges, saved::SavedList};
+use crate::{assistant::Assistant, saved::SavedList};
 
 /// More of what a task did only shows on request.
 const AT_FIRST: usize = 4;
@@ -346,7 +346,7 @@ impl Tasks {
             .flex()
             .items_end()
             .min_h(px(56.))
-            .px(px(16.))
+            .px(CARD_EDGE)
             .py(px(12.))
             .id("new-task")
             .cursor_text()
@@ -355,7 +355,7 @@ impl Tasks {
             .child(line(div()).flex_1().min_w_0().ml(px(6.)).child(field))
             .child(div().flex_none().ml(px(12.)).cursor_default().child(add));
         let trouble = self.trouble.clone().map(|words| {
-            div().px(px(16.)).pb(px(12.)).text_caption(&style).text_color(c.critical).child(words).into_any_element()
+            div().px(CARD_EDGE).pb(px(12.)).text_caption(&style).text_color(c.critical).child(words).into_any_element()
         });
         div().child(line).child(smooth("task-trouble").children(trouble))
     }
@@ -370,7 +370,7 @@ impl Tasks {
             Button::new(("example", index), *words)
                 .on_click(cx.listener(move |this, _, window, cx| this.begin_with(words, window, cx)))
         });
-        let examples = div().flex().flex_wrap().gap(px(8.)).px(px(16.)).pt(px(4.)).pb(px(16.)).children(examples);
+        let examples = div().flex().flex_wrap().gap(px(8.)).px(CARD_EDGE).pt(px(4.)).pb(px(12.)).children(examples);
         Some(examples.into_any_element())
     }
 
@@ -394,7 +394,7 @@ impl Tasks {
             Some(problem) => problem.clone(),
             None if is_busy => "Setting up…".into(),
             None if is_done => format!("Done {}", task.last_at.map(ago).unwrap_or_default()),
-            None => words::when(task, Timestamp::now()),
+            None => words::when(task, &ZonedDateTime::now(), region()),
         };
         let this = cx.weak_entity();
         // It is on as soon as it is set up, and there is nothing to turn off when it is done.
@@ -438,8 +438,8 @@ impl Tasks {
             .flex()
             .items_center()
             .gap(px(12.))
-            .pl(px(52.))
-            .pr(px(16.))
+            .pl(CARD_EDGE + px(34.))
+            .pr(CARD_EDGE)
             .pb(px(12.))
             .child(div().flex_1().min_w_0().text_body(&style).line_clamp(3).child(question))
             .child(answer);
@@ -519,9 +519,13 @@ impl Tasks {
                     .on_click(cx.listener(move |this, _, window, cx| this.edit(id, window, cx))),
                 Button::new(("chat", number), "Open chat")
                     .on_click(cx.listener(move |this, _, _, cx| this.open(conversation, cx))),
-                Button::new(("remove", number), "Remove")
-                    .kind(Kind::Danger)
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx))),
+                Button::new(("remove", number), "Remove").kind(Kind::Danger).on_click(cx.listener(
+                    move |_, _, window, cx| {
+                        let words = "The assistant stops doing this. What it already did stays, and so does its chat.";
+                        let then = Sure::then(move |this: &mut Self, _, cx| this.remove(id, cx), window, cx);
+                        Sure::lose("Remove this task?", words, "Remove", then, window, cx);
+                    },
+                )),
             ],
         };
         let costs = div().flex_1().text_right().text_caption(&style).text_color(c.text_tertiary);
@@ -530,8 +534,8 @@ impl Tasks {
             .flex_col()
             .gap(px(14.))
             .pt(px(8.))
-            .pl(px(52.))
-            .pr(px(16.))
+            .pl(CARD_EDGE + px(34.))
+            .pr(CARD_EDGE)
             .pb(px(18.))
             .child(what)
             .children(notes)
@@ -544,7 +548,7 @@ impl Tasks {
                     .items_center()
                     .gap(px(8.))
                     .children(buttons)
-                    .child(costs.child(words::worked(task))),
+                    .child(costs.child(words::worked(task, &ZonedDateTime::now(), region()))),
             )
             .into_any_element()
     }

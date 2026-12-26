@@ -23,7 +23,6 @@ mod menus;
 mod pages;
 mod passkeys;
 mod pill;
-mod quick_add;
 mod remember;
 mod screenshots;
 mod search;
@@ -32,6 +31,7 @@ mod send_to;
 mod settings;
 mod share;
 mod shortcuts;
+mod sign_in_photo;
 mod single;
 mod start_by_itself;
 mod tray;
@@ -81,13 +81,12 @@ fn main() {
         [hub_app::OPEN, key, ..] => Some(Ask::Thing(key.into())),
         [menus::NEW, section, ..] => Some(Ask::New(section.into())),
         [menus::SEARCH, ..] => Some(Ask::Search),
-        [menus::QUICK_ADD, ..] => Some(Ask::QuickAdd),
         [menus::ASSISTANT, ..] => Some(Ask::Assistant),
         [hub_setup::SEND_TO, ref files @ ..] => Some(Ask::SendTo(files.iter().map(Into::into).collect())),
         [hub_setup::HANDLE, handed, ..] => Some(hub_app::Handed::from_words(handed).map_or(Ask::Hub, Ask::Open)),
         [menus::WALL, ..] => Some(Ask::Wall),
         // Only to be there, without a window.
-        [start_by_itself::QUIET, ..] => None,
+        [hub_app::QUIET, ..] => None,
         _ => Some(Ask::Hub),
     };
     let Some(mut only) = single::only(ask.as_ref()) else { return };
@@ -101,9 +100,9 @@ fn main() {
         only = again;
     }
     hub_extras::keep_in(extras());
-    // Whoever has to say first who they are sees the earth meanwhile.
+    // Whoever has to say first who they are sees it meanwhile.
     if ask.is_some() && !remember::comes_in_quietly() {
-        hub_ui::expect_earth();
+        look::first_scene().into_iter().for_each(hub_ui::expect_scene);
     }
     let app = gpui_kit::application().with_assets(hub_ui::Assets);
     // A click on the icon in the Dock.
@@ -118,12 +117,12 @@ fn main() {
         hub_elements_ui::draws(hub_house_ui::element, cx);
         hub_elements_ui::shows_photos(hub_files_ui::designed_photo, cx);
         look::init(cx);
+        sign_in_photo::init(cx);
         desk::init(cx);
         commands::init(cx);
         menus::init(cx);
         as_apps::init(cx);
         search::init(cx);
-        quick_add::init(cx);
         pill::init(cx);
         send_to::init(cx);
         anywhere::init(cx);

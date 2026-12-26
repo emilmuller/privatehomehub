@@ -7,7 +7,7 @@
 //!
 //! A mailbox is private to its owner. Nothing in this crate takes a mail from somebody by its id alone: everything
 //! begins with a [`Reader`], and only their database is opened. The AI reads it through the same door ([`Mail::open`]),
-//! and gets as far as the person allows in each mailbox ([`MailAccess`]). The search of the hub ([`finding`]) keeps mail on
+//! unless the person has closed a mailbox to it ([`MailboxRow::allow`]). The search of the hub ([`finding`]) keeps mail on
 //! the shelf of its owner, and the overview of their day ([`noticing`]) is theirs as well.
 //!
 //! Whatever happens to a conversation is written down with who did it and why ([`history`]), so that nobody has to guess.
@@ -16,6 +16,7 @@
 //! themselves can do nothing but fill in a form.
 
 mod account;
+mod activity;
 mod asked;
 mod awaiting;
 mod care;
@@ -76,8 +77,8 @@ use hub_protocol::{
     Destination, Era,
     ai::{AiChoice, Schedule},
     mail::{
-        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindThreads, MAIL, MailAccess, MailFile,
-        Mailbox, MailboxDetails, MailboxState, Party, Rule, Thread, Threads, is_address,
+        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindThreads, MAIL, MailFile, Mailbox,
+        MailboxDetails, MailboxState, Party, Rule, Thread, Threads, is_address,
     },
     notices::{Thing, ThingKind},
     papers::Paper,
@@ -114,9 +115,23 @@ pub struct Purpose {
     pub reason: Option<&'static str>,
 }
 
+impl Purpose {
+    /// The key of its line in Activity.
+    pub fn key(&self) -> String {
+        line_of(self.title)
+    }
+}
+
+/// The key of the line in Activity for what a model is asked for.
+fn line_of(title: &str) -> String {
+    format!("mail: {title}")
+}
+
 /// What a model said.
 pub struct Answered {
     pub reply: Reply,
+    /// What it was asked for, as [`Purpose::title`] says.
+    pub purpose: &'static str,
     /// The one that answered.
     pub by: AiChoice,
     /// Where people can read what exactly it was asked.
@@ -141,9 +156,9 @@ pub enum MailError {
     /// In words for the person.
     #[error("{0}")]
     Invalid(String),
-    /// The person has not allowed the assistant to do this in the mailbox with this address.
-    #[error("the assistant may not do this in {address}")]
-    NotAllowed { address: String, access: MailAccess },
+    /// The assistant does not get to see the mailbox with this address.
+    #[error("the assistant has no access to {address}")]
+    NotAllowed { address: String },
     /// The service is the reason, in words for the person.
     #[error("{0}")]
     Service(String),
@@ -220,6 +235,8 @@ pub struct Setup {
     pub contacts: Contacts,
     /// Whatever there is to do because of a mail goes there.
     pub to_dos: ToDos,
+    /// Whether there is a model that writes and sorts.
+    pub has_ai: Box<dyn Fn() -> bool + Send + Sync>,
     /// A small model is enough to sort mail.
     pub sorter: Box<Ask>,
     pub writer: Box<Ask>,
@@ -311,11 +328,11 @@ impl Mail {
         if reader.is_assistant { store.for_the_assistant().await } else { Ok(store) }
     }
 
-    /// Stops the assistant where it needs more than its person has allowed. They can do everything themselves.
-    async fn allow(&self, reader: Reader, store: &Store, mailboxes: &[Uuid], needs: MailAccess) -> Result<()> {
+    /// Stops the assistant in mailboxes that are closed to it. Its person can do everything themselves.
+    async fn allow(&self, reader: Reader, store: &Store, mailboxes: &[Uuid]) -> Result<()> {
         if reader.is_assistant {
             for id in mailboxes {
-                store.mailbox(*id).await?.allow(needs)?;
+                store.mailbox(*id).await?.allow()?;
             }
         }
         Ok(())
@@ -355,8 +372,7 @@ impl Mail {
             // Without the account it is about to go.
             let Some(account) = accounts.iter().find(|account| account.id == row.id) else { continue };
             let state = lock(&self.0.workers).get(&row.id).map(Worker::state);
-            let access = row.access();
-            let is_closed = reader.is_assistant && access == MailAccess::Off;
+            let is_closed = reader.is_assistant && !row.assistant;
             mailboxes.push(Mailbox {
                 id: row.id,
                 service: self.accounts().service_with(account),
@@ -364,7 +380,7 @@ impl Mail {
                 details: MailboxDetails {
                     name: row.name,
                     signature: row.signature,
-                    access,
+                    assistant: row.assistant,
                     loads_pictures: row.loads_pictures,
                     syncs_drafts: row.syncs_drafts,
                     follows_up: row.follows_up,
@@ -381,13 +397,13 @@ impl Mail {
         self.mailboxes(reader).await?.into_iter().find(|mailbox| mailbox.id == id).ok_or(MailError::NotFound)
     }
 
-    /// How much the assistant may do is up to the person. When it changes this for them, they say yes first (`mail.settings`
-    /// in the deeds of `hub-agent`).
+    /// Whether the assistant gets to see it is up to the person. When it changes this for them, they say yes first
+    /// (`mail.settings` in the deeds of `hub-agent`).
     pub async fn change_mailbox(&self, reader: Reader, id: Uuid, details: &MailboxDetails) -> Result<Mailbox> {
         let store = self.store(reader.user).await?;
         let before = store.mailbox(id).await?;
         store.change_mailbox(id, details).await?;
-        if (before.access() == MailAccess::Off) != (details.access == MailAccess::Off) {
+        if before.assistant != details.assistant {
             self.0.setup.index.look_again(finding::SOURCE, Audience::Own(reader.user));
         }
         self.sort_soon(reader.user);
@@ -402,7 +418,7 @@ impl Mail {
             return invalid("Enter a text for the automatic reply");
         }
         let store = self.open(reader).await?;
-        self.allow(reader, &store, &[id], MailAccess::Send).await?;
+        self.allow(reader, &store, &[id]).await?;
         store.set_away(id, away).await?;
         self.tell(reader.user, MAIL);
         self.mailbox(reader, id).await
@@ -435,8 +451,8 @@ impl Mail {
         let mut thread = store.thread(id).await?;
         thread.replies =
             self.ideas(reader, &store, &[thread.line.id]).await?.remove(&thread.line.id).unwrap_or_default();
-        let access = store.mailbox(thread.line.mailbox).await?.access();
-        thread.replies.extend(awaiting::follow_up(&thread.line, access));
+        let is_open = store.mailbox(thread.line.mailbox).await?.assistant;
+        thread.replies.extend(awaiting::follow_up(&thread.line, is_open));
         let mails: Vec<Uuid> = thread.mails.iter().map(|mail| mail.id).collect();
         let mut invitations = self.invitations(reader, &store, &mails).await?;
         let mut answers = self.guest_answers(&store, &mails).await?;
@@ -483,13 +499,24 @@ impl Mail {
         let threads = store.threads_of(&change.threads).await?;
         // Asked before, because an empty conversation has no mailbox.
         let mailboxes = store.mailboxes_of(&threads).await?;
-        self.allow(reader, &store, &mailboxes, MailAccess::Organize).await?;
+        self.allow(reader, &store, &mailboxes).await?;
         if let Change::Snooze(Some(until)) = change.change
             && until <= Timestamp::now()
         {
             return invalid("This time has passed");
         }
-        store.change(&threads, &[change.change], &reader.into()).await?;
+        match change.change {
+            Change::Read(on) => {
+                let marked = store.mark_read(&change.threads, on, &reader.into()).await?;
+                if reader.is_assistant && on {
+                    self.has_read_for_them(reader.user, marked).await;
+                }
+                if !on {
+                    self.unread_again(reader.user, &store).await;
+                }
+            }
+            change => store.change(&threads, &[change], &reader.into()).await?,
+        }
         // A reminder can be over already, if somebody takes back that they have dealt with it.
         if let Change::Snooze(Some(until)) | Change::Remind(Some(until)) = change.change {
             self.wake_at(reader.user, until);
@@ -509,7 +536,7 @@ impl Mail {
     pub async fn erase(&self, reader: Reader, erase: &Erase) -> Result<Erased> {
         let store = self.open(reader).await?;
         let mailboxes = store.mailboxes_to_erase(erase).await?;
-        self.allow(reader, &store, &mailboxes, MailAccess::Organize).await?;
+        self.allow(reader, &store, &mailboxes).await?;
         let mails = store.erase(erase).await?;
         self.wake(&mailboxes);
         self.tell(reader.user, MAIL);
@@ -690,7 +717,7 @@ impl Mail {
         let mails = store.mails_of(thread).await?;
         let mail = mails.iter().rev().find(|mail| !mail.is_mine).or(mails.last()).ok_or(MailError::NotFound)?;
         // Whoever presses the button, the AI reads it.
-        store.mailbox(mail.mailbox).await?.allow(MailAccess::Read)?;
+        store.mailbox(mail.mailbox).await?.allow()?;
         let raw = self.raw(reader, mail.id).await?;
         let papers = &self.0.setup.papers;
         let to = papers.place(reader_of_papers(reader)).await?;
@@ -718,7 +745,7 @@ impl Mail {
         let found = mails.iter().rev().find_map(|mail| Some((mail, mail.unsubscribe.as_ref()?)));
         let (mail, stop) = found.ok_or(MailError::NotFound)?;
         // It goes out in the name of the person.
-        self.allow(reader, &store, &[mail.mailbox], MailAccess::Send).await?;
+        self.allow(reader, &store, &[mail.mailbox]).await?;
         match &stop.0 {
             Stop::Ask(address) => {
                 let headers = [("content-type", "application/x-www-form-urlencoded")];

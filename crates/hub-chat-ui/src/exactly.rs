@@ -15,17 +15,14 @@ use hub_app::{Account, online};
 use hub_client::protocol::ai::computers::{Ask, FileThere};
 use hub_local::{CodeEditor, code_editor};
 use hub_ui::{ActiveStyle, Button, Icon, Segmented, StyledText, open_beside};
+use hub_views::conversation::{
+    Step,
+    code::{Code, Given},
+    is_result,
+};
 use uuid::Uuid;
 
-use crate::{
-    assistant::Assistant,
-    changes::is_result,
-    code::{Code, Given},
-    hands, json,
-    model_input::Of,
-    talk::Step,
-    workplace::Workplace,
-};
+use crate::{assistant::Assistant, code, hands, json, model_input::Of, workplace::Workplace};
 
 /// Longer files are for other programs.
 const LONGEST: u64 = 4 << 20;
@@ -34,7 +31,7 @@ const LONGEST: u64 = 4 << 20;
 struct Exactly {
     given: Given,
     /// Everything that is long, one of them in view.
-    parts: Vec<(SharedString, Code, Entity<EditorState>)>,
+    parts: Vec<(String, Code, Entity<EditorState>)>,
     /// The file that it comes from, if it is one on this computer, and the line that matters.
     file: Option<(PathBuf, usize)>,
     /// Where the person can go on with it.
@@ -227,7 +224,7 @@ pub fn editor(code: &Code, window: &mut Window, cx: &mut App) -> Entity<EditorSt
         let state = state.tab_size(TabSize { tab_size: code.indentation(), hard_tabs: false });
         // Lines for each level of what a command prints would mean nothing.
         let state = state.indent_guides(code.language.is_some());
-        let mut state = state.default_value(code.text.clone());
+        let mut state = state.default_value(SharedString::from(code.text.clone()));
         if code.is_json() {
             state.set_highlighter_factory(json::highlighter(), cx);
         }
@@ -260,7 +257,7 @@ impl Render for Exactly {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pick = cx.entity().downgrade();
         let names = (self.parts.len() > 1).then(|| {
-            let names = self.parts.iter().map(|(name, ..)| name.clone()).collect();
+            let names = self.parts.iter().map(|(name, ..)| name.clone().into()).collect::<Vec<SharedString>>();
             Segmented::of("parts", names, self.shown, move |at, _, cx| {
                 let picked = pick.update(cx, |this, cx| {
                     (this.shown, this.is_copied) = (at, false);
@@ -297,7 +294,7 @@ impl Render for Exactly {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .children(self.given.draw_values(cx))
+            .children(code::draw_values(&self.given, cx))
             .children(editor)
             .child(div().flex().items_center().justify_between().child(left).child(copy))
     }

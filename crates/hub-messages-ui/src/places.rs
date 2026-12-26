@@ -8,6 +8,7 @@ use hub_app::keep;
 use hub_client::messenger::Position;
 use hub_map_ui::Names;
 use hub_position::Problem;
+use hub_views::locations::in_short;
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -124,8 +125,7 @@ pub fn where_people_are(cx: &mut App) -> InShort {
     let mut short = InShort::new();
     for (person, somebody) in people {
         let words = somebody.words(cx);
-        let first = words.split([',', '·']).next().unwrap_or(&words).trim().to_owned();
-        short.insert(person, first.into());
+        short.insert(person, in_short(&words).to_owned().into());
     }
     short
 }

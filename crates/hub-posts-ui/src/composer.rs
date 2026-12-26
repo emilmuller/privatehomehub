@@ -8,28 +8,37 @@ use gpui_kit::{
     Focusable, Pixels, Role, SharedString, Subscription, Window, black, div, px, white,
 };
 use hub_app::{
-    Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, moments, online,
+    Account, DraggedFiles, ForOthers, ask_files, failure, half_written, keep_half_written, online, seen_by,
+    seen_by_icon,
     tint::{Tint, swatches},
+    visible_to_others,
 };
 use hub_client::{
     Source,
     protocol::{
-        ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto, free_paper,
+        Audience, ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto,
+        access::Reach,
     },
 };
 use hub_files_ui::{Shelf, Shot, choose_photos};
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, Card, EmojiPicker, Icon, Picked, PickedEmoji, Segmented, StyledText,
-    close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width, smooth, well,
-    wide,
+    ActiveStyle, Asked, Avatar, Button, Card, EmojiPicker, Icon, Kind, Picked, PickedEmoji, Segmented, StyledText,
+    close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width, region, smooth,
+    well, wide,
 };
+use hub_views::{
+    notes::{Ends, about_private_photos},
+    who::homes_that_see,
+};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    audience::{Friends, in_words},
-    ends::{self, Ends},
+    audience::Friends,
+    ends,
     notes::Notes,
-    outbox::{Draft, Load, NewLook, bring_all, ids},
+    outbox::{self, Draft, Load, Look, NewLook, bring_all, ids, only_home},
+    widget::new_note,
 };
 
 const FACE: Pixels = px(42.);
@@ -50,6 +59,8 @@ enum Place {
     Page,
     /// In a window of its own, only for a note.
     Alone,
+    /// In a widget, only for a note of a few words. This many lines have room.
+    Widget(usize),
     /// In a dialog, where somebody edits what is there already.
     Dialog,
 }
@@ -59,7 +70,8 @@ impl Place {
     fn begun(self) -> Option<&'static str> {
         match self {
             Self::Page => Some("post"),
-            Self::Alone => Some("note"),
+            // Whoever needs more room than a widget has goes on in a window.
+            Self::Alone | Self::Widget(_) => Some("note"),
             Self::Dialog => None,
         }
     }
@@ -70,8 +82,8 @@ pub struct Composer {
     place: Place,
     text: Entity<TextareaState>,
     shots: Vec<Shot>,
-    /// Other homes that will see it. Everybody at home always does.
-    homes: Vec<Uuid>,
+    /// Who will see a post.
+    reach: Reach,
     /// The color of a note, if somebody chose one.
     color: Option<String>,
     /// How long a note stays, if somebody said so.
@@ -96,6 +108,11 @@ pub struct Wrote(pub Draft);
 
 impl EventEmitter<Wrote> for Composer {}
 
+/// Somebody goes on in a window, where the words are already.
+pub struct GoesOn;
+
+impl EventEmitter<GoesOn> for Composer {}
+
 impl Composer {
     /// For the top of the page.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -107,10 +124,16 @@ impl Composer {
         Self::at(Place::Alone, What::Note, window, cx)
     }
 
+    /// For a widget where this many lines have room.
+    pub fn for_widget(lines: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::at(Place::Widget(lines), What::Note, window, cx)
+    }
+
     fn at(place: Place, what: What, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let asks = Self::asks(what, cx);
+        let asks = if let Place::Widget(_) = place { "New note".into() } else { Self::asks(what, cx) };
+        let (least, most) = if let Place::Widget(lines) = place { (1, lines) } else { (2, 16) };
         let text = cx.new(|cx| {
-            let mut text = TextareaState::new(window, cx).auto_grow(2, 16).placeholder(asks);
+            let mut text = TextareaState::new(window, cx).auto_grow(least, most).placeholder(asks);
             let begun = place.begun().and_then(|begun| half_written(begun, cx));
             go_on_with(begun.unwrap_or_default(), &mut text, window, cx);
             text
@@ -138,7 +161,7 @@ impl Composer {
             place,
             text,
             shots: Vec::new(),
-            homes: Vec::new(),
+            reach: only_home(),
             color: None,
             stays: None,
             friends,
@@ -172,7 +195,7 @@ impl Composer {
             let composer = cx.new(|cx| {
                 let mut this = Self::at(Place::Dialog, what, window, cx);
                 this.shots = post.photos.iter().cloned().map(Shot::Hub).collect();
-                this.homes.clone_from(&post.homes);
+                this.reach = Reach { audience: post.audience, homes: post.homes.clone() };
                 this.color = post.note.as_ref().map(|note| note.color.clone());
                 this.set_words(post.text.clone(), window, cx);
                 this.changes = Some(post);
@@ -215,7 +238,7 @@ impl Composer {
     /// Lets somebody go on with what they wrote.
     pub fn fill(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         self.set_words(draft.text, window, cx);
-        (self.shots, self.homes) = (draft.shots, draft.homes);
+        (self.shots, self.reach) = (draft.shots, draft.reach);
         let what = if draft.note.is_some() { What::Note } else { What::Post };
         (self.color, self.stays) = draft.note.map(|note| (note.color, note.stays)).unzip();
         self.keep(cx);
@@ -232,11 +255,7 @@ impl Composer {
 
     /// The color of the note, as it will be on the wall.
     fn paper(&self, cx: &App) -> String {
-        let free = || {
-            let notes = self.notes.read(cx).all();
-            free_paper(notes.iter().filter_map(|note| Some(note.note.as_ref()?.color.as_str())))
-        };
-        self.color.clone().unwrap_or_else(|| free().into())
+        self.color.clone().unwrap_or_else(|| self.notes.read(cx).free_paper())
     }
 
     /// How long the note stays, as things are now.
@@ -268,9 +287,10 @@ impl Composer {
         self.keep(cx);
         self.color = None;
         // Those that somebody chose for a post are not for a note.
-        let homes = std::mem::take(&mut self.homes);
-        let homes = if note.is_some() { Vec::new() } else { homes };
-        let draft = Draft { id: Uuid::now_v7(), text, shots: std::mem::take(&mut self.shots), homes, note };
+        let reach = std::mem::replace(&mut self.reach, only_home());
+        let reach = if note.is_some() { only_home() } else { reach };
+        let shots = std::mem::take(&mut self.shots);
+        let draft = Draft { id: Uuid::now_v7(), text, shots, reach, note, is_settled: false };
         self.trouble = None;
         cx.emit(Wrote(draft));
         cx.notify();
@@ -283,6 +303,16 @@ impl Composer {
         }
     }
 
+    /// Other homes see what somebody writes into a post right away, so the assistant looks at that as well.
+    fn look(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<Look> {
+        let was = self.changes.as_ref()?;
+        let is_same = was.text == text && was.photos.iter().map(|photo| photo.id).eq(self.shots.iter().map(Shot::id));
+        if self.what == What::Note || is_same && self.reach.homes.iter().all(|home| was.homes.contains(home)) {
+            return None;
+        }
+        outbox::look(text, &self.shots, &self.reach, false, window.window_handle(), cx)
+    }
+
     fn save(&mut self, post: Uuid, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let (load, all) = bring_all(&self.shots, |this: &mut Self| Some(&mut this.shots), cx);
         self.saving = Some(load);
@@ -290,11 +320,28 @@ impl Composer {
         cx.spawn_in(window, async move |this, cx| {
             let answer = match all.await {
                 Ok(()) => {
+                    if let Some(look) = this.update_in(cx, |this, window, cx| this.look(&text, window, cx))? {
+                        let settled = look.await.ok();
+                        let goes_on = this.update(cx, |this, cx| {
+                            let goes_on = settled.is_some();
+                            match settled {
+                                Some(settled) => this.reach = settled.reach,
+                                None => this.saving = None,
+                            }
+                            cx.notify();
+                            goes_on
+                        })?;
+                        if !goes_on {
+                            return Ok(());
+                        }
+                    }
                     let asked = this.update(cx, |this, cx| {
                         let (text, photos, session) = (Some(text), Some(ids(&this.shots)), Account::session(cx));
                         match this.what {
                             What::Post => {
-                                let change = ChangePost { text, photos, homes: Some(this.homes.clone()) };
+                                let Reach { audience, homes } = this.reach.clone();
+                                let (audience, homes) = (Some(audience), Some(homes));
+                                let change = ChangePost { text, audience, photos, homes };
                                 online(cx, async move { session.change_post(post, &change).await })
                             }
                             What::Note => {
@@ -507,9 +554,8 @@ impl Composer {
         let emoji = flyout(
             "emoji",
             Button::icon_only("emoji-button", Icon::Named("react"), "Emoji"),
-            Anchor::TopLeft,
+            Anchor::TopCenter,
             move |_, _| div().children(picker.clone()),
-            cx,
         )
         .open(self.emoji.is_some())
         .on_open_change(cx.listener(|this, is_open: &bool, window, cx| this.offer_emoji(*is_open, window, cx)));
@@ -525,7 +571,7 @@ impl Composer {
                 let _ = this.update(cx, |this, cx| this.turn_into(what, window, cx));
             };
             let kinds = Segmented::new("what", &["Post", "Note"], usize::from(self.what == What::Note), pick);
-            kinds.notes(["For your home, and connected homes if you choose", "On the wall, only for your home"])
+            kinds.notes(["For your home, a group or connected homes", "On the wall, for everyone at home"])
         });
         let aside = match self.what {
             What::Post => self.audience(cx),
@@ -552,42 +598,49 @@ impl Composer {
             .into_any_element()
     }
 
-    /// Who will see it. Home always does, and other homes if somebody ticks them.
+    /// Who will see it: everyone at home or a group, and other homes if somebody chooses them too. It is one button, however
+    /// much there is to choose from, so that the line stays one.
     fn audience(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Reach { audience, homes: chosen } = &self.reach;
         let friends = self.friends.read(cx);
-        let homes: Vec<_> = friends.connected().map(|home| (home.id, home.name.clone())).collect();
-        let names = friends.names(&self.homes);
-        let words = if names.is_empty() { "My home".into() } else { in_words(&names) };
-        if homes.is_empty() {
-            return div().text_caption(&cx.style()).child("Visible to everyone at home").into_any_element();
-        }
-        let icon = if self.homes.is_empty() { Icon::Home } else { Icon::Named("homes") };
+        let (names, here) = (friends.names(chosen), seen_by(*audience, cx));
+        let (words, icon) = match names.is_empty() {
+            true => (here, seen_by_icon(*audience)),
+            false => {
+                let group = (*audience != Audience::Home).then_some(&*here);
+                (homes_that_see(group, &names).into(), Icon::Named("homes"))
+            }
+        };
         let button = Button::new("who-sees-it", words).icon(icon).opens_menu();
-        let options = homes.iter().map(|(id, name)| {
-            let home = Picked::from(name.clone()).icon(Icon::Named("homes")).chosen(self.homes.contains(id));
-            home.note("Everyone there can see the text and photos")
-        });
-        let mine = Picked::from("My home").icon(Icon::Home).chosen(true).note("Everyone at home can always see it");
-        let options = [mine].into_iter().chain(options).collect();
+        let (ids, homes): (Vec<_>, Vec<_>) = friends
+            .connected()
+            .map(|home| {
+                let one = Picked::from(home.name.clone()).icon(Icon::Named("homes")).chosen(chosen.contains(&home.id));
+                (home.id, one.note("Everyone there can see the text and photos."))
+            })
+            .unzip();
         let this = cx.weak_entity();
-        let button = menu("audience", button, Anchor::TopLeft, options, move |index, _, cx| {
-            let Some((id, _)) = index.checked_sub(1).and_then(|index| homes.get(index)) else { return };
+        let menu = visible_to_others("audience", button, *audience, homes, cx, move |whom, _, cx| {
             let _ = this.update(cx, |this, cx| {
-                match this.homes.iter().position(|home| home == id) {
-                    Some(at) => drop(this.homes.remove(at)),
-                    None => this.homes.push(*id),
+                let homes = &mut this.reach.homes;
+                match whom {
+                    ForOthers::AtHome(audience) => this.reach.audience = audience,
+                    ForOthers::OtherHome(index) => match homes.iter().position(|home| *home == ids[index]) {
+                        Some(at) => drop(homes.remove(at)),
+                        None => homes.push(ids[index]),
+                    },
                 }
                 cx.notify();
             });
         });
         let words = div().flex_none().text_caption(&cx.style()).child("Visible to");
-        div().flex().items_center().gap(px(8.)).child(words).child(button).into_any_element()
+        div().flex().items_center().gap(px(8.)).child(words).child(div().min_w_0().child(menu)).into_any_element()
     }
 
     /// When the note is removed from the wall.
     fn end(&self, cx: &mut Context<Self>) -> AnyElement {
         let has_assistant = self.notes.read(cx).has_assistant();
-        let (ends, now) = (self.ends(cx), moments::now());
+        let ends = self.ends(cx);
         let this = cx.weak_entity();
         let pick = move |stays: NoteStays, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
@@ -595,25 +648,65 @@ impl Composer {
                 cx.notify();
             });
         };
-        let button = Button::new("ends", ends.in_words(now)).icon(ends.icon()).opens_menu();
+        let button = Button::new("ends", ends.in_words(&ZonedDateTime::now(), region()))
+            .icon(Icon::Named(ends.icon()))
+            .opens_menu();
         ends::menu(button, ends, has_assistant, pick).into_any_element()
+    }
+
+    /// All of a widget as an empty note, and a way to the window with everything else there is to choose.
+    fn in_widget(&self, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let tint = Tint::of(&self.paper(cx), &style);
+        let text = Textarea::new(&self.text).appearance(false).bordered(false).aria_label("New note");
+        let text = text.px(px(0.)).py(px(0.)).text_reading(&style).text_color(tint.text);
+        let more = Button::icon_only("apart", Icon::Apart, "Open in new window").small().kind(Kind::Subtle);
+        let more = more.on_click(cx.listener(|_, _, _, cx| {
+            cx.stop_propagation();
+            new_note(cx);
+            cx.emit(GoesOn);
+        }));
+        let done = Button::new("post", "Add note").primary().small();
+        let done =
+            done.needs(self.is_empty(cx).then_some("Write something")).on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.done(window, cx);
+            }));
+        let foot = div().flex().flex_none().items_center().gap(px(6.)).child(more).child(div().flex_1()).child(done);
+        let trouble = self
+            .trouble
+            .clone()
+            .map(|words| div().flex_none().text_caption(&style).text_color(style.colors.critical).child(words));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .px(px(14.))
+            .pt(px(16.))
+            .pb(px(12.))
+            .bg(tint.soft)
+            .child(
+                div()
+                    .id("words")
+                    .flex_1()
+                    // The field keeps 10 px free beside the words, which begin where those of a note do.
+                    .mx(px(-6.))
+                    .min_h_0()
+                    .overflow_hidden()
+                    .cursor_text()
+                    .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
+                    .child(text),
+            )
+            .children(trouble)
+            .child(foot)
+            .into_any_element()
     }
 
     /// What somebody should know before others see it.
     fn note(&self) -> Option<String> {
         let private = self.shots.iter().filter(|shot| shot.is_private()).count();
-        let whole = if self.homes.is_empty() || self.what == What::Note {
-            "everyone at home"
-        } else {
-            "everyone who can see the post"
-        };
-        let does = if self.what == What::Note { "Adding" } else { "Posting" };
-        match private {
-            0 => None,
-            1 if self.shots.len() == 1 => Some(format!("This photo is private. {does} it shares it with {whole}.")),
-            1 => Some(format!("One of these photos is private. {does} it shares it with {whole}.")),
-            count => Some(format!("{count} of these photos are private. {does} them shares them with {whole}.")),
-        }
+        about_private_photos(private, self.shots.len(), self.what == What::Note, self.reach == only_home())
     }
 }
 
@@ -625,6 +718,9 @@ impl Focusable for Composer {
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Place::Widget(_) = self.place {
+            return self.in_widget(cx);
+        }
         let style = cx.style();
         let c = &style.colors;
         let (is_note, is_dialog) = (self.what == What::Note, self.place == Place::Dialog);

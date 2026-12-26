@@ -6,7 +6,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use futures::future::BoxFuture;
-use hub_protocol::mail::{Doubt, FindNews, Kind, MailAccess, MailFile, MailNews};
+use hub_protocol::{
+    ai::Autonomy,
+    mail::{Doubt, FindNews, Kind, MailFile, MailNews},
+};
 use jiff::Timestamp;
 use sqlx::{AssertSqlSafe, FromRow};
 use uuid::Uuid;
@@ -20,13 +23,20 @@ use crate::{
 /// So many at once.
 const MOST: i64 = 100;
 
-/// The assistant, as far as it handles new mail by itself.
+/// The assistant, as far as it does something with mail by itself.
 pub trait Handler: Send + Sync {
+    /// How much it does by itself with the mail in this mailbox. From [`Autonomy::Suggests`] on it reads and sorts what is
+    /// new and says what there is to do. Where it works freely, it handles each new mail.
+    fn autonomy(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<Autonomy>>;
+
     /// Since when it does that in this mailbox. None if it does not.
     fn since(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Timestamp>>>;
 
     /// It gets a mail at most once, also if it is handed over again.
     fn take(&self, user: Uuid, mailbox: Uuid, mails: Vec<Handed>) -> BoxFuture<'_, anyhow::Result<()>>;
+
+    /// The assistant has marked these mails as read, or somebody wants to have them unread after all.
+    fn marked(&self, user: Uuid, mails: Vec<Uuid>, is_read: bool) -> BoxFuture<'_, anyhow::Result<()>>;
 
     /// The mailbox is gone.
     fn forget(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<()>>;
@@ -39,6 +49,10 @@ pub struct Handed {
     pub thread: Uuid,
     /// Whom it is from, for people.
     pub from: String,
+    /// Where it came from. They can choose any name for themselves.
+    pub address: String,
+    /// The same for a model, with what the hub knows about them.
+    pub written_by: String,
     pub subject: String,
     pub text: String,
     /// What the hub knows about it, each in a line.
@@ -67,11 +81,11 @@ impl New {
     fn handed(self, mailbox: &MailboxRow, known: &Who) -> Handed {
         let New { mail, kind, gist, has_wrote, has_invitation, .. } = self;
         let kind = from_word(&kind).unwrap_or(Kind::ForYou);
-        let mut facts = vec![format!("Whoever wrote it, as the hub knows them: {}", known.wrote(&mail))];
-        facts.push(match (mail.receivers.len() + mail.copied.len()).saturating_sub(1) {
+        let written_by = known.wrote(&mail);
+        let mut facts = vec![match (mail.receivers.len() + mail.copied.len()).saturating_sub(1) {
             0 => format!("It came to {}.", mailbox.address),
             others => format!("It came to {} and {others} others.", mailbox.address),
-        });
+        }];
         if !mail.files.is_empty() {
             let id = |file: &MailFile| format!("{}/{}", mail.id, file.index);
             let files = mail.files.iter().map(|file| format!("{} ({}, id {})", file.name, file.mime, id(file)));
@@ -113,6 +127,8 @@ impl New {
         Handed {
             mail: mail.id,
             thread: mail.thread,
+            address: sender.address.clone(),
+            written_by,
             // Whoever may be somebody else gets no name.
             from: if is_doubtful { sender.address } else { sender.called().to_owned() },
             subject: mail.subject,
@@ -157,12 +173,39 @@ pub(crate) fn is_handled(handled: &HashMap<Uuid, Timestamp>, mailbox: Uuid, mail
 }
 
 impl Mail {
+    /// The mailboxes in which the assistant looks at what is new without being asked.
+    pub(crate) async fn reads_by_itself(&self, user: Uuid, store: &Store) -> anyhow::Result<Vec<Uuid>> {
+        let mut all = Vec::new();
+        for mailbox in store.mailboxes().await? {
+            let handler = &self.0.setup.handler;
+            if mailbox.assistant && handler.autonomy(user, mailbox.id).await? > Autonomy::OnlyWhenAsked {
+                all.push(mailbox.id);
+            }
+        }
+        Ok(all)
+    }
+
+    /// Somebody wants the assistant to do more or less by itself. What it handles from now on begins at this moment.
+    pub fn levels_changed(&self, user: Uuid) {
+        if !self.is_used_by(user) {
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            let store = this.store(user).await;
+            let handled = async { anyhow::Ok(this.handled(user, &store?).await?) };
+            if let Err(error) = handled.await {
+                tracing::warn!("Mail does not know how much the assistant does by itself: {error:#}");
+            }
+            this.sort_soon(user);
+        });
+    }
+
     /// Since when the assistant handles new mail, for each mailbox where it does.
     async fn handled(&self, user: Uuid, store: &Store) -> anyhow::Result<HashMap<Uuid, Timestamp>> {
         let mut handled = HashMap::new();
         for mailbox in store.mailboxes().await? {
-            // It has to be allowed to do something with the mail.
-            if mailbox.access() >= MailAccess::Organize
+            if mailbox.assistant
                 && let Some(since) = self.0.setup.handler.since(user, mailbox.id).await?
             {
                 handled.insert(mailbox.id, since);
@@ -171,12 +214,36 @@ impl Mail {
         Ok(handled)
     }
 
+    pub(crate) async fn has_read_for_them(&self, user: Uuid, mails: Vec<Uuid>) {
+        if !mails.is_empty()
+            && let Err(error) = self.0.setup.handler.marked(user, mails, true).await
+        {
+            tracing::warn!("The assistant does not know what it has marked as read: {error:#}");
+        }
+    }
+
+    /// Lets the assistant know what somebody would rather have seen themselves, so that it leaves such mail unread next time.
+    pub(crate) async fn unread_again(&self, user: Uuid, store: &Store) {
+        let tell = async {
+            let mails = store.unread_again().await?;
+            if !mails.is_empty() {
+                self.0.setup.handler.marked(user, mails.clone(), false).await?;
+                store.is_unread_again(&mails).await?;
+            }
+            anyhow::Ok(())
+        };
+        if let Err(error) = tell.await {
+            tracing::warn!("The assistant does not know yet what is unread again: {error:#}");
+        }
+    }
+
     /// Everything that is new goes to the assistant, or is left alone where it does not handle it.
     pub(crate) async fn hand_over(&self, user: Uuid) -> anyhow::Result<()> {
         if !self.is_used_by(user) {
             return Ok(());
         }
         let store = self.store(user).await?;
+        self.unread_again(user, &store).await;
         loop {
             let new = store.to_hand_over().await?;
             if new.is_empty() {

@@ -3,14 +3,17 @@ use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEvent, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer,
-        AutonomySettings, BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, Content, Conversation,
-        ConversationChange, ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround,
-        MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
-        ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
+        AiEffort, AiEvent, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer,
+        Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort, ChooseForUse,
+        ChooseLevel, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails, FirstWords, Helper,
+        HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask,
+        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
+        SkillVersion, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
-        handling::{Handled, Handling, SetHandling},
+        handling::{Handled, Handling},
     },
+    changes::DeletedBy,
+    data::ChatCopy,
     notices::Thing,
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
@@ -57,6 +60,11 @@ impl Ai {
     /// Chooses the model for everything the AI does for this person. The default one when there is no name.
     pub async fn choose_model(&self, model: Option<String>) -> Result<(), Error> {
         self.with(Method::PUT, "/model", &ChooseModel { model }).await
+    }
+
+    /// Chooses how hard the AI thinks about what this person says. The usual effort of each model when there is none.
+    pub async fn choose_effort(&self, effort: Option<AiEffort>) -> Result<(), Error> {
+        self.with(Method::PUT, "/effort", &ChooseEffort { effort }).await
     }
 
     pub async fn status(&self) -> Result<AiStatus, Error> {
@@ -132,6 +140,21 @@ impl Ai {
         self.get("/conversations").await
     }
 
+    /// All that somebody may want to keep, the oldest first, without helpers.
+    pub async fn all_conversations(&self) -> Result<Vec<Conversation>, Error> {
+        self.get("/conversations/all").await
+    }
+
+    /// Everything in a chat, for another hub.
+    pub async fn copy_conversation(&self, id: Uuid) -> Result<ChatCopy, Error> {
+        self.get(&format!("/conversations/{id}/copy")).await
+    }
+
+    /// Whether the chat was new here.
+    pub async fn bring_conversation(&self, copy: &ChatCopy) -> Result<bool, Error> {
+        self.post("/conversations/bring", copy).await
+    }
+
     pub async fn conversation(&self, id: Uuid) -> Result<ConversationDetails, Error> {
         self.get(&format!("/conversations/{id}")).await
     }
@@ -158,12 +181,13 @@ impl Ai {
         let path = format!("/ai/conversations/{conversation}/browser");
         // A copy for later would wait for the end.
         let bytes = self.0.send_large(Method::GET, &path, |request| request).await?.bytes_stream();
-        let begin = (Box::pin(bytes), Unpack::default());
-        Ok(futures::stream::unfold(begin, |(mut bytes, mut unpack)| async move {
+        let begin = Some((Box::pin(bytes), Unpack::default()));
+        Ok(futures::stream::unfold(begin, |rest| async move {
+            let (mut bytes, mut unpack) = rest?;
             loop {
                 match unpack.take() {
-                    Some(Glimpse::News(BrowserNews::Gone)) => return None,
-                    Some(glimpse) => return Some((glimpse, (bytes, unpack))),
+                    Some(gone @ Glimpse::News(BrowserNews::Gone)) => return Some((gone, None)),
+                    Some(glimpse) => return Some((glimpse, Some((bytes, unpack)))),
                     None => unpack.push(&bytes.next().await?.ok()?),
                 }
             }
@@ -213,7 +237,8 @@ impl Ai {
         self.with(Method::PATCH, &format!("/conversations/{id}"), change).await
     }
 
-    pub async fn delete(&self, id: Uuid) -> Result<(), Error> {
+    /// Undoing the change that comes back restores it.
+    pub async fn delete(&self, id: Uuid) -> Result<DeletedBy, Error> {
         self.with(Method::DELETE, &format!("/conversations/{id}"), &()).await
     }
 
@@ -247,7 +272,8 @@ impl Ai {
     }
 
     /// Its conversations stay, and so does everything that belonged to it.
-    pub async fn remove_project(&self, id: Uuid) -> Result<(), Error> {
+    /// Undoing the change that comes back restores it.
+    pub async fn remove_project(&self, id: Uuid) -> Result<DeletedBy, Error> {
         self.with(Method::DELETE, &format!("/projects/{id}"), &()).await
     }
 
@@ -273,6 +299,11 @@ impl Ai {
     /// Returns the messages the AI had not seen yet.
     pub async fn stop(&self, conversation: Uuid) -> Result<Vec<Queued>, Error> {
         self.post(&format!("/conversations/{conversation}/stop"), &()).await
+    }
+
+    /// The helpers of a conversation, the first one first.
+    pub async fn helpers(&self, conversation: Uuid) -> Result<Vec<Helper>, Error> {
+        self.get(&format!("/conversations/{conversation}/helpers")).await
     }
 
     /// Lets the AI go on after a problem or after it was stopped.
@@ -318,10 +349,6 @@ impl Ai {
         read(session.send(Method::GET, "/ai/handling", |request| request.query(&topic)).await?).await
     }
 
-    pub async fn turn_handling(&self, topic: &Topic, is_on: bool) -> Result<Handling, Error> {
-        self.with(Method::PUT, "/handling", &SetHandling { topic: topic.clone(), is_on }).await
-    }
-
     /// What the AI did about one thing that came in, such as a conversation by mail.
     pub async fn handled(&self, thing: &Thing) -> Result<Vec<Handled>, Error> {
         let kind = serde_json::to_value(thing.kind).unwrap_or_default();
@@ -336,6 +363,11 @@ impl Ai {
     /// How much the AI does without being asked in this person's own things.
     pub async fn choose_autonomy(&self, settings: &AutonomySettings) -> Result<(), Error> {
         self.with(Method::PUT, "/autonomy", settings).await
+    }
+
+    /// The same in one place, such as a mailbox. With no level it is as in everything.
+    pub async fn choose_level(&self, topic: Topic, level: Option<Autonomy>) -> Result<(), Error> {
+        self.with(Method::PUT, "/autonomy/area", &ChooseLevel { topic, level }).await
     }
 
     /// What the owner decides about that for everyone.
@@ -410,9 +442,15 @@ impl Ai {
         self.get("/websites").await
     }
 
-    /// Opens a page to sign in on. It is used like the one of a conversation, under the id of the website.
-    pub async fn begin_sign_in(&self, address: &str) -> Result<Website, Error> {
-        self.post("/websites", &BeginSignIn { address: address.into() }).await
+    /// Opens a page to sign in on, for a call that waits for it if there is one. It is used like the page of a
+    /// conversation, under the id of the website.
+    pub async fn begin_sign_in(&self, address: &str, call: Option<Uuid>) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into(), call, by_hand: false }).await
+    }
+
+    /// The same for somebody who wants to look at the website, or to do it all themselves.
+    pub async fn open_website(&self, address: &str) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into(), call: None, by_hand: true }).await
     }
 
     /// The person is done, so the AI can use the website as them from now on.
@@ -423,6 +461,11 @@ impl Ai {
     /// Closes the page. Everything stays as it was before.
     pub async fn cancel_sign_in(&self, website: Uuid) -> Result<(), Error> {
         self.post(&format!("/websites/{website}/cancel"), &()).await
+    }
+
+    /// What the AI may do there, and which one reads it.
+    pub async fn change_website(&self, website: Uuid, change: &ChangeWebsite) -> Result<Website, Error> {
+        self.with(Method::PATCH, &format!("/websites/{website}"), change).await
     }
 
     /// Signs out of a website and removes everything that is left of it on the hub.

@@ -1,22 +1,20 @@
 //! Somebody shares where they are: a small map in the chat, and how long it goes on.
 
-use std::sync::Arc;
-
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, FontWeight, Role, SharedString, StyleRefinement, div, px};
 use hub_app::HomeAssistant;
 use hub_chat_ui::bubble::{self, Side};
-use hub_client::messenger::{Address, Body, ChatView, MemberRole, Message, Sharing};
+use hub_client::messenger::{Body, Message, Sharing};
 use hub_map_ui::{LABEL, MapEvent, MapView};
 use hub_position::Problem;
 use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Link, Picked, StyledText, flyout, high, menu, on_photo};
+use hub_views::{chat::first_name, locations::came_later};
 use jiff::{Timestamp, ZonedDateTime};
 
 use super::{Conversation, number};
 use crate::{
     how_long::{Done, HowLong, To},
     places::Places,
-    rows::first_name,
     whereabouts::{Somebody, left, show_on_map},
 };
 
@@ -149,7 +147,7 @@ impl Conversation {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(c.on_waiting)
             .child(div().size(px(6.)).rounded_full().bg(c.on_waiting))
-            .child(left(sharing.until, &now));
+            .child(left(std::slice::from_ref(sharing)));
         let ai = sharing.with_ai.then(|| {
             div()
                 .flex()
@@ -176,7 +174,7 @@ impl Conversation {
         div()
             .id(("live-location", number(sharing.id)))
             .role(Role::Group)
-            .aria_label(format!("{whose}. {more}. {}", left(sharing.until, &now)))
+            .aria_label(format!("{whose}. {more}. {}", left(std::slice::from_ref(sharing))))
             .w(px(WIDTH))
             .max_w_full()
             .p(px(4.))
@@ -210,38 +208,34 @@ impl Conversation {
             this.chats.read(cx).stop_sharing_location(&ends);
         }));
         let longer = sharing.clone();
-        let time = flyout(
-            ("how-long", id),
-            Button::new(("change-end", id), "Change time"),
-            Anchor::TopRight,
-            move |_, _| div().children(changing.clone()),
-            cx,
-        )
-        .open(is_changing)
-        .on_open_change(cx.listener(move |this, is_open: &bool, _, cx| {
-            this.changing = is_open.then(|| {
-                let (chat, chats) = (this.id, this.chats.clone());
-                let asks = cx.new(|cx| HowLong::new(To::Chat(chat), Some(longer.clone()), chats, cx));
-                cx.subscribe(&asks, |this, _, Done, cx| {
-                    this.changing = None;
-                    cx.notify();
-                })
-                .detach();
-                (longer.id, asks)
-            });
-            cx.notify();
-        }));
+        let time =
+            flyout(("how-long", id), Button::new(("change-end", id), "Change time"), Anchor::TopCenter, move |_, _| {
+                div().children(changing.clone())
+            })
+            .open(is_changing)
+            .on_open_change(cx.listener(move |this, is_open: &bool, _, cx| {
+                this.changing = is_open.then(|| {
+                    let (chat, chats) = (this.id, this.chats.clone());
+                    let asks = cx.new(|cx| HowLong::new(To::Chat(chat), Some(longer.clone()), chats, cx));
+                    cx.subscribe(&asks, |this, _, Done, cx| {
+                        this.changing = None;
+                        cx.notify();
+                    })
+                    .detach();
+                    (longer.id, asks)
+                });
+                cx.notify();
+            }));
 
         let ai = match (sharing.with_ai, HomeAssistant::called(cx)) {
             (true, ai) => format!("Stop sharing with {ai}"),
             (false, ai) => format!("Share with {ai}"),
         };
         let mut options = vec![Picked::from(ai).icon(Icon::Named("assistant"))];
-        let late: Vec<(Address, String)> =
-            self.chat.as_ref().filter(|_| sharing.is_from_here).map_or_else(Vec::new, |chat| late(chat, sharing));
-        for (_, name) in &late {
-            options.push(Picked::from(format!("Share with {name}")).icon(Icon::PersonAdd));
-        }
+        let late: Vec<_> =
+            self.chat.as_ref().filter(|_| sharing.is_from_here).map_or_else(Vec::new, |chat| came_later(chat, sharing));
+        options.extend(late.iter().map(|(_, name)| Picked::from(format!("Share with {name}")).icon(Icon::PersonAdd)));
+        let late: Vec<_> = late.into_iter().map(|(who, _)| who).collect();
         let (chats, sharing) = (self.chats.clone(), sharing.clone());
         let more = menu(
             ("location-more", id),
@@ -249,7 +243,7 @@ impl Conversation {
             Anchor::TopRight,
             options,
             move |picked, _, cx| match picked.checked_sub(1).and_then(|index| late.get(index)) {
-                Some((who, _)) => chats.read(cx).share_location_with(&sharing, &[*who]),
+                Some(who) => chats.read(cx).share_location_with(&sharing, &[*who]),
                 None => chats.read(cx).share_location_with_ai(&sharing, !sharing.with_ai),
             },
         );
@@ -257,11 +251,4 @@ impl Conversation {
         // One's own messages have a strong colour, on which only light things can be read.
         on_photo(tools).into_any_element()
     }
-}
-
-/// Those who came into the chat after somebody began to share.
-fn late(chat: &Arc<ChatView>, sharing: &Sharing) -> Vec<(Address, String)> {
-    let people = chat.members.iter().filter(|member| member.role != MemberRole::Ai);
-    let people = people.filter(|member| !sharing.seen_by.contains(&member.address));
-    people.map(|member| (member.address, first_name(&member.name).to_owned())).collect()
 }

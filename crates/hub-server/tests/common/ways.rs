@@ -3,7 +3,8 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
 /// These answer in tests, or come from somewhere else.
-const NOT_THE_HUB: &[&str] = &["hub-eval", "hub-pretend-mail", "hub-pretend-storage", "hub-release", "hub-test-home"];
+const NOT_THE_HUB: &[&str] =
+    &["hub-eval", "hub-pretend-mail", "hub-pretend-mcp", "hub-pretend-storage", "hub-release", "hub-test-home"];
 
 /// Something that the hub answers, such as `GET /files/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -38,6 +39,15 @@ impl Way {
 
 /// What people and their apps can ask. Some of these are only for other homes, and the hub does not know them here.
 pub fn ways() -> Vec<Way> {
+    ways_in(|_| true)
+}
+
+/// What other homes can ask, and what people can that is written next to it.
+pub fn ways_for_homes() -> Vec<Way> {
+    ways_in(|source| source.contains("FromHome"))
+}
+
+fn ways_in(is_part: impl Fn(&str) -> bool) -> Vec<Way> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut sources = Vec::new();
     for part in fs::read_dir(crates).unwrap().flatten() {
@@ -53,10 +63,11 @@ pub fn ways() -> Vec<Way> {
         .map(|(things, _)| things)
         .collect();
     let mut ways = BTreeSet::new();
-    for source in &sources {
+    for source in sources.iter().filter(|source| is_part(source)) {
         // Such as `.nest("/ai", routes)`, in the same file.
-        let within = source.split(".nest(\"").skip(1).filter_map(|rest| Some(rest.split_once('"')?.0)).last();
-        let within = within.filter(|within| *within != "/v1").unwrap_or_default();
+        // Code that reads code has some of this in it as well.
+        let within = source.split(".nest(\"").skip(1).filter_map(|rest| Some(rest.split_once('"')?.0));
+        let within = within.filter(|within| within.starts_with('/') && *within != "/v1").last().unwrap_or_default();
         for rest in source.split(".route(").skip(1) {
             let Some((path, rest)) = rest.trim_start_matches(|it: char| it != '"' && it != ')')[..]
                 .strip_prefix('"')
@@ -65,6 +76,9 @@ pub fn ways() -> Vec<Way> {
                 continue;
             };
             let path = path.replace("{{", "{").replace("}}", "}");
+            if !path.starts_with(['/', '{']) {
+                continue;
+            }
             let handlers = until_closed(rest);
             let methods =
                 [("GET", "get("), ("POST", "post("), ("PUT", "put("), ("PATCH", "patch("), ("DELETE", "delete(")];

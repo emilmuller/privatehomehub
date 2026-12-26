@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{AnswerFor, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Spot, Work, screen, sharing};
+use super::{AnswerFor, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Spot, Work, element, screen, sharing};
 use crate::{
     account::Account,
     books::{Body, Entry, Talk},
@@ -101,7 +101,8 @@ impl Job for Show {
         }
         if let Some(look) = ran.looks.first() {
             // Nobody should see something that does nothing.
-            ran.doubts.extend(account.hub.programs.mistakes(look).await);
+            let eyes = element::eyes(work, look).await;
+            ran.doubts.extend(account.hub.programs.mistakes(look, &eyes).await);
         }
         if ran.doubts.is_empty() && input.last {
             return Ok(Output::new(COMPLETE, place));
@@ -152,7 +153,7 @@ pub async fn touch(
     if let Some(element) = touch.always
         && let Some(words) = hub_screens::sharing(reach, element, &input.title).await?
     {
-        account.books.allow(&hub_screens::permission(call, element, &words), None).await?;
+        account.allow(&hub_screens::permission(call, element, &words), None).await?;
     }
     let mut viewer: Viewer = screen::viewer(account).await.map_err(broken)?;
     if let Some(by) = by
@@ -176,6 +177,7 @@ pub async fn touch(
         && hub_screens::has_programs(look)
     {
         hub_screens::hand_back(look, account.books.kept_by_programs(&keeps).await?);
+        account.hub.programs.bring_libraries(look).await;
     }
     Ok(look)
 }

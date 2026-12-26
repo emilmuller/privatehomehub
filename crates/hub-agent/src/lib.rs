@@ -18,6 +18,7 @@ mod computers;
 mod consents;
 mod context;
 mod deeds;
+mod deleted;
 mod doubts;
 mod engines;
 mod finds;
@@ -26,6 +27,7 @@ mod groups;
 mod guides;
 mod handling;
 mod happenings;
+mod helpers;
 mod hidden;
 mod ideas;
 mod initiative;
@@ -34,6 +36,7 @@ mod journal;
 mod knowledge;
 mod mcp;
 mod minutes;
+mod moving;
 mod own;
 mod parcels;
 mod people;
@@ -42,6 +45,7 @@ mod post;
 mod previews;
 mod programs;
 mod projects;
+mod questions;
 mod recorder;
 mod routes;
 mod saved;
@@ -51,9 +55,11 @@ mod show;
 mod skills;
 mod spending;
 mod standins;
+mod taken_back;
 mod tasks;
 mod tidy;
 mod timer;
+mod to_dos;
 mod tools;
 mod unasked;
 mod watching;
@@ -67,6 +73,7 @@ pub use chat::{Kind, Member, OtherAi, Room, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
 pub use handling::Arrival;
 pub use happenings::Happening;
+pub use initiative::Heard;
 pub use journal::Occasion;
 pub use mcp::AREA;
 pub use minutes::{Amends, Minute, Shown};
@@ -89,11 +96,13 @@ use hub_accounts::Accounts;
 use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, Stop, ToolDefinition};
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach};
+use hub_connectors::Connectors;
 use hub_files::Files;
 use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
+use hub_libraries::Libraries;
 use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
@@ -101,9 +110,11 @@ use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
     Audience, Device, Era, PersonSummary,
     ai::{Absence, AiChoice, AiMaySee, AiSees, AiTrouble, AiUse},
+    notices::Thing,
 };
 use hub_safe::Safe;
 use hub_screens::Screens;
+use hub_to_dos::ToDos;
 use hub_wiki::Wikis;
 use tokio::sync::{OnceCell, broadcast, watch};
 use uuid::Uuid;
@@ -149,28 +160,38 @@ pub struct Setup {
     pub atlas: Atlas,
     /// Whether an account has a mailbox on the hub.
     pub has_mail: HasMail,
+    /// Hears of an account whose owner has chosen how much the AI does by itself, in everything or somewhere.
+    pub on_levels: OnLevels,
     /// The devices that an account is signed in on.
     pub devices: Devices,
     /// Everybody whom the home knows, and who looks after whom.
     pub people: People,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
+    /// Servers outside of the home that people let their assistant use.
+    pub connectors: Connectors,
     /// The homes that are connected with this one, and what they see here.
     pub homes: Homes,
     /// The pages that people and the AI made.
     pub screens: Screens,
+    /// The libraries that programs on devices import.
+    pub libraries: Libraries,
     /// Everything that can be found.
     pub index: Index,
     /// What everybody knows. The AI writes it, and asks it before every conversation.
     pub wikis: Wikis,
     /// What all parts of the hub noticed for somebody.
     pub notices: Notices,
+    /// The lists of what people have to do.
+    pub to_dos: ToDos,
 }
 
 /// Stands for everybody at home where an account would. It is not one, so nobody can sign in with it.
 const FAMILY: Uuid = Uuid::from_bytes(*b"the family's hub");
 
 pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
+
+pub type OnLevels = Box<dyn Fn(Uuid) + Send + Sync>;
 
 pub type Devices = Box<dyn Fn(Uuid) -> BoxFuture<'static, anyhow::Result<Vec<Device>>> + Send + Sync>;
 
@@ -207,15 +228,19 @@ pub struct Shared {
     ties: hub_calendar::Ties,
     files: Files,
     has_mail: HasMail,
+    /// Hears when somebody has chosen how much the AI does by itself.
+    on_levels: OnLevels,
     devices: Devices,
     people: People,
     atlas: Atlas,
     plugins: Plugins,
+    connectors: Connectors,
     homes: Homes,
     screens: Screens,
     index: Index,
     wikis: Wikis,
     notices: Notices,
+    to_dos: ToDos,
     /// Where people can read what the AI did.
     journal: Journal,
     whereabouts: Whereabouts,
@@ -427,7 +452,7 @@ impl Agents {
             standins: Standins::default(),
             internet: Internet::new(setup.only_public_web)?,
             engines: Engines::new()?,
-            programs: programs::Programs::new(browsers.clone()),
+            programs: programs::Programs::new(browsers.clone(), setup.libraries),
             browsers,
             journal: Journal::new(setup.home.clone(), setup.private_homes.clone()),
             home: Space { home: setup.home, restore_points: setup.restore_points },
@@ -436,13 +461,16 @@ impl Agents {
             files: setup.files,
             atlas: setup.atlas,
             has_mail: setup.has_mail,
+            on_levels: setup.on_levels,
             devices: setup.devices,
             people: setup.people,
             plugins: setup.plugins,
+            connectors: setup.connectors,
             homes: setup.homes,
             screens: setup.screens,
             index: setup.index,
             wikis: setup.wikis,
+            to_dos: setup.to_dos,
             notices: setup.notices,
             whereabouts: Whereabouts::new(),
             post: Post::default(),
@@ -461,6 +489,7 @@ impl Agents {
         }));
         finds::add_to(&agents.0.shared.index, &agents);
         ideas::add_to(&agents);
+        questions::add_to(&agents);
         Ok(agents)
     }
 
@@ -708,6 +737,27 @@ impl Agents {
         Ok(cell.get_or_try_init(|| self.open(user, WorksFor::Person { user, person })).await?.clone())
     }
 
+    /// Somebody who lives here has written this for everyone at home, or changed the words. The AI of the household does
+    /// what follows from it, as far as people let it. Only for what comes from people at home: what others write is not
+    /// theirs to decide.
+    pub async fn heard(&self, heard: &Heard) -> anyhow::Result<()> {
+        if self.is_ready() {
+            let keeper = self.keeper().await?;
+            // What it suggested because of the words before is not true any more.
+            ideas::are_over(&keeper, &heard.thing).await?;
+            initiative::heard(&keeper, heard).await?;
+        }
+        Ok(())
+    }
+
+    /// This is over or gone, and so is what the AI suggested because of it.
+    pub async fn is_over(&self, thing: &Thing) -> anyhow::Result<()> {
+        if self.is_ready() {
+            ideas::are_over(&self.keeper().await?, thing).await?;
+        }
+        Ok(())
+    }
+
     /// The AI as the one who looks after the wiki of the family. It works for nobody in particular.
     async fn keeper(&self) -> anyhow::Result<Arc<Account>> {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
@@ -724,6 +774,15 @@ impl Agents {
         let works_for = || WorksFor::Group(Group::new(group, circles.clone()));
         let cell = lock(&self.0.accounts).entry(group).or_default().clone();
         Ok(cell.get_or_try_init(|| self.open(group, works_for())).await?.clone())
+    }
+
+    /// Whoever looks after what a group shares, or after what everybody at home does. None if there is nothing yet.
+    async fn who_looks_after(&self, group: Option<Uuid>) -> anyhow::Result<Option<Arc<Account>>> {
+        match group {
+            Some(group) => self.keeper_if_needed(group).await,
+            None if self.0.books.is_there(FAMILY).await? => Ok(Some(self.keeper().await?)),
+            None => Ok(None),
+        }
     }
 
     /// The same, as long as there is something to look after. Most groups only share a photo or an event.
@@ -743,10 +802,11 @@ impl Agents {
             WorksFor::Person { person, .. } => Some(person),
             WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
-        let news = self.0.shared.live.listen(id, person);
+        let [news, news_of_connectors] = [(); 2].map(|()| self.0.shared.live.listen(id, person));
         let groups = Groups::new(&works_for, self.0.shared.home.home.clone(), self.0.private_homes.clone());
         let own = person.map(|person| self.0.shared.own.open(id, person)).transpose()?;
-        let account = Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news);
+        let account =
+            Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news, news_of_connectors);
         account.load_autonomy().await?;
         account.resume().await?;
         Ok(account)
@@ -755,6 +815,11 @@ impl Agents {
     /// Tells somebody something that no conversation is about.
     pub async fn tell(&self, user: Uuid, person: Uuid, title: &str, text: &str) -> anyhow::Result<()> {
         Ok(self.account(user, person).await?.notify(None, title, text, false).await?)
+    }
+
+    /// Somebody has given one of their devices another name.
+    pub async fn devices_renamed(&self, user: Uuid, person: Uuid) -> anyhow::Result<()> {
+        self.account(user, person).await?.names_of_computers().await
     }
 
     /// Says when somebody has to put money into the account with a provider, or a new key into the settings.

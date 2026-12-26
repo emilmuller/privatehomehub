@@ -14,6 +14,7 @@
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers. While it does not, pages go on with what this computer kept of its answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
+//! - [`HomeBackground`] is the picture or the scene that somebody chose for behind it all.
 //! - [`OtherHomes`] are the homes of friends, and what each of them sees.
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
 //! - [`share`] asks who can see something, whatever it is, and [`before_sharing`] lets the assistant have a look at it
@@ -26,6 +27,7 @@
 //!   [`reveals`] how much of it may be on the screen.
 //! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
 //! - [`awaited`] says that something is being downloaded that somebody needs now, such as the pictures of a background.
+//! - [`show_on_desktop`] puts something on the desktop as a widget, from the page that it is on.
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
 //! - [`Reference::way`] opens anything that the search found or the wiki names, and [`open_thing`] what a notice or a task
 //!   is about.
@@ -39,8 +41,10 @@ mod ai_sees;
 mod arranged;
 mod ask_files;
 mod audience;
+mod background;
 mod before_sharing;
 mod changed;
+mod devices;
 mod doing;
 mod dragged;
 mod each;
@@ -58,6 +62,7 @@ mod loaded;
 pub mod moments;
 mod news;
 mod nudge;
+mod on_desktop;
 mod online;
 pub mod open;
 mod own;
@@ -65,11 +70,14 @@ mod place_search;
 mod reference;
 mod relation;
 mod saved_places;
+mod search_field;
 mod section;
 mod share;
 mod takes;
 mod taskbar;
 pub mod tint;
+mod to_dos;
+mod told;
 mod undo;
 mod visible;
 mod who;
@@ -77,15 +85,17 @@ mod windows;
 pub mod words;
 
 pub use access::{AccessChip, Fact, stands, you_and};
-pub use ai_sees::{AiSeesRows, AskAiSees, with_provider};
+pub use ai_sees::{AiSeesRows, AskAiSees};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use audience::{
     Circles, audiences, faces, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_picture,
     seen_by_whom, things_for, who_can_see,
 };
+pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
-pub use changed::{change_details, changed_things, told, turn_back};
+pub use changed::{change_details, changed_things, turn_back};
+pub use devices::rename_device_button;
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use each::{each, each_of};
@@ -107,28 +117,36 @@ pub use live::{
     when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
-pub use news::{HubIs, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
+pub use news::{HubIs, Turns, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
 pub use nudge::{
-    About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, is_screen_locked, is_watched, line,
-    nudge, nudge_all, nudges, others_watch, reveals, take_back, tell_about, tells_about,
+    About, Earlier, GoesOn, Line, Nudge, Or, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal,
+    is_screen_locked, is_watched, line, nudge, nudge_all, nudges, others_watch, reveals, take_back, tell_about,
+    tells_about,
 };
-pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
-pub use own::{copies_of, forget_account, own_folder};
+pub use on_desktop::{OnDesktop, can_have_widgets, has_widgets, is_on_desktop, show_on_desktop};
+pub use online::{
+    Online, Step, ask_hub, follow, follow_work, online, online_aside, online_at_quit, run_with, runtime, soon,
+};
+pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
-pub use reference::{
-    Go, Opens, Reference, Ways, icon_of_kind, kind_in_words, open_thing, open_thing_from_afar, places_in_words,
-};
+pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation, your};
-pub use saved_places::{SavedPicked, SavedPlaces, icon_of, says_nothing};
+pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_nothing};
+pub use search_field::{OpenSearch, SEARCH_ADD_ASK, search_field};
 pub use section::{
-    ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,
-    go_to_part, go_to_screen, go_to_screen_called, offer_access, on_badges, set_badge, set_badges, when_badges,
+    AI_MODELS, ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
+    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
+    go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
-pub use share::{ToShare, access_words, hide_shared, share};
+pub use share::{ToShare, hide_shared, share};
 pub use takes::Taker;
-pub use taskbar::{OPEN, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
-pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
-pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to};
+pub use taskbar::{OPEN, QUIET, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
+pub use to_dos::{
+    TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, task_line, tick_task,
+};
+pub use told::Told;
+pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, say_here, undo, went_wrong};
+pub use visible::{ForOthers, ask_for_whom, choose_people, for_whom, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,

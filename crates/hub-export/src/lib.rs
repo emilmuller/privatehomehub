@@ -2,22 +2,34 @@
 //!
 //! - `files` are the photos, videos and files, in the same folders as in Explorer.
 //! - `texts` are the calendars, the contacts and what was said with the assistant.
+//! - `data` are the tables: lists, projects, details about people, and whatever the assistant made.
+//! - `posts` are the posts, with what others said about them.
 //! - `wiki` are the pages of the wiki, in a format that other programs and AI agents read.
 //! - `chats` are the messages. Only the app can read those, so all of this runs there and not on the hub.
 //!
-//! `hub-import` reads the photos, calendars and chats again, so somebody can take them to a hub of their own.
+//! `hub-import` reads all of it again, so somebody can take everything to another hub. For most things, files that other
+//! programs can open leave something out, so a folder has them once more the way the hub knows them, see
+//! [`hub_client::protocol::data`]. **A new feature** is only finished when its things are in here: what is in a table of the
+//! databases of the home comes along by itself, and everything else needs a part of its own.
 //!
 //! What is complete from an earlier try stays. So an export that was interrupted goes on where it was.
 
 mod chats;
+mod data;
 mod files;
 mod names;
+mod posts;
 mod texts;
 mod wiki;
+mod words;
 
 use std::{path::PathBuf, sync::Arc};
 
-use hub_client::{Error, Session, messenger::ChatView};
+use hub_client::{
+    Error, Session,
+    messenger::ChatView,
+    protocol::data::{ASSISTANT, FILES, FOR_ANOTHER_HUB, WIKI},
+};
 
 use names::Names;
 use uuid::Uuid;
@@ -34,8 +46,10 @@ pub struct Wanted {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Calendars,
+    Data,
     Wiki,
     Assistant,
+    Posts,
     Messages,
     Files,
 }
@@ -78,10 +92,21 @@ pub async fn export(
     export.contacts(&wanted.folder.join(tops.folder("Contacts"))).await?;
     let wiki = wanted.folder.join(tops.folder("Wiki"));
     let notes = export.memos(&wiki).await?;
-    export.wiki(&wiki, &notes).await?;
-    export.assistant(&wanted.folder.join(tops.folder("Assistant"))).await?;
+    let pages = export.wiki(&wiki, &notes).await?;
+    let assistant = tops.folder(ASSISTANT);
     export.messages(chats, &wanted.folder.join(tops.folder("Messages"))).await?;
-    export.files(&wanted.folder).await?;
+    let (data, posts) = (tops.folder("Data"), tops.folder("Posts"));
+    let exact = wanted.folder.join(tops.folder(FOR_ANOTHER_HUB));
+    export.assistant(&wanted.folder.join(assistant), &exact.join(ASSISTANT)).await?;
+    if !pages.is_empty() {
+        export.write(exact.join(WIKI), json(&pages)?).await?;
+    }
+    let layout = export.layout().await?;
+    let files = export.files(&wanted.folder, &layout).await?;
+    let mut known = export.about_files(files, &wanted.folder.join(&data)).await?;
+    export.posts(&wanted.folder, &posts, &exact, &mut known).await?;
+    export.write(exact.join(FILES), json(&known)?).await?;
+    export.data(&wanted.folder.join(&data), &exact, &layout).await?;
     Ok(export.outcome)
 }
 
@@ -101,8 +126,14 @@ pub async fn export_in_an_emergency(
     export.calendars(&wanted.folder.join(tops.folder("Calendars"))).await?;
     export.contacts(&wanted.folder.join(tops.folder("Contacts"))).await?;
     export.wiki(&wanted.folder.join(tops.folder("Wiki")), &[]).await?;
-    export.files(&wanted.folder).await?;
+    let layout = export.layout().await?;
+    export.files(&wanted.folder, &layout).await?;
     Ok(export.outcome)
+}
+
+/// The way another hub reads it.
+fn json(what: &impl serde::Serialize) -> Result<Vec<u8>, Error> {
+    serde_json::to_vec(what).map_err(|_| Error::Protocol)
 }
 
 impl Export<'_> {

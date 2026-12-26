@@ -14,15 +14,15 @@ use hub_notice::{Answer as Noticed, Asked, Lookout, Reaction};
 use hub_protocol::{
     access::Saved,
     ai::{
-        AiEvent, Answer, Autonomy, AutonomySettings, HouseholdAutonomy, Idea, IdeaOutcome, Ideas, NOT_NOW, Report,
-        Suggestion, Undone,
+        AiEvent, Answer, Autonomy, AutonomySettings, ChooseLevel, HouseholdAutonomy, Idea, IdeaOutcome, Ideas, NOT_NOW,
+        Report, Suggestion, Undone,
     },
     notices::{Does, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde_json::{Value, json};
-use sqlx::FromRow;
+use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
 use crate::{
@@ -39,6 +39,8 @@ const STAYS: SignedDuration = SignedDuration::from_hours(3 * 24);
 
 /// How long what it did stands on the front page.
 const IS_NEWS: SignedDuration = SignedDuration::from_hours(24);
+
+const IS_AT_IT: &str = "The assistant is working on it";
 
 /// So many of the latest suggestions have to be wanted before it offers to do such things without asking.
 const EARNED: (usize, usize) = (5, 6);
@@ -153,7 +155,7 @@ pub async fn answered(account: &Account, talk: Uuid, answer: Option<&Answer>) ->
     let wants_it = said == button;
     if wants_it {
         // They have read what it is about to do.
-        account.books.allow(tools::WRITE_HOME, Some(talk)).await?;
+        account.allow(tools::WRITE_HOME, Some(talk)).await?;
     }
     // It goes on with what they said, like after any other message, and with all its tools.
     let letter = NewLetter { notice: false, ..NewLetter::notice(Origin::Person, said.to_owned(), true) };
@@ -241,6 +243,23 @@ pub async fn finished(account: &Account, talk: Uuid, last_words: &str) -> anyhow
     Ok(())
 }
 
+/// The AI has done what they said yes to, and this is what it says about it. Where the suggestion stood, people see that
+/// it is done.
+pub async fn came_of(account: &Account, talk: Uuid, last_words: &str) -> sqlx::Result<()> {
+    let done = sqlx::query(
+        "update ideas set result = $2, ended_at = now()
+         where conversation_id = $1 and outcome = 'wanted' and result is null",
+    )
+    .bind(talk)
+    .bind(tools::first_words(last_words, 300))
+    .execute(&account.books.pool)
+    .await?;
+    if done.rows_affected() > 0 {
+        changed(account);
+    }
+    Ok(())
+}
+
 async fn end(account: &Account, talk: Uuid, outcome: IdeaOutcome) -> sqlx::Result<()> {
     sqlx::query("update ideas set outcome = $2, ended_at = now() where conversation_id = $1")
         .bind(talk)
@@ -252,7 +271,7 @@ async fn end(account: &Account, talk: Uuid, outcome: IdeaOutcome) -> sqlx::Resul
 }
 
 /// Lets the apps know of whoever can see the ideas of this account.
-fn changed(account: &Account) {
+pub fn changed(account: &Account) {
     account.emit(AiEvent::IdeasChanged);
     match account.works_for {
         WorksFor::Person { user, .. } => account.hub.notices.changed(To::User(user)),
@@ -283,10 +302,24 @@ pub async fn forget_old_ones(account: &Arc<Account>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What these were about is over or gone, so nobody has to answer them any more.
+pub async fn are_over(account: &Arc<Account>, about: &Thing) -> anyhow::Result<()> {
+    let done = sqlx::query("update ideas set until = now() where about = $1 and outcome is null and title <> ''")
+        .bind(Json(about))
+        .execute(&account.books.pool)
+        .await?;
+    if done.rows_affected() > 0 {
+        forget_old_ones(account).await?;
+        changed(account);
+    }
+    Ok(())
+}
+
 /// Undoes what the AI did in one of its ideas. None if there is no such idea.
 pub async fn undo(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Option<Undone>> {
     let talk: Option<Uuid> = sqlx::query_scalar(
-        "update ideas set outcome = 'undone', ended_at = now(), is_due = false where id = $1 and outcome = 'done'
+        "update ideas set outcome = 'undone', ended_at = now(), is_due = false
+         where id = $1 and (outcome = 'done' or outcome = 'wanted' and result is not null)
          returning conversation_id",
     )
     .bind(id)
@@ -317,7 +350,7 @@ pub async fn what_became_of_them(account: &Account) -> anyhow::Result<String> {
             Some(IdeaOutcome::NotWanted) => "they did not want it",
             Some(IdeaOutcome::NoAnswer) => "they did not answer",
             Some(IdeaOutcome::Done) => "done without asking",
-            Some(IdeaOutcome::Undone) => "done without asking, and they undid it, so do not do such things again",
+            Some(IdeaOutcome::Undone) => "done, and they undid it, so do not do such things again",
         };
         format!("- {}: {what} – {outcome}{whose}\n", zone.to_datetime(at.to_jiff()).date())
     };
@@ -345,6 +378,8 @@ struct Row {
     ended_at: Option<SqlTimestamp>,
     call: Option<Uuid>,
     can_undo: bool,
+    about: Option<Json<Thing>>,
+    result: Option<String>,
 }
 
 impl Row {
@@ -375,6 +410,7 @@ impl Row {
             }),
             saved,
             outcome,
+            about: self.about.map(|about| about.0),
             at: self.created_at.to_jiff(),
         }
     }
@@ -407,7 +443,8 @@ fn has_earned_more(account: &Account, latest: &[Row]) -> bool {
     let (wanted, of) = EARNED;
     let answered = latest.iter().filter(|row| !row.title.is_empty()).filter_map(Row::outcome);
     let is_welcome = |outcome: IdeaOutcome| outcome == IdeaOutcome::Wanted;
-    account.autonomy() == Autonomy::Suggests && answered.take(of).filter(|one| is_welcome(*one)).count() >= wanted
+    account.chosen_autonomy().level == Autonomy::Suggests
+        && answered.take(of).filter(|one| is_welcome(*one)).count() >= wanted
 }
 
 /// What this person sees: what is about their own things, and what is about the household.
@@ -446,15 +483,22 @@ pub async fn look_around(account: &Arc<Account>) -> anyhow::Result<bool> {
 }
 
 pub async fn choose(account: &Account, settings: &AutonomySettings) -> sqlx::Result<()> {
-    account.choose_autonomy(settings).await?;
-    account.emit(AiEvent::IdeasChanged);
-    Ok(())
+    account.choose_autonomy(settings).await
+}
+
+/// The same for one area or mailbox.
+pub async fn choose_level(account: &Account, ChooseLevel { topic, level }: ChooseLevel) -> sqlx::Result<()> {
+    let mut settings = account.chosen_autonomy();
+    settings.choose(topic, level);
+    account.choose_autonomy(&settings).await
 }
 
 /// The owner decides for everyone.
 pub fn choose_for_the_household(hub: &Shared, household: HouseholdAutonomy) -> Result<(), String> {
     hub.settings.set_household(household)?;
     hub.post.emit_to_everyone(&AiEvent::IdeasChanged);
+    // The most that people can choose may be another one now.
+    hub.post.people().iter().for_each(|account| account.levels_changed());
     Ok(())
 }
 
@@ -495,42 +539,63 @@ pub(crate) fn add_to(agents: &Agents) {
     agents.notices().add(Latest(Arc::downgrade(&agents.0)));
 }
 
-impl Latest {
-    /// None for somebody who has never used the AI.
-    async fn account(&self, asked: &Asked) -> Result<Option<Arc<Account>>, String> {
-        let Some(inner) = self.0.upgrade() else { return Ok(None) };
-        let account = async {
-            if !inner.books.is_there(asked.user).await? {
-                return Ok(None);
-            }
-            Agents(inner).account(asked.user, asked.person).await.map(Some)
-        };
-        account.await.map_err(|error: anyhow::Error| error.to_string())
-    }
+/// None for somebody who has never used the AI.
+pub(crate) async fn account_of(agents: &Weak<Inner>, asked: &Asked) -> Result<Option<Arc<Account>>, String> {
+    let Some(inner) = agents.upgrade() else { return Ok(None) };
+    let account = async {
+        if !inner.books.is_there(asked.user).await? {
+            return Ok(None);
+        }
+        Agents(inner).account(asked.user, asked.person).await.map(Some)
+    };
+    account.await.map_err(|error: anyhow::Error| error.to_string())
+}
 
+impl Latest {
     async fn keeper(&self) -> Option<Arc<Account>> {
         self.0.upgrade()?.shared.post.keeper().await
     }
 
     /// The account in whose books this idea stands.
     async fn whose(&self, asked: &Asked, id: Uuid) -> Result<Option<Arc<Account>>, String> {
-        match self.account(asked).await? {
+        match account_of(&self.0, asked).await? {
             Some(account) => whose(&account, id).await.map_err(|error| error.to_string()),
             None => Ok(self.keeper().await),
         }
     }
 }
 
+/// The first sentence, and the rest.
+fn headline(words: &str) -> (String, String) {
+    let end = words.find('\n').into_iter().chain(words.find(". ").map(|end| end + 1)).min().unwrap_or(words.len());
+    let (first, rest) = words.split_at(end);
+    let first = tools::first_words(first.trim().trim_end_matches('.'), 100);
+    (first, rest.trim().to_owned())
+}
+
 fn notice(row: Row, is_shared: bool, now: Timestamp) -> Option<Notice> {
     let is_new = row.ended_at.is_some_and(|ended| now.duration_since(ended.to_jiff()) < IS_NEWS);
-    let Idea { id, conversation, suggestion, report, outcome, .. } = row.shown(is_shared, Vec::new());
+    let (result, can_go_back) = (row.result.clone(), row.can_undo);
+    let undo = |id: Uuid| Press { label: "Undo".into(), does: Does::Touch(json!({ "undo": id })) };
+    let Idea { id, conversation, suggestion, report, outcome, about, .. } = row.shown(is_shared, Vec::new());
     let (kind, title, text, press) = match (suggestion, report) {
         (Some(Suggestion { title, text, button, call: Some(_) }), _) => {
             ("suggestion", title, text, Some(Press { label: button, does: Does::Touch(json!({ "yes": id })) }))
         }
         (_, Some(Report { title, text, can_undo, .. })) if is_new && outcome == Some(IdeaOutcome::Done) => {
-            let undo = Press { label: "Undo".into(), does: Does::Touch(json!({ "undo": id })) };
-            ("report", title, text, can_undo.then_some(undo))
+            ("report", title, text, can_undo.then(|| undo(id)))
+        }
+        // They said yes. Where they see what it is about, they also see what becomes of it. Everyone else gets a
+        // notification.
+        (Some(Suggestion { button, .. }), _) if is_new && about.is_some() && outcome == Some(IdeaOutcome::Wanted) => {
+            match result.as_deref().map(str::trim) {
+                None => ("suggestion", button, IS_AT_IT.into(), None),
+                Some("") => return None,
+                Some(words) => {
+                    let (title, text) = headline(words);
+                    ("report", title, text, can_go_back.then(|| undo(id)))
+                }
+            }
         }
         _ => return None,
     };
@@ -544,7 +609,7 @@ fn notice(row: Row, is_shared: bool, now: Timestamp) -> Option<Notice> {
         at: None,
         people: vec![],
         private: !is_shared,
-        about: None,
+        about,
         // The one about the household belongs to nobody in particular.
         opens: (!is_shared).then(|| Thing::new(ThingKind::Chat, conversation)),
         presses: press.into_iter().collect(),
@@ -559,7 +624,7 @@ impl Lookout for Latest {
     fn look<'a>(&'a self, asked: &'a Asked) -> Noticed<'a, Vec<Notice>> {
         Box::pin(async {
             let mut rows = Vec::new();
-            if let Some(account) = self.account(asked).await? {
+            if let Some(account) = account_of(&self.0, asked).await? {
                 let own = list(&account.books).await.map_err(|error| error.to_string())?;
                 rows.extend(own.into_iter().map(|row| (row, false)));
             }
@@ -613,5 +678,24 @@ impl Lookout for Latest {
             account.emit(AiEvent::IdeasChanged);
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_sentence_says_what_came_of_it() {
+        let parts = |words| {
+            let (title, text) = headline(words);
+            format!("{title}|{text}")
+        };
+        assert_eq!(parts("Oat milk is on the shopping list."), "Oat milk is on the shopping list|");
+        assert_eq!(parts("It's on the list. Anna is at the store."), "It's on the list|Anna is at the store.");
+        assert_eq!(
+            parts("Done\n\nThere were two lists. I took the first."),
+            "Done|There were two lists. I took the first."
+        );
     }
 }

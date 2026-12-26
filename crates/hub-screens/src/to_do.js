@@ -5,14 +5,15 @@
 const everything = "My tasks";
 const own = everywhere[0], is_everything = everywhere.length > 1;
 const WHO = {
-    home: { can: "Everyone at home can add things and check them off.", packing: "our packing list", tasks: "our list" },
-    group: { can: "Everyone in the group can add things and check them off.", packing: "the packing list of our group", tasks: "the list of our group" },
-    private: { can: "Only you can see these lists.", one: "Only you can see this list.", packing: "my private packing list", tasks: "my private list" },
+    home: { can: "Everyone at home can add things and check them off.", sees: "Everyone at home can see this list.", packing: "our packing list", tasks: "our list" },
+    group: { can: "Everyone in the group can add things and check them off.", sees: "Everyone in the group can see this list.", packing: "the packing list of our group", tasks: "the list of our group" },
+    private: { can: "Only you can see these lists.", sees: "Only you can see this list.", packing: "my private packing list", tasks: "my private list" },
 };
 const calendars = place => place.audience === "home" ? [place.sql] : [place.sql, family_sql];
 // Does something with a task or a list where it is kept.
 const act_on = ({ place = own }, action, input, more) => act(action, input, { at: place.at, ...more });
-const as_kept = ({ place, ...row }) => row;
+// Where it came from is only for whoever looks here, so it never goes along to the others.
+const as_kept = ({ place, source_kind, source, source_title, is_found, ...row }) => row;
 const KINDS = {
     tasks: { icon: "chores", left: "to do", open: "To do", add: "Add a task", edit: "Edit task", none: "No tasks", all: "All done", done: "Done" },
     shopping: { icon: "cart", left: "to buy", open: "To buy", add: "Add items, separated by commas", edit: "Edit item", none: "No items", all: "Nothing left to buy", done: "Bought" },
@@ -116,37 +117,42 @@ const about = trip => [when(trip), trip.location].filter(Boolean).join(" · ");
 const earlier = (all, but) => all.filter(l => is_trip(l) && l.things && l.id !== but).reverse().slice(0, 50)
     .map(l => ({ value: l.id, label: l.name }));
 
-// What is on one list, or what has a day until then on all of them. There, what was just ticked off can still be put back.
-const things = ({ list = null, until = null }, place = own) => place.sql`
+// How much of what nobody has to do soon is shown at first.
+const LATER = 8;
+// What came from an email or a photo.
+const from_somewhere = is_everything ? own.sql`select id from to_do_sources order by found_at desc limit 500`.map(s => s.id) : [];
+// What is on one list, what has a day until then on all of them, or what nobody has to do until `after`. What was just
+// ticked off can still be put back. Somebody's own page has everything that has a day after that. What came from
+// somewhere is there even without one, because people may not know which list it is on, and the hub may have found it.
+const things = ({ list = null, until = null, after = null }, place = own) => place.sql`
     select i.*, p.name as person, i.done_at is not null as done,
         (select max((d.done_at at time zone ${zone})::date) from to_dos d where d.repeat_of = i.id) as last,
         s.kind as source_kind, s.source, s.title as source_title, coalesce(s.name is not null, false) as is_found
     from to_dos i join to_do_lists l on l.id = i.list left join to_do_sources s on s.id = i.id
     left join entities p on p.id = case when i.done_at is null then i.who else coalesce(i.done_by, i.who) end
     where (i.list = ${list}::uuid and (l.kind = 'packing' or i.done_at is null or i.done_at > now() - interval '7 days'))
-       or (i.due <= ${until}::date and (i.done_at is null or i.done_at > now() - interval '1 hour'))
-    order by case when l.kind = 'packing' then p.name end nulls first, i.due nulls last, i.created_at, i.id limit 1000`.map(i => ({ ...i, place }));
+       or (i.done_at is null or i.done_at > now() - interval '1 hour') and (i.due <= ${until}::date
+           or ${after}::date is not null and l.kind <> 'packing' and (i.due > ${after}::date and ${is_everything}
+               or (i.due is null or i.due > ${after}::date) and (s.id is not null or i.id = any(${from_somewhere}::uuid[]))))
+    order by case when l.kind = 'packing' then p.name end nulls first, i.due nulls last,
+        case when ${after}::date is null then i.created_at end, i.created_at desc, i.id limit 1000`.map(i => ({ ...i, place }));
+// The others on a list do not see where somebody got a task from, so that is only in their own database.
+function with_sources(all) {
+    const away = all.filter(i => i.place !== own && !i.source_kind).map(i => i.id);
+    const known = away.length ? own.sql`
+        select id, kind as source_kind, source, title as source_title, name is not null as is_found from to_do_sources where id = any(${away}::uuid[])` : [];
+    return known.length ? all.map(i => ({ ...i, ...known.find(one => one.id === i.id) })) : all;
+}
 const by_day = (a, b) => (a.due || "9999").localeCompare(b.due || "9999");
 // The same from everywhere, for whoever has to do it.
-const my_things = things => everywhere.flatMap(things).filter(i => !is_everything || is_mine(i)).sort(by_day);
-// What the hub found by itself and nobody has to do soon. It would only be on its list otherwise, and people may not know that
-// it is there.
-const FOUND = 8;
-const found_later = place => place.sql`
-    select i.*, i.done_at is not null as done, s.kind as source_kind, s.source, s.title as source_title, true as is_found
-    from to_dos i join to_do_sources s on s.id = i.id
-    where s.name is not null and (i.due is null or i.due > ${add_days(today, 7)}::date)
-      and (i.done_at is null or i.done_at > now() - interval '1 hour')
-    order by i.due nulls last, i.created_at desc, i.id limit 200`.map(i => ({ ...i, place }));
-function found(all, state) {
-    const every = my_things(found_later), some = state.every_found ? every : every.slice(0, FOUND);
-    if (!every.length) return [];
-    const from = [...new Set(every.map(i => source(i)?.from).filter(Boolean))], last = from.pop();
-    return [
-        list(some.map(i => row_for(i, all)), { title: `From ${from.length ? `${from.join(", ")} and ${last}` : last}` }),
-        text(["The assistant found these for you.", ...every.every(i => i.place.audience === "private") ? ["Only you can see them."] : []].join(" "), { size: "small" }),
-        every.length > some.length && button(`Show all ${every.length}`, set({ every_found: true })),
-    ];
+const my_things = things => with_sources(everywhere.flatMap(things).filter(i => !is_everything || is_mine(i))).sort(by_day);
+// What the page says about the tasks that nobody has written down.
+function who_added(all) {
+    const found = all.filter(i => i.is_found), one = found.length === 1;
+    const from = [...new Set(found.map(i => source(i)?.from).filter(Boolean))], last = from.pop();
+    const who = found.every(i => i.place.audience === "private") ? [`Only you can see ${one ? "it" : "them"}.`] : [];
+    const added = `The assistant added ${one ? "one" : found.length} of these tasks from ${from.length ? `${from.join(", ")} and ${last}` : last}.`;
+    return last && text([added, ...who].join(" "), { size: "small" });
 }
 
 function view(state) {
@@ -178,6 +184,8 @@ function overview(all, planned, state) {
     const only = busy.length > 1 && busy.find(p => p.id === state.whose);
     const due = soon.filter(i => !only || whose(i).includes(only.id));
     const [now, next] = [due.filter(i => i.due <= today), due.filter(i => i.due > today)];
+    const every = my_things(place => things({ after: add_days(today, 7) }, place)), after = state.every_later ? every : every.slice(0, LATER);
+    const later_lists = every.some(i => i.list !== every[0].list);
     return [
         plain.length > 0 && form([
             field("name", "", { placeholder: "Add a task or an item", reads: true }),
@@ -190,7 +198,9 @@ function overview(all, planned, state) {
         busy.length > 1 && by_person(busy, today_of()),
         now.length > 0 && list(now.map(i => row_for(i, all, { with_list: several })), { title: "Today" }),
         next.length > 0 && list(next.map(i => row_for(i, all, { with_list: several })), { title: "Next 7 days" }),
-        found(all, state),
+        after.length > 0 && list(after.map(i => row_for(i, all, { with_list: later_lists })), { title: "Later" }),
+        every.length > after.length && button(`Show all ${every.length}`, set({ every_later: true })),
+        who_added([...due, ...after]),
         plain.length > 0 && list(plain.map(line), { title: "Lists" }),
         coming.length > 0 && list(coming.map(line), { title: "Packing" }),
         planned.length > 0 && list(planned.sort(soonest).slice(0, 4).map(e => ({
@@ -280,11 +290,12 @@ function row_for(i, all, { with_list = false, with_last = false } = {}) {
             with_list && on.name, with_list && is_everything && i.place.name, i.repeat && repeat_text(i.repeat, i.first_due || i.due || today),
             several && i.repeat && `${first_names(i)} take turns`,
             with_last && i.last && `Last done ${in_a_sentence(day(i.last))}`,
+            i.notes.split("\n")[0],
         ].filter(Boolean).join(" · "),
         checked: i.done, check: act_on(i, "tick", { id: i.id, done: !i.done, due: i.due }),
         tags: [
             source(i) && { text: i.source_title || source(i).from, icon: source(i).icon, press: open_thing(i.source_kind, i.source) },
-            i.due && !i.done && { text: day(i.due), color: i.due < today ? "red" : i.due === today ? "orange" : "gray" },
+            is_due(i),
         ],
         press: dialog([
             field("name", "Name", { value: i.name }),
@@ -297,6 +308,7 @@ function row_for(i, all, { with_list = false, with_last = false } = {}) {
             is_plain(on) && field("due", "Due date", { kind: "date", value: i.due, optional: true }),
             is_plain(on) && field("repeat", "Repeat", { kind: "repeat", value: i.repeat, optional: true, after_done: true }),
             is_plain(on) && others.length > 1 && field("list", "List", { kind: "choice", options: options(others), value: i.list }),
+            field("notes", "Notes", { kind: "long", value: i.notes, optional: true }),
         ], act_on(i, "change", { id: i.id }), { title: kind(on).edit, button: "Save" }),
         buttons: [
             doer && is_plain(on) && !i.done && !mine && take(i),
@@ -306,6 +318,7 @@ function row_for(i, all, { with_list = false, with_last = false } = {}) {
         ],
     };
 }
+const is_due = i => i.due && !i.done && { text: day(i.due), color: i.due < today ? "red" : i.due === today ? "orange" : "gray" };
 const in_a_sentence = day => ["Today", "Tomorrow", "Yesterday"].includes(day) ? day.toLowerCase() : day;
 const back = i => act_on(i, "restore", as_kept(i));
 const take = i => button("I'll do it", act_on(i, "take", { id: i.id, who: doer_at(i.place || own) }), { icon: "hand", undo: back(i) });
@@ -332,7 +345,7 @@ function history(l, state) {
 const month = day => `${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][day.slice(5, 7) - 1]} ${day.slice(0, 4)}`;
 
 function content(l, all, state, is_only = false) {
-    const { add, none, open: to_do, all: finished, done: ticked, icon } = kind(l), every = things({ list: l.id }, l.place);
+    const { add, none, open: to_do, all: finished, done: ticked, icon } = kind(l), every = with_sources(things({ list: l.id }, l.place));
     const family = people(l.place), whom = WHO[l.place.audience];
     const for_one = is_trip(l) && family.length > 1 && [{ value: "", label: "Everyone" }, ...options(family)];
     const packers = for_one ? family.filter(p => every.some(i => i.who === p.id)) : [];
@@ -362,7 +375,7 @@ function content(l, all, state, is_only = false) {
         is_trip(l) ? progress(l.things ? l.done / l.things : 0, {
             label: [l.name, when(l)].filter(Boolean).join(", "), end: l.things ? `${l.done} of ${l.things} packed` : "", color: "green",
         }) : heading(l.name),
-        is_everything && text(whom.one || whom.can, { size: "small" }),
+        is_everything && text(l.place === own ? whom.sees : whom.can, { size: "small" }),
         form([
             field("name", "", { placeholder: add, reads: is_plain(l) }),
             ...(l.kind === "tasks" ? DAYS : []),
@@ -385,6 +398,45 @@ function content(l, all, state, is_only = false) {
     ];
 }
 
+// Each list has a widget for the desktop. Whoever has some of their own has one with everything that they have to do, too.
+const MINE = "mine";
+const ON_DESKTOP = { shopping: "Check off items and add new ones.", tasks: "Check off tasks and add new ones.", packing: "Check off what you've packed and add items." };
+function widgets() {
+    const all = lists().filter(l => !is_over(l)), who = WHO[audience];
+    return [
+        is_everything && { id: MINE, name: everything, about: "See everything you have to do, from all lists. Check off tasks and add new ones." },
+        ...Object.entries(ON_DESKTOP).flatMap(([which, can]) => all.filter(l => l.kind === which).sort(which === "packing" ? soonest : undefined).map(l => ({
+            id: l.id, name: l.name, icon: kind(l).icon, about: `${can} ${who.sees}`, open: { list: l.id, who: "" },
+        }))),
+    ];
+}
+function widget(id) {
+    const l = id !== MINE && lists().find(l => l.id === id);
+    if (!l && id !== MINE) return null;
+    const { add, none, all: finished, icon } = l ? kind(l) : KINDS.tasks;
+    // What is due again later is not what anybody looks for there, so it comes last.
+    const is_later = i => Boolean(i.repeat) && i.due > today;
+    const open = l ? things({ list: id }).filter(i => !i.done).sort((a, b) => is_later(a) - is_later(b)) : my_things(to_do_at);
+    const row = i => ({
+        title: i.name, person: i.person, people: i.person ? [] : named(i), tags: [is_due(i)], checked: false,
+        check: act_on(i, "tick", { id: i.id, done: true, due: i.due }), uncheck: act_on(i, "tick", { id: i.id, done: false }),
+    });
+    return [
+        open.length ? list(open.map(row)) : empty(l && !l.things ? none : finished, { icon }),
+        form([
+            field("name", "", { placeholder: add, reads: !l || is_plain(l) }), ...(!l || l.kind === "tasks" ? DAYS : []),
+        ], act("add", l ? { list: id } : {}), { button: "Add" }),
+    ];
+}
+// What has a day, or was found somewhere, wherever it is. What has none is only there if it is on somebody's own lists, because
+// that is where they add it.
+const to_do_at = place => place.sql`
+    select i.*, p.name as person, false as done
+    from to_dos i join to_do_lists l on l.id = i.list left join entities p on p.id = i.who
+    where l.kind <> 'packing' and i.done_at is null
+      and (i.due is not null or i.id = any(${from_somewhere}::uuid[]) or l.kind = 'tasks' and ${place === own})
+    order by i.due nulls last, i.created_at, i.id limit 200`.map(i => ({ ...i, place }));
+
 const find = id => sql`select * from to_dos where id = ${id}::uuid`[0];
 // The day it begins on. Something that repeats has to begin on one of its days.
 function first_day(repeat, due) {
@@ -401,8 +453,8 @@ function go_on(i, due, who) {
 function complete(i, by, day = today, at = now) {
     const next = i.repeat && i.due && following(i, day);
     if (!next) return false;
-    sql`insert into to_dos (list, name, who, people, due, moved_from, repeat_of, done_at, done_by) values
-        (${i.list}::uuid, ${i.name}, ${i.who}::uuid, ${i.people}::uuid[], ${i.due}::date, ${i.moved_from}::date, ${i.id}::uuid, ${at}::timestamptz, ${by}::uuid)`;
+    sql`insert into to_dos (list, name, notes, who, people, due, moved_from, repeat_of, done_at, done_by) values
+        (${i.list}::uuid, ${i.name}, ${i.notes}, ${i.who}::uuid, ${i.people}::uuid[], ${i.due}::date, ${i.moved_from}::date, ${i.id}::uuid, ${at}::timestamptz, ${by}::uuid)`;
     go_on(i, next, next_turn(i));
     return true;
 }
@@ -487,13 +539,14 @@ const actions = {
         }
         if (repeat) catch_up();
     },
-    change({ id, name, who, people, due, repeat, list }) {
+    change({ id, name, who, people, due, repeat, list, notes }) {
         const [was] = sql`
             select *, due is not distinct from ${due || null}::date and repeat is not distinct from ${repeat || null}::jsonb as is_same
             from to_dos where id = ${id}::uuid`;
         if (!was) return;
         const to = people === undefined ? { who: who || null, people: null } : assign(was, people || [], repeat);
-        sql`update to_dos set name = ${name}, who = ${to.who}::uuid, people = ${to.people}::uuid[], list = coalesce(${list || null}::uuid, list)
+        sql`update to_dos set name = ${name}, who = ${to.who}::uuid, people = ${to.people}::uuid[], list = coalesce(${list || null}::uuid, list),
+                notes = coalesce(${notes}, notes)
             where id = ${id}::uuid`;
         if (!was.is_same) sql`
             update to_dos set due = ${first_day(repeat, due)}::date, repeat = ${repeat || null}::jsonb, first_due = null, moved_from = null
@@ -560,8 +613,8 @@ const actions = {
     },
     // Undoes one of the buttons. If it is still there, only when it is and whose turn it is go back to what they were.
     restore(was) {
-        sql`insert into to_dos (id, list, name, who, people, due, repeat, first_due, moved_from, repeat_of, done_at, done_by, created_at)
-            select id, list, name, who, people, due, repeat, first_due, moved_from, repeat_of, done_at, done_by, created_at
+        sql`insert into to_dos (id, list, name, notes, who, people, due, repeat, first_due, moved_from, repeat_of, done_at, done_by, created_at)
+            select id, list, name, coalesce(notes, ''), who, people, due, repeat, first_due, moved_from, repeat_of, done_at, done_by, created_at
             from jsonb_populate_record(null::to_dos, ${was}::jsonb)
             on conflict (id) do update set who = excluded.who, people = excluded.people, due = excluded.due,
                 first_due = excluded.first_due, moved_from = excluded.moved_from`;
@@ -584,8 +637,8 @@ function notices() {
     const done = i => button("Done", act("tick", { id: i.id, done: true, due: i.due }), { undo: act("tick", { id: i.id, done: false }) });
     const since = i => days_until(i.due) === -1 ? "Was due yesterday" : `Was due ${day(i.due)}`;
     const late = open.filter(i => days_until(i.due) < 0), soon = shared ? open.filter(i => i.is_open && days_until(i.due) >= 0) : [];
-    // Nobody wrote these down themselves, so they may not know of them.
-    const found = shared ? [] : open.filter(i => i.is_found && days_until(i.due) >= 0);
+    // An email or a letter wants these, so nobody may have thought of them since.
+    const found = shared ? [] : open.filter(i => source(i) && days_until(i.due) >= 0);
     const from = i => source(i) && i.source_title ? `. From ${source(i).an} ${i.source_title}` : "";
     const look = i => source(i) && open_thing(i.source_kind, i.source);
     const overdue = late.length > 2

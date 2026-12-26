@@ -6,8 +6,8 @@ use hub_protocol::{
     calendar::EventDetails,
     mail::{
         AboutAddress, Author, Away, Change, Counts, Did, Doubt, Draft, DraftContent, DraftState, Erase, FindNews,
-        FindThreads, Folder, FolderRole, Kind, Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Original,
-        Party, Place, Reminder, Tells, Thread, ThreadLine, Threads, ToDo,
+        FindThreads, Folder, FolderRole, Kind, Mail, MailFile, MailNews, MailboxDetails, NewMail, Original, Party,
+        Place, Reminder, Tells, Thread, ThreadLine, Threads, ToDo,
     },
 };
 use hub_search::Folded;
@@ -28,7 +28,7 @@ use crate::{
     digest::{Digest, Idea},
     doubts::is_scam,
     handing::is_handled,
-    history::{By, note, note_changes, note_elsewhere, states},
+    history::{By, note, note_changes, note_elsewhere, note_since, states},
     invitations::{keep_invite, set_aside, waits},
     inviting::keep_said,
     looks::wants_looks,
@@ -105,24 +105,19 @@ pub struct MailboxRow {
     pub address: String,
     pub name: String,
     pub signature: String,
-    pub access: String,
+    pub assistant: bool,
     pub away: Option<Json<Away>>,
     pub loads_pictures: bool,
     pub syncs_drafts: bool,
     pub follows_up: bool,
 }
 
-const MAILBOX: &str = "id, address, name, signature, access, away, loads_pictures, syncs_drafts, follows_up";
+const MAILBOX: &str = "id, address, name, signature, assistant, away, loads_pictures, syncs_drafts, follows_up";
 
 impl MailboxRow {
-    pub fn access(&self) -> MailAccess {
-        from_word(&self.access).unwrap_or(MailAccess::Off)
-    }
-
-    /// Fails unless the assistant may do this much here.
-    pub fn allow(&self, needs: MailAccess) -> Result<()> {
-        let access = self.access();
-        if access < needs { Err(MailError::NotAllowed { address: self.address.clone(), access }) } else { Ok(()) }
+    /// Fails unless the assistant gets to see this mailbox.
+    pub fn allow(&self) -> Result<()> {
+        if self.assistant { Ok(()) } else { Err(MailError::NotAllowed { address: self.address.clone() }) }
     }
 }
 
@@ -190,6 +185,7 @@ struct ThreadRow {
     to_remember: bool,
     mails: i32,
     unread: bool,
+    is_read_by_ai: bool,
     flagged: bool,
     has_files: bool,
     folders: Vec<Uuid>,
@@ -220,8 +216,8 @@ macro_rules! is_invited {
 }
 
 const THREAD: &str = concat!(
-    "t.id, t.mailbox, t.subject, t.shown_at as at, t.kind, t.gist, t.to_remember, t.mails, t.unread, t.flagged,
-     t.has_files, t.folders, t.labels, t.snoozed_until, t.back_at is not null as is_back, t.muted, t.is_doubtful,
+    "t.id, t.mailbox, t.subject, t.shown_at as at, t.kind, t.gist, t.to_remember, t.mails, t.unread, t.is_read_by_ai,
+     t.flagged, t.has_files, t.folders, t.labels, t.snoozed_until, t.back_at is not null as is_back, t.muted, t.is_doubtful,
      (select id from rules where id = t.rule) as rule, case when t.dropped is null then t.to_do end as to_do, t.due,
      t.done_at is not null as is_done, case when t.told is not null then t.task end as task, t.remind_at, t.is_overdue, t.awaits,
      (t.to_answer or ",
@@ -512,7 +508,7 @@ impl Store {
 
     /// The same without the mail that the assistant must not see.
     pub async fn for_the_assistant(self) -> Result<Self> {
-        let only = sqlx::query_scalar("select id from mailboxes where access <> 'off'").fetch_all(&self.pool).await?;
+        let only = sqlx::query_scalar("select id from mailboxes where assistant").fetch_all(&self.pool).await?;
         Ok(Self { only: Some(only), ..self })
     }
 
@@ -548,14 +544,14 @@ impl Store {
 
     pub async fn change_mailbox(&self, id: Uuid, details: &MailboxDetails) -> Result<()> {
         sqlx::query(
-            "update mailboxes set name = $2, signature = $3, access = $4, loads_pictures = $5, syncs_drafts = $6,
+            "update mailboxes set name = $2, signature = $3, assistant = $4, loads_pictures = $5, syncs_drafts = $6,
                  follows_up = $7
              where id = $1",
         )
         .bind(id)
         .bind(details.name.trim())
         .bind(details.signature.trim_end())
-        .bind(word(details.access))
+        .bind(details.assistant)
         .bind(details.loads_pictures)
         .bind(details.syncs_drafts)
         .bind(details.follows_up)
@@ -1194,6 +1190,7 @@ impl Store {
                 at: row.at.to_jiff(),
                 mails: row.mails as u32,
                 unread: row.unread,
+                read_by_assistant: row.is_read_by_ai && !row.unread,
                 flagged: row.flagged,
                 has_files: row.has_files,
                 kind: from_word(&row.kind).unwrap_or(Kind::ForYou),
@@ -1285,7 +1282,7 @@ impl Store {
     /// assistant.
     pub async fn findable(&self) -> Result<Vec<(Uuid, bool, bool)>> {
         let query = format!(
-            "select m.id, m.is_mine, b.access = 'off' from mails m join mailboxes b on b.id = m.mailbox
+            "select m.id, m.is_mine, not b.assistant from mails m join mailboxes b on b.id = m.mailbox
              where {FINDABLE} order by m.at desc"
         );
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).fetch_all(&self.pool).await?)
@@ -1294,7 +1291,7 @@ impl Store {
     /// Which of these the assistant must not see.
     pub async fn hidden(&self, ids: &[Uuid]) -> Result<HashSet<Uuid>> {
         let hidden: Vec<Uuid> = sqlx::query_scalar(
-            "select m.id from mails m join mailboxes b on b.id = m.mailbox where m.id = any($1) and b.access = 'off'",
+            "select m.id from mails m join mailboxes b on b.id = m.mailbox where m.id = any($1) and not b.assistant",
         )
         .bind(ids)
         .fetch_all(&self.pool)
@@ -1342,6 +1339,45 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         change_all(&mut tx, threads, changes, by).await?;
         tx.commit().await?;
+        Ok(())
+    }
+
+    /// Marks conversations as read or as unread, by their ids. With the id of a mail it is only that mail, and the others in
+    /// its conversation stay as they are. Returns the mails that were different before.
+    pub async fn mark_read(&self, ids: &[Uuid], on: bool, by: &By) -> Result<Vec<Uuid>> {
+        let mut tx = self.pool.begin().await?;
+        let mut mails: Vec<Uuid> =
+            sqlx::query_scalar("select id from mails where id = any($1)").bind(ids).fetch_all(&mut *tx).await?;
+        let threads = threads_with(&mut tx, &mails).await?.into_iter().chain(ids.iter().copied()).collect::<Vec<_>>();
+        lock_mailboxes(&mut tx, &threads).await?;
+        let before = states(&mut tx, &threads).await?;
+        mails.extend(to_mark(&mut tx, ids, "seen", on).await?);
+        let changed = mark_read(&mut tx, &mails, on, by).await?;
+        if on && !by.is_assistant() {
+            sqlx::query(
+                "update mails set is_looked_at = true where is_read_by_ai and (id = any($1) or thread = any($1))",
+            )
+            .bind(ids)
+            .execute(&mut *tx)
+            .await?;
+        }
+        refresh(&mut tx, &threads).await?;
+        note_changes(&mut tx, &before, &[Change::Read(on)], by).await?;
+        tx.commit().await?;
+        Ok(changed)
+    }
+
+    /// The mails that the assistant had marked as read, and that somebody wants to have unread after all, here or in another
+    /// program.
+    pub async fn unread_again(&self) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar("select id from mails where is_read_by_ai and not seen").fetch_all(&self.pool).await?)
+    }
+
+    pub async fn is_unread_again(&self, mails: &[Uuid]) -> Result<()> {
+        sqlx::query("update mails set is_read_by_ai = false where id = any($1) and not seen")
+            .bind(mails)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -1471,22 +1507,24 @@ impl Store {
 
     // Sorting
 
-    /// New conversations that the AI has not looked at.
-    pub async fn unsorted(&self, most: i64) -> Result<Vec<Uuid>> {
+    /// New conversations in these mailboxes that the AI has not looked at.
+    pub async fn unsorted(&self, mailboxes: &[Uuid], most: i64) -> Result<Vec<Uuid>> {
         Ok(sqlx::query_scalar(
-            "select t.id from threads t join mailboxes b on b.id = t.mailbox
-             where b.access in ('organize', 'send') and t.sorted_at is null and t.roles @> '{inbox}'
+            "select t.id from threads t
+             where t.mailbox = any($2) and t.sorted_at is null and t.roles @> '{inbox}'
                  and t.at > now() - interval '7 days'
                  and exists (select from mails m where m.thread = t.id and not m.is_mine)
              order by t.at desc limit $1",
         )
         .bind(most)
+        .bind(mailboxes)
         .fetch_all(&self.pool)
         .await?)
     }
 
     pub async fn sorted(&self, sorted: &Sorted, looked_at: Timestamp, by: &By) -> Result<()> {
         let mut tx = self.pool.begin().await?;
+        let before = states(&mut tx, &[sorted.thread]).await?;
         let is_same: Option<(bool, bool)> = sqlx::query_as(
             // Only if nothing came meanwhile. What a person said about it counts more, and whoever answered is done.
             "update threads t set kind = case when kind_by_person then kind else $2 end, gist = nullif($3, ''),
@@ -1516,28 +1554,28 @@ impl Store {
         }
         if let Some((kind_by_person, to_answer)) = is_same {
             let did = [
-                (!kind_by_person).then_some(Did::Sorted(sorted.kind)),
-                to_answer.then_some(Did::NeedsReply(true)),
-                sorted.is_scam.then_some(Did::Suspected(true)),
+                (!kind_by_person).then_some((Did::Sorted(sorted.kind), Some(Change::Sort(sorted.kind)))),
+                to_answer.then_some((Did::NeedsReply(true), Some(Change::ToAnswer(true)))),
+                sorted.is_scam.then_some((Did::Suspected(true), None)),
             ];
-            let did: Vec<Did> = did.into_iter().flatten().collect();
-            let did = if did.is_empty() { vec![Did::Looked] } else { did };
-            note(&mut tx, &[sorted.thread], &by.did(did)).await?;
+            let did: Vec<_> = did.into_iter().flatten().collect();
+            let did = if did.is_empty() { vec![(Did::Looked, None)] } else { did };
+            note_since(&mut tx, &before, did, by).await?;
         }
         tx.commit().await?;
         Ok(())
     }
 
-    /// Conversations that the AI should read as a whole.
-    pub async fn undigested(&self, most: i64) -> Result<Vec<Uuid>> {
+    /// Conversations in these mailboxes that the AI should read as a whole.
+    pub async fn undigested(&self, mailboxes: &[Uuid], most: i64) -> Result<Vec<Uuid>> {
         let query = format!(
-            "select t.id from threads t join mailboxes b on b.id = t.mailbox
-             where t.wants_digest and t.sorted_at is not null and b.access in ('organize', 'send') and {IN_INBOX}
+            "select t.id from threads t
+             where t.wants_digest and t.sorted_at is not null and t.mailbox = any($2) and {IN_INBOX}
                  -- Whoever pretends to be somebody else should not get an answer that is ready to send.
                  and not t.is_doubtful and t.at > now() - interval '7 days'
              order by t.at desc limit $1"
         );
-        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query)).bind(most).fetch_all(&self.pool).await?)
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query)).bind(most).bind(mailboxes).fetch_all(&self.pool).await?)
     }
 
     /// `is_asked` if the person wanted to read a summary, so nothing new has come.
@@ -1917,12 +1955,12 @@ impl Store {
 
 /// See [`Store::change`].
 pub async fn change_all(tx: &mut PgConnection, threads: &[Uuid], changes: &[Change], by: &By) -> Result<()> {
-    let is_for_all = !by.is_rule() && changes.iter().any(|change| matches!(change, Change::Sort(_)));
+    let is_for_all = !by.means_only_these() && changes.iter().any(|change| matches!(change, Change::Sort(_)));
     let touched = if is_for_all { with_same_senders(tx, threads).await? } else { threads.to_vec() };
     let before = states(tx, &touched).await?;
     for change in changes {
         match change_one(tx, threads, *change, by).await {
-            Err(MailError::NotFound) if by.is_rule() => {}
+            Err(MailError::NotFound) if by.means_only_these() => {}
             done => done?,
         }
         refresh(tx, threads).await?;
@@ -1951,8 +1989,16 @@ async fn change_one(tx: &mut PgConnection, threads: &[Uuid], change: Change, by:
             .await?;
     }
     match change {
-        Change::Read(on) => mark(tx, threads, "seen", "\\Seen", on).await?,
-        Change::Flag(on) => mark(tx, threads, "flagged", "\\Flagged", on).await?,
+        Change::Read(on) => {
+            lock_mailboxes(tx, threads).await?;
+            let mails = to_mark(tx, threads, "seen", on).await?;
+            mark_read(tx, &mails, on, by).await?;
+        }
+        Change::Flag(on) => {
+            lock_mailboxes(tx, threads).await?;
+            let mails = to_mark(tx, threads, "flagged", on).await?;
+            mark(tx, &mails, "flagged", "\\Flagged", on).await?;
+        }
         Change::ToAnswer(on) => {
             sqlx::query(
                 "update threads set to_answer = $2,
@@ -2021,8 +2067,8 @@ async fn change_one(tx: &mut PgConnection, threads: &[Uuid], change: Change, by:
             .execute(&mut *tx)
             .await?;
         }
-        // A rule means these alone, and not everything else from the same people.
-        Change::Sort(kind) if by.is_rule() => {
+        // A rule means these alone, and not everything else from the same people. So does whoever undoes something.
+        Change::Sort(kind) if by.means_only_these() => {
             sqlx::query("update threads set kind = $2, kind_by_person = true where id = any($1)")
                 .bind(threads)
                 .bind(word(kind))
@@ -2135,18 +2181,25 @@ async fn folder_for(tx: &mut PgConnection, mailbox: Uuid, role: FolderRole) -> R
         .await?)
 }
 
-async fn mark(tx: &mut PgConnection, threads: &[Uuid], column: &str, flag: &str, on: bool) -> Result<()> {
-    lock_mailboxes(tx, threads).await?;
+/// Which mails of these conversations change when somebody marks the conversations.
+async fn to_mark(tx: &mut PgConnection, threads: &[Uuid], column: &str, on: bool) -> Result<Vec<Uuid>> {
     // Only the newest one gets a flag or becomes unread, but all of them lose it.
     let is_one = (column == "flagged") == on;
     let query = format!(
-        "update mails m set {column} = $2 where m.thread = any($1) and m.{column} <> $2
-             and (not $3 or m.id = (select id from mails where thread = m.thread order by is_mine, at desc limit 1))
-         returning m.id, m.mailbox, m.message_id"
+        "select m.id from mails m where m.thread = any($1) and m.{column} <> $2
+             and (not $3 or m.id = (select id from mails where thread = m.thread order by is_mine, at desc limit 1))"
+    );
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query)).bind(threads).bind(on).bind(is_one).fetch_all(tx).await?)
+}
+
+/// Marks these mails, also at the mail service, and returns those that were different before.
+async fn mark(tx: &mut PgConnection, mails: &[Uuid], column: &str, flag: &str, on: bool) -> Result<Vec<Uuid>> {
+    let query = format!(
+        "update mails set {column} = $2 where id = any($1) and {column} <> $2 returning id, mailbox, message_id"
     );
     let changed: Vec<(Uuid, Uuid, String)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(threads).bind(on).bind(is_one).fetch_all(&mut *tx).await?;
-    for (mail, mailbox, message_id) in changed {
+        sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(mails).bind(on).fetch_all(&mut *tx).await?;
+    for (mail, mailbox, message_id) in &changed {
         let query = format!(
             "update copies c set {column} = $2 from folders f
              where c.mail = $1 and f.id = c.folder and c.{column} <> $2 and f.path is not null returning f.path, c.uid"
@@ -2155,10 +2208,22 @@ async fn mark(tx: &mut PgConnection, threads: &[Uuid], column: &str, flag: &str,
             sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(mail).bind(on).fetch_all(&mut *tx).await?;
         for (folder, uid) in copies {
             let errand = Errand::Mark { folder, uid, message_id: message_id.clone(), flag: flag.into(), on };
-            add_errand(tx, mailbox, &errand, None).await?;
+            add_errand(tx, *mailbox, &errand, None).await?;
         }
     }
-    Ok(())
+    Ok(changed.into_iter().map(|(mail, ..)| mail).collect())
+}
+
+/// The same for whether they are read, and remembers what the assistant has read for the person.
+async fn mark_read(tx: &mut PgConnection, mails: &[Uuid], on: bool, by: &By) -> Result<Vec<Uuid>> {
+    let changed = mark(tx, mails, "seen", "\\Seen", on).await?;
+    if on && by.is_assistant() {
+        sqlx::query("update mails set is_read_by_ai = true, is_looked_at = false where id = any($1)")
+            .bind(&changed)
+            .execute(tx)
+            .await?;
+    }
+    Ok(changed)
 }
 
 /// See [`has_errands`].
@@ -2485,10 +2550,11 @@ pub async fn refresh(tx: &mut PgConnection, threads: &[Uuid]) -> Result<()> {
         .await?;
     sqlx::query(
         "update threads t set at = s.at, begun_at = s.begun_at, subject = s.subject, mails = s.mails, unread = s.unread,
-             flagged = s.flagged, has_files = s.has_files, is_doubtful = s.is_doubtful, folders = p.folders, roles = p.roles, is_gone = p.is_gone,
+             is_read_by_ai = s.is_read_by_ai, flagged = s.flagged, has_files = s.has_files, is_doubtful = s.is_doubtful, folders = p.folders, roles = p.roles, is_gone = p.is_gone,
              labels = p.labels || array(select label from thread_labels where thread = t.id and label <> all(p.labels))
          from (
              select thread, max(at) as at, min(at) as begun_at, count(*)::int as mails, bool_or(not seen) as unread,
+                 bool_or(is_read_by_ai and seen and not is_looked_at) as is_read_by_ai,
                  bool_or(flagged) as flagged, bool_or(files <> '[]') as has_files,
                  bool_or(doubts <> '[]' and not is_vouched) as is_doubtful,
                  (array_agg(regexp_replace(subject, '^((re|sv|aw|fwd?|vs|wg|tr|antw)\\s*:\\s*)+', '', 'i') order by at))[1]

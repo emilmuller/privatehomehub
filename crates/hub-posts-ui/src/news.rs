@@ -4,12 +4,16 @@ use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity};
-use hub_app::{About, Loaded, Nudge, Says, keep, line, nudge_all, nudges, set_badge, shown_in, take_back};
+use hub_app::{About, Loaded, Nudge, Says, Told, keep, line, nudge_all, nudges, set_badge, shown_in, take_back};
 use hub_client::{
     Topics,
-    protocol::{POSTS as CHANGED, Post, Posts},
+    protocol::{
+        POSTS as CHANGED, Post, Posts,
+        notices::{Thing, ThingKind},
+    },
 };
 use hub_talk_ui::Listener;
+use hub_views::notes::in_short;
 use uuid::Uuid;
 
 use crate::{POSTS, alone::open, feed::show_newest, notes::Notes};
@@ -20,8 +24,8 @@ const NEWEST: u32 = 10;
 pub struct News {
     posts: Loaded<Posts>,
     notes: Entity<Notes>,
-    /// Those that this computer has told about.
-    told: HashSet<Uuid>,
+    /// Those that this computer has told about, also before the app was started.
+    told: Told,
     /// The notes among them, for as long as they are on the wall.
     hanging: HashSet<Uuid>,
     _said: Entity<Listener>,
@@ -36,10 +40,10 @@ impl News {
         let fetch = |session: hub_client::Session| async move { session.posts(NEWEST).await };
         Loaded::follow(cx, &[CHANGED], |this: &mut Self| &mut this.posts, fetch);
         cx.observe_self(Self::tell).detach();
-        let said = cx.new(|cx| Listener::new(Topics::Posts, POSTS.id, "post", open, cx));
+        let said = cx.new(|cx| Listener::new(Topics::Posts, POSTS.id, "post", ThingKind::Post, open, cx));
         let notes = Notes::of(cx);
         cx.observe(&notes, |this, _, cx| this.tell_of_notes(cx)).detach();
-        Self { posts: Loaded::Loading, notes, told: HashSet::new(), hanging: HashSet::new(), _said: said }
+        Self { posts: Loaded::Loading, notes, told: Told::of(POSTS.id, cx), hanging: HashSet::new(), _said: said }
     }
 
     fn tell(&mut self, cx: &mut Context<Self>) {
@@ -52,7 +56,7 @@ impl News {
         let new: Vec<&Post> = posts.posts.iter().filter(|post| post.is_new).collect();
         let is_in_view = is_in_view(cx);
         // The newest comes last, and so on top.
-        let news = new.into_iter().rev().filter(|post| self.told.insert(post.id) && !is_in_view);
+        let news = new.into_iter().rev().filter(|post| self.told.insert(&post.id.to_string()) && !is_in_view);
         let news = news.map(|post| {
             let id = post.id;
             let title = format!("New post from {}", post.author.name);
@@ -66,6 +70,7 @@ impl News {
                 },
                 open: Rc::new(show_newest),
                 or: None,
+                thing: Some(Thing::new(ThingKind::Post, id)),
             }
         });
         let news = news.collect();
@@ -85,7 +90,7 @@ impl News {
         let is_in_view = is_in_view(cx);
         let mut news = Vec::new();
         for note in new.into_iter().rev() {
-            if !self.told.insert(note.id) || is_in_view {
+            if !self.told.insert(&note.id.to_string()) || is_in_view {
                 continue;
             }
             self.hanging.insert(note.id);
@@ -101,6 +106,7 @@ impl News {
                 },
                 open: Rc::new(move |cx| open(id, cx)),
                 or: None,
+                thing: Some(Thing::new(ThingKind::Post, id)),
             });
         }
         nudge_all(news, cx);
@@ -122,13 +128,4 @@ fn nudge_of(post: Uuid) -> String {
 fn is_in_view(cx: &App) -> bool {
     let front = cx.active_window().and_then(|window| shown_in(window.window_id(), cx));
     front.is_some_and(|key| key == POSTS.id)
-}
-
-pub fn in_short(post: &Post) -> String {
-    let words = hub_written::in_short(&post.text);
-    match post.photos.as_slice() {
-        [one] if words.is_empty() => if one.video { "A video" } else { "A photo" }.into(),
-        many if words.is_empty() => format!("{} photos", many.len()),
-        _ => words,
-    }
 }

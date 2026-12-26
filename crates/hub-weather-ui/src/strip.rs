@@ -8,17 +8,11 @@ use gpui_kit::{
     App, Background, Bounds, FontWeight, Hsla, PathBuilder, Pixels, Point, Window, canvas, div, linear_color_stop,
     linear_gradient, point, px, white,
 };
-use hub_client::protocol::weather::{SunDay, WeatherHour};
-use hub_dates::sun_on;
 use hub_ui::{ActiveStyle, StyledText, high, region};
-use jiff::{Timestamp, tz::TimeZone};
+use hub_views::weather::{self, HOUR, Step, Track, seconds};
+use jiff::tz::TimeZone;
 
-use crate::{
-    front::arrow,
-    lines, notes,
-    track::{HOUR, Step, Track, seconds, timestamp},
-    words,
-};
+use crate::{front::arrow, lines, notes, words};
 
 /// How high the curve can go, and how high the bars.
 const CURVE: f32 = 58.;
@@ -67,7 +61,7 @@ pub fn draw(
     let steps = track.between(left - HOUR, right + HOUR);
     let scale = Scale::of(track.steps.iter().map(|step| step.hour.temperature));
 
-    let shades = nights(track, (left, right), zone, place).into_iter().map(|Range { start: from, end: to }| {
+    let shades = track.nights((left, right), zone, place).into_iter().map(|Range { start: from, end: to }| {
         div().absolute().top_0().bottom_0().left(px(start + from)).w(px(to - from)).bg(gpui_kit::black().opacity(0.17))
     });
     let is_midnight = |step: &&Step| zone.to_datetime(step.hour.from).hour() == 0;
@@ -86,11 +80,11 @@ pub fn draw(
         let time = match (is_now, hour.hours) {
             (true, _) => "Now".into(),
             _ if is_silent => String::new(),
-            (false, 1) => words::clock(hour.from, zone),
+            (false, 1) => words::clock(zone).time(hour.from),
             // Six hours have a start and an end.
-            (false, _) => span(hour, zone),
+            (false, _) => weather::span(hour, words::clock(zone)),
         };
-        let about = about(hour, zone);
+        let about = weather::about(hour, words::clock(zone));
         div()
             .id(("hour", hour.from.as_second() as usize))
             .absolute()
@@ -156,7 +150,7 @@ pub fn draw(
     let bars = steps.iter().filter(|step| step.hour.precipitation >= 0.05).map(|step| {
         let each = step.hour.precipitation / f64::from(step.hour.hours);
         let high = (each / FULL).min(1.).sqrt() as f32 * (BARS - 15.);
-        let amount = words::millimetres(step.hour.precipitation).replace(" mm", "");
+        let amount = weather::millimetres(step.hour.precipitation).replace(" mm", "");
         div()
             .absolute()
             .top(px(top() + CURVE + 6.))
@@ -214,59 +208,6 @@ pub fn draw(
         .children(bars.collect::<Vec<_>>())
         .child(curve.absolute().left_0().right_0().top(px(top())).h(px(CURVE)))
         .children(numbers)
-}
-
-/// From every sunset to the next sunrise, as places on the strip.
-fn nights(
-    track: &Track,
-    (left, right): (f32, f32),
-    zone: &TimeZone,
-    (latitude, longitude): (f64, f64),
-) -> Vec<Range<f32>> {
-    let Some((first, last)) = track.ends() else { return Vec::new() };
-    let (from, to) = (timestamp(track.moment(left).max(first)), timestamp(track.moment(right).min(last)));
-    let mut nights: Vec<Range<Timestamp>> = Vec::new();
-    let mut dark_from = Some(from);
-    let Ok(mut day) = zone.to_datetime(from).date().yesterday() else { return Vec::new() };
-    while day <= zone.to_datetime(to).date() {
-        match sun_on(day, zone, latitude, longitude) {
-            SunDay::Rises { rise, set } => {
-                nights.extend(dark_from.map(|from| from..rise));
-                dark_from = Some(set);
-            }
-            SunDay::StaysUp => dark_from = None,
-            SunDay::StaysDown => dark_from = dark_from.or(Some(from)),
-        }
-        let Ok(next) = day.tomorrow() else { break };
-        day = next;
-    }
-    nights.extend(dark_from.map(|from| from..to));
-    let seen = nights.into_iter().map(|night| night.start.max(from)..night.end.min(to));
-    seen.filter(|night| night.start < night.end)
-        .map(|night| track.across(seconds(night.start))..track.across(seconds(night.end)))
-        .collect()
-}
-
-/// `14–20` for the six hours from two in the afternoon.
-pub fn span(hour: &WeatherHour, zone: &TimeZone) -> String {
-    let short = |at| words::clock(at, zone).replace(":00", "");
-    format!("{}–{}", short(hour.from), short(hour.until()))
-}
-
-fn about(hour: &WeatherHour, zone: &TimeZone) -> String {
-    let degrees = |celsius| region().temperature(celsius);
-    let time = if hour.hours == 1 { words::clock(hour.from, zone) } else { span(hour, zone) };
-    let mut lines = vec![format!("{time}  {}", hour.sky.words())];
-    lines.push(format!("{}, feels like {}", degrees(hour.temperature), degrees(hour.feels_like())));
-    let chance = hour.chance.map(|chance| format!("{chance:.0} % chance of precipitation"));
-    let amount = (hour.precipitation >= 0.05).then(|| words::millimetres(hour.precipitation));
-    let falls: Vec<_> = amount.into_iter().chain(chance).collect();
-    if !falls.is_empty() {
-        lines.push(falls.join(", "));
-    }
-    let gusts = hour.gusts.map(|gusts| format!(", gusts {:.0}", gusts.round())).unwrap_or_default();
-    lines.push(format!("Wind {:.0} m/s{gusts}", hour.wind.round()));
-    lines.join("\n")
 }
 
 /// From the coldest to the warmest.

@@ -1,9 +1,9 @@
 //! The places on the left. Conversations can be dropped on them.
 
-use gpui_kit::component::Selectable;
+use hub_app::app_settings;
 
 use super::*;
-use crate::labels;
+use crate::{labels, settings::MAIL_SETTINGS, signs};
 
 const INBOX: Place = Place::Inbox(Some(Kind::ForYou));
 
@@ -31,7 +31,7 @@ impl MailPage {
         let is_searching = !self.words(cx).is_empty();
         let number = |count: u32| Some(count).filter(|count| *count > 0).map(|count| count.to_string().into());
         let item = |place: Place, count: Option<SharedString>, cx: &mut Context<Self>| {
-            let (name, icon) = words::place(place);
+            let (name, icon) = (mail::place_name(place), signs::icon_of(place));
             let is_here = match (self.here, place) {
                 (Here::In(Place::Inbox(_)), Place::Inbox(_)) => !is_searching,
                 (here, place) => here == Here::In(place) && !is_searching,
@@ -91,7 +91,7 @@ impl MailPage {
             Some(item(Place::Trash, None, cx)),
         ];
         let mut rows: Vec<(Here, SharedString)> = vec![(Here::Assistant, HomeAssistant::name(cx).into())];
-        let of_place = |place: Place| (Here::In(place), words::place(place).0.into());
+        let of_place = |place: Place| (Here::In(place), mail::place_name(place).into());
         rows.extend([INBOX, Place::ToAnswer].map(of_place));
         rows.extend(shows_awaiting.then(|| of_place(Place::Awaiting)));
         rows.extend([Place::Flagged, Place::Snoozed].map(of_place));
@@ -127,18 +127,10 @@ impl MailPage {
             .pr(px(4.))
             .child(side_heading("Labels", cx))
             .child(new_label);
-        let is_settings = matches!(self.here, Here::Settings(_));
-        let mailbox = self.mailbox;
-        let tools = Tools::new()
-            .tool(Button::icon_only("mail-settings", Icon::Settings, "Mail settings").selected(is_settings).on_click(
-                cx.listener(move |this, _, window, cx| {
-                    this.go_to(Here::Settings(Topic::Rules), mailbox, window, cx);
-                }),
-            ))
-            .tool(
-                Button::icon_only("write", Icon::Compose, "New email")
-                    .on_click(cx.listener(|this, _, window, cx| this.write_new(window, cx))),
-            );
+        let tools = Tools::new().tool(app_settings(MAIL_SETTINGS)).tool(
+            Button::icon_only("write", Icon::Compose, "New email")
+                .on_click(cx.listener(|this, _, window, cx| this.write_new(window, cx))),
+        );
         // All parts of the inbox are one place here.
         let here = match self.here {
             Here::In(Place::Inbox(_)) => Here::In(INBOX),

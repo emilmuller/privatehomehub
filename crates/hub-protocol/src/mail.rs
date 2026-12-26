@@ -11,9 +11,9 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{accounts::Service, calendar::EventDetails, contacts::Known};
+use crate::{accounts::Service, calendar::EventDetails, contacts::Known, wiki::Topic};
 
-pub use history::{Author, Deed, Did, MailActivity, MailDeed};
+pub use history::{Author, Deed, Did};
 pub use invitations::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, Told};
 pub use inviting::{Changed, EventGuest, GuestAnswer, GuestList, Heard, News, TellGuests, Tells};
 
@@ -42,6 +42,18 @@ pub struct Mailbox {
     pub folders: Vec<Folder>,
 }
 
+impl Mailbox {
+    /// Where people decide how much the assistant does by itself with the mail in here, and how.
+    pub fn topic(&self) -> Topic {
+        Topic::mail_account(self.id)
+    }
+}
+
+/// Why the assistant can't do anything in the mailbox with this address.
+pub fn closed_to_the_assistant(address: &str) -> String {
+    format!("The assistant has no access to {address}. You can change this in Mail, in the mailbox's settings")
+}
+
 /// What people can change about a mailbox.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MailboxDetails {
@@ -50,8 +62,10 @@ pub struct MailboxDetails {
     /// Stands below everything written here.
     #[serde(default)]
     pub signature: String,
-    #[serde(default)]
-    pub access: MailAccess,
+    /// Whether the assistant gets to see any of it. How much it does there by itself is a matter of its
+    /// [`AutonomySettings`](crate::ai::AutonomySettings), and it asks before every mail that it sends.
+    #[serde(default = "yes")]
+    pub assistant: bool,
     /// Whether the hub gets the pictures of emails as they arrive. Otherwise somebody asks for them in each one.
     #[serde(default = "yes")]
     pub loads_pictures: bool,
@@ -78,43 +92,6 @@ pub struct Away {
 impl Away {
     pub fn is_on(&self, now: Timestamp) -> bool {
         self.from <= now && self.until.is_none_or(|until| now < until)
-    }
-}
-
-/// What the assistant may do with the mail in a mailbox. Each of these includes those before it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MailAccess {
-    /// It gets to see none of it.
-    Off,
-    /// Finds and reads mail to answer questions.
-    #[default]
-    Read,
-    /// Also sorts what comes in and says in a line what it is about, files it, and writes drafts.
-    Organize,
-    /// Also sends. It asks before every mail, except to those whom the person has allowed.
-    Send,
-}
-
-impl MailAccess {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Read, Self::Organize, Self::Send];
-
-    /// The name of it, in the app and in what the assistant is told.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Read => "Read",
-            Self::Organize => "Organize",
-            Self::Send => "Send",
-        }
-    }
-
-    /// Why the assistant cannot do something in the mailbox with this address.
-    pub fn refusal(self, address: &str) -> String {
-        format!(
-            "The assistant's access to {address} is set to “{}”. You can change it in Mail, in the mailbox's settings",
-            self.name()
-        )
     }
 }
 
@@ -276,6 +253,9 @@ pub struct ThreadLine {
     pub at: Timestamp,
     pub mails: u32,
     pub unread: bool,
+    /// The assistant has marked it as read, and nobody has opened it since.
+    #[serde(default)]
+    pub read_by_assistant: bool,
     pub flagged: bool,
     pub has_files: bool,
     pub kind: Kind,
@@ -608,7 +588,7 @@ pub struct FileLook {
 }
 
 /// Does something with conversations, by their ids or by those of mails in them. Each of these can be undone with another
-/// one.
+/// one. Whether something is read is up to each mail, so with the id of a mail only that one is marked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeThreads {
     pub threads: Vec<Uuid>,
@@ -727,6 +707,40 @@ pub struct Fits {
 }
 
 impl Fits {
+    /// Which mail a rule is for, such as `from @shop.example, subject contains “sale”`.
+    pub fn in_words(&self) -> String {
+        let any = |all: &[String]| match all {
+            [first @ .., last] if !first.is_empty() => format!("{} or {last}", first.join(", ")),
+            all => all.join(", "),
+        };
+        let quoted = |all: &[String]| any(&all.iter().map(|one| format!("“{one}”")).collect::<Vec<_>>());
+        let mut parts = vec![];
+        if !self.from.is_empty() {
+            parts.push(format!("from {}", any(&self.from)));
+        }
+        if self.from_stranger == Some(true) {
+            parts.push("from someone new".into());
+        }
+        if !self.to.is_empty() {
+            parts.push(format!("to {}", any(&self.to)));
+        }
+        if !self.subject.is_empty() {
+            parts.push(format!("subject contains {}", quoted(&self.subject)));
+        }
+        if !self.words.is_empty() {
+            parts.push(format!("contains {}", quoted(&self.words)));
+        }
+        match self.has_files {
+            Some(true) => parts.push("has attachments".into()),
+            Some(false) => parts.push("has no attachments".into()),
+            None => {}
+        }
+        if !self.about.trim().is_empty() {
+            parts.push(format!("is about “{}”", self.about.trim()));
+        }
+        parts.join(", ")
+    }
+
     /// Everything fits this, which nobody means.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -1023,6 +1037,19 @@ mod tests {
         assert_eq!(text, r#"{"do":"label","to":{"label":"00000000-0000-0000-0000-000000000000","on":true}}"#);
         assert_eq!(serde_json::from_str::<Change>(&text).unwrap(), label);
         assert_eq!(json(serde_json::to_value(Change::Snooze(None)).unwrap()), r#"{"do":"snooze","to":null}"#);
+    }
+
+    #[test]
+    fn rules_read_like_sentences() {
+        let fits = Fits {
+            from: vec!["kari@x.example".into(), "@shop.example".into()],
+            subject: vec!["sale".into()],
+            has_files: Some(true),
+            ..Fits::default()
+        };
+        assert_eq!(fits.in_words(), "from kari@x.example or @shop.example, subject contains “sale”, has attachments");
+        let about = Fits { about: "invitations for the kids".into(), ..Fits::default() };
+        assert_eq!(about.in_words(), "is about “invitations for the kids”");
     }
 
     #[test]

@@ -17,6 +17,8 @@ use crate::{
 const LARGEST_DRAWING: usize = 200_000;
 /// Whatever is larger than this has a picture or a library written into it.
 const LARGEST_PAGE: usize = 1_500_000;
+/// Each one is loaded once the program asks for it.
+const MOST_FILES: usize = 200;
 
 pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError> {
     let mut looks = Vec::new();
@@ -42,6 +44,11 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
         });
         additions.push(looks.collect::<std::result::Result<Vec<_>, _>>()?);
     }
+    let mut on_widgets = Vec::new();
+    for (name, value) in &seen.on_widgets {
+        let look = one(value).map_err(|problem| ScreenError::Broken(format!("The widget {name}: {problem}")))?;
+        on_widgets.push((name.clone(), look));
+    }
     for value in seen.looks {
         let mut look = one(&value).map_err(ScreenError::Broken)?;
         look.say = look.say.or_else(|| seen.said.clone());
@@ -56,7 +63,8 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     }
     if doubt {
         doubts.extend(seen.doubts);
-        doubts.extend(looks.iter().flat_map(|look| hub_snapshot::unread(&look.parts)));
+        let all = looks.iter().chain(on_widgets.iter().map(|(_, look)| look));
+        doubts.extend(all.flat_map(|look| hub_snapshot::unread(&look.parts)));
     }
     doubts.extend(seen.missing.iter().map(|id| format!("There is no event, photo, file or device {id} here")));
     doubts.sort();
@@ -68,8 +76,12 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     let dated = dated.map_err(|error| ScreenError::Broken(format!("calendar: {error}")))?.unwrap_or_default();
     let noticed = seen.noticed.map(serde_json::from_value).transpose();
     let noticed = noticed.map_err(|error| ScreenError::Broken(format!("notices: {error}")))?.unwrap_or_default();
+    let offers = seen.offers.map(serde_json::from_value).transpose();
+    let offers = offers.map_err(|error| ScreenError::Broken(format!("widgets: {error}")))?.unwrap_or_default();
     Ok(Result {
         looks,
+        offers,
+        on_widgets,
         glance,
         dated,
         noticed,
@@ -137,6 +149,9 @@ fn programs(parts: &mut [Part]) -> std::result::Result<(), String> {
         }
         if program.page.len() > LARGEST_PAGE {
             return Err("on_device: It is too large. Hand over what it shows as data, and import libraries".into());
+        }
+        if program.files.len() > MOST_FILES {
+            return Err(format!("on_device: It can have {MOST_FILES} files at most"));
         }
         let mut number = 1;
         let given = std::mem::take(&mut program.id);

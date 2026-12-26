@@ -12,8 +12,17 @@ use serde::Deserialize;
 use serde_json::Map;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, screen, screen::Trial, sharing, skill::Edit};
-use crate::{backs::Back, books::Talk, programs::Step};
+use super::{
+    Exactly, Failure, Job, Output, Place, Request, Work, reading, screen,
+    screen::Trial,
+    sharing,
+    skill::{Edit, new_parts},
+};
+use crate::{
+    backs::Back,
+    books::Talk,
+    programs::{self, Eyes, Step},
+};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct PreviewInput {
@@ -102,7 +111,8 @@ pub async fn attach(work: &Work, look: &Look, steps: &[Step]) -> Drawn {
         return drawn;
     }
     let has_programs = !hub_screens::programs(look).is_empty();
-    let tried = work.account.hub.programs.try_out(look, steps).await;
+    let eyes = eyes(work, look).await;
+    let tried = work.account.hub.programs.try_out(look, steps, &eyes).await;
     if has_programs && tried.is_none() {
         drawn.notes.push("This computer has no browser to try it out with, so nobody knows whether it works".into());
     }
@@ -128,6 +138,22 @@ pub async fn attach(work: &Work, look: &Look, steps: &[Step]) -> Drawn {
     });
     work.show(|extras| extras.pictures.extend(pictures));
     drawn
+}
+
+/// Whose eyes the programs in it see the family's files with, while the AI tries them out. What it sees there it knows
+/// from then on.
+pub async fn eyes(work: &Work, look: &Look) -> Eyes {
+    let ids: Vec<_> = hub_screens::programs(look).into_iter().flat_map(|program| program.files).collect();
+    let files = &work.account.hub.files;
+    let Ok(viewer) = reading::viewer(work).await else { return programs::nobody() };
+    for id in ids {
+        if let Ok(file) = files.file(&viewer, id).await
+            && work.mark(file.space.into()).await.is_err()
+        {
+            return programs::nobody();
+        }
+    }
+    programs::eyes_of(files, viewer)
 }
 
 fn is_designed(part: &Part) -> bool {
@@ -188,11 +214,11 @@ impl Job for SaveElement {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let details = [input.about.as_deref(), Some(&input.why), input.code.as_deref()];
-        let details = details.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+        let details = [input.about.as_deref(), Some(&input.why)].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+        let exactly = Exactly { details, code: input.code.clone().unwrap_or_else(|| new_parts(&input.edits)) };
         let spot = input.place.find(&work.account).await?;
         let name = input.name.as_ref().unwrap_or(&input.tag);
-        sharing(work, &[spot], |who| format!("Add the element “{name}” for {who}?"), details).await
+        sharing(work, &[spot], |who| format!("Add the element “{name}” for {who}?"), exactly).await
     }
 
     async fn look(work: &Work, input: &Self::Input) -> Result<Option<Look>, Failure> {
@@ -231,7 +257,7 @@ impl Job for SaveElement {
             return Err(Failure(hub_screens::no_icon(&icon)));
         }
         if let Some(before) = before
-            && !work.may_replace()
+            && !work.may_replace(Area::Plans)
             && !work.has_made(before.id).await?
         {
             return Err(Failure(

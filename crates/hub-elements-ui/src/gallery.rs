@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::seen_by;
 use hub_client::protocol::screens::Screen;
-use hub_ui::{ActiveStyle, AppIcon, Button, Card, Icon, Picked, StyledText, menu, motion::Appears};
+use hub_ui::{ActiveStyle, AppIcon, Button, Card, Icon, LineAbove, Picked, StyledText, menu, motion::Appears};
 use uuid::Uuid;
 
 use crate::{Half, Live, Program, Room, Screens, ask_for_change, ask_to_remove, icon, own};
@@ -84,7 +84,7 @@ impl Gallery {
             .flex_col()
             .gap(px(14.))
             .p(px(16.))
-            .when(at > 0, |this| this.border_t_1().border_color(c.divider))
+            .when(at > 0, |this| this.line_above(&style))
             .child(
                 div()
                     .flex()
@@ -120,6 +120,7 @@ fn program(screen: &Screen) -> Program {
         name: format!("The element “{}”", screen.name).into(),
         room: Room::Between,
         on: None,
+        widget: None,
         is_live: true,
         touch: Rc::new(move |session, touch| Box::pin(async move { session.screen(id, &touch).await })),
         ask: Rc::new(|_, _| {}),
@@ -157,7 +158,7 @@ impl Render for Gallery {
                 cx.notify();
             });
             let more = Button::new("all-elements", format!("Show all {}", shown.len())).small().on_click(all);
-            div().flex().justify_center().py(px(8.)).border_t_1().border_color(c.divider).child(more)
+            div().flex().justify_center().py(px(8.)).line_above(&style).child(more)
         });
         let trouble = self.trouble.clone().map(|words| hub_ui::Notice::new(hub_ui::Tone::Critical, words));
         div()

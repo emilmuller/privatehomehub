@@ -7,6 +7,8 @@ use jiff::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use hub_words::Region;
+
 use crate::{Audience, Person};
 
 /// What an app hears of in [`crate::Changed`] when there is a new one.
@@ -49,6 +51,13 @@ pub struct UndoneBy {
     pub at: Timestamp,
 }
 
+/// What the hub answers when somebody deletes something that they can restore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletedBy {
+    /// Undoing it restores everything.
+    pub change: Uuid,
+}
+
 /// Something that is there now, or was.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangedThing {
@@ -64,6 +73,19 @@ pub struct ChangedThing {
 impl ChangedThing {
     pub fn new(how: How, kind: &str, id: Uuid, name: impl Into<String>) -> Self {
         Self { id: Some(id), kind: kind.into(), name: name.into(), how, fields: Vec::new() }
+    }
+
+    /// The part of the hub that keeps it. Together with the id it says which thing it is. Everything that the hub has no
+    /// other place for is in the databases of the home.
+    pub fn source(&self) -> &'static str {
+        match self.kind.as_str() {
+            "file" | "folder" | "photo" | "video" | "album" => "files",
+            "mail" => "mail",
+            "wiki" => "wiki",
+            "post" => "posts",
+            "conversation" => "conversations",
+            _ => "home",
+        }
     }
 
     /// What is different about it, unless nothing is.
@@ -104,6 +126,19 @@ pub struct Field {
     pub became: Option<Said>,
 }
 
+impl Field {
+    /// All of it in one line, such as `Start: 6 January at 14:15 → 7 January at 10:00`.
+    pub fn told(&self, region: &Region) -> String {
+        let name = &self.name;
+        match (&self.was, &self.became) {
+            (Some(was), Some(became)) => format!("{name}: {} → {}", was.told(region), became.told(region)),
+            (None, Some(became)) => format!("{name}: {}", became.told(region)),
+            (Some(was), None) => format!("{name}: {} (removed)", was.told(region)),
+            (None, None) => format!("{name} changed"),
+        }
+    }
+}
+
 /// Something that people can read, the way they want to see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
@@ -112,6 +147,16 @@ pub enum Said {
     Day(Date),
     /// In the time zone of whoever asked.
     Time(DateTime),
+}
+
+impl Said {
+    pub fn told(&self, region: &Region) -> String {
+        match self {
+            Self::Text(text) => text.split_whitespace().collect::<Vec<_>>().join(" "),
+            Self::Day(day) => day.strftime("%-d %B %Y").to_string(),
+            Self::Time(at) => format!("{} at {}", at.strftime("%-d %B"), region.time(at.time())),
+        }
+    }
 }
 
 /// What came of undoing something.

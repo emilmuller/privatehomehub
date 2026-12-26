@@ -26,7 +26,10 @@ use hub_client::{
 use jiff::ToSpan;
 use serde_json::{Value, json};
 
-use crate::{access, coding, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks, wiki};
+use crate::{
+    access, clinic, coding, connectors, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks,
+    wiki,
+};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -64,7 +67,8 @@ pub async fn start(hub: SocketAddr) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/v1/chat/completions", post(answer))
         .route("/v1/models", get(models))
-        .merge(pretend_web::router(address(hub)));
+        .merge(pretend_web::router(address(hub)))
+        .merge(clinic::router(address(hub)));
     tokio::spawn(async move { axum::serve(listener, app).await });
     Ok(())
 }
@@ -179,7 +183,7 @@ pub async fn change_the_app(owner: &Session) -> anyhow::Result<()> {
 }
 
 /// Starts a conversation with it, and waits for the answer.
-async fn ask(owner: &Session, question: &str) -> anyhow::Result<()> {
+pub async fn ask(owner: &Session, question: &str) -> anyhow::Result<()> {
     let id = owner.ai().start(&NewConversation::default()).await?.id;
     owner.ai().say(id, question).await?;
     projects::wait(owner, id).await
@@ -309,6 +313,8 @@ fn decide(messages: &[Value]) -> Say {
     let since = messages.iter().rposition(|message| is_person(&message)).unwrap_or_default();
     let turn = messages[since..].iter().filter(|message| message["role"] == "assistant").count();
     let about = |word: &str| question.contains(word);
+    // The hub may add a note after the result.
+    let result = || messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
 
     let is_told =
         |words: &str| messages.iter().any(|message| message["role"] != "user" && text(message).contains(words));
@@ -323,8 +329,17 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("You look after a family's photo") {
         return photos::seen(&question, is_told);
     }
+    if is_told("Decide whether they have asked for that") {
+        let is_for_all = ["keep track of the boiler", "shopping list"].iter().any(|words| about(words));
+        return Say { text: if is_for_all { "yes" } else { "no" }, ..Say::default() };
+    }
     if is_told("Decide whether that needs a yes") {
-        return Say { text: if about("order") { "yes" } else { "no" }, ..Say::default() };
+        let text = match () {
+            () if about("order") => "yes",
+            () if about("change appointment") => "book",
+            () => "no",
+        };
+        return Say { text, ..Say::default() };
     }
     if is_told("Someone who lives here is about to share something") {
         return access::second_look(&question);
@@ -348,6 +363,18 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("a sentence that someone wants to keep of them for years") {
         return Say { text: "yes", ..Say::default() };
     }
+    if is_told("Their home hub keeps a to-do list for each of them") {
+        // The same numbers as above. Bob takes the sledges up.
+        let new = question.split_once("<new>").map_or("", |(_, new)| new);
+        let said = new.lines().find(|line| line.contains("i'll do it tonight"));
+        let number = said.and_then(|line| line.split(' ').next()?.parse::<u32>().ok());
+        let today = jiff::ZonedDateTime::now().date();
+        let made = number.map(|number| format!("{number} | Bob Berg | {today} | Get the sledges from the cellar"));
+        return Say { made: made.unwrap_or_else(|| "none".into()), ..Say::default() };
+    }
+    if is_told("something that would go on the to-do list of one of the people") {
+        return Say { text: "yes", ..Say::default() };
+    }
     if is_told("You sort what is on a family's calendar") {
         return Say { made: day::natures(&question), ..Say::default() };
     }
@@ -366,11 +393,14 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("Decide whether there is one thing it should") {
         return ideas::noticed(&question);
     }
+    if is_told("Decide whether something follows from it") {
+        return ideas::follows(&question);
+    }
     if is_told("# Nobody has asked for this") {
         return ideas::look_into(&question, turn, is_told("You may also act here"));
     }
-    if is_told("They want it. You can do everything") {
-        return ideas::wanted(turn);
+    if messages.iter().any(|message| text(message).contains("They want it. You can do everything")) {
+        return ideas::wanted(turn, about("oat milk"));
     }
     if is_told("Here you set up a task") {
         return tasks::set_up(&question, turn);
@@ -397,6 +427,9 @@ fn decide(messages: &[Value]) -> Say {
         return Say { calls: vec![("decide", mail::arrivals::decided(&question))], ..Say::default() };
     }
     if is_told("Something came in for") {
+        if about("title: new letter from fjord clinic") {
+            return clinic::visit(result().as_deref());
+        }
         return mail::arrivals::work(&question, turn);
     }
     if is_told("You sort the new mail of one person") {
@@ -414,6 +447,7 @@ fn decide(messages: &[Value]) -> Say {
     if about("write its title") {
         let text = match () {
             () if about("order the stroller") => "Order the stroller",
+            () if about("clinic") => "Letter from the clinic",
             () if about("stroller") => "Price of a travel stroller",
             () if about("engineer-visit") => "Engineer visit from FibreNet",
             () if about("football-season") => "Football in spring",
@@ -437,7 +471,9 @@ fn decide(messages: &[Value]) -> Say {
             () if about("their sizes") => "Sizes for everyone",
             () if about("pack") => "What to pack",
             () if about("electricity") => "Our electricity use",
+            () if about("keep track of the boiler") => "Boiler service and pressure",
             () if about("boiler") => "Humming boiler",
+            () if about("notebook") => "The notebook",
             () if about("film") => "Living room for a film",
             () if about("loan") => "Loan payments",
             () if about("erik") => "The boat",
@@ -475,10 +511,14 @@ fn decide(messages: &[Value]) -> Say {
     if about("game night") {
         return game_nights().turn(turn);
     }
+    if about("plants alive") {
+        return plants().turn(turn);
+    }
+    if about("lend out") {
+        return loans().turn(turn);
+    }
     if about("personal number") {
-        // The hub may add a note after the result.
-        let result = messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
-        return access::personal_number(turn, &result.unwrap_or_default());
+        return access::personal_number(turn, &result().unwrap_or_default());
     }
     if about("shopping") {
         return shopping(turn);
@@ -486,13 +526,17 @@ fn decide(messages: &[Value]) -> Say {
     if about("pack") {
         return packing(&question, turn);
     }
+    if about("keep track of the boiler") {
+        return boiler(turn);
+    }
     if about("electricity") {
         return piece("This is best shown as a chart.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
     }
     if about("order the stroller") {
-        // The hub may add a note after the result.
-        let result = messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
-        return pretend_web::order(result.as_deref());
+        return pretend_web::order(result().as_deref());
+    }
+    if about("clinic") {
+        return clinic::visit(result().as_deref());
     }
     if about("in the shop") {
         return pretend_web::in_the_shop(turn);
@@ -512,6 +556,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("erik") {
         return mail::tell_erik(messages.last().map(text).filter(|_| turn > 0), turn);
+    }
+    if about("notebook") {
+        return connectors::notebook(&question, turn);
     }
     if about("film") || about("turn on movie night") {
         return film(question.contains("turn on"), turn);
@@ -670,6 +717,52 @@ impl Build {
     }
 }
 
+/// What the friends ask for.
+pub const PLANTS: &str = "Can you help us keep our plants alive?";
+
+fn plants() -> Build {
+    Build {
+        thinking: "They forget to water them. I create a table for the plants and a page that says which ones need water.",
+        first: "I'll create a page that shows which plants need water today.",
+        tables: &[
+            "create table if not exists plants (id uuid primary key references entities on delete cascade, spot text, \
+             every integer not null default 7, watered date not null default current_date, \
+             who uuid references people on delete set null)",
+            "comment on table plants is 'Plants at home, how many days they can go without water, and who waters them.'",
+            "with new as (insert into entities (kind, name) values ('plant', 'Basil'), ('plant', 'Monstera') returning id) \
+             insert into plants (id, spot, watered) select id, 'Kitchen', current_date - 7 from new",
+        ],
+        screen: json!({
+            "name": "Plants", "place": "home", "icon": "plant", "why": "Water the plants on time",
+            "about": "Which plants need water today, and who waters them",
+            "code": include_str!("screens/plants.js"),
+        }),
+        last: "The page Plants is ready. It shows which plants need water today.",
+    }
+}
+
+/// What the friends would like to have.
+fn loans() -> Build {
+    Build {
+        thinking: "No page here does that. I create a table for what is lent out, and a page that says who has it.",
+        first: "There's nothing like it yet, so I'll create a page.",
+        tables: &[
+            "create table if not exists loans (id uuid primary key references entities on delete cascade, \
+             borrower text not null, since date not null default current_date, back date)",
+            "comment on table loans is 'What we have lent out, to whom, and when it came back.'",
+            "with new as (insert into entities (kind, name) values ('loan', 'Drill'), ('loan', 'Tent') returning id, name) \
+             insert into loans (id, borrower, since) select id, case name when 'Tent' then 'Kari' else 'Erik' end, \
+             current_date - case name when 'Tent' then 41 else 5 end from new",
+        ],
+        screen: json!({
+            "name": "Lent out", "place": "home", "icon": "handshake", "why": "Know who has our things",
+            "about": "What you lent out, to whom and since when",
+            "code": include_str!("screens/loans.js"),
+        }),
+        last: "The page Lent out is ready. To send it to the other home, open it and select **Send a copy** in its menu.",
+    }
+}
+
 fn game_nights() -> Build {
     Build {
         thinking: "They want to see who wins. No page keeps track of that yet, so I create a table for the games, and a \
@@ -680,7 +773,7 @@ fn game_nights() -> Build {
              references people on delete set null, played date not null default current_date)",
             "comment on table games is 'Games the family has played, and who won.'",
             "insert into games (name, winner, played) select game, (select id from people join entities e using (id) \
-             where e.name like who || '%' limit 1), current_date - days from (values ('Yahtzee', 'Emma', 1), \
+             order by e.name like who || '%' desc, md5(e.name || days) limit 1), current_date - days from (values ('Yahtzee', 'Emma', 1), \
              ('Memory', 'Leo', 1), ('Chess', 'Bob', 6), ('Ludo', 'Leo', 8), ('Scrabble', 'Rose', 13), \
              ('Yahtzee', 'Alice', 15), ('Memory', 'Leo', 20)) played (game, who, days) \
              where not exists (select from games)",
@@ -691,6 +784,42 @@ fn game_nights() -> Build {
             "code": include_str!("screens/games.js"),
         }),
         last: "The page Game nights is ready. Everyone at home can see it in the app and add games.",
+    }
+}
+
+/// Makes the tables that the page about the boiler shows.
+fn boiler(turn: usize) -> Say {
+    let tables = [
+        "create table boiler_services (day date primary key, done_by text not null, work text not null, \
+         cost numeric(10, 2))",
+        "comment on table boiler_services is 'Every service and repair of the boiler. The cost is in NOK.'",
+        "insert into boiler_services values \
+         ('2022-10-03', 'Rune, Oslo Varme', 'Service', 1890), \
+         ('2023-10-12', 'Rune, Oslo Varme', 'Service', 1950), \
+         ('2024-02-08', 'Ida, Oslo Varme', 'New flue gas sensor', 3480), \
+         ('2024-10-09', 'Rune, Oslo Varme', 'Service', 2050), \
+         ('2025-10-21', 'Rune, Oslo Varme', 'Service', 2190), \
+         ('2026-10-14', 'Rune, Oslo Varme', 'Service', 2290)",
+        "create table boiler_pressure (day date primary key, bar numeric(3, 2) not null)",
+        "comment on table boiler_pressure is 'What the needle of the boiler shows when the heating is cold, in bar.'",
+        "insert into boiler_pressure select current_date - 7 * weeks, \
+         round((case when weeks > 9 then 1.72 - 0.035 * (24 - weeks) else 1.58 - 0.02 * (9 - weeks) end)::numeric, 2) \
+         from generate_series(0, 24) weeks",
+    ];
+    match turn {
+        0 => Say {
+            thinking: "Nothing keeps track of this yet, so I create a table for the services and one for the pressure.",
+            calls: vec![(
+                "change_data",
+                json!({ "database": "home", "summary": "Keep track of the boiler", "statements": tables }),
+            )],
+            ..Say::default()
+        },
+        _ => Say {
+            text: "I now keep track of every service of the boiler and of its pressure. Tell me when someone has serviced \
+                it, or what the needle shows.",
+            ..Say::default()
+        },
     }
 }
 

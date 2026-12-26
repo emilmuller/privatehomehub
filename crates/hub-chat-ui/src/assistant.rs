@@ -4,28 +4,32 @@
 
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     rc::{Rc, Weak},
     time::Duration,
 };
 
-use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
-use hub_app::{Account, InTab, Loaded, failure, follow, is_somebody_here, keep, online, run_with, set_badges};
+use hub_app::{
+    Account, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, on_change, online, run_with,
+    set_badges,
+};
 use hub_client::{
     Error,
     protocol::{
         ai::{
-            AiEvent, AiStatus, Conversation, ConversationChange, ConversationKind, ConversationState, Notification,
+            AiEvent, AiStatus, Conversation, ConversationChange, ConversationState, Notification,
             computers::KnownComputer,
         },
+        changes::DeletedBy,
         projects::{self, NewProject, Project, ProjectChange},
     },
 };
+use hub_views::conversations::{self, Conversations};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{ASSISTANT, news::old_news, page::window_of, transcript::Transcript};
+use crate::{ASSISTANT, news::old_news, page::window_of};
 
 pub struct Assistant {
     status: Loaded<AiStatus>,
@@ -40,8 +44,6 @@ pub struct Assistant {
     pub(crate) old_news: Option<Timestamp>,
     /// Those that have something to read since somebody looked at them the last time.
     unseen: HashSet<Uuid>,
-    /// The helpers of the assistant. What they do is in view inside the chats that they work for.
-    known: HashMap<Uuid, Entity<Transcript>>,
     pages: Vec<(InTab, Weak<Cell<InView>>)>,
     /// The chat that somebody has in front of them, as far as the hub knows.
     looked_at: Option<Uuid>,
@@ -89,6 +91,8 @@ impl Assistant {
                 |this: &mut Self| &mut this.projects,
                 |session| async move { session.ai().projects().await },
             );
+            // One of them may have another name now.
+            on_change(cx, &["devices"], |this: &mut Self, cx| this.load_computers(cx));
             let looks = cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(LOOKS).await;
@@ -105,7 +109,6 @@ impl Assistant {
                 news: Vec::new(),
                 old_news: old_news(cx),
                 unseen: HashSet::new(),
-                known: HashMap::new(),
                 pages: Vec::new(),
                 looked_at: None,
                 _looks: looks,
@@ -117,8 +120,8 @@ impl Assistant {
 
     pub(crate) fn load(&mut self, cx: &mut Context<Self>) {
         self.load_news(cx);
-        let ai = Account::session(cx).ai();
         self.load_status(cx);
+        let ai = Account::session(cx).ai();
         let answer = online(cx, async move { ai.conversations().await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -154,16 +157,13 @@ impl Assistant {
     }
 
     fn apply(&mut self, event: AiEvent, cx: &mut Context<Self>) {
-        let about = match &event {
+        match &event {
             AiEvent::Reload => {
                 // The hub has forgotten it together with the last connection.
                 self.looked_at = None;
                 self.load(cx);
                 self.load_projects(cx);
                 self.load_computers(cx);
-                for transcript in self.known.values() {
-                    transcript.update(cx, Transcript::load);
-                }
                 return;
             }
             AiEvent::ModelChosen { model } => {
@@ -171,32 +171,23 @@ impl Assistant {
                     status.model = model.clone().or(status.models.first().map(|first| first.name.clone()));
                 }
                 cx.notify();
-                // Another one may run somewhere else.
+                // Another one may run somewhere else, and each has a usual effort of its own.
                 return self.load_status(cx);
             }
+            AiEvent::EffortChosen => return self.load_status(cx),
             AiEvent::ProjectsChanged => return self.load_projects(cx),
             AiEvent::ComputersChanged => return self.load_computers(cx),
             AiEvent::Notification { notification } => return self.hear(notification.clone(), cx),
             AiEvent::NotificationsRead { ids } => return self.news_read(ids, cx),
-            AiEvent::Conversation { conversation } => {
-                self.put(conversation.clone(), cx);
-                conversation.id
-            }
+            AiEvent::Conversation { conversation } => self.put(conversation.clone(), cx),
             AiEvent::ConversationDeleted { conversation } => {
                 if let Loaded::Ready(all) = &mut self.conversations {
                     all.retain(|other| other.id != *conversation);
                 }
-                self.known.remove(conversation);
                 self.unseen.remove(conversation);
                 return cx.notify();
             }
-            event => match conversation_of(event) {
-                Some(id) => id,
-                None => return,
-            },
-        };
-        if let Some(transcript) = self.known.get(&about) {
-            transcript.update(cx, |transcript, cx| transcript.apply(event, cx));
+            _ => {}
         }
     }
 
@@ -205,30 +196,15 @@ impl Assistant {
         let about = conversation.id;
         let is_seen = self.is_seen(InView::Chat(about), cx);
         let Loaded::Ready(all) = &mut self.conversations else { return };
-        let before = all.iter().position(|other| other.id == conversation.id).map(|at| all.remove(at).state);
-        let is_news = before == Some(ConversationState::Working)
-            && conversation.state != ConversationState::Working
-            && !is_seen
-            && conversation.kind == ConversationKind::Chat;
-        if is_news && conversation.state != ConversationState::Waiting {
-            self.unseen.insert(conversation.id);
+        let is_waiting = conversation.state == ConversationState::Waiting;
+        let is_news = conversations::put(all, conversation) && !is_seen;
+        if is_news && !is_waiting {
+            self.unseen.insert(about);
         }
-        let place = all.partition_point(|other| other.updated_at > conversation.updated_at);
-        all.insert(place, conversation);
         if let Some(chat) = self.looked_at.filter(|id| is_news && *id == about) {
             self.nudge_about_chat(chat, cx);
         }
         cx.notify();
-    }
-
-    /// A conversation to look at somewhere else than on a page of its own. It stays up to date.
-    pub(crate) fn beside(&mut self, id: Uuid, cx: &mut Context<Self>) -> Entity<Transcript> {
-        let make = |cx: &mut Context<Self>| {
-            let transcript = cx.new(|cx| Transcript::open(id, cx));
-            cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
-            transcript
-        };
-        self.known.entry(id).or_insert_with(|| make(cx)).clone()
     }
 
     // What there is
@@ -239,6 +215,16 @@ impl Assistant {
 
     pub(crate) fn status_now(&self) -> &Loaded<AiStatus> {
         &self.status
+    }
+
+    /// All chats and projects, with what is new in them.
+    pub(crate) fn lists(&self) -> Conversations<'_> {
+        Conversations {
+            all: self.conversations(),
+            projects: self.all_projects(),
+            news: &self.news,
+            unseen: &self.unseen,
+        }
     }
 
     pub(crate) fn conversations(&self) -> &[Conversation] {
@@ -256,25 +242,6 @@ impl Assistant {
     /// Whether this person has this chat. As long as nobody knows, it may be there.
     pub(crate) fn has(&self, id: Uuid) -> bool {
         self.conversations.ready().is_none_or(|all| all.iter().any(|one| one.id == id))
-    }
-
-    /// What people can find again, newest first: the chats, and the tasks that had something to say. What came in is with
-    /// the other things of its kind, such as mail, so it is only here as long as it waits for an answer.
-    pub(crate) fn chats(&self) -> impl Iterator<Item = &Conversation> + Clone {
-        self.conversations().iter().filter(|one| !one.archived && self.is_chat(one))
-    }
-
-    pub(crate) fn archived_chats(&self) -> impl Iterator<Item = &Conversation> {
-        self.conversations().iter().filter(|one| one.archived && self.is_chat(one))
-    }
-
-    fn is_chat(&self, one: &Conversation) -> bool {
-        let has_spoken = || self.news.iter().any(|news| news.conversation == Some(one.id) && news.about.is_none());
-        match one.kind {
-            ConversationKind::Chat => true,
-            ConversationKind::Task => one.asks.is_some() || has_spoken(),
-            _ => false,
-        }
     }
 
     /// All that are not put away, the newest first.
@@ -298,42 +265,8 @@ impl Assistant {
         self.all_projects().iter().find(|project| project.id == id)
     }
 
-    /// The project of a chat, if it is in one that people can still open.
-    pub(crate) fn project_of(&self, chat: &Conversation) -> Option<&Project> {
-        self.project(chat.project?)
-    }
-
-    pub(crate) fn chats_of(&self, project: Uuid) -> impl Iterator<Item = &Conversation> {
-        self.chats().filter(move |chat| chat.project == Some(project))
-    }
-
     pub(crate) fn title_of(&self, id: Uuid) -> Option<SharedString> {
-        let title = self.conversation(id)?.title.trim().to_owned();
-        (!title.is_empty()).then(|| title.into())
-    }
-
-    /// Whether there is something in it that nobody has read, or a question.
-    pub(crate) fn is_new(&self, chat: &Conversation) -> bool {
-        let tells = |news: &Notification| !news.read && news.conversation == Some(chat.id);
-        self.unseen.contains(&chat.id) || self.news.iter().any(tells)
-    }
-
-    /// The conversation that most deserves a look: one with a question, or else one the assistant is working on.
-    pub fn at_hand(&self) -> Option<&Conversation> {
-        // What it noticed by itself stands between everything else that people may look at when they like.
-        let is_quiet = |kind| matches!(kind, ConversationKind::Helper | ConversationKind::Idea);
-        let all = self.conversations().iter().filter(|other| !other.archived && !is_quiet(other.kind));
-        let first = |state| all.clone().find(|one| one.state == state);
-        first(ConversationState::Waiting).or_else(|| first(ConversationState::Working))
-    }
-
-    /// The chats with a question or an answer that nobody has seen, newest first.
-    pub(crate) fn waiting(&self) -> impl Iterator<Item = &Conversation> {
-        let waits = |chat: &&Conversation| {
-            let asks = chat.state == ConversationState::Waiting;
-            chat.kind == ConversationKind::Chat && !chat.archived && (asks || self.unseen.contains(&chat.id))
-        };
-        self.conversations().iter().filter(waits)
+        self.lists().title_of(id).map(|title| title.to_owned().into())
     }
 
     // Who looks
@@ -423,15 +356,7 @@ impl Assistant {
         if let Loaded::Ready(all) = &mut self.conversations
             && let Some(known) = all.iter_mut().find(|one| one.id == id)
         {
-            if let Some(title) = &change.title {
-                known.title.clone_from(title);
-            }
-            if let Some(archived) = change.archived {
-                known.archived = archived;
-            }
-            if let Some(project) = change.project {
-                known.project = Some(project).filter(|project| !project.is_nil());
-            }
+            change.apply_to(known);
         }
         let ai = Account::session(cx).ai();
         self.ask(async move { ai.change(id, &change).await }, cx).detach();
@@ -441,7 +366,13 @@ impl Assistant {
     pub(crate) fn delete(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         // It leaves the list on all devices when the hub says that it is gone.
-        self.ask(async move { ai.delete(id).await }, cx).detach();
+        let deleted = self.ask(async move { ai.delete(id).await }, cx);
+        cx.spawn(async move |_, cx| {
+            let DeletedBy { change } = deleted.await?;
+            cx.update(|cx| can_restore("Chat deleted", change, cx));
+            Some(())
+        })
+        .detach();
     }
 
     pub(crate) fn make_project(&self, new: NewProject, cx: &mut Context<Self>) -> Task<Option<Project>> {
@@ -467,15 +398,7 @@ impl Assistant {
         if let Loaded::Ready(all) = &mut self.projects
             && let Some(known) = all.iter_mut().find(|project| project.id == id)
         {
-            let ProjectChange { name, icon, about, private, computer, archived } = change.clone();
-            known.name = name.unwrap_or(std::mem::take(&mut known.name));
-            known.icon = icon.unwrap_or(std::mem::take(&mut known.icon));
-            known.about = about.unwrap_or(std::mem::take(&mut known.about));
-            known.private = private.unwrap_or(known.private);
-            known.archived = archived.unwrap_or(known.archived);
-            if let Some(computer) = computer {
-                known.computer = Some(computer).filter(|computer| !computer.folder.is_empty());
-            }
+            change.apply_to(known);
         }
         let ai = Account::session(cx).ai();
         self.ask(async move { ai.change_project(id, &change).await }, cx).detach();
@@ -484,22 +407,12 @@ impl Assistant {
 
     pub(crate) fn remove_project(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        self.ask(async move { ai.remove_project(id).await }, cx).detach();
-    }
-}
-
-/// The conversation that an event is about, if it is about what goes on in one.
-pub(crate) fn conversation_of(event: &AiEvent) -> Option<Uuid> {
-    match event {
-        AiEvent::Conversation { conversation } => Some(conversation.id),
-        AiEvent::Queued { conversation, .. }
-        | AiEvent::Entry { conversation, .. }
-        | AiEvent::Thinking { conversation, .. }
-        | AiEvent::Text { conversation, .. }
-        | AiEvent::DraftDropped { conversation }
-        | AiEvent::CallDone { conversation, .. } => Some(*conversation),
-        AiEvent::Call { call } => Some(call.conversation),
-        AiEvent::Command { command } => Some(command.conversation),
-        _ => None,
+        let deleted = self.ask(async move { ai.remove_project(id).await }, cx);
+        cx.spawn(async move |_, cx| {
+            let DeletedBy { change } = deleted.await?;
+            cx.update(|cx| can_restore("Project deleted", change, cx));
+            Some(())
+        })
+        .detach();
     }
 }

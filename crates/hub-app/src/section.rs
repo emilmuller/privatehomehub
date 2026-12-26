@@ -7,7 +7,7 @@ use std::{
 
 use gpui_kit::{AnyView, App, BorrowAppContext, Context, Global, Hsla, SharedString, Task, Window};
 use hub_client::protocol::Audience;
-use hub_ui::Icon;
+use hub_ui::{Button, Icon};
 use uuid::Uuid;
 
 use crate::{Account, Go, Handles, Reference, Taker, Thing};
@@ -139,12 +139,13 @@ pub struct Part {
     pub enter: Option<fn(&mut Window, &mut App)>,
     /// What stands above it there. See [`hub_ui::place`].
     pub title: &'static str,
+    pub administrators_only: bool,
 }
 
 impl Part {
     /// One that is in view as soon as the page is.
     pub const fn of(name: &'static str, icon: Icon) -> Self {
-        Self { name, icon, enter: None, title: name }
+        Self { name, icon, enter: None, title: name, administrators_only: false }
     }
 
     /// Where the page calls it something else than what most people look for.
@@ -155,6 +156,12 @@ impl Part {
 
     pub const fn entered(mut self, enter: fn(&mut Window, &mut App)) -> Self {
         self.enter = Some(enter);
+        self
+    }
+
+    /// Only for whoever takes care of the hub, on a page that everybody has.
+    pub const fn for_administrators(mut self) -> Self {
+        self.administrators_only = true;
         self
     }
 }
@@ -316,6 +323,11 @@ impl Section {
     pub fn is_for_me(&self, cx: &App) -> bool {
         self.possible && (!self.administrators_only || cx.global::<Account>().me.role.is_in_charge())
     }
+
+    /// The [`parts`](Self::parts) that somebody can go to, who takes care of the hub or not.
+    pub fn parts_for(&self, is_in_charge: bool) -> impl Iterator<Item = &'static Part> + use<> {
+        self.parts.iter().filter(move |part| is_in_charge || !part.administrators_only)
+    }
 }
 
 /// Where somebody can ask to go.
@@ -339,21 +351,30 @@ pub struct Destination(pub Option<(Goal, Option<Then>)>);
 
 impl Global for Destination {}
 
+/// Whose things the assistant does something with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Whose {
+    Mine,
+    /// What everyone at home shares.
+    Household,
+}
+
 /// See [`offer_access`].
 #[derive(Default)]
-struct AccessRows(BTreeMap<&'static str, fn(&mut App) -> AnyView>);
+struct AccessRows(BTreeMap<(Whose, &'static str), fn(&mut App) -> AnyView>);
 
 impl Global for AccessRows {}
 
-/// Adds something to the page where people say how much the assistant does: what it may do in this section, as a
-/// [`row`](hub_ui::row). Call it when the section [starts](Section::starts).
-pub fn offer_access(section: &'static str, make: fn(&mut App) -> AnyView, cx: &mut App) {
-    cx.default_global::<AccessRows>().0.insert(section, make);
+/// Adds something to the page where people say how much the assistant does: how much it does in this section, as
+/// a [`row_within`](hub_ui::row_within). Call it when the section [starts](Section::starts).
+pub fn offer_access(section: &'static str, whose: Whose, make: fn(&mut App) -> AnyView, cx: &mut App) {
+    cx.default_global::<AccessRows>().0.insert((whose, section), make);
 }
 
 /// What the sections have offered.
-pub fn access_rows(cx: &mut App) -> Vec<AnyView> {
-    let all: Vec<_> = cx.default_global::<AccessRows>().0.values().copied().collect();
+pub fn access_rows(whose: Whose, cx: &mut App) -> Vec<AnyView> {
+    let all = cx.default_global::<AccessRows>().0.iter();
+    let all: Vec<_> = all.filter(|((one, _), _)| *one == whose).map(|(_, make)| *make).collect();
     all.into_iter().map(|make| make(cx)).collect()
 }
 
@@ -452,6 +473,21 @@ pub const BRING: &str = "bring";
 /// The [`Section::id`] of the page where people decide what the assistant may do, see [`offer_access`].
 pub const ASSISTANT_MAY: &str = "assistant-mind";
 
+/// The [`Section::id`] of the page with all AI models, and its [`Part`]s that say which model does what, for everyone at
+/// home and for whoever looks.
+pub const AI_MODELS: &str = "ai-models";
+pub const MODELS_BY_TASK: &str = "Models by task";
+pub const OWN_MODELS_BY_TASK: &str = "Your models by task";
+
+/// The [`Section::id`] of the page with everybody, and its [`Part`] that asks whom somebody wants to add.
+pub const PEOPLE: &str = "people";
+pub const INVITE: &str = "Invite";
+
+/// Asks whom to invite. It is the same question wherever somebody begins: someone at home, another home or a guest.
+pub fn invite(cx: &mut App) {
+    go_to_part(PEOPLE, INVITE, cx);
+}
+
 /// Opens another section, from anywhere in the app.
 pub fn go_to(section: &'static str, cx: &mut App) {
     go(Goal::Section(section), None, cx);
@@ -460,6 +496,12 @@ pub fn go_to(section: &'static str, cx: &mut App) {
 /// The same, and then does something in the window that shows it. [`keep_in`](crate::keep_in) finds the page there.
 pub fn go_to_and(section: &'static str, then: impl FnOnce(&mut Window, &mut App) + 'static, cx: &mut App) {
     go(Goal::Section(section), Some(Box::new(then)), cx);
+}
+
+/// The button in an app that opens its page under Settings.
+pub fn app_settings(page: Section) -> Button {
+    Button::icon_only("app-settings", Icon::Settings, format!("{} settings", page.name))
+        .on_click(move |_, _, cx| go_to(page.id, cx))
 }
 
 /// Opens one of the [`parts`](Section::parts) of a section.

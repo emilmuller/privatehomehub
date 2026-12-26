@@ -1,0 +1,211 @@
+//! How a device is, for people.
+
+use hub_protocol::house::{Command, Device, DeviceKind};
+use hub_words::{Region, capital, count};
+
+/// The name of its icon in `hub-icons`. Plugins say what it is, so there may be none with that name.
+pub fn icon(device: &Device) -> &str {
+    let what = device.what.as_deref().unwrap_or_default();
+    match (device.kind, what) {
+        (DeviceKind::Light, _) => "idea",
+        (DeviceKind::Switch, "siren") => "alarm",
+        (DeviceKind::Switch, _) => "plug",
+        (DeviceKind::Climate, "water") => "bath",
+        (DeviceKind::Climate, "humidifier" | "dehumidifier") => "water",
+        (DeviceKind::Climate, _) => "thermostat",
+        (DeviceKind::Cover, "garage" | "gate") => "garage",
+        (DeviceKind::Cover, "door") => "door",
+        (DeviceKind::Cover, _) => "blinds",
+        (DeviceKind::Lock, _) if device.is_on == Some(true) => "unlock",
+        (DeviceKind::Lock, _) => "lock",
+        (DeviceKind::Alarm, _) => "shield",
+        (DeviceKind::Media, "tv") => "tv",
+        (DeviceKind::Media, _) => "speaker",
+        (DeviceKind::Fan, _) => "fan",
+        (DeviceKind::Vacuum, _) => "robot",
+        (DeviceKind::Mower, _) => "plant",
+        (DeviceKind::Valve, _) => "water",
+        (DeviceKind::Scene, _) => "palette",
+        (DeviceKind::Setting, _) => "adjust",
+        (_, "temperature" | "heat" | "cold") => "temperature",
+        (_, "humidity" | "moisture" | "water" | "precipitation") => "water",
+        (_, "power" | "energy" | "current" | "voltage") => "energy",
+        (_, "battery") => "battery",
+        (_, "door" | "opening" | "garage_door") => "door",
+        (_, "window") => "window-pane",
+        (_, "lock") => "lock",
+        (_, "motion" | "occupancy" | "presence" | "vibration") => "motion",
+        (_, "smoke" | "gas" | "carbon_monoxide") => "fire",
+        (_, "carbon_dioxide" | "pm25" | "pm10" | "aqi" | "wind_speed") => "wind",
+        (_, "illuminance" | "light") => "sun",
+        (_, "sound") => "volume",
+        (_, "monetary") => "coins",
+        (_, "problem" | "safety" | "tamper") => "warning",
+        (_, "connectivity") => "router",
+        // Many of them have the name of an icon.
+        (_, what) => what,
+    }
+}
+
+/// A number with its unit, such as `21.4°`, `45%` or `1,230 W`.
+pub fn measure(value: f64, unit: Option<&str>, region: &Region) -> String {
+    let unit = unit.unwrap_or_default();
+    if unit == "°C" && region.counts_in_fahrenheit() {
+        return measure(value * 1.8 + 32., Some("°F"), region);
+    }
+    let digits = if value.abs() >= 100. { 0 } else { 1 };
+    let number = format!("{:.digits$}", value.abs());
+    let (whole, rest) = number.split_once('.').unwrap_or((&number, "0"));
+    let mut text =
+        if value < 0. && !number.trim_matches(['0', '.']).is_empty() { "−".to_owned() } else { String::new() };
+    text += &count(whole.parse().unwrap_or_default());
+    if rest != "0" {
+        text = format!("{text}.{rest}");
+    }
+    match unit {
+        "" => text,
+        "°C" | "°F" | "°" => format!("{text}°"),
+        "%" => format!("{text}%"),
+        unit => format!("{text} {unit}"),
+    }
+}
+
+/// `armed_away` as `Armed away`.
+pub fn plain(word: &str) -> String {
+    // Names that somebody gave stay the way they are.
+    let is_code = word.chars().all(|it| it.is_ascii_lowercase() || it.is_ascii_digit() || it == '_');
+    if is_code { capital(&word.replace('_', " ")) } else { capital(word) }
+}
+
+/// Whether a heater or something like it does something right now, and does not only wait for a reason to.
+pub fn is_busy(device: &Device) -> bool {
+    let state = device.state.as_deref().unwrap_or_default();
+    device.is_on == Some(true) && !matches!(state, "idle" | "heat" | "cool" | "auto" | "heat_cool")
+}
+
+/// What it is doing or measures, in as few words as possible.
+pub fn how(device: &Device, region: &Region) -> String {
+    if !device.reachable {
+        return "Offline".into();
+    }
+    let unit = device.unit.as_deref();
+    let state = || device.state.as_deref().map(plain).unwrap_or_default();
+    let value = device.value.map(|value| measure(value, unit, region));
+    let target = device.target.map(|target| measure(target, unit, region));
+    let level = device.level.map(|level| format!("{}%", level.round()));
+    let is_on = device.is_on == Some(true);
+    match device.kind {
+        DeviceKind::Light | DeviceKind::Fan if is_on => level.unwrap_or_else(|| "On".into()),
+        DeviceKind::Climate => match (value, target) {
+            (value, _) if !is_on => value.map_or_else(|| "Off".into(), |value| format!("Off, {value} now")),
+            // The number to set stands beside it.
+            (Some(value), Some(_)) => match device.state.as_deref() {
+                Some("heating" | "cooling" | "drying") => format!("{}, {value} now", state()),
+                _ => format!("{value} now"),
+            },
+            (value, target) => value.or(target).unwrap_or_else(state),
+        },
+        DeviceKind::Cover | DeviceKind::Valve => match (device.state.as_deref(), device.level) {
+            (Some("open") | None, Some(share)) if share < 99.5 && share > 0. => format!("{}% open", share.round()),
+            _ => state(),
+        },
+        DeviceKind::Media => match (&device.details.title, &device.details.by, device.state.as_deref()) {
+            (_, _, Some("off" | "standby" | "idle") | None) => state(),
+            (Some(title), Some(by), _) => format!("{title}, {by}"),
+            (Some(title), None, _) => title.clone(),
+            (None, Some(by), _) => by.clone(),
+            _ => state(),
+        },
+        DeviceKind::Setting => device.mode.as_deref().map(plain).or(target).unwrap_or_else(state),
+        DeviceKind::Scene => String::new(),
+        _ => value.unwrap_or_else(state),
+    }
+}
+
+/// What to ask before a command that has to be on purpose, and what to press then.
+pub fn question(device: &Device, command: &Command) -> (String, &'static str) {
+    let name = &device.name;
+    match command.name.as_str() {
+        "unlock" => (format!("Unlock {name}?"), "Unlock"),
+        "open" => (format!("Open {name}?"), "Open"),
+        "level" => (format!("Move {name}?"), "Move"),
+        "disarm" => (format!("Disarm {name}?"), "Disarm"),
+        "on" => (format!("Turn on {name}?"), "Turn on"),
+        "off" => (format!("Turn off {name}?"), "Turn off"),
+        _ => (format!("Use {name}?"), "Continue"),
+    }
+}
+
+/// What a click on it does. None for what has to be looked at first, or cannot do anything.
+pub fn by_click(device: &Device) -> Option<Command> {
+    let is_on = device.is_on == Some(true);
+    let state = device.state.as_deref().unwrap_or_default();
+    let first = |names: &[&str]| names.iter().find(|name| device.can(name)).map(|name| Command::new(name));
+    match device.kind {
+        DeviceKind::Climate | DeviceKind::Alarm | DeviceKind::Setting => None,
+        DeviceKind::Lock => first(if is_on { &["lock"] } else { &["unlock"] }),
+        DeviceKind::Cover | DeviceKind::Valve => match state {
+            "opening" | "closing" if device.can("stop") => first(&["stop"]),
+            _ => first(if is_on { &["close"] } else { &["open"] }),
+        },
+        DeviceKind::Media if state == "playing" => first(&["pause", "off"]),
+        DeviceKind::Media if state == "off" => first(&["on", "play"]),
+        DeviceKind::Media => first(&["play", "on"]),
+        DeviceKind::Vacuum | DeviceKind::Mower => first(if is_on { &["dock", "pause"] } else { &["start"] }),
+        DeviceKind::Scene => first(&["run", "on"]),
+        _ => first(if is_on { &["off"] } else { &["on", "run"] }),
+    }
+}
+
+/// What a level of it means.
+pub fn level(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Light => "Brightness",
+        DeviceKind::Cover | DeviceKind::Valve => "Position",
+        DeviceKind::Media => "Volume",
+        DeviceKind::Fan => "Speed",
+        _ => "Level",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::super::tests::device;
+    use super::*;
+
+    #[test]
+    fn numbers_are_short() {
+        let of = |value, unit| measure(value, Some(unit), &Region::from_locale("nb-NO"));
+        assert_eq!(
+            (of(45., "%"), of(1234.4, "W"), of(3.26, "kWh")),
+            ("45%".into(), "1,234 W".into(), "3.3 kWh".into())
+        );
+        assert_eq!((of(-0.04, "V"), of(-7.5, "°F"), of(21., "°")), ("0 V".into(), "−7.5°".into(), "21°".into()));
+        assert_eq!(measure(7., None, &Region::from_locale("nb-NO")), "7");
+    }
+
+    #[test]
+    fn they_say_how_they_are() {
+        let of = |more| how(&device(more), &Region::from_locale("nb-NO"));
+        assert_eq!(of(json!({ "is_on": true, "level": 39.6 })), "40%");
+        assert_eq!(of(json!({ "is_on": false, "state": "off" })), "Off");
+        assert_eq!(of(json!({ "kind": "cover", "is_on": true, "state": "open", "level": 30 })), "30% open");
+        assert_eq!(of(json!({ "kind": "alarm", "state": "armed_away" })), "Armed away");
+        assert_eq!(of(json!({ "kind": "setting", "mode": "LAVA Lamp" })), "LAVA Lamp");
+        assert_eq!(of(json!({ "kind": "sensor", "state": "clear" })), "Clear");
+        assert_eq!(of(json!({ "reachable": false, "state": "on" })), "Offline");
+    }
+
+    #[test]
+    fn a_click_does_what_people_expect() {
+        let of = |more| by_click(&device(more)).map(|command| command.name);
+        assert_eq!(of(json!({ "can": ["on", "off"], "is_on": true })).as_deref(), Some("off"));
+        assert_eq!(of(json!({ "kind": "lock", "can": ["lock", "unlock"], "is_on": false })).as_deref(), Some("unlock"));
+        let moving = json!({ "kind": "cover", "state": "opening", "can": ["open", "close", "stop"] });
+        assert_eq!(of(moving).as_deref(), Some("stop"));
+        assert_eq!(of(json!({ "kind": "climate", "can": ["target", "off"], "is_on": true })), None);
+        assert_eq!(of(json!({ "kind": "sensor" })), None);
+    }
+}

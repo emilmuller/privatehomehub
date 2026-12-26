@@ -5,9 +5,10 @@ use gpui_kit::{AnyElement, App, ClickEvent, Div, FontWeight, Pixels, Size, Windo
 use hub_app::go_to;
 use hub_client::protocol::weather::{Forecast, WeatherDay, WeatherHour};
 use hub_ui::{
-    ActiveStyle, HomeTile, Icon, SizedIcon, StyledText, high, large_number, region, tile_figure, tile_icon, tile_name,
+    ActiveStyle, HomeTile, SizedIcon, StyledText, high, large_number, region, tile_figure, tile_icon, tile_name,
     tile_number, wide,
 };
+use hub_views::weather::Now;
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{WEATHER, words};
@@ -22,48 +23,31 @@ const DAYS: Pixels = px(440.);
 /// Between the hours and the days.
 const APART: Pixels = px(28.);
 
-/// What it is like now, in words.
-struct Now {
-    icon: Icon,
-    warmth: String,
-    said: String,
-    /// The warmest and the coldest of today.
-    today: Option<String>,
-}
+/// What it is like now.
+struct Shown(Now);
 
-impl Now {
+impl Shown {
     fn of(forecast: &Forecast, now: Timestamp, zone: &TimeZone) -> Option<Self> {
-        let hour = forecast.at(now)?;
-        let coming = words::coming(forecast, now, zone).unwrap_or_default();
-        let coming = coming.trim_end_matches('.').to_owned();
-        let degrees = |degrees: f64| region().temperature(degrees);
-        let today = zone.to_datetime(now).date();
-        let today = forecast.days.iter().find(|day| day.day == today);
-        Some(Self {
-            icon: words::icon(hour.sky, hour.night),
-            warmth: degrees(hour.temperature),
-            said: if coming.is_empty() { hour.sky.words().to_owned() } else { coming },
-            today: today.map(|day| format!("High {}  Low {}", degrees(day.high), degrees(day.low))),
-        })
+        Now::of(forecast, now, words::clock(zone)).map(Self)
     }
 
     fn icon(&self, size: f32, cx: &App) -> SizedIcon {
-        tile_icon(self.icon, px(size), cx)
+        tile_icon(words::icon(self.0.sky, self.0.is_night), px(size), cx)
     }
 
     /// What the sky does, and below it how warm it gets.
     fn words(&self, cx: &App) -> Div {
         let style = cx.style();
         let said = div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).text_color(style.colors.text);
-        let said = said.line_clamp(2).text_ellipsis().child(self.said.clone());
-        let today = self.today.clone().map(|today| div().text_caption(&style).whitespace_nowrap().child(today));
+        let said = said.line_clamp(2).text_ellipsis().child(self.0.said.clone());
+        let today = self.0.today.clone().map(|today| div().text_caption(&style).whitespace_nowrap().child(today));
         div().flex().flex_col().child(said).children(today)
     }
 
     /// All of it in one line of a pane: how warm it is at the left, and the rest at the right.
     fn across(&self, cx: &App) -> Div {
         let warm = div().flex_none().child(tile_name("Weather", None, cx).mb_0());
-        let warm = warm.child(large_number(self.warmth.clone(), px(44.), cx));
+        let warm = warm.child(large_number(self.0.degrees.clone(), px(44.), cx));
         let said = div().flex().flex_col().flex_1().min_w_0().items_end().text_right();
         let said = said.child(self.icon(24., cx)).child(self.words(cx).items_end().mt(px(6.)));
         div().flex().flex_none().gap(px(8.)).child(warm).child(said)
@@ -71,7 +55,7 @@ impl Now {
 
     fn tile(&self) -> HomeTile {
         let go = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(WEATHER.id, cx);
-        HomeTile::new("weather", format!("Weather. {}. {}", self.warmth, self.said), go)
+        HomeTile::new("weather", format!("Weather. {}. {}", self.0.degrees, self.0.said), go)
     }
 }
 
@@ -82,10 +66,10 @@ fn zone_of(forecast: &Forecast) -> TimeZone {
 /// None without a forecast for this moment.
 pub fn on_home(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyElement> {
     let (now, zone) = (Timestamp::now(), zone_of(forecast));
-    let is = Now::of(forecast, now, &zone)?;
+    let is = Shown::of(forecast, now, &zone)?;
     let inside = HomeTile::inside(room);
     if inside.width < HOURS {
-        let figure = tile_figure(is.icon(34., cx), is.warmth.clone(), is.said.clone(), cx);
+        let figure = tile_figure(is.icon(34., cx), is.0.degrees.clone(), is.0.said.clone(), cx);
         return Some(is.tile().child(tile_name("Weather", None, cx)).child(figure).into_any_element());
     }
     let has_days = inside.width >= DAYS;
@@ -112,10 +96,10 @@ pub fn widget(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyEl
     /// How high the hours are, and what is above them, each with the space below it, for [`high`].
     const ABOVE_DAYS: f32 = 162.;
     let (now, zone) = (Timestamp::now(), zone_of(forecast));
-    let is = Now::of(forecast, now, &zone)?;
+    let is = Shown::of(forecast, now, &zone)?;
     let inside = room - HomeTile::around();
     if inside.width < HOURS {
-        let top = div().flex().flex_none().justify_between().child(tile_number("Weather", is.warmth.clone(), cx));
+        let top = div().flex().flex_none().justify_between().child(tile_number("Weather", is.0.degrees.clone(), cx));
         let top = top.child(is.icon(28., cx));
         return Some(is.tile().justified().child(top).child(is.words(cx)).into_any_element());
     }

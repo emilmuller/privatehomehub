@@ -6,14 +6,17 @@
 //! What the AI remembers of a chat belongs to exactly the people who were in it. When somebody joins, the chat gets a
 //! new [`Room::memory`] and the AI starts afresh, so it cannot tell them what was said before they came.
 
-use std::sync::{Arc, RwLock};
+use std::{
+    borrow::Cow,
+    sync::{Arc, RwLock},
+};
 
 use anyhow::Context;
 use hub_ai::Message;
 use hub_index::Audience;
 use hub_protocol::{
     activity::ModelRequest,
-    ai::{AiEvent, AiUse, Answer, ChatAnswer, ChatStep, Content, ConversationKind, WaitsFor},
+    ai::{AiEvent, AiUse, Answer, ChatAnswer, ChatStep, Content, Conversation, ConversationKind},
     screens::{Look, Touch},
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -318,7 +321,8 @@ impl Agents {
         };
         let asks = match outcome {
             Outcome::Done(_) => None,
-            Outcome::Asks(question) => Some(question),
+            Outcome::Asks(calls) => Some(calls.iter().find_map(question).unwrap_or_default()),
+            Outcome::Failed(problem) => anyhow::bail!("{problem}"),
         };
         let answer = composer.finish(asks).await?;
         if let Some(answer) = &answer {
@@ -457,7 +461,7 @@ async fn talk(account: &Account, chat: &Chat) -> anyhow::Result<Talk> {
             }
             talk
         }
-        None => books.new_talk(ConversationKind::Chat, None, "The chat", None, None, &is_private.into()).await?,
+        None => books.new_talk(ConversationKind::Chat, "The chat", None, None, &is_private.into()).await?,
     })
 }
 
@@ -617,6 +621,21 @@ pub(crate) async fn ask_small(
     Ok(ask(account, &line, job, occasion, instructions, question).await?.to_lowercase())
 }
 
+/// The same about what goes on in a conversation. What stays with an AI at home there is not shown to another one for this.
+pub(crate) async fn ask_beside(
+    account: &Account,
+    talk: &Conversation,
+    job: &'static str,
+    title: &'static str,
+    instructions: &str,
+    question: String,
+) -> anyhow::Result<String> {
+    let what = Some(what_for(job)).filter(|what| what.is_small()).unwrap_or(AiUse::Small);
+    let line = account.line_in(talk, what).await?;
+    let occasion = account.part_of(talk, title);
+    Ok(ask(account, &line, job, &occasion, instructions, question).await?.to_lowercase())
+}
+
 /// A few words from the first of these that answers.
 pub(crate) async fn ask(
     account: &Account,
@@ -635,16 +654,8 @@ async fn waiting(account: &Account, talk: &Talk) -> anyhow::Result<Option<Stored
     Ok(calls.into_iter().find(|call| call.state == CallState::Waiting && call.answer.is_none()))
 }
 
-fn question(call: &StoredCall) -> Option<String> {
-    match call.waits_for.as_ref()? {
-        WaitsFor::Approval { question, .. }
-        | WaitsFor::Question { question, .. }
-        | WaitsFor::WhoSees { question, .. }
-        | WaitsFor::Folder { question, .. } => Some(question.clone()),
-        WaitsFor::Preview { summary, .. } => Some(summary.clone()),
-        WaitsFor::TakeOver { what, .. } => Some(what.clone()),
-        WaitsFor::Computer { .. } => None,
-    }
+pub fn question(call: &StoredCall) -> Option<String> {
+    call.waits_for.as_ref()?.asks().map(Cow::into_owned)
 }
 
 async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyhow::Result<Option<Answer>> {
@@ -667,8 +678,36 @@ async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyh
 pub enum Outcome {
     /// What the AI said last.
     Done(String),
-    /// It waits for an answer to this.
-    Asks(String),
+    /// It waits for an answer to these.
+    Asks(Vec<StoredCall>),
+    /// This went wrong.
+    Failed(String),
+}
+
+/// How the work on a conversation ended. None as long as the AI is on it.
+pub async fn outcome(account: &Account, id: Uuid) -> anyhow::Result<Option<Outcome>> {
+    // First how far it is and then what is there, because questions are written down before anybody waits for them.
+    let run = account.books.run(id).await?;
+    let look = account.books.look_at(id).await?.context("the conversation is gone")?;
+    match run {
+        Some(run) if run.is_waiting() => {
+            let waiting =
+                look.calls.into_iter().filter(|call| call.state == CallState::Waiting && call.answer.is_none());
+            let waiting: Vec<_> = waiting.collect();
+            // It goes on in a moment if everything is answered.
+            return Ok((!waiting.is_empty()).then_some(Outcome::Asks(waiting)));
+        }
+        Some(_) => return Ok(None),
+        None if !look.letters.is_empty() => return Ok(None),
+        None => {}
+    }
+    if let Some(problem) = look.talk.shown.problem {
+        return Ok(Some(Outcome::Failed(problem)));
+    }
+    Ok(Some(Outcome::Done(match context::last_said(&look.path) {
+        Some(Body::Ai { reply, .. }) => reply.text(),
+        _ => String::new(),
+    })))
 }
 
 /// Lets the AI work on a conversation and waits until there is nothing left to do.
@@ -682,25 +721,9 @@ pub async fn finished(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Outcom
             Err(RecvError::Closed) => anyhow::bail!("the hub is being switched off"),
             Ok(_) => continue,
         }
-        // First how far it is and then what is there, because questions are written down before anybody waits for them.
-        let run = account.books.run(id).await?;
-        let look = account.books.look_at(id).await?.context("the conversation is gone")?;
-        match run {
-            Some(run) if run.is_waiting() => {
-                let mut waiting = look.calls.iter().filter(|call| call.state == CallState::Waiting);
-                return Ok(Outcome::Asks(waiting.find_map(question).unwrap_or_default()));
-            }
-            Some(_) => continue,
-            None if !look.letters.is_empty() => continue,
-            None => {}
+        if let Some(outcome) = outcome(account, id).await? {
+            return Ok(outcome);
         }
-        if let Some(problem) = look.talk.shown.problem {
-            anyhow::bail!("{problem}");
-        }
-        return Ok(Outcome::Done(match context::last_said(&look.path) {
-            Some(Body::Ai { reply, .. }) => reply.text(),
-            _ => String::new(),
-        }));
     }
 }
 

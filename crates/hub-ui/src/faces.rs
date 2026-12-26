@@ -51,8 +51,8 @@ impl Face {
     }
 }
 
-/// Everybody whose picture is known, and groups with a photo, by the id of their chat. Observe it to draw again when somebody chooses another one, although pages do not
-/// have to: every window is drawn again when it changes.
+/// Everybody whose picture is known, and groups with a photo, by the id of their chat. When somebody chooses another one,
+/// whatever shows it is drawn again by itself.
 ///
 /// People are found by their id and never by their name, because somebody in another home may have the same name.
 #[derive(Default)]
@@ -67,7 +67,7 @@ impl Faces {
             Some(face) => faces.0.insert(person, face),
             None => faces.0.remove(&person),
         });
-        cx.refresh_windows();
+        cx.draw_changed();
         // The graphics card may still have it.
         for image in before.iter().flat_map(|face| face.sizes.iter()) {
             cx.drop_image(image.clone(), None);

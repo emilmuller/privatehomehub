@@ -77,7 +77,7 @@ impl FileIcon {
 fn ending(name: &str) -> String {
     // The system would look into these for the icon of something else.
     const LEADS_ELSEWHERE: [&str; 4] = ["lnk", "url", "scf", "pif"];
-    let ending = file_kind::ending(name);
+    let ending = hub_words::ending(name);
     let is_one = (1..=12).contains(&ending.len()) && ending.bytes().all(|letter| letter.is_ascii_alphanumeric());
     if is_one && !LEADS_ELSEWHERE.contains(&ending.as_str()) { ending } else { String::new() }
 }
@@ -86,7 +86,7 @@ impl RenderOnce for FileIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pixels = (self.size.as_f32() * window.scale_factor()).round().clamp(8., 1024.) as u16;
         let key = (self.kind.clone(), pixels);
-        let known = cx.default_global::<Known>().0.get(&key).cloned();
+        let known = cx.try_global::<Known>().and_then(|known| known.0.get(&key).cloned());
         let answer = known.unwrap_or_else(|| {
             cx.default_global::<Known>().0.insert(key.clone(), Answer::Waiting);
             let kind = key.0.clone();
@@ -95,13 +95,13 @@ impl RenderOnce for FileIcon {
                 let answer = asked.await.map_or(Answer::Nothing, Answer::Picture);
                 cx.update(|cx| {
                     cx.default_global::<Known>().0.insert(key, answer);
-                    cx.refresh_windows();
+                    cx.draw_changed();
                 });
             })
             .detach();
             Answer::Waiting
         });
-        let like = |cx: &mut App| cx.default_global::<Known>().like(&self.kind, pixels);
+        let like = |cx: &App| cx.try_global::<Known>()?.like(&self.kind, pixels);
         let answer = match answer {
             Answer::Picture(picture) => Answer::Picture(picture),
             other => like(cx).map_or(other, Answer::Picture),

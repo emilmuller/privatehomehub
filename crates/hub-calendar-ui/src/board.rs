@@ -16,15 +16,14 @@ use hub_client::protocol::{
     weather::Forecast,
 };
 use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tick, daylight::Daylight, high, pt, region};
+use hub_views::{
+    calendar::{ahead::done, plans::Plan},
+    hours::{Place, Scale, Side, Words, arrange, hour_on, span},
+};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-pub use crate::hours::span;
-use crate::{
-    Everybody, Plan, Tint, done,
-    hours::{Place, Scale, Side, arrange, hour_on},
-    open_event, when,
-};
+use crate::{Everybody, Tint, open_event, when};
 
 /// One line of things that are on, and what is drawn of it.
 fn lane() -> f32 {
@@ -132,7 +131,7 @@ impl<'a> Board<'a> {
         let now = hour_on(self.day, self.now.timestamp(), zone);
         let lasts = |(from, until): &(f32, f32)| until - from < 24.;
         let spans = self.plans().filter(|(_, plan)| plan.occurrence.look == Look::Event);
-        let spans = spans.map(|(_, plan)| span(self.day, plan, zone)).filter(lasts);
+        let spans = spans.map(|(_, plan)| span(self.day, &plan.occurrence, zone)).filter(lasts);
         let scale = Scale::around(spans.chain(is_today.then_some((now, now))), self.width - names);
 
         let rows = self.rows();
@@ -159,7 +158,7 @@ impl<'a> Board<'a> {
         let mark = is_today.then(|| {
             let x = names + scale.x(now);
             // Behind what is on, so that it never crosses out a word.
-            div().absolute().left(px(x - 0.5)).top(px(down)).bottom_0().w(px(1.)).bg(c.accent.opacity(0.8))
+            div().absolute().left(px(x - 0.5)).top(px(down)).bottom_0().w(px(1.)).bg(c.today)
         });
         div()
             .relative()
@@ -189,7 +188,7 @@ impl<'a> Board<'a> {
             let group = SharedString::from(format!("free-{row}-{hour}"));
             let (from, until) = (f32::from(hour), f32::from(hour) + 1.);
             let is_free = plans.iter().all(|(_, plan)| {
-                let (starts, ends) = span(self.day, plan, self.zone());
+                let (starts, ends) = span(self.day, &plan.occurrence, self.zone());
                 is_all_day_task(plan, self.day, self.zone()) || ends <= from || starts >= until
             });
             let plus = Icon::Add.size(px(16.)).text_color(style.colors.text_tertiary);
@@ -269,7 +268,7 @@ impl<'a> Board<'a> {
                             .overflow_hidden()
                             .child(self.light.band(usize::from(scale.first)..usize::from(scale.last), style.dark)),
                     )
-                    .when(is_today, |this| this.child(knob(now, px(LIGHT / 2.), c.accent))),
+                    .when(is_today, |this| this.child(knob(now, px(LIGHT / 2.), c.today))),
             )
             .child(div().relative().mt(px(6.)).h(px(16.)).children(names));
         (head, down)
@@ -282,7 +281,9 @@ impl<'a> Board<'a> {
             plans.iter().partition(|(_, plan)| is_all_day_task(plan, self.day, self.zone()));
         let things: Vec<_> = bars
             .iter()
-            .map(|(_, plan)| (span(self.day, plan, self.zone()), words_width(plan, self.time(plan).as_deref())))
+            .map(|(_, plan)| {
+                (span(self.day, &plan.occurrence, self.zone()), words_of(plan, self.time(plan).as_deref()))
+            })
             .collect();
         let (places, lanes) = arrange(&things, scale);
         let drawn = bars.iter().zip(places).map(|((index, plan), place)| self.bar(*index, plan, place, cx));
@@ -307,7 +308,7 @@ impl<'a> Board<'a> {
 
     /// When it begins, if it begins on this day.
     fn time(&self, plan: &Plan) -> Option<String> {
-        let (from, until) = span(self.day, plan, self.zone());
+        let (from, until) = span(self.day, &plan.occurrence, self.zone());
         (from > 0. || until < 24.).then(|| region().time(self.zone().to_datetime(plan.occurrence.starts_at).time()))
     }
 
@@ -341,7 +342,9 @@ impl<'a> Board<'a> {
                 .letters(style.metrics.caption)
                 .text_color(color)
                 .children(plan.icon.as_ref().map(|icon| Picture::new(icon).size(px(15.))))
-                .children(self.time(plan).map(|time| div().flex_none().opacity(0.72).child(time)))
+                .children(
+                    self.time(plan).filter(|_| place.has_time).map(|time| div().flex_none().opacity(0.72).child(time)),
+                )
                 .child(
                     div()
                         .min_w_0()
@@ -350,18 +353,21 @@ impl<'a> Board<'a> {
                         .child(SharedString::from(plan.title.clone())),
                 )
         };
-        let is_within = place.words == Side::Within;
+        // Like an event in the week: a quiet ground, and a thin line in its color that keeps away from the edge.
+        let line = div().absolute().left(px(3.)).top(px(3.)).bottom(px(3.)).w(px(2.)).rounded(px(1.)).bg(tint.plain);
         let bar = div()
+            .relative()
             .flex_none()
+            .flex()
+            .items_center()
             .w(px(place.width))
             .h_full()
-            .rounded(px(7.))
+            .rounded(px(4.))
             .overflow_hidden()
-            .border_1()
-            .border_color(tint.plain.opacity(0.35))
-            .bg(if is_within { tint.soft } else { tint.plain })
-            .group_hover("plan", move |this| this.bg(if is_within { tint.soft_hover } else { tint.plain }))
-            .when(is_within, |this| this.px(px(7.)).child(words(tint.text)));
+            .bg(tint.soft)
+            .group_hover("plan", move |this| this.bg(tint.soft_hover))
+            .child(line)
+            .when(place.words == Side::Within, |this| this.pl(px(9.)).pr(px(6.)).child(words(tint.text)));
         let beside = |after: bool| {
             let color = if is_over { c.text_tertiary } else { c.text };
             div().flex().flex_none().w(px(place.room)).when(!after, |this| this.justify_end()).child(words(color))
@@ -375,7 +381,7 @@ impl<'a> Board<'a> {
             .h(px(bar_high()))
             .flex()
             .gap(px(4.))
-            .tooltip(about(plan, self.now.date()))
+            .tooltip(about(plan))
             .when(place.words == Side::Before, |this| this.child(beside(false)))
             .child(bar)
             .when(place.words == Side::After, |this| this.child(beside(true)))
@@ -485,7 +491,7 @@ fn step(scale: Scale) -> u8 {
 
 /// Something to do on this day, at whatever time.
 fn is_all_day_task(plan: &Plan, day: Date, zone: &TimeZone) -> bool {
-    let (from, until) = span(day, plan, zone);
+    let (from, until) = span(day, &plan.occurrence, zone);
     matches!(plan.occurrence.look, Look::Task { .. }) && until - from >= 24.
 }
 
@@ -511,7 +517,7 @@ fn name(whose: Whose, cx: &App) -> Div {
 
 /// About how wide the words are, with some room to spare. Asking the font for each of them in every frame would take
 /// longer than the drawing.
-fn words_width(plan: &Plan, time: Option<&str>) -> f32 {
+fn words_of(plan: &Plan, time: Option<&str>) -> Words {
     let letter = f32::from(pt(7.1));
     // Letters of the far east are as wide as they are high.
     let wide_letter = f32::from(pt(13.));
@@ -519,12 +525,13 @@ fn words_width(plan: &Plan, time: Option<&str>) -> f32 {
         text.chars().map(|character| if character < '\u{1100}' { letter } else { wide_letter }).sum()
     };
     let icon = if plan.icon.is_some() { 20. } else { 0. };
-    18. + icon + letters(&plan.title) + time.map_or(0., |time| letters(time) + 5.)
+    let name = 18. + icon + letters(&plan.title);
+    Words { name, with_time: name + time.map_or(0., |time| letters(time) + 5.) }
 }
 
-pub fn about(plan: &Plan, today: Date) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
+pub fn about(plan: &Plan) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
     let it = &plan.occurrence;
-    let mut lines = vec![plan.title.clone(), when(&it.when, today)];
+    let mut lines = vec![plan.title.clone(), when(&it.when)];
     lines.extend(Some(plan.place.clone()).filter(|place| !place.is_empty()));
     let words = SharedString::from(lines.join("\n"));
     move |window, cx| Tooltip::new(words.clone()).build(window, cx)

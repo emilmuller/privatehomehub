@@ -51,6 +51,9 @@ pub struct Screen {
     /// Set if another home shares it. Its program and what it shows stay there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<HomeOf>,
+    /// Another home has sent it as a copy, so it only gets to what somebody has allowed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_add_on: bool,
 }
 
 impl Screen {
@@ -119,12 +122,22 @@ pub struct Touch {
     pub act: Option<Doing>,
     /// Shows what it adds there instead of its own page.
     pub on: Option<Subject>,
+    /// Shows this [`Widget`] of it instead of its own page. A hub that doesn't know this shows the page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub widget: Option<String>,
     /// Where this device is, such as `Europe/Copenhagen`.
     pub time_zone: Option<String>,
     /// From now on this version of an element may share what the screen hands it, without asking again. See [`Shares`].
     pub always: Option<Uuid>,
     /// Only remembers this. The answer shows nothing.
     pub keep: Option<Keep>,
+}
+
+impl Touch {
+    /// Whether nothing changes by it, so that an answer from earlier will do if the hub can't be reached.
+    pub fn only_looks(&self) -> bool {
+        self.act.is_none() && self.keep.is_none()
+    }
 }
 
 /// Something that a program on the device wants to find again the next time, see [`OnDevice::kept`].
@@ -198,6 +211,26 @@ pub struct Glance {
     pub small: String,
 }
 
+/// A widget for the desktop that a screen brings, such as one for each of its lists. [`Touch::widget`] shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Widget {
+    pub screen: Uuid,
+    /// Which one of that screen. Empty if it has only one.
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    /// The name of an icon, like that of a screen.
+    pub icon: String,
+    /// What it is for, in a sentence or two.
+    #[serde(default)]
+    pub about: String,
+    /// Who else can see what is on it.
+    pub audience: Audience,
+    /// What the screen remembers from the start when somebody opens it from there, such as which list they want to see.
+    #[serde(default)]
+    pub open: Map<String, Value>,
+}
+
 /// What happens when somebody presses something.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -235,6 +268,8 @@ pub enum Act {
     Share { id: Uuid, name: String },
     /// Opens a page on the internet in the browser.
     Link(String),
+    /// The same for a page that another home has sent. People see the address before anything goes there.
+    LinkOf { address: String, from: String },
     /// Opens something in the part of the app that it belongs to, such as an email.
     Open(Thing),
 }
@@ -467,6 +502,12 @@ pub struct OnDevice {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub kept: String,
     pub acts: Vec<NamedAct>,
+    /// Where the hub has the libraries that it imports, below `/libraries/`, by how they stand in the page.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub libraries: BTreeMap<String, String>,
+    /// Photos and files that it may have, if whoever looks may see them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Uuid>,
     /// How wide it is for its height.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ratio: Option<f32>,
@@ -476,6 +517,21 @@ pub struct OnDevice {
     /// Only begins once somebody says so, because it comes from another home.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+}
+
+/// Asks the hub for a picture of a program, for a device that can't run it. Everything about it comes from the app, because
+/// the hub only has the program that makes it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShowProgram {
+    pub program: OnDevice,
+    /// The room for it, in points. A program without a shape of its own is as tall as it needs.
+    pub width: f32,
+    pub height: f32,
+    /// Pixels for each point.
+    pub scale: f32,
+    /// The colors of the app, as programs get them.
+    pub theme: Value,
 }
 
 /// What a program can do under this name. What it says about it is in `values`, like what somebody types into a form.
@@ -504,6 +560,9 @@ pub struct Item {
     pub checked: Option<bool>,
     /// What ticking the box does.
     pub check: Option<Act>,
+    /// What takes that back, for where the item is gone once it is ticked, such as on a widget.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncheck: Option<Act>,
     /// Words at the end of the line, such as an amount or a time.
     #[serde(deserialize_with = "maybe_words")]
     pub end: Option<String>,

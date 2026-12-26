@@ -4,12 +4,14 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Role, SharedString, Window, div, px};
-use hub_app::{AccessChip, Account, access_words, online, seen_by_whom, words};
+use hub_app::{AccessChip, Account, TasksOf, online, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind, PreviewSize, homes::Access, search::Named};
 use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Scrolls, Side, StyledText, high, region, side, side_width};
+use hub_views::files::{order, places::Where, things};
+use hub_views::sharing::access_words;
 use jiff::{Timestamp, tz::TimeZone};
 
-use super::{ASIDE, Explorer, as_photo, order, places::Where, things};
+use super::{ASIDE, Explorer, about, as_photo};
 use crate::cover::{photo, whole};
 
 /// How much of a text is fetched. Nobody reads more in a narrow column.
@@ -18,7 +20,11 @@ const LINES: u64 = 6_000;
 impl Explorer {
     pub fn turn_aside(&mut self, cx: &mut Context<Self>) {
         let aside = self.habits.read(cx).aside();
-        self.habits.update(cx, |habits, cx| habits.set_aside(!aside, cx));
+        self.set_aside(!aside, cx);
+    }
+
+    pub fn set_aside(&mut self, aside: bool, cx: &mut Context<Self>) {
+        self.habits.update(cx, |habits, cx| habits.set_aside(aside, cx));
         self.look_aside(cx);
     }
 
@@ -28,6 +34,7 @@ impl Explorer {
             return;
         }
         let Some(file) = self.all_chosen().pop() else { return };
+        TasksOf::turn_to(&mut self.tasks, about(file.id), cx);
         self.look_into(&file, cx);
         let version = (file.id, file.size, file.taken_at);
         if !order::is_text(&file) || self.lines.as_ref().is_some_and(|(known, _)| *known == version) {
@@ -287,6 +294,13 @@ impl Explorer {
         }
         let folders = self.folders.read(cx);
         facts.push(("Location", folders.written(&Where::around(file)).replace('/', " › ").into()));
+        let of = about(file.id);
+        let tasks = self.tasks.as_ref().filter(|tasks| tasks.read(cx).is_about(&of));
+        let tasks = tasks.map(|tasks| TasksOf::lines(tasks, |_| true, cx)).filter(|lines| !lines.is_empty());
+        let tasks = tasks.map(|lines| {
+            let title = div().text_caption(&style).text_color(c.text_tertiary).child("To-do");
+            div().w_full().flex().flex_col().gap(px(8.)).pt(px(16.)).child(title).children(lines)
+        });
         div()
             .flex()
             .flex_col()
@@ -294,6 +308,7 @@ impl Explorer {
             .child(div().flex().w_full().min_h(px(120.)).items_center().justify_center().child(shown))
             .child(div().w_full().pt(px(14.)).text_strong(&style).child(file.title().to_owned()))
             .child(facts_of(facts, access, cx))
+            .children(tasks)
             .children(enclosed)
     }
 }

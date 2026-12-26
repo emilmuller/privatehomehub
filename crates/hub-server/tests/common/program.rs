@@ -30,6 +30,8 @@ impl Program {
     fn command(path: &OsString, data: &Path) -> Command {
         let mut command = Command::new(path);
         command.arg("--data").arg(data).env("HOMEHUB_LOG", "info,sqlx=warn");
+        // Not as an argument, because an earlier version doesn't know it.
+        command.env("HOMEHUB_NO_TRANSCRIPTION", "true");
         command
     }
 
@@ -141,6 +143,14 @@ impl OtherHub {
         match self {
             Self::Same { config, running, .. } => running.as_ref().map_or(config.listen, |running| running.address),
             Self::Other(program, _) => program.listen,
+        }
+    }
+
+    /// The hub itself, if it is not a program of its own, to have it ask for something that no app would.
+    pub fn hub(&self) -> Option<&Hub> {
+        match self {
+            Self::Same { running, .. } => running.as_ref(),
+            Self::Other(..) => None,
         }
     }
 

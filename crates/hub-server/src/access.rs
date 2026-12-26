@@ -1,12 +1,14 @@
 //! Who can see something and where it is kept, for anything in the hub, whichever part of it that is from.
 
+use std::collections::HashSet;
+
 use axum::{Json, Router, extract::State, routing::post};
 use futures::{StreamExt, TryStreamExt};
 use hub_changes::Viewer;
-use hub_index::{HomeSource, Key, Reader};
+use hub_index::{HomeSource, Key, Reader, Thing};
 use hub_protocol::{
     Audience,
-    access::{Access, Added, AppMay, AssistantMay, Kept, KeptIn, SeenElsewhere, SharedAs, Standing, Through},
+    access::{Access, Added, AppMay, AssistantMay, Kept, KeptIn, SeenElsewhere, SharedAs, Standing, Through, Unasked},
     apps::{self, ConnectedApp},
     homes::{FILES, Sharing},
     search::Named,
@@ -20,6 +22,9 @@ const MOST: usize = 500;
 /// As many are looked up at the same time.
 const AT_ONCE: usize = 8;
 
+/// What the changes call a page, too.
+const PAGE: &str = "page";
+
 pub fn router() -> Router<App> {
     Router::new().route("/access", post(access)).route("/access/now", post(standing))
 }
@@ -32,7 +37,7 @@ async fn standing(
 ) -> Result<Json<Vec<Standing>>, ApiError> {
     which.truncate(MOST);
     let keys: Vec<_> = which.iter().map(|one| Key::new(one.source.clone(), one.id)).collect();
-    let found = app.index.standing(&Reader::from(&me), &keys).await.map_err(ApiError::internal)?;
+    let found = find(&app, &me, &keys).await?;
     let is_alone = app.homes.connected().is_empty();
     let standing = found.into_iter().map(async |(audience, thing)| {
         let which = Named { source: thing.key.source.into_owned(), id: thing.key.id };
@@ -45,6 +50,31 @@ async fn standing(
         Ok::<_, ApiError>(Standing { which, name: thing.title, audience, homes })
     });
     Ok(Json(futures::stream::iter(standing).buffered(AT_ONCE).try_collect().await?))
+}
+
+/// What there is to know of these for this person. Pages are not in the index, because their programs are nothing to search
+/// for.
+async fn find(app: &App, me: &SignedIn, keys: &[Key]) -> Result<Vec<(Audience, Thing)>, ApiError> {
+    let mut found = app.index.standing(&Reader::from(me), keys).await.map_err(ApiError::internal)?;
+    let known: HashSet<_> = found.iter().map(|(_, thing)| thing.key.id).collect();
+    let left = keys.iter().filter(|key| key.source == HomeSource::NAME && !known.contains(&key.id));
+    let left: Vec<_> = left.map(|key| key.id).collect();
+    let pages = app.screens.named(me.into(), &left).await?.into_iter();
+    found.extend(pages.map(|(audience, id, name)| {
+        let page = Thing {
+            key: Key::new(HomeSource::NAME, id),
+            version: 0,
+            kind: PAGE.into(),
+            title: name,
+            within: String::new(),
+            parts: vec![],
+            at: None,
+            labels: vec![],
+            with: vec![],
+        };
+        (audience, page)
+    }));
+    Ok(found)
 }
 
 /// The other homes that can see something, and under which name people share it with them.
@@ -72,16 +102,22 @@ async fn elsewhere(
 
 async fn access(State(app): State<App>, me: SignedIn, Json(which): Json<Named>) -> Result<Json<Access>, ApiError> {
     let key = Key::new(which.source.clone(), which.id);
-    let found = app.index.standing(&Reader::from(&me), std::slice::from_ref(&key)).await.map_err(ApiError::internal)?;
+    let found = find(&app, &me, std::slice::from_ref(&key)).await?;
     let (audience, thing) = found.into_iter().next().ok_or_else(ApiError::not_found)?;
     // The assistant looks with other eyes, and does not find what is hidden from it.
     let its_eyes = Reader::who_lives_here(me.user_id, me.person_id);
-    let can_read = app.index.are_there(&its_eyes, std::slice::from_ref(&key)).await.contains(&key);
+    // It writes most of the pages, and can read each.
+    let can_read =
+        thing.kind == PAGE || app.index.are_there(&its_eyes, std::slice::from_ref(&key)).await.contains(&key);
     let (shared_as, homes) = elsewhere(&app, &me, &which).await?;
     let assistant = match app.agents.is_ready() {
         true => Some(AssistantMay {
             can_read,
             sent_to: app.agents.sends_to(me.user_id, me.person_id).await.map_err(ApiError::internal)?,
+            unasked: match which.source == FILES && thing.kind == "photo" {
+                true => Some(unasked(&app, &me, audience).await),
+                false => None,
+            },
         }),
         false => None,
     };
@@ -105,6 +141,19 @@ async fn access(State(app): State<App>, me: SignedIn, Json(which): Json<Named>) 
         apps,
         kept: Kept { place, backups },
     }))
+}
+
+/// Whether the AI looks at photos that these people can see, which it does to put them in order.
+async fn unasked(app: &App, me: &SignedIn, audience: Audience) -> Unasked {
+    let whose = match audience {
+        Audience::Home => (None, None),
+        Audience::Circle(circle) => (Some(circle), None),
+        Audience::Private => (Some(me.user_id), Some((me.user_id, me.person_id))),
+    };
+    match app.agents.looks_at_photos(whose).await {
+        Some((model, _)) => Unasked::On(model),
+        None => Unasked::Off,
+    }
 }
 
 /// Whether an app of theirs can read something of this kind.

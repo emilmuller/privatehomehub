@@ -747,7 +747,7 @@ pub fn is_on_top(window: WindowId, cx: &App) -> bool {
 /// Opens a window. `at` is where it goes.
 fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &mut App) {
     let Some(opening) = Opening::new(things, active, at, on_top, cx) else { return };
-    cx.spawn(async move |cx| drop(opening.show(cx).await)).detach();
+    cx.spawn(async move |cx| _ = opening.show(cx).await).detach();
 }
 
 /// A window on its way. It is there, but nobody sees it.
@@ -828,7 +828,7 @@ impl Opening {
 
 fn open_saved(saved: &Saved, cx: &mut App) {
     if let Some(opening) = Opening::saved(saved, cx) {
-        cx.spawn(async move |cx| drop(opening.show(cx).await)).detach();
+        cx.spawn(async move |cx| _ = opening.show(cx).await).detach();
     }
 }
 
@@ -1053,14 +1053,14 @@ pub fn save_window_set(name: &str, cx: &mut App) {
         None => sets.push(set),
     }
     save(cx);
-    cx.refresh_windows();
+    cx.draw_changed();
 }
 
 pub fn forget_window_set(name: &str, cx: &mut App) {
     let me = cx.global::<Account>().me.user_id;
     cx.global_mut::<Places>().sets.entry(me).or_default().retain(|set| set.name != name);
     save(cx);
-    cx.refresh_windows();
+    cx.draw_changed();
 }
 
 /// Opens the windows of a set where they were. Others stay as they are, and those with the same in them give way.
@@ -1327,19 +1327,22 @@ impl HubWindow {
             None => (key.clone(), None),
         };
         let now = (sign.clone(), whole, window.scale_factor(), cx.style().app_icons);
-        set_corner(now.0.clone(), window, cx);
+        // Who somebody writes with tells windows apart, here and where the system lists them beside those of other programs.
+        // The icon of a place would hide what part of the app it is.
+        let shown = match (&now.0, of_whole) {
+            (Sign::Icon(_), Some(whole @ Sign::Icon(_))) => whole,
+            (sign, _) => sign.clone(),
+        };
+        set_corner(shown.clone(), window, cx);
         if self.signed.as_ref() == Some(&now) {
             return;
         }
-        match (&now.0, of_whole) {
-            // The system lists our windows beside those of other programs. Who somebody writes with tells them apart there,
-            // but the icon of a place would hide what part of the app it is.
-            (Sign::Icon(_), Some(Sign::Icon(whole))) => set_window_icon(whole, window, cx),
-            (Sign::Icon(icon), _) => set_window_icon(*icon, window, cx),
-            (Sign::Face { name, person }, _) => {
+        match &shown {
+            Sign::Icon(icon) => set_window_icon(*icon, window, cx),
+            Sign::Face { name, person } => {
                 set_window_face(name, *person, window, cx);
             }
-            (Sign::Emoji { emoji, .. }, _) => set_window_emoji(emoji, window, cx),
+            Sign::Emoji { emoji, .. } => set_window_emoji(emoji, window, cx),
         }
         taskbar::follow_style(cx);
         if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {
@@ -1753,7 +1756,7 @@ fn drags_go_on() -> impl IntoElement {
                 cx.defer(|cx| {
                     let open = cx.global_mut::<Open>();
                     (open.dragged, open.over) = (None, None);
-                    cx.refresh_windows();
+                    cx.draw_changed();
                 });
                 if !is_outside(event.position, window) {
                     return;

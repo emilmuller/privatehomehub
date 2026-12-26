@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -15,6 +15,7 @@ use hub_client::{
     },
 };
 use hub_python::Python;
+use hub_shell::Runner;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::{
@@ -25,15 +26,14 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    about::{programs, system},
-    calls::{Calls, Earlier, Letter, only_looks},
+    about::{Strength, machine, programs, strength, system},
+    calls::{self, Calls, Earlier, Letter, only_looks},
     commands::{Commands, Happened},
     folders::Folders,
     history::{History, Trouble},
     lock,
     pages::Pages,
     parcels,
-    shell::Shell,
     tools::Tools,
 };
 
@@ -73,6 +73,8 @@ pub struct Hands {
     /// Counts what began and ended.
     changes: watch::Sender<u64>,
     is_busy: watch::Sender<bool>,
+    /// Another computer than this one, see [`Self::stand_for`].
+    stands_for: OnceLock<String>,
 }
 
 impl Hands {
@@ -84,22 +86,30 @@ impl Hands {
         book: Option<Calls>,
         pages: Pages,
         python: Python,
+        runner: Runner,
     ) -> Arc<Self> {
         let (tell, happened) = mpsc::unbounded_channel();
-        let commands = Commands::new(tell, book.as_ref().map(|book| book.printed().to_owned()));
-        let python = Arc::new(python);
-        let tools = Tools { folders, history, commands, pages, python, desks: Mutex::default() };
+        let book = book.map(Arc::new);
+        let commands = Commands::new(tell, book.clone());
+        let (python, runner) = (Arc::new(python), Arc::new(runner));
+        let tools = Tools { folders, history, commands, pages, python, runner, desks: Mutex::default() };
         Arc::new(Self {
             worker,
             tools,
             happened: Mutex::new(Some(happened)),
-            book: book.map(Arc::new),
+            book,
             taken: Arc::default(),
             was_ready: watch::Sender::new(false),
             is_there: Notify::new(),
             changes: watch::Sender::default(),
             is_busy: watch::Sender::default(),
+            stands_for: OnceLock::new(),
         })
+    }
+
+    /// Lets these hands stand for another computer than the one they are on, so that a test can have several.
+    pub fn stand_for(&self, machine: &str) {
+        let _ = self.stands_for.set(machine.into());
     }
 
     /// Works for as long as it is polled, and returns when this computer is signed out. Whoever drops it stops everything
@@ -149,14 +159,11 @@ impl Hands {
         }
     }
 
-    /// Files are not for the threads that everything else runs on.
     async fn write_down<T: Send + 'static>(
         &self,
         what: impl FnOnce(&Calls) -> Result<T, Trouble> + Send + 'static,
     ) -> Option<T> {
-        let book = self.book.clone()?;
-        let written = tokio::task::spawn_blocking(move || what(&book)).await.ok()?;
-        written.inspect_err(|error| tracing::warn!("What the hub asked for cannot be written down: {error}")).ok()
+        calls::write_down(self.book.clone(), what).await
     }
 
     async fn listen(self: &Arc<Self>) {
@@ -221,7 +228,9 @@ impl Hands {
     /// Tells the hub what this computer is, and takes on what waits for it.
     async fn is_ready(self: &Arc<Self>) {
         let folders = &self.tools.folders;
-        let programs = tokio::task::spawn_blocking(programs).await.unwrap_or_default();
+        // The first time, this starts programs that tell it.
+        let looked = tokio::task::spawn_blocking(|| (machine(), programs(), strength().clone()));
+        let (machine, programs, Strength { processor, cores, memory, graphics }) = looked.await.unwrap_or_default();
         let running = {
             let taken = lock(&self.taken);
             taken.working.keys().chain(taken.done.keys()).copied().collect()
@@ -230,10 +239,16 @@ impl Hands {
             running,
             commands: self.tools.commands.running(),
             about: AboutComputer {
+                machine: self.stands_for.get().cloned().unwrap_or(machine),
                 system: system().into(),
-                shell: Shell::here().name().into(),
+                shell: hub_shell::shell_name().into(),
                 programs,
+                processor,
+                cores,
+                memory,
+                graphics,
                 has_sandbox: hub_sandbox::is_possible(),
+                has_sandbox_for_commands: hub_shell::has_sandbox(),
                 is_for_every_chat: folders.is_for_every_chat(),
                 is_shared: folders.is_shared(),
             },
@@ -265,11 +280,7 @@ impl Hands {
                         });
                     }
                 }
-                Happened::GoesOn(going) => drop(self.write_down(move |book| book.goes_on(&going)).await),
-                Happened::Over(step) => {
-                    self.write_down(move |book| book.is_over(&step)).await;
-                    self.changes.send_modify(|changes| *changes += 1);
-                }
+                Happened::Over => self.changes.send_modify(|changes| *changes += 1),
                 Happened::News(conversation, news) => {
                     let (id, letter) = (Uuid::now_v7(), Letter { conversation, news });
                     let copy = letter.clone();

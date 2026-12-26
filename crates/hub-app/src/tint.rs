@@ -1,14 +1,13 @@
 //! Turns the color of a calendar or a label into the shades that go with the app's look.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Hsla, Rgba, SharedString, Window, black, div, px, rgb, white};
+use gpui_kit::{AnyElement, App, Div, Hsla, Rgba, SharedString, Window, black, div, rgb, white};
 use hub_colors::{Greys, Hue};
-use hub_ui::{ActiveStyle, Style, StyledText, Swatch, Swatches, contrast, legible};
+use hub_ui::{ActiveStyle, Labeled, Style, Swatch, Swatches, contrast, legible};
 
 /// Lets people pick a colour. One that came from another service stays among them.
 pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
-    let label = div().text_label(&cx.style()).child("Color");
-    div().flex().flex_col().gap(px(6.)).child(label).child(swatches(current, on_pick, cx)).into_any_element()
+    Labeled::new("Color", swatches(current, on_pick, cx)).into_any_element()
 }
 
 /// The same without a label, for a place where everybody sees what gets the color.
@@ -41,6 +40,8 @@ pub struct Tint {
     pub whole_hover: Hsla,
     /// Text on these surfaces.
     pub text: Hsla,
+    /// What matters less on `soft`, such as the time under the name of an event.
+    pub text_quiet: Hsla,
 }
 
 /// The name of an event on one line.
@@ -69,19 +70,23 @@ impl Tint {
         let deep = hue.map_or(base, |hue| rgb(hue.ink(false)).into());
         let (solid, on_solid) = filled(base, deep);
         let shade = |day: f32, night: f32| mix(under, base, if dark { night } else { day });
+        // All of it is as in the Calendar of macOS 27, where the color of a block at night lies on black.
+        let block = |day: f32, night: f32| if dark { mix(black(), base, night) } else { shade(day, 0.) };
+        let (soft, soft_hover) = (block(0.15, 0.31), block(0.23, 0.39));
         let whole_hover = shade(0.34, 0.40);
-        // By day it is as dark as in the Calendar of a Mac.
-        let text = if dark { ink } else { mix(black(), base, 0.55) };
+        let text = if dark { ink } else { mix(black(), base, 0.5) };
+        let text_quiet = if dark { mix(soft, ink, 0.8) } else { mix(black(), base, 0.75) };
         Self {
             plain: base,
             on_plain: if contrast(white(), base) < 2. { on_solid } else { white() },
             solid,
             on_solid,
-            soft: shade(0.17, 0.26),
-            soft_hover: shade(0.26, 0.36),
+            soft,
+            soft_hover,
             whole: shade(0.25, 0.30),
             whole_hover,
-            text: legible(text, whole_hover, READABLE),
+            text: legible(legible(text, whole_hover, READABLE), soft_hover, READABLE),
+            text_quiet: legible(text_quiet, soft_hover, READABLE),
         }
     }
 
@@ -95,16 +100,18 @@ impl Tint {
         let (solid, whole_hover) = (paler(self.solid), paler(self.whole_hover));
         let text = mix(self.text, under, 0.42);
         let on_solid = legible(text, solid, READABLE);
+        let soft_hover = paler(self.soft_hover);
         Self {
             plain: paler(self.plain),
             on_plain: self.on_plain,
             solid,
             on_solid,
             soft: mix(self.soft, under, 0.45),
-            soft_hover: paler(self.soft_hover),
+            soft_hover,
             whole: mix(self.whole, under, 0.45),
             whole_hover,
-            text: legible(text, whole_hover, READABLE),
+            text: legible(legible(text, whole_hover, READABLE), soft_hover, READABLE),
+            text_quiet: legible(mix(self.text_quiet, under, 0.42), soft_hover, READABLE),
         }
     }
 }
@@ -162,6 +169,8 @@ mod tests {
                         (tint.text, tint.soft_hover),
                         (tint.text, tint.whole),
                         (tint.text, tint.whole_hover),
+                        (tint.text_quiet, tint.soft),
+                        (tint.text_quiet, tint.soft_hover),
                     ] {
                         let is = contrast(text, ground);
                         assert!(is >= 4.4, "{color} {when} dark={dark}: {is}");

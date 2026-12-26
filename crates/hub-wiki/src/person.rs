@@ -60,6 +60,17 @@ impl Wiki {
             return Err(refused("The page is too long. Split it into several pages that link to each other"));
         }
         let about = change.about.split_whitespace().collect::<Vec<_>>().join(" ");
+        let shown: HashSet<String> = match change.id {
+            Some(page) => self.lines_of(page, Some(change.version as i32)).await?,
+            None => Vec::new(),
+        }
+        .into_iter()
+        .map(|line| line.text)
+        .collect();
+        // What was there before stays, also if it has stopped working since.
+        let new: Vec<&str> =
+            after.iter().map(|line| line.text.as_str()).filter(|line| !shown.contains(*line)).collect();
+        self.can_show(&new, true).await?;
         let cover = Cover::new(&change.folder, &change.name).with(change.always, change.applies_to.as_ref());
         let (base, draft) = match change.id {
             Some(page) => {
@@ -175,7 +186,7 @@ impl Wiki {
         draft.cover_with(cover).await?;
         let private = wanted.lines.iter().any(|line| line.private);
         let says = format!("Restored version {version}");
-        draft.finish(self, Some(who), Why { says: &says, private, sources: &[] }).await?;
+        draft.finish(self, Some(who), Why { says: &says, private, ..Why::default() }).await?;
         self.page(page, None, Sight::All).await
     }
 
@@ -198,7 +209,7 @@ impl Wiki {
         line.against = line.against.filter(|against| *against != wrong.id);
         draft.add(right.place.clone(), line).await?;
         let private = right.private || wrong.private;
-        draft.finish(self, Some(who), Why { says: "Resolved a conflict", private, sources: &[] }).await?;
+        draft.finish(self, Some(who), Why { says: "Resolved a conflict", private, ..Why::default() }).await?;
         self.page(page, None, Sight::All).await
     }
 }

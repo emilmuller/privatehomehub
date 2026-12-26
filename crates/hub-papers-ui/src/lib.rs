@@ -12,5 +12,5 @@ pub use suggestions::{Resizes, Suggestions};
 use hub_ui::Icon;
 
 /// The tables on the hub that say what there is to see here.
-const TOPICS: &[&str] = &["papers", "paper_proposals"];
+const TOPICS: &[&str] = &["papers", "paper_proposals", "to_dos", "to_do_lists"];
 const LETTER: Icon = Icon::Named("mail-open");

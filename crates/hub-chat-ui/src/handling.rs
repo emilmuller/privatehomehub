@@ -11,26 +11,30 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, Div, Entity, Focusable, Hsla, SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, HomeAssistant, Loaded, failure, gone, online, open_thing_from_afar, words::ago};
+use hub_app::{
+    Account, Loaded, failure, gone, online, open_thing_from_afar,
+    words::{ago, capital, dollars},
+};
 use hub_client::{
     Error, Session,
     protocol::{
         Audience,
         ai::{
             AiEvent, ConversationState, Undone,
-            handling::{Handled, Handling, Outcome},
+            handling::{Handled, Handling, Outcome, Reading},
         },
         notices::Thing,
         wiki::{NewInstruction, Topic},
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Card, DetailRows, Icon, Kind, StyledText, go_on_with, on_off, progress_ring,
-    row, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, Icon, Kind, LineAbove, StyledText, edges, go_on_with,
+    progress_ring, row, section, smooth,
 };
+use hub_views::{conversation::made::name_of, tasks::changes};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, jobs::edges, made::name_of, model_input, page, tasks::words::changes};
+use crate::{assistant::Assistant, model_input, page};
 
 /// More of it only shows on request.
 const AT_FIRST: usize = 6;
@@ -44,22 +48,18 @@ enum Of {
     Thing(Thing),
 }
 
-/// What has to be different before the assistant can handle anything there, such as that it may read it.
-pub struct Needs {
-    /// For whoever is about to turn it on.
-    pub words: SharedString,
-    pub see_to: Rc<dyn Fn(&mut App) -> Task<Result<(), Error>>>,
-}
+/// Marks one of them as unread where it came in.
+type MarksUnread = Rc<dyn Fn(Uuid, &mut App) -> Task<Result<(), Error>>>;
 
 pub struct Arrivals {
     of: Of,
     /// What people call one thing that comes in there, such as `email`.
     noun: &'static str,
     all: Loaded<Handling>,
-    needs: Option<Needs>,
+    head: Option<AnyView>,
     /// Where people write down how they want it.
     instructions: Option<AnyView>,
-    is_turning: bool,
+    marks_unread: Option<MarksUnread>,
     /// The one that shows its details.
     opened: Option<Uuid>,
     shows_all: bool,
@@ -86,8 +86,9 @@ struct Said {
 }
 
 impl Arrivals {
-    pub fn at(topic: Topic, noun: &'static str, cx: &mut Context<Self>) -> Self {
-        Self::new(Of::Place(topic), noun, cx)
+    /// `head` is where people choose how much the assistant does there by itself.
+    pub fn at(topic: Topic, noun: &'static str, head: impl Into<AnyView>, cx: &mut Context<Self>) -> Self {
+        Self { head: Some(head.into()), ..Self::new(Of::Place(topic), noun, cx) }
     }
 
     pub fn about(thing: Thing, noun: &'static str, cx: &mut Context<Self>) -> Self {
@@ -106,9 +107,9 @@ impl Arrivals {
             of,
             noun,
             all: Loaded::Loading,
-            needs: None,
+            head: None,
             instructions: None,
-            is_turning: false,
+            marks_unread: None,
             opened: None,
             shows_all: false,
             instructing: None,
@@ -119,15 +120,16 @@ impl Arrivals {
         this
     }
 
-    /// Puts what the person wants between the switch and what came of it.
+    /// Puts what the person wants between how much it does and what came of it.
     pub fn set_instructions(&mut self, instructions: impl Into<AnyView>, cx: &mut Context<Self>) {
         self.instructions = Some(instructions.into());
         cx.notify();
     }
 
-    pub fn set_needs(&mut self, needs: Option<Needs>, cx: &mut Context<Self>) {
-        self.needs = needs;
-        cx.notify();
+    /// Lets people mark what the assistant has marked as read as unread again.
+    pub fn marks_unread(mut self, how: impl Fn(Uuid, &mut App) -> Task<Result<(), Error>> + 'static) -> Self {
+        self.marks_unread = Some(Rc::new(how));
+        self
     }
 
     pub fn is_on(&self) -> bool {
@@ -148,39 +150,6 @@ impl Arrivals {
                 Of::Thing(thing) => Ok(Handling { handled: ai.handled(&thing).await?, ..Handling::default() }),
             }
         });
-    }
-
-    fn turn(&mut self, is_on: bool, cx: &mut Context<Self>) {
-        let Of::Place(topic) = self.of.clone() else { return };
-        // It moves at once, and back if the hub could not do it.
-        if let Some(all) = self.all.ready_mut() {
-            (all.is_on, all.problem) = (is_on, None);
-        }
-        (self.is_turning, self.trouble) = (true, None);
-        let first = self.needs.as_ref().filter(|_| is_on).map(|needs| needs.see_to.clone()).map(|see_to| see_to(cx));
-        let ai = Account::session(cx).ai();
-        let turned = online(cx, async move {
-            if let Some(first) = first {
-                first.await?;
-            }
-            ai.turn_handling(&topic, is_on).await
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = turned.await;
-            this.update(cx, |this, cx| {
-                this.is_turning = false;
-                match answer {
-                    Ok(all) => this.all = Loaded::Ready(all),
-                    Err(error) => {
-                        this.trouble = Some(failure(&error, cx));
-                        this.load(cx);
-                    }
-                }
-                cx.notify();
-            })
-        })
-        .detach();
-        cx.notify();
     }
 
     fn undo(&mut self, chat: Uuid, cx: &mut Context<Self>) {
@@ -204,6 +173,26 @@ impl Arrivals {
                 }
                 cx.notify();
             })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Somebody would rather have read it themselves. The assistant learns from that.
+    fn mark_unread(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let Some(mark) = self.marks_unread.clone() else { return };
+        let one = self.all.ready_mut().and_then(|all| all.handled.iter_mut().find(|one| one.id == id));
+        one.into_iter().for_each(|one| one.reading = Reading::UnreadAgain);
+        self.trouble = None;
+        let answer = mark(id, cx);
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = answer.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.trouble = Some(failure(&error, cx));
+                    this.load(cx);
+                    cx.notify();
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -306,7 +295,9 @@ impl Arrivals {
 
     /// What can be done about it right away.
     fn deed(&self, one: &Handled, cx: &Context<Self>) -> Option<AnyElement> {
-        let run = one.run.as_ref()?;
+        let Some(run) = &one.run else {
+            return self.unread_button("unread", one, cx).map(|button| button.small().into_any_element());
+        };
         let (chat, number) = (run.conversation, run.conversation.as_u64_pair().1);
         if run.question.is_some() {
             let answer = Button::new(("answer", number), "Answer").small().on_click(move |_, _, cx| {
@@ -324,6 +315,17 @@ impl Arrivals {
         run.can_undo.then(|| undo.into_any_element())
     }
 
+    fn unread_button(&self, name: &'static str, one: &Handled, cx: &Context<Self>) -> Option<Button> {
+        let id = one.id;
+        let button = || {
+            Button::new((name, id.as_u64_pair().1), "Mark as unread").on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.mark_unread(id, cx);
+            }))
+        };
+        (one.reading == Reading::Marked && self.marks_unread.is_some()).then(button)
+    }
+
     /// The words for one of them, and below them what else there is to know at a glance.
     fn words(&self, one: &Handled, said: String, is_quiet: bool, cx: &App) -> Div {
         let style = cx.style();
@@ -331,11 +333,14 @@ impl Arrivals {
         let run = one.run.as_ref();
         let is_undone = run.is_some_and(|run| run.undone);
         let told = one.told.is_some() && run.is_some();
-        let more: Vec<String> =
-            [run.and_then(changes), told.then(|| "Notified you".to_owned()), is_undone.then(|| "Undone".to_owned())]
-                .into_iter()
-                .flatten()
-                .collect();
+        let reading = match one.reading {
+            Reading::Untouched => None,
+            Reading::Marked => Some("Marked as read".to_owned()),
+            Reading::UnreadAgain => Some(format!("Marked as unread. Similar {}s will stay unread.", self.noun)),
+        };
+        let told = told.then(|| "Notified you".to_owned());
+        let undone = is_undone.then(|| "Undone".to_owned());
+        let more: Vec<String> = [run.and_then(changes), told, undone, reading].into_iter().flatten().collect();
         let stayed = run.and_then(|run| self.stayed.get(&run.conversation)).cloned();
         div()
             .child(
@@ -376,8 +381,8 @@ impl Arrivals {
             .flex()
             .items_start()
             .gap(px(14.))
-            .px(px(16.))
-            .py(px(10.))
+            .px(CARD_EDGE)
+            .py(px(9.))
             .map(|this| edges(this, is_first, is_last && !is_open, &style))
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -388,7 +393,7 @@ impl Arrivals {
             .child(div().flex_1().min_w_0().child(head).child(self.words(one, words, is_quiet, cx)))
             .children(self.deed(one, cx).map(|deed| div().flex_none().self_center().child(deed)));
         div()
-            .when(!is_first, |this| this.border_t_1().border_color(c.divider))
+            .when(!is_first, |this| this.line_above(&style))
             .child(line)
             .child(smooth(("arrival-details", number)).children(is_open.then(|| self.details(one, cx))))
             .into_any_element()
@@ -476,62 +481,66 @@ impl Arrivals {
                 .on_click(cx.listener(move |this, _, window, cx| this.instruct(&one, window, cx)))
         });
         let instruction = instructing.map(|instructing| self.instruction(number, instructing, cx));
-        let buttons =
-            div().flex().flex_wrap().gap(px(8.)).child(open).children(chat).children(instruct).children(input);
+        // Where it is not in the line already.
+        let unread = one.run.as_ref().and_then(|_| self.unread_button("unread-details", one, cx));
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(open)
+            .children(chat)
+            .children(unread)
+            .children(instruct)
+            .children(input);
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .pt(px(8.))
-            .pl(px(50.))
-            .pr(px(16.))
-            .pb(px(16.))
+            .pl(CARD_EDGE + px(34.))
+            .pr(CARD_EDGE)
+            .pb(px(14.))
             .child(rows)
             .child(buttons)
-            .child(smooth(("instruction", number)).children(instruction))
+            .child(smooth(("instruction", number)).in_gap(px(12.)).children(instruction))
             .into_any_element()
     }
 
-    /// The switch for the place, with what it means or what it has cost.
-    fn head(&self, all: &Handling, cx: &Context<Self>) -> Div {
-        let style = cx.style();
-        let c = &style.colors;
+    /// Why it has stopped by itself.
+    fn problem(&self, all: &Handling, cx: &Context<Self>) -> Option<Div> {
+        let words = all.problem.clone()?;
+        let icon = Icon::Warning.size(px(20.)).text_color(cx.style().colors.waiting_text);
+        let title = format!("New {}s aren't handled automatically", self.noun);
+        Some(row(icon, title, words, Vec::new(), false, cx))
+    }
+
+    /// Who gets to read what comes in, where it goes for that and what it costs. None without an AI.
+    fn about_it(&self, all: &Handling) -> Option<Details> {
         let noun = self.noun;
-        let words = match (&all.problem, all.is_on) {
-            (Some(problem), _) => problem.clone(),
-            (None, true) => {
-                let cost = match all.dollars {
-                    ..=0. => None,
-                    ..0.01 => Some("Less than $0.01 in the last 30 days".to_owned()),
-                    dollars => Some(format!("${dollars:.2} in the last 30 days")),
-                };
-                let begins = HomeAssistant::begins(cx);
-                let does = format!("{begins} reads each new {noun} and notifies you only when it matters.");
-                [Some(does), cost].into_iter().flatten().collect::<Vec<_>>().join(" ")
-            }
-            (None, false) => {
-                let does = format!(
-                    "{} reads each new {noun}, does what needs to be done and notifies you only when it matters. It always \
-                     asks before it sends or shares something.",
-                    HomeAssistant::begins(cx)
-                );
-                [Some(does), self.needs.as_ref().map(|needs| needs.words.to_string())]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" ")
+        let (decides, works) = (all.models.first()?, all.models.last()?);
+        let models = match decides == works {
+            true => vec![name_of(decides)],
+            false => {
+                vec![format!("{} decides what to do", name_of(decides)), format!("{} does the work", name_of(works))]
             }
         };
-        let icon = match all.problem {
-            Some(_) => Icon::Warning.size(px(20.)).text_color(c.waiting_text).into_any_element(),
-            None => AssistantIcon::new("handling", px(20.)).working(self.is_turning).into_any_element(),
-        };
-        let name = format!("Handle new {noun}s automatically");
-        let this = cx.weak_entity();
-        let turn = on_off("handle", name.clone(), all.is_on, cx, move |on, _, cx| {
-            let _ = this.update(cx, |this, cx| this.turn(on, cx));
-        });
-        row(icon, name, words, vec![turn.into_any_element()], true, cx)
+        let mut sent = vec![(decides, format!("each new {noun} and your instructions"))];
+        if works.provider != decides.provider {
+            sent.push((works, format!("each {noun} with something to do")));
+        }
+        let sent = sent.into_iter().filter(|(to, _)| !to.at_home).map(|(to, what)| format!("{}: {what}", to.provider));
+        let mut sent: Vec<_> = sent.collect();
+        if sent.is_empty() {
+            sent.push("Nothing leaves your home".into());
+        }
+        let cost = (all.dollars > 0.).then(|| capital(&format!("{} in the last 30 days", dollars(all.dollars))));
+        let rows = DetailRows::new()
+            .model(models)
+            .cost(cost)
+            .sent(sent)
+            .lines("Not read", [format!("Spam and suspicious {noun}s")])
+            .lines("Asks before", ["Sending, sharing or deleting something"]);
+        Some(Details::new("handling-details", rows))
     }
 
     fn place(&self, all: &Handling, cx: &Context<Self>) -> AnyElement {
@@ -539,7 +548,7 @@ impl Arrivals {
         let c = &style.colors;
         // Each part of it is a card with its name above, so that nobody has to look for where one ends.
         let part = |name: &'static str, card: AnyElement| {
-            div().pt(px(20.)).child(div().pb(px(8.)).text_strong(&style).child(name)).child(card).into_any_element()
+            div().pt(px(8.)).child(section(name, "", cx).child(card)).into_any_element()
         };
         let instructions = self
             .instructions
@@ -547,7 +556,7 @@ impl Arrivals {
             .filter(|_| all.is_on)
             .map(|instructions| part("Instructions", instructions.into_any_element()));
         let trouble = self.trouble.clone().map(|words| {
-            div().px(px(16.)).pb(px(12.)).text_caption(&style).text_color(c.critical).child(words).into_any_element()
+            div().px(CARD_EDGE).pb(px(10.)).text_caption(&style).text_color(c.critical).child(words).into_any_element()
         });
         let shown = if self.shows_all { all.handled.len() } else { AT_FIRST };
         let has_more = all.handled.len() > shown;
@@ -559,18 +568,25 @@ impl Arrivals {
                 this.shows_all = true;
                 cx.notify();
             }));
-            div().flex().px(px(16.)).py(px(12.)).border_t_1().border_color(c.divider).child(more)
+            div().flex().px(CARD_EDGE).py(px(10.)).line_above(&style).child(more)
         });
         let nothing = (all.is_on && all.handled.is_empty()).then(|| {
             let words = format!("New {}s and what the assistant did with them appear here.", self.noun);
-            div().px(px(16.)).py(px(16.)).text_note(&style).child(words)
+            div().px(CARD_EDGE).py(px(12.)).text_note(&style).child(words)
         });
         let activity = (all.is_on || !all.handled.is_empty()).then(|| {
             let card = Card::new().flush().children(nothing).child(smooth("arrivals").children(rows)).children(more);
             part("Activity", card.into_any_element())
         });
         div()
-            .child(Card::new().flush().child(self.head(all, cx)).child(smooth("handling-trouble").children(trouble)))
+            .child(
+                Card::new()
+                    .flush()
+                    .children(self.head.clone())
+                    .children(self.problem(all, cx))
+                    .child(smooth("handling-trouble").children(trouble))
+                    .children(self.about_it(all)),
+            )
             .child(smooth("handling-instructions").children(instructions))
             .children(activity)
             .into_any_element()

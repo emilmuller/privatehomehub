@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{Failure, Job, Output, Work};
+use super::{Done, Failure, Job, Output, Work};
 use crate::chat;
 
 const LONGEST: Duration = Duration::from_secs(5 * 60);
@@ -41,12 +41,13 @@ impl Job for RunScript {
     const NAME: &'static str = "run_script";
     const ABOUT: &'static str = "Runs JavaScript that can call your other tools, for calculations, for many calls at \
         once, and to work through big results without reading them yourself. Call a tool with \
-        `hub.query({database: \"home\", sql: \"...\"})`. It returns the text of the result, and throws if it fails. The \
-        rows of a query are one JSON object per line, `hub.rows(database, sql)` returns them as objects. \
-        `hub.ask_each({question: \"What is this email about?\", answers: [\"news\", \"receipt\", \"personal\"], things: \
-        [text, …]})` has a small model read hundreds of texts and returns a list with the answer for each, or null where \
-        there is none. Use it to sort, pick or judge many things that no word or number tells apart. Leave out answers for a \
-        few free words. Has no network, files or modules. Return a value or use console.log to see something.";
+        `hub.query({database: \"home\", sql: \"...\"})` or `hub.open({what: [\"...\"]})`. It returns the text of the \
+        result at once, not a promise, and throws if it fails. The rows of a query are one JSON object per line, \
+        `hub.rows(database, sql)` returns them as objects. `hub.ask_each({question: \"What is this email about?\", \
+        answers: [\"news\", \"receipt\", \"personal\"], things: [text, …]})` has a small model read hundreds of texts and \
+        returns a list with the answer for each, or null where there is none. Use it to sort, pick or judge many things \
+        that no word or number tells apart. Leave out answers for a few free words. A script reaches files and the web \
+        only through your tools. Return a value or use console.log to see something.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
@@ -95,16 +96,21 @@ fn call<'a>(
         if name == ASK_EACH {
             return ask_each(work, input).await;
         }
-        let tool = super::find(name)
-            .filter(|tool| super::is_offered(*tool, &work.account, &work.talk) && tool.name() != RunScript::NAME)
+        let tool = super::find(&work.account, name)
+            .filter(|tool| super::is_offered(&**tool, &work.account, &work.talk) && tool.name() != RunScript::NAME)
             .ok_or_else(|| Failure(format!("There is no tool called {name}")))?;
-        if super::missing_permission(tool, work, input).await?.is_some() {
+        if super::missing_permission(&*tool, work, input).await?.is_some() {
             return Err(Failure(format!(
                 "{name} needs permission for this, so call it directly instead of in a script"
             )));
         }
-        super::refused(tool, work, input)?;
-        super::run(tool, work, input).await
+        super::refused(&*tool, work, input)?;
+        match super::run(&*tool, work, input).await? {
+            Done::Said(text) => Ok(text),
+            Done::Waits(_) => Err(Failure(format!(
+                "{name} needs something from the person first, so call it directly instead of in a script"
+            ))),
+        }
     })
 }
 
@@ -166,9 +172,8 @@ async fn ask_each(work: &Work, input: &Value) -> Result<String, Failure> {
         let question = format!("The question: {question}\n{only}\n\n<texts>\n{}\n</texts>", texts.join("\n\n"));
         let answers = &answers;
         async move {
-            let occasion = work.account.part_of(&work.talk.shown, "Asked the same question about many things");
-            let job = "the same question about many things";
-            let said = chat::ask_small(&work.account, job, &occasion, EACH, question).await?;
+            let (job, title) = ("the same question about many things", "Asked the same question about many things");
+            let said = chat::ask_beside(&work.account, &work.talk.shown, job, title, EACH, question).await?;
             anyhow::Ok(read(&said, part.len(), answers))
         }
     };

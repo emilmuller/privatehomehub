@@ -216,6 +216,8 @@ enum GapLayout {
 pub(crate) struct Splice {
     previous: usize,
     entity_updates: u64,
+    /// The same for globals: what changed before it was found out which nested views have to be built again.
+    global_changes: u64,
     kept_states: Rc<[StateRead]>,
     reads: Option<StateReadSpan>,
     gaps: Vec<Gap>,
@@ -331,7 +333,9 @@ impl Window {
     /// Lays out the view `id`, dirty only because views nested in it are, as
     /// it was laid out last frame, with those views built again at their own
     /// nodes, if it can be: nothing it read itself changed, it is hovered as
-    /// it was, and the nested views ask for the layout they had.
+    /// it was, and the nested views ask for the layout they had. A cached view
+    /// under a layout root of its own is built again at the bounds it had, as
+    /// in [`Window::splice_cached`].
     pub(crate) fn splice_layout(&mut self, id: &GlobalElementId, cx: &mut App) -> Option<Splice> {
         if self.refreshing
             || crate::fast::a11y::stale(&self.a11y)
@@ -358,6 +362,11 @@ impl Window {
             || offset_read_changed(self, &record.own_dependencies)
             || !self.hovers_unchanged(&record.own_hovers)
         {
+            #[cfg(feature = "profiler")]
+            crate::fast::why::note_around(id, || {
+                cx.first_changed(&record.own_dependencies, self.inside_notified_view())
+                    .unwrap_or_else(|| "what is around it changed, or the pointer moved".into())
+            });
             return None;
         }
 
@@ -377,16 +386,29 @@ impl Window {
                 // places a separate layout root, rebuilding a gap under it
                 // would leave its new measurements outside the layout pass.
                 // Fall back before claiming nodes or building any gaps so
-                // the ancestor can lay out and place that root itself.
-                if !self
+                // the ancestor can lay out and place that root itself. A
+                // cached view asks for nothing there but the bounds its style
+                // gives it, which it has as long as the ancestor's own nodes
+                // hold, so it is built where it was.
+                let is_reached = self
                     .layout_engine
                     .as_ref()
                     .unwrap()
-                    .layout_reaches(layout.root, nested.layout.as_ref().unwrap().root)
-                {
+                    .layout_reaches(layout.root, nested.layout.as_ref().unwrap().root);
+                let is_cached = || {
+                    let rebuild = nested.rebuild.as_ref();
+                    rebuild.is_some_and(|rebuild| rebuild.is_cached())
+                };
+                if !is_reached && !is_cached() {
+                    #[cfg(feature = "profiler")]
+                    crate::fast::why::note_around(id, || {
+                        let name = nested.rebuild.as_ref().map(|it| it.view.view_type_name);
+                        let name = name.unwrap_or("a view");
+                        format!("{name} in it changed, has no fixed place and is laid out apart")
+                    });
                     return None;
                 }
-                gaps.push(index);
+                gaps.push((index, is_reached));
             }
             index += nested.nested + 1;
         }
@@ -394,35 +416,35 @@ impl Window {
             return None;
         }
 
-        if self.deferred_beside_gaps_changed(previous, &gaps) {
+        let indices: SmallVec<[usize; 4]> = gaps.iter().map(|&(gap, _)| gap).collect();
+        if self.deferred_beside_gaps_changed(previous, &indices) {
             return None;
         }
 
         let kept_states = cx.states_outside_gaps(
             &record.dependencies.states,
-            gaps.iter().map(|&gap| &records[gap].dependencies),
+            indices.iter().map(|&gap| &records[gap].dependencies),
         )?;
-        let offset_readers = self.copied_offset_readers(previous, gaps.iter().copied());
+        let offset_readers = self.copied_offset_readers(previous, indices.iter().copied());
+        // What a gap built where it was asked for stays, because it doesn't
+        // ask again.
+        let laid_out_again = gaps
+            .iter()
+            .filter(|&&(_, is_reached)| is_reached)
+            .map(|&(gap, _)| records[gap].layout.as_ref().unwrap());
         let mut kept = kept_keys(
             &layout.keys,
-            gaps.iter()
-                .map(|&gap| records[gap].layout.as_ref().unwrap().keys.as_slice()),
+            laid_out_again.clone().map(|layout| layout.keys.as_slice()),
             &mut self.retained_state.splice_keys,
         );
         let mut element_states = kept_element_states(
             &layout.element_states,
-            gaps.iter().map(|&gap| {
-                records[gap]
-                    .layout
-                    .as_ref()
-                    .unwrap()
-                    .element_states
-                    .as_slice()
-            }),
+            laid_out_again.map(|layout| layout.element_states.as_slice()),
         );
         // Capture before rebuilding gaps; changes made while they render must
         // still invalidate the ancestor's aggregate on the next frame.
         let entity_updates = cx.entities.access_log.update_generation();
+        let global_changes = cx.global_generation();
         let writes_before = cx.entities.write_generation();
         let previous_layout = layout.clone();
         let engine = self.layout_engine.as_mut().unwrap();
@@ -439,8 +461,13 @@ impl Window {
         let mut unchanged = true;
         let mut rebuild_ancestor = false;
         let start = cx.state_read_position();
-        for &gap in &gaps {
-            let Some((gap, gap_layout)) = self.lay_out_gap(gap, cx) else {
+        for &(gap, is_reached) in &gaps {
+            let laid_out = if is_reached {
+                self.lay_out_gap(gap, cx)
+            } else {
+                self.cached_gap(gap, cx).map(|gap| (gap, GapLayout::Unchanged))
+            };
+            let Some((gap, gap_layout)) = laid_out else {
                 rebuild_ancestor = true;
                 break;
             };
@@ -461,6 +488,8 @@ impl Window {
             }
         }
         if rebuild_ancestor || self.fonts_stale() {
+            #[cfg(feature = "profiler")]
+            crate::fast::why::note_around(id, || "something in it is laid out in another way".into());
             // The view around them is built after all; the views built so
             // far are taken over by their elements there, not built twice.
             self.layout_engine.as_mut().unwrap().release_kept(&kept);
@@ -508,6 +537,7 @@ impl Window {
         Some(Splice {
             previous,
             entity_updates,
+            global_changes,
             kept_states,
             reads: cx.state_reads_since(start),
             gaps: built,
@@ -584,6 +614,7 @@ impl Window {
         }
 
         let entity_updates = cx.entities.access_log.update_generation();
+        let global_changes = cx.global_generation();
         let kept_states = cx.states_outside_gaps(
             &record.dependencies.states,
             gaps.iter().map(|&gap| &records[gap].dependencies),
@@ -602,6 +633,7 @@ impl Window {
         Some(Splice {
             previous,
             entity_updates,
+            global_changes,
             kept_states,
             reads: cx.state_reads_since(start),
             gaps,
@@ -863,9 +895,10 @@ impl Window {
     }
 
     /// Keeps views built for a splice that did not happen, for their elements
-    /// to take over. See [`Window::take_prebuilt`].
+    /// to take over. See [`Window::take_prebuilt`]. Those that would have been
+    /// built where they were have not been built yet.
     fn stash_gaps(&mut self, gaps: Vec<Gap>) {
-        for gap in gaps {
+        for gap in gaps.into_iter().filter(|gap| gap.bounds.is_none()) {
             self.retained_state.prebuilt.insert(
                 gap.global_id,
                 PrebuiltGap {
@@ -911,7 +944,7 @@ impl Window {
     }
 
     fn stash_unpainted_layout_gaps(&mut self, mut gaps: Vec<Gap>) {
-        gaps.retain(|gap| gap.bounds.is_none() && gap.prepainted.is_none());
+        gaps.retain(|gap| gap.prepainted.is_none());
         self.stash_gaps(gaps);
     }
 
@@ -1042,6 +1075,7 @@ impl Window {
             offset_readers,
             layout,
             entity_updates,
+            global_changes,
             layout_writes,
             ..
         } = splice;
@@ -1194,6 +1228,7 @@ impl Window {
         dependencies.states = kept_states;
         // Advance only the aggregate; each view keeps its own read checkpoint.
         dependencies.updates = entity_updates;
+        dependencies.generation = global_changes;
         for gap in &gaps {
             let gap_id = &self.rendered_frame.retained.records[gap.record].id;
             if let Some(&gap_index) = target.by_id.get(gap_id) {

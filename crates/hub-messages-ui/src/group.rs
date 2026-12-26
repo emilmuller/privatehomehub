@@ -14,24 +14,24 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, Circles, GroupPicture, GroupPictures, GroupWays, HomePeople, OnMade, add_group_with, failure, online,
-    words::{ago, listed},
+    words::{ago, listed_in_short},
 };
 use hub_client::{
     messenger::{Address, ChatView, Emblem, MemberRole, View, Wish},
     protocol::{Circle, chats::Contact},
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, Field, Icon, Kind, Notice, StyledText, Tile, Tone, close_dialog, dialog_buttons,
-    dialog_content, open_dialog, smooth,
+    ActiveStyle, Asked, Button, CARD_EDGE, Card, Field, FormGroup, Icon, Notice, StyledText, Tile, Tone, close_dialog,
+    dialog_buttons, dialog_content, open_dialog, smooth,
 };
+use hub_views::chat::{first_name, in_short};
 use uuid::Uuid;
 
 use crate::{
     chats::Chats,
     emblem::{EmblemChoice, choose_emblem, save_emblem},
     page::open_apart,
-    rows::{first_name, in_short},
-    start::{NOT_YET, WhichAis, person, to_choose, toggle},
+    start::{HowMany, NOT_YET, WhichAis, nobody_else, person, to_choose, toggle},
 };
 
 /// How every other part of the app asks for this.
@@ -209,7 +209,7 @@ pub fn not_there(chat: &ChatView, cx: &App) -> Option<AnyElement> {
     let named = |people: &[Uuid]| {
         let names = people.iter().filter_map(|person| HomePeople::name(*person, cx));
         let names: Vec<String> = names.map(|name| first_name(name).to_owned()).collect();
-        (!names.is_empty()).then(|| short(&names))
+        (!names.is_empty()).then(|| listed_in_short(&names))
     };
     let missing = named(&group.missing).map(|names| {
         let is = if group.missing.len() == 1 { "is" } else { "are" };
@@ -347,7 +347,7 @@ impl GroupDialog {
         let contacts = &self.chats.read(cx).view().contacts;
         let guests = contacts.iter().filter(|contact| self.guests.contains(&contact.address));
         names.extend(guests.map(|contact| first_name(&contact.name).to_owned()));
-        self.suggested = if names.len() > 1 { short(&names).into() } else { SharedString::default() };
+        self.suggested = if names.len() > 1 { listed_in_short(&names).into() } else { SharedString::default() };
         let shown =
             if self.suggested.is_empty() { "Such as Parents or Football".into() } else { self.suggested.clone() };
         self.name.update(cx, |name, cx| name.set_placeholder(shown, window, cx));
@@ -455,7 +455,7 @@ impl GroupDialog {
     }
 
     /// Those at home, and then those of other homes.
-    fn people(&self, contacts: &[Contact], me: Option<Address>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn people(&self, contacts: &[Contact], me: Option<Address>, cx: &mut Context<Self>) -> Vec<FormGroup> {
         let mine = cx.global::<Account>().me.person.id;
         let here: Vec<_> = HomePeople::with_account(cx).iter().filter(|(id, _)| *id != mine).cloned().collect();
         let mut rows: Vec<_> = Vec::new();
@@ -463,12 +463,12 @@ impl GroupDialog {
             let known = contacts.iter().find(|contact| contact.person == Some(id));
             let note = known.is_some_and(|contact| contact.identity.is_none());
             let note = note.then(|| format!("{NOT_YET}. They join the chat when they do."));
-            let row = person(id, &name, Some(id), note.as_deref(), self.people.contains(&id), cx);
+            let row = person(id, &name, Some(id), note.as_deref(), self.people.contains(&id), HowMany::Several);
             let pick = cx.listener(move |this, _: &ClickEvent, window, cx| {
                 toggle(&mut this.people, id);
                 this.suggest(window, cx);
             });
-            rows.push(row.on_click(pick).into_any_element());
+            rows.push(row.on_click(pick));
         }
         let elsewhere = contacts.iter().filter(|contact| {
             !contact.is_ai() && contact.identity.is_some() && me.is_some_and(|me| me.home != contact.address.home)
@@ -477,23 +477,21 @@ impl GroupDialog {
             toggle(&mut this.guests, who);
             this.suggest(window, cx);
         };
-        rows.extend(to_choose(elsewhere, me, &self.guests, cx, pick));
-        rows
-    }
-}
-
-/// Such as “Emil, Anna and Leo”, or “Emil, Anna and 4 others”.
-fn short(names: &[String]) -> String {
-    match names {
-        [first, second, others @ ..] if names.len() > 4 => format!("{first}, {second} and {} others", others.len()),
-        _ => listed(names),
+        let elsewhere = to_choose(elsewhere, me, &self.guests, HowMany::Several, cx, pick);
+        let here = match rows.is_empty() {
+            true if elsewhere.is_empty() => Some(nobody_else(cx)),
+            true => None,
+            false if elsewhere.is_empty() => Some(FormGroup::new().children(rows)),
+            // Those of other homes stand under the name of theirs.
+            false => Some(FormGroup::new().title("At home").children(rows)),
+        };
+        here.into_iter().chain(elsewhere).collect()
     }
 }
 
 impl Render for GroupDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
         let me = self.chats.read(cx).me();
         let contacts = self.chats.read(cx).view().contacts.clone();
         let people = self.people(&contacts, me, cx);
@@ -518,18 +516,17 @@ impl Render for GroupDialog {
             "People from other homes are only in the chat. To share an album, folder or calendar with them, share it \
              with their home.",
         );
-        let quiet = |words: &'static str| div().text_caption(&style).text_color(c.text_secondary).child(words);
+        let quiet = |words: &'static str| div().px(CARD_EDGE).text_note(&style).child(words);
         let has_ai = contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some());
         let ais = me.filter(|_| is_new && has_ai);
         let ais = ais.map(|me| self.with_ai.draw(&contacts, me, &self.guests, |this: &mut Self| &mut this.with_ai, cx));
-        let nobody = people.is_empty().then(|| quiet("There's no one else at home yet. Invite people under People."));
         let content = div()
             .flex()
             .flex_col()
             .gap(px(18.))
             .child(emblem)
             .child(quiet(words))
-            .child(div().flex().flex_col().gap(px(2.)).children(people).children(nobody))
+            .children(people)
             .child(smooth("guests").in_gap(px(18.)).children(of_others.map(quiet)))
             .children(ais);
         let label = if is_new { "Create group" } else { "Save" };
@@ -538,7 +535,7 @@ impl Render for GroupDialog {
             .needs(self.missing(cx))
             .busy(self.is_saving)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let cancel = Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, words));
         div()
             .flex()
@@ -547,18 +544,5 @@ impl Render for GroupDialog {
             .child(dialog_content(content, window, cx))
             .child(smooth("trouble").in_gap(px(18.)).children(trouble))
             .child(dialog_buttons(save, cancel, None, cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_group_is_called_after_those_in_it() {
-        let names: Vec<String> = ["Emil", "Anna", "Leo", "Emma", "Rose"].map(str::to_owned).into();
-        assert_eq!(short(&names[..2]), "Emil and Anna");
-        assert_eq!(short(&names[..4]), "Emil, Anna, Leo and Emma");
-        assert_eq!(short(&names), "Emil, Anna and 3 others");
     }
 }

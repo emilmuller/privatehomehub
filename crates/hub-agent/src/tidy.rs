@@ -5,7 +5,7 @@
 //! not private does not become it. What was said to a model at home is only read by that model.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, hash_map::Entry::Vacant},
     sync::Arc,
     time::Duration,
 };
@@ -497,12 +497,19 @@ impl New {
         .bind(is_private)
         .fetch_all(&account.books.pool)
         .await?;
-        let at_home = |name: &Option<String>| name.clone().filter(|name| account.is_at_home(name));
-        self.model = rows.first().and_then(|(.., model, _, _)| at_home(model));
+        // An AI that was chosen for a website which somebody used there goes before the one of the conversation.
+        let mut at_home: HashMap<Uuid, Option<String>> = HashMap::new();
+        for (_, talk, _, model, ..) in &rows {
+            if let Vacant(place) = at_home.entry(*talk) {
+                let model = account.chosen_for_websites(*talk).await?.or_else(|| model.clone());
+                place.insert(model.filter(|name| account.is_at_home(name)));
+            }
+        }
+        self.model = rows.first().and_then(|(_, talk, ..)| at_home[talk].clone());
         let zone = account.zone().await?;
         let mut said = String::new();
-        for (entry, talk, title, model, at, body) in rows {
-            if at_home(&model) != self.model {
+        for (entry, talk, title, _, at, body) in rows {
+            if at_home[&talk] != self.model {
                 continue;
             }
             let (who, text) = match &body.0 {
@@ -629,6 +636,14 @@ async fn what_came_in(account: &Account, is_private: Option<bool>) -> anyhow::Re
     .bind(MOST_THINGS)
     .fetch_all(&account.books.pool)
     .await?;
+    // Somebody can have taken it back since.
+    let seen = account.still_sees(came.iter().map(|came| came.thing)).await;
+    let taken_back: Vec<i64> =
+        came.extract_if(.., |came| !seen.contains(&came.thing)).flat_map(|came| came.ids).collect();
+    sqlx::query("update happenings set tidied = true where id = any($1)")
+        .bind(taken_back)
+        .execute(&account.books.pool)
+        .await?;
     // What it has saved itself is no news to it.
     let things: Vec<Uuid> = came.iter().map(|came| came.thing).collect();
     if !things.is_empty() {

@@ -2,7 +2,7 @@
 
 use gpui_kit::component::{
     date_picker::{DatePickerEvent, DatePickerState},
-    input::{InputEvent, InputState, TextareaState},
+    input::{Input, InputEvent, InputState, TextareaState},
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, WeakEntity, Window, div, px};
@@ -15,9 +15,10 @@ use hub_client::protocol::{
 use hub_dates::read::read_event;
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, DateField, Icon, LongField, Notice, Picked, StyledText, Tone, close_dialog,
-    date_state, dialog_buttons, dialog_content, region, switch,
+    ActiveStyle, Button, Card, Choice, DateField, FormGroup, Icon, LongField, Notice, Picked, StyledText, Tone,
+    close_dialog, date_state, dialog_buttons, dialog_content, form_block, form_words, high, region, switch,
 };
+use hub_views::calendar::ahead::near;
 use jiff::{
     ZonedDateTime,
     civil::{Date, Time},
@@ -25,11 +26,23 @@ use jiff::{
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::live::Live;
+use crate::{
+    items::{LINE, LINE_TICK},
+    live::{Live, OnWidget},
+};
+
+/// Where a form is.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Place {
+    Page,
+    Dialog,
+    /// Only one line, see [`FormView::fits_in_a_line`].
+    Widget,
+}
 
 pub struct FormView {
     form: Form,
-    in_dialog: bool,
+    place: Place,
     fields: Vec<Entry>,
     page: WeakEntity<Live>,
     trouble: Option<SharedString>,
@@ -85,16 +98,10 @@ fn text_of(value: &Value) -> String {
 }
 
 impl FormView {
-    pub fn new(
-        form: Form,
-        in_dialog: bool,
-        page: WeakEntity<Live>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(form: Form, place: Place, page: WeakEntity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             form,
-            in_dialog,
+            place,
             fields: Vec::new(),
             page,
             trouble: None,
@@ -106,6 +113,15 @@ impl FormView {
         this.start(window, cx);
         this.saved = this.values(cx).ok();
         this
+    }
+
+    /// Whether the first field is all that somebody has to fill in, so that a widget can do without the others.
+    pub fn fits_in_a_line(form: &Form) -> bool {
+        let is_line = |field: &Field| matches!(field.kind, FieldKind::Text | FieldKind::Number | FieldKind::Time);
+        let can_wait = |field: &Field| {
+            field.optional || !field.value.is_null() || matches!(field.kind, FieldKind::Switch | FieldKind::People)
+        };
+        matches!(form.fields.as_slice(), [first, rest @ ..] if is_line(first) && rest.iter().all(can_wait))
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -186,7 +202,7 @@ impl FormView {
     }
 
     /// Whether nobody has typed anything since it started.
-    fn is_untouched(&self, cx: &App) -> bool {
+    pub fn is_untouched(&self, cx: &App) -> bool {
         self.form.fields.iter().zip(&self.fields).all(|(field, entry)| match entry {
             Entry::Line(input) if field.kind != FieldKind::Time => *input.read(cx).value() == *text_of(&field.value),
             Entry::Long(input) => *input.read(cx).value() == *text_of(&field.value),
@@ -352,7 +368,7 @@ impl FormView {
         }
         cx.notify();
         let values = match self.values(cx) {
-            Err(trouble) => return self.trouble = Some(trouble.into()),
+            Err(trouble) => return self.say_trouble(trouble.into(), cx),
             Ok(values) => values,
         };
         self.trouble = None;
@@ -365,13 +381,16 @@ impl FormView {
         match done {
             Act::Run { action, with, confirm: None, of, shares: None, at } => {
                 let doing = Doing { action, with, values, of, at };
-                if self.in_dialog { self.save(doing, window, cx) } else { self.add(doing, window, cx) }
+                match self.place {
+                    Place::Dialog => self.save(doing, window, cx),
+                    Place::Page | Place::Widget => self.add(doing, window, cx),
+                }
             }
             done => {
                 let tells = matches!(done, Act::Ask(_));
                 let values = if tells { self.in_words(values) } else { values };
                 let _ = self.page.update(cx, |page, cx| page.press(&done, values, window, cx));
-                if self.in_dialog {
+                if self.place == Place::Dialog {
                     close_dialog(window, cx);
                 } else if tells {
                     self.is_told = true;
@@ -379,6 +398,14 @@ impl FormView {
                     self.start_over(window, cx);
                 }
             }
+        }
+    }
+
+    fn say_trouble(&mut self, words: SharedString, cx: &mut Context<Self>) {
+        // In a widget there is no room for it below the field.
+        match self.place {
+            Place::Widget => _ = self.page.update(cx, |page, cx| page.say(words, Tone::Critical, cx)),
+            Place::Page | Place::Dialog => self.trouble = Some(words),
         }
     }
 
@@ -410,7 +437,11 @@ impl FormView {
 
     /// The next one can be typed right away. If the hub does not take this one, it comes back.
     fn add(&mut self, doing: Doing, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(answer) = self.page.update(cx, |page, cx| page.run(doing, cx)) else { return };
+        let answer = self.page.update(cx, |page, cx| {
+            page.adds();
+            page.run(doing, cx)
+        });
+        let Ok(answer) = answer else { return };
         let filled = self.start_over(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let outcome = answer.await;
@@ -422,7 +453,7 @@ impl FormView {
                         let _ = this.page.update(cx, |page, cx| page.say(words, Tone::Success, cx));
                     }
                     Err(trouble) => {
-                        this.trouble = Some(trouble.words);
+                        this.say_trouble(trouble.words, cx);
                         if this.fields.len() == filled.len() && this.is_untouched(cx) {
                             this.fields = filled;
                             if let Some(focus) = this.focus(cx) {
@@ -473,8 +504,12 @@ impl FormView {
                     cx.notify();
                 });
                 let people = names(label, options, move |at, window, cx| pick(&at, window, cx), cx);
-                let hint = field.placeholder.clone().map(|hint| div().text_caption(&style).child(hint));
-                div().flex().flex_col().gap(px(6.)).child(people).children(hint).into_any_element()
+                let Some(hint) = field.placeholder.clone() else { return people.into_any_element() };
+                if self.has_rows() {
+                    return div().w_full().child(people).child(form_words(hint, cx)).into_any_element();
+                }
+                let hint = div().text_caption(&style).child(hint);
+                div().flex().flex_col().gap(px(6.)).child(people).child(hint).into_any_element()
             }
             Entry::Repeat(repeat) => repeat.clone().into_any_element(),
             Entry::Choice(picked) => {
@@ -492,7 +527,11 @@ impl FormView {
                 let choice = Choice::new(("choice", index), options.collect(), picked)
                     .placeholder(hint)
                     .on_pick(move |index, window, cx| pick(&index, window, cx));
-                if label.is_empty() { choice.in_form() } else { choice.label(label.clone()) }.into_any_element()
+                match label.is_empty() {
+                    true if self.has_rows() => form_block().child(choice.in_form()).into_any_element(),
+                    true => choice.in_form().into_any_element(),
+                    false => choice.label(label.clone()).into_any_element(),
+                }
             }
             Entry::Switch(on) => {
                 let change = cx.listener(move |this, on: &bool, window, cx| {
@@ -500,15 +539,13 @@ impl FormView {
                     this.changed(window, cx);
                     cx.notify();
                 });
+                let change = move |on, window: &mut Window, cx: &mut App| change(&on, window, cx);
+                let shown = switch(("switch", index), label.clone(), *on, cx, change);
+                if self.has_rows() {
+                    return shown.into_any_element();
+                }
                 let height = style.metrics.control_height + px(8.);
-                div()
-                    .flex()
-                    .items_center()
-                    .h(height)
-                    .child(switch(("switch", index), label.clone(), *on, cx, move |on, window, cx| {
-                        change(&on, window, cx)
-                    }))
-                    .into_any_element()
+                div().flex().items_center().h(height).child(shown).into_any_element()
             }
         }
     }
@@ -518,7 +555,14 @@ impl FormView {
         let is_plain = self.form.fields.iter().skip(1).all(|field| field.label.is_empty());
         let is_small = |entry: &Entry| matches!(entry, Entry::Choice(_) | Entry::Date(_) | Entry::Repeat(_));
         let kinds = matches!(self.fields.as_slice(), [Entry::Line(_), rest @ ..] if rest.iter().all(is_small));
-        !self.in_dialog && self.form.title.is_none() && is_plain && kinds
+        self.place != Place::Dialog && self.form.title.is_none() && is_plain && kinds
+    }
+
+    /// Whether the fields are rows below each other, as in the settings. A few beside each other are for adding something.
+    fn has_rows(&self) -> bool {
+        !self.is_quick()
+            && self.fields.len() > 1
+            && (self.place == Place::Dialog || self.form.live || self.fields.len() > 3)
     }
 
     /// Which field this is, if it reads what it says.
@@ -529,7 +573,7 @@ impl FormView {
 
     fn button(&self, cx: &mut Context<Self>) -> Button {
         let words = self.form.button.clone().unwrap_or_else(|| {
-            if self.in_dialog {
+            if self.place == Place::Dialog {
                 "Save"
             } else if matches!(self.form.done, Act::Ask(_)) {
                 "Send"
@@ -547,10 +591,17 @@ impl FormView {
 }
 
 fn entry(field: &Field, window: &mut Window, cx: &mut Context<FormView>) -> Entry {
-    let hint = field.placeholder.clone().unwrap_or_default();
+    let hint = field.placeholder.clone().unwrap_or_else(|| {
+        let words = match field.optional {
+            _ if field.label.is_empty() => "",
+            true => "Optional",
+            false => "Required",
+        };
+        words.into()
+    });
     match field.kind {
         FieldKind::Text | FieldKind::Number | FieldKind::Time => {
-            let hint = if hint.is_empty() && field.kind == FieldKind::Time { "18:30".into() } else { hint };
+            let hint = if field.placeholder.is_none() && field.kind == FieldKind::Time { "18:30".into() } else { hint };
             let mut value = text_of(&field.value);
             if field.kind == FieldKind::Time {
                 // The database adds seconds, which nobody wants to see.
@@ -673,14 +724,73 @@ fn read_time(text: &str) -> Option<Time> {
     Time::new(hours.trim().parse().ok()?, minutes.trim().parse().ok()?, 0, 0).ok()
 }
 
+impl FormView {
+    /// The first field, as the last row of a list, with what it understood at the end.
+    fn in_a_line(&self, cx: &App) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let (Some(field), Some(Entry::Line(input))) = (self.form.fields.first(), self.fields.first()) else {
+            return div().into_any_element();
+        };
+        let label = if field.label.is_empty() { &field.placeholder.clone().unwrap_or_default() } else { &field.label };
+        let input = Input::new(input)
+            .appearance(false)
+            .bordered(false)
+            .focus_bordered(false)
+            .aria_label(label.clone())
+            .px(px(0.))
+            .py(px(0.))
+            .text_color(c.text)
+            .letters(style.metrics.body);
+        let page = self.page.upgrade();
+        let is_narrow = page.is_some_and(|page| page.read(cx).widget().is_some_and(OnWidget::is_narrow));
+        let when = self.understood.as_ref().map(|known| {
+            let repeats = known.repeat.as_ref().map(|_| Icon::Repeat.size(px(12.)).text_color(c.accent_text));
+            let day = near(known.day, ZonedDateTime::now().date());
+            // Next to a word, there would be no room left for what somebody types.
+            let words = match is_narrow {
+                true => {
+                    repeats.is_none().then(|| Icon::Calendar.size(px(13.)).text_color(c.accent_text).into_any_element())
+                }
+                false => Some(div().text_caption(&style).text_color(c.accent_text).child(day).into_any_element()),
+            };
+            div().flex().flex_none().items_center().gap(px(4.)).children(repeats).children(words)
+        });
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(high(LINE))
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .size(LINE_TICK)
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::Add.size(px(15.)).text_color(c.text_tertiary)),
+            )
+            .child(div().flex_1().min_w_0().child(input))
+            .children(when)
+            .into_any_element()
+    }
+}
+
 impl Render for FormView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.place == Place::Widget {
+            return self.in_a_line(cx);
+        }
         let style = cx.style();
         let fields: Vec<AnyElement> = (0..self.fields.len()).map(|index| self.field(index, cx)).collect();
         let trouble = self.trouble.clone().map(|trouble| Notice::new(Tone::Caution, trouble));
         let shares = self.shares(cx);
-        if self.in_dialog {
-            let content = div().flex().flex_col().gap(px(16.)).py(px(4.)).children(fields);
+        if self.place == Place::Dialog {
+            let content = match self.has_rows() {
+                true => FormGroup::new().children(fields).into_any_element(),
+                false => div().py(px(4.)).children(fields).into_any_element(),
+            };
             return div()
                 .flex()
                 .flex_col()
@@ -733,6 +843,21 @@ impl Render for FormView {
                 .children(repeats)
                 .children(shares)
                 .children(trouble)
+                .into_any_element();
+        }
+        if self.has_rows() {
+            let title = self.form.title.clone();
+            let rows = FormGroup::new().children(fields).when_some(title, |this, title| this.title(title));
+            let button = (!self.form.live).then(|| div().flex().justify_end().child(self.button(cx)));
+            return div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap(px(10.))
+                .child(rows)
+                .children(shares)
+                .children(trouble)
+                .children(button)
                 .into_any_element();
         }
         if self.form.live {

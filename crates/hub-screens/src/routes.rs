@@ -1,18 +1,22 @@
 use axum::{
     Json, Router,
     extract::{FromRef, Path, Query, State},
-    http::StatusCode,
+    http::{
+        StatusCode,
+        header::{CACHE_CONTROL, CONTENT_TYPE},
+    },
+    response::IntoResponse,
     routing::{get, post},
 };
 use hub_protocol::{
     customize::{ArrangedPage, Arrangement, Customization, Customize},
-    screens::{Glances, Look, Screen, Touch},
+    screens::{Glances, Look, Screen, Touch, Widget},
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{Maker, Screens};
+use crate::{Maker, ScreenError, Screens};
 
 /// What the routes work with.
 #[derive(Clone, FromRef)]
@@ -25,8 +29,10 @@ pub fn router(gate: Gate, screens: Screens) -> Router {
     Router::new()
         .route("/screens", get(list))
         .route("/screens/glances", get(glances))
+        .route("/screens/widgets", get(widgets))
         .route("/screens/showing/{thing}", get(showing))
         .route("/screens/{id}", post(touch).delete(remove))
+        .route("/libraries/{bundle}/{file}", get(library))
         .route("/arrangement", get(arrangement))
         .route("/arrangement/pages", get(pages))
         .route("/customizations", get(customizations).post(customize))
@@ -48,6 +54,18 @@ async fn showing(
     Ok(Json(screens.showing((&who).into(), thing).await?))
 }
 
+/// A file that a program on the device imports. It never changes, because its address says what is in it.
+async fn library(
+    State(screens): State<Screens>,
+    _: SignedIn,
+    Path((bundle, file)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    let file = screens.libraries.file(&bundle, &file).await.map_err(ScreenError::from)?;
+    let headers =
+        [(CONTENT_TYPE, "text/javascript; charset=utf-8"), (CACHE_CONTROL, "private, max-age=31536000, immutable")];
+    Ok((headers, file.ok_or(ScreenError::NotFound)?))
+}
+
 #[derive(Deserialize)]
 struct Here {
     time_zone: Option<String>,
@@ -59,6 +77,14 @@ async fn glances(
     Query(here): Query<Here>,
 ) -> Result<Json<Glances>, ApiError> {
     Ok(Json(screens.glances((&who).into(), here.time_zone.as_deref()).await?))
+}
+
+async fn widgets(
+    State(screens): State<Screens>,
+    who: SignedIn,
+    Query(here): Query<Here>,
+) -> Result<Json<Vec<Widget>>, ApiError> {
+    Ok(Json(screens.widgets((&who).into(), here.time_zone.as_deref()).await?))
 }
 
 async fn touch(

@@ -10,7 +10,7 @@ use hub_protocol::{
     calendar::When,
     mail::{
         self, AnswerInvitation, Change, ChangeThreads, Changed, Draft, DraftState, FindThreads, Invitation,
-        InvitationState, MailAccess, News, Party, Place, Reminder, SendDraft, TellGuests, ThreadLine,
+        InvitationState, News, Party, Place, Reminder, SendDraft, TellGuests, ThreadLine,
     },
     notices::{Does, NOTICES, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
@@ -301,7 +301,12 @@ fn notices(
 }
 
 /// One notice instead of too many. `each` has one for every line.
-fn pile(lines: &[&ThreadLine], each: Vec<Notice>, say: &str, whose: &str, mine: &[String]) -> Vec<Notice> {
+fn pile(
+    lines: &[&ThreadLine],
+    each: Vec<Notice>,
+    (place, say, whose): (&str, &str, &str),
+    mine: &[String],
+) -> Vec<Notice> {
     if each.len() <= MOST {
         return each;
     }
@@ -318,6 +323,7 @@ fn pile(lines: &[&ThreadLine], each: Vec<Notice>, say: &str, whose: &str, mine: 
         title: format!("{} emails {say}", each.len()),
         text: format!("{whose} {}{more}", names.join(", ")),
         presses: vec![],
+        about: Some(Thing::new(ThingKind::MailList, place)),
         ..each[0].clone()
     }]
 }
@@ -326,7 +332,7 @@ fn waits(lines: &[ThreadLine], mine: &[String], asked: &Asked) -> Vec<Notice> {
     let oldest = asked.hours_ahead(-24 * PATIENCE);
     let lines: Vec<&ThreadLine> = lines.iter().filter(|line| line.at > oldest).collect();
     let each = lines.iter().map(|line| notice(line, mine)).collect();
-    pile(&lines, each, "need your reply", "From", mine)
+    pile(&lines, each, ("to_answer", "need your reply", "From"), mine)
 }
 
 fn unanswered_ones(lines: &[ThreadLine], mine: &[String], asked: &Asked) -> Vec<Notice> {
@@ -334,7 +340,7 @@ fn unanswered_ones(lines: &[ThreadLine], mine: &[String], asked: &Asked) -> Vec<
     let due = |line: &&ThreadLine| line.reminder.as_ref().is_some_and(|one| one.is_due && one.at > oldest);
     let lines: Vec<&ThreadLine> = lines.iter().filter(due).collect();
     let each = lines.iter().filter_map(|line| Some(unanswered(line, line.reminder.as_ref()?, mine, asked))).collect();
-    pile(&lines, each, "have no reply yet", "To", mine)
+    pile(&lines, each, ("awaiting", "have no reply yet", "To"), mine)
 }
 
 impl Mail {
@@ -408,7 +414,7 @@ impl Lookout for Mail {
             // The assistant reads the overview as well.
             let is_closed = |line: &ThreadLine| {
                 let its = mailboxes.iter().find(|mailbox| mailbox.id == line.mailbox);
-                its.is_none_or(|mailbox| mailbox.details.access == MailAccess::Off)
+                its.is_none_or(|mailbox| !mailbox.details.assistant)
             };
             let open = |lines: Vec<ThreadLine>| lines.into_iter().filter(|line| !is_closed(line)).collect::<Vec<_>>();
             let (to_do, waiting) = (open(to_do), open(waiting));
@@ -496,6 +502,7 @@ mod tests {
             reminder: None,
             mails: 2,
             unread: false,
+            read_by_assistant: false,
             flagged: false,
             has_files: false,
             beginning: String::new(),

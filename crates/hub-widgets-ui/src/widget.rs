@@ -28,13 +28,14 @@ pub struct Shown {
 
 impl Shown {
     pub fn open(placed: Placed, spot: Spot, widgets: WeakEntity<Widgets>, cx: &mut App) -> anyhow::Result<Self> {
+        let id = placed.id;
         let inside = cx.new(|cx| Inside::new(placed, widgets.clone(), cx));
         let window = OnDesktop::open(spot, TILE_RADIUS, cx, {
             let inside = inside.clone();
             move |_, _| inside
         })?;
         let shown = Self { window, inside };
-        shown.listen(placed.id, widgets, cx);
+        shown.listen(id, widgets, cx);
         Ok(shown)
     }
 
@@ -49,7 +50,9 @@ impl Shown {
     /// Nothing of what it showed is left, and a click runs `unlock`.
     pub fn lock(&self, unlock: fn(&mut App), cx: &mut App) {
         self.inside.update(cx, |inside, cx| {
-            inside.shows = Shows::Lock(unlock);
+            // Once they have left, nobody knows it any more.
+            let name = inside.name(cx);
+            inside.shows = Shows::Lock { name, unlock };
             cx.notify();
         });
         // Nobody can change where it is, either.
@@ -59,18 +62,19 @@ impl Shown {
 
     /// Whoever locked it is back.
     pub fn unlock(&self, placed: Placed, widgets: WeakEntity<Widgets>, cx: &mut App) {
+        let id = placed.id;
         self.inside.update(cx, |inside, cx| {
             *inside = Inside::new(placed, widgets.clone(), cx);
             cx.notify();
         });
-        self.listen(placed.id, widgets, cx);
+        self.listen(id, widgets, cx);
     }
 
     /// What is in it, unless it is locked.
     pub fn face<'a>(&self, cx: &'a App) -> Option<&'a Entity<Face>> {
         match &self.inside.read(cx).shows {
             Shows::Face { face, .. } => Some(face),
-            Shows::Lock(_) => None,
+            Shows::Lock { .. } => None,
         }
     }
 }
@@ -87,12 +91,12 @@ struct Inside {
 
 enum Shows {
     Face { id: Uuid, face: Entity<Face>, widgets: WeakEntity<Widgets> },
-    Lock(fn(&mut App)),
+    Lock { name: SharedString, unlock: fn(&mut App) },
 }
 
 impl Inside {
     fn new(Placed { id, kind, extent, .. }: Placed, widgets: WeakEntity<Widgets>, cx: &mut Context<Self>) -> Self {
-        let face = cx.new(|cx| Face::new(kind, extent, cx));
+        let face = cx.new(|cx| Face::new(kind.clone(), extent, cx));
         cx.observe(&face, |_, _, cx| cx.notify()).detach();
         Self { kind, title: "".into(), shows: Shows::Face { id, face, widgets }, shows_others: false }
     }
@@ -116,10 +120,10 @@ impl Inside {
         Some(covered(self.name(cx), Icon::Named("eye-off"), "Hidden while you share your screen", show, cx))
     }
 
-    /// What others may read. What the assistant made has a name that they need not.
+    /// What others may read. What the assistant made can have a name that is only for some.
     fn name(&self, cx: &mut App) -> SharedString {
-        let name = if matches!(self.kind, Kind::Screen(_)) { None } else { self.kind.name(cx) };
-        name.unwrap_or_else(|| "Widget".into())
+        let is_for_all = self.kind.is_for_all(cx);
+        self.kind.name(cx).filter(|_| is_for_all).unwrap_or_else(|| "Widget".into())
     }
 }
 
@@ -188,8 +192,8 @@ impl Render for Inside {
                 }
                 (there, face)
             }
-            Shows::Lock(unlock) => {
-                let (name, unlock) = (self.name(cx), *unlock);
+            Shows::Lock { name, unlock } => {
+                let (name, unlock) = (name.clone(), *unlock);
                 self.set_title(name.clone(), window);
                 let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| unlock(cx);
                 (Err(unlock), covered(name, Icon::Lock, "Locked", open, cx).into_any_element())

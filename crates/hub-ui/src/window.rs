@@ -7,9 +7,9 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Role, SharedString,
-    Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations,
-    WindowId, WindowOptions, div, point, px, rgb, white,
+    AnyElement, App, Bounds, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Point, Role,
+    SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
+    WindowDecorations, WindowId, WindowOptions, div, point, px, rgb, white,
 };
 
 use crate::{ActiveStyle, Icon, Platform, Style, StyledText, style::lend};
@@ -264,6 +264,23 @@ pub fn let_others_come_to_front() {
     }
 }
 
+/// Brings a window back to the front when somebody is done with what the app sent them to another program for, such as a
+/// sign-in in the browser. Only for that: nobody wants a window to jump in front of what they are doing.
+pub fn come_back_to_front(window: &Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+        // Windows lets a program to the front if the last input came from it. This one moves and presses nothing.
+        let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+        // SAFETY: it reads one value, which lives until it returns.
+        #[allow(unsafe_code)]
+        unsafe {
+            SendInput(&[nothing], size_of::<INPUT>() as i32);
+        }
+    }
+    window.activate_window();
+}
+
 /// What every window says next to its buttons, and first in its title, if this is not the app that somebody lives with.
 static MARK: OnceLock<SharedString> = OnceLock::new();
 
@@ -398,6 +415,7 @@ impl RenderOnce for TitleBar {
                     .gap(px(12.))
                     .pl(left_of_window(cx).max(px(16.)))
                     .window_control_area(WindowControlArea::Drag)
+                    .offers_window_menu()
                     // Windows moves the window by itself. The others want to be asked.
                     .when(!cfg!(target_os = "windows"), |this| {
                         this.on_background_mouse_down(|event, window, _| {
@@ -415,6 +433,49 @@ impl RenderOnce for TitleBar {
             // They have to be read on what is dark as well.
             .children(buttons)
     }
+}
+
+/// For what moves a window. A click there with the right button opens the menu that the system has for every window, with
+/// Move, Size and Close.
+pub trait WindowMenuArea: InteractiveElement + Sized {
+    fn offers_window_menu(self) -> Self {
+        self.on_mouse_up(MouseButton::Right, |event, window, cx| {
+            // Something that lies on it has a menu of its own, or none.
+            if matches!(window.window_control_at_pointer(), Some(WindowControlArea::Drag)) {
+                cx.stop_propagation();
+                open_system_menu(event.position, window);
+            }
+        })
+    }
+}
+
+impl<E: InteractiveElement> WindowMenuArea for E {}
+
+/// Windows opens it by itself with Alt and the space bar, but not for a click on a title bar that a program draws.
+fn open_system_menu(position: Point<Pixels>, window: &Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::{
+            Foundation::{LPARAM, POINT, WPARAM},
+            UI::WindowsAndMessaging::{GetCursorPos, PostMessageW},
+        };
+        /// The taskbar asks a window for its menu with this. It has no name in the headers of Windows.
+        const WM_POPUPSYSTEMMENU: u32 = 0x313;
+        let _ = position;
+        let Some(handle) = native(window) else { return };
+        let mut at = POINT::default();
+        // SAFETY: Only asks where the pointer is.
+        #[allow(unsafe_code)]
+        let known = unsafe { GetCursorPos(&mut at) };
+        if known.is_ok() {
+            let place = ((at.y as u16 as u32) << 16 | at.x as u16 as u32) as isize;
+            // SAFETY: The window is there while it handles a click, and nothing is handed over.
+            #[allow(unsafe_code)]
+            let _ = unsafe { PostMessageW(Some(handle), WM_POPUPSYSTEMMENU, WPARAM(0), LPARAM(place)) };
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    window.show_window_menu(position);
 }
 
 #[derive(Clone, Copy, PartialEq)]

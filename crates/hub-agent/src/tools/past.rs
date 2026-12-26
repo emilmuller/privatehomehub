@@ -25,6 +25,9 @@ pub(super) async fn read(work: &Work, id: Uuid, asked: &Asked<'_>, zone: &TimeZo
     if !talk.secrecy.is_open() && work.is_tidying() && !work.is_private() {
         return Err(Failure("That conversation is private and has its own turn".into()));
     }
+    if !work.talk.shown.id.is_nil() {
+        books.knows_from(work.talk.shown.id, id).await?;
+    }
     let room = asked.room();
     let mut pages = vec![String::new()];
     for entry in books.path(talk.head).await?.iter().rev() {

@@ -16,7 +16,6 @@ mod stage;
 mod strip;
 mod table;
 mod time;
-mod track;
 mod week;
 mod weeks;
 mod words;
@@ -30,7 +29,7 @@ pub use on_home::{on_home, widget};
 pub use words::{icon, warmth};
 
 /// What the hub says when there is a new forecast, or home is somewhere else, or somebody changed a calendar.
-const TOPICS: &[&str] = &["weather", "places", "calendars"];
+const TOPICS: &[&str] = &["weather", "places", "place_uses", "calendars"];
 
 pub const WEATHER: Section = Section::new("weather", "Weather", Icon::Named("weather"), |window, cx| {
     let page = page::WeatherPage::of(window, cx);

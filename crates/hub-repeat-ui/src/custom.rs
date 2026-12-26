@@ -5,18 +5,18 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, Role, SharedString, Toggled, WeakEntity, Window, div, px};
 use hub_client::protocol::calendar::{ReadText, Repeat, TaskRepeat, When};
-use hub_dates::{read::read_event, without_end};
+use hub_dates::{
+    read::read_event,
+    rule::{Fields, InMonth, Unit},
+    weekday_name, without_end,
+};
 use hub_ui::{
-    ActiveStyle, Button, Choice, Field, Icon, Segmented, StyledText, close_dialog, date_state, dialog_buttons,
-    dialog_content, high, region,
+    ActiveStyle, Button, Choice, Field, FormGroup, Icon, Labeled, Segmented, StyledText, close_dialog, date_state,
+    dialog_buttons, dialog_content, high, region,
 };
 use jiff::civil::{Date, Weekday};
 
-use crate::{
-    Preview, RepeatChoice, end_fields,
-    rule::{Fields, InMonth, Unit, name_of},
-    usual_end,
-};
+use crate::{Preview, RepeatChoice, end_rows, usual_end};
 
 pub struct Custom {
     choice: WeakEntity<RepeatChoice>,
@@ -166,31 +166,20 @@ impl Custom {
     }
 
     fn how_often(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         let units = Unit::ALL.map(|unit| unit.name(self.fields.every).into()).to_vec();
         let at = Unit::ALL.iter().position(|unit| self.typed.is_none() && *unit == self.fields.unit);
         let pick = cx.listener(|this, at: &usize, window, cx| {
             this.fields.unit = Unit::ALL[*at];
             this.by_fields(window, cx);
         });
-        let line = div()
+        let unit = Choice::new("unit", units, at).placeholder("Custom");
+        let unit = div().min_w_0().mr(px(-2.)).child(unit.on_pick(move |at, window, cx| pick(&at, window, cx)));
+        div()
+            .w_full()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .child(div().w(px(72.)).flex_none().child(Field::new(&self.count, "Repeat every").bare().large()))
-            .child(
-                Choice::new("unit", units, at)
-                    .in_form()
-                    .placeholder("Custom")
-                    .width(px(150.))
-                    .on_pick(move |at, window, cx| pick(&at, window, cx)),
-            );
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(div().text_label(&style).child("Repeat every"))
-            .child(line)
+            .child(div().flex_1().min_w_0().child(Field::new(&self.count, "Repeat every")))
+            .child(unit.pr(px(14.)))
             .into_any_element()
     }
 
@@ -200,7 +189,7 @@ impl Custom {
         let first = region().first_weekday;
         let days = (0..7).map(|after| first.wrapping_add(after)).map(|day: Weekday| {
             let picked = self.fields.weekdays.contains(&day);
-            let name = name_of(day);
+            let name = weekday_name(day);
             let toggle = cx.listener(move |this, _, window, cx| {
                 match this.fields.weekdays.iter().position(|known| *known == day) {
                     // It has to be on some day.
@@ -221,22 +210,16 @@ impl Custom {
                 .justify_center()
                 .h(high(32.))
                 .rounded_full()
-                .border_1()
-                .border_color(if picked { c.accent } else { c.control_border })
-                .when(picked, |this| this.bg(c.selected).text_color(c.accent_text))
-                .hover(|this| this.bg(c.subtle_hover))
+                .map(|this| match picked {
+                    true => this.bg(c.accent_ground).text_color(c.on_accent).hover(|this| this.bg(c.accent_hover)),
+                    false => this.bg(c.control).hover(|this| this.bg(c.control_hover)),
+                })
                 .text_body(&style)
                 .on_click(toggle)
                 .child(&name[..3])
         });
         let days: Vec<_> = days.collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(div().text_label(&style).child("On"))
-            .child(div().flex().gap(px(6.)).children(days))
-            .into_any_element()
+        Labeled::new("On", div().flex().gap(px(6.)).children(days)).wide().into_any_element()
     }
 
     fn in_month(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -268,13 +251,7 @@ impl Custom {
             move |at, window, cx| pick(&at, window, cx),
         )
         .notes(["Always due on the same days, such as every Friday", "Due again some time after someone completes it"]);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(div().text_label(&cx.style()).child("Repeat from"))
-            .child(div().flex().child(choice))
-            .into_any_element()
+        Labeled::new("Repeat from", choice).into_any_element()
     }
 }
 
@@ -302,7 +279,9 @@ impl Render for Custom {
             () if self.is_understood => None,
             () => Some("This isn't recognized as a repeat."),
         };
-        let text = Field::new(&self.text, "Or type it").icon(Icon::Assistant);
+        let rows = FormGroup::new().child(self.how_often(cx)).children(days).children(counted_from);
+        let text = Field::new(&self.text, "Or type it").bare().icon(Icon::Assistant);
+        let typed = FormGroup::new().title("Or type it").child(text);
         let preview = self.preview();
         let can_be = preview.is_some();
         let content = div()
@@ -310,13 +289,10 @@ impl Render for Custom {
             .flex_col()
             .gap(px(16.))
             .py(px(4.))
-            .child(self.how_often(cx))
-            .children(days)
-            .children(counted_from)
-            .child(end_fields(self.ends.is_some(), &self.end, move |on, window, cx| change(&on, window, cx), cx))
+            .child(end_rows(rows, self.ends.is_some(), &self.end, move |on, window, cx| change(&on, window, cx), cx))
             .child(match hint {
-                Some(hint) => text.hint(hint),
-                None => text,
+                Some(hint) => typed.note(hint),
+                None => typed,
             })
             .children(preview.map(|preview| preview.show(self.after_done, self.is_task, &style)));
         let done = cx.listener(|this, _, window, cx| this.done(window, cx));

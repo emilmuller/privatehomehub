@@ -8,13 +8,13 @@ use std::collections::{HashMap, HashSet};
 
 use hub_home::Home;
 use hub_index::{Audience as Shelf, HomeSource, Key, Touch, Touched};
-use hub_protocol::{Audience, access::Saved, changes::How};
+use hub_protocol::{Audience, access::Saved, ai::Effects, changes::How};
 use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::{
     account::{Account, WorksFor},
-    books::Books,
+    books::{Books, Extras},
     finds::CONVERSATIONS,
     hidden,
     tools::{Work, first_words},
@@ -39,11 +39,14 @@ pub async fn by(work: &Work, touched: Vec<Touched>) -> Vec<Saved> {
     }
 }
 
-/// What came of everything that was done in these conversations.
+/// What came of everything that was done in these conversations, also by their helpers.
 pub async fn in_all(books: &Books, talks: &[Uuid]) -> sqlx::Result<HashMap<Uuid, Vec<Saved>>> {
     let steps: Vec<(Uuid, Json<Vec<Saved>>)> = sqlx::query_as(
-        "select conversation_id, body->'saved' from entries
-         where conversation_id = any($1) and kind = 'result' and body->'saved' is not null order by id",
+        "select whole.id, e.body->'saved' from conversations c
+             join conversations whole on whole.id = case c.kind when 'helper' then c.parent_id else c.id end
+             join entries e on e.conversation_id = c.id
+         where (c.id = any($1) or c.parent_id = any($1)) and whole.id = any($1)
+             and e.kind = 'result' and e.body->'saved' is not null order by e.id",
     )
     .bind(talks)
     .fetch_all(&books.pool)
@@ -54,6 +57,26 @@ pub async fn in_all(books: &Books, talks: &[Uuid]) -> sqlx::Result<HashMap<Uuid,
         hidden::saved(&saved).into_iter().for_each(|one| one.add_to(known));
     }
     Ok(all)
+}
+
+/// What a helper did since it was given its work, for whoever reads its report.
+pub async fn effects(books: &Books, run: Uuid) -> sqlx::Result<Effects> {
+    let steps: Vec<(Json<Extras>,)> = sqlx::query_as(
+        "select e.body from entries e join runs r on r.conversation_id = e.conversation_id
+         where r.id = $1 and e.kind = 'result' and e.created_at >= r.started_at order by e.id",
+    )
+    .bind(run)
+    .fetch_all(&books.pool)
+    .await?;
+    let mut effects = Effects::default();
+    for (Json(Extras { sent, deed, saved, .. }),) in steps {
+        effects.sent.extend(sent);
+        // Somebody may have undone the first part in the meantime, and then the rest is another change.
+        effects.deed = deed.or(effects.deed);
+        saved.into_iter().for_each(|one| one.add_to(&mut effects.saved));
+    }
+    effects.saved.truncate(MOST);
+    Ok(effects)
 }
 
 async fn find(work: &Work, mut touched: Vec<Touched>) -> anyhow::Result<Vec<Saved>> {

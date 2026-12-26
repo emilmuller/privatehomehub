@@ -1,7 +1,7 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use hub_client::Worker;
-use hub_local::{Calls, Folders, Hands, History, Pages, Python};
+use hub_local::{Calls, Folders, Hands, History, Pages, Python, Runner};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -25,7 +25,8 @@ pub async fn work(worker: Worker, kept: &Kept) -> anyhow::Result<()> {
     let calls = Calls::open(&folder.join("calls.redb"));
     let calls = calls.inspect_err(|error| tracing::warn!("Calls cannot be written down: {error}")).ok();
     let (pages, python) = (Pages::new(folder.join("browser")), Python::new(folder.join("python")));
-    let hands = Hands::new(worker.clone(), Arc::new(folders), history.map(Arc::new), calls, pages, python);
+    let runner = Runner::new(folder.to_owned(), folder.join("commands"));
+    let hands = Hands::new(worker.clone(), Arc::new(folders), history.map(Arc::new), calls, pages, python, runner);
 
     let end = tokio::select! {
         () = hands.clone().work() => End::Removed,

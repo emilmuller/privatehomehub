@@ -8,10 +8,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, ScrollAnchor,
-    ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
+    ScrollHandle, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, Loaded, ToShare, can_undo, every_minute, failure, on_change, online, share, words::ago,
+    AccessChip, Account, Loaded, ToShare, every_minute, failure, on_any_change, on_change, online, share, words::ago,
 };
 use hub_client::{
     Error, Session,
@@ -19,7 +19,8 @@ use hub_client::{
         Audience,
         homes::WIKI,
         search::Named,
-        wiki::{SaveWikiPage, SettleWiki, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource, with_notes},
+        wiki::{SaveWikiPage, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource},
+        wiki_data::{Shows, live_values},
     },
 };
 use hub_elements_ui::{
@@ -27,18 +28,24 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu, motion::Appears,
-    progress_ring, smooth,
+    ActiveStyle, Button, Choice, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu, motion::Appears,
+    progress_ring, region, smooth,
 };
+use hub_views::{
+    wiki::{
+        Block, Piece, Target, edited, known_from, pieces, target,
+        writing::{self, Place, Writing, line, said_anew, ticked},
+    },
+    wiki_sources::{details, numbers, title},
+};
+use jiff::{ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    blocks::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
-    change::{note, unchanged, undo},
-    deeds::part_deeds,
+    deeds::{can_undo_change, part_deeds},
+    live,
     sign::sign,
     source::{self, Preview, changed_since},
-    words::edited,
 };
 
 /// Where somebody wants to go from here.
@@ -89,30 +96,22 @@ struct Laid {
     targets: Arc<Vec<Target>>,
     /// By what is written in them, so that nothing flickers when another line changes.
     texts: HashMap<String, Entity<TextViewState>>,
+    /// What shows data, in the same way.
+    data: live::Blocks,
 }
 
 /// A line that somebody is writing.
 struct LineEdit {
-    what: Edited,
-    /// What the line begins with, such as the sign of a list. Nobody has to know about it to write something.
-    mark: String,
+    /// Without the sources that they have just taken away.
+    writing: Writing,
     text: Entity<TextareaState>,
-    /// What it rests on, without what somebody has just taken away.
-    sources: Vec<WikiSource>,
     in_view: InView,
     _typing: Subscription,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Edited {
-    Line(u32),
-    /// A new one, behind this one or at the beginning.
-    After(Option<u32>),
-}
-
 impl Laid {
     fn new(page: WikiPage, before: Option<&Self>, cx: &mut App) -> Self {
-        let numbers = source::numbers(&page.sources);
+        let numbers = numbers(&page.sources, &TimeZone::system());
         let (pieces, targets) = pieces(&page, &numbers);
         let mut texts = HashMap::new();
         let blocks = pieces.iter().flat_map(|piece| match piece {
@@ -124,15 +123,8 @@ impl Laid {
             let text = known.unwrap_or_else(|| cx.new(|cx| TextViewState::markdown(&ready(&block.markdown), cx)));
             texts.insert(block.markdown.clone(), text);
         }
-        Self { page: Arc::new(page), numbers, pieces, targets: Arc::new(targets), texts }
-    }
-
-    fn line(&self, number: u32) -> Option<&WikiLine> {
-        self.page.lines.iter().find(|line| line.number == number)
-    }
-
-    fn source(&self, number: u32) -> Option<&WikiSource> {
-        self.page.sources.get((number as usize).checked_sub(1)?)
+        let data = live::blocks(&page, before.map(|before| &before.data), cx);
+        Self { page: Arc::new(page), numbers, pieces, targets: Arc::new(targets), texts, data }
     }
 }
 
@@ -140,6 +132,11 @@ impl Reading {
     /// `scroll` is for the whole page.
     pub fn new(of: Audience, id: Uuid, is_main: bool, scroll: &ScrollHandle, cx: &mut Context<Self>) -> Self {
         on_change(cx, &["wiki", "files", "mail", "entities"], |this, cx| this.load(cx));
+        // A value between the words can come from any table. The blocks of data look after themselves.
+        on_any_change(cx, |this: &mut Self, cx| match this.laid.ready() {
+            Some(laid) if !laid.page.values.is_empty() => this.fetch(cx),
+            _ => Task::ready(()),
+        });
         every_minute(cx);
         let mut this = Self {
             of,
@@ -161,6 +158,13 @@ impl Reading {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
+        self.fetch(cx).detach();
+        if self.history.is_some() {
+            self.load_history(cx);
+        }
+    }
+
+    fn fetch(&mut self, cx: &mut Context<Self>) -> Task<()> {
         let (session, of, id, then) = (Account::session(cx), self.of, self.id, self.then);
         let answer = online(cx, async move {
             let answer = match then {
@@ -185,10 +189,6 @@ impl Reading {
                 None => {}
             });
         })
-        .detach();
-        if self.history.is_some() {
-            self.load_history(cx);
-        }
     }
 
     fn arrived(&mut self, answer: Result<WikiPage, Error>, cx: &mut Context<Self>) {
@@ -299,45 +299,35 @@ impl Reading {
 
     /// Changes the page and offers to undo that.
     fn save(&mut self, change: SaveWikiPage, cx: &mut Context<Self>) {
-        let Some(before) = self.laid.ready().map(|laid| unchanged(&laid.page)) else { return };
         let call = async move |session: Session| {
             let saved = session.save_wiki_page(&change).await?;
             Ok((saved.page, !saved.both.is_empty()))
         };
-        let then = move |this: &mut Self, page: &WikiPage, cx: &mut Context<Self>| {
-            this.line = None;
-            let after = unchanged(page);
-            can_undo(move |session| undo(session, before, after), cx);
-        };
-        self.ask(call, then, cx);
+        self.change(call, |this| this.line = None, cx);
     }
 
-    fn change(&mut self, change: &Change, cx: &mut Context<Self>) {
-        if let Some(laid) = self.laid.ready() {
-            let save = SaveWikiPage { text: rewritten(&laid.page, change), ..unchanged(&laid.page) };
-            self.save(save, cx);
-        }
+    /// The same for anything else that the hub does with the page.
+    fn change<F>(
+        &mut self,
+        call: impl FnOnce(Session) -> F,
+        then: impl FnOnce(&mut Self) + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = Result<(WikiPage, bool), Error>> + Send + 'static,
+    {
+        let Some(before) = self.laid.ready().map(|laid| laid.page.unchanged()) else { return };
+        let then = move |this: &mut Self, page: &WikiPage, cx: &mut Context<Self>| {
+            then(this);
+            can_undo_change(before, page.unchanged(), cx);
+        };
+        self.ask(call, then, cx);
     }
 
     fn settle(&mut self, right: u32, wrong: Vec<u32>, cx: &mut Context<Self>) {
-        let Some(before) = self.laid.ready().map(|laid| unchanged(&laid.page)) else { return };
         let (of, page) = (self.of, self.id);
-        let call = async move |session: Session| {
-            let mut last = None;
-            // It is another line after every step, and the last one of the page.
-            let mut right = right;
-            for wrong in wrong {
-                let settled = session.settle_in_wiki(&SettleWiki { of, page, right, wrong }).await?;
-                right = settled.lines.iter().map(|line| line.number).max().unwrap_or(right);
-                last = Some(settled);
-            }
-            last.map(|page| (page, false)).ok_or(Error::Protocol)
-        };
-        let then = move |_: &mut Self, page: &WikiPage, cx: &mut Context<Self>| {
-            let after = unchanged(page);
-            can_undo(move |session| undo(session, before, after), cx);
-        };
-        self.ask(call, then, cx);
+        let call =
+            async move |session: Session| Ok((session.settle_all_in_wiki(of, page, right, &wrong).await?, false));
+        self.change(call, |_| {}, cx);
     }
 
     fn restore(&mut self, version: u32, cx: &mut Context<Self>) {
@@ -346,59 +336,35 @@ impl Reading {
         self.ask(call, |_, _, _| {}, cx);
     }
 
-    fn write(&mut self, what: Edited, window: &mut Window, cx: &mut Context<Self>) {
-        let line = match what {
-            Edited::Line(number) => self.laid.ready().and_then(|laid| laid.line(number)),
-            Edited::After(_) => None,
-        };
-        let (mark, words) = match (what, line, self.laid.ready()) {
-            (Edited::After(after), _, Some(laid)) => (next_mark(&laid.page, after), String::new()),
-            (_, Some(line), _) => {
-                let (mark, words) = mark(&line.text);
-                (mark.to_owned(), words.to_owned())
-            }
-            _ => Default::default(),
-        };
-        let cites = line.iter().flat_map(|line| &line.sources);
-        let sources = cites.filter_map(|cite| self.laid.ready()?.source(cite.source).cloned()).collect();
+    fn write(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(laid) = self.laid.ready() else { return };
+        let mut writing = Writing::begin(&laid.page, place);
+        let (words, is_code) = (std::mem::take(&mut writing.words), writing.is_code);
         let text = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(1, 12)
-                .submit_on_enter(true)
+                .auto_grow(1, if is_code { 24 } else { 12 })
+                .submit_on_enter(!is_code)
                 .placeholder("Add a fact")
                 .default_value(words)
         });
         text.update(cx, |text, cx| text.focus(window, cx));
-        let typing = cx.subscribe(&text, |this, _, event, cx| match event {
-            InputEvent::PressEnter { shift: false, .. } => this.write_done(cx),
+        let typing = cx.subscribe(&text, move |this, _, event, cx| match event {
+            InputEvent::PressEnter { shift: false, .. } if !is_code => this.write_done(cx),
             _ => cx.notify(),
         });
-        self.line = Some(LineEdit { what, mark, text, sources, in_view: InView::default(), _typing: typing });
+        self.line = Some(LineEdit { writing, text, in_view: InView::default(), _typing: typing });
         cx.notify();
     }
 
     fn write_done(&mut self, cx: &mut Context<Self>) {
         let (Some(edit), Some(laid)) = (&self.line, self.laid.ready()) else { return };
-        // The page may have come again since then, with its sources in another order.
-        let mut save = unchanged(&laid.page);
-        let notes: Vec<u32> = edit.sources.iter().map(|source| note(&mut save.sources, source.id)).collect();
-        // What is one line on the page stays one.
-        let text = edit.text.read(cx).value().split_whitespace().collect::<Vec<_>>().join(" ");
-        let with = (!text.is_empty()).then(|| {
-            // Somebody who writes a sign knows what it does.
-            let mark = if mark(&text).0.is_empty() { edit.mark.as_str() } else { "" };
-            with_notes(&format!("{mark}{text}"), notes)
-        });
-        let change = match (edit.what, with) {
-            (Edited::Line(line), with) => Change::Replace { line, with },
-            (Edited::After(after), Some(text)) => Change::Add { after, text },
-            (Edited::After(_), None) => {
+        match edit.writing.done(&laid.page, &edit.text.read(cx).value()) {
+            Some(save) => self.save(save, cx),
+            None => {
                 self.line = None;
-                return cx.notify();
+                cx.notify();
             }
-        };
-        save.text = rewritten(&laid.page, &change);
-        self.save(save, cx);
+        }
     }
 
     fn ask_source(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -406,8 +372,8 @@ impl Reading {
         let then = move |source: WikiSource, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
                 let Some(edit) = &mut this.line else { return };
-                if edit.sources.iter().all(|known| known.id != source.id) {
-                    edit.sources.push(source);
+                if edit.writing.sources.iter().all(|known| known.id != source.id) {
+                    edit.writing.sources.push(source);
                 }
                 cx.notify();
             });
@@ -415,13 +381,17 @@ impl Reading {
         source::ask(self.of, then, window, cx);
     }
 
+    fn remove(&mut self, number: u32, cx: &mut Context<Self>) {
+        if let Some(save) = self.laid.ready().and_then(|laid| said_anew(&laid.page, number, None)) {
+            self.save(save, cx);
+        }
+    }
+
     /// Ticks or unticks something in a list.
     fn tick(&mut self, number: u32, is_done: bool, cx: &mut Context<Self>) {
-        let Some(line) = self.laid.ready().and_then(|laid| laid.line(number)) else { return };
-        let (from, to) = if is_done { ("[ ]", "[x]") } else { ("[x]", "[ ]") };
-        let text = line.text.replacen(&from.to_uppercase(), from, 1).replacen(from, to, 1);
-        let with = with_notes(&text, line.sources.iter().map(|cite| cite.source));
-        self.change(&Change::Replace { line: number, with: Some(with) }, cx);
+        if let Some(save) = self.laid.ready().and_then(|laid| ticked(&laid.page, number, is_done)) {
+            self.save(save, cx);
+        }
     }
 
     fn follow(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
@@ -429,13 +399,20 @@ impl Reading {
             Target::Page(of, id) => cx.emit(Leads::To(*of, *id)),
             Target::NewPage(name) => cx.emit(Leads::New(name.clone())),
             Target::Source { number, .. } => self.open_source(*number, window, cx),
+            Target::Value { asks, .. } => {
+                let has_it = |line: &&WikiLine| live_values(&line.text).iter().any(|(_, other)| other == asks);
+                let line = self.laid.ready().and_then(|laid| laid.page.lines.iter().find(has_it));
+                if let Some(number) = line.map(|line| line.number).filter(|_| self.is_current() && !self.is_busy) {
+                    self.write(Place::Line(number), window, cx);
+                }
+            }
         }
     }
 
     /// Opens a source where it is. What there is only in the wiki is shown there: a memory among the others, and what
     /// somebody wrote here themselves in the list of sources.
     fn open_source(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(source) = self.laid.ready().and_then(|laid| laid.source(number)) else { return };
+        let Some(source) = self.laid.ready().and_then(|laid| writing::source(&laid.page, number)) else { return };
         if let Some(go) = source::way(source, cx) {
             window.defer(cx, move |window, cx| go(window, cx));
         } else if source.kind == "memo" {
@@ -453,6 +430,13 @@ impl Reading {
     }
 
     fn text(&self, laid: &Laid, block: &Block, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(data) = block.data.as_ref().and_then(|data| laid.data.get(data)) {
+            return div().py(px(4.)).child(data.clone()).into_any_element();
+        }
+        self.words(laid, block, cx)
+    }
+
+    fn words(&self, laid: &Laid, block: &Block, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let Some(state) = laid.texts.get(&block.markdown) else { return div().into_any_element() };
         let this: WeakEntity<Self> = cx.weak_entity();
@@ -475,6 +459,8 @@ impl Reading {
                 }
                 Some(Target::Page(..)) => "Open page".into(),
                 Some(Target::NewPage(_)) => "This page doesn't exist yet. Click to create it.".into(),
+                Some(Target::Value { problem: Some(problem), .. }) => problem.clone().into(),
+                Some(Target::Value { asks, .. }) => format!("Live value: {asks}").into(),
                 None => url.clone(),
             };
             Tooltip::new(words).build(window, cx)
@@ -514,13 +500,13 @@ impl Reading {
         };
         let whole = div().pt(px(above));
         if let [line] = block.lines[..]
-            && let Some(edit) = self.line.as_ref().filter(|edit| edit.what == Edited::Line(line))
+            && let Some(edit) = self.line.as_ref().filter(|edit| edit.writing.place == Place::Line(line))
         {
             return whole.child(self.writing(edit, cx)).into_any_element();
         }
         let style = cx.style();
         let last = block.lines.last().copied();
-        let lines = || block.lines.iter().filter_map(|number| laid.line(*number));
+        let lines = || block.lines.iter().filter_map(|number| line(&laid.page, *number));
         let name = SharedString::from(format!("line-{}", last.unwrap_or_default()));
         let is_private = self.of == Audience::Private && lines().any(|line| line.private);
         let notes = lines().flat_map(|line| &line.sources).any(|cite| cite.changed).then(|| changed_since(cx));
@@ -549,7 +535,7 @@ impl Reading {
                 )
             })
             .children(tools);
-        let added = self.line.as_ref().filter(|edit| last.is_some() && edit.what == Edited::After(last));
+        let added = self.line.as_ref().filter(|edit| last.is_some() && edit.writing.place == Place::After(last));
         whole.child(text).children(added.map(|edit| div().pt(px(5.)).child(self.writing(edit, cx)))).into_any_element()
     }
 
@@ -560,7 +546,7 @@ impl Reading {
         let last = block.lines.last().copied();
         let edit = Button::icon_only("edit-line", Icon::Edit, "Edit").small().on_click(cx.listener(
             move |this, _, window, cx| match (only, this.laid.ready()) {
-                (Some(line), _) => this.write(Edited::Line(line), window, cx),
+                (Some(line), _) => this.write(Place::Line(line), window, cx),
                 // A table or a list with more under its items is easier to change as a whole.
                 (None, Some(laid)) => cx.emit(Leads::Edit(laid.page.clone())),
                 _ => {}
@@ -568,15 +554,27 @@ impl Reading {
         ));
         let add = Button::icon_only("add-below", Icon::Add, "Add below")
             .small()
-            .on_click(cx.listener(move |this, _, window, cx| this.write(Edited::After(last), window, cx)));
+            .on_click(cx.listener(move |this, _, window, cx| this.write(Place::After(last), window, cx)));
+        let change = only.filter(|_| block.data.is_some()).map(|line| {
+            Button::icon_only("change-data", Icon::Assistant, "Change with assistant").small().on_click(cx.listener(
+                move |this, _, window, cx| {
+                    let Some(page) = this.laid.ready().map(|laid| laid.page.clone()) else { return };
+                    live::change(&page, line, window, cx);
+                },
+            ))
+        });
         let remove = only.map(|line| {
             Button::icon_only("remove-line", Icon::Delete, "Delete line")
                 .small()
-                .on_click(cx.listener(move |this, _, _, cx| this.change(&Change::Replace { line, with: None }, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.remove(line, cx)))
         });
+        // What is written in the corner of a table can be read all the same.
+        let above = if block.data.is_some() { -20. } else { -4. };
+        // Buttons with the same name take the clicks from each other, unless each is part of something else.
         div()
+            .id(name.clone())
             .absolute()
-            .top(px(-4.))
+            .top(px(above))
             .right(px(0.))
             .flex()
             .p(px(2.))
@@ -585,10 +583,13 @@ impl Reading {
             .border_1()
             .border_color(c.flyout_border)
             .shadow_sm()
-            // Not `occlude`, because then the pointer would leave the line, and these would go away under it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .opacity(0.)
             .group_hover(name.clone(), |this| this.opacity(1.))
+            // They reach over the edge, where the pointer would be on the block before this one.
+            .occlude()
+            .hover(|this| this.opacity(1.))
+            .children(change)
             .child(edit)
             .child(add)
             .children(remove)
@@ -600,6 +601,7 @@ impl Reading {
         let style = cx.style();
         let c = &style.colors;
         let sources: Vec<AnyElement> = edit
+            .writing
             .sources
             .iter()
             .enumerate()
@@ -617,11 +619,11 @@ impl Reading {
                     .bg(c.subtle_pressed)
                     .text_caption(&style)
                     .child(source::icon(source).size(px(13.)).flex_none())
-                    .child(div().min_w_0().truncate().child(source::title(source)))
+                    .child(div().min_w_0().truncate().child(title(source)))
                     .child(Button::icon_only(("without", at), Icon::Close, "Remove source").small().on_click(
                         cx.listener(move |this, _, _, cx| {
                             if let Some(edit) = &mut this.line {
-                                edit.sources.retain(|other| other.id != id);
+                                edit.writing.sources.retain(|other| other.id != id);
                                 cx.notify();
                             }
                         }),
@@ -634,16 +636,30 @@ impl Reading {
             .kind(Kind::Subtle)
             .small()
             .on_click(cx.listener(|this, _, window, cx| this.ask_source(window, cx)));
-        let field =
-            Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).text_reading(&style).aria_label("Text");
+        let words = edit.text.read(cx).value();
+        let is_code = edit.writing.is_code_now(&words);
+        let field = Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).aria_label("Text");
+        let field = if is_code { field.text_code(&style) } else { field.text_reading(&style) };
+        let this = cx.weak_entity();
+        let shows = edit.writing.shows_rows_as(&words).map(|shows| {
+            let selected = Shows::ALL.iter().position(|other| *other == shows);
+            Choice::new("shown-as", live::choices(), selected).width(px(170.)).on_pick(move |index, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(edit) = &mut this.line {
+                        edit.writing.shows = Shows::ALL.get(index).copied();
+                    }
+                    cx.notify();
+                });
+            })
+        });
         let cancel = Button::cancel("cancel-line").kind(Kind::Subtle).small();
         let cancel = cancel.on_click(cx.listener(|this, _, _, cx| {
             this.line = None;
             cx.notify();
         }));
-        let done = if matches!(edit.what, Edited::Line(_)) { "Save" } else { "Add" };
+        let done = if matches!(edit.writing.place, Place::Line(_)) { "Save" } else { "Add" };
         // A line that has no words any more goes away, but there is nothing to add without any.
-        let is_nothing = matches!(edit.what, Edited::After(_)) && edit.text.read(cx).value().trim().is_empty();
+        let is_nothing = matches!(edit.writing.place, Place::After(_)) && edit.text.read(cx).value().trim().is_empty();
         let done = Button::new("save-line", done).primary().small().busy(self.is_busy).disabled(is_nothing);
         let done = done.on_click(cx.listener(|this, _, _, cx| this.write_done(cx)));
         div()
@@ -672,6 +688,7 @@ impl Reading {
                             .flex_wrap()
                             .items_center()
                             .gap(px(6.))
+                            .children(shows)
                             .children(sources)
                             .child(add_source),
                     )
@@ -689,7 +706,7 @@ impl Reading {
         let rows: Vec<AnyElement> = sides
             .iter()
             .filter_map(|side| {
-                let line = laid.line(*side.lines.first()?)?;
+                let line = line(&laid.page, *side.lines.first()?)?;
                 let (right, wrong) = (line.number, all.iter().copied().filter(|other| *other != line.number).collect());
                 let wrong: Vec<u32> = wrong;
                 let keep = Button::new(("keep", right as usize), "Keep this")
@@ -704,13 +721,9 @@ impl Reading {
                     .py(px(10.))
                     .border_t_1()
                     .border_color(c.divider)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(220.))
-                            .child(self.text(laid, side, cx))
-                            .child(div().text_caption(&style).child(known_from(laid, line))),
-                    )
+                    .child(div().flex_1().min_w(px(220.)).child(self.text(laid, side, cx)).child(
+                        div().text_caption(&style).child(known_from(&laid.page, line, &ZonedDateTime::now(), region())),
+                    ))
                     .when(self.is_current(), |this| this.child(keep));
                 Some(row.into_any_element())
             })
@@ -781,8 +794,8 @@ impl Reading {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_body(&style).truncate().child(source::title(source)))
-                            .child(div().text_caption(&style).truncate().child(source::details(source))),
+                            .child(div().text_body(&style).truncate().child(title(source)))
+                            .child(div().text_caption(&style).truncate().child(details(source, &TimeZone::system()))),
                     );
                 row.when(leads, |this| {
                     this.cursor_pointer()
@@ -842,7 +855,7 @@ impl Reading {
                 .child(icon.size(px(13.)).flex_none().text_color(c.text_tertiary))
                 .child(words)
         };
-        let changed = edited(card.changed_by.as_deref(), card.changed_at);
+        let changed = edited(card.changed_by.as_deref(), card.changed_at, &ZonedDateTime::now(), region());
         let by = if card.changed_by.is_some() { Icon::Edit } else { Icon::Assistant };
         div()
             .flex()
@@ -969,7 +982,7 @@ impl Reading {
             let add = Button::new("add-line", "Add a fact")
                 .icon(Icon::Add)
                 .kind(Kind::Subtle)
-                .on_click(cx.listener(move |this, _, window, cx| this.write(Edited::After(last), window, cx)));
+                .on_click(cx.listener(move |this, _, window, cx| this.write(Place::After(last), window, cx)));
             div().flex().ml(px(-10.)).pt(px(10.)).child(add)
         });
         div()
@@ -1054,14 +1067,6 @@ impl Reading {
             )
             .child(div().id("versions").flex_1().min_h_0().scrolls().px(px(8.)).pb(px(12.)).children(edits))
             .into_any_element()
-    }
-}
-
-/// What a line rests on, in short. That is what tells somebody which of two is right.
-fn known_from(laid: &Laid, line: &WikiLine) -> SharedString {
-    match line.sources.first().and_then(|cite| laid.source(cite.source)) {
-        Some(source) => format!("{} · {}", source::title(source), source::details(source)).into(),
-        None => edited(line.by.as_deref(), line.at).into(),
     }
 }
 

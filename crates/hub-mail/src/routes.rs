@@ -10,13 +10,13 @@ use hub_protocol::{
     Destination, File, ProblemCode,
     mail::{
         AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
-        FileLook, FindNews, FindThreads, GuestList, Invitation, LARGEST_MAIL, Label, MailActivity, MailFile, MailNews,
-        MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
+        FileLook, FindNews, FindThreads, GuestList, Invitation, LARGEST_MAIL, Label, MailFile, MailNews, MailPage,
+        Mailbox, MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
         StopSubscription, Subscription, TellGuests, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        closed_to_the_assistant,
     },
     papers::Paper,
 };
-use hub_to_dos::ToDoError;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -40,7 +40,6 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/counts", get(counts))
         .route("/mail/news", post(news))
         .route("/mail/overview", get(overview))
-        .route("/mail/activity", get(activity))
         .route("/mail/threads/find", post(find))
         .route("/mail/threads/change", post(change))
         .route("/mail/threads/erase", post(erase))
@@ -89,14 +88,15 @@ impl From<MailError> for ApiError {
         match error {
             MailError::NotFound => Self::not_found(),
             MailError::Invalid(why) | MailError::Service(why) => Self::bad_request(why),
-            MailError::NotAllowed { address, access } => Self::new(ProblemCode::NotAllowed, access.refusal(&address)),
+            MailError::NotAllowed { address } => Self::new(ProblemCode::NotAllowed, closed_to_the_assistant(&address)),
             MailError::Accounts(error) => error.into(),
             MailError::Files(error) => error.into(),
             MailError::Papers(error) => error.into(),
             MailError::Contacts(error) => error.into(),
             MailError::Calendar(error) => error.into(),
-            MailError::Home(error) | MailError::ToDo(ToDoError::Home(error)) => error.into(),
-            MailError::Database(error) | MailError::ToDo(ToDoError::Database(error)) => error.into(),
+            MailError::Home(error) => error.into(),
+            MailError::Database(error) => error.into(),
+            MailError::ToDo(error) => error.into(),
         }
     }
 }
@@ -158,15 +158,6 @@ async fn erase(State(mail): State<Mail>, me: SignedIn, Body(what): Body<Erase>) 
 
 async fn overview(State(mail): State<Mail>, me: SignedIn) -> Reply<Overview> {
     Ok(Json(mail.overview(reader(&me)).await?))
-}
-
-#[derive(Deserialize)]
-struct AskedActivity {
-    before: Option<i64>,
-}
-
-async fn activity(State(mail): State<Mail>, me: SignedIn, Query(asked): Query<AskedActivity>) -> Reply<MailActivity> {
-    Ok(Json(mail.activity(reader(&me), asked.before).await?))
 }
 
 async fn history(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Vec<Deed>> {

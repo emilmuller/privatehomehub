@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Global, MouseButton, Pixels, SharedString, Task, Window, WindowId, div, px, rgb};
 use hub_client::{Error, Session};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText, motion::Appears, passing, shortcut};
+use uuid::Uuid;
 
 use crate::{Account, failure, online, windows::last_window};
 
@@ -73,6 +74,12 @@ where
     say(words.into(), Offers::Undo, cx);
 }
 
+/// The same for something that somebody deleted and that Activity keeps for a while. `change` is the one that deleted it.
+pub fn can_restore(words: &str, change: Uuid, cx: &mut App) {
+    let restore = move |session: Session| async move { session.undo_change(change).await.map(drop) };
+    gone(format!("{words}. You can restore it in Activity for 30 days"), restore, cx);
+}
+
 /// Says that something did not work, for what has no place of its own to say it. `what` is a sentence.
 pub fn did_not_work(what: &str, error: &Error, cx: &mut App) {
     let why = failure(error, cx);
@@ -90,7 +97,7 @@ pub fn undo(cx: &mut App) {
     let Some(back) = done.steps.pop() else { return };
     done.line = None;
     let answer = back(cx);
-    cx.refresh_windows();
+    cx.draw_changed();
     cx.spawn(async move |cx| {
         if let Err(error) = answer.await {
             cx.update(|cx| did_not_work("Couldn't undo.", &error, cx));
@@ -108,19 +115,24 @@ pub(crate) fn forget(cx: &mut App) {
     cx.set_global(Done::default());
 }
 
+/// Says something in the window where somebody just did something, for what has no place of its own to say it.
+pub fn say_here(words: SharedString, cx: &mut App) {
+    say(words, Offers::Nothing, cx);
+}
+
 fn say(words: SharedString, offers: Offers, cx: &mut App) {
     let Some(window) = last_window(cx) else { return };
     let passes = cx.spawn(async move |cx| {
         cx.background_executor().timer(SHOWN).await;
         cx.update(|cx| {
             cx.global_mut::<Done>().line = None;
-            cx.refresh_windows();
+            cx.draw_changed();
         });
     });
     let done = cx.default_global::<Done>();
     done.count += 1;
     done.line = Some(Line { window, id: done.count, words, offers, _passes: passes });
-    cx.refresh_windows();
+    cx.draw_changed();
 }
 
 /// What is so far from the bottom of windows stays in view, such as the apps on Home.

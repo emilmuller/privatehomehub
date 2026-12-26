@@ -10,7 +10,11 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::Audience;
+use crate::{
+    Audience,
+    posts::POSTS,
+    wiki_data::{fence, live_values},
+};
 
 /// A page in a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,7 +55,7 @@ pub enum AppliesTo {
 }
 
 /// Something that people can give instructions for, such as all mail or one project. It is written as one word, too.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
 pub struct Topic {
     /// Such as `mail`.
@@ -75,8 +79,18 @@ impl Topic {
         Self { part: MAIL.into(), thing: Some(id) }
     }
 
+    /// Everything that people at home write for everyone there.
+    pub fn posts() -> Self {
+        Self { part: POSTS.into(), thing: None }
+    }
+
     pub fn project(id: Uuid) -> Self {
         Self { part: PROJECT.into(), thing: Some(id) }
+    }
+
+    /// All of one part of what the hub does.
+    pub fn all(part: &str) -> Self {
+        Self { part: part.into(), thing: None }
     }
 
     /// Whether the AI works in there, and has its instructions in front of it anyway.
@@ -206,21 +220,90 @@ pub struct WikiPage {
     /// Where `[[name]]` leads, as far as there is such a page.
     pub links: Vec<WikiLink>,
     pub linked_from: Vec<WikiCard>,
+    /// What the values between the words are now, see [`live_values`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<WikiValue>,
+}
+
+/// Something from the databases that a page shows between its words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiValue {
+    /// What the page asks for, as it is written there.
+    pub asks: String,
+    /// As somebody reads it, or what is wrong with it.
+    #[serde(flatten)]
+    pub is: WikiValueNow,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WikiValueNow {
+    Text(String),
+    Problem(String),
 }
 
 impl WikiPage {
-    /// A line of this page as somebody reads it: words, and links to other pages.
+    /// A change of it that changes nothing yet.
+    pub fn unchanged(&self) -> SaveWikiPage {
+        SaveWikiPage {
+            of: self.card.of,
+            id: Some(self.card.id),
+            folder: self.card.folder.clone(),
+            name: self.card.name.clone(),
+            about: self.card.about.clone(),
+            always: self.card.always,
+            applies_to: self.card.applies_to.clone(),
+            private: false,
+            text: self.text.clone(),
+            version: self.version,
+            shown: self.lines.iter().map(|line| line.number).collect(),
+            sources: self.sources.iter().map(|source| source.id).collect(),
+        }
+    }
+
+    /// A line of this page as somebody reads it: words, links to other pages, and what comes from the databases.
     pub fn parts<'a>(&'a self, line: &'a WikiLine) -> Vec<LinePart<'a>> {
+        if fence(&line.text).is_some() {
+            return vec![LinePart::Text(&line.text)];
+        }
         let mut parts = Vec::new();
         let mut done = 0;
+        for (at, asks) in live_values(&line.text) {
+            self.add_named(line, done..at.start, &mut parts);
+            parts
+                .push(LinePart::Value { asks, is: self.values.iter().find(|value| value.asks == asks).map(|v| &v.is) });
+            done = at.end;
+        }
+        self.add_named(line, done..line.text.len(), &mut parts);
+        parts
+    }
+
+    /// A text of this page with what comes from the databases in place of what asks for it.
+    pub fn in_words(&self, text: &str) -> String {
+        let mut words = String::with_capacity(text.len());
+        let mut done = 0;
+        for (at, asks) in live_values(text) {
+            words += &text[done..at.start];
+            words += match self.values.iter().find(|value| value.asks == asks).map(|value| &value.is) {
+                Some(WikiValueNow::Text(now)) => now,
+                Some(WikiValueNow::Problem(_)) | None => "(cannot be shown)",
+            };
+            done = at.end;
+        }
+        words + &text[done..]
+    }
+
+    /// The names of other pages in this part of the line are links.
+    fn add_named<'a>(&'a self, line: &'a WikiLine, within: Range<usize>, parts: &mut Vec<LinePart<'a>>) {
+        let mut done = within.start;
         for mention in &line.mentions {
-            let Some(words) = line.text.get(mention.at.clone()).filter(|_| mention.at.start >= done) else { continue };
-            self.add_parts(&line.text[done..mention.at.start], &mut parts);
+            let is_inside = mention.at.start >= done && mention.at.end <= within.end;
+            let Some(words) = line.text.get(mention.at.clone()).filter(|_| is_inside) else { continue };
+            self.add_parts(&line.text[done..mention.at.start], parts);
             parts.push(LinePart::Link { name: words, words, to: Some((mention.of, mention.page)) });
             done = mention.at.end;
         }
-        self.add_parts(&line.text[done..], &mut parts);
-        parts
+        self.add_parts(&line.text[done..within.end], parts);
     }
 
     /// `[[name]]` and `[[name|other words]]` are links.
@@ -256,6 +339,12 @@ pub enum LinePart<'a> {
         words: &'a str,
         /// Nothing if there is no such page yet.
         to: Option<(Audience, Uuid)>,
+    },
+    /// Something from the databases.
+    Value {
+        asks: &'a str,
+        /// Nothing if nobody has looked it up.
+        is: Option<&'a WikiValueNow>,
     },
 }
 
@@ -306,11 +395,12 @@ impl WikiLine {
     }
 }
 
-/// A line with footnotes behind it. The last bar of a table stays the last.
+/// A line with footnotes behind it. The last bar of a table stays the last, and they stand below a block of code.
 pub fn with_notes(text: &str, notes: impl IntoIterator<Item = impl Display>) -> String {
     let marks: String = notes.into_iter().map(|note| format!("[^{note}]")).collect();
     match text.strip_suffix('|').filter(|_| text.trim_start().starts_with('|')) {
         _ if marks.is_empty() => text.to_owned(),
+        _ if fence(text).is_some() => format!("{text}\n{marks}"),
         Some(row) => format!("{} {marks} |", row.trim_end()),
         None => format!("{text} {marks}"),
     }

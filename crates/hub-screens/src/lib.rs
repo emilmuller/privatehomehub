@@ -11,16 +11,20 @@
 mod allowed;
 mod arrange;
 mod brings;
+mod cells;
 mod check;
 mod dates;
 mod elements;
 mod for_home;
+mod guest;
 mod handed;
 mod heal;
 mod homes;
+mod libraries;
 mod moving;
 mod noticing;
 mod on_calendar;
+mod on_page;
 mod outline;
 mod routes;
 mod rules;
@@ -35,9 +39,12 @@ pub use allowed::{
 };
 pub use brings::{Brings, Every, Rules};
 pub use elements::{Acting, Element, acting_in, is_element, is_tag, sharing, uses};
-pub use heal::Watch;
+pub use guest::{Brought, FromElsewhere, Guest, bring, welcome};
+pub use heal::{Broken, OnPage, Watch};
 pub use homes::{SeenPage, between_homes};
 pub use hub_design::{is_icon, no_icon};
+pub use libraries::bring_libraries;
+pub use on_page::{Asked, PageFor};
 pub use outline::outline;
 pub use routes::router;
 use run::On;
@@ -52,11 +59,12 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use futures::future::try_join_all;
 use hub_home::{Asking, Home, HomeError, PrivateHomes};
 use hub_homes::{Homes, HomesError};
+use hub_libraries::Libraries;
 use hub_live::Live;
 use hub_plugins::Plugins;
 use hub_protocol::{
     Audience, ProblemCode, customize,
-    screens::{Dated, Doing, Glances, Keep, Look, Screen, Subject, Touch, Twin},
+    screens::{Dated, Doing, Glances, Keep, Look, Screen, Subject, Touch, Twin, Widget},
 };
 use hub_web::ApiError;
 use jiff::{civil::Date, tz::TimeZone};
@@ -78,6 +86,9 @@ pub const PARTS: &str = include_str!("parts.md");
 
 /// How a program designs something of its own, for the AI.
 pub const DESIGNING: &str = include_str!("designing.md");
+
+/// How it writes one that runs on the device, for the AI.
+pub const PROGRAMMING: &str = include_str!("programs.md");
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {
@@ -105,6 +116,17 @@ pub enum ScreenError {
     /// Something with another home.
     #[error("{0}")]
     Homes(#[from] HomesError),
+}
+
+/// Whoever looks for one of theirs finds it in a list of this length. The rest is on the page.
+const MOST_WIDGETS: usize = 50;
+
+fn most_people_first(audience: Audience) -> u8 {
+    match audience {
+        Audience::Home => 0,
+        Audience::Circle(_) => 1,
+        Audience::Private => 2,
+    }
 }
 
 /// Whether people take these for the same name.
@@ -215,9 +237,8 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     home.announce_new_tables(&mut connection).await?;
     drop(connection);
     let rules = Some(Rules { when: vec!["to_dos".into()], every: Some(Every::Day) });
-    let brings =
-        Brings { page: true, glance: true, calendar: true, plans: true, notices: true, rules, ..Brings::default() };
-    let brings = Brings { everything: Some("My tasks".into()), ..brings };
+    let brings = Brings { page: true, glance: true, calendar: true, plans: true, notices: true, ..Brings::default() };
+    let brings = Brings { widget: true, rules, everything: Some("My tasks".into()), ..brings };
     let change =
         Change { screen, name, icon, about, code, why, brings: Some(&brings), from_hub: true, ..Change::default() };
     save(home, &change).await?;
@@ -283,7 +304,24 @@ pub struct Screens {
     plugins: Plugins,
     homes: Homes,
     live: Live,
+    libraries: Libraries,
     personal: Arc<OnceLock<Arc<dyn Personal>>>,
+    trials: Arc<OnceLock<Arc<dyn Trials>>>,
+}
+
+/// Pages that somebody tries out with a copy of a database, before anybody has them.
+pub trait Trials: Send + Sync {
+    /// The copy with this page, and those whose database it is a copy of. `None` if this person tries nothing like that.
+    fn copy(&self, asking: Asking, screen: Uuid) -> Option<(Audience, Home)>;
+}
+
+/// A page with all that it is made of, for whoever sends a copy of it.
+pub struct Parts {
+    pub audience: Audience,
+    pub home: Home,
+    pub row: Row,
+    /// The elements that it uses, with those who have them.
+    pub elements: Vec<(Audience, Row)>,
 }
 
 /// A screen and where it is kept.
@@ -296,7 +334,8 @@ struct Kept {
 impl Kept {
     /// Whether it is the page with the same name that these people have.
     fn is_like(&self, row: &Row, audience: Option<Audience>) -> bool {
-        Some(self.audience) == audience && self.row.brings().page && is_same(&self.row.name, &row.name)
+        let is_ours = row.add_on().is_none() && self.row.add_on().is_none();
+        is_ours && Some(self.audience) == audience && self.row.brings().page && is_same(&self.row.name, &row.name)
     }
 
     fn reach<'a>(&'a self, screens: &'a Screens) -> Reach<'a> {
@@ -305,8 +344,37 @@ impl Kept {
 }
 
 impl Screens {
-    pub fn new(family: Home, private: PrivateHomes, plugins: Plugins, homes: Homes, live: Live) -> Self {
-        Self { family, private, plugins, homes, live, personal: Arc::default() }
+    pub fn new(
+        family: Home,
+        private: PrivateHomes,
+        plugins: Plugins,
+        homes: Homes,
+        live: Live,
+        libraries: Libraries,
+    ) -> Self {
+        Self { family, private, plugins, homes, live, libraries, personal: Arc::default(), trials: Arc::default() }
+    }
+
+    /// Where the pages are that somebody tries out. For when the hub starts.
+    pub fn look_for_trials_in(&self, trials: Arc<dyn Trials>) {
+        let _ = self.trials.set(trials);
+    }
+
+    /// The names of these pages, and who can see each. Those that are gone or not for this person are missing.
+    pub async fn named(&self, asking: Asking, ids: &[Uuid]) -> Result<Vec<(Audience, Uuid, String)>, ScreenError> {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let all = self.all(asking).await?.into_iter().filter(|kept| ids.contains(&kept.row.screen));
+        Ok(all.map(|Kept { audience, row, .. }| (audience, row.screen, row.name)).collect())
+    }
+
+    /// Everything that a page is made of, if this person can see it.
+    pub async fn parts(&self, asking: Asking, screen: Uuid) -> Result<Parts, ScreenError> {
+        let kept = self.find(asking, screen).await?;
+        let elements = elements::used_in(kept.reach(self), &kept.row.code).await?;
+        let Kept { audience, home, row } = kept;
+        Ok(Parts { audience, home, row, elements })
     }
 
     /// Where it is kept what pages know about one person alone. For when the hub starts.
@@ -358,11 +426,9 @@ impl Screens {
         Ok(())
     }
 
-    /// Every database with screens that somebody may see: that of the family, their own and those of their circles.
+    /// Every database with screens that somebody may see: their own, those of their circles and that of the family.
     async fn databases(&self, asking: Asking) -> Result<Vec<(Audience, Home)>, ScreenError> {
-        let own = self.private.reach(asking.user, asking.person).await?.into_iter();
-        let family = (Audience::Home, self.family.clone());
-        Ok(std::iter::once(family).chain(own.map(|(audience, own)| (audience, own.home))).collect())
+        Ok(self.private.everywhere(&self.family, asking.user, asking.person).await?)
     }
 
     /// Everything that somebody may see, by where it is kept.
@@ -379,16 +445,14 @@ impl Screens {
         let kept = self.all(asking).await?.into_iter().map(|kept| kept.row.shown(kept.audience));
         let mut kept: Vec<Screen> = kept.collect();
         // The most people first.
-        kept.sort_by_key(|screen| match screen.audience {
-            Audience::Home => 0,
-            Audience::Circle(_) => 1,
-            Audience::Private => 2,
-        });
+        kept.sort_by_key(|screen| most_people_first(screen.audience));
         let mut all: Vec<Screen> = Vec::with_capacity(kept.len());
         for one in kept {
             // Two that stand in for different pages, or are none, do not share a place. Nor do two for the same people.
             let shares_place = |screen: &&mut Screen| {
-                let has_room = screen.page && one.page && screen.all().all(|other| other.audience != one.audience);
+                let is_ours = !screen.is_add_on && !one.is_add_on;
+                let has_room =
+                    is_ours && screen.page && one.page && screen.all().all(|other| other.audience != one.audience);
                 has_room && screen.replaces == one.replaces && is_same(&screen.name, &one.name)
             };
             match all.iter_mut().find(shares_place) {
@@ -409,6 +473,7 @@ impl Screens {
     async fn elsewhere(&self, asking: Asking, name: &str) -> Result<Vec<Elsewhere>, ScreenError> {
         let all = self.all(asking).await?.into_iter();
         let others = all.filter(|one| one.audience != Audience::Private && one.row.brings().page);
+        let others = others.filter(|one| one.row.add_on().is_none());
         let others: Vec<Kept> = others.filter(|one| is_same(&one.row.name, name)).collect();
         let people: Vec<_> = self.family.people().await?.into_iter().map(|person| (person.id, person.name)).collect();
         let circles = self.private.circles().of(asking.person);
@@ -419,6 +484,14 @@ impl Screens {
             code: row.code,
         });
         Ok(elsewhere.collect())
+    }
+
+    /// What a program can read besides its own data because it shows everything that this person has in places like it.
+    async fn everywhere(&self, asking: Asking, kept: &Kept) -> Result<Vec<Elsewhere>, ScreenError> {
+        match kept.audience == Audience::Private && kept.row.brings().everything.is_some() {
+            true => self.elsewhere(asking, &kept.row.name).await,
+            false => Ok(vec![]),
+        }
     }
 
     async fn touch(&self, asking: Asking, id: Uuid, mut touch: Touch) -> Result<Look, ScreenError> {
@@ -434,18 +507,18 @@ impl Screens {
     async fn touched(&self, asking: Asking, id: Uuid, touch: Touch) -> Result<Look, ScreenError> {
         let viewer = self.viewer(asking, touch.time_zone.as_deref()).await?;
         let kept = match self.find(asking, id).await {
-            Err(ScreenError::NotFound) => return self.visit(asking, id, touch).await,
+            // The other home has said where the libraries are.
+            Err(ScreenError::NotFound) if touch.widget.is_none() => return self.visit(asking, id, touch).await,
             found => found?,
         };
-        let Touch { mut state, mut act, on, always, .. } = touch;
+        let Touch { mut state, mut act, on, widget, always, .. } = touch;
         if let Some(element) = always {
             self.always_share(asking, &kept, element).await?;
         }
-        let elsewhere = match kept.audience == Audience::Private && kept.row.brings().everything.is_some() {
-            true => self.elsewhere(asking, &kept.row.name).await?,
-            false => vec![],
-        };
+        let elsewhere = self.everywhere(asking, &kept).await?;
         let (reach, row) = (Reach { elsewhere: &elsewhere, ..kept.reach(self) }, &kept.row);
+        let guest = Guest::of(&reach, row).await?;
+        let reach = Reach { guest: guest.as_ref(), ..reach };
         let mut said = None;
         if let Some(doing) = act.take_if(|doing| doing.of.is_none() && doing.at.is_some_and(|at| at != kept.audience)) {
             // Whoever sees both screens can do it in the other one as well, and that one says what happens then.
@@ -466,19 +539,22 @@ impl Screens {
             Some(_) => return Ok(Look::default()),
             None => None,
         };
-        let mut ran = match (act, on) {
-            (None, None) => heal::show(reach, row, &viewer, &state, || Task::Look).await?,
-            (None, Some(on)) => heal::show(reach, row, &viewer, &state, || Task::Add(on.clone(), None)).await?,
-            (Some(doing), None) => heal::show(reach, row, &viewer, &state, || Task::Act(doing.clone())).await?,
-            (Some(doing), Some(on)) => {
-                heal::show(reach, row, &viewer, &state, || Task::Add(on.clone(), Some(doing.clone()))).await?
-            }
+        if widget.is_some() && !row.brings().widget {
+            return Ok(Look::default());
+        }
+        let task = || match (&on, &widget, act.clone()) {
+            (Some(on), _, act) => Task::Add(on.clone(), act),
+            (None, Some(widget), act) => Task::Widget(widget.clone(), act),
+            (None, None, Some(doing)) => Task::Act(doing),
+            (None, None, None) => Task::Look,
         };
+        let mut ran = heal::show(reach, row, &viewer, &state, task).await?;
         let mut look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
         look.say = look.say.or(said);
         if ran.asks {
             look.may_share = self.may_share(asking, row).await;
         }
+        bring_libraries(&self.libraries, &mut look).await;
         Ok(look)
     }
 
@@ -531,6 +607,32 @@ impl Screens {
         Ok(glances)
     }
 
+    /// The widgets that this person can put on the desktop: first those of everyone at home, then those of groups and their
+    /// own. Whatever is wrong with one screen is no reason to leave out the others.
+    async fn widgets(&self, asking: Asking, zone: Option<&str>) -> Result<Vec<Widget>, ScreenError> {
+        let viewer = self.viewer(asking, zone).await?;
+        let mut all: Vec<Kept> = self.all(asking).await?.into_iter().filter(|kept| kept.row.brings().widget).collect();
+        all.sort_by_key(|kept| most_people_first(kept.audience));
+        let mut widgets = Vec::new();
+        for kept in all {
+            let elsewhere = self.everywhere(asking, &kept).await?;
+            let (reach, row) = (Reach { elsewhere: &elsewhere, ..kept.reach(self) }, &kept.row);
+            match heal::show(reach, row, &viewer, &Map::new(), || Task::Widgets).await {
+                Ok(ran) => widgets.extend(ran.offers.into_iter().take(MOST_WIDGETS).map(|offered| Widget {
+                    screen: row.screen,
+                    id: offered.id,
+                    name: offered.name.unwrap_or_else(|| row.name.clone()),
+                    icon: offered.icon.unwrap_or_else(|| row.icon.clone()),
+                    about: offered.about.unwrap_or_else(|| row.about.clone()),
+                    audience: kept.audience,
+                    open: offered.open,
+                })),
+                Err(error) => tracing::warn!("The screen {} cannot say which widgets it has: {error}", row.name),
+            }
+        }
+        Ok(widgets)
+    }
+
     async fn remove(&self, asking: Asking, id: Uuid) -> Result<(), ScreenError> {
         let kept = self.find(asking, id).await?;
         let by = Maker { person: Some(asking.person), assistant: false };
@@ -538,7 +640,9 @@ impl Screens {
     }
 
     async fn find(&self, asking: Asking, id: Uuid) -> Result<Kept, ScreenError> {
-        for (audience, home) in self.databases(asking).await? {
+        let trial = self.trials.get().and_then(|trials| trials.copy(asking, id));
+        let all = if let Some(copy) = trial { vec![copy] } else { self.databases(asking).await? };
+        for (audience, home) in all {
             if let Some(row) = list(&home).await?.into_iter().find(|row| row.screen == id) {
                 return Ok(Kept { audience, home, row });
             }
@@ -565,7 +669,8 @@ async fn thing(reach: Reach<'_>, Subject { spot, id, day }: Subject) -> Result<O
         return Ok(Some(On { spot, thing: json!({ "day": day }) }));
     };
     let own = if reach.family.is_some() { "private" } else { "home" };
-    for (home, place) in std::iter::once((reach.own, own)).chain(reach.family.map(|family| (family, "home"))) {
+    for (home, place) in std::iter::once((reach.runs_in(), own)).chain(reach.reads_in().map(|family| (family, "home")))
+    {
         let query = sqlx::query_scalar("select name from entities where id = $1 and kind = $2").bind(id).bind(kind);
         let name: Option<String> = query.fetch_optional(&mut *home.connection().await?).await?;
         if let Some(name) = name {

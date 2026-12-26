@@ -7,12 +7,12 @@ use std::time::Duration;
 use common::{TestHub, family, hears};
 use futures::StreamExt;
 use hub_client::{
-    Error, Session,
+    Contact, Error, Loaded, Session,
     protocol::{
         Audience, Changed,
         apps::{Access, Allowed},
         calendar::AgendaRequest,
-        contacts::Contact,
+        contacts::Contact as Person,
     },
 };
 use jiff::{ToSpan, ZonedDateTime};
@@ -118,13 +118,13 @@ async fn what_somebody_looked_at_can_be_read_while_the_hub_is_off() {
     let copies = |who: &str| folder.path().join(who);
     // Two months from now, on a day that every month has.
     let birthday = ZonedDateTime::now().date().first_of_month() + 2.months() + 8.days();
-    let dentist = |name: &str, id: Uuid| Contact {
+    let dentist = |name: &str, id: Uuid| Person {
         id,
         audience: Audience::Home,
         name: name.into(),
         about: "Dentist".into(),
         birthday: Some(birthday - 40.years()),
-        ..Contact::new()
+        ..Person::new()
     };
     let id = Uuid::now_v7();
     emil.save_contact(&dentist("Kari Berg", id)).await.unwrap();
@@ -187,5 +187,45 @@ async fn what_somebody_looked_at_can_be_read_while_the_hub_is_off() {
     emil.save_contact(&dentist("Kari Lund", id)).await.unwrap();
     assert_eq!(again.contacts().await.unwrap().contacts[0].name, "Kari Lund");
     drop((changes, again));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_shows_what_is_on_the_hub_without_asking() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let news = emil.news();
+    let mut contacts = Box::pin(news.contacts());
+    assert_eq!(contacts.next().await, Some(Contact::There));
+    let mut people = Box::pin(news.follow(&["people"], |session| async move { session.people().await }));
+    let mut shown = Loaded::default();
+    let mut shows = async |name: &str| {
+        let seen = async {
+            loop {
+                shown.take(people.next().await.unwrap());
+                if shown.ready().is_some_and(|people| people.iter().any(|one| one.person.name == name)) {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), seen).await.unwrap_or_else(|_| panic!("{name} never showed up"));
+    };
+    anna.add_person("Leo").await.unwrap();
+    shows("Leo").await;
+
+    // Nobody hears from a hub that is off. When it is back, whatever was missed is there.
+    let hub = hub
+        .restart_after(|_| {
+            let away = block_in_place(|| Handle::current().block_on(contacts.next()));
+            assert!(matches!(away, Some(Contact::Away { last_heard: Some(_) })), "{away:?}");
+        })
+        .await;
+    assert_eq!(contacts.next().await, Some(Contact::There));
+    anna.add_person("Kari").await.unwrap();
+    shows("Kari").await;
+
+    let device = emil.devices().await.unwrap().into_iter().find(|device| device.current).unwrap();
+    emil.sign_out_device(device.id).await.unwrap();
+    assert_eq!(contacts.next().await, Some(Contact::SignedOut));
     hub.running.stop().await.unwrap();
 }

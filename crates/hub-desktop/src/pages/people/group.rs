@@ -12,12 +12,16 @@ use hub_client::protocol::{Audience, Circle, wiki::WikiCard};
 use hub_files_ui::{Shown, ask_and_upload_for, drop_for, files_in, photos_in, show_files};
 use hub_messages_ui::{GroupTalk, message_group};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Changeable, GROUP, Icon, Link, Notice, Scrolls, StyledText, Tone, Toolbar, high,
-    menu, pt, screen_about, smooth,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Card, Changeable, FormGroup, GROUP, Icon, Link, Notice, PAGE_EDGE, Scrolls,
+    StyledText, Tone, Toolbar, form_block, high, menu, screen_about, smooth,
 };
 use uuid::Uuid;
 
-use super::{PEOPLE, first_name, person, wiki};
+use super::{
+    PEOPLE, first_name,
+    person::{self, headed},
+    wiki,
+};
 
 /// Before the id in the key of a window.
 const KEY: &str = "group-";
@@ -84,8 +88,7 @@ impl Group {
     }
 
     /// What stands for it, its name, and what can be done.
-    fn top(&self, group: &Circle, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
+    fn top(&self, group: &Circle, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (of, size) = (Audience::Circle(self.id), px(112.));
         let name = seen_by(of, cx);
         let edit = {
@@ -111,26 +114,9 @@ impl Group {
         let more = Button::icon_only("more", Icon::More, format!("Options for {name}"));
         let more = menu("group-menu", more, Anchor::TopRight, options, run);
         let seen = who_can_see(of, "this group and what's shared with it", cx);
-        div().flex().items_center().gap(px(24.)).child(face).child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(div().heading(&style, pt(34.)).truncate().child(name))
-                .child(div().text_body(&style).text_color(style.colors.text_secondary).child(seen))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .pt(px(14.))
-                        .child(message)
-                        .child(upload)
-                        .child(event)
-                        .child(more),
-                ),
-        )
+        let buttons = [message, upload, event].map(IntoElement::into_any_element);
+        let buttons = buttons.into_iter().chain([more.into_any_element()]);
+        headed(face, name, seen, buttons.collect(), window, cx)
     }
 
     /// Everyone at home who is in it.
@@ -172,23 +158,25 @@ impl Group {
             .on_click(move |_, window, cx| edit_group(edited.clone(), window, cx))
             .child(Icon::PersonAdd.size(px(18.)).text_color(c.accent_text).ml(px(6.)))
             .child("Add or remove people");
-        div().flex().flex_wrap().gap(px(8.)).children(chips).child(add)
+        let all = div().flex().flex_wrap().gap(px(8.)).children(chips).child(add);
+        FormGroup::new().title("Members").child(form_block().child(all))
     }
 }
 
 /// Explains how something gets here, for a group that has none of it yet.
 fn how_to(words: &'static str, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
-    div().text_body(&style).text_color(style.colors.text_secondary).child(words)
+    FormGroup::new().child(form_block().text_body(&style).text_color(style.colors.text_secondary).child(words))
 }
 
 impl Render for Group {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let of = Audience::Circle(self.id);
         let part = |words: &'static str, aside: Option<AnyElement>, body: AnyElement| {
-            let heading = div().flex().items_center().child(div().flex_1().text_strong(&style).child(words));
-            div().flex().flex_col().gap(px(10.)).child(heading.children(aside)).child(body)
+            let heading = div().flex().items_center().px(CARD_EDGE);
+            let heading = heading.child(div().flex_1().text_strong(&style).child(words)).children(aside);
+            div().flex().flex_col().gap(px(8.)).child(heading).child(body)
         };
         let group = Circles::get(self.id, cx).cloned();
         let body = match &group {
@@ -212,18 +200,16 @@ impl Render for Group {
                     false => self.photos.clone().into_any_element(),
                 };
                 let pages = wiki::of_group(of, self.wiki.ready(), cx);
-                let pages = pages.map(|pages| part("Wiki", None, div().mx(px(-8.)).child(pages).into_any_element()));
-                let next = smooth("next").child(div().mx(px(-12.)).child(self.next.clone())).into_any_element();
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(28.))
-                    .child(self.top(group, cx))
-                    .child(part("Members", None, self.members(group, cx).into_any_element()))
+                    .child(self.top(group, window, cx))
+                    .child(self.members(group, cx))
                     .child(part("Chat", None, smooth("talk").child(self.talk.clone()).into_any_element()))
                     .child(part("Files", Some(all), smooth("files").child(files).into_any_element()))
                     .child(part("Photos", None, smooth("photos").child(photos).into_any_element()))
-                    .child(part("Upcoming", None, next))
+                    .child(smooth("next").child(self.next.clone()))
                     .child(smooth("wiki").in_gap(px(28.)).children(pages))
                     .into_any_element()
             }
@@ -235,7 +221,7 @@ impl Render for Group {
             false => toolbar,
         };
         let body = div().max_w(px(760.)).mx_auto().child(body);
-        let body = div().id("group").size_full().scrolls().px(px(32.)).pt(px(8.)).pb(px(32.)).child(body);
+        let body = div().id("group").size_full().scrolls().px(PAGE_EDGE).pt(px(8.)).pb(px(32.)).child(body);
         let page = div().id("group-page").relative().size_full().child(body);
         let page = if group.is_some() { drop_for(page, of, cx) } else { page };
         screen_about(photo_of(self.id, cx), &name, toolbar, page, cx)

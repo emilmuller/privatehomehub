@@ -9,7 +9,7 @@ use std::{
     fs,
     path::Path,
     sync::Mutex,
-    time::UNIX_EPOCH,
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use hub_client::protocol::ai::{
@@ -96,6 +96,25 @@ from!(
 
 type Result<T> = std::result::Result<T, Trouble>;
 
+/// An app that has just been closed may still hold its book for a moment.
+const WAITS_FOR_BOOK: Duration = Duration::from_secs(2);
+
+/// Opens a book of the app, and makes it if there is none.
+pub(crate) fn open_book(file: &Path) -> Result<Database> {
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let until = Instant::now() + WAITS_FOR_BOOK;
+    loop {
+        match Database::create(file) {
+            Err(redb::DatabaseError::DatabaseAlreadyOpen) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            book => return Ok(book?),
+        }
+    }
+}
+
 pub struct History {
     book: Database,
     /// Looking at a folder and going back are one after another.
@@ -104,10 +123,7 @@ pub struct History {
 
 impl History {
     pub fn open(file: &Path) -> Result<Self> {
-        if let Some(folder) = file.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let book = Database::create(file)?;
+        let book = open_book(file)?;
         let write = book.begin_write()?;
         write.open_table(CONTENTS)?;
         write.open_table(KNOWN)?;

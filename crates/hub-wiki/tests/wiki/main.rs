@@ -1,5 +1,6 @@
 //! The wiki with a real database, and a drawer of papers that stands for the rest of the hub.
 
+mod data;
 mod history;
 mod instructions;
 mod mentions;
@@ -631,7 +632,7 @@ async fn people_have_the_last_word() {
     // Back to the first version, also after somebody has removed the page.
     wiki.remove_page(&anna(), id).await.unwrap();
     assert!(matches!(wiki.page_called("Home sweet home", Sight::All).await, Err(WikiError::NotFound)));
-    let edits = wiki.history(None, 100, Sight::All).await.unwrap();
+    let edits = wiki.history(id, 100, Sight::All).await.unwrap();
     assert_eq!((edits[0].why.as_str(), edits[0].by.as_deref(), edits[0].page), ("Deleted", Some("Anna"), id));
     assert!(edits[0].is_gone);
     let back = wiki.go_back(&emil(), id, 1).await.unwrap();
@@ -701,9 +702,9 @@ async fn nothing_rests_on_what_is_gone() {
     assert_eq!(texts(&page(&wiki, "Emma").await), ["## Pets", "Is nine"]);
     let only = kit.remember(&[Audience::Home], "There is a party", "a party for her", false).await;
     let party = new_page("Surprise party", vec![add("There is a party", from(Evidence::Source(only), "a party"))]);
-    wiki.write(party).await.unwrap();
+    let party = wiki.write(party).await.unwrap().page;
     kit.wikis.forget_talk(CHAT).await.unwrap();
-    assert!(wiki.history(None, 100, Sight::All).await.unwrap().iter().all(|edit| edit.name != "Surprise party"));
+    assert!(wiki.history(party, 100, Sight::All).await.unwrap().iter().all(|edit| edit.name != "Surprise party"));
 
     // A question and its answer are kept together, and go when either of them does.
     let mut heard = kit.wikis.hear_what_is_kept();
@@ -757,7 +758,7 @@ async fn what_is_private_stays_there() {
     assert_eq!(mine.page(id, None, Sight::All).await.unwrap().lines.len(), 2);
     let seen = mine.page(id, None, Sight::Open).await.unwrap();
     assert_eq!(texts(&seen), ["Likes sailing"]);
-    assert_eq!(mine.history(Some(id), 10, Sight::Open).await.unwrap().len(), 1);
+    assert_eq!(mine.history(id, 10, Sight::Open).await.unwrap().len(), 1);
     let mind = mine.in_mind(Sight::Open).await.unwrap();
     assert_eq!((mind.memos.len(), mind.hidden), (1, 2));
 
@@ -903,7 +904,7 @@ async fn a_storm_of_changes() {
     numbers.dedup();
     assert_eq!(numbers.len(), page.lines.len());
     // Every version can be shown, and none is missing.
-    let edits = wiki.history(Some(id), 1000, Sight::All).await.unwrap();
+    let edits = wiki.history(id, 1000, Sight::All).await.unwrap();
     let mut versions: Vec<u32> = edits.iter().map(|edit| edit.version).collect();
     versions.reverse();
     assert_eq!(versions, (1..=page.version).collect::<Vec<_>>());

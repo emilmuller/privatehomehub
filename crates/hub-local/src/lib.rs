@@ -5,8 +5,8 @@
 //! computer in [`Folders`], when the person chooses one. So whatever the hub asks for, nothing else can be reached with
 //! the tools for files, and commands are only run once the person has allowed it. That question is asked by the hub.
 //!
-//! A conversation without a folder gets one of its own as soon as it makes something. Python runs in a sandbox there, so it
-//! needs no question.
+//! A conversation without a folder gets one of its own as soon as it makes something. Scripts run in a sandbox there, so
+//! they need no question. Commands do as well where the system can do that, see `hub-shell`.
 //!
 //! What people ask for themselves, such as to undo something, comes in as an [`Ask`](hub_client::protocol::ai::computers::Ask):
 //! from the app that runs here, or through the hub from one on another device of the same person. See `asks`.
@@ -29,8 +29,6 @@ mod parcels;
 mod pictures;
 mod place;
 mod printed;
-mod process;
-mod shell;
 mod site;
 mod tools;
 
@@ -41,6 +39,7 @@ use serde::de::DeserializeOwned;
 
 pub use hub_browser::{Held, Press, Sight, Size, View, in_browsers};
 pub use hub_python::Python;
+pub use hub_shell::Runner;
 
 pub use self::{
     about::this_computer,

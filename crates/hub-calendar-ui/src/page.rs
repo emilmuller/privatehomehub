@@ -14,13 +14,14 @@ use gpui_kit::{
     SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{
-    Account, Loaded, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change, on_change, online,
-    own_folder,
+    Account, Loaded, PLACE_TOPICS, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change,
+    on_change, online, own_folder, search_field,
 };
 use hub_client::protocol::{
     Audience, Person,
     calendar::*,
     colors::{self, GRAY},
+    to_dos::Source,
     weather::Forecast,
 };
 use hub_files_ui::Shelf;
@@ -28,6 +29,10 @@ use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Menu, Notice, Picked, Picture, Segmented, Tone, Toolbar, Tools, apart,
     daylight::Days, list_folds, list_room, menu, open_menu, page_width, region, screen, smooth, status_bar, wide,
     with_list,
+};
+use hub_views::calendar::{
+    ahead::{self, done},
+    changes::{empty, moved_when, place},
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -38,15 +43,12 @@ use uuid::Uuid;
 
 use crate::{
     CALENDAR, TOPICS,
-    details::{self, Details},
+    details::{self, Details, Which, source_of},
     drag::Landing,
     editor::Editor,
     inviting, layout,
     manage::CalendarEditor,
-    next,
     pull::Pull,
-    quick::{Quick, QuickEvent},
-    tasks::{self, done},
     ticks::Ticks,
     tint::Tint,
     words,
@@ -174,7 +176,6 @@ pub struct CalendarPage {
     /// Where the button of the mouse went down on an event.
     pub pressed: Rc<Cell<Point<Pixels>>>,
     wanted: Option<Wanted>,
-    pub quick: Entity<Quick>,
     focus: FocusHandle,
     loaded: bool,
     trouble: Option<SharedString>,
@@ -252,6 +253,11 @@ pub fn fill_in(details: EventDetails, cx: &mut App) {
     show_wanted(details.when.start().date(), Wanted::Edit(Box::new(details)), cx);
 }
 
+/// Shows a day in the calendar that is in this window.
+pub fn turn_to(day: Date, window: &mut Window, cx: &mut App) {
+    CalendarPage::of(window, cx).update(cx, |page, cx| page.go(day, cx));
+}
+
 /// Opens the form for a new event that a group sees. If the group has no calendar yet, it gets one with its name.
 pub fn new_event_for(audience: Audience, name: String, cx: &mut App) {
     let session = Account::session(cx);
@@ -279,7 +285,7 @@ pub fn new_event_for(audience: Audience, name: String, cx: &mut App) {
                 let start = now.date().at((now.hour() + 1).min(23), 0, 0, 0);
                 let end = start.saturating_add(1.hour());
                 let when = When::Times { start, end, time_zone: hub_client::time_zone(), end_time_zone: None };
-                fill_in(crate::editor::empty(calendar, when), cx);
+                fill_in(empty(calendar, when), cx);
             }
             Err(error) => did_not_work("Couldn't add an event.", &error, cx),
         });
@@ -325,13 +331,6 @@ impl CalendarPage {
         let user = cx.global::<Account>().me.user_id;
         let kept = Kept::of(user, cx);
         let now = ZonedDateTime::now();
-        let quick = cx.new(|cx| Quick::new(window, cx));
-        cx.subscribe_in(&quick, window, |this, _, event, window, cx| match event {
-            QuickEvent::Added(event) => this.go(event.details.when.start().date(), cx),
-            QuickEvent::Planned { day, .. } => this.go(*day, cx),
-            QuickEvent::Edit(details) => this.edit_new(*details.clone(), window, cx),
-        })
-        .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
 
@@ -380,7 +379,6 @@ impl CalendarPage {
             dropped: Cell::default(),
             pressed: Rc::default(),
             wanted: None,
-            quick,
             focus,
             loaded: false,
             trouble: None,
@@ -399,7 +397,7 @@ impl CalendarPage {
             |this: &mut Self| &mut this.forecast,
             |session| async move { session.forecast(None).await },
         );
-        on_change(cx, &["world_places"], |this, cx| this.load_elsewhere(cx));
+        on_change(cx, PLACE_TOPICS, |this, cx| this.load_elsewhere(cx));
         on_change(cx, TOPICS, |this, cx| {
             this.load(cx);
             this.load_calendars(cx);
@@ -428,12 +426,16 @@ impl CalendarPage {
     }
 
     fn shows_what_ai_made(&self) -> bool {
-        tasks::shows_what_ai_made(&self.calendars)
+        ahead::shows_what_ai_made(&self.calendars)
     }
 
     /// The first day that is shown, and the first one that is not.
     pub fn range(&self) -> (Date, Date) {
-        match self.view {
+        self.range_of(self.view)
+    }
+
+    fn range_of(&self, view: View) -> (Date, Date) {
+        match view {
             View::Day | View::Family => (self.day, words::days_after(self.day, 1)),
             View::Week => {
                 let start = layout::week_start(self.day, region().first_weekday);
@@ -461,8 +463,6 @@ impl CalendarPage {
                         if this.only.is_some_and(|only| this.calendar(only).is_none()) {
                             this.only = None;
                         }
-                        let (calendars, people) = (this.calendars.clone(), this.people.clone());
-                        this.quick.update(cx, |quick, cx| quick.set_known(calendars, people, cx));
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
@@ -472,18 +472,17 @@ impl CalendarPage {
         .detach();
     }
 
-    /// Fetches what is on, with as much again before and after it, so that going there takes no time.
+    /// Fetches what is on, with as much again before and after it and all that the other views show of this day, so that
+    /// going there takes no time.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.asked += 1;
         let asked = self.asked;
         let (from, to) = self.range();
         let around = (to - from).get_days().max(7);
-        let request = AgendaRequest {
-            from: words::days_after(from, -around),
-            to: words::days_after(to, around),
-            time_zone: hub_client::time_zone(),
-            calendars: vec![],
-        };
+        let near = (words::days_after(from, -around), words::days_after(to, around));
+        let (from, to) =
+            VIEWS.iter().map(|view| self.range_of(*view)).fold(near, |all, one| (all.0.min(one.0), all.1.max(one.1)));
+        let request = AgendaRequest { from, to, time_zone: hub_client::time_zone(), calendars: vec![] };
         let session = Account::session(cx);
         let call = online(cx, async move { session.agenda(&request).await });
         cx.spawn(async move |this, cx| {
@@ -650,7 +649,7 @@ impl CalendarPage {
             let end = at.saturating_add(1.hour());
             When::Times { start: at, end, time_zone: hub_client::time_zone(), end_time_zone: None }
         };
-        self.edit_new(crate::editor::empty(calendar, when), window, cx);
+        self.edit_new(empty(calendar, when), window, cx);
     }
 
     /// Opens an empty event for somebody, or for everyone.
@@ -658,7 +657,7 @@ impl CalendarPage {
         let Some(calendar) = self.default_calendar() else { return };
         let end = at.saturating_add(1.hour());
         let when = When::Times { start: at, end, time_zone: hub_client::time_zone(), end_time_zone: None };
-        let mut details = crate::editor::empty(calendar, when);
+        let mut details = empty(calendar, when);
         details.people = person.map(|person| Participant { person, reply: Reply::Waiting }).into_iter().collect();
         self.edit_new(details, window, cx);
     }
@@ -667,7 +666,7 @@ impl CalendarPage {
     pub fn new_event_until(&mut self, start: DateTime, end: DateTime, window: &mut Window, cx: &mut Context<Self>) {
         let Some(calendar) = self.default_calendar() else { return };
         let when = When::Times { start, end, time_zone: hub_client::time_zone(), end_time_zone: None };
-        self.edit_new(crate::editor::empty(calendar, when), window, cx);
+        self.edit_new(empty(calendar, when), window, cx);
     }
 
     pub fn add_calendar(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -704,6 +703,7 @@ impl CalendarPage {
             Tick,
             Open,
             ShowDay,
+            AddToDo(Source),
             Delete,
         }
         let mut options = vec![];
@@ -715,20 +715,28 @@ impl CalendarPage {
         if !matches!(self.view, View::Day | View::Family) {
             options.push((Do::ShowDay, Picked::from("Go to this day").icon(Icon::Clock)));
         }
+        if let Some(source) = source_of(occurrence, &self.known()) {
+            options.push((Do::AddToDo(source), Picked::from("Add to To-do").icon(Icon::Named("chores"))));
+        }
         if self.is_editable(occurrence) {
             options.push((Do::Delete, Picked::from("Delete").icon(Icon::Delete).divided()));
         }
         let (does, options): (Vec<_>, Vec<_>) = options.into_iter().unzip();
         let (this, occurrence) = (cx.weak_entity(), occurrence.clone());
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| match does[index] {
+            let _ = this.update(cx, |this, cx| match &does[index] {
                 Do::Tick => this.tick_off(&occurrence, cx),
                 Do::Open => this.open(&occurrence, window, cx),
                 Do::ShowDay => this.open_day(this.zone.to_datetime(occurrence.starts_at).date(), cx),
+                Do::AddToDo(source) => add_to_do(source.clone(), occurrence.title.clone(), window, cx),
                 Do::Delete if occurrence.original.is_some() => {
-                    Details::open_to_delete(occurrence.clone(), this.known(), window, cx);
+                    let gone = occurrence.clone();
+                    let then = move |this: &mut Self, scope, _: &mut Window, cx: &mut Context<Self>| {
+                        this.delete(&gone, scope, cx);
+                    };
+                    details::ask_which(&occurrence.title, Which::Delete, then, window, cx);
                 }
-                Do::Delete => this.delete(&occurrence, cx),
+                Do::Delete => this.delete(&occurrence, Scope::All, cx),
             });
         };
         open_menu(at, options, pick, window, cx);
@@ -754,7 +762,7 @@ impl CalendarPage {
         open_menu(at, options, pick, window, cx);
     }
 
-    fn delete(&mut self, occurrence: &Occurrence, cx: &mut Context<Self>) {
+    fn delete(&mut self, occurrence: &Occurrence, scope: Scope, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let done = move |answer: Result<(), SharedString>, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
@@ -762,7 +770,7 @@ impl CalendarPage {
                 cx.notify();
             });
         };
-        delete(occurrence, Scope::All, done, cx);
+        delete(occurrence, scope, done, cx);
     }
 
     /// Moves an event to another day or time, as if it had been edited.
@@ -778,7 +786,12 @@ impl CalendarPage {
         if moved.to_move.is_some() {
             self.move_task(moved, when, cx);
         } else if moved.original.is_some() {
-            details::ask_which_to_move(moved.clone(), when, cx.weak_entity(), window, cx);
+            let (moved, to) = (moved.clone(), when.clone());
+            let title = moved.title.clone();
+            let then = move |this: &mut Self, scope, _: &mut Window, cx: &mut Context<Self>| {
+                this.save_move(moved.clone(), to.clone(), scope, cx);
+            };
+            details::ask_which(&title, Which::Move(when), then, window, cx);
         } else {
             self.save_move(moved.clone(), when, Scope::All, cx);
         }
@@ -876,7 +889,7 @@ impl CalendarPage {
         // Otherwise it is in the list beside the page.
         if !shows_list && room > px(960.) {
             let width = (room - px(820.)).clamp(px(170.), px(320.));
-            toolbar = toolbar.right(div().w(width).pr(px(4.)).child(self.quick.clone()));
+            toolbar = toolbar.right(div().w(width).pr(px(4.)).child(search_field(cx)));
         }
         let views = Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx));
         let new = cx.listener(|this, _, window, cx| this.new_event_now(window, cx));
@@ -943,7 +956,7 @@ impl CalendarPage {
         let now = self.zone.to_timestamp(self.now).ok()?;
         let mut visible = self.visible();
         visible.retain(|occurrence| occurrence.look.is_event());
-        let next = next::next(&visible, now)?;
+        let next = ahead::next(&visible, now)?;
         // The agenda of another month may be here instead of what is really next.
         if self.range().0 > self.today
             || layout::is_bar(next)
@@ -952,7 +965,7 @@ impl CalendarPage {
             return None;
         }
         let label = if next.starts_at <= now { "Now" } else { "Next" };
-        let words = format!("{label}: {}, {}", next.title, next::when(next, now, &self.zone));
+        let words = format!("{label}: {}, {}", next.title, ahead::when(next, now, &self.zone, region()));
         Some((self.tints(cx).of(next, cx).plain, words))
     }
 
@@ -1082,44 +1095,4 @@ impl Tints {
             None => self.calendars.get(&occurrence.calendar).copied().unwrap_or(self.other),
         }
     }
-}
-
-/// When it is after it was moved so that it starts at `start`, as clocks show it here.
-fn moved_when(moved: &Occurrence, start: DateTime, zone: &TimeZone) -> When {
-    match &moved.when {
-        When::Days { first, last } => {
-            When::Days { first: start.date(), last: start.date().saturating_add(*last - *first) }
-        }
-        When::Times { start: before, end, time_zone, end_time_zone } => {
-            let there = TimeZone::get(time_zone).unwrap_or_else(|_| zone.clone());
-            let start = match zone.to_timestamp(start) {
-                Ok(moment) => there.to_datetime(moment),
-                Err(_) => start,
-            };
-            When::Times {
-                start,
-                end: end.saturating_add(start - *before),
-                time_zone: time_zone.clone(),
-                end_time_zone: end_time_zone.clone(),
-            }
-        }
-    }
-}
-
-pub fn place(occurrence: &mut Occurrence, when: &When, zone: &TimeZone) {
-    let moment = |clock: DateTime, there: &TimeZone, otherwise| there.to_timestamp(clock).unwrap_or(otherwise);
-    let (starts_at, ends_at) = (occurrence.starts_at, occurrence.ends_at);
-    (occurrence.starts_at, occurrence.ends_at) = match when {
-        When::Days { first, last } => {
-            let after = words::days_after(*last, 1);
-            let midnight = |day: Date| day.to_datetime(jiff::civil::Time::midnight());
-            (moment(midnight(*first), zone, starts_at), moment(midnight(after), zone, ends_at))
-        }
-        When::Times { start, end, time_zone, end_time_zone } => {
-            let named = |name: &str| TimeZone::get(name).unwrap_or_else(|_| zone.clone());
-            let there = named(end_time_zone.as_ref().unwrap_or(time_zone));
-            (moment(*start, &named(time_zone), starts_at), moment(*end, &there, ends_at))
-        }
-    };
-    occurrence.when = when.clone();
 }

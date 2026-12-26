@@ -3,7 +3,7 @@
 
 use hub_protocol::{
     calendar::Event,
-    mail::{Changed, EventGuest, GuestList, MailAccess, Mailbox, News, TellGuests},
+    mail::{Changed, EventGuest, GuestList, Mailbox, News, TellGuests},
 };
 use hub_words::listed;
 use schemars::JsonSchema;
@@ -57,7 +57,7 @@ impl Plan {
             Some(id) => mailboxes.find(|mailbox| mailbox.id == id),
             None => {
                 let all: Vec<_> = mailboxes.collect();
-                let first = all.iter().find(|mailbox| mailbox.details.access >= MailAccess::Send).or(all.first());
+                let first = all.iter().find(|mailbox| mailbox.details.assistant).or(all.first());
                 first.cloned()
             }
         };
@@ -150,7 +150,7 @@ impl Job for InviteGuests {
         // Nothing in a title or a name can look like another line.
         let lines: Vec<_> = lines.iter().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
         let details = format!("{}\n\n{}", lines.join("\n"), input.note.trim());
-        Ok(Some(Request { question, details, keys: vec![], can_always: false, always: None }))
+        Ok(Some(Request { question, details, ..Request::default() }))
     }
 
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {

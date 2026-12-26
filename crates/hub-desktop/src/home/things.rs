@@ -3,7 +3,7 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, FontWeight, Pixels, SharedString, Size, Window, div, px};
-use hub_app::{Account, go_to, go_to_screen};
+use hub_app::{Account, go_to, go_to_screen, invite};
 use hub_client::protocol::{
     front::{HomeKind, HomePlaced, HomeSize, HomeThing},
     notices::{Notice, Weight},
@@ -15,11 +15,12 @@ use hub_ui::{
     ActiveStyle, HomeTile, Icon, Outlook, StyledText, TILE_RADIUS, TILE_ROW, high, outlook, tile_figure, tile_icon,
     tile_more, tile_name, tile_row, wide,
 };
+use hub_views::home::{self, Pane};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
-use super::{Home, NARROW, tiles::Pane};
-use crate::{locate, pages::PEOPLE};
+use super::{Home, NARROW};
+use crate::locate;
 
 /// In a window as wide as this, the greeting is larger.
 const WIDE: Pixels = px(1500.);
@@ -51,7 +52,7 @@ impl Home {
             HomeKind::SetUp => SetUp::of(&thing.id).is_some(),
             HomeKind::Photo => self.photo.read(cx).words().is_some(),
             HomeKind::Wall => WallWidget::has_notes(cx),
-            HomeKind::House | HomeKind::Earth | HomeKind::Other => false,
+            HomeKind::House | HomeKind::Background | HomeKind::Other => false,
         }
     }
 
@@ -72,8 +73,8 @@ impl Home {
             HomeKind::House => hub_house_ui::on_home(room, cx),
             HomeKind::Screen => self.screen(&thing.id, room, cx),
             HomeKind::Photo => PhotoOfTheDay::framed(&self.photo, room, window, cx),
-            HomeKind::Wall => self.wall.draw(room, window, cx),
-            HomeKind::Day | HomeKind::Notice | HomeKind::SetUp | HomeKind::Earth | HomeKind::Other => None,
+            HomeKind::Wall => WallWidget::draw(&self.wall, room, cx),
+            HomeKind::Day | HomeKind::Notice | HomeKind::SetUp | HomeKind::Background | HomeKind::Other => None,
         }
     }
 
@@ -217,14 +218,6 @@ impl Home {
 }
 
 fn greeting(now: &ZonedDateTime, window: Pixels, cx: &App) -> impl IntoElement + use<> {
-    let name = &cx.global::<Account>().me.person.name;
-    let first_name = name.split_whitespace().next().unwrap_or(name);
-    let greeting = match now.hour() {
-        5..=11 => "Good morning",
-        12..=17 => "Good afternoon",
-        18..=23 => "Good evening",
-        _ => "Hello",
-    };
     let size = match window {
         window if window < NARROW => 32.,
         window if window < WIDE => 44.,
@@ -234,7 +227,7 @@ fn greeting(now: &ZonedDateTime, window: Pixels, cx: &App) -> impl IntoElement +
         .heading(&cx.style(), px(size))
         .font_weight(FontWeight::NORMAL)
         .ml(px(-size * 0.04))
-        .child(format!("{greeting}, {first_name}"))
+        .child(home::greeting(&cx.global::<Account>().me.person.name, now.hour()))
 }
 
 /// Something that is left to do before the hub can do all that it could.
@@ -259,7 +252,7 @@ impl SetUp {
                 icon: Icon::People,
                 title: "Invite your family",
                 words: "You're the only one here",
-                go: |_, cx| go_to(PEOPLE.id, cx),
+                go: |_, cx| invite(cx),
             },
             _ => return None,
         })

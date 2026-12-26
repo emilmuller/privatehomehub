@@ -10,10 +10,17 @@ begin => {
         }
     };
 
+    // Counted from where the program begins, because whoever wrote it knows nothing of the rest. The line that called a
+    // library says more than the one inside of it.
+    const place = stack => {
+        const all = [...stack.matchAll(/(?:program\.invalid\/|<anonymous>|about:srcdoc)([^:\s)]*):(\d+):\d+/g)];
+        const own = all.find(([, file, line]) => !file && line > begin.above);
+        if (own) return ` (line ${own[2] - begin.above})`;
+        return all[0]?.[1] ? ` (in ${all[0][1].replace('library/', '')})` : '';
+    };
     const words = value => {
         if (value instanceof Error) {
-            const place = /(?:program\.invalid\/|<anonymous>|about:srcdoc)[^:]*:(\d+):(\d+)/.exec(value.stack ?? '');
-            return `${value.name}: ${value.message}${place ? ` (line ${place[1]})` : ''}`;
+            return `${value.name}: ${value.message}${place(value.stack ?? '')}`;
         }
         if (typeof value === 'string') return value;
         try {
@@ -46,7 +53,7 @@ begin => {
         };
     }
 
-    let { data, kept, theme } = begin;
+    let { data, files, kept, theme } = begin;
     const listeners = { data: [], theme: [] };
     const tell = (name, value) => {
         for (const listener of listeners[name]) {
@@ -72,7 +79,9 @@ begin => {
     globalThis.hub = Object.freeze({
         /// What the program was given. It can change while the program runs.
         get data() { return data; },
-        /// Calls this now, and again whenever the data is different.
+        /// The addresses of the photos and files that the program was given, in the same order.
+        get files() { return files; },
+        /// Calls this now, and again whenever the data or the files are different.
         on_data(listener) {
             listeners.data.push(listener);
             listener(data);
@@ -111,7 +120,7 @@ begin => {
     Object.defineProperty(globalThis, '__hear', {
         value(what) {
             if (what.tell === 'data') {
-                data = what.data;
+                ({ data, files } = what);
                 tell('data', data);
             } else if (what.tell === 'theme') {
                 theme = what.theme;
@@ -145,6 +154,48 @@ begin => {
         broke("alert, confirm and prompt don't exist here. Show it in the page");
         return null;
     };
+
+    // The window in which a browser lets people choose a color can't be seen in the app, so the page has its own.
+    const choose_color = input => {
+        document.getElementById('__colors')?.remove();
+        const colors = document.createElement('div');
+        colors.id = '__colors';
+        colors.popover = 'auto';
+        const pen = document.createElement('canvas').getContext('2d');
+        for (const light of [92, 76, 60, 44, 28]) {
+            for (const hue of [null, 0, 25, 45, 90, 145, 185, 215, 260, 320]) {
+                const gray = { 92: 100, 28: 0 }[light] ?? light;
+                pen.fillStyle = hue === null ? `hsl(0 0% ${gray}%)` : `hsl(${hue} 85% ${light}%)`;
+                const color = pen.fillStyle;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.style.background = color;
+                button.ariaLabel = color;
+                button.className = color === input.value ? 'is-now' : '';
+                button.onclick = () => {
+                    colors.hidePopover();
+                    if (color === input.value) return;
+                    input.value = color;
+                    for (const kind of ['input', 'change']) input.dispatchEvent(new Event(kind, { bubbles: true }));
+                };
+                colors.append(button);
+            }
+        }
+        colors.addEventListener('toggle', event => event.newState === 'closed' && colors.remove());
+        document.body.append(colors);
+        colors.showPopover();
+        const from = input.getBoundingClientRect(), { offsetWidth: wide, offsetHeight: tall } = colors;
+        const under = from.bottom + tall + 8 <= innerHeight ? from.bottom : from.top - tall - 8;
+        colors.style.left = `${Math.max(4, Math.min(from.left, innerWidth - wide - 4))}px`;
+        colors.style.top = `${Math.max(0, under)}px`;
+    };
+    addEventListener('click', event => {
+        const input = event.target;
+        if (!(input instanceof HTMLInputElement) || !['color', 'file'].includes(input.type)) return;
+        event.preventDefault();
+        if (input.type === 'color') choose_color(input);
+        else broke("A program can't open files of the device. Give it photos and files with `files`");
+    });
 
     // The app draws the pointer and scrolls what is around the page, so it has to know what the pointer is over.
     const wheels = new WeakSet();

@@ -1,5 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Pixels, SharedString, div, px};
+use gpui_kit::{AnyElement, App, Div, FontWeight, Pixels, SharedString, div, px};
 
 use crate::{
     ActiveStyle, Icon, Scrolls, Style, StyledText,
@@ -10,11 +10,21 @@ use crate::{
 
 /// A page to read and set things in: its title in the title bar, what it is for, and `body` as wide as is good to read.
 pub fn page(id: &'static str, title: &'static str, text: &'static str, body: impl IntoElement, cx: &App) -> Div {
-    let style = cx.style();
-    let content = div().id(id).size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(36.)).child(
-        page_column().gap(px(16.)).child(div().text_note(&style).max_w(note_width(&style)).child(text)).child(body),
-    );
+    let content = div()
+        .id(id)
+        .size_full()
+        .scrolls()
+        .px(PAGE_EDGE)
+        .pt(px(18.))
+        .pb(px(36.))
+        .child(page_column().gap(px(16.)).child(intro(text, cx)).child(body));
     screen(Toolbar::new(title), content, cx)
+}
+
+/// What a page is for, above everything on it.
+pub fn intro(words: impl Into<SharedString>, cx: &App) -> Div {
+    let style = cx.style();
+    div().px(CARD_EDGE).child(div().text_note(&style).max_w(note_width(&style)).child(words.into()))
 }
 
 /// Lines longer than this are hard to read, however wide the window is.
@@ -22,6 +32,22 @@ pub const PAGE_WIDTH: Pixels = px(860.);
 
 /// The room at both sides of a page. The title in the toolbar above it begins there too.
 pub const PAGE_EDGE: Pixels = px(20.);
+
+/// How far everything in a card or a [`FormGroup`](crate::FormGroup) is from its sides. What stands above and below it, such
+/// as its heading, begins there too.
+pub const CARD_EDGE: Pixels = px(11.);
+
+/// The line between two rows of a card. It is as long as what is in them and not as the card, and fainter than one that
+/// parts a whole window.
+pub trait LineAbove: Styled + ParentElement + Sized {
+    fn line_above(self, style: &Style) -> Self {
+        let line =
+            div().absolute().top_0().left(CARD_EDGE).right(CARD_EDGE).h(px(1.)).bg(style.colors.divider.opacity(0.5));
+        self.relative().child(line)
+    }
+}
+
+impl<T: Styled + ParentElement> LineAbove for T {}
 
 /// What a page has below each other, no wider than is good to read and in the middle of a window with more room.
 pub fn page_column() -> Div {
@@ -33,17 +59,67 @@ pub fn note_width(style: &Style) -> Pixels {
     style.metrics.body.size * 42.
 }
 
-/// The heading of a part of a page, with quiet words under it that explain it.
+/// The heading of a part of a page, with quiet words under it that explain it. There are none for an empty text.
 pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
-    let (style, title) = (cx.style(), title.into());
+    let (style, title, words) = (cx.style(), title.into(), words.into());
+    let words = (!words.is_empty()).then(|| div().text_note(&style).max_w(note_width(&style)).child(words));
     div()
         .relative()
         .flex()
         .flex_col()
         .gap(px(2.))
+        .px(CARD_EDGE)
         .child(place(title.clone()))
         .child(div().text_strong(&style).child(title))
-        .child(div().text_note(&style).max_w(note_width(&style)).child(words.into()))
+        .children(words)
+}
+
+/// A part of a page: its [`heading`], and what is added to it goes below that. It keeps more room to what is above it than
+/// to its own, so that people see what belongs together.
+pub fn section(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
+    div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(heading(title, words, cx))
+}
+
+/// What a page shows while it has nothing, in the middle of its room: a large quiet symbol, what is missing and how
+/// something gets there. Buttons that add the first one go below, with `.child(..)`.
+pub fn empty_page(icon: Icon, title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
+    let color = cx.style().colors.text_tertiary.opacity(0.7);
+    empty_page_with(icon.size(px(40.)).text_color(color), title, words, cx)
+}
+
+/// An [`empty_page`] with a picture of its own, such as the faces of a group.
+pub fn empty_page_with(
+    picture: impl IntoElement,
+    title: impl Into<SharedString>,
+    words: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let (style, words) = (cx.style(), words.into());
+    let color = style.colors.text_secondary;
+    let words = (!words.is_empty()).then(|| {
+        let words = div().max_w(px(440.)).text_center().child(words);
+        words.text_subtitle(&style).font_weight(FontWeight::NORMAL).text_color(color)
+    });
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .w_full()
+        .min_h_full()
+        .gap(px(4.))
+        .px(px(24.))
+        .py(px(48.))
+        .child(div().mb(px(16.)).child(picture))
+        .child(
+            div()
+                .text_subtitle(&style)
+                .font_weight(FontWeight::BOLD)
+                .text_color(color)
+                .text_center()
+                .child(title.into()),
+        )
+        .children(words)
 }
 
 /// Asks at the top of a page whether to turn something on, with what comes of it and one or two buttons. In a narrow window
@@ -81,6 +157,35 @@ pub fn offer(
         .child(div().flex().flex_none().gap(px(8.)).children(buttons))
 }
 
+/// A line in a card under the [`row`] that it belongs to, such as one of the things that the row is about.
+pub fn row_within(
+    title: impl Into<SharedString>,
+    text: Option<SharedString>,
+    actions: Vec<AnyElement>,
+    cx: &App,
+) -> Div {
+    let style = cx.style();
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap_x(px(16.))
+        .gap_y(px(8.))
+        // As far in as the words of the row, which come after an icon.
+        .pl(CARD_EDGE + px(34.))
+        .pr(CARD_EDGE)
+        .pb(px(10.))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(200.))
+                .child(div().text_body(&style).line_clamp(2).child(title.into()))
+                .children(text.map(|text| div().text_note(&style).child(text))),
+        )
+        .child(div().flex().flex_none().items_center().gap(px(8.)).children(actions))
+}
+
 /// A row in a card: something to recognise it by, a title, a text that may need several lines in a narrow window, and
 /// what can be done with it. If that includes three dots, a right click on the row opens them too.
 pub fn row(
@@ -99,7 +204,7 @@ pub fn row(
         .flex()
         .flex_col()
         .child(place(title.clone()))
-        .child(div().text_strong(&style).line_clamp(2).child(title))
+        .child(div().text_body(&style).line_clamp(2).child(title))
         .child(div().text_note(&style).max_w(note_width(&style)).child(text.into()));
     div()
         .flex()
@@ -109,11 +214,11 @@ pub fn row(
         .gap_x(px(16.))
         .gap_y(px(8.))
         .min_h(px(56.))
-        .px(px(16.))
+        .px(CARD_EDGE)
         .py(px(9.))
-        .when(!first, |this| this.border_t_1().border_color(style.colors.divider))
+        .when(!first, |this| this.line_above(&style))
         // When there is no room for both, all that can be done goes under the words instead of squeezing them.
-        .child(div().flex_1().min_w(px(230.)).flex().items_center().gap(px(16.)).child(front).child(words))
+        .child(div().flex_1().min_w(px(230.)).flex().items_center().gap(px(14.)).child(front).child(words))
         .when(!actions.is_empty(), |this| {
             let actions = div().flex().flex_wrap().items_center().justify_end().gap(px(8.)).children(actions);
             this.child(actions.max_w_full())

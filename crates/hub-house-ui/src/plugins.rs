@@ -11,8 +11,9 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Card, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Sure, Tone,
-    close_dialog, dialog_buttons, in_order, menu, open_dialog, page, progress_ring, row, smooth,
+    close_dialog, dialog_buttons, in_order, menu, open_dialog, page, progress_ring, row, section, smooth,
 };
+use hub_views::house::how_it_is;
 use uuid::Uuid;
 
 use crate::{HOUSE, form};
@@ -25,27 +26,6 @@ pub struct PluginsPage {
 
 fn sign(name: &str) -> Icon {
     Icon::named(name).unwrap_or(Icon::Named("puzzle"))
-}
-
-/// What a plugin is up to, in one line.
-fn how_it_is(plugin: &Plugin) -> String {
-    let devices = (plugin.devices > 0).then(|| many(plugin.devices as usize, "device", "devices"));
-    let account = plugin.account.clone();
-    let known: Vec<String> = account.into_iter().chain(devices).collect();
-    let known = known.join(" · ");
-    match &plugin.state {
-        _ if plugin.paused => "Paused".into(),
-        PluginState::Unfinished => "Needs setup".into(),
-        PluginState::Starting => "Starting".into(),
-        PluginState::Working if known.is_empty() => plugin.about.about.clone(),
-        PluginState::Working => known,
-        PluginState::Trouble { why, broken } => {
-            let why = hub_app::words::capital(why);
-            let end = if why.ends_with(['.', '?', '!']) { "" } else { "." };
-            let then = if *broken { "This plugin has an error" } else { "The hub will try again" };
-            format!("{why}{end} {then}")
-        }
-    }
 }
 
 impl PluginsPage {
@@ -156,7 +136,7 @@ impl PluginsPage {
                 .flex_1()
                 .min_w_0()
                 .child(div().text_strong(&style).child("Create a plugin with AI"))
-                .child(div().text_caption(&style).child(
+                .child(div().text_note(&style).child(
                 "Describe what you want to connect. The AI writes the plugin, and you can see what it has access to.",
             ));
         let button = Button::new("build", "Create").needs(is_empty.then_some("Describe what you want to connect"));
@@ -198,7 +178,7 @@ fn remove(plugin: &Plugin, page: &Entity<PluginsPage>, window: &mut Window, cx: 
             page.call(async move |session: Session| session.remove_plugin(id).await, cx);
         });
     };
-    Sure::ask(format!("Remove {}?", plugin.about.name), words, "Remove", "Cancel", act, window, cx);
+    Sure::lose(format!("Remove {}?", plugin.about.name), words, "Remove", act, window, cx);
 }
 
 /// For people who want to know exactly.
@@ -288,23 +268,18 @@ impl Render for PluginsPage {
                     added.iter().enumerate().map(|(index, one)| (one.id, self.added(one, index == 0, cx))).collect();
                 let offers: Vec<_> =
                     offers.iter().enumerate().map(|(index, offer)| offered(offer, index == 0, cx)).collect();
-                let style = cx.style();
-                let heading = |words: &'static str| div().pt(px(6.)).text_subtitle(&style).child(words);
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(14.))
                     .child(smooth("trouble").in_gap(px(14.)).children(trouble))
                     .when(count > 0, |this| {
-                        this.child(heading("Connected")).child(Card::new().flush().child(in_order(
-                            "added",
-                            px(0.),
-                            rows,
-                        )))
+                        let rows = Card::new().flush().child(in_order("added", px(0.), rows));
+                        this.child(section("Connected", "", cx).child(rows))
                     })
                     .when(!offers.is_empty(), |this| {
-                        this.when(count > 0, |this| this.child(heading("More plugins")))
-                            .child(Card::new().flush().children(offers))
+                        let part = if count > 0 { section("More plugins", "", cx) } else { div() };
+                        this.child(part.child(Card::new().flush().children(offers)))
                     })
                     .child(self.wish(cx))
                     .into_any_element()
@@ -317,39 +292,5 @@ impl Render for PluginsPage {
             shown,
             cx,
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use hub_client::protocol::plugins::{About, Given};
-
-    use super::*;
-
-    #[test]
-    fn a_plugin_says_how_it_is() {
-        let about = About {
-            name: "Lamps".into(),
-            icon: "idea".into(),
-            about: "All your lamps.".into(),
-            settings: Vec::new(),
-            reaches: Vec::new(),
-        };
-        let mut plugin = Plugin {
-            id: Uuid::nil(),
-            about,
-            account: Some("Our house".into()),
-            made_here: true,
-            paused: false,
-            state: PluginState::Working,
-            devices: 3,
-            given: Given::new(),
-            secrets: Vec::new(),
-        };
-        assert_eq!(how_it_is(&plugin), "Our house · 3 devices");
-        plugin.state = PluginState::Trouble { why: "it does not answer".into(), broken: false };
-        assert_eq!(how_it_is(&plugin), "It does not answer. The hub will try again");
-        plugin.paused = true;
-        assert_eq!(how_it_is(&plugin), "Paused");
     }
 }

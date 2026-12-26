@@ -13,7 +13,7 @@ use hub_client::protocol::ai::{
     Computer, Freedom,
     computers::{Ask, KeepFile, KnownComputer},
 };
-use hub_local::{Calls, Folders, History, Pages, Python, this_computer};
+use hub_local::{Calls, Folders, History, Pages, Python, Runner, this_computer};
 use hub_ui::{Icon, Picked};
 use serde::de::DeserializeOwned;
 use tokio::sync::oneshot;
@@ -45,9 +45,10 @@ impl Hands {
         let calls = calls.inspect_err(|error| tracing::warn!("Calls cannot be written down: {error}")).ok();
         let pages = Pages::new(place.join("browser"));
         // Everyone who uses this computer can share it.
-        let python = Python::new(folder().unwrap_or_else(std::env::temp_dir).join("python"));
+        let tools = folder().unwrap_or_else(std::env::temp_dir);
+        let (python, runner) = (Python::new(tools.join("python")), Runner::new(tools, place.join("commands")));
         let history = history.map(Arc::new);
-        let works = hub_local::Hands::new(session.worker(), folders.clone(), history, calls, pages, python);
+        let works = hub_local::Hands::new(session.worker(), folders.clone(), history, calls, pages, python, runner);
         keep_awake(&works, cx);
         let (work, end) = oneshot::channel();
         let working = works.clone().work();
@@ -113,6 +114,11 @@ pub fn is_here(computer: &Computer, cx: &App) -> bool {
 /// Whether it can be asked for something right now.
 pub fn is_on(computer: Uuid, cx: &App) -> bool {
     computer == here(cx) || known(computer, cx).is_some_and(|known| known.is_on)
+}
+
+/// Whether commands run in a sandbox there.
+pub fn has_sandbox(computer: Uuid, cx: &App) -> bool {
+    known(computer, cx).is_some_and(|known| known.about.has_sandbox_for_commands)
 }
 
 fn known(computer: Uuid, cx: &App) -> Option<&KnownComputer> {

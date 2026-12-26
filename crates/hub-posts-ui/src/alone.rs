@@ -3,8 +3,8 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Window, div, px};
 use hub_app::{Loaded, Thing, on_change, show};
-use hub_client::protocol::Post;
-use hub_ui::{ActiveStyle, Scrolls, StyledText, Toolbar, screen};
+use hub_client::protocol::{Post, notices};
+use hub_ui::{Scrolls, Toolbar, empty_page, screen};
 use uuid::Uuid;
 
 use crate::{
@@ -25,6 +25,11 @@ pub fn thing(post: &str, cx: &mut App) -> Option<Thing> {
     let is_note = Notes::of(cx).read(cx).all().iter().any(|note| note.id == post);
     let (name, size) = if is_note { ("Note", (600., 480.)) } else { ("Post", (720., 760.)) };
     Some(Thing::new(key, name, SIGN, size, move |_, cx| cx.new(|cx| Alone::new(post, cx))))
+}
+
+/// How the hub speaks of a post or a note.
+pub fn thing_of(post: Uuid) -> notices::Thing {
+    notices::Thing::new(notices::ThingKind::Post, post)
 }
 
 /// Opens a post of which only the id is known.
@@ -60,7 +65,6 @@ impl Alone {
 
 impl Render for Alone {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let post = self.post.ready().cloned().flatten();
         if let Some(post) = &post {
             let card = self.card.get_or_insert_with(|| cx.new(|cx| PostCard::alone(post.clone(), window, cx)));
@@ -75,13 +79,10 @@ impl Render for Alone {
         let inside = self.post.show(cx, |post| -> AnyElement {
             match (post, card) {
                 (Some(_), Some(card)) => card.into_any_element(),
-                _ => div()
-                    .pt(px(80.))
-                    .text_center()
-                    .text_body(&style)
-                    .text_color(style.colors.text_secondary)
-                    .child("This was deleted or is no longer shared with you.")
-                    .into_any_element(),
+                _ => {
+                    let words = "It was deleted or is no longer shared with you.";
+                    empty_page(SIGN, "Post not available", words, cx).into_any_element()
+                }
             }
         });
         let column = div().w_full().max_w(WIDTH).child(inside);

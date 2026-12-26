@@ -30,7 +30,7 @@ use crate::{
     pull::{pull_edge, stop_pulling},
     spring::{Spring, Springs},
     wide,
-    window::{left_of_window, window_buttons},
+    window::{WindowMenuArea, left_of_window, window_buttons},
     window_glass::{self, page_fill},
 };
 
@@ -868,6 +868,7 @@ pub fn drag_area() -> impl IntoElement {
         .absolute()
         .inset_0()
         .window_control_area(WindowControlArea::Drag)
+        .offers_window_menu()
         // Windows moves the window by itself. The others want to be asked.
         .when(!cfg!(target_os = "windows"), |this| {
             this.on_background_mouse_down(|event, window, _| {
@@ -904,7 +905,7 @@ struct ToolsAbove;
 struct InSide(Pixels);
 
 /// Says something to everything that is inside it, however deep that is and whenever it's drawn.
-struct Says<T>(T, AnyElement);
+pub(crate) struct Says<T>(pub(crate) T, pub(crate) AnyElement);
 
 impl<T: Clone + PartialEq + 'static> Element for Says<T> {
     type RequestLayoutState = ();

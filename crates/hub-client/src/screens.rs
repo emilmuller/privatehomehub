@@ -1,6 +1,6 @@
 use hub_protocol::{
     customize::{Arrangement, Customization, Customize},
-    screens::{Glances, Look, Screen, Touch},
+    screens::{Glances, Look, Screen, ShowProgram, Touch, Widget},
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -18,7 +18,20 @@ impl Session {
     pub async fn screen(&self, id: Uuid, touch: &Touch) -> Result<Look, Error> {
         let touch = Touch { time_zone: Some(time_zone()), ..touch.clone() };
         let path = format!("/screens/{id}");
-        if touch.act.is_none() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
+        if touch.only_looks() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
+    }
+
+    /// A file of a library that a program on this device imports, by its place in `OnDevice::libraries`.
+    pub async fn library(&self, place: &str) -> Result<Vec<u8>, Error> {
+        let response = self.get_picture(&format!("/libraries/{place}")).await?;
+        Ok(response.bytes().await?.to_vec())
+    }
+
+    /// A PNG of a program that this device can't run.
+    pub async fn picture_of_program(&self, wanted: &ShowProgram) -> Result<Vec<u8>, Error> {
+        let path = "/ai/programs/picture";
+        let response = self.send_large(Method::POST, path, |request| request.json(wanted)).await?;
+        Ok(response.bytes().await?.to_vec())
     }
 
     /// The one on which people find something from the database, if there is one.
@@ -30,6 +43,12 @@ impl Session {
     pub async fn glances(&self) -> Result<Glances, Error> {
         let here = [("time_zone", time_zone())];
         read(self.send(Method::GET, "/screens/glances", |request| request.query(&here)).await?).await
+    }
+
+    /// The widgets that the screens bring, in the order in which people should find them.
+    pub async fn widgets(&self) -> Result<Vec<Widget>, Error> {
+        let here = [("time_zone", time_zone())];
+        read(self.send(Method::GET, "/screens/widgets", |request| request.query(&here)).await?).await
     }
 
     /// How the pages of the app are for this person.

@@ -19,7 +19,6 @@ mod news;
 mod note;
 mod notes;
 mod outbox;
-mod pack;
 mod wall;
 mod widget;
 

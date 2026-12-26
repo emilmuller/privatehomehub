@@ -22,9 +22,9 @@ use futures::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, Bounds, Context, Corners, Entity, Global, Pixels, PlatformDisplay, RenderImage,
-    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, canvas, div,
-    point, px, size,
+    AnyView, AnyWindowHandle, App, Bounds, Context, Corners, Entity, Global, MouseButton, Pixels, PlatformDisplay,
+    RenderImage, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions,
+    canvas, div, point, px, size,
 };
 use uuid::Uuid;
 
@@ -50,6 +50,7 @@ mod native {
         Ok(())
     }
     pub fn put(_: isize, _: Place) {}
+    pub fn lets_drag(_: isize) {}
     pub fn seen_place(_: isize) -> Option<Place> {
         None
     }
@@ -277,6 +278,8 @@ impl OnDesktop {
                 cx.default_global::<There>().0.insert(id);
                 remove_system_shadow(window);
                 see_through(window, cx);
+                // It has the keys while somebody writes in it. Alt+F4 is for the windows in front of it.
+                window.on_window_should_close(cx, |_, _| false);
                 if let Err(error) = native::stand(window, tell) {
                     tracing::warn!(%error, "a window doesn't lie on the desktop");
                 }
@@ -546,27 +549,28 @@ impl Surface {
         let glass = clear_glass(radius).thick(if cx.style().dark { 0. } else { LIGHT });
         let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
             for (at, picture) in behind {
-                // Only what is at a corner of the window is round there.
-                let round = |is_there: bool| if is_there { radius } else { px(0.) };
-                let (left, right) = (at.left() <= bounds.left(), at.right() >= bounds.right());
-                let (top, bottom) = (at.top() <= bounds.top(), at.bottom() >= bounds.bottom());
-                let corners = Corners {
-                    top_left: round(left && top),
-                    top_right: round(right && top),
-                    bottom_right: round(right && bottom),
-                    bottom_left: round(left && bottom),
-                };
-                if let Err(error) = window.paint_image(bounds.intersect(&at), at, corners, picture, 0, false) {
+                if let Err(error) = window.paint_image(bounds.intersect(&at), at, Corners::default(), picture, 0, false)
+                {
                     tracing::warn!(%error, "the wallpaper can't be drawn");
                 }
             }
         };
+        // All parts together are cut at the corners, because more than one of them can be at the same corner.
+        let behind = canvas(|_, _, _| {}, paint).size_full();
+        let behind = div().absolute().inset_0().rounded(radius).overflow_hidden().child(behind);
         let inside = div().relative().size_full().rounded(radius).overflow_hidden().child(self.inside.clone());
+        let number = self.pane.read(cx).window.map(|(_, number)| number);
         div()
             .size_full()
             .relative()
             .opacity(light)
-            .child(canvas(|_, _, _| {}, paint).absolute().inset_0())
+            // Whatever needs the mouse for itself keeps this from getting here, such as a field or the bar of a list.
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                if let Some(number) = number {
+                    native::lets_drag(number);
+                }
+            })
+            .child(behind)
             .child(div().size_full().on_glass(glass).child(inside))
     }
 }

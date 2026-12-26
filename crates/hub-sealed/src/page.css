@@ -9,6 +9,28 @@ canvas,svg,img,video{display:block;max-width:100%}
 button,input,select,textarea{font:inherit;color:inherit}
 :where(button,select,input:not([type=range],[type=checkbox],[type=radio],[type=color]),textarea){
   border:1px solid var(--line);border-radius:8px;background:var(--subtle);padding:.4em .85em;outline-offset:1px}
+/* What opens in a window of its own, such as the menu of a choice, can't be seen in the app, so it opens in the page. */
+select:not([multiple],[size]),::picker(select){appearance:base-select}
+:where(select:not([multiple],[size])){display:inline-flex;align-items:center;gap:.6em;cursor:pointer;white-space:nowrap}
+select::picker-icon{content:"";flex:none;width:6px;height:6px;margin-left:auto;border:solid;border-width:0 1.5px 1.5px 0;
+  rotate:45deg;translate:0 -2px;opacity:.6;transition:rotate .15s,translate .15s}
+select:open::picker-icon{rotate:225deg;translate:0 1px}
+::picker(select),#__colors{margin:4px 0;padding:4px;border:1px solid var(--line);border-radius:10px;background:var(--card);
+  color:var(--text);box-shadow:0 8px 28px #0003;transition:opacity .12s,translate .12s}
+@starting-style{select:open::picker(select),#__colors:popover-open{opacity:0;translate:0 -4px}}
+:where(option){display:flex;align-items:center;gap:.5em;min-height:2.2em;padding:0 .7em 0 .5em;border-radius:6px;cursor:pointer}
+:where(option:hover,option:focus-visible){background:var(--subtle);outline:none}
+:where(option:disabled){opacity:.45;cursor:default}
+option::checkmark{color:var(--accent)}
+:where(input[type=color]){width:2.6em;height:2.6em;padding:4px;border:1px solid var(--line);border-radius:8px;
+  background:var(--subtle);cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+input[type=color]::-webkit-color-swatch{border:none;border-radius:5px}
+#__colors{position:fixed;inset:auto;grid-template-columns:repeat(10,1fr);gap:4px;padding:8px}
+#__colors:popover-open{display:grid}
+#__colors button{width:24px;height:24px;padding:0;border:1px solid #8883;border-radius:6px}
+#__colors button.is-now{outline:2px solid var(--accent);outline-offset:1px}
+::-webkit-calendar-picker-indicator{display:none!important}
 :where(button){border-color:transparent;font-weight:500;cursor:pointer;transition:filter .1s,scale .1s}
 :where(button:hover:not(:disabled)){filter:brightness(var(--hover,.95))}
 :where(button:active:not(:disabled)){scale:.97}

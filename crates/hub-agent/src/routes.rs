@@ -5,7 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, State, rejection::JsonRejection},
     http::{header::CONTENT_TYPE, request::Parts},
     response::{
-        IntoResponse,
+        IntoResponse, Response,
         sse::{Event as Sse, KeepAlive, KeepAliveStream, Sse as Stream},
     },
     routing::{any, delete, get, patch, post, put},
@@ -19,18 +19,20 @@ use hub_protocol::{
     activity::ModelRequest,
     ai::{
         AiEvent, AiMaySee, AiOffer, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiSpending, AiStatus,
-        AiTrouble, AiUse, AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChooseForUse, ChooseModel,
-        Computer, Content, Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords,
-        HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask,
-        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
-        SkillVersion, Undone, Viewers, WaitsFor, Website,
+        AiTrouble, AiUse, AiUseNow, AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite,
+        ChooseEffort, ChooseForUse, ChooseLevel, ChooseModel, Computer, Content, Conversation, ConversationChange,
+        ConversationDetails, ConversationKind, Effects, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee,
+        LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued,
+        Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Viewers, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
-        computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
-        handling::{Handled, Handling, SetHandling},
+        computers::{Ask, ComputerCall, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
+        handling::{Handled, Handling},
     },
+    changes::DeletedBy,
+    data::{ChatCopy, DATA_FORMAT},
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
-    screens,
+    screens::{self, ShowProgram},
     wiki::Topic,
 };
 use hub_web::{Administrator, ApiError, Gate, SignedIn};
@@ -43,14 +45,15 @@ use uuid::Uuid;
 
 use crate::{
     Agents, Shared,
-    account::{self, Account, Listener},
+    account::{self, Account, Listener, WorksFor},
     answer,
-    books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
+    books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of, word},
     computers::NotDone,
     context, doubts,
     finds::CONVERSATIONS,
-    handling, hidden, ideas, mcp,
+    handling, helpers, hidden, ideas, mcp, moving,
     own::Own,
+    programs,
     projects::ProjectError,
     secrecy::Secrecy,
     settings::{self, Wishes},
@@ -63,6 +66,12 @@ type Sent<T> = Result<Json<T>, JsonRejection>;
 
 /// Photos in messages make requests large.
 const LARGEST_MESSAGE: usize = 24 * 1024 * 1024;
+
+/// A chat from another hub comes with all the pictures in it.
+const LARGEST_CHAT: usize = 512 * 1024 * 1024;
+
+/// With libraries, it is still the program alone that is sent.
+const LARGEST_PROGRAM: usize = 4 * 1024 * 1024;
 
 /// What the routes work with.
 #[derive(Clone, FromRef)]
@@ -87,11 +96,15 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/events", get(events))
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
+        .route("/conversations/all", get(all_conversations))
+        .route("/conversations/{id}/copy", get(copy_conversation))
         .route("/conversations/{id}/requests", get(model_requests))
         .route("/conversations/{id}/answers/{answer}/request", get(model_request))
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/kept/{kept}", get(kept))
+        .route("/programs/picture", post(picture_of_program).layer(DefaultBodyLimit::max(LARGEST_PROGRAM)))
         .route("/conversations/{id}/browser", get(browser).post(use_page))
+        .route("/conversations/{id}/helpers", get(all_helpers))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/projects", get(all_projects).post(make_project))
@@ -99,6 +112,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/projects/{id}/things", get(project_things).post(add_things))
         .route("/projects/{id}/things/{thing}", delete(take_thing_out))
         .route("/model", put(choose_model))
+        .route("/effort", put(choose_effort))
         .route("/uses", get(uses).put(choose_for_use))
         .route("/sees", get(may_see).put(let_see))
         .route("/queued/{id}", delete(take_back))
@@ -114,7 +128,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/schedules", get(schedules).post(add_task))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/conversations/{id}/undo", post(undo_run))
-        .route("/handling", get(handling_of).put(turn_handling))
+        .route("/handling", get(handling_of))
         .route("/handled/{kind}/{id}", get(handled))
         .route("/ideas", get(ideas))
         .route("/ideas/look", post(look_around))
@@ -123,6 +137,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/sharing/check", post(check_sharing))
         .route("/sharing/check/{id}", put(answer_doubt))
         .route("/autonomy", put(choose_autonomy))
+        .route("/autonomy/area", put(choose_level))
         .route("/autonomy/household", put(choose_for_the_household))
         .route("/notifications", get(notifications))
         .route("/notifications/read", post(read_notifications))
@@ -135,7 +150,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/permissions", get(permissions))
         .route("/permissions/remove", post(take_permission))
         .route("/websites", get(websites).post(begin_sign_in))
-        .route("/websites/{id}", delete(forget_website))
+        .route("/websites/{id}", patch(change_website).delete(forget_website))
         .route("/websites/{id}/done", post(end_sign_in))
         .route("/websites/{id}/cancel", post(cancel_sign_in))
         .route("/restore-points", get(restore_points))
@@ -149,7 +164,10 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/computer/calls/{id}", post(computer_result))
         .route("/computer/asked/{id}", post(computer_told))
         .layer(DefaultBodyLimit::max(LARGEST_MESSAGE));
-    Router::new().nest("/ai", routes.merge(messages)).with_state(RouterState { gate, agents })
+    let chats = Router::new()
+        .route("/conversations/bring", post(bring_conversation))
+        .layer(DefaultBodyLimit::max(LARGEST_CHAT));
+    Router::new().nest("/ai", routes.merge(messages).merge(chats)).with_state(RouterState { gate, agents })
 }
 
 /// For AI apps from elsewhere.
@@ -199,10 +217,11 @@ impl Mine {
 async fn status(State(agents): State<Agents>, mine: Mine) -> Reply<AiStatus> {
     let settings = &agents.0.shared.settings;
     let models: Vec<_> = mine.account.models().into_iter().map(|one| one.choice).collect();
-    let line = mine.account.line_for(AiUse::Assistant).await?;
+    let first = mine.account.line_for(AiUse::Assistant).await?.into_iter().next();
     Ok(Json(AiStatus {
         ready: !models.is_empty(),
-        model: line.into_iter().next().map(|one| one.choice.name),
+        effort: first.as_ref().map(|one| settings::effort_of(&one.model)).unwrap_or_default(),
+        model: first.map(|one| one.choice.name),
         models,
         standins: settings.get().standins.clone(),
         sends_to: agents.sends_to(mine.who.user_id, mine.who.person_id).await?,
@@ -214,6 +233,12 @@ async fn choose_model(mine: Mine, choice: Sent<ChooseModel>) -> Reply<()> {
     is_known(&mine.account, model.as_deref())?;
     mine.choosing(mine.account.books.set_model(model.as_deref())).await?;
     mine.account.models_changed(AiEvent::ModelChosen { model });
+    Ok(Json(()))
+}
+
+async fn choose_effort(mine: Mine, choice: Sent<ChooseEffort>) -> Reply<()> {
+    mine.account.books.set_effort(choice?.0.effort).await?;
+    mine.account.emit(AiEvent::EffortChosen);
     Ok(Json(()))
 }
 
@@ -476,6 +501,37 @@ async fn conversations(mine: Mine) -> Reply<Vec<Conversation>> {
     Ok(Json(mine.account.books.talks().await?.into_iter().map(|talk| talk.shown).collect()))
 }
 
+/// For whoever wants to have a copy of them.
+async fn all_conversations(mine: Mine) -> Reply<Vec<Conversation>> {
+    Ok(Json(mine.account.books.all_talks().await?.into_iter().map(|talk| talk.shown).collect()))
+}
+
+async fn copy_conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ChatCopy> {
+    Ok(Json(moving::take(&mine.account.books, id).await?.ok_or_else(ApiError::not_found)?))
+}
+
+/// A chat from another hub. Says whether it is new here.
+async fn bring_conversation(mine: Mine, copy: Sent<ChatCopy>) -> Reply<bool> {
+    let copy = copy?.0;
+    if copy.format > DATA_FORMAT {
+        return Err(ApiError::bad_request("This export is from a newer version. Update this hub and try again"));
+    }
+    let account = &mine.account;
+    let project = match copy.project {
+        Some(id) => account.project(id).await.ok().map(|project| project.id),
+        None => None,
+    };
+    let is_new = moving::bring(&account.books, &copy, project).await.map_err(|error| {
+        tracing::warn!("A chat from another hub cannot be read: {error:#}");
+        ApiError::bad_request("This chat is damaged or from a newer version")
+    })?;
+    if is_new {
+        account.changed(CONVERSATIONS, copy.id);
+        account.show(mine.talk(copy.id).await?.shown);
+    }
+    Ok(Json(is_new))
+}
+
 async fn start(mine: Mine, new: Sent<NewConversation>) -> Reply<Conversation> {
     Ok(Json(begin(&mine, new?.0).await?))
 }
@@ -487,8 +543,7 @@ async fn begin(mine: &Mine, new: NewConversation) -> Result<Conversation, ApiErr
         mine.account.project(project).await?;
     }
     let books = &mine.account.books;
-    let talk =
-        books.new_talk(ConversationKind::Chat, None, &title, model.as_deref(), new.project, &Secrecy::Open).await?;
+    let talk = books.new_talk(ConversationKind::Chat, &title, model.as_deref(), new.project, &Secrecy::Open).await?;
     if !title.is_empty() {
         sqlx::query("update conversations set title_by_person = true where id = $1")
             .bind(talk.shown.id)
@@ -515,6 +570,11 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
         commands: account.commands(id),
         conversation: look.talk.shown,
     }))
+}
+
+async fn all_helpers(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<Helper>> {
+    mine.talk(id).await?;
+    Ok(Json(helpers::all(&mine.account, id).await?))
 }
 
 /// Something that is too large for the conversation itself, see [`Kept`](hub_protocol::ai::record::Kept).
@@ -560,15 +620,22 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
         let computer = usable(&mine, computer).await?;
         mine.account.work_there(id, Some(&computer).filter(|computer| !computer.folder.is_empty())).await?;
     }
+    if let Some(place) = change.also_on {
+        let place = usable(&mine, place).await?;
+        mine.account.also_work_there(&mine.talk(id).await?, &place).await?;
+    }
     sqlx::query(
         "update conversations set title = coalesce($2, title), title_by_person = title_by_person or $2 is not null,
-             model = case when $3 is null then model else nullif($3, '') end, archived = coalesce($4, archived)
+             model = case when $3 is null then model else nullif($3, '') end, archived = coalesce($4, archived),
+             effort = case when $5 then $6 else effort end
          where id = $1",
     )
     .bind(id)
     .bind(change.title)
     .bind(change.model)
     .bind(change.archived)
+    .bind(change.effort.is_some())
+    .bind(change.effort.flatten().map(word))
     .execute(&mine.account.books.pool)
     .await?;
     mine.account.changed(CONVERSATIONS, id);
@@ -578,22 +645,26 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     Ok(Json(talk.shown))
 }
 
-async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
-    let account = &mine.account;
+/// Runs a program for somebody whose device can't, and shows what it looks like.
+async fn picture_of_program(mine: Mine, wanted: Sent<ShowProgram>) -> Result<Response, ApiError> {
+    let eyes = match mine.account.works_for {
+        WorksFor::Person { user, person } => {
+            let files = &mine.account.hub.files;
+            programs::eyes_of(files, files.viewer(user, person, false).await?)
+        }
+        _ => return Err(ApiError::not_found()),
+    };
+    let picture = mine.account.hub.programs.picture(&wanted?.0, &eyes).await.map_err(|error| {
+        tracing::warn!(%error, "there is no picture of a program");
+        ApiError::refused("The hub can't show this program")
+    })?;
+    Ok(([(CONTENT_TYPE, "image/png")], picture).into_response())
+}
+
+async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
     let talk = mine.talk(id).await?;
-    // The work on it notices that there is nothing left to work on.
-    let done = sqlx::query("delete from conversations where id = $1").bind(id).execute(&account.books.pool).await?;
-    if done.rows_affected() == 0 {
-        return Err(ApiError::not_found());
-    }
-    account.forget_activity(&talk.shown).await;
-    account.nudge(id);
-    account.forget_commands(id);
-    account.changed(CONVERSATIONS, id);
-    account.emit(AiEvent::ConversationDeleted { conversation: id });
-    account.tell_computers(&ComputerEvent::ConversationDeleted { conversation: id });
-    account.schedules_changed();
-    Ok(Json(()))
+    let change = mine.account.delete_talk(&talk, mine.who.person_id).await?.ok_or_else(ApiError::not_found)?;
+    Ok(Json(DeletedBy { change }))
 }
 
 async fn send(mine: Mine, Path(id): Path<Uuid>, message: Sent<NewMessage>) -> Reply<Queued> {
@@ -646,6 +717,7 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         schedule: None,
         private: false,
         pressed: message.pressed,
+        effects: Effects::default(),
     };
     let letter_id = Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
     mine.account.show_queue(id).await?;
@@ -735,7 +807,7 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::WhoSees { .. }), _) => return Err(ApiError::bad_request("Choose who can see it")),
         (Some(WaitsFor::Folder { .. }), Answer::Folder { computer }) => {
             let computer = usable(&mine, computer.clone()).await?;
-            mine.account.work_there(call.conversation, Some(&computer)).await?;
+            mine.account.also_work_there(&mine.talk(call.conversation).await?, &computer).await?;
             let answer = Answer::Folder { computer };
             return save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await;
         }
@@ -743,7 +815,25 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::Folder { .. }), _) => return Err(ApiError::bad_request("Choose a folder")),
         (Some(WaitsFor::Preview { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
         (Some(WaitsFor::Preview { .. }), _) => return Err(ApiError::bad_request("Apply or discard this change")),
-        (Some(WaitsFor::TakeOver { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
+        (
+            Some(WaitsFor::TakeOver { .. } | WaitsFor::Connect { .. }),
+            Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. },
+        ) => {}
+        (Some(WaitsFor::Form { form }), Answer::Filled { answers }) => {
+            if let Some(field) = form.missing(answers) {
+                return Err(ApiError::bad_request(format!("Fill in “{field}”")));
+            }
+        }
+        (Some(WaitsFor::Form { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
+        (Some(WaitsFor::Form { .. }), _) => return Err(ApiError::bad_request("Fill in the form or choose Skip")),
+        // It is one question for everything that needs the same sign-in, so one answer is enough.
+        (Some(WaitsFor::SignIn(sign_in)), Answer::Deny { .. }) if !sign_in.site.is_empty() => {
+            mine.account.stay_out(&sign_in.site, &answer).await?;
+            return Ok(Json(()));
+        }
+        (Some(WaitsFor::SignIn(_)), Answer::Text { .. } | Answer::Deny { .. }) => {}
+        // Whether they are in is up to the hub, see `end_sign_in`.
+        (Some(WaitsFor::SignIn(_)), _) => return Err(ApiError::bad_request("Sign in first")),
         _ => return Err(ApiError::not_found()),
     }
     save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await
@@ -767,7 +857,12 @@ async fn websites(mine: Mine) -> Reply<Vec<Website>> {
 }
 
 async fn begin_sign_in(mine: Mine, new: Sent<BeginSignIn>) -> Reply<Website> {
-    Ok(Json(mine.account.begin_sign_in(&new?.0.address).await?))
+    let BeginSignIn { address, call, by_hand } = new?.0;
+    Ok(Json(mine.account.begin_sign_in(&address, call, by_hand).await?))
+}
+
+async fn change_website(mine: Mine, Path(id): Path<Uuid>, change: Sent<ChangeWebsite>) -> Reply<Website> {
+    Ok(Json(mine.account.change_website(id, change?.0).await?))
 }
 
 async fn end_sign_in(mine: Mine, Path(id): Path<Uuid>) -> Reply<Website> {
@@ -851,11 +946,14 @@ async fn save_answer(mine: &Mine, call: Uuid, answer: &serde_json::Value) -> Rep
 }
 
 fn is_for(call: &StoredCall, device: Uuid) -> bool {
-    matches!(call.waits_for, Some(WaitsFor::Computer { device_id }) if device_id == device)
+    matches!(call.waits_for, Some(WaitsFor::Computer { device_id, .. }) if device_id == device)
 }
 
 async fn computer_result(mine: Mine, Path(id): Path<Uuid>, result: Sent<ComputerResult>) -> Reply<()> {
     let result = result?.0;
+    if mine.account.came_late(mine.who.device_id, id, &result).await.map_err(ApiError::internal)? {
+        return Ok(Json(()));
+    }
     let call = mine.account.books.call(id).await?;
     if !call.is_some_and(|call| is_for(&call, mine.who.device_id)) {
         return Err(ApiError::not_found());
@@ -863,11 +961,10 @@ async fn computer_result(mine: Mine, Path(id): Path<Uuid>, result: Sent<Computer
     save_answer(&mine, id, &serde_json::to_value(result).map_err(ApiError::internal)?).await
 }
 
-/// Only the computer whose folder a conversation is about can say something about it.
+/// Only a computer where a conversation works can say something about it.
 async fn here(mine: &Mine, conversation: Uuid) -> Result<Talk, ApiError> {
     let talk = mine.talk(conversation).await?;
-    let is_here = talk.shown.computer.as_ref().is_some_and(|computer| computer.device_id == mine.who.device_id);
-    if is_here { Ok(talk) } else { Err(ApiError::not_found()) }
+    if talk.shown.place_on(mine.who.device_id).is_some() { Ok(talk) } else { Err(ApiError::not_found()) }
 }
 
 /// How a command is getting on. Only kept in memory, because what matters of it stands in the result.
@@ -883,12 +980,13 @@ async fn computer_command(mine: Mine, command: Sent<RunningCommand>) -> Reply<()
 
 /// Something happened on a computer that the AI should know.
 async fn computer_news(mine: Mine, Path(id): Path<Uuid>, news: Sent<ComputerNews>) -> Reply<()> {
-    let ComputerNews { text, now } = news?.0;
-    here(&mine, id).await?;
-    // Files on somebody's own computer are as private as it gets.
-    let letter = NewLetter { quiet: !now, ..NewLetter::notice(Origin::Person, show::from_the_computer(&text), true) };
-    Books::post(&mut *mine.account.books.pool.acquire().await?, id, &letter).await?;
-    mine.account.nudge(id);
+    let ComputerNews { mut text, now } = news?.0;
+    let talk = here(&mine, id).await?.shown;
+    let is_main = talk.computer.as_ref().is_some_and(|main| main.device_id == mine.who.device_id);
+    if let Some(place) = talk.place_on(mine.who.device_id).filter(|_| !is_main) {
+        text = format!("On “{}”: {text}", place.name);
+    }
+    mine.account.tell_about_a_computer(id, &text, now).await.map_err(ApiError::internal)?;
     Ok(Json(()))
 }
 
@@ -963,8 +1061,8 @@ impl From<ProjectError> for ApiError {
         match error {
             ProjectError::NotFound => Self::not_found(),
             ProjectError::NotYours => Self::refused(error.to_string()),
-            ProjectError::Home(error) => Self::internal(error),
-            ProjectError::Database(error) => Self::internal(error),
+            ProjectError::Home(error) => error.into(),
+            ProjectError::Database(error) => error.into(),
             other => Self::bad_request(other.to_string()),
         }
     }
@@ -997,11 +1095,14 @@ async fn change_project(mine: Mine, Path(id): Path<Uuid>, change: Sent<ProjectCh
     if let Some(computer) = change.computer {
         change.computer = Some(usable(&mine, computer).await?);
     }
+    if let Some(place) = change.also_on {
+        change.also_on = Some(usable(&mine, place).await?);
+    }
     Ok(Json(mine.account.change_project(id, change, true).await?))
 }
 
-async fn remove_project(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
-    Ok(Json(mine.account.remove_project(id).await?))
+async fn remove_project(mine: Mine, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: mine.account.remove_project(id).await? }))
 }
 
 async fn project_things(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<ProjectThing>> {
@@ -1057,15 +1158,6 @@ async fn handling_of(mine: Mine, Query(ComesIn { topic }): Query<ComesIn>) -> Re
     Ok(Json(handling::show(&mine.account, &topic).await?))
 }
 
-async fn turn_handling(mine: Mine, change: Sent<SetHandling>) -> Reply<Handling> {
-    let SetHandling { topic, is_on } = change?.0;
-    if is_on && mine.account.models().is_empty() {
-        return Err(ApiError::bad_request("Set up an AI model first"));
-    }
-    handling::turn(&mine.account, &topic, is_on).await?;
-    Ok(Json(handling::show(&mine.account, &topic).await?))
-}
-
 /// What it did about one thing, such as a conversation by mail.
 async fn handled(mine: Mine, Path((kind, id)): Path<(String, String)>) -> Reply<Vec<Handled>> {
     let thing = handling::thing(&kind, id).ok_or_else(ApiError::not_found)?;
@@ -1080,6 +1172,16 @@ async fn ideas(mine: Mine) -> Reply<Ideas> {
 
 async fn choose_autonomy(mine: Mine, settings: Sent<AutonomySettings>) -> Reply<()> {
     ideas::choose(&mine.account, &settings?.0).await?;
+    Ok(Json(()))
+}
+
+/// How much it does in one area or mailbox.
+async fn choose_level(mine: Mine, level: Sent<ChooseLevel>) -> Reply<()> {
+    let level = level?.0;
+    if level.level == Some(Autonomy::WorksFreely) && mine.account.models().is_empty() {
+        return Err(ApiError::bad_request("Set up an AI model first"));
+    }
+    ideas::choose_level(&mine.account, level).await?;
     Ok(Json(()))
 }
 
@@ -1185,10 +1287,8 @@ async fn tidy_now(State(agents): State<Agents>, mine: Mine) -> Reply<()> {
 }
 
 async fn permissions(mine: Mine) -> Reply<Vec<Permission>> {
-    let rows: Vec<(String, SqlTimestamp)> =
-        sqlx::query_as("select key, created_at from permissions where conversation_id is null order by key")
-            .fetch_all(&mine.account.books.pool)
-            .await?;
+    let rows = "select key, created_at from permissions where conversation_id is null order by key";
+    let rows: Vec<(String, SqlTimestamp)> = sqlx::query_as(rows).fetch_all(&mine.account.books.pool).await?;
     let shown = |(key, at): (String, SqlTimestamp)| Permission {
         about: crate::tools::about_permission(&key),
         key,
@@ -1203,11 +1303,7 @@ struct PermissionKey {
 }
 
 async fn take_permission(mine: Mine, permission: Sent<PermissionKey>) -> Reply<()> {
-    sqlx::query("delete from permissions where conversation_id is null and key = $1")
-        .bind(&permission?.key)
-        .execute(&mine.account.books.pool)
-        .await?;
-    Ok(Json(()))
+    Ok(Json(mine.account.disallow(&permission?.key).await?))
 }
 
 // Going back in the private database

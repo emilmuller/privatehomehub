@@ -17,13 +17,14 @@ use hub_client::{
     Error, Session,
     protocol::{
         calendar::{Calendar, EventDetails},
-        mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, MailAccess, Mailbox, ReplyIdea, SendDraft, Wish},
+        mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, Mailbox, ReplyIdea, SendDraft, Wish},
     },
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, StyledText, Tone, high, menu,
     progress_ring, shortcut, smooth,
 };
+use hub_views::mail;
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -38,7 +39,6 @@ use crate::{
     ideas::ideas,
     post::Post,
     receivers::{Changed, Receivers},
-    words,
 };
 
 /// How long somebody has to stop writing until it goes to the hub.
@@ -430,6 +430,8 @@ impl Composer {
         if self.text.read(cx).value().trim().is_empty() && self.draft.files.is_empty() {
             let session = Account::session(cx);
             online(cx, async move { session.remove_mail_draft(id).await }).detach();
+            // A frame can still hold it when the hub says that the draft is gone, which is no news then.
+            self.let_go();
         } else {
             let (saved, post) = (self.save(cx), self.post.clone());
             cx.spawn(async move |_, cx| {
@@ -457,6 +459,8 @@ impl Composer {
         if self.is_untouched && !self.is_writing && self.draft.files.is_empty() && self.coming.is_empty() {
             let (session, id) = (Account::session(cx), self.draft.id);
             online(cx, async move { session.remove_mail_draft(id).await }).detach();
+            // A frame can still hold it when the hub says that the draft is gone, which is no news then.
+            self.let_go();
         } else {
             self.save(cx).detach();
         }
@@ -590,7 +594,7 @@ impl Composer {
         let Some(mailbox) = mailbox else {
             return ("Saved on your hub".into(), "This draft is only on your hub.".into());
         };
-        let service = words::service(mailbox);
+        let service = mail::service(mailbox);
         match (self.draft.is_synced, mailbox.details.syncs_drafts) {
             (true, _) => (
                 "Saved and synced".into(),
@@ -634,7 +638,7 @@ impl Composer {
                     .items_center()
                     .gap(px(8.))
                     .py(px(3.))
-                    .child(div().w(px(40.)).text_caption(&style).child("From"))
+                    .child(div().w(px(40.)).text_body(&style).text_color(style.colors.text_secondary).child("From"))
                     .child(Choice::new("from", options, here).width(px(280.)).on_pick(pick)),
                 cx,
             )
@@ -672,12 +676,7 @@ impl Composer {
 
     /// Where the assistant gets told what to say. It doesn't help with a mailbox that it has no access to.
     fn helper(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self
-            .post
-            .read(cx)
-            .mailbox(self.draft.content.mailbox)
-            .is_some_and(|one| one.details.access == MailAccess::Off)
-        {
+        if self.post.read(cx).mailbox(self.draft.content.mailbox).is_some_and(|one| !one.details.assistant) {
             return None;
         }
         let style = cx.style();

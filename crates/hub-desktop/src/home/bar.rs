@@ -3,8 +3,7 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, SharedString, Window, div, px};
-use hub_app::{Account, all_doing};
-use hub_client::protocol::front::{HomeKind, HomeSize};
+use hub_app::{Account, SEARCH_ADD_ASK, all_doing};
 use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Busy, Button, Icon, Kind, Picked, Profile, StyledText, Toolbar, high, menu, shortcut,
@@ -24,18 +23,14 @@ impl Home {
     pub(super) fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let width = window.viewport_size().width;
         // Where the photo is from, for whoever wonders. One on the page says so itself.
-        let is_behind = |home: &Self, cx: &App| {
-            let things = home.front.read(cx).things();
-            things.iter().any(|placed| placed.thing.kind == HomeKind::Photo && placed.size == HomeSize::Background)
-        };
+        let is_behind = self.has_background(cx) && self.shows_photo(cx);
         let has_room = width >= px(380.);
         let caption =
-            (has_room && is_behind(self, cx)).then(|| PhotoOfTheDay::menu(&self.photo, width > px(480.), cx)).flatten();
+            (has_room && is_behind).then(|| PhotoOfTheDay::menu(&self.behind, width > px(480.), cx)).flatten();
         let has_field = width >= NARROW;
         let field = has_field.then(|| ask_field(width.as_f32(), cx));
         let search = (!has_field).then(|| {
-            Button::icon_only("ask-anything", Icon::Search, "Search or ask anything")
-                .on_click(|_, _, cx| search::open(cx))
+            Button::icon_only("ask-anything", Icon::Search, SEARCH_ADD_ASK).on_click(|_, _, cx| search::open(cx))
         });
         let tools = div()
             .flex()
@@ -87,7 +82,7 @@ fn ask_field(window: f32, cx: &App) -> impl IntoElement + use<> {
     div()
         .id("ask-anything")
         .role(gpui_kit::Role::Button)
-        .aria_label("Search or ask anything")
+        .aria_label(SEARCH_ADD_ASK)
         .relative()
         .flex()
         .items_center()
@@ -109,15 +104,7 @@ fn ask_field(window: f32, cx: &App) -> impl IntoElement + use<> {
                 .active(move |this| this.bg(pressed)),
         )
         .child(AssistantIcon::new("ask-light-itself", px(15.)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_body(&style)
-                .text_color(c.text_secondary)
-                .child("Search or ask anything"),
-        )
+        .child(div().flex_1().min_w_0().truncate().text_body(&style).text_color(c.text_secondary).child(SEARCH_ADD_ASK))
         .when(window >= 900., |this| {
             this.child(div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(shortcut("Ctrl+K")))
         })

@@ -22,8 +22,10 @@
 //! The search finds the pages and what was kept from talks. Who may change what is up to [`Wikis`], and who asks is up to
 //! whoever calls it.
 
+mod activity;
 mod care;
 mod check;
+mod data;
 mod edit;
 mod finds;
 mod history;
@@ -32,6 +34,7 @@ mod keeper;
 mod mentions;
 mod mind;
 mod naming;
+mod noticing;
 mod overtaken;
 mod page;
 mod person;
@@ -44,7 +47,7 @@ mod text;
 
 use std::{
     sync::{
-        Arc, PoisonError, RwLock,
+        Arc, OnceLock, PoisonError, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -55,12 +58,14 @@ use hub_index::{Audience, Index, Reader};
 use hub_internet::Internet;
 use hub_live::{Live, To};
 use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
-use hub_protocol as protocol;
+use hub_protocol::{self as protocol, changes::CHANGES};
 use sqlx::PgPool;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+pub use activity::Edited;
 pub use check::{has_id, says};
+pub use data::{Data, OnPage, Viewing, Visit, Wrong};
 pub use finds::{MEMOS, PAGES, add_to};
 pub use instructions::{FOLDER as INSTRUCTIONS, Told, Topics};
 pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};
@@ -116,6 +121,8 @@ struct Inner {
     kept: broadcast::Sender<Uuid>,
     /// What people can give instructions for.
     topics: RwLock<Vec<Arc<dyn Topics>>>,
+    /// What runs the queries on pages, once it is there.
+    data: OnceLock<Arc<dyn Data>>,
 }
 
 /// One of them, for somebody who may read and change it.
@@ -180,7 +187,8 @@ impl Wikis {
         sqlx::migrate!().run(&home).await?;
         let (own, kept) = (databases.each("wiki"), broadcast::channel(256).0);
         let topics = RwLock::default();
-        Ok(Self(Arc::new(Inner { home, own, circles, index, internet, live, kept, topics })))
+        let data = OnceLock::new();
+        Ok(Self(Arc::new(Inner { home, own, circles, index, internet, live, kept, topics, data })))
     }
 
     /// The chats and conversations from which something is kept, or not any more. See [`Wikis::kept_from`].
@@ -262,6 +270,15 @@ impl Wikis {
         Ok(all)
     }
 
+    /// The same, without their own if nothing is in it yet.
+    pub(crate) async fn all_there(&self, user: Uuid, person: Uuid) -> Result<Vec<Wiki>> {
+        let own = self.if_there(Audience::Own(user)).await?;
+        let mut all = vec![self.home()];
+        all.extend(own.map(|own| Wiki { person: Some(person), ..own }));
+        all.extend(self.of_circles(person).await?);
+        Ok(all)
+    }
+
     /// Those of the circles that this person belongs to.
     async fn of_circles(&self, person: Uuid) -> Result<Vec<Wiki>> {
         let mut all = Vec::new();
@@ -338,6 +355,7 @@ impl Wikis {
             Audience::Own(whose) => To::User(whose),
         };
         self.0.live.tell(to, WIKI);
+        self.0.live.tell(to, CHANGES);
     }
 }
 

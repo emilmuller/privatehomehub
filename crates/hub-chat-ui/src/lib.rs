@@ -1,13 +1,15 @@
 //! The screens for talking to the hub's AI.
 //!
-//! - [`talk`] turns what the hub sends into what people see. It draws nothing, so it can be tested without a window.
+//! - `hub_views::conversation` turns what the hub sends into what people see, and `signs` has the icons and pictures for it.
 //! - `assistant` is everything the app knows about the chats and projects, for all windows that show something of them.
 //! - `transcript` draws one chat, `timeline` puts the days and what was said without being asked into it, and `composer` is
 //!   where people write.
 //! - `page` is what a window shows: a chat, the page of a project (`project`, with `details` beside it), or the one where
 //!   something new begins (`start`). `list` stands beside it.
 //! - `jobs` is the page of what the AI does by itself. [`tasks`] is what people have asked for there, and also stands in
-//!   other sections. [`handling`] is what it does by itself when something comes in there. `news` is what it says without being asked, and `mind` what it knows and may do.
+//!   other sections. [`handling`] is what it does by itself when something comes in there. [`levels`] is how much it does
+//!   by itself anywhere, and `autonomy` the page where people see all of that together. `news` is what it says without
+//!   being asked, and `mind` what it knows and may do.
 //! - `acts` is all that a step did on the way to its result, `exactly` what went in and came out, and `how` what an answer
 //!   as a whole took.
 //! - `watch` is the assistant's browser on the hub while it is used.
@@ -41,12 +43,13 @@ mod folder;
 mod glance;
 pub mod handling;
 mod hands;
+mod helpers;
 mod how;
 mod ideas;
 mod jobs;
 mod json;
+pub mod levels;
 mod list;
-pub mod made;
 mod mention;
 mod mind;
 mod model;
@@ -54,7 +57,6 @@ pub mod model_input;
 pub mod motion;
 mod naming;
 mod news;
-pub mod offers;
 mod own_hands;
 mod page;
 mod places;
@@ -63,10 +65,10 @@ mod preview;
 mod project;
 mod saved;
 mod setup;
+mod signs;
 mod skill;
 mod start;
 mod take_over;
-pub mod talk;
 pub mod tasks;
 mod terminal;
 mod timeline;
@@ -92,6 +94,7 @@ pub use model::{ModelInUse, where_it_goes};
 pub use naming::Naming;
 pub use page::{AtField, PANEL, PANEL_RADIUS, Page, at_field, begin, panel, show, when_at_field};
 pub use setup::MODELS;
+pub use signs::mood;
 pub use transcript::{InChat, Moved, Shape, Transcript};
 
 /// Chats with the assistant, and the projects they belong to.

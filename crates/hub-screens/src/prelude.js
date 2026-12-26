@@ -60,7 +60,7 @@
     };
     const item = thing => {
         if (!isPlain(thing)) return { title: thing };
-        const made = with_press(thing, 'press', 'check');
+        const made = with_press(thing, 'press', 'check', 'uncheck');
         if (made.tags) made.tags = made.tags.filter(Boolean).map(tag => isPlain(tag) ? with_press(tag, 'press') : { text: tag });
         if (made.buttons) made.buttons = made.buttons.filter(Boolean);
         return made;
@@ -75,18 +75,23 @@
     const page_of = (what, { html = '', css = '' }) => {
         if (typeof what !== 'function') return String(what ?? '');
         const code = Function.prototype.toString.call(what).replace(/<\/(script)/gi, '<\\/$1').replaceAll('<!--', '<\\!--');
-        return `${css && `<style>${css}</style>`}${html}<script type="module">await (${code})(hub);</script>`;
+        // Runs once the page is there, wherever it is. Here, the lines of a mistake are those of the function.
+        return `<script type="module">await (${code})(hub);</script>${css && `<style>${css}</style>`}${html}`;
     };
-    const on_device = (what, { data = null, acts = {}, html, css, ratio, height, about = '', key = '' } = {}) => ({
-        part: 'on_device',
-        id: String(key),
-        page: page_of(what, { html, css }),
-        about,
-        data: json(data ?? null),
-        acts: Object.entries(acts).filter(([, act]) => act).map(([name, act]) => ({ name, act: press(act) })),
-        ratio: ratio ?? (height ? null : 16 / 10),
-        height: height === 'auto' ? null : height,
-    });
+    const on_device = (what, { data = null, files = [], acts = {}, html, css, ratio, height, about = '', key = '' } = {}) => {
+        const given = [files].flat().filter(Boolean);
+        return {
+            part: 'on_device',
+            id: String(key),
+            page: page_of(what, { html, css }),
+            about,
+            data: json(data ?? null),
+            ...(given.length && { files: given }),
+            acts: Object.entries(acts).filter(([, act]) => act).map(([name, act]) => ({ name, act: press(act) })),
+            ratio: ratio ?? (height ? null : 16 / 10),
+            height: height === 'auto' ? null : height,
+        };
+    };
 
     const found = which => Array.isArray(which) ? { ids: which } : { search: which };
 
@@ -227,6 +232,12 @@
             const all = (calendar(from, to) ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => with_press(item(thing), 'move')));
         },
+        /// Which widgets there are. Without a list of them there is one.
+        widgets(widgets) {
+            const all = widgets ? [widgets() ?? []].flat(Infinity).filter(Boolean) : [{}];
+            return json(all.map(({ id = '', open = {}, ...one }) => ({ ...one, id: String(id), open: open.set?.to ?? open })));
+        },
+        widget: (widget, id) => json({ parts: tidy(widget(id, remembered)), state: remembered }),
         notices(notices) {
             const all = (notices() ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => ({

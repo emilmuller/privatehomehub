@@ -145,7 +145,7 @@ fn who_takes_the_child(known: &Known, found: &mut Vec<Notice>) {
             found.push(Notice {
                 at: Some(plan.it.starts_at),
                 people: vec![child.id],
-                private: plan.private,
+                private: plan.is_private(),
                 about: plan.thing(),
                 ..made
             });
@@ -195,7 +195,7 @@ fn reasons<'a>(known: &Known, takers: &[Uuid], keeps: impl Fn(Uuid) -> Option<&'
     let reason = |taker: &Uuid| {
         let plan = keeps(*taker)?;
         let who = if *taker == me { "You have".into() } else { format!("{} has", known.first_name(*taker)) };
-        Some(format!("{who} {}", if plan.private { "a private event" } else { &plan.it.title }))
+        Some(format!("{who} {}", if plan.is_private() { "a private event" } else { &plan.it.title }))
     };
     and(takers.iter().filter_map(reason).collect())
 }
@@ -249,7 +249,7 @@ fn two_at_once(known: &Known, found: &mut Vec<Notice>) {
                 made.weight = if is_soon { weight(known, other.start) } else { Weight::Matters };
                 made.at = Some(other.start);
                 made.people = vec![person];
-                made.private = first.private || second.private;
+                made.private = first.is_private() || second.is_private();
                 made.about = second.thing();
                 if known.has_ai {
                     let have = if person == me { "have" } else { "has" };
@@ -291,7 +291,7 @@ fn nobody_home(known: &Known, found: &mut Vec<Notice>) {
         let mut made = notice("nobody-home", plan.name(), plan.it.icon.as_deref().unwrap_or("🚪"), title, text);
         made.weight = weight(known, plan.it.starts_at);
         made.at = Some(plan.it.starts_at);
-        made.private = plan.private;
+        made.private = plan.is_private();
         made.about = plan.thing();
         if known.has_ai {
             let ask = format!(
@@ -338,7 +338,7 @@ fn bad_weather_for_plans(known: &Known, found: &mut Vec<Notice>) {
             notice("weather-for-plan", plan.name(), icon, title, format!("{}.", known.asked.at(plan.it.starts_at)));
         made.weight = if worst.sky.thunder { Weight::Matters } else { Weight::Note };
         made.at = Some(plan.it.starts_at);
-        made.private = plan.private;
+        made.private = plan.is_private();
         made.about = plan.thing();
         if known.has_ai && !plan.repeats() {
             let ask = format!(
@@ -375,7 +375,7 @@ fn invitations(known: &Known, found: &mut Vec<Notice>) {
         made.weight = if plan.it.starts_at < known.asked.hours_ahead(72) { Weight::Matters } else { Weight::Note };
         made.at = Some(plan.it.starts_at);
         made.people = vec![*by];
-        made.private = plan.private;
+        made.private = plan.is_private();
         made.about = plan.thing();
         made.presses = vec![answer("Yes", Reply::Yes), answer("No", Reply::No)];
         found.push(made);
@@ -449,7 +449,13 @@ fn weather_to_mind(known: &Known, found: &mut Vec<Notice>) {
         let Some(begins) = hours.iter().position(|hour| is_it(hour)) else { continue };
         let ends = hours[begins..].iter().find(|hour| !is_it(hour)).map(|hour| hour.from);
         let from = hours[begins].from;
-        let title = if from <= now { words.to_owned() } else { format!("{words} from {}", known.asked.clock(from)) };
+        // Everybody knows which night a time tonight belongs to. That of tomorrow afternoon could be over already.
+        let is_tomorrow = from > known.asked.hours_ahead(12) && known.asked.day_of(from) != known.asked.day_of(now);
+        let title = match known.asked.clock(from) {
+            _ if from <= now => words.to_owned(),
+            clock if is_tomorrow => format!("{words} tomorrow from {clock}"),
+            clock => format!("{words} from {clock}"),
+        };
         let text = match ends {
             Some(ends) if kind == "ice" => format!("Until {}. Roads may be slippery.", known.asked.clock(ends)),
             Some(ends) => format!("Until {}.", known.asked.clock(ends)),

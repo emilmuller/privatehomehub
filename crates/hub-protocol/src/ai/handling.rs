@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{AiChoice, TaskRun};
-use crate::{notices::Thing, wiki::Topic};
+use crate::notices::Thing;
 
 /// How the assistant handles what comes in at one place, such as a mailbox.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -20,16 +20,12 @@ pub struct Handling {
     /// What it has cost in the last 30 days.
     #[serde(default)]
     pub dollars: f64,
+    /// Who gets to read what comes in: the model that decides about it, and the one that does the work. Empty without an AI.
+    #[serde(default)]
+    pub models: Vec<AiChoice>,
     /// What has come in lately, the newest first.
     #[serde(default)]
     pub handled: Vec<Handled>,
-}
-
-/// Turns it on or off.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SetHandling {
-    pub topic: Topic,
-    pub is_on: bool,
 }
 
 /// Something that came in, and what became of it.
@@ -56,6 +52,8 @@ pub struct Handled {
     /// The assistant could not be reached in time, so the hub said that it came, like without the assistant.
     #[serde(default)]
     pub is_announced: bool,
+    #[serde(default)]
+    pub reading: Reading,
     /// What the assistant did with it, if there was something to do.
     #[serde(default)]
     pub run: Option<TaskRun>,
@@ -72,6 +70,19 @@ pub enum Outcome {
     Told,
     /// The assistant works on it, or has done so.
     Work,
+}
+
+/// Whether it still looks new where it came in, such as an email that is unread.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reading {
+    /// The assistant has left that to the person.
+    #[default]
+    Untouched,
+    /// The assistant has marked it as read.
+    Marked,
+    /// It did, but the person marked it as unread again. It leaves similar ones unread from then on.
+    UnreadAgain,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

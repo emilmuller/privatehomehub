@@ -84,6 +84,15 @@ pub(crate) fn draw_next_frame(window: &mut Window) {
     }
 }
 
+/// The same for every window.
+pub(crate) fn draw_next_frames(cx: &mut App) {
+    for window in cx.windows.values_mut() {
+        if let Some(window) = window.as_deref_mut() {
+            draw_next_frame(window);
+        }
+    }
+}
+
 /// Prepares `window` for an element drawn outside of its frames, as
 /// [`crate::VisualTestContext::draw`] draws one. What tells retained subtrees
 /// what changed since they were drawn is the window's frames, so nothing is
@@ -2026,6 +2035,10 @@ impl<V: View> ViewElement<V> {
                             return prepaint;
                         }
                     } else {
+                        #[cfg(feature = "profiler")]
+                        crate::fast::why::note_around(global_id, || {
+                            "it moved, or something in it took another size".into()
+                        });
                         window.abandon_splice(splice, cx);
                     }
                     self.build_at_retained_layout(previous, global_id, bounds, window, cx)

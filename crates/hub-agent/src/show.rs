@@ -2,7 +2,7 @@
 
 use hub_ai::{Lookup, LookupKind, Part, Stop};
 use hub_protocol::ai::{
-    AiPart, Call, Content, Entry as Shown, EntryBody, WaitsFor, computer::FileChange, record::Record,
+    AiPart, Call, Content, Effects, Entry as Shown, EntryBody, WaitsFor, computer::FileChange, record::Record,
 };
 use jiff::Timestamp;
 
@@ -12,7 +12,26 @@ use crate::{
 };
 
 const HELPER: &str = "Helper “";
-const IS_DONE: &str = "” finished.\n\n";
+
+/// How the work of a helper ended.
+#[derive(Debug, Clone, Copy)]
+pub enum Ending {
+    Finished,
+    Failed,
+    Stopped,
+}
+
+impl Ending {
+    const ALL: [Self; 3] = [Self::Finished, Self::Failed, Self::Stopped];
+
+    fn words(self) -> &'static str {
+        match self {
+            Self::Finished => "” finished",
+            Self::Failed => "” failed",
+            Self::Stopped => "” was stopped",
+        }
+    }
+}
 
 const COMPUTER: &str = "News from the person's computer: ";
 
@@ -42,15 +61,26 @@ pub fn nothing_changed() -> String {
 }
 
 /// Goes before what the AI should do about it.
-pub const NOT_NOTED: &str =
-    "This answer says that something can't be done here, but no feature request was added for it.";
+pub const NOT_NOTED: &str = "Something can't be done here, but no feature request was added for it.";
 
-/// How the AI hears that it left out to write down what is missing.
-pub fn not_noted() -> String {
+/// How the AI hears that it left out to write down what is missing. `was_told` is whether a run has notified the person.
+pub fn not_noted(is_run: bool, was_told: bool) -> String {
+    let then = match (is_run, was_told) {
+        (true, true) => {
+            "Do not notify them again. Then end with your sentence for the list once more, and begin it with what did not work."
+        }
+        (true, false) => {
+            "They do not know about it yet, and nobody reads what you say here. So tell them with notify what you could not \
+             do, what stopped you and what they can do now, also if you have left them a to-do or a note. Then end with your \
+             sentence for the list once more, and begin it with what did not work."
+        }
+        (false, _) => {
+            "Then say in one short sentence that it is noted. If nothing would have to be built for it, say in one sentence \
+             what they can do instead. Leave out everything that you have already said."
+        }
+    };
     format!(
-        "{NOT_NOTED}\nIf this app or your tools lack something for it, open {} now and note it with {}. Then say in one \
-         short sentence that it is noted. If nothing would have to be built for it, say in one sentence what they can do \
-         instead. Leave out everything that you have already said.",
+        "{NOT_NOTED}\nIf this app or your tools lack something for it, open {} now and note it with {}. {then}",
         tools::FEATURES,
         tools::REQUEST_FEATURE
     )
@@ -78,21 +108,28 @@ pub fn reworded(words: &str, orders: &str) -> String {
 
 /// What the hub tells the AI, in the way that people want to see it: their own words as if they had said them here, and
 /// everything long behind a line that says what it is.
-fn notice(text: &str) -> EntryBody {
+fn notice(text: &str, effects: &Effects) -> EntryBody {
     if let Some(written) = text.strip_prefix(GIVEN).or_else(|| text.strip_prefix(REWORDED))
         && let Some((words, _)) = written.split_once(END_OF_WORDS)
     {
         return EntryBody::Person { content: vec![Content::Text { text: words.into() }] };
     }
-    let folded = |headline: String, rest: &str| EntryBody::Notice { text: headline, report: Some(hidden::text(rest)) };
+    let folded = |headline: String, rest: &str| EntryBody::Notice {
+        text: headline,
+        report: Some(hidden::text(rest)),
+        effects: Effects { saved: hidden::saved(&effects.saved), ..effects.clone() },
+    };
     if let Some((title, about)) = text.strip_prefix(TASK).and_then(|text| text.split_once(IS_DUE)) {
         return folded(format!("Task “{title}” started"), about);
     }
     if let Some((what, about)) = text.strip_prefix(ARRIVED).and_then(|text| text.split_once(END_OF_WORDS)) {
         return folded(what.into(), about);
     }
-    if let Some((title, report)) = text.strip_prefix(HELPER).and_then(|text| text.split_once(IS_DONE)) {
-        return folded(format!("{HELPER}{title}” finished"), report);
+    if let Some(helper) = text.strip_prefix(HELPER)
+        && let Some((headline, report)) = helper.split_once(".\n\n")
+        && Ending::ALL.iter().any(|ending| headline.ends_with(ending.words()))
+    {
+        return folded(format!("{HELPER}{headline}"), report);
     }
     if let Some(orders) = text.strip_prefix(NOTHING_CHANGED) {
         return folded(NOTHING_CHANGED.into(), orders.trim_start());
@@ -103,9 +140,9 @@ fn notice(text: &str) -> EntryBody {
     if let Some(news) = text.strip_prefix(COMPUTER) {
         let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));
         let report = (!rest.trim().is_empty()).then(|| hidden::text(rest.trim_matches('\n')));
-        return EntryBody::Notice { text: hidden::text(headline), report };
+        return EntryBody::Notice { text: hidden::text(headline), report, effects: Effects::default() };
     }
-    EntryBody::Notice { text: text.to_owned(), report: None }
+    EntryBody::Notice { text: text.to_owned(), report: None, effects: Effects::default() }
 }
 
 /// Why the AI works on something that nobody asked for right now, in one line for people: what it heard from the hub.
@@ -120,16 +157,16 @@ pub fn reason(text: &str) -> Option<String> {
             None => format!("Task “{title}”, at the time it is set to"),
         });
     }
-    match notice(text) {
+    match notice(text, &Effects::default()) {
         EntryBody::Notice { text, .. } => Some(tools::first_words(&text, 200)),
         // Their own words, for a task that they have just written.
         _ => Some("You asked".into()),
     }
 }
 
-/// How the AI hears from a helper that is done.
-pub fn report(title: &str, answer: &str) -> String {
-    format!("{HELPER}{title}{IS_DONE}{answer}")
+/// How the AI hears from a helper that does nothing more.
+pub fn report(title: &str, ending: Ending, answer: &str) -> String {
+    format!("{HELPER}{title}{}.\n\n{answer}", ending.words())
 }
 
 /// None for what is only between the hub and the AI.
@@ -137,7 +174,7 @@ pub fn entry(entry: &Entry) -> Option<Shown> {
     let body = match &entry.body {
         Body::Setup { .. } | Body::Background { .. } | Body::Pause { .. } => return None,
         Body::Person { content, .. } => EntryBody::Person { content: content.clone() },
-        Body::Notice { text, .. } => notice(text),
+        Body::Notice { text, effects, .. } => notice(text, effects),
         Body::Ai { reply, made } => EntryBody::Ai {
             parts: reply.parts.iter().flat_map(|one| said(one).into_iter().chain([part(one)])).collect(),
             interrupted: reply.stop == Stop::Interrupted,
@@ -221,15 +258,16 @@ mod tests {
     #[test]
     fn people_see_their_words_and_not_what_the_hub_adds() {
         for text in [given("Sort all my “mail”", "Set it up."), reworded("Sort all my “mail”", "Change it.")] {
-            let EntryBody::Person { content } = notice(&text) else { panic!("{text}") };
+            let EntryBody::Person { content } = notice(&text, &Effects::default()) else { panic!("{text}") };
             assert_eq!(content, [Content::Text { text: "Sort all my “mail”".into() }]);
         }
         for (text, headline, rest) in [
             (due("New mail", "Its id is 1.\nSort it."), "Task “New mail” started", "Its id is 1.\nSort it."),
             (arrived("New email from Lars", "The car is ready."), "New email from Lars", "The car is ready."),
-            (report("Trains", "At 9."), "Helper “Trains” finished", "At 9."),
+            (report("Trains", Ending::Finished, "At 9."), "Helper “Trains” finished", "At 9."),
+            (report("Trains", Ending::Stopped, "By Kari."), "Helper “Trains” was stopped", "By Kari."),
         ] {
-            let EntryBody::Notice { text, report } = notice(&text) else { panic!("{text}") };
+            let EntryBody::Notice { text, report, .. } = notice(&text, &Effects::default()) else { panic!("{text}") };
             assert_eq!((&*text, report.as_deref()), (headline, Some(rest)));
         }
     }

@@ -5,10 +5,13 @@
 //! next to [`family`] and calls it in [`fill`].
 
 mod access;
+mod add_ons;
 mod apps;
 mod calendar;
 mod chats;
+mod clinic;
 mod coding;
+mod connectors;
 mod contacts;
 mod day;
 mod designs;
@@ -16,6 +19,7 @@ mod facts;
 mod family;
 mod features;
 mod files;
+mod fork;
 mod friends;
 mod groups;
 mod guests;
@@ -70,6 +74,9 @@ struct Arguments {
     /// Start a second home as well, with friends who are connected with this one: kari and nils, with the same password.
     #[arg(long)]
     friends: bool,
+    /// Let these friends run their own version of the hub, with features that the first home does not have.
+    #[arg(long, requires = "friends")]
+    fork: bool,
     /// Write down what everybody sees in the home that is running, or say what is different from what was written down.
     #[arg(long, value_name = "FILE")]
     look: Option<PathBuf>,
@@ -101,7 +108,8 @@ async fn start() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let arguments = Arguments::parse();
-    let Arguments { mut config, look, practice_restore, practice_backup, practice_restore_from, ai, .. } = arguments;
+    let Arguments { mut config, look, fork, practice_restore, practice_backup, practice_restore_from, ai, .. } =
+        arguments;
     let loses_home = practice_restore || practice_backup.is_some();
     let fresh = arguments.fresh || loses_home;
     // What changes by itself in the meantime would look like something that did not come back.
@@ -132,6 +140,7 @@ async fn start() -> anyhow::Result<()> {
     empty(&data.join("phones"), &["emma", "rose"])?;
 
     pretend_ai::start(config.listen).await?;
+    connectors::start().await;
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
     }
@@ -150,7 +159,7 @@ async fn start() -> anyhow::Result<()> {
         // Such as when somebody has chosen another password meanwhile.
         tracing::warn!("What is new cannot be tried in this home: {error:#}");
     }
-    let friends = if friends { Some(friends::start(&config, hub.address, &data).await?) } else { None };
+    let friends = if friends { Some(friends::start(&config, hub.address, &data, fork).await?) } else { None };
     if let Some(folder) = practice_backup {
         return practice::lose(hub, &data, friends.is_some(), &folder).await;
     }
@@ -217,6 +226,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     family.bob.set_location(&home).await?;
     family.bob.allow_weather(true).await?;
     apps::connect(family).await?;
+    connectors::connect(&family.bob).await?;
     house::build(&family.bob).await?;
     // Some of them come to events.
     contacts::save(family).await?;
@@ -285,7 +295,7 @@ fn forget_people(secrets: &Path) -> anyhow::Result<()> {
     if safe.exists() {
         // The keys of the AI and of other services are in there too, and those stay.
         let mut content: BTreeMap<String, String> = serde_json::from_slice(&fs::read(&safe)?)?;
-        content.retain(|name, _| !name.starts_with("account/"));
+        content.retain(|name, _| !name.starts_with("account/") && !name.starts_with("connector"));
         fs::write(&safe, serde_json::to_vec(&content)?)?;
     }
     Ok(())

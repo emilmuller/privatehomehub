@@ -1,32 +1,77 @@
 //! Which programs a home has.
 
 use gpui_kit::{App, Context, Entity, Task};
-use hub_app::{Loaded, keep, on_any_change};
-use hub_client::protocol::{
-    Audience,
-    customize::page_of,
-    screens::{Glance, Glances, Screen},
-};
+use hub_app::{Loaded, go_to_screen, keep, on_any_change};
+use hub_client::protocol::screens::{Glance, Glances, Screen, Widget};
+use hub_views::screens::{self, Whereabouts};
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 /// What the keys of screens begin with, see [`hub_app::Thing::key`].
 pub const SCREEN: &str = "screen";
 
-/// Where people find what a program does.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Whereabouts {
-    /// On a page of its own.
-    Own(Uuid),
-    /// On this page of ours, which it adds to or stands in for.
-    Page(String),
-    /// Nowhere, it works in the background.
-    Background,
-}
-
 /// All programs this person has, kept up to date for as long as they are signed in.
 pub struct Screens {
     list: Loaded<Vec<Screen>>,
     glances: Loaded<Glances>,
+    /// What somebody wants to see on a screen that is about to open.
+    wanted: Option<(Uuid, Map<String, Value>)>,
+}
+
+/// The widgets for the desktop that programs bring. Kept up to date from the first time that somebody wants to know.
+pub struct Brought {
+    list: Loaded<Vec<Widget>>,
+}
+
+impl Brought {
+    pub fn all(cx: &mut App) -> Entity<Self> {
+        keep(cx, |cx: &mut Context<Self>| {
+            let look =
+                Loaded::fetcher(|this: &mut Self| &mut this.list, |session| async move { session.widgets().await });
+            look(cx);
+            on_any_change(cx, move |_, cx| {
+                look(cx);
+                Task::ready(())
+            });
+            Self { list: Loaded::Loading }
+        })
+    }
+
+    /// Whether the hub has said which ones there are.
+    pub fn is_known(&self) -> bool {
+        self.list.ready().is_some()
+    }
+
+    /// Those of a program are beside each other, in the order that it says.
+    pub fn list(&self) -> &[Widget] {
+        self.list.ready().map_or(&[], Vec::as_slice)
+    }
+
+    pub fn get(&self, screen: Uuid, id: &str) -> Option<&Widget> {
+        self.list().iter().find(|widget| widget.screen == screen && widget.id == id)
+    }
+
+    /// The one that shows the same as the page of `half` does while it remembers this. That can be a list of another
+    /// program at the same place, because one of them can show what all of them have.
+    pub fn like(&self, screen: &Screen, half: Uuid, state: &Map<String, Value>) -> Option<&Widget> {
+        let says = |value: &Value| !value.is_null() && value.as_str() != Some("");
+        let asked = |widget: &Widget| widget.open.iter().filter(|(_, value)| says(value)).count();
+        let is_like = |widget: &&Widget| {
+            let is_same = |(name, value): (&String, &Value)| !says(value) || state.get(name) == Some(value);
+            widget.open.iter().all(is_same)
+                && if asked(widget) > 0 { screen.has(widget.screen) } else { widget.screen == half }
+        };
+        self.list().iter().filter(is_like).max_by_key(|widget| asked(widget))
+    }
+}
+
+/// Opens a screen with this in mind from the start, such as which list somebody wants to see.
+pub fn go_to_screen_at(id: Uuid, state: Map<String, Value>, cx: &mut App) {
+    Screens::all(cx).update(cx, |screens, cx| {
+        screens.wanted = Some((id, state));
+        cx.notify();
+    });
+    go_to_screen(id, cx);
 }
 
 impl Screens {
@@ -45,13 +90,18 @@ impl Screens {
                 look(cx);
                 Task::ready(())
             });
-            Self { list: Loaded::Loading, glances: Loaded::Loading }
+            Self { list: Loaded::Loading, glances: Loaded::Loading, wanted: None }
         })
     }
 
     /// Whether the hub has said by now which ones there are.
     pub fn is_known(&self) -> bool {
         self.list.ready().is_some()
+    }
+
+    /// What somebody wants to see on this one, see [`go_to_screen_at`]. It says so once.
+    pub fn wanted(&mut self, screen: &Screen) -> Option<(Uuid, Map<String, Value>)> {
+        self.wanted.take_if(|(id, _)| screen.has(*id))
     }
 
     /// The oldest first, so that they keep their places.
@@ -61,7 +111,7 @@ impl Screens {
 
     /// Those that have a page of their own.
     pub fn pages(&self) -> impl Iterator<Item = &Screen> {
-        self.list().iter().filter(|screen| screen.page && screen.replaces.is_none())
+        screens::with_page(self.list())
     }
 
     /// The elements that the AI has saved, for its answers and for all programs.
@@ -80,44 +130,27 @@ impl Screens {
 
     /// Where to find this one. One that is not known yet is on its way, so it gets its own page.
     pub fn whereabouts(&self, id: Uuid) -> Whereabouts {
-        self.get(id).map_or(Whereabouts::Own(id), whereabouts)
+        screens::whereabouts(self.list(), id)
     }
 
     /// Where to find the one that people know by this name. One with a page of its own comes first.
     pub fn called(&self, name: &str) -> Option<Whereabouts> {
-        let name = name.to_lowercase();
-        let is_named = |screen: &&Screen| screen.element.is_none() && screen.name.to_lowercase() == name;
-        let named = || self.list().iter().filter(is_named);
-        named().find(|screen| screen.page && screen.replaces.is_none()).or_else(|| named().next()).map(whereabouts)
+        screens::called(self.list(), name)
     }
 
     /// The one that stands in for a page of ours. What somebody has chosen for themselves comes first.
     pub fn instead_of(&self, page: &str) -> Option<&Screen> {
-        let all = || self.list().iter().filter(|screen| screen.replaces.as_deref() == Some(page));
-        let of = |wanted: fn(Audience) -> bool| all().find(|screen| wanted(screen.audience));
-        of(|audience| audience == Audience::Private)
-            .or_else(|| of(|audience| audience != Audience::Home))
-            .or_else(|| all().next())
+        screens::instead_of(self.list(), page)
     }
 
     /// The programs that add something there.
     pub fn adding_to(&self, spot: &str) -> Vec<Uuid> {
-        let adds = self.list().iter().flat_map(|screen| &screen.adds);
-        adds.filter(|addition| addition.spot == spot).map(|addition| addition.from).collect()
+        screens::adding_to(self.list(), spot)
     }
 
     /// The ones that have something to say on Home.
     pub fn glances(&self) -> Vec<(&Screen, &Glance)> {
         let Some(glances) = self.glances.ready() else { return vec![] };
         self.list().iter().filter_map(|screen| Some((screen, glances.get(&screen.id)?))).collect()
-    }
-}
-
-fn whereabouts(screen: &Screen) -> Whereabouts {
-    match (&screen.replaces, screen.page, screen.adds.first()) {
-        (Some(page), _, _) => Whereabouts::Page(page.clone()),
-        (None, true, _) => Whereabouts::Own(screen.id),
-        (None, false, Some(addition)) => Whereabouts::Page(page_of(&addition.spot).to_owned()),
-        (None, false, None) => Whereabouts::Background,
     }
 }

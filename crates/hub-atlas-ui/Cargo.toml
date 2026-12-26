@@ -11,11 +11,13 @@ gpui-kit.workspace = true
 hub-app.workspace = true
 hub-calendar-ui.workspace = true
 hub-client.workspace = true
+hub-colors.workspace = true
 hub-files-ui.workspace = true
 hub-map = { workspace = true, features = ["draw"] }
 hub-map-ui.workspace = true
 hub-messages-ui.workspace = true
 hub-ui.workspace = true
+hub-views.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true

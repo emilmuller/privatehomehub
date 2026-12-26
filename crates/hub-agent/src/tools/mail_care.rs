@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{
     Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
-    mail::{ask, get, mailbox_called, may_send, post, zone},
+    mail::{ask, get, mailbox_called, may_act_in, may_send, post, zone},
 };
 use crate::{backs::Back, books::Talk, clock, secrecy::Secrecy};
 
@@ -389,7 +389,7 @@ impl Job for SaveMailRule {
     const UNASKED: Option<Area> = Some(Area::Mail);
 
     fn cannot_undo(work: &Work, input: &Self::Input) -> Option<String> {
-        if input.id.is_some() && !work.may_replace() {
+        if input.id.is_some() && !work.may_replace(Area::Mail) {
             return Some("People have this rule as they want it".into());
         }
         let hides = input.then.iter().flatten().any(|then| then.hides());
@@ -443,6 +443,7 @@ impl Job for SaveMailRule {
             details: text,
             can_always: true,
             always: Some("rules for incoming mail".into()),
+            ..Request::default()
         }))
     }
 
@@ -458,6 +459,12 @@ impl Job for SaveMailRule {
         }
         let mut names = Names::of(work).await?;
         let details = details(work, &input, before.as_ref(), &mut names, true).await?;
+        if work.is_unasked() {
+            let mailboxes: Vec<Mailbox> = get(work, "/mail/mailboxes").await?;
+            for mailbox in mailboxes.iter().filter(|one| details.mailbox.is_none_or(|only| only == one.id)) {
+                may_act_in(work, mailbox.id)?;
+            }
+        }
         let rule: Rule = match &before {
             Some(before) => ask(&work.account, "PUT", format!("/mail/rules/{}", before.id), Some(&details)).await?,
             None => {
@@ -538,7 +545,7 @@ impl Job for UnsubscribeFrom {
             [one] => format!("Unsubscribe from {}?", one.from.called()),
             all => format!("Unsubscribe from these {} newsletters?", all.len()),
         };
-        Ok(Some(Request { keys: vec![], question, details, can_always: false, always: None }))
+        Ok(Some(Request { question, details, ..Request::default() }))
     }
 
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
@@ -670,11 +677,9 @@ impl Job for SetAutomaticReply {
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let (mailbox, Some(away)) = mailbox_and_away(work, input).await? else { return Ok(None) };
         Ok(Some(Request {
-            keys: vec![],
             question: format!("Turn on automatic replies for {}?", mailbox.address),
             details: written_away(&away, &zone(work).await?),
-            can_always: false,
-            always: None,
+            ..Request::default()
         }))
     }
 

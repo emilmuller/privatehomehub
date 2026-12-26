@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::weather::{Forecast, More, Warning, WeatherHour};
 use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, takes_steps, tools_height};
+use hub_views::weather::{self, Track, seconds, timestamp};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
@@ -18,7 +19,6 @@ use crate::{
     living::{ASIDE_GLASS, LivingSky, Look, UNFOLDS},
     notes, strip, table,
     time::Time,
-    track::{Track, seconds, timestamp},
     week, weeks, words,
 };
 
@@ -312,25 +312,11 @@ impl Stage {
 
     /// The day and the time that are shown.
     fn when(&self, at: f64, hour: &WeatherHour) -> String {
-        let (now, zone) = (Timestamp::now(), &self.zone);
-        let today = zone.to_datetime(now).date();
+        let (now, clock) = (Timestamp::now(), words::clock(&self.zone));
         if self.time.is_now() {
-            let clock = words::clock(now, zone);
-            let is_elsewhere = zone.to_offset(now) != TimeZone::system().to_offset(now);
-            return if is_elsewhere { format!("Now, {clock} local time") } else { format!("Now, {clock}") };
+            return weather::right_now(now, clock, &TimeZone::system());
         }
-        let day = zone.to_datetime(timestamp(at)).date();
-        let day = match today.until(day).map_or(0, |ahead| ahead.get_days()) {
-            0 => "Today".into(),
-            1 => "Tomorrow".into(),
-            -1 => "Yesterday".into(),
-            _ => day.strftime("%A %-d %B").to_string(),
-        };
-        let clock = match hour.hours {
-            1 => words::clock(hour.from, zone),
-            _ => format!("{} to {}", words::clock(hour.from, zone), words::clock(hour.until(), zone)),
-        };
-        format!("{day}, {clock}")
+        weather::when(timestamp(at), hour, now, clock)
     }
 
     fn front(&self, width: f32, high: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -338,8 +324,8 @@ impl Stage {
         let hour = &self.track.step(aim)?.hour;
         let (now, is_now, more) = (Timestamp::now(), self.time.is_now(), &self.track.more);
         let about = self.forecast.as_ref().filter(|_| is_now).map(|forecast| {
-            let coming = words::coming(forecast, now, &self.zone);
-            let lights = words::lights(forecast, self.place, now, &self.zone);
+            let coming = weather::coming(forecast, now, words::clock(&self.zone));
+            let lights = weather::lights_tonight(forecast, self.place, now, words::clock(&self.zone));
             coming.into_iter().chain(lights).collect::<Vec<_>>().join(" ")
         });
         // At another moment, only those that are in force then.
@@ -449,7 +435,7 @@ impl Stage {
             )
             .child("Forecast from")
             .child(Link::new("yr", "Yr", |_, _, cx| cx.open_url(YR)))
-            .child(format!("by MET Norway and NRK, updated {}", words::clock(forecast.made_at, zone)));
+            .child(format!("by MET Norway and NRK, updated {}", words::clock(zone).time(forecast.made_at)));
         let glass = div()
             .flex_none()
             .mx(ASIDE_GLASS)

@@ -14,8 +14,8 @@ use gpui_kit::{
     black, canvas, deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_app::{
-    AccessChip, Account, AddWho, FindWho, InTab, Loaded, Thing, ToShare, WhoPicked, failure, on_change, online, share,
-    show, words,
+    AccessChip, Account, AddWho, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing, ToShare, WhoPicked, add_to_do,
+    add_to_do_button, can_have_widgets, failure, on_change, online, share, show, words,
 };
 use hub_client::{
     Error, Session, Topic,
@@ -31,6 +31,7 @@ use hub_ui::{
     motion::{INSPECTOR, Moving, PHOTO_CLOSES, PHOTO_OPENS, USUAL, follow, mix},
     on_photo, open_menu, page_bounds, progress_ring_on, region, smooth, window_menu_button,
 };
+use hub_views::{files::size_of, photos};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
@@ -38,9 +39,9 @@ use crate::{
     PHOTOS,
     cover::{between, filling, photo},
     edit::{Editor, EditorEvent},
-    files::{as_photo, habits::Habits, open_document, show_document},
+    files::{about, as_photo, habits::Habits, open_document, show_document, source_of_photo},
     film::{self, Film, FilmEvent},
-    on_home::{self, show_on_home},
+    on_desktop::show_on_desktop,
     photos::out_of_the_trash,
     pick,
     pictures::{Pictures, open_elsewhere},
@@ -91,6 +92,8 @@ pub struct Viewer {
     find_who: Entity<FindWho>,
     albums: Loaded<Vec<Album>>,
     details: Loaded<FileDetails>,
+    /// What people have to do because of it.
+    tasks: Option<Entity<TasksOf>>,
     /// The details are still those of the photo before.
     stale: bool,
     opened: Instant,
@@ -187,6 +190,7 @@ impl Viewer {
             find_who,
             albums: Loaded::Loading,
             details: Loaded::Loading,
+            tasks: None,
             stale: false,
             opened: Instant::now(),
             opening: Moving::begins(PHOTO_OPENS),
@@ -271,6 +275,7 @@ impl Viewer {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let (session, id) = (Account::session(cx), self.current());
+        TasksOf::turn_to(&mut self.tasks, about(id), cx);
         let answer = online(cx, async move { session.details(id).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -972,9 +977,12 @@ impl Viewer {
             all.push((mine, |this, _, cx| this.keep(Audience::Private, cx)));
         }
         if !self.photos[self.index].video && !fixed {
-            let show: Does = |this, _, cx| show_on_home(this.current(), cx);
-            let (icon, name) = on_home::offer(cx);
-            all.push((Picked::from(name).icon(icon), show));
+            let behind = Picked::from("Set as background").icon(Icon::Named("wallpaper"));
+            all.push((behind, |this, _, cx| HomeBackground::choose_photo(this.current(), cx)));
+            if can_have_widgets(cx) {
+                let show = Picked::from("Show on desktop").icon(Icon::Named("computer"));
+                all.push((show, |this, _, cx| show_on_desktop(this.current(), cx)));
+            }
         }
         if self.outside.is_none() && self.photos[self.index].alike > 0 {
             let look: Does = |this, _, cx| this.show_alike(cx);
@@ -991,6 +999,9 @@ impl Viewer {
             }));
         }
         if !fixed {
+            all.push((Picked::from("Add to To-do").icon(Icon::Named("chores")), |this, window, cx| {
+                add_to_do(source_of_photo(&this.photos[this.index]), "", window, cx)
+            }));
             all.push((Picked::from("Edit date and location").icon(Icon::Calendar), |this, window, cx| {
                 this.ask_when_and_where(window, cx)
             }));
@@ -1425,6 +1436,8 @@ impl Viewer {
             );
             let albums = self.albums.ready().into_iter().flatten().filter(|album| details.albums.contains(&album.id));
             let access = AccessChip::new("photo-access", Named::file(file.id), file.space).plain();
+            let source = source_of_photo(&self.photos[self.index]);
+            let tasks = self.tasks.as_ref().map(|tasks| TasksOf::lines(tasks, |_| true, cx)).unwrap_or_default();
             let what = if self.photos[self.index].video { "video" } else { "photo" };
             let to_share = ToShare::all(FILES, [(file.id, file.space)], what);
             let facts = [
@@ -1477,6 +1490,12 @@ impl Viewer {
                                 .child(album.name.clone())
                         })))
                         .child(div().mt(px(6.)).ml(px(-10.)).flex().child(add_album)),
+                )
+                .child(
+                    div()
+                        .child(part("To-do"))
+                        .child(smooth("tasks").in_gap(px(10.)).children(tasks))
+                        .child(div().mt(px(6.)).ml(px(-10.)).flex().child(add_to_do_button(source, ""))),
                 )
                 .child(self.said(&style))
                 .child(
@@ -1624,14 +1643,6 @@ impl Viewer {
 /// How large the window of a photo is the first time.
 const APART: (f32, f32) = (1000., 740.);
 
-fn size_of(file: &File) -> String {
-    let size = words::size(file.size as i64);
-    match (file.width, file.height) {
-        (Some(width), Some(height)) => format!("{width} × {height}, {size}"),
-        _ => size.to_string(),
-    }
-}
-
 fn key_of(photo: Uuid) -> SharedString {
     format!("{}:{photo}", PHOTOS.id).into()
 }
@@ -1645,11 +1656,7 @@ enum Owner<'a> {
 }
 
 fn title_of(photo: &WallPhoto) -> SharedString {
-    if let Some(within) = &photo.within {
-        return if within.about.is_empty() { &within.name } else { &within.about }.clone().into();
-    }
-    let taken = photo.taken_at.to_zoned_datetime(TimeZone::system());
-    format!("Photo, {}", taken.strftime("%-d %B %Y")).into()
+    photos::title(photo, &TimeZone::system()).into()
 }
 
 /// One photo, for a window or a tab, when only its id is known.

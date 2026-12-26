@@ -95,7 +95,6 @@ GET /files/{id}/tags
 GET /files/{id}/talk
 GET /folders
 GET /mail/about-address
-GET /mail/activity
 GET /mail/drafts/{id}
 GET /mail/mails/{id}/files
 GET /mail/mails/{id}/files/{index}
@@ -112,6 +111,7 @@ GET /photos
 GET /photos/apart
 GET /photos/apart/{sort}
 GET /photos/contacts
+GET /photos/day
 GET /photos/home
 GET /photos/map
 GET /photos/map/all
@@ -121,7 +121,6 @@ GET /photos/wall
 GET /screens
 GET /trash
 GET /wiki
-GET /wiki/history
 GET /wiki/instructions
 GET /wiki/memos
 GET /wiki/questions
@@ -227,6 +226,10 @@ GET /posts/{id}
 POST /calendars/{id}/share
 DELETE /shares/{area}/{item}/homes/{home}
 
+# With the tool use_to_dos
+GET /to-dos/lists/{id}
+GET /to-dos/{id}
+
 # With the tool whereabouts
 GET /chats/positions
 
@@ -250,7 +253,7 @@ POST /wiki/{of}/pages/{id}/versions/{version}
 DELETE /wiki/{of}/questions/{id}
 POST /wiki/{of}/sources
 
-# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public, and answers to the questions of the AI itself
+# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public or runs code from another home, skills from elsewhere, and answers to the questions of the AI itself
 POST /accounts
 POST /accounts/begin
 POST /accounts/find
@@ -258,6 +261,13 @@ POST /accounts/finish
 GET /accounts/services
 PUT,DELETE /accounts/services/{id}
 POST /accounts/{id}/parts/{part}
+POST /add-ons/requests
+PUT /add-ons/requests/{id}
+POST /add-ons/send
+GET /add-ons/send/{screen}
+DELETE /add-ons/{id}
+POST /add-ons/{id}/add
+POST,DELETE /add-ons/{id}/try
 POST /ai/calls/{id}/answer
 GET /ai/calls/{id}/preview
 POST /ai/ideas/{id}/answer
@@ -268,6 +278,7 @@ GET /ai/own/troubles
 GET,PUT /ai/sees
 GET,DELETE /ai/troubles
 POST /ai/websites
+PATCH /ai/websites/{id}
 POST /ai/websites/{id}/cancel
 POST /ai/websites/{id}/done
 POST /apps
@@ -298,12 +309,22 @@ GET /computers/arriving
 DELETE /computers/arriving/{id}
 POST /computers/arriving/{id}/allow
 POST /computers/arriving/{id}/choose
+POST /connectors
+POST /connectors/finish
+POST /connectors/look
+GET,POST,DELETE /connectors/{id}
+POST /connectors/{id}/begin
+POST /connectors/{id}/sign-out
 GET /emergency-access
 PUT,DELETE /emergency-access/contacts/{person}
 POST /emergency-access/contacts/{person}/deny
 POST,DELETE /emergency-access/to/{person}
 GET,POST,PUT /features/{id}/issue
 GET /features/{id}/similar
+POST /packages/look
+POST /packages/open
+GET /packages/{id}
+GET /packages/{id}/file
 GET,POST /passkeys
 POST /passkeys/finish
 PATCH,DELETE /passkeys/{id}
@@ -352,6 +373,7 @@ POST,PUT,DELETE /old-chats/{id}
 GET,PUT /old-chats/{id}/pages/{page}
 
 # Nothing to do there: how the apps show things, keep up to date and move files
+POST /access/now
 GET /ai/at-home
 POST /ai/computer/asked/{id}
 POST /ai/computer/calls/{id}
@@ -361,21 +383,26 @@ POST /ai/computer/news/{conversation}
 GET,PUT /ai/computer/parcels/{id}
 POST /ai/computer/ready
 POST /ai/computers/{id}/ask
+GET /ai/conversations/all
+POST /ai/conversations/bring
 GET /ai/conversations/{id}/answers/{answer}/request
 POST /ai/conversations/{id}/continue
+GET /ai/conversations/{id}/copy
 GET /ai/conversations/{id}/kept/{kept}
 POST /ai/conversations/{id}/messages
 POST /ai/conversations/{id}/pieces/{call}
 GET /ai/conversations/{id}/requests
-POST /ai/conversations/{id}/stop
 GET /ai/events
 GET /ai/handled/{kind}/{id}
-PUT /ai/in-view
 POST /ai/ideas/look
+PUT /ai/in-view
 POST /ai/messages
 GET /ai/notifications
 POST /ai/notifications/read
+POST /ai/programs/picture
 DELETE /ai/queued/{id}
+POST /ai/sharing/check
+PUT /ai/sharing/check/{id}
 GET /ai/status
 POST /ai/tidy
 GET /app/extra/{fingerprint}
@@ -391,9 +418,12 @@ GET /chats/{id}/ai/kept/{kept}
 POST /chats/{id}/ai/pieces/{call}
 GET /chats/{id}/ai/steps/{call}
 GET /contacts/export/{audience}
+POST /data
+GET /data/{audience}
 GET /features/{id}
 PUT /features/{id}/restore
 GET /files/{id}/faces
+GET /files/{id}/for-program
 GET /files/{id}/motion
 GET /files/{id}/preview/{size}
 GET /helper/package/{target}
@@ -402,6 +432,7 @@ GET /homes/people/{id}/picture
 GET /hub
 GET /hub/start-by-itself
 PUT /hub/way
+GET /libraries/{bundle}/{file}
 POST /links/inspect
 GET /live
 GET /mail/counts
@@ -420,11 +451,14 @@ PUT /posts/looked
 GET /posts/said
 GET /screens/glances
 GET /screens/showing/{thing}
+GET /screens/widgets
 POST /uploads
 GET,PATCH,DELETE /uploads/{id}
 POST /uploads/{id}/finish
+POST /wiki/{of}/pages/{id}/lines/{line}
 
 # Other homes and other programs ask for these
+POST /add-ons
 ANY /.well-known/caldav
 GET /.well-known/oauth-authorization-server
 GET /.well-known/oauth-protected-resource
@@ -444,6 +478,7 @@ GET /lent/{thing}/files/{file}/inside
 GET /lent/{thing}/files/{file}/motion
 GET /lent/{thing}/files/{file}/preview/{size}
 POST /lent/{thing}/folders
+GET /libraries/{bundle}
 POST /meet
 GET /oauth/authorize
 POST /oauth/revoke

@@ -6,10 +6,17 @@ use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Stateful, Window, div,
 use hub_app::{Account, HomeAssistant, open_thing_from_afar, words::ago};
 use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification, handling::CameFrom};
 use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText, high, side_heading};
-use jiff::ZonedDateTime;
+use hub_views::{
+    conversation::{
+        begin::{STARTERS, Starter},
+        listening,
+    },
+    notices::beginning,
+};
+use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
-use crate::{assistant::InView, composer::WIDEST, news::beginning, page::Page, talk::listening};
+use crate::{assistant::InView, composer::WIDEST, page::Page, signs::mood};
 
 /// The icon of the assistant over the greeting.
 pub(crate) const GREETING: &str = "greeting";
@@ -19,14 +26,8 @@ impl Page {
     /// higher by `below` then, and it stays where it is until it glides to its place in the chat.
     pub(crate) fn greeting(&self, calm: f32, below: f32, cx: &App) -> AnyElement {
         let style = cx.style();
-        let name = &cx.global::<Account>().me.person.name;
-        let name = name.split_whitespace().next().unwrap_or(name).to_owned();
-        let greeting = match ZonedDateTime::now().hour() {
-            5..=11 => "Good morning",
-            12..=17 => "Good afternoon",
-            _ => "Good evening",
-        };
-        let (mood, letters) = listening(self.doing(cx), self.written);
+        let greeting = hub_views::home::greeting(&cx.global::<Account>().me.person.name, ZonedDateTime::now().hour());
+        let (mood, letters) = mood(listening(self.doing(), self.written));
         div()
             .size_full()
             .flex()
@@ -43,7 +44,7 @@ impl Page {
                     .items_center()
                     .gap(px(4.))
                     .opacity(calm)
-                    .child(div().text_title(&style).child(format!("{greeting}, {name}")))
+                    .child(div().text_title(&style).child(greeting))
                     .child(
                         div()
                             .letters(style.metrics.subtitle)
@@ -55,17 +56,17 @@ impl Page {
     }
 
     pub(crate) fn first_steps(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        const IDEAS: [(Icon, &str, &str); 3] = [
-            (Icon::Table, "Make a shopping list", "Make a shopping list that everyone at home can add to"),
-            (Icon::Calendar, "Plan the weekend", "What should we do this weekend?"),
-            (Icon::Idea, "What can you do?", "What can you do for us?"),
-        ];
         let assistant = self.assistant.read(cx);
-        let waiting: Vec<Conversation> =
-            assistant.chats().filter(|chat| chat.state == ConversationState::Waiting).take(3).cloned().collect();
-        let news: Vec<Notification> = assistant.latest_news().cloned().collect();
+        let waiting: Vec<Conversation> = assistant
+            .lists()
+            .chats()
+            .filter(|chat| chat.state == ConversationState::Waiting)
+            .take(3)
+            .cloned()
+            .collect();
+        let news: Vec<Notification> = assistant.lists().latest_news(Timestamp::now()).cloned().collect();
         self.has_seen(&news, window, cx);
-        let ideas = IDEAS.into_iter().map(|(icon, name, words)| self.idea(icon, name, words, cx));
+        let ideas = STARTERS.iter().map(|starter| self.idea(starter, cx));
         // Nobody would guess that a photo of a letter becomes events and reminders.
         let letter = chip(Icon::Named("mail-open"), "Add a letter", cx).on_click(cx.listener(|this, _, window, cx| {
             if let Some(composer) = &this.composer {
@@ -115,10 +116,10 @@ impl Page {
     }
 
     /// Something to ask for with a click.
-    pub(crate) fn idea(&self, icon: Icon, name: &'static str, words: &'static str, cx: &Context<Self>) -> AnyElement {
-        chip(icon, name, cx)
+    pub(crate) fn idea(&self, starter: &'static Starter, cx: &Context<Self>) -> AnyElement {
+        chip(Icon::Named(starter.icon), starter.name, cx)
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.say(vec![Content::Text { text: words.into() }], window, cx);
+                this.say(vec![Content::Text { text: starter.words.into() }], window, cx);
                 this.write(window, cx);
             }))
             .into_any_element()

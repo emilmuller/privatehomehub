@@ -4,7 +4,7 @@
 //! time, and the hub recognises everything it has.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, PoisonError},
     time::Duration,
@@ -14,7 +14,13 @@ use futures::{StreamExt, stream};
 use hub_client::{
     Error, OldChatWriter, OldMessage, Prepared, Session, Source,
     messenger::Attachment,
-    protocol::{Audience, Bytes, History, NewUpload, UploadState},
+    protocol::{
+        Audience, Bytes, FileKind, History, NewFolder, NewNote, NewPost, NewUpload, Note, NoteStays, Post, TreeItem,
+        UploadState,
+        data::{ChatCopy, DataCopy},
+        safe_name,
+        wiki::{SaveWikiPage, WikiPage},
+    },
 };
 use jiff::{
     Timestamp,
@@ -28,7 +34,8 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::{
-    CalendarFile, Chat, Entry, Found, Id, Photo, Unfinished,
+    CalendarFile, Chat, Data, Entry, Found, Id, OtherFile, Photo, Several, Unfinished,
+    hub::comes_along,
     journal::{Journal, short},
     moment,
 };
@@ -55,6 +62,16 @@ pub struct Choices {
     pub without_chats: BTreeSet<String>,
     /// By the title of a chat, what the person is called in it. For chats where nobody could tell.
     pub me: BTreeMap<String, String>,
+    /// Names of the tables from another hub that stay behind.
+    pub without_data: BTreeSet<String>,
+    /// Names of those that everyone at home should see. The others are private.
+    pub shared_data: BTreeSet<String>,
+    pub without_files: bool,
+    pub without_wiki: bool,
+    /// Chats with the assistant.
+    pub without_assistant: bool,
+    /// Everyone at home sees a post, so they only come along if somebody wants that.
+    pub with_posts: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -78,6 +95,7 @@ pub struct Progress {
     pub photos: Count,
     pub calendars: Count,
     pub messages: Count,
+    pub files: Count,
     /// What is on its way right now.
     pub now: String,
     pub outcome: Outcome,
@@ -94,6 +112,15 @@ pub struct Outcome {
     pub events: usize,
     /// Messages that are new here.
     pub messages: usize,
+    /// Files that are here now and are no photos.
+    pub files: usize,
+    /// Entries in lists, projects and everything else in the tables of another hub that are new here.
+    pub entries: usize,
+    /// Pages of the wiki that are new here.
+    pub pages: usize,
+    /// Chats with the assistant that are new here.
+    pub assistant: usize,
+    pub posts: usize,
     /// What did not work, and why. Everything else is here.
     pub failed: Vec<(String, String)>,
 }
@@ -105,6 +132,8 @@ pub struct Import {
     journal: Arc<Journal>,
     progress: watch::Sender<Progress>,
     photos: Mutex<HashSet<Uuid>>,
+    /// What this hub calls the files that another one knew by other ids.
+    here: Mutex<HashMap<Uuid, Uuid>>,
 }
 
 /// Does something again while the hub is out of reach.
@@ -140,6 +169,7 @@ impl Import {
                 done: 0,
                 of: things.chats.iter().filter(|chat| choices.has_chat(chat)).map(|chat| chat.lines.len()).sum(),
             },
+            files: Count { done: 0, of: if choices.without_files { 0 } else { things.files.len() } },
             ..Progress::default()
         };
         Ok(Self {
@@ -149,6 +179,7 @@ impl Import {
             journal,
             progress: watch::Sender::new(start),
             photos: Mutex::default(),
+            here: Mutex::default(),
         })
     }
 
@@ -206,6 +237,32 @@ impl Import {
             let mut photos = stream::iter(0..all.len()).map(|at| self.photo(&all[at])).buffer_unordered(AT_ONCE);
             while let Some(brought) = photos.next().await {
                 brought?;
+            }
+        }
+        if !self.choices.without_files {
+            self.files().await?;
+        }
+        // These refer to files, so they come when it is known what those are called here.
+        for data in self.found.things.data.iter().filter(|data| !self.choices.without_data.contains(&data.name)) {
+            let brought = self.data(data).await;
+            self.note(&data.name, brought)?;
+        }
+        if !self.choices.without_wiki {
+            for wiki in &self.found.things.wiki {
+                let brought = self.wiki(wiki).await;
+                self.note("Wiki", brought)?;
+            }
+        }
+        if !self.choices.without_assistant {
+            for chat in &self.found.things.assistant {
+                let brought = self.assistant(*chat).await;
+                self.note("Chat with the assistant", brought)?;
+            }
+        }
+        if self.choices.with_posts {
+            for posts in &self.found.things.posts {
+                let brought = self.posts(posts).await;
+                self.note("Posts", brought)?;
             }
         }
         if let Err(error) = self.journal.finish() {
@@ -316,18 +373,19 @@ impl Import {
         parts.extend(photo.parts.iter().map(|part| entries[*part].key.as_str()));
         let key = short(&parts);
         if let Some(file) = self.journal.came(&key) {
+            self.knows(photo.theirs, file);
             self.count(Some(file));
             return Ok(());
         }
         self.tell(|progress| progress.now.clone_from(&photo.name));
-        let brought = self.bring(photo.file, &photo.name, known).await;
+        let brought = self.bring(photo.file, &photo.name, None, Some(known)).await;
         let brought = self.note(&photo.name, brought)?;
         let mut is_whole = brought.is_some();
         if let Some(Some(whole)) = brought {
             for part in &photo.parts {
                 let name = entries[*part].name();
                 let history = History { part_of: Some(whole), is_complete: true, ..History::default() };
-                let brought = self.bring(*part, name, history).await;
+                let brought = self.bring(*part, name, None, Some(history)).await;
                 is_whole &= self.note(name, brought)?.is_some();
             }
         }
@@ -336,6 +394,7 @@ impl Import {
         {
             self.journal.set_came(&key, file);
         }
+        self.knows(photo.theirs, brought.flatten());
         self.count(brought);
         Ok(())
     }
@@ -355,28 +414,36 @@ impl Import {
         });
     }
 
-    /// Brings one file, unless it is there already. `None` if somebody deleted it here.
-    async fn bring(&self, id: Id, name: &str, history: History) -> Result<Option<Uuid>, Error> {
+    /// Remembers what a file of another hub is called here.
+    fn knows(&self, theirs: Option<Uuid>, ours: Option<Uuid>) {
+        if let (Some(theirs), Some(ours)) = (theirs, ours) {
+            self.here.lock().unwrap_or_else(PoisonError::into_inner).insert(theirs, ours);
+        }
+    }
+
+    /// Brings one file, unless it is there already. `None` if somebody deleted it here. Something with a history goes among
+    /// the photos, and the hub knows it again. Everything else goes into the folder `parent`.
+    async fn bring(
+        &self,
+        id: Id,
+        name: &str,
+        parent: Option<Uuid>,
+        history: Option<History>,
+    ) -> Result<Option<Uuid>, Error> {
         let entry = &self.found.bundle.entries[id];
         let key = short(&[&entry.key]);
         // A file from a zip only has to be unpacked if the hub does not know it, or nobody has read it yet.
-        let (content, mut ready) = match self.journal.fingerprint(&key) {
-            Some(content) => (content, None),
-            None => {
-                let ready = self.on_disk(id, Some(&key)).await?;
-                (ready.content.ok_or(Error::Protocol)?, Some(ready))
-            }
-        };
+        let (content, mut ready) = self.fingerprint(id, &key).await?;
         let new = NewUpload {
             space: Audience::Private,
-            parent: None,
+            parent,
             name: short_name(name),
             mime: if entry.ending() == "mp" { "video/mp4".into() } else { String::new() },
             size: entry.size,
             content: content.to_vec().into(),
             modified_at: named_after(name).or(entry.changed_at),
             replaces: None,
-            history: Some(history),
+            history,
         };
         // It may have been on its way when the app was closed.
         let sending = short(&[&key, &serde_json::to_string(&new).expect("plain data")]);
@@ -418,6 +485,188 @@ impl Import {
         }
     }
 
+    /// What is in a file, and the file itself if it had to be opened for that.
+    async fn fingerprint(&self, id: Id, key: &str) -> Result<([u8; 32], Option<Ready>), Error> {
+        if let Some(content) = self.journal.fingerprint(key) {
+            return Ok((content, None));
+        }
+        let ready = self.on_disk(id, Some(key)).await?;
+        Ok((ready.content.ok_or(Error::Protocol)?, Some(ready)))
+    }
+
+    // From another hub
+
+    /// Brings the files that are no photos into the folders that they were in.
+    async fn files(&self) -> Result<(), Error> {
+        let things = &self.found.things;
+        if things.files.is_empty() && things.folders.is_empty() {
+            return Ok(());
+        }
+        let tree = patiently!(self, self.session.tree(None).await);
+        let Some(tree) = self.note("Files", tree)? else { return Ok(()) };
+        let mut there: HashMap<(Option<Uuid>, String), TreeItem> = HashMap::new();
+        for item in tree.items.into_iter().filter(|item| item.space == Audience::Private) {
+            there.insert((item.parent, item.name.to_lowercase()), item);
+        }
+        let mut folders: HashMap<Vec<String>, Uuid> = HashMap::new();
+        for folder in &things.folders {
+            let made = self.folder(&folder.path, folder.keep_out_of_photos, &there, &mut folders).await;
+            self.note(folder.path.last().map_or("", String::as_str), made)?;
+        }
+        for file in &things.files {
+            self.tell(|progress| progress.now.clone_from(&file.name));
+            let brought = self.file(file, &there, &mut folders).await;
+            let brought = self.note(&file.name, brought)?;
+            self.knows(Some(file.theirs), brought.flatten());
+            self.tell(|progress| {
+                progress.files.done += 1;
+                progress.outcome.files += usize::from(brought.flatten().is_some());
+            });
+        }
+        Ok(())
+    }
+
+    /// The folder with this name in the one around it. It is made if it is not there.
+    async fn folder(
+        &self,
+        path: &[String],
+        keep_out_of_photos: bool,
+        there: &HashMap<(Option<Uuid>, String), TreeItem>,
+        folders: &mut HashMap<Vec<String>, Uuid>,
+    ) -> Result<Option<Uuid>, Error> {
+        let mut parent = None;
+        for depth in 1..=path.len() {
+            let (path, name) = (&path[..depth], &path[depth - 1]);
+            if let Some(known) = folders.get(path) {
+                parent = Some(*known);
+                continue;
+            }
+            let known = there.get(&(parent, name.to_lowercase())).filter(|item| item.kind == FileKind::Folder);
+            let folder = match known {
+                Some(item) => item.id,
+                None => {
+                    let new = NewFolder { space: Audience::Private, parent, name: name.clone(), keep_out_of_photos };
+                    patiently!(self, self.session.create_folder(&new).await)?.id
+                }
+            };
+            folders.insert(path.to_vec(), folder);
+            parent = Some(folder);
+        }
+        Ok(parent)
+    }
+
+    async fn file(
+        &self,
+        file: &OtherFile,
+        there: &HashMap<(Option<Uuid>, String), TreeItem>,
+        folders: &mut HashMap<Vec<String>, Uuid>,
+    ) -> Result<Option<Uuid>, Error> {
+        let parent = self.folder(&file.folder, false, there, folders).await?;
+        let key = short(&[&self.found.bundle.entries[file.file].key]);
+        let (content, _) = self.fingerprint(file.file, &key).await?;
+        let known = there.get(&(parent, file.name.to_lowercase()));
+        if let Some(same) = known.filter(|item| item.content.as_ref().is_some_and(|there| there.0 == content)) {
+            return Ok(Some(same.id));
+        }
+        self.bring(file.file, &file.name, parent, None).await
+    }
+
+    /// The text of something that another hub wrote, with the ids that files have here.
+    async fn of_a_hub(&self, file: Id) -> Result<String, Error> {
+        let (found, here) = (self.found.clone(), self.here.lock().unwrap_or_else(PoisonError::into_inner).clone());
+        blocking(move || Ok(with_ids(&found.bundle.whole_text(file)?, &here))).await
+    }
+
+    async fn data(&self, data: &Data) -> Result<(), Error> {
+        self.tell(|progress| progress.now.clone_from(&data.name));
+        let copy: DataCopy = serde_json::from_str(&self.of_a_hub(data.file).await?).map_err(|_| Error::Protocol)?;
+        let to = if self.choices.shared_data.contains(&data.name) { Audience::Home } else { Audience::Private };
+        let brought = patiently!(self, self.session.bring_data(&copy, to).await)?;
+        self.tell(|progress| {
+            progress.outcome.entries += brought.new as usize;
+            progress.outcome.failed.extend(brought.left_out.into_iter().map(|what| (data.name.clone(), what)));
+        });
+        Ok(())
+    }
+
+    /// Pages that are there already stay as they are.
+    async fn wiki(&self, wiki: &Several) -> Result<(), Error> {
+        self.tell(|progress| progress.now = "Wiki".into());
+        let pages: Vec<WikiPage> =
+            serde_json::from_str(&self.of_a_hub(wiki.file).await?).map_err(|_| Error::Protocol)?;
+        let there = patiently!(self, self.session.wiki().await)?;
+        let mut there: HashSet<(String, String)> =
+            there.into_iter().map(|card| (card.folder.to_lowercase(), card.name.to_lowercase())).collect();
+        for page in pages {
+            let card = &page.card;
+            if !there.insert((card.folder.to_lowercase(), card.name.to_lowercase())) {
+                continue;
+            }
+            let new = SaveWikiPage {
+                of: Audience::Private,
+                id: None,
+                folder: card.folder.clone(),
+                name: card.name.clone(),
+                about: card.about.clone(),
+                always: card.always,
+                applies_to: card.applies_to.clone(),
+                private: true,
+                text: with_addresses(&page),
+                version: 0,
+                shown: vec![],
+                sources: vec![],
+            };
+            let saved = patiently!(self, self.session.save_wiki_page(&new).await);
+            if self.note(&card.name, saved)?.is_some() {
+                self.tell(|progress| progress.outcome.pages += 1);
+            }
+        }
+        Ok(())
+    }
+
+    /// A chat with the assistant, which can go on here.
+    async fn assistant(&self, chat: Id) -> Result<(), Error> {
+        let copy: ChatCopy = serde_json::from_str(&self.of_a_hub(chat).await?).map_err(|_| Error::Protocol)?;
+        self.tell(|progress| progress.now.clone_from(&copy.title));
+        let is_new = patiently!(self, self.session.ai().bring_conversation(&copy).await)?;
+        self.tell(|progress| progress.outcome.assistant += usize::from(is_new));
+        Ok(())
+    }
+
+    /// The posts and notes of this person, the oldest first. The hub knows each of them again.
+    async fn posts(&self, posts: &Several) -> Result<(), Error> {
+        self.tell(|progress| progress.now = "Posts".into());
+        let posts: Vec<Post> = serde_json::from_str(&self.of_a_hub(posts.file).await?).map_err(|_| Error::Protocol)?;
+        let here: HashSet<Uuid> = self.here.lock().unwrap_or_else(PoisonError::into_inner).values().copied().collect();
+        for post in posts.into_iter().rev().filter(comes_along) {
+            let photos: Vec<Uuid> = post.photos.iter().map(|photo| photo.id).filter(|id| here.contains(id)).collect();
+            if photos.is_empty() && post.text.trim().is_empty() {
+                continue;
+            }
+            let name = post.text.lines().next().unwrap_or("Post").to_owned();
+            let (id, text, at) = (Some(post.id), post.text, Some(post.at));
+            let written = match post.note {
+                Some(Note { color, until, .. }) => {
+                    if until.is_some_and(|until| until <= Timestamp::now()) {
+                        continue;
+                    }
+                    let stays = until.map_or(NoteStays::UntilRemoved, NoteStays::Until);
+                    let new = NewNote { id, text, photos, color: Some(color), stays, at };
+                    patiently!(self, self.session.write_note(&new).await)
+                }
+                None => {
+                    // If its group is not here, nobody else gets to see it instead.
+                    let new = NewPost { id, text, audience: post.audience, photos, homes: vec![], at };
+                    patiently!(self, self.session.write_post(&new).await)
+                }
+            };
+            if self.note(&name, written)?.is_some() {
+                self.tell(|progress| progress.outcome.posts += 1);
+            }
+        }
+        Ok(())
+    }
+
     /// Unpacks a file if it has to be. With a `key`, it is read as well and its fingerprint noted.
     async fn on_disk(&self, id: Id, key: Option<&str>) -> Result<Ready, Error> {
         let (found, temporary, wants_content) = (self.found.clone(), self.journal.temporary(), key.is_some());
@@ -428,7 +677,7 @@ impl Import {
                 return Ok(Ready { path: path.into(), content, _folder: None });
             }
             let folder = TempDir::new_in(temporary)?;
-            let path = folder.path().join(safe_name(entry.name()));
+            let path = folder.path().join(short_name(&safe_name(entry.name())));
             let content = found.bundle.copy(id, &mut std::fs::File::create(&path)?)?;
             Ok(Ready { path, content: Some(content), _folder: Some(folder) })
         });
@@ -448,6 +697,35 @@ impl Choices {
     pub fn has_chat(&self, chat: &Chat) -> bool {
         !self.without_chats.contains(&chat.title)
     }
+}
+
+/// A text in which some ids have become others.
+fn with_ids(text: &str, here: &HashMap<Uuid, Uuid>) -> String {
+    static ID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").expect("it is tested")
+    });
+    let ours = |found: &regex::Captures| {
+        let id: Option<Uuid> = found[0].parse().ok();
+        id.and_then(|id| here.get(&id)).map_or_else(|| found[0].to_owned(), Uuid::to_string)
+    };
+    ID.replace_all(text, ours).into_owned()
+}
+
+/// The text of a page. Its sources are things of the other hub, so only those on the web can come along, as links.
+fn with_addresses(page: &WikiPage) -> String {
+    static NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" ?\[\^(\d+)\]").expect("it is tested"));
+    let link = |found: &regex::Captures| {
+        let source = found[1].parse().ok().and_then(|n: usize| page.sources.get(n.checked_sub(1)?));
+        let address = source.and_then(|source| Some((source, source.address.as_ref()?)));
+        let words = |title: &str| title.replace(['[', ']', '\n'], " ");
+        address.map_or_else(String::new, |(source, address)| match source.title.trim() {
+            "" => format!(" (<{address}>)"),
+            title => format!(" ([{}](<{address}>))", words(title)),
+        })
+    };
+    let is_footnote = |line: &&str| line.starts_with("[^") && line.contains("]: ");
+    let lines = page.text.lines().filter(|line| !is_footnote(line)).map(|line| NOTE.replace_all(line, link));
+    lines.collect::<Vec<_>>().join("\n").trim_end().to_owned()
 }
 
 /// A file that can be opened by its path. One from a zip file is deleted again afterwards.
@@ -493,13 +771,7 @@ fn named_after(name: &str) -> Option<Timestamp> {
     (at <= Timestamp::now()).then_some(at)
 }
 
-/// A name every system can store. The ending stays, because it says what kind of file it is.
-fn safe_name(name: &str) -> String {
-    let name = short_name(&hub_client::protocol::file_name(name));
-    if name.is_empty() { "file".into() } else { name }
-}
-
-/// At most as long as the hub and most systems allow.
+/// At most as long as the hub and most systems allow. The ending stays, because it says what kind of file it is.
 fn short_name(name: &str) -> String {
     const LONGEST: usize = 200;
     if name.len() <= LONGEST {
@@ -553,8 +825,6 @@ mod tests {
 
     #[test]
     fn names_fit_everywhere() {
-        assert_eq!(safe_name("a/b:c?.jpg"), "a_b_c_.jpg");
-        assert_eq!(safe_name(" .. "), "file");
         let long = short_name(&format!("{}.jpg", "\u{e6}".repeat(150)));
         assert!(long.len() <= 200 && long.ends_with("\u{e6}.jpg"));
     }

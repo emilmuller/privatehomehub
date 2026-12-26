@@ -8,8 +8,8 @@ use gpui_kit::{App, Context, SharedString, Window, div, px};
 use hub_app::{Account, Handed, HandedKind, Handles, did_not_work, failure, go_to_and, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Button, Choice, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
-    high, open_dialog, smooth,
+    ActiveStyle, Button, CARD_EDGE, Choice, FormGroup, Icon, Notice, Scrolls, StyledText, Tone, close_dialog,
+    dialog_buttons, dialog_content, form_item, high, open_dialog, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -127,30 +127,14 @@ impl Import {
     }
 
     fn event(&self, event: &EventDetails, color: gpui_kit::Hsla, cx: &App) -> impl IntoElement + use<> {
-        let style = cx.style();
-        let c = &style.colors;
-        let when = words::when(&event.when, ZonedDateTime::now().date());
+        let when = words::when(&event.when);
         let title = if event.title.trim().is_empty() { "No title".into() } else { event.title.clone() };
         let place = Some(event.location.trim()).filter(|place| !place.is_empty());
-        div()
-            .flex()
-            .gap(px(10.))
-            .child(div().flex_none().w(px(4.)).rounded(px(2.)).bg(color))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_strong(&style).truncate().child(title))
-                    .child(div().text_caption(&style).text_color(c.text_secondary).child(when))
-                    .children(place.map(|place| {
-                        div().text_caption(&style).text_color(c.text_secondary).truncate().child(place.to_owned())
-                    })),
-            )
-            .when(event.repeat.is_some(), |this| {
-                this.child(Icon::Repeat.size(px(16.)).flex_none().text_color(c.text_secondary))
-            })
+        let words = std::iter::once(when.as_str()).chain(place).collect::<Vec<_>>().join(", ");
+        let mark = div().flex_none().w(px(4.)).h(px(30.)).rounded(px(2.)).bg(color);
+        form_item(mark, title, words, cx).when(event.repeat.is_some(), |this| {
+            this.child(Icon::Repeat.size(px(16.)).flex_none().text_color(cx.style().colors.text_secondary))
+        })
     }
 }
 
@@ -169,7 +153,12 @@ impl Render for Import {
         });
         let events: Vec<_> = self.file.events.iter().map(|event| self.event(event, color, cx)).collect();
         let more = self.file.count - self.file.events.len();
-        let note = |words: String| div().text_caption(&style).text_color(c.text_secondary).child(words);
+        let events = (!events.is_empty()).then(|| {
+            let events = FormGroup::new().children(events).when(more > 0, |this| this.note(format!("And {more} more")));
+            let name = self.file.name.as_deref().map(|name| format!(" from {name}")).unwrap_or_default();
+            if is_one { events } else { events.title(format!("{} events{name}", self.file.count)) }
+        });
+        let note = |words: String| div().px(CARD_EDGE).text_caption(&style).child(words);
         let skipped = match self.file.skipped {
             0 => None,
             1 => Some("1 event couldn't be read.".to_owned()),
@@ -181,30 +170,17 @@ impl Render for Import {
             .flex_col()
             .gap(px(16.))
             .children(nothing)
-            .when(!is_one && self.file.count > 0, |this| {
-                let name = self.file.name.as_deref().map(|name| format!(" from {name}")).unwrap_or_default();
-                this.child(div().text_body(&style).child(format!("{} events{name}", self.file.count)))
-            })
-            .child(
-                div()
-                    .id("events")
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .max_h(high(320.))
-                    .scrolls()
-                    .children(events)
-                    .when(more > 0, |this| this.child(note(format!("And {more} more")))),
-            )
+            .children(events.map(|events| div().id("events").max_h(high(320.)).scrolls().child(events)))
             .children(skipped.map(note))
             .when(self.file.count > 0, |this| {
-                this.child(
-                    Choice::new("calendar", options, selected)
-                        .label("Calendar")
-                        .on_pick(move |index, window, cx| pick(&index, window, cx)),
-                )
+                let choice = Choice::new("calendar", options, selected).label("Calendar");
+                this.child(FormGroup::new().child(choice.on_pick(move |index, window, cx| pick(&index, window, cx))))
             })
-            .child(smooth("trouble").children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))));
+            .child(
+                smooth("trouble")
+                    .in_gap(px(16.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+            );
         let add = Button::new("add", if is_one { "Add" } else { "Import" })
             .primary()
             .busy(self.busy)
@@ -212,6 +188,7 @@ impl Render for Import {
             .needs(self.calendar.is_none().then_some("Select a calendar"))
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
-        div().flex().flex_col().child(dialog_content(content, window, cx)).child(dialog_buttons(add, cancel, None, cx))
+        let buttons = dialog_buttons(add, cancel, None, cx);
+        div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(buttons)
     }
 }
