@@ -12,8 +12,8 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    Account, Circles, HomePeople, add_group_with, audiences, edit_group, failure, group_sign, online, seen_by,
-    seen_by_icon, seen_by_means, who,
+    Account, Circles, HomePeople, add_group_with, audience::seen_with_homes, audiences, edit_group, failure,
+    group_sign, online, seen_by, seen_by_icon, seen_by_means, who,
 };
 
 /// Who can see something, and a list to choose somebody else from. `on_pick` hears what somebody chose, also when they
@@ -79,16 +79,19 @@ pub fn for_whom(
     })
 }
 
-/// The same as a list that is in view all the time, for where it is the first thing to decide.
+/// The same as a list that is in view all the time, for where it is the first thing to decide. `homes` are others that see
+/// it as well, whoever does here.
 pub(crate) fn whom_list(
     now: Option<Audience>,
+    homes: &[Uuid],
     cx: &App,
     on_pick: impl Fn(Audience, &mut Window, &mut App) + 'static,
 ) -> Div {
     let (whom, on_pick) = (ForWhom::new(now, cx), Rc::new(on_pick));
     let mut all = whom.options.clone();
     if let Some(chosen) = whom.chosen {
-        all[chosen] = all[chosen].clone().chosen(true);
+        let note = whom.all.get(chosen).map(|audience| seen_with_homes(*audience, homes, cx)).unwrap_or_default();
+        all[chosen] = all[chosen].clone().chosen(true).note(note);
     }
     options(&all, move |index, window, cx| whom.pick(index, on_pick.clone(), window, cx), cx)
 }

@@ -35,7 +35,7 @@ pub async fn about_the_hub(State(apps): State<Apps>, Extension(Reached(issuer)):
         "revocation_endpoint_auth_methods_supported": ["none"],
         "client_id_metadata_document_supported": true,
         "authorization_response_iss_parameter_supported": true,
-        "scopes_supported": apps.scopes(),
+        "scopes_supported": apps.scopes(""),
     }))
 }
 
@@ -55,7 +55,7 @@ pub async fn about_a_part(
         "resource": resource,
         "resource_name": "Private Home Hub",
         "authorization_servers": [hub],
-        "scopes_supported": apps.scopes(),
+        "scopes_supported": apps.scopes(&path),
         "bearer_methods_supported": ["header"],
     }))
 }

@@ -257,7 +257,7 @@ impl Job for SaveElement {
             return Err(Failure(hub_screens::no_icon(&icon)));
         }
         if let Some(before) = before
-            && !work.may_replace()
+            && !work.may_replace(Area::Plans)
             && !work.has_made(before.id).await?
         {
             return Err(Failure(

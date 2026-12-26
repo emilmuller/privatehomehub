@@ -81,7 +81,7 @@ mod windows;
 pub mod words;
 
 pub use access::{AccessChip, Fact, stands, you_and};
-pub use ai_sees::{AiSeesRows, AskAiSees, with_provider};
+pub use ai_sees::{AiSeesRows, AskAiSees};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use audience::{
@@ -118,20 +118,20 @@ pub use nudge::{
     is_screen_locked, is_watched, line, nudge, nudge_all, nudges, others_watch, reveals, take_back, tell_about,
     tells_about,
 };
-pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
+pub use online::{
+    Online, Step, ask_hub, follow, follow_work, online, online_aside, online_at_quit, run_with, runtime, soon,
+};
 pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation, your};
-pub use saved_places::{
-    PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, places_in, says_nothing, show_in, undo_show_in,
-};
+pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use section::{
     AI_MODELS, ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
-    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, access_rows, app_settings, go_to, go_to_and, go_to_part, go_to_screen,
-    go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
+    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
+    go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
-pub use share::{ToShare, access_words, hide_shared, share};
+pub use share::{ToShare, hide_shared, share};
 pub use takes::Taker;
 pub use taskbar::{OPEN, QUIET, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
 pub use to_dos::{

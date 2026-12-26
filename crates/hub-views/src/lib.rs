@@ -7,6 +7,7 @@
 //! - [`pages`] lists everything there is to open, and [`home`] what stands on Home. [`screens`] knows where people find
 //!   what programs do.
 //! - [`chat`] turns a chat into lines, says who reads along and who can't be reached, and what can be done with it.
+//! - [`conversations`] knows which chats with the assistant there are and what is new in them.
 //! - [`conversation`] is one with the assistant, with what it did for each answer. [`tasks`] says when it works by itself,
 //!   [`autonomy`] how much it does without being asked, and [`models`] which models are worth choosing and what they cost.
 //! - [`calendar`] puts events into the days of a week or a month, and [`hours`] into one line for a day.
@@ -18,24 +19,31 @@
 //! - [`mail`] says who wrote what, and what becomes of it. [`moments`] offers when it comes back or goes out.
 //! - [`map`] says what is written on a map, where it is written, and which programs know the way. [`locations`] says who
 //!   shares where they are, and for how much longer.
+//! - [`homes`] says how other homes are and what they can do with this one, and [`sharing`] what people should know before
+//!   they share something. [`ai_sees`] says what the AI may look at by itself, who gets it and what it costs.
+//! - [`sources`] says how it goes with other systems that the hub imports from.
 //! - [`house`] says how devices are, which rooms they are in and what is worth knowing about them.
 //! - [`weather`] says what comes in the next hours, and what is known about a moment.
 //! - [`notes`] says when a note goes and where it hangs, and [`who`] who sees a post and who likes it.
+//! - [`today`] is what is the matter today, without what somebody has just settled.
 //! - [`notices`] says what is worth a sound, and [`emoji`] which words are shown large.
 //! - [`activity`] says what people and the hub did. [`search`] makes lines of what the hub has found.
 //! - [`kinds`] calls the kind of a thing by its name.
 //! - [`pending`] holds what somebody did until the hub says it too, so that nothing flickers.
 
 pub mod activity;
+pub mod ai_sees;
 pub mod autonomy;
 pub mod backups;
 pub mod calendar;
 pub mod chat;
 pub mod collage;
 pub mod conversation;
+pub mod conversations;
 pub mod emoji;
 pub mod files;
 pub mod home;
+pub mod homes;
 pub mod hours;
 pub mod house;
 pub mod kinds;
@@ -51,7 +59,10 @@ pub mod pending;
 pub mod photos;
 pub mod screens;
 pub mod search;
+pub mod sharing;
+pub mod sources;
 pub mod tasks;
+pub mod today;
 pub mod wall;
 pub mod weather;
 pub mod who;

@@ -30,11 +30,14 @@ use hub_client::{
             ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, SignIn, TheirPart, Viewers, WaitsFor,
             is_signed_out_of,
         },
+        connectors::Form,
         projects::Project,
         screens::{Look, Touch},
     },
 };
+use hub_connectors_ui::{Answered, Questions, sentence, sign_in_again};
 use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
+use hub_files_ui::open_by_id;
 use hub_papers_ui::Suggestions;
 use hub_ui::{
     ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone, high,
@@ -148,6 +151,8 @@ pub struct Transcript {
     letters: HashMap<Arc<str>, Entity<Suggestions>>,
     /// The changes that the AI shows before it makes them, for as long as nobody has answered.
     planned: HashMap<Uuid, Entity<Planned>>,
+    /// What connectors want to know, with what somebody has filled in so far.
+    questions: HashMap<Uuid, Entity<Questions>>,
     /// What the AI wants to add looks like, by the calls that wait for a yes.
     samples: HashMap<Uuid, Entity<Live>>,
     /// How the answers came about that somebody looked into.
@@ -382,6 +387,7 @@ impl Transcript {
             pieces: HashMap::new(),
             letters: HashMap::new(),
             planned: HashMap::new(),
+            questions: HashMap::new(),
             samples: HashMap::new(),
             changes: HashMap::new(),
             saved: HashMap::new(),
@@ -699,6 +705,7 @@ impl Transcript {
         self.look_on(cx);
         let waits = |id: &Uuid| self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.id == *id));
         self.planned.retain(|id, _| waits(id));
+        self.questions.retain(|id, _| waits(id));
         self.samples.retain(|id, _| waits(id));
         cx.emit(Moved::Rows(start..new));
         cx.notify();
@@ -826,7 +833,8 @@ impl Transcript {
             // The place of the last line, so that nothing moves when the answer is there.
             all.push(div().h(high(26.)).into_any_element());
         }
-        div().w_full().flex().flex_col().children(all).into_any_element()
+        // Other answers in the same chat count from the start as well.
+        div().id(("answer", cx.entity_id())).w_full().flex().flex_col().children(all).into_any_element()
     }
 
     /// The row that is opening or closing right now, which has another height with every frame.
@@ -863,7 +871,7 @@ impl Transcript {
             Row::Answer { number, text, is_writing } => self.answer_text(number, text.into(), is_writing, shape, cx),
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
             Row::Changed { number, changed } => self.changed(number, &changed, cx),
-            Row::Saved { number, saved, deeds } => self.saved(number, &saved, &deeds, cx),
+            Row::Saved { number, saved } => self.saved(number, &saved, cx),
             Row::Piece(shown) => match self.piece(&shown, cx) {
                 Some(piece) => {
                     let next = self.rows[index..].iter().find_map(|row| match row {
@@ -882,7 +890,7 @@ impl Transcript {
             }
             Row::Foot { number, turn } => self.foot(index, number, &turn, time, window, cx),
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
-            Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(index, call, cx)).into_any_element(),
+            Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(index, call, window, cx)).into_any_element(),
             Row::Beginning => begins(cx).into_any_element(),
             Row::Notice(text) => aside(Icon::Clock, text.into(), cx).into_any_element(),
             Row::Interrupted => aside(Icon::Info, "Stopped".into(), cx).into_any_element(),
@@ -1029,6 +1037,31 @@ impl Transcript {
         planned
     }
 
+    /// The questions of a connector.
+    fn questions(&mut self, id: Uuid, form: Form, window: &mut Window, cx: &mut Context<Self>) -> Entity<Questions> {
+        if let Some(questions) = self.questions.get(&id) {
+            return questions.clone();
+        }
+        let questions = cx.new(|cx| Questions::new(form, window, cx));
+        cx.observe(&questions, move |this, _, cx| {
+            let is_it = |row: &Row| matches!(row, Row::Wait(call) if call.id == id);
+            if let Some(row) = this.rows.iter().position(is_it) {
+                cx.emit(Moved::Rows(row..row + 1));
+            }
+        })
+        .detach();
+        cx.subscribe(&questions, move |this, _, answered: &Answered, cx| {
+            let answer = match answered {
+                Answered::Filled(answers) => Answer::Filled { answers: answers.clone() },
+                Answered::Declined => Answer::Deny { text: String::new() },
+            };
+            this.answer(id, answer, cx);
+        })
+        .detach();
+        self.questions.insert(id, questions.clone());
+        questions
+    }
+
     /// What the AI did to files, with the way back.
     fn changed(&mut self, number: usize, changed: &Arc<Changed>, cx: &mut Context<Self>) -> AnyElement {
         let Some(id) = self.id else { return div().into_any_element() };
@@ -1053,17 +1086,11 @@ impl Transcript {
     }
 
     /// What the AI saved in the hub, and who can see it.
-    fn saved(
-        &mut self,
-        number: usize,
-        saved: &Arc<[Saved]>,
-        deeds: &Arc<[Uuid]>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn saved(&mut self, number: usize, saved: &Arc<[Saved]>, cx: &mut Context<Self>) -> AnyElement {
         let before = self.saved.get(&number).cloned();
-        let card = before.clone().filter(|card| card.read(cx).shows(saved, deeds)).unwrap_or_else(|| {
+        let card = before.clone().filter(|card| card.read(cx).shows(saved)).unwrap_or_else(|| {
             let is_open = before.is_some_and(|before| before.read(cx).is_open);
-            let card = cx.new(|cx| SavedCard::new(saved.clone(), deeds.clone(), is_open, cx));
+            let card = cx.new(|_| SavedCard::new(saved.clone(), is_open));
             let row_of = move |this: &Self| {
                 this.rows.iter().position(|row| matches!(row, Row::Saved { number: other, .. } if *other == number))
             };
@@ -1246,6 +1273,8 @@ impl Transcript {
         let said = how.as_ref().and_then(|how| how.read(cx).said());
         let sources = acts::draw_sources(&format!("turn-{}-{number}", cx.entity_id()), &turn.sources, cx);
         div()
+            // Each has a button to undo it, and a click is only for one of them.
+            .id(("foot", number))
             .w_full()
             .flex()
             .flex_col()
@@ -1263,9 +1292,11 @@ impl Transcript {
         }
         let (of, turn) = (self.of(), turn.clone());
         let how = cx.new(|cx| How::new(turn, of, cx));
-        // It gets higher when the hub answers.
-        cx.observe(&how, |_, _, cx| {
-            cx.emit(Moved::Hold);
+        // What is open of it gets higher when the hub answers.
+        cx.observe(&how, move |this, _, cx| {
+            if this.opened.contains(&Fold::Turn(number)) {
+                cx.emit(Moved::Hold);
+            }
             cx.notify();
         })
         .detach();
@@ -1687,7 +1718,7 @@ impl Transcript {
     }
 
     /// The AI needs an answer.
-    fn wait(&mut self, index: usize, call: Call, cx: &mut Context<Self>) -> AnyElement {
+    fn wait(&mut self, index: usize, call: Call, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = call.id;
@@ -1807,6 +1838,23 @@ impl Transcript {
                     cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
                 );
                 card.child(head(Icon::Globe, what))
+                    .child(div().text_note(&style).text_color(c.text_secondary).child(about))
+                    .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
+                    .into_any_element()
+            }
+            Some(WaitsFor::Form { form }) => card.child(self.questions(id, form, window, cx)).into_any_element(),
+            Some(WaitsFor::Connect { connector, name, reason }) => {
+                let about = match reason {
+                    Some(reason) => format!("{} Your assistant continues once you're signed in.", sentence(&reason)),
+                    None => "Your assistant continues once you're signed in.".into(),
+                };
+                let title = format!("Sign in to {name}?");
+                let open = Button::new(("sign-in", id.as_u128() as u64), "Sign in").primary();
+                let open = open.on_click(move |_, window, cx| sign_in_again(connector, name.clone(), window, cx));
+                let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
+                    cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
+                );
+                card.child(head(Icon::Key, title))
                     .child(div().text_note(&style).text_color(c.text_secondary).child(about))
                     .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
                     .into_any_element()
@@ -2116,7 +2164,7 @@ pub fn said_bubble(
                 .children(shots)
         });
     let files = said.files.iter().enumerate().map(|(index, (file, name))| {
-        let key = format!("photos:{file}");
+        let file = *file;
         div()
             .id(SharedString::from(format!("file-{id}-{index}")))
             .role(gpui_kit::Role::Button)
@@ -2134,11 +2182,7 @@ pub fn said_bubble(
             .text_color(ink)
             .child(Icon::File.size(px(16.)).flex_none())
             .child(div().min_w_0().truncate().child(SharedString::from(name.clone())))
-            .on_click(move |_, _, cx| {
-                if let Some(thing) = hub_app::thing(&key, cx) {
-                    hub_app::show(thing, cx);
-                }
-            })
+            .on_click(move |_, _, cx| open_by_id(file, cx))
     });
     let files = (!said.files.is_empty()).then(|| {
         let below = !said.text.is_empty();

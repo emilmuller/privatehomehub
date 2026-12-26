@@ -1,7 +1,12 @@
-use hub_protocol::ai::{
-    AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, Draft,
-    Entry, EntryBody, Preview, Queued, WaitsFor,
-    record::{Act, Did, Record, WebPage},
+use hub_protocol::{
+    Audience,
+    access::Saved,
+    ai::{
+        AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, Draft,
+        Effects, Entry, EntryBody, Preview, Queued, WaitsFor,
+        record::{Act, Did, Record, WebPage},
+    },
+    changes::How,
 };
 use hub_views::conversation::{Doing, Effect, Row, StepState, Talk, is_result, listening};
 use jiff::Timestamp;
@@ -478,6 +483,32 @@ fn a_step_shows_what_it_does_while_it_runs_and_the_answer_says_what_it_is_from()
     let Some(Row::Foot { turn, .. }) = rows.last() else { panic!("{rows:?}") };
     let sources: Vec<_> = turn.sources.iter().map(|page| &*page.address).collect();
     assert_eq!(sources, ["https://b.example", "https://c.example"], "quoted or linked, and not only found");
+}
+
+#[test]
+fn what_a_helper_saved_is_shown_below_the_answer_to_its_report() {
+    let mut talk = talk(None);
+    let saved = Saved {
+        source: "home".into(),
+        kind: "event".into(),
+        id: Uuid::now_v7(),
+        name: "Dentist".into(),
+        within: String::new(),
+        how: How::Added,
+        audience: Audience::Home,
+        before: None,
+    };
+    let deed = Uuid::now_v7();
+    let effects = Effects { sent: vec![], deed: Some(deed), saved: vec![saved.clone()] };
+    let text = "Helper “Dentist” finished".into();
+    talk.apply(entry(EntryBody::Notice { text, report: Some("It is on Friday.".into()), effects }));
+    let parts = vec![AiPart::Text { text: "The dentist is on Friday.".into() }];
+    talk.apply(entry(EntryBody::Ai { parts, interrupted: false, made: None }));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    let rows = talk.rows();
+    let mut below = rows.iter().skip_while(|row| !matches!(row, Row::Answer { .. })).skip(1);
+    assert!(matches!(below.next(), Some(Row::Saved { saved: shown, .. }) if **shown == [saved]), "{rows:?}");
+    assert!(matches!(below.next(), Some(Row::Foot { turn, .. }) if turn.deeds == [deed]), "{rows:?}");
 }
 
 #[test]

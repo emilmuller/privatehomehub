@@ -35,8 +35,8 @@ enum Command {
         #[arg(long)]
         user: bool,
         /// Write the progress as JSON, for the app. It goes into this file or pipe, or to the output.
-        #[arg(long, hide = true, num_args = 0..=1, default_missing_value = "", value_name = "FILE")]
-        for_app: Option<PathBuf>,
+        #[arg(long, hide = true, value_name = "FILE")]
+        for_app: Option<Option<PathBuf>>,
     },
     /// Remove the hub from this computer. Its data stays.
     Uninstall,
@@ -182,11 +182,10 @@ async fn install(config: &Config, wishes: Wishes) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn install_for_app(config: &Config, wishes: Wishes, to: PathBuf) -> anyhow::Result<()> {
-    let to: Box<dyn Write + Send> = if to.as_os_str().is_empty() {
-        Box::new(std::io::stdout())
-    } else {
-        Box::new(OpenOptions::new().write(true).open(to)?)
+async fn install_for_app(config: &Config, wishes: Wishes, to: Option<PathBuf>) -> anyhow::Result<()> {
+    let to: Box<dyn Write + Send> = match to {
+        None => Box::new(std::io::stdout()),
+        Some(to) => Box::new(OpenOptions::new().write(true).open(to)?),
     };
     let to = Mutex::new(to);
     let say = |said: Said| {
@@ -298,4 +297,22 @@ async fn maintain(maintenance: &Maintenance, command: Command) -> anyhow::Result
         },
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_can_install_it() {
+        let to = |words: &[&str]| {
+            let words = ["homehub-server", "install", "--for-app"].iter().chain(words);
+            match Arguments::try_parse_from(words).unwrap().command {
+                Some(Command::Install { for_app, .. }) => for_app,
+                _ => panic!("this is another command"),
+            }
+        };
+        assert_eq!(to(&[]), Some(None));
+        assert_eq!(to(&[r"\\.\pipe\private-home-hub"]), Some(Some(r"\\.\pipe\private-home-hub".into())));
+    }
 }

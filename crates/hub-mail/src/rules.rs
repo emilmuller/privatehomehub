@@ -6,9 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use hub_protocol::mail::{
-    Author, Change, Did, Fits, FolderRole, MAIL, MailAccess, NewRule, Party, Rule, RuleDetails, TriedRule,
-};
+use hub_protocol::mail::{Author, Change, Did, Fits, FolderRole, MAIL, NewRule, Party, Rule, RuleDetails, TriedRule};
 use hub_search::Folded;
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
@@ -340,8 +338,7 @@ impl Mail {
         }
         if reader.is_assistant || !details.fits.about.trim().is_empty() {
             // One is enough. In the others it does nothing.
-            let best = mailboxes.iter().max_by_key(|mailbox| mailbox.access()).ok_or(MailError::NotFound)?;
-            best.allow(MailAccess::Organize)?;
+            mailboxes.iter().max_by_key(|mailbox| mailbox.assistant).ok_or(MailError::NotFound)?.allow()?;
         }
         Ok(())
     }
@@ -561,10 +558,10 @@ impl Mail {
     }
 }
 
-/// The assistant's own rules, and those in plain words, only count where it may organize.
+/// The assistant's own rules, and those in plain words, only count where it gets to see the mail.
 fn counts_in(details: &RuleDetails, by_ai: bool, mailbox: &MailboxRow) -> bool {
     let needs_ai = by_ai || !details.fits.about.trim().is_empty();
-    details.mailbox.is_none_or(|only| only == mailbox.id) && (!needs_ai || mailbox.access() >= MailAccess::Organize)
+    details.mailbox.is_none_or(|only| only == mailbox.id) && (!needs_ai || mailbox.assistant)
 }
 
 #[cfg(test)]

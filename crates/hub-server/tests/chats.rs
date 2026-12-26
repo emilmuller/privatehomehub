@@ -22,12 +22,16 @@ use hub_client::{
         Audience, Bytes, HubLink, ProblemCode,
         ai::*,
         calendar::{DeleteEvent, EventDetails, Scope},
-        chats::{Chat, ChatOptions, JoinCall, Mute, NewPosition, NewSignal, SealedPosition, SealedSignal},
+        chats::{
+            Address, Change, Chat, ChatOptions, JoinCall, Mute, NewChat, NewPosition, NewSignal, Sealed,
+            SealedPosition, SealedSignal,
+        },
         meet::{Decision, NewGuestLink},
         notices::{Thing, ThingKind},
         screens::Touch,
     },
 };
+use reqwest::Method;
 use uuid::Uuid;
 
 fn at(latitude: f64) -> Position {
@@ -749,6 +753,25 @@ async fn files_are_only_for_the_chat() {
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
     assert_eq!(common::refusal(leo.chat_file(chat, &sent).await.unwrap_err()), ProblemCode::NotFound);
     assert!(leo.send_chat_bytes(chat, "spam".into()).await.is_err());
+
+    // Anybody can work out the id of a chat between two people. It gets Leo nowhere, neither as the id of a chat that he
+    // brings along from another app nor as that of a new one.
+    assert_eq!(chat, NewChat::id_of_two(emil.address, anna.address));
+    let imported = format!("/old-chats/{chat}");
+    for method in [Method::POST, Method::DELETE] {
+        let answer = leo.send(method, &imported, |request| request).await;
+        assert_eq!(common::refusal(answer.unwrap_err()), ProblemCode::NotFound);
+    }
+    assert_eq!(common::refusal(leo.chat_file(chat, &sent).await.unwrap_err()), ProblemCode::NotFound);
+    let kari = Address { account: Uuid::new_v4(), ..anna.address };
+    let (keeper, seed) = NewChat::seed_of_two(emil.address, kari);
+    let me = Address { account: leo.me().await.unwrap().user_id, ..emil.address };
+    let door = Sealed { data: Bytes(vec![1]), keys: Vec::new() };
+    let change = Change { door, members: vec![me], devices: Vec::new(), expected: Vec::new() };
+    let new = NewChat { id: NewChat::id_of(keeper, &seed), keeper, seed: seed.into(), change };
+    let answer = leo.send(Method::POST, "/chats", |request| request.json(&new)).await;
+    assert_eq!(common::refusal(answer.unwrap_err()), ProblemCode::BadRequest);
+    assert_eq!(anna.session.chat_file(chat, &sent).await.unwrap(), b"a small picture");
 
     // Only Emil can take it back.
     assert!(anna.session.take_back_chat_file(chat, sent.id).await.is_err());

@@ -24,7 +24,7 @@ impl Render for Welcome {
         let c = &style.colors;
         let services = self.services.ready().cloned().unwrap_or_default();
         let pick = |service: &Service, window: &mut Window, cx: &mut App| add_mailbox_at(service.clone(), window, cx);
-        div().size_full().flex().items_center().justify_center().p(px(28.)).child(
+        div().size_full().flex().items_center().justify_center().p(PAGE_EDGE).child(
             div()
                 .flex()
                 .flex_col()

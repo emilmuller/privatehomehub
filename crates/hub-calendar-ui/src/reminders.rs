@@ -5,8 +5,8 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gpui_kit::{App, Context, Task};
 use hub_app::{
-    About, Account, Deed, Front, Live, LiveAbout, Nudge, Or, all_live, end_live, keep, nudge, nudges, on_change, online,
-    show_live, take_back,
+    About, Account, Deed, Front, Live, LiveAbout, Nudge, Or, all_live, end_live, keep, nudge, nudges, on_change,
+    online, show_live, take_back,
 };
 use hub_calls_ui::can_join;
 use hub_client::protocol::{

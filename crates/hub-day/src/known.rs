@@ -68,8 +68,8 @@ pub struct Plan {
     /// Whose time it takes. Nobody, if it does not say.
     pub who: Vec<Uuid>,
     pub nature: Nature,
-    /// Not everybody at home can see it.
-    pub private: bool,
+    /// Whoever can see it.
+    pub audience: Audience,
 }
 
 /// From one moment to another.
@@ -102,8 +102,13 @@ impl Span {
 
 impl Plan {
     pub fn new(it: Occurrence, calendar: Option<&Calendar>, me: Uuid, nature: Nature) -> Self {
-        let private = calendar.is_some_and(|calendar| calendar.audience != Audience::Home);
-        Self { who: it.whose(calendar, me), private, nature, it }
+        let audience = calendar.map_or(Audience::Home, |calendar| calendar.audience);
+        Self { who: it.whose(calendar, me), audience, nature, it }
+    }
+
+    /// Not everybody at home can see it.
+    pub fn is_private(&self) -> bool {
+        self.audience != Audience::Home
     }
 
     pub fn is_timed(&self) -> bool {

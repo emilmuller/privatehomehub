@@ -17,7 +17,7 @@ mod store;
 mod tests;
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -140,8 +140,14 @@ impl Days {
         Store::open(self.0.setup.private_homes.open(user).await?.home, Audience::Private).await
     }
 
-    async fn family(&self) -> Result<Store> {
-        Store::open(self.0.setup.home.clone(), Audience::Home).await
+    /// Where something is kept that is for these people.
+    async fn store_of(&self, user: Uuid, audience: Audience) -> Result<Store> {
+        let home = match audience {
+            Audience::Home => self.0.setup.home.clone(),
+            Audience::Private => return self.private(user).await,
+            Audience::Circle(id) => self.0.setup.private_homes.open(id).await?.home,
+        };
+        Store::open(home, audience).await
     }
 
     /// Everything about the days ahead that somebody can see.
@@ -242,32 +248,34 @@ impl Days {
 
     /// Says what each plan is like. What nobody has read yet is guessed, and read in the background.
     async fn read_natures(&self, viewer: Viewer, plans: &mut [Plan]) -> Result<()> {
-        for private in [false, true] {
-            let mine = || plans.iter().filter(|plan| plan.private == private).map(|plan| nature::words_of(&plan.it));
-            let mut words: Vec<String> = mine().collect();
-            words.sort_unstable();
-            words.dedup();
-            if words.is_empty() {
-                continue;
+        let audiences: HashSet<Audience> = plans.iter().map(|plan| plan.audience).collect();
+        for audience in audiences {
+            // What they say is only for whoever can see the plans, so it is kept where the plans are.
+            let store = self.store_of(viewer.user, audience).await?;
+            let mut words = Vec::new();
+            for plan in plans.iter().filter(|plan| plan.audience == audience) {
+                words.push(nature::words_of(&plan.it));
             }
-            let store = if private { self.private(viewer.user).await? } else { self.family().await? };
             let known = store.natures(&words).await?;
-            for plan in plans.iter_mut().filter(|plan| plan.private == private) {
+            let mut new = BTreeMap::new();
+            for plan in plans.iter_mut().filter(|plan| plan.audience == audience) {
                 let words = nature::words_of(&plan.it);
                 plan.nature = known.get(&words).copied().unwrap_or_else(|| Nature::guess(&words));
+                if let Some(event) = plan.it.event.filter(|_| !known.contains_key(&words)) {
+                    new.insert(words, event);
+                }
             }
-            words.retain(|words| !known.contains_key(words));
-            words.truncate(MOST_PLANS);
             // Nothing stays of a preview, so nobody reads what is in it either.
-            if !words.is_empty() && (self.0.setup.has_ai)() && Preview::now().is_none() {
-                self.learn_natures(viewer, store, words);
+            if !new.is_empty() && (self.0.setup.has_ai)() && Preview::now().is_none() {
+                self.learn_natures(viewer, store, new.into_iter().take(MOST_PLANS).collect());
             }
         }
         Ok(())
     }
 
     /// Has the small model read what new plans are like. The table tells the apps when that is done.
-    fn learn_natures(&self, viewer: Viewer, store: Store, words: Vec<String>) {
+    fn learn_natures(&self, viewer: Viewer, store: Store, new: Vec<(String, Uuid)>) {
+        let words: Vec<String> = new.iter().map(|(words, _)| words.clone()).collect();
         let question = nature::ask(&words);
         let Some(turn) = self.turn(viewer.user, &question) else { return };
         let this = self.clone();
@@ -275,12 +283,13 @@ impl Days {
             let Some(answer) = (this.0.setup.ask)(viewer, NATURE, nature::QUESTION, question).await else {
                 return;
             };
-            let mut read = nature::answers(&words, &answer);
+            let read = nature::answers(&words, &answer);
             // Whatever it left out is not asked for again and again.
-            for words in words {
-                read.entry(words).or_insert_with_key(|words| Nature::guess(words));
-            }
-            match store.learn(&read).await {
+            let read = new.into_iter().map(|(words, event)| {
+                let nature = read.get(&words).copied().unwrap_or_else(|| Nature::guess(&words));
+                (words, event, nature)
+            });
+            match store.learn(read).await {
                 Ok(()) => this.done(turn),
                 Err(error) => tracing::warn!("What plans are like could not be kept: {error:#}"),
             }

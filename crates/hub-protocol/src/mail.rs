@@ -11,7 +11,7 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{accounts::Service, calendar::EventDetails, contacts::Known};
+use crate::{accounts::Service, calendar::EventDetails, contacts::Known, wiki::Topic};
 
 pub use history::{Author, Deed, Did};
 pub use invitations::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, Told};
@@ -42,6 +42,18 @@ pub struct Mailbox {
     pub folders: Vec<Folder>,
 }
 
+impl Mailbox {
+    /// Where people decide how much the assistant does by itself with the mail in here, and how.
+    pub fn topic(&self) -> Topic {
+        Topic::mail_account(self.id)
+    }
+}
+
+/// Why the assistant can't do anything in the mailbox with this address.
+pub fn closed_to_the_assistant(address: &str) -> String {
+    format!("The assistant has no access to {address}. You can change this in Mail, in the mailbox's settings")
+}
+
 /// What people can change about a mailbox.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MailboxDetails {
@@ -50,8 +62,10 @@ pub struct MailboxDetails {
     /// Stands below everything written here.
     #[serde(default)]
     pub signature: String,
-    #[serde(default)]
-    pub access: MailAccess,
+    /// Whether the assistant gets to see any of it. How much it does there by itself is a matter of its
+    /// [`AutonomySettings`](crate::ai::AutonomySettings), and it asks before every mail that it sends.
+    #[serde(default = "yes")]
+    pub assistant: bool,
     /// Whether the hub gets the pictures of emails as they arrive. Otherwise somebody asks for them in each one.
     #[serde(default = "yes")]
     pub loads_pictures: bool,
@@ -78,43 +92,6 @@ pub struct Away {
 impl Away {
     pub fn is_on(&self, now: Timestamp) -> bool {
         self.from <= now && self.until.is_none_or(|until| now < until)
-    }
-}
-
-/// What the assistant may do with the mail in a mailbox. Each of these includes those before it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MailAccess {
-    /// It gets to see none of it.
-    Off,
-    /// Finds and reads mail to answer questions.
-    #[default]
-    Read,
-    /// Also sorts what comes in and says in a line what it is about, files it, and writes drafts.
-    Organize,
-    /// Also sends. It asks before every mail, except to those whom the person has allowed.
-    Send,
-}
-
-impl MailAccess {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Read, Self::Organize, Self::Send];
-
-    /// The name of it, in the app and in what the assistant is told.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Read => "Read",
-            Self::Organize => "Organize",
-            Self::Send => "Send",
-        }
-    }
-
-    /// Why the assistant cannot do something in the mailbox with this address.
-    pub fn refusal(self, address: &str) -> String {
-        format!(
-            "The assistant's access to {address} is set to “{}”. You can change it in Mail, in the mailbox's settings",
-            self.name()
-        )
     }
 }
 

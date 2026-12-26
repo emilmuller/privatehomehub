@@ -5,27 +5,19 @@ use std::{collections::HashSet, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Div, Role as Aria, SharedString, WeakEntity, Window, div, px};
 use hub_app::{HomePeople, ToShare, hide_shared, words::ago};
-use hub_client::protocol::homes::{Feature, HomeState, Homes, OnlyOne, OtherHome, PEOPLE, Way};
+use hub_client::protocol::homes::{Feature, HomeState, Homes, OnlyOne, OtherHome, PEOPLE};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Card, DetailRows, Details, Icon, Kind, Picked, StyledText, Sure, Toolbar,
-    home_sign, in_order, menu, pt, section,
+    home_sign, in_order, menu, pt, region, section,
 };
+use hub_views::homes::{self, SHARED_ANY_WAY, feature, how};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    look::{COMPARE, SHARED_ANY_WAY, area, feature, how, index_of, numbers, shared_with_us, who_is_found},
+    look::{COMPARE, area, index_of, numbers, shared_with_us, who_is_found},
     page::{HomesPage, Wish},
 };
-
-fn state(home: &OtherHome) -> String {
-    match home.state {
-        _ if home.needs_update => "Can't connect. Your hub and theirs need compatible versions. Update both".into(),
-        HomeState::Here => "Online".into(),
-        HomeState::Away { since: Some(since) } => format!("Last seen {}", ago(since)),
-        HomeState::Away { since: None } => "Offline".into(),
-        HomeState::Ended { at } => format!("They disconnected {}. Nothing is shared any more", ago(at)),
-    }
-}
 
 /// One line in the list of all of them. It leads to the page about it.
 pub fn card(home: &OtherHome, is_owner: bool, cx: &mut Context<HomesPage>) -> impl IntoElement + use<> {
@@ -77,12 +69,9 @@ fn how_it_is(home: &OtherHome, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
     let lamp = if home.state == HomeState::Here { c.accent } else { c.text_tertiary };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(7.))
-        .child(div().flex_none().size(px(7.)).rounded_full().bg(lamp))
-        .child(div().min_w_0().text_caption(&style).text_color(c.text_secondary).child(state(home)))
+    let state = homes::state(home, &ZonedDateTime::now(), region());
+    let state = div().min_w_0().text_caption(&style).text_color(c.text_secondary).child(state);
+    div().flex().items_center().gap(px(7.)).child(div().flex_none().size(px(7.)).rounded_full().bg(lamp)).child(state)
 }
 
 /// Takes one that is gone out of the list.
@@ -294,26 +283,5 @@ fn differences(home: &OtherHome, cx: &App) -> Option<Div> {
 
 /// How what is sent gets there, and who could read it on the way.
 fn connection(home: &OtherHome) -> DetailRows {
-    let way = match &home.way {
-        Some(Way::Direct) => vec!["Direct, from your hub to theirs".to_owned()],
-        Some(Way::Relay { host }) => vec![
-            format!("Through the relay server {host}, because there's no direct connection right now"),
-            "The relay server can't read anything".to_owned(),
-        ],
-        None => vec!["Offline. The hub reconnects automatically".to_owned()],
-    };
-    let runs = home.software.iter().map(|software| format!("{} {}", software.name, software.version));
-    let from = home.software.iter().filter_map(|software| software.source.clone());
-    DetailRows::new()
-        .lines("Connection", way)
-        .lines("Their hub", runs.chain(from).collect::<Vec<_>>())
-        .lines(
-            "Encryption",
-            [
-                "TLS 1.3, X25519 with ML-KEM-768. Both hubs prove who they are with an ML-DSA-65 key",
-                "Messages and calls are also end-to-end encrypted between devices",
-            ],
-        )
-        .lines("Location", ["Removed from photos and videos before they're sent"])
-        .lines("History", ["Settings › Activity shows what was sent and when"])
+    homes::connection(home).into_iter().fold(DetailRows::new(), |rows, (name, lines)| rows.lines(name, lines))
 }

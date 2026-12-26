@@ -7,7 +7,7 @@ use hub_client::protocol::{Audience, Circle};
 use hub_ui::{ActiveStyle, Avatar, Icon, StyledText};
 use uuid::Uuid;
 
-use crate::{Account, HomePeople, group_face};
+use crate::{Account, HomePeople, OtherHomes, group_face, words::and};
 
 /// The circles that whoever is signed in belongs to, those with a name first.
 #[derive(Default)]
@@ -173,6 +173,24 @@ pub fn seen_by_means(audience: Audience, cx: &App) -> SharedString {
             None => HIDDEN.into(),
         },
     }
+}
+
+/// The same for something that these other homes can see as well.
+pub(crate) fn seen_with_homes(audience: Audience, homes: &[Uuid], cx: &App) -> SharedString {
+    let names = match homes.len() {
+        0 => return seen_by_means(audience, cx),
+        1..=2 => and(&homes.iter().map(|home| OtherHomes::name(*home, cx)).collect::<Vec<_>>()).unwrap_or_default(),
+        many => format!("{many} other homes"),
+    };
+    match audience {
+        Audience::Home => format!("Includes people who get an account later. {names} can also see it."),
+        Audience::Private => format!("Hidden from everyone else at home. {names} can also see it."),
+        Audience::Circle(_) => match seen_by_members(audience, cx) {
+            Some(people) => format!("{people}. {names} can also see it."),
+            None => format!("{names} can also see it."),
+        },
+    }
+    .into()
 }
 
 /// Every audience that this person can put something into right now, the home first.
