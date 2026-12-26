@@ -549,9 +549,7 @@ pub(crate) fn compute_style(
     }
     if !opacities.is_empty() {
         let rests_at = style.opacity.unwrap_or(1.);
-        let painted = opacities
-            .iter()
-            .fold(rests_at, |most, (_, opacity)| most.max(*opacity));
+        let painted = painted_opacity(element, rests_at);
         style.opacity = Some(painted);
         around.push(Change::Opacity {
             painted,
@@ -606,6 +604,34 @@ pub(crate) fn compute_style(
         around,
     });
     style
+}
+
+/// An element whose looks differ in opacity is painted as it is when there is most of it. The others make less of that.
+fn painted_opacity(element: &Interactivity, rests_at: f32) -> f32 {
+    let of_groups = [&element.group_hover_style, &element.group_active_style]
+        .into_iter()
+        .filter_map(|group| group.as_ref()?.style.opacity);
+    let own = [&element.hover_style, &element.active_style]
+        .into_iter()
+        .filter_map(|look| look.as_ref()?.opacity);
+    of_groups.chain(own).fold(rests_at, f32::max)
+}
+
+/// The opacity that `element` is going to be painted with, for what is in it to know when it is prepainted. `at_rest` is
+/// what it has without any look.
+pub(crate) fn opacity_to_come(
+    element: &Interactivity,
+    at_rest: Option<f32>,
+    window: &Window,
+    cx: &App,
+) -> Option<f32> {
+    if !element.has_looks || !can_look(element, window, cx) {
+        return at_rest;
+    }
+    let painted = painted_opacity(element, at_rest.unwrap_or(1.));
+    at_rest
+        .map(|_| painted)
+        .or((painted != 1.).then_some(painted))
 }
 
 fn can_look(element: &Interactivity, window: &Window, cx: &App) -> bool {

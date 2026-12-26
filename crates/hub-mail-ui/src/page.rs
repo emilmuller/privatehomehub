@@ -132,6 +132,8 @@ pub struct MailPage {
     /// The same for the one that follows the open one.
     follows: Option<Task<()>>,
     seen: Option<Task<()>>,
+    /// Somebody has marked the open conversation as unread, so it stays like that until they open it again.
+    stays_unread: bool,
     /// Several at once.
     chosen: BTreeSet<Uuid>,
     /// Where somebody began to pick several.
@@ -216,6 +218,7 @@ impl MailPage {
             nearing: None,
             follows: None,
             seen: None,
+            stays_unread: false,
             chosen: BTreeSet::new(),
             anchor: None,
             writing: None,
@@ -465,6 +468,7 @@ impl MailPage {
         }
         self.waiting = None;
         self.seen = None;
+        self.stays_unread = false;
         self.follows = None;
     }
 
@@ -485,6 +489,11 @@ impl MailPage {
                 this.change(vec![id], *change, window, cx);
             }
             Wants::Seen => this.see(open.read(cx).id, cx),
+            Wants::Unread(mail) => {
+                this.keep_unread(cx);
+                this.apply(&[open.read(cx).id], Change::Read(false), cx);
+                this.tell(vec![(vec![*mail], Change::Read(false))], cx);
+            }
             Wants::Sent(draft) => drop(this.leaving.insert(*draft, false)),
             Wants::Edit(draft) => this.stop_and_open(*draft, window, cx),
             Wants::SendNow(draft) => this.send_scheduled(*draft, None, cx),
@@ -557,6 +566,9 @@ impl MailPage {
 
     /// Somebody reads it, so it is not new any more a moment later.
     fn see(&mut self, thread: Uuid, cx: &mut Context<Self>) {
+        if self.stays_unread {
+            return;
+        }
         self.seen = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SEEN_AFTER).await;
             let _ = this.update(cx, |this, cx| {
@@ -566,6 +578,12 @@ impl MailPage {
                 }
             });
         }));
+    }
+
+    /// Somebody wants to come back to what is open, so looking at it does not count any more.
+    fn keep_unread(&mut self, cx: &mut Context<Self>) {
+        (self.seen, self.stays_unread) = (None, true);
+        cx.notify();
     }
 
     /// One more of several, or one less.

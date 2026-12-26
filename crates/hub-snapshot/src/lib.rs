@@ -195,7 +195,13 @@ fn place(width: f32, scale: f32) -> Look {
         scale,
         text: 1.,
         // Only matters without paper.
-        reading: Reading { size: hub_design::BODY, small: hub_design::BODY / 2., line: width, font: None },
+        reading: Reading {
+            size: hub_design::BODY,
+            small: hub_design::BODY / 2.,
+            line: width,
+            font: None,
+            link: [0; 3],
+        },
         paper: Paper::White,
         hides_earlier: false,
     }
