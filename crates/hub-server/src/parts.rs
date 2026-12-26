@@ -69,6 +69,7 @@ use crate::{
     start_by_itself::StartByItself,
     wiki_data,
     with_ai::{self, MailHandler, has_ai},
+    workroom,
 };
 
 /// How far the UDP port for devices that are not at home is from the port for those that are. The one next to that
@@ -222,6 +223,7 @@ impl App {
             homes: homes.clone(),
             screens: screens.clone(),
             libraries: libraries.clone(),
+            workroom: workroom::OnTheHub::open(data.join("workroom")),
             index: index.clone(),
             wikis: wikis.clone(),
             to_dos: to_dos.clone(),

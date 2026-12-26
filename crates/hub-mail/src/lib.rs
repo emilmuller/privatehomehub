@@ -61,6 +61,7 @@ use std::{
     time::Duration,
 };
 
+use anyhow::Context as _;
 use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
 use hub_accounts::{Account, Accounts};
@@ -88,7 +89,7 @@ use hub_protocol::{
 use hub_to_dos::{ToDoError, ToDos};
 use jiff::Timestamp;
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::{OnceCell, Semaphore, mpsc};
 use uuid::Uuid;
 
@@ -139,6 +140,12 @@ pub struct Answered {
     pub by: AiChoice,
     /// Where people can read what exactly it was asked.
     pub request: Uuid,
+}
+
+impl AsRef<Reply> for Answered {
+    fn as_ref(&self) -> &Reply {
+        &self.reply
+    }
 }
 
 /// Asks a model once, for the account whose mail it is about, with instructions, tools and messages.
@@ -290,6 +297,26 @@ fn servers_of(account: &Account) -> Option<Servers> {
 }
 
 impl Mail {
+    /// Has a model write something down about mail, in a form of the hub. Without one nothing is written down, instead of
+    /// asking for it again and again.
+    async fn fill_in<T: DeserializeOwned + Default>(
+        &self,
+        user: Uuid,
+        purpose: Purpose,
+        (system, form): (&str, ToolDefinition),
+        facts: String,
+        check: impl FnMut(&T) -> Option<String>,
+    ) -> anyhow::Result<(T, Answered)> {
+        let (sorter, tools) = (&self.0.setup.sorter, std::slice::from_ref(&form));
+        let ask = |messages: Arc<Vec<Message>>| async move { sorter(user, purpose, system, tools, &messages).await };
+        let mut filled = hub_ai::fill_in(&form, vec![Message::user(facts)], ask, check).await?;
+        let written = filled.form.unwrap_or_else(|why| {
+            tracing::warn!("Nothing about mail was written down with {}: {why}", form.name);
+            T::default()
+        });
+        Ok((written, filled.answers.pop().context("nobody answered")?))
+    }
+
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
         let pretend = setup.pretend.as_deref().and_then(|both| both.split_once('/')).and_then(|(has, sends)| {
             let (has, sends) = (Server::read(has, IMAP_PORT)?, Server::read(sends, SMTP_PORT)?);

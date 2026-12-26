@@ -40,7 +40,7 @@ use hub_client::{
             TheirPart, WaitsFor, Watch, WebSearch, Website, WebsiteRight, When,
             browser::{BrowserNews, Glimpse, Hand, SignInState},
             computer::CommandState,
-            computers::{Ask, ComputerResult, FoldersThere, KeepFile, Step, StepsThere, Undone},
+            computers::{Ask, ComputerResult, FileThere, FoldersThere, KeepFile, Step, StepsThere, THE_HUB, Undone},
             handling::{CameFrom, Handled, Handling, Outcome, Reading},
             record::{self, Did, Record},
         },
@@ -5680,6 +5680,134 @@ async fn it_works_on_a_computer_that_somebody_chooses_from_another_one() {
     assert_eq!(ai.computers().await.unwrap(), []);
 }
 
+/// On a phone, while every computer of theirs is off. Needs the internet for Python and a package.
+#[tokio::test]
+async fn it_runs_python_on_the_hub_itself() {
+    use hub_agent::{Member, Room};
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let place = tempfile::tempdir().unwrap();
+    let table = place.path().join("rooms.csv");
+    std::fs::write(&table, "room,celsius\nattic,31\ncellar,12\n").unwrap();
+    let mine = emil.upload(&table, Audience::Private, None, |_| {}).await.unwrap().id;
+    let survey = place.path().join("survey.dta");
+    std::fs::write(&survey, b"<stata_dta>\0\x01\x02").unwrap();
+    let survey = emil.upload(&survey, Audience::Private, None, |_| {}).await.unwrap().id;
+
+    // What a script gets to: its folder and packages, but not the internet and nothing else of the hub.
+    let code = format!(
+        "import csv, os, socket, six\n\
+         def of(what):\n    try: return 'yes' if what() else 'nothing'\n    except OSError: return 'no'\n\
+         print('warmest:', max(csv.DictReader(open('rooms.csv')), key=lambda row: int(row['celsius']))['room'])\n\
+         print('internet:', of(lambda: socket.create_connection(('1.1.1.1', 443), 5)))\n\
+         print('hub:', of(lambda: os.listdir({:?})), 'others:', of(lambda: os.listdir('../../..')))\n\
+         open('warmest.txt', 'w').write('attic')",
+        hub.config.data.as_ref().unwrap(),
+    );
+    model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Should the AI speak?") => say("speak"),
+        last if last.contains("the survey") => call("open", json!({ "what": [survey] })),
+        last if last.contains("How warm") => call("bring_files", json!({ "ids": [mine] })),
+        last if last.contains("- rooms.csv (id ") => {
+            call("run_python", json!({ "purpose": "Reading", "code": code, "packages": ["six"] }))
+        }
+        last if last.contains("Save it") => call("save_to_hub", json!({ "paths": ["warmest.txt"] })),
+        last if last.contains("Look again") => call("list_files", json!({})),
+        last if last.contains("Build it") => call("run_command", json!({ "command": "echo two > two.txt" })),
+        last if last.contains("calculate") => call("run_python", json!({ "purpose": "Adding", "code": "print(20 + 22)" })),
+        _ if seen.last_is_result() => say(&format!("Result: {}", seen.last())),
+        _ => say("Here it is."),
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "How warm is it?").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    let expected = ["warmest: attic", "internet: no", "hub: no others: no", "warmest.txt is new"];
+    assert!(!failed && expected.iter().all(|part| output.contains(part)), "{output}");
+    let computer = details.conversation.computer.clone().unwrap();
+    assert!((computer.device_id, &*computer.name, computer.is_own) == (THE_HUB, "Hub", true), "{computer:?}");
+    // It is no computer that somebody has connected.
+    assert_eq!(ai.computers().await.unwrap(), []);
+    // Somebody told it something private with the file, and what it has made of that is as private.
+    let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
+    assert!(is_private(&mut books, id).await);
+
+    // Of a file that the hub has no reader for, it hears that a script can read it.
+    ai.say(id, "What is in the survey?").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(!failed && output.contains("does not read all of this file") && output.contains("run_python"), "{output}");
+
+    ai.say(id, "Save it").await.unwrap();
+    until_idle(&ai, id).await;
+    let files = emil.files(Audience::Private, None, 0).await.unwrap();
+    assert!(files.iter().any(|file| file.name == "warmest.txt" && file.size == 5), "{files:?}");
+    ai.say(id, "Build it").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(failed && output.contains("The hub itself doesn't do this"), "{output}");
+
+    // People see what is there, and nobody gets anywhere else that way.
+    let folder = computer.folder.clone();
+    let read = Ask::ReadFile { folder: folder.clone(), path: "warmest.txt".into() };
+    let there: FileThere = ai.ask_computer(THE_HUB, &read).await.unwrap();
+    assert_eq!(there.data.0, b"attic");
+    assert!(anna.ai().ask_computer::<FileThere>(THE_HUB, &read).await.is_err());
+    let data = hub.config.data.clone().unwrap().to_string_lossy().into_owned();
+    for other in [
+        Ask::ReadFile { folder: data.clone(), path: "secrets".into() },
+        Ask::ReadFile { folder: folder.clone(), path: "../folders.json".into() },
+        Ask::UseFolder { folder: data.clone(), freedom: None },
+        Ask::NewFolder { name: "Mine".into(), within: Some(data) },
+    ] {
+        assert!(ai.ask_computer::<Value>(THE_HUB, &other).await.is_err(), "{other:?}");
+    }
+
+    // An email can have it work something out as well, and nobody has to say yes to that.
+    let mail = new_chat(&ai).await;
+    let from = sqlx::query("update conversations set from_outside = true where id = $1").bind(mail);
+    from.execute(&mut books).await.unwrap();
+    ai.say(mail, "Please calculate this").await.unwrap();
+    assert!(answers(&until_idle(&ai, mail).await).pop().unwrap().contains("42"));
+
+    // So can everybody in a chat of the home, but no guest.
+    let agents = hub.running.agents().clone();
+    let member = |name: &str, is_guest| Member { name: name.into(), person: None, account: None, is_guest };
+    let mut room = Room {
+        chat: Uuid::now_v7(),
+        memory: Uuid::now_v7(),
+        name: Some("Family".into()),
+        ai_name: "Hubert".into(),
+        people: vec![member("Emil", false), member("Anna", false)],
+        others: Vec::new(),
+        is_whole_home: true,
+        group: None,
+    };
+    let hear = async |room: &Room| {
+        let said = vec![said_by_emil("Hubert, please calculate this")];
+        agents.hear(room.clone(), said, |_| {}).await.unwrap().unwrap().text()
+    };
+    let answer = hear(&room).await;
+    assert!(answer.contains("42"), "{answer}");
+    room = Room { chat: Uuid::now_v7(), memory: Uuid::now_v7(), is_whole_home: false, ..room };
+    room.people.push(member("Kari", true));
+    let answer = hear(&room).await;
+    assert!(!answer.contains("42"), "{answer}");
+
+    // It is still there after a restart, and gone with the account.
+    drop(agents);
+    let hub = hub.restart().await;
+    ai.say(id, "Look again").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert!(results(&details).pop().unwrap().0.contains("warmest.txt"), "{details:?}");
+    let room = std::path::Path::new(&folder).ancestors().nth(2).unwrap().to_owned();
+    assert!(room.join("folders.json").exists(), "{room:?}");
+    hub.running.agents().forget_all_of(emil.me().await.unwrap().user_id).await.unwrap();
+    assert!(!room.exists());
+}
+
 /// Needs the internet for Python itself.
 #[tokio::test]
 async fn it_makes_things_in_any_conversation() {
@@ -5708,9 +5836,9 @@ async fn it_makes_things_in_any_conversation() {
     .await;
     let ai = emil.ai();
 
-    // Without a computer it says what would help.
+    // The hub runs no commands, and without a computer it says what would help.
     let id = new_chat(&ai).await;
-    ai.say(id, "Draw something red").await.unwrap();
+    ai.say(id, "Why no commands?").await.unwrap();
     let details = until_idle(&ai, id).await;
     let (output, failed) = results(&details).pop().unwrap();
     assert!(failed && output.contains("open the hub's app on a computer"), "{output}");
@@ -5780,20 +5908,23 @@ async fn it_makes_things_in_any_conversation() {
     let details = until_idle(&ai, id).await;
     assert!(results(&details).pop().unwrap().0.contains("No computer of the person is called “Fridge”"), "{details:?}");
 
-    // Another device of theirs can only use this one once that is allowed here.
+    // Another device of theirs can only use this one once that is allowed here. Until then, the hub does it.
     let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
     let phone = found.sign_in("emil", "correct horse").await.unwrap().ai();
     let id = new_chat(&phone).await;
     phone.say(id, "Draw from my phone").await.unwrap();
     let details = until_idle(&phone, id).await;
     let (output, failed) = results(&details).pop().unwrap();
-    assert!(failed && output.contains("not allowed for this chat"), "{output}");
+    assert!(!failed && output.contains("red.png is new"), "{output}");
+    assert_eq!(details.conversation.computer.unwrap().device_id, THE_HUB);
     folders.share(true).unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
+    let id = new_chat(&phone).await;
     phone.say(id, "Draw it now").await.unwrap();
     let details = until_idle(&phone, id).await;
     let (output, failed) = results(&details).pop().unwrap();
     assert!(!failed && output.contains("red.png is new"), "{output}");
+    assert_eq!(details.conversation.computer.unwrap().device_id, me.device_id);
     app.abort();
 }
 
@@ -11015,6 +11146,8 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
     let told = ai.notifications().await.unwrap();
     let titles: BTreeSet<_> = told.iter().map(|one| one.title.as_str()).collect();
     assert_eq!(titles, BTreeSet::from(["Rhubarb", "Suspicious email"]));
+    let trick = told.iter().find(|one| one.title == "Suspicious email").unwrap();
+    assert!(trick.text.ends_with("It is “Bank” from kari@friends.example."), "{trick:?}");
     let rhubarb = told.iter().find(|one| one.title == "Rhubarb").unwrap();
     assert!(rhubarb.text.starts_with("The assistant couldn't handle this email."), "{rhubarb:?}");
     assert_eq!(rhubarb.about.as_ref().unwrap().from, "Kari Berg");
