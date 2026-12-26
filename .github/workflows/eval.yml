@@ -1,0 +1,34 @@
+name: Eval
+
+# Builds the program that measures how well the assistant does (hub-eval), so that nobody has to build on a computer that
+# people use. It is started by hand, on any branch. The measuring itself needs a key, so it never runs here.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  # It should run on a Windows without the libraries of the compiler, too.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  build:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo build --locked -p hub-eval --target x86_64-pc-windows-msvc
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hub-eval-${{ github.sha }}
+          path: target/x86_64-pc-windows-msvc/debug/hub-eval.exe
+          retention-days: 3
