@@ -53,6 +53,13 @@ fn mix(from: [f32; 3], to: [f32; 3], much: f32) -> [f32; 3] {
     [0, 1, 2].map(|part| from[part] + (to[part] - from[part]) * much)
 }
 
+/// The same color, but at least this bright, so that it stands out from black.
+fn lit(color: [f32; 3], bright: f32) -> [f32; 3] {
+    let [r, g, b] = color;
+    let is = 0.3 * r + 0.59 * g + 0.11 * b;
+    mix(color, WHITE, ((bright - is) / (255. - is)).clamp(0., 1.))
+}
+
 fn read(color: &str) -> [f32; 3] {
     let number = color.strip_prefix('#').and_then(|color| u32::from_str_radix(color, 16).ok()).unwrap_or_default();
     [16, 8, 0].map(|shift| f32::from((number >> shift) as u8))
@@ -71,8 +78,7 @@ impl Material {
                 has_colors: true,
             },
             Look::Dark => {
-                let (above, below) =
-                    if is_light { (WHITE, [190.; 3]) } else { (mix(above, WHITE, 0.26), mix(below, WHITE, 0.1)) };
+                let (above, below) = if is_light { (WHITE, [190.; 3]) } else { (lit(above, 140.), lit(below, 114.)) };
                 Self {
                     tile: [([52., 52., 56.], 1.), ([18., 18., 20.], 1.)],
                     glass: [(above, 1.), (below, 1.)],

@@ -93,7 +93,7 @@ impl AppearancePage {
         let pick = Pictured::new("icon-style", "Icon style", options.into(), selected, |index, _, cx| {
             look::set_icon_style(STYLES[index].0, cx);
         });
-        let notes = ["Each app has its own color", "Colored icons on black", "No color", "Your accent color"];
+        let notes = ["Full color", "Color on black", "No color", "Your accent color"];
         div()
             .flex()
             .flex_col()
