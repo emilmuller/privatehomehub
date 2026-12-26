@@ -16,7 +16,9 @@ use hub_chat_ui::{
     written::Writings,
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, progress_ring, pt, screen};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, progress_ring, pt, screen,
+};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 

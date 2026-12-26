@@ -136,10 +136,6 @@ impl Job for Search {
         if finds.finds.iter().any(|found| found.source == CONVERSATIONS) {
             text += FORGOTTEN;
         }
-        // Whoever has no mail does not have to hear of it.
-        if finds.finds.iter().any(|found| found.kind == MAIL) {
-            text += &format!("\n[{} shows all of a mail.]", <mail::ReadMail as Job>::NAME);
-        }
         if is_for_mail && input.after == 0 && !work.is_outside {
             for closed in mail::not_searched(work).await? {
                 text += &format!("\n[{closed}]");

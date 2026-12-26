@@ -21,10 +21,10 @@ use gpui_kit::{
     size,
 };
 use hub_ui::{
-    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, OnGlass, Picked, Sign, Style, StyledText,
+    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, OnGlass, Picked, Sign, Style, StyledText,
     app_window_options, forget_window, glass, glides, ground, high, keep_on_top, mark_windows, menu_layer, open_menu,
-    progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title, set_window_emoji, set_window_face, set_window_icon,
-    show_window_menu, smooth, turns,
+    progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title, set_window_emoji, set_window_face,
+    set_window_icon, show_window_menu, smooth, turns,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -1065,7 +1065,7 @@ struct HubWindow {
     scroll: ScrollHandle,
     place: Option<Place>,
     /// What the taskbar shows for it: the picture, what it belongs to, and how large everything is on this screen.
-    signed: Option<(Sign, SharedString, f32)>,
+    signed: Option<(Sign, SharedString, f32, IconLook)>,
     _follows: Follows,
     _others: [Subscription; 4],
 }
@@ -1189,7 +1189,7 @@ impl HubWindow {
             Some(whole) => (whole.key, Some(whole.sign)),
             None => (key.clone(), None),
         };
-        let now = (sign.clone(), whole, window.scale_factor());
+        let now = (sign.clone(), whole, window.scale_factor(), cx.style().app_icons);
         set_corner(now.0.clone(), window, cx);
         if self.signed.as_ref() == Some(&now) {
             return;
@@ -1203,6 +1203,9 @@ impl HubWindow {
                 set_window_face(name, *person, window, cx);
             }
             (Sign::Emoji { emoji, .. }, _) => set_window_emoji(emoji, window, cx),
+        }
+        if self.signed.as_ref().is_some_and(|before| before.3 != now.3) {
+            taskbar::follow_style(cx);
         }
         if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {
             taskbar::join(&now.1, window, cx);

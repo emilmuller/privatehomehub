@@ -84,8 +84,8 @@ pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use find_who::{AddWho, FindWho, Known, WhoPicked};
 pub use groups::{
-    GroupPicture, GroupPictures, GroupWays, OnMade, add_group, add_group_with, delete_group, edit_group,
-    group_deeds, group_face, leave_group, open_group, remove_from_group, several_faces,
+    GroupPicture, GroupPictures, GroupWays, OnMade, add_group, add_group_with, delete_group, edit_group, group_deeds,
+    group_face, leave_group, open_group, remove_from_group, several_faces,
 };
 pub use half_written::{half_written, keep_half_written};
 pub use handed::{Handed, HandedKind, Handles, Openers, open_address};

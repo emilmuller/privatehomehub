@@ -5,42 +5,32 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Request, Spot, Work, is_helper, sharing, skill::Edit};
-use crate::{books::Talk, projects, recorder, secrecy::Secrecy};
+use super::{Failure, Job, Output, Request, Spot, Work, is_helper, open::Opened, sharing, skill::Edit};
+use crate::{
+    books::Talk,
+    projects::{self, ProjectError},
+    recorder,
+    secrecy::Secrecy,
+};
 
-#[derive(Deserialize, JsonSchema)]
-pub struct LookInput {
-    /// The id of one, to see all of it: what is written about it, what belongs to it, and its conversations. Without it,
-    /// you get a list of all projects.
-    #[serde(default)]
-    project: Option<Uuid>,
+pub(super) async fn list(work: &Work) -> Result<Opened, Failure> {
+    let all = work.account.projects().await?;
+    if all.is_empty() {
+        return Ok(Opened::new("There are no projects yet.", Secrecy::Open));
+    }
+    let text = all.iter().map(|project| format!("- {}", projects::in_short(project))).collect::<Vec<_>>();
+    Ok(Opened::new(text.join("\n"), all.iter().any(|project| project.private)))
 }
 
-pub struct LookAtProjects;
-
-impl Job for LookAtProjects {
-    type Input = LookInput;
-    const NAME: &'static str = "look_at_projects";
-    const ABOUT: &'static str = "Shows the projects of the person, or everything about one of them.";
-
-    fn title(input: &Self::Input) -> String {
-        if input.project.is_some() { "Viewing a project" } else { "Viewing your projects" }.into()
-    }
-
-    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let account = &work.account;
-        if let Some(id) = input.project {
-            recorder::about([&*account.project(id).await?.name]);
-            // It names other conversations.
-            return Ok(Output::new(projects::in_full(account, id).await?, Secrecy::Own));
-        }
-        let all = account.projects().await?;
-        if all.is_empty() {
-            return Ok("There are no projects yet.".into());
-        }
-        let text = all.iter().map(|project| format!("- {}", projects::in_short(project))).collect::<Vec<_>>();
-        Ok(Output::new(text.join("\n"), all.iter().any(|project| project.private)))
-    }
+/// What is written about a project, what belongs to it, and its conversations.
+pub(super) async fn read(work: &Work, id: Uuid) -> Result<Option<Opened>, Failure> {
+    let project = match work.account.project(id).await {
+        Err(ProjectError::NotFound) => return Ok(None),
+        project => project?,
+    };
+    // It names other conversations.
+    let opened = Opened::new(projects::in_full(&work.account, id).await?, Secrecy::Own);
+    Ok(Some(opened.titled("Viewing a project", project.name)))
 }
 
 #[derive(Deserialize, JsonSchema)]

@@ -319,7 +319,7 @@ impl GroupDialog {
             name,
             suggested: SharedString::default(),
             emblem,
-            with_ai: WhichAis::default(),
+            with_ai: WhichAis::of_a_group(),
             is_saving: false,
             trouble: None,
             from,

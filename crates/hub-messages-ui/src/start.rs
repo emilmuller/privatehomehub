@@ -29,22 +29,33 @@ use crate::{
 };
 
 /// What the AI does in a chat, in words everybody understands.
-pub const WITH_AI: &str = "It can read this chat on your hub, replies when it can help, and remembers what's worth keeping \
+const WITH_AI: &str = "It can read this chat on your hub, replies when it can help, and remembers what's worth keeping \
      for the people in it. Everyone can see and delete what it remembers.";
-pub const WITHOUT_AI: &str = "Only the people in the chat can read the messages.";
+const WITH_AI_IN_A_GROUP: &str = "It can read this chat on your hub, and replies when it can help. It can use and add \
+     to the group's events, files and wiki pages, and remembers what's worth keeping. Everyone in the group can see and \
+     delete what it remembers.";
+const WITHOUT_AI: &str = "Only the people in the chat can read the messages.";
 
 const MEETING: &str = "Meeting";
 
 /// What was chosen about the AI of each home in a chat that does not exist yet.
 #[derive(Default)]
-pub struct WhichAis(HashMap<HubKey, bool>);
+pub struct WhichAis {
+    chosen: HashMap<HubKey, bool>,
+    /// The chat belongs to a group at home.
+    of_a_group: bool,
+}
 
 impl WhichAis {
+    pub fn of_a_group() -> Self {
+        Self { of_a_group: true, ..Self::default() }
+    }
+
     /// The AI takes part from the beginning if everybody lives here. People of other homes did not choose it, and it runs
     /// on a computer that is not theirs, so somebody has to want it there.
     pub fn is_wanted(&self, home: HubKey, me: Address, others: &[Address]) -> bool {
         let is_at_home = || home == me.home && others.iter().all(|who| who.home == me.home);
-        self.0.get(&home).copied().unwrap_or_else(is_at_home)
+        self.chosen.get(&home).copied().unwrap_or_else(is_at_home)
     }
 
     /// Asks the other homes for their AIs that somebody wants in a new chat. The one of this home is there already.
@@ -76,10 +87,10 @@ impl WhichAis {
         }
         if homes.len() < 2 {
             let choose = move |this: &mut V, on, cx: &mut Context<V>| {
-                of(this).0.insert(me.home, on);
+                of(this).chosen.insert(me.home, on);
                 cx.notify();
             };
-            return ai_switch(self.is_wanted(me.home, me, others), cx, choose).into_any_element();
+            return ai_switch(self.is_wanted(me.home, me, others), self.of_a_group, cx, choose).into_any_element();
         }
         let rows = homes.iter().enumerate().map(|(index, home)| {
             let (key, on) = (home.key, self.is_wanted(home.key, me, others));
@@ -94,7 +105,7 @@ impl WhichAis {
             let this = cx.weak_entity();
             let choice = on_off(("assistant-of", index), include, on, cx, move |on, _, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    of(this).0.insert(key, on);
+                    of(this).chosen.insert(key, on);
                     cx.notify();
                 });
             });
@@ -281,12 +292,18 @@ impl Render for NewMeeting {
 /// Lets the AI into a chat or sends it away, with what that means.
 pub fn ai_switch<V: 'static, F: Fn(&mut V, bool, &mut Context<V>) + 'static>(
     on: bool,
+    of_a_group: bool,
     cx: &Context<V>,
     change: F,
 ) -> impl IntoElement + use<V, F> {
     let style = cx.style();
     let c = &style.colors;
     let this = cx.weak_entity();
+    let words = match (on, of_a_group) {
+        (true, true) => WITH_AI_IN_A_GROUP,
+        (true, false) => WITH_AI,
+        (false, _) => WITHOUT_AI,
+    };
     div()
         .flex()
         .gap(px(14.))
@@ -308,7 +325,7 @@ pub fn ai_switch<V: 'static, F: Fn(&mut V, bool, &mut Context<V>) + 'static>(
                 .child(switch("with-ai", format!("Include {}", HomeAssistant::called(cx)), on, cx, move |on, _, cx| {
                     let _ = this.update(cx, |this, cx| change(this, on, cx));
                 }))
-                .child(div().text_caption(&style).child(if on { WITH_AI } else { WITHOUT_AI })),
+                .child(div().text_caption(&style).child(words)),
         )
 }
 

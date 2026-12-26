@@ -7,6 +7,8 @@
 use std::sync::{Arc, OnceLock, Weak};
 
 use anyhow::Context;
+use bytes::Bytes;
+use futures::future::BoxFuture;
 use hub_ai::{Part, Reply, Stop, ToolCall, Usage};
 use hub_protocol::ai::AiEvent;
 use jiff::Timestamp;
@@ -46,6 +48,39 @@ pub struct Line {
     pub text: String,
 }
 
+/// Who a file from a chat is for. They only get what was sent since they came in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listener {
+    /// Somebody at home, in any chat that both they and the AI are in.
+    Account(Uuid),
+    /// Everybody who is in this chat.
+    Everyone { chat: Uuid },
+}
+
+/// A file that somebody sent in a chat. The hub keeps it sealed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentFile {
+    pub chat: Uuid,
+    pub id: Uuid,
+    pub key: hub_protocol::Bytes,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub by: String,
+    /// Somebody from another home sent it.
+    pub is_from_a_guest: bool,
+    pub at: Timestamp,
+    /// Where a small JPEG of it is, and its key.
+    pub small: Option<(Uuid, hub_protocol::Bytes)>,
+}
+
+impl SentFile {
+    pub fn preview(&self) -> Option<Self> {
+        let (id, key) = self.small.clone()?;
+        Some(Self { id, key, mime: "image/jpeg".into(), size: 0, small: None, ..self.clone() })
+    }
+}
+
 /// Somebody who has an account here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Neighbour {
@@ -71,6 +106,12 @@ pub trait Chats: Send + Sync {
 
     /// Says something as the AI. It arrives as soon as everybody's devices can be reached.
     fn say(&self, chat: Uuid, text: String) -> anyhow::Result<()>;
+
+    /// A file by its id, if it is for them.
+    fn sent(&self, to: Listener, id: Uuid) -> Option<SentFile>;
+
+    /// What is in it. It has to fit into memory.
+    fn fetch(&self, file: &SentFile) -> BoxFuture<'_, anyhow::Result<Bytes>>;
 }
 
 /// The way from one account to others. Empty until the hub has started.

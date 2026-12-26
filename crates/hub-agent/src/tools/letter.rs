@@ -51,8 +51,8 @@ impl Job for ReadLetter {
         gives you, and shows them in the conversation which events, reminders and tasks would come out of it, each with \
         buttons to add, change or dismiss it. Use it without being asked whenever something with dates, bills or tasks from \
         someone else is pasted, photographed or attached, instead of adding events yourself. Call it once for each letter. \
-        For files and pictures that are something else, and for questions about them, read_document or looking at the \
-        picture is enough.";
+        For files and pictures that are something else, and for questions about them, open or looking at the picture is \
+        enough.";
 
     fn title(_: &Self::Input) -> String {
         "Reading the letter".into()

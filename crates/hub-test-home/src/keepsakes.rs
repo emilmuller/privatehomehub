@@ -63,6 +63,7 @@ async fn know(session: &Session, of: Audience, name: &str, about: &str, text: &s
         name: name.into(),
         about: about.into(),
         always: false,
+        applies_to: None,
         private: false,
         text: text.into(),
         version: 0,

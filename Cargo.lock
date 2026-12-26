@@ -6918,6 +6918,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "blake3",
+ "bytes",
  "croner",
  "data-encoding",
  "futures",
@@ -7428,6 +7429,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "bytes",
+ "futures",
  "hub-agent",
  "hub-crypto",
  "hub-live",
@@ -8349,6 +8352,7 @@ dependencies = [
  "hub-search",
  "hub-sites",
  "hub-web",
+ "hub-wiki",
  "image",
  "jiff 1.1.1",
  "jiff-sqlx",
@@ -8545,6 +8549,7 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "data-encoding",
+ "futures",
  "hub-crypto",
  "hub-protocol",
  "jiff 1.1.1",

@@ -137,10 +137,12 @@ impl Render for Details {
             can_change,
             |this| {
                 let assistants = match chat.homes.as_slice() {
-                    &[HomeView { key: home, .. }] => ai_switch(chat.has_ai(), cx, move |this: &mut Self, on, cx| {
-                        this.chats.read(cx).change(id, Wish::Ai { home, on });
-                    })
-                    .into_any_element(),
+                    &[HomeView { key: home, .. }] => {
+                        let change = move |this: &mut Self, on, cx: &mut Context<Self>| {
+                            this.chats.read(cx).change(id, Wish::Ai { home, on });
+                        };
+                        ai_switch(chat.has_ai(), group.is_some(), cx, change).into_any_element()
+                    }
                     _ => assistants::list(&chat, cx),
                 };
                 this.child(assistants).child(MeetingLink::new(&chat))

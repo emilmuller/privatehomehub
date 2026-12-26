@@ -48,7 +48,7 @@ impl Wiki {
         let mut faults = Vec::new();
         for page in &rows {
             let Some(lines) = lines.get(&page.id) else { continue };
-            let name = &page.name;
+            let name = &page.cover.name;
             let is_missing =
                 |link: &String| !known.contains(&known_as(link)) && !rows.iter().any(|page| page.is_called(link));
             let missing: BTreeSet<String> =
@@ -60,7 +60,7 @@ impl Wiki {
             if !lines.iter().any(|line| line.about) {
                 faults.push(format!("“{name}” has no summary"));
             }
-            if !page.always && !linked.contains(&page.id) && rows.len() > FEW {
+            if !page.cover.always && !page.cover.is_instructions() && !linked.contains(&page.id) && rows.len() > FEW {
                 faults.push(format!("No page links to “{name}”"));
             }
             if lines.len() > LONG {

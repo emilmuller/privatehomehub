@@ -268,12 +268,13 @@ pub async fn topics(account: &Account, secrecy: &Secrecy, only_own: bool) -> any
         false => account.shelves(secrecy).await?,
     };
     for shelf in shelves {
-        let InMind { always, memos, others, hidden } = shelf.wiki.in_mind(shelf.sight).await?;
+        let InMind { always, memos, others, instructions, hidden } = shelf.wiki.in_mind(shelf.sight).await?;
         let whose = shelf.whose();
         for page in always {
             topics.push((format!("{PAGE}{}” ({whose})", page.card.name), page.text));
         }
         topics.push((format!("Other pages of the wiki ({whose})"), list(&others)));
+        topics.push((format!("Instructions to read before you do something like that ({whose})"), list(&instructions)));
         let memos: Vec<String> = memos.iter().map(|memo| format!("- {}", in_words(memo, &zone))).collect();
         topics.push((format!("Kept lately and not on a page yet ({whose})"), short(memos)));
         if !only_own {

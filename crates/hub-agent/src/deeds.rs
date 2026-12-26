@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
 use futures::future::BoxFuture;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -19,6 +20,9 @@ use uuid::Uuid;
 pub trait Hands: Send + Sync {
     /// Answers with the status and the body, which is null if there is none.
     fn ask(&self, user: Uuid, request: HubRequest) -> BoxFuture<'_, anyhow::Result<(u16, Value)>>;
+
+    /// Gets a file, with the status and what is in it.
+    fn fetch(&self, user: Uuid, path: String) -> BoxFuture<'_, anyhow::Result<(u16, Bytes)>>;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -663,7 +667,7 @@ pub static DEEDS: &[Deed] = &[
         "/photos/order/{id}/copies",
         Shared,
         "{ id }",
-        "Moves the copies that the hub found into the trash. The id is the one of what the hub did, from browse_files.",
+        "Moves the copies that the hub found into the trash. The id is the one of what the hub did, from the place photos/organized.",
     ),
     deed(
         "photos.edit",
