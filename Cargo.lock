@@ -9866,6 +9866,7 @@ dependencies = [
 name = "hub-wiki-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui-kit",
  "hub-app",
  "hub-client",

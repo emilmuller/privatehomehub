@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_index::{Audience, Key, OUTSIDE, Thing, is_private};
-use hub_protocol::wiki::AppliesTo;
+use hub_protocol::{wiki::AppliesTo, wiki_data::LiveBlock};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
@@ -12,12 +12,13 @@ use uuid::Uuid;
 use crate::{
     MEMOS, Result, Wiki, WikiError,
     check::{Doubt, Ground, doubt, proven},
+    data::has_data,
     edit::{Draft, NewLine, Why},
     instructions,
     overtaken::Since,
     page::{Cited, Cover, Line, Sight, Source, is_the_end_of, known_as, sources_by_id, text_of},
     refused, sources,
-    text::{self, heading},
+    text::{self, heading, is_code, without_values},
 };
 
 /// What a line rests on, and the words that say so.
@@ -188,6 +189,13 @@ impl Wiki {
             }
         }
         let known = self.look_up(&write, sight).await?;
+        let new = write.steps.iter().filter_map(|step| match step {
+            Step::Add { text, .. } | Step::Replace { text, .. } => Some(text.as_str()),
+            Step::Remove { .. } | Step::RemoveAll { .. } => None,
+        });
+        if let Err(WikiError::Refused(why)) = self.can_show(&new.collect::<Vec<_>>(), write.for_whom.is_some()).await {
+            wrong.push(why);
+        }
         if write.needs_folder && write.page.is_none() && write.folder.as_deref().is_none_or(str::is_empty) {
             wrong.push(self.which_folder(sight).await?);
         }
@@ -773,7 +781,8 @@ impl Pen<'_> {
 
     fn new_line(&mut self, draft: &Draft, text: &str, cites: &[Cite], before: Option<&Line>) -> Result<NewLine> {
         let text = text.trim_end();
-        if text.trim().is_empty() || text.contains('\n') {
+        let is_block = is_code(text) && matches!(text::read(text).as_slice(), [block] if block.text == text);
+        if text.trim().is_empty() || (text.contains('\n') && !is_block) {
             return Err(refused("Every step is about one line. Make several steps of it"));
         }
         let is_statement = heading(text).is_none() && text.contains(char::is_alphanumeric);
@@ -798,7 +807,16 @@ impl Pen<'_> {
                 begin(text)
             )));
         }
-        let rests = self.rests_on(text, cites).map_err(|why| refused(format!("“{}”: {why}", begin(text))))?;
+        // What the databases say is there to be seen. Only the words around it have to come from somewhere.
+        let words = if LiveBlock::read(text).is_some() { String::new() } else { without_values(text) };
+        if cites.is_empty() && has_data(text) {
+            if words.contains(char::is_numeric) {
+                let why = "The number beside the value needs a source, or it belongs into the query as well";
+                return Err(refused(format!("“{}”: {why}", begin(text))));
+            }
+            return Ok(NewLine { text: text.into(), private: self.write.private, ..NewLine::default() });
+        }
+        let rests = self.rests_on(&words, cites).map_err(|why| refused(format!("“{}”: {why}", begin(text))))?;
         let Rests { cited, grounds, private } = rests;
         let doubts = grounds.iter().zip(&cited).filter_map(|(ground, cite)| {
             let found = doubt(text, ground)?;
@@ -861,8 +879,8 @@ impl Pen<'_> {
         let lines: Vec<&Line> = lines.filter(|line| self.is_visible(line) || draft.is_new(line)).collect();
         let grounds: Vec<Ground> =
             lines.iter().map(|line| Ground { says: &line.text, quote: &line.text, on: None }).collect();
-        if about.contains('\n') {
-            return Err(refused("What the page is about has to fit on one line"));
+        if about.contains('\n') || has_data(about) {
+            return Err(refused("What the page is about has to be one line of words"));
         }
         if self.applies_to.is_some() {
             // When to read it is up to the AI.
