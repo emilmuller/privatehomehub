@@ -29,3 +29,15 @@ At D:\a\privatehomehub\privatehomehub\look\tools.ps1:159 char:38
     + CategoryInfo          : InvalidData: (:) [Start-Process], ParameterBindingValidationException
     + FullyQualifiedErrorId : ParameterArgumentValidationError,Microsoft.PowerShell.Commands.StartProcessCommand
  
+--- after
+At line:3 char:96
++ ... tionManager]::History.GetHistory($id) | % { $id tag=$($_.Tag) group=$ ...
++                                                     ~~~~~~~~~~~~~
+Unexpected token 'tag=$($_.Tag)' in expression or statement.
+At line:3 char:196
++ ... =$($_.ExpirationTime) $($_.Content.InnerText) } } catch { ${id}: $_ }
++                                                                    ~
+Unexpected token ':' in expression or statement.
+    + CategoryInfo          : ParserError: (:) [], ParentContainsErrorRecordException
+    + FullyQualifiedErrorId : UnexpectedToken
+ 
