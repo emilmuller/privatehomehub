@@ -4,7 +4,7 @@ CloseHub; Wait 1
 Open '--open messages'; Wait 4
 Bar
 RightClickButton 'Messages'; Wait 2; Shot 12-menu
-[Bar]::Find('Pin to taskbar', $true); Wait 2; [Win]::Keys(0x1B); Strip 12-pinned; Bar
+$b = Button 'Messages'; [Win]::Click([int](($b.L + $b.Right) / 2), 969); Wait 2; [Win]::Keys(0x1B); Strip 12-pinned; Bar
 CloseHub; Wait 2; Strip 12-closed; Bar
 ClickButton 'Messages'; Wait 3; Names 'opened from the pin'; Strip 12-again; Bar
 Open '--open calendar'; Wait 3; Strip 12-with-calendar; Bar
