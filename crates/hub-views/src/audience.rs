@@ -5,6 +5,8 @@ use hub_words::listed;
 use uuid::Uuid;
 
 const HIDDEN: &str = "Hidden from everyone else.";
+/// For a group that they are not in themselves, so its name stays out of it.
+const CAN_GROW: &str = "Someone else can add more people.";
 
 /// Everybody that an app knows by name.
 #[derive(Debug, Clone, Copy)]
@@ -31,19 +33,38 @@ impl<'a> Everyone<'a> {
         self.circles.iter().find(|circle| circle.id == id && circle.name.is_some())
     }
 
-    /// Everyone, only this person, or who is in the circle: “Everyone at home”, “Private”, “You and Kari”.
+    /// The groups that this is for: several, with or without other people, or only one.
+    pub fn groups(&self, audience: Audience) -> Vec<&'a Circle> {
+        let Audience::Circle(id) = audience else { return Vec::new() };
+        let Some(circle) = self.circles.iter().find(|circle| circle.id == id) else { return Vec::new() };
+        match circle.name {
+            Some(_) => vec![circle],
+            None => self.circles.iter().filter(|group| circle.groups.contains(&group.id)).collect(),
+        }
+    }
+
+    /// Whether everyone who can see what is for `one` can also see what is for `other`.
+    pub fn is_within(&self, one: Audience, other: Audience) -> bool {
+        one.is_within_as_known(other, self.circles)
+    }
+
+    /// Everyone, only this person, the groups, or who is in the circle: “Everyone at home”, “Private”, “Football and Leo”,
+    /// “You and Kari”.
     pub fn seen_by(&self, audience: Audience) -> String {
         audience.label(self.me, self.people, self.circles)
     }
 
     /// Who is in it, without the name of a group.
     pub fn members(&self, circle: &Circle) -> String {
-        Circle { name: None, ..circle.clone() }.label(self.me, self.people)
+        circle.members(self.me, self.people)
     }
 
-    /// Who is in a group that has a name: “You and Kari”. For anything else, [`seen_by`](Self::seen_by) says it already.
+    /// Who is in it, if it is called after a group: “You and Kari”. For anything else, [`seen_by`](Self::seen_by) says it
+    /// already.
     pub fn seen_by_members(&self, audience: Audience) -> Option<String> {
-        Some(self.members(self.group(audience)?))
+        let Audience::Circle(id) = audience else { return None };
+        let circle = self.circles.iter().find(|circle| circle.id == id)?;
+        (!self.groups(audience).is_empty()).then(|| self.members(circle))
     }
 
     /// The same as [`seen_by`](Self::seen_by), also for whoever doesn't know the group: “Parents (you and Kari)”.
@@ -66,12 +87,31 @@ impl<'a> Everyone<'a> {
 
     /// The whole sentence about what is in one place: “Only you and Kari can see files here.”
     pub fn who_can_see(&self, audience: Audience, what: &str) -> String {
+        self.who_can("see", audience, what)
+    }
+
+    /// The same for what those who see it can change as well: “Everyone at home can see and change files here.”
+    pub fn who_can_see_and_change(&self, audience: Audience, what: &str) -> String {
+        self.who_can("see and change", audience, what)
+    }
+
+    fn who_can(&self, deed: &str, audience: Audience, what: &str) -> String {
         let people = self.seen_by_members(audience).unwrap_or_else(|| self.seen_by(audience));
-        match audience {
-            Audience::Home => format!("Everyone at home can see {what}."),
-            Audience::Private => format!("Only you can see {what}. Not even administrators can."),
-            Audience::Circle(_) if says_who_does_not(&people) => format!("{people} can see {what}."),
-            Audience::Circle(_) => format!("Only {} can see {what}.", inside(&people)),
+        let words = match audience {
+            Audience::Home => format!("Everyone at home can {deed} {what}."),
+            Audience::Private => format!("Only you can {deed} {what}. Not even administrators can."),
+            Audience::Circle(_) if says_who_does_not(&people) => format!("{people} can {deed} {what}."),
+            Audience::Circle(_) => format!("Only {} can {deed} {what}.", inside(&people)),
+        };
+        self.and_growth(audience, words)
+    }
+
+    /// Whether somebody else can let more people see it is worth knowing before they put something there.
+    fn and_growth(&self, audience: Audience, words: String) -> String {
+        let is_it = |circle: &Circle| Audience::Circle(circle.id) == audience;
+        match self.circles.iter().any(|circle| is_it(circle) && circle.can_grow) {
+            true => format!("{words} {CAN_GROW}"),
+            false => words,
         }
     }
 
@@ -80,14 +120,14 @@ impl<'a> Everyone<'a> {
         let name = self.seen_by(audience);
         match audience {
             Audience::Private => format!("Private {}", things.to_lowercase()),
-            _ if self.group(audience).is_some() => format!("{things} for {name}"),
+            _ if !self.groups(audience).is_empty() => format!("{things} for {name}"),
             _ => format!("{things} for {}", inside(&name)),
         }
     }
 
     /// What it means, for a line under the choice: who is in a group with a name, and who doesn't see it.
     pub fn means(&self, audience: Audience) -> String {
-        match audience {
+        let words = match audience {
             Audience::Home => "Includes people who get an account later.".into(),
             Audience::Private => "Hidden from everyone but you.".into(),
             Audience::Circle(_) => match self.seen_by_members(audience) {
@@ -95,7 +135,8 @@ impl<'a> Everyone<'a> {
                 Some(people) => format!("{people}. {HIDDEN}"),
                 None => HIDDEN.into(),
             },
-        }
+        };
+        self.and_growth(audience, words)
     }
 
     /// The same for something that these other homes can see as well.
@@ -113,12 +154,6 @@ impl<'a> Everyone<'a> {
                 None => format!("{names} can also see it."),
             },
         }
-    }
-
-    /// This person and `others`, who share nothing yet that only they can see.
-    pub fn you_and(&self, others: &[Uuid]) -> String {
-        let names = others.iter().filter_map(|id| self.people.iter().find(|(person, _)| person == id));
-        listed(std::iter::once("You").chain(names.map(|(_, name)| name.as_str())))
     }
 
     pub fn home(&self, id: Uuid) -> &'a str {
@@ -171,16 +206,22 @@ mod tests {
             name: name.map(Into::into),
             ..Circle::of(people.iter().map(|one| id(*one)).collect())
         };
-        let circles = [named(8, Some("Parents"), &[1, 2]), named(9, None, &[1, 2])];
+        let both = Circle { groups: vec![id(8)], besides: vec![id(3)], ..named(10, None, &[1, 2, 3]) };
+        let circles = [named(8, Some("Parents"), &[1, 2]), named(9, None, &[1, 2]), both];
         let all = Everyone { me: id(1), people: &people, circles: &circles, homes: &[] };
-        let [parents, chosen] = [8, 9].map(|one| Audience::Circle(id(one)));
-        assert_eq!(all.audiences(), [Audience::Home, Audience::Private, parents, chosen]);
+        let [parents, chosen, both] = [8, 9, 10].map(|one| Audience::Circle(id(one)));
+        assert_eq!(all.audiences(), [Audience::Home, Audience::Private, parents, chosen, both]);
         assert_eq!(
             (all.seen_by(parents), all.seen_by_whom(parents)),
             ("Parents".into(), "Parents (you and Kari)".into())
         );
         assert_eq!((all.seen_by(chosen), all.seen_by_members(chosen)), ("You and Kari".into(), None));
         assert_eq!(all.who_can_see(chosen, "files here"), "Only you and Kari can see files here.");
+        assert_eq!(all.who_can_see_and_change(Audience::Home, "these"), "Everyone at home can see and change these.");
+        assert_eq!(
+            all.who_can_see_and_change(Audience::Private, "these"),
+            "Only you can see and change these. Not even administrators can."
+        );
         assert_eq!(all.things_for(parents, "Files"), "Files for Parents");
         assert_eq!(all.things_for(chosen, "Files"), "Files for you and Kari");
         assert_eq!(all.means(parents), "You and Kari. Hidden from everyone else.");
@@ -188,7 +229,13 @@ mod tests {
             all.means_with(Audience::Private, &[id(7)]),
             "Hidden from everyone else at home. Another home can also see it."
         );
+        assert_eq!(all.seen_by_whom(both), "Parents and Leo (you, Kari and Leo)");
+        assert_eq!(all.who_can_see(both, "files here"), "Only you, Kari and Leo can see files here.");
+        assert_eq!(all.things_for(both, "Files"), "Files for Parents and Leo");
+        let as_leo = Circle { can_grow: true, ..named(10, None, &[1, 2, 3]) };
+        let as_leo = Everyone { me: id(3), circles: &[as_leo], ..all };
+        assert_eq!(as_leo.means(both), "Hidden from everyone else. Someone else can add more people.");
+        assert!(all.is_within(parents, both) && !all.is_within(both, parents) && all.group(both).is_none());
         assert_eq!(all.one_by_one(Audience::Home), "Bob, Kari Berg and Leo");
-        assert_eq!(all.you_and(&[id(3)]), "You and Leo");
     }
 }

@@ -11,7 +11,7 @@ mod page;
 mod tell;
 mod village;
 
-use hub_app::{Section, keep};
+use hub_app::{Section, Seen, keep};
 use hub_client::protocol::homes::HOMES;
 use hub_ui::Icon;
 
@@ -21,6 +21,7 @@ pub use page::{HomesPage, Wish};
 
 pub const OTHER_HOMES: Section =
     Section::new("homes", "Other homes", Icon::Named("homes"), |window, cx| HomesPage::of(window, cx).into())
+        .seen(Seen::Each)
         .unlisted()
         .within("people", |window, cx| HomesPage::of(window, cx).update(cx, |homes, cx| homes.come_forward(None, cx)))
         .starts(|cx| drop(keep(cx, tell::Tell::new)));

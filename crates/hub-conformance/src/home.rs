@@ -4,7 +4,7 @@
 use std::{
     collections::BTreeMap,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -22,6 +22,7 @@ use futures::{FutureExt, future::BoxFuture};
 use hub_bridge::{Bridge, BridgeError, Doorkeeper, Place, Reach, Relays, Welcome};
 use hub_protocol::{HubKey, homes::HomeLink};
 use hub_tls::HubIdentity;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::newer::{NEW, add};
@@ -71,7 +72,7 @@ impl Home {
         let name = identity.key().0;
         // Nothing goes out into the internet for a hub on this computer.
         let reach = match Reach::to(&place) {
-            Reach::Internet { .. } => Reach::Internet { relays: Relays::Public, port: 0 },
+            Reach::Internet { .. } => Reach::Internet { relays: Relays::Public.into(), port: 0 },
             here => here,
         };
         let asked = Arc::new(Asked::default());
@@ -129,8 +130,8 @@ impl Home {
     }
 
     /// What the hub asked for since, and how often.
-    pub fn asked(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, usize>> {
-        self.asked.paths.lock().unwrap_or_else(PoisonError::into_inner)
+    pub fn asked(&self) -> parking_lot::MutexGuard<'_, BTreeMap<String, usize>> {
+        self.asked.paths.lock()
     }
 
     pub async fn close(self) {
@@ -141,7 +142,7 @@ impl Home {
 async fn answer(State(asked): State<Arc<Asked>>, request: Request) -> Response {
     let path = request.uri().path().to_owned();
     let turn = {
-        let mut paths = asked.paths.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut paths = asked.paths.lock();
         let turn = paths.entry(path.clone()).or_default();
         *turn += 1;
         *turn

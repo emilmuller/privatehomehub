@@ -1,10 +1,11 @@
 //! The assistants in a chat. Every home with people in it can have its own there, and all of these homes have to agree.
 
-use hub_messenger::{Address, Body, ChatView, HomeAi, HomeView, MemberRole};
-use hub_protocol::{HubKey, chats::Contact};
-use hub_words::listed;
+use hub_messenger::{Address, AiModels, Body, ChatView, HomeAi, HomeView, MemberRole, MemberView};
+use hub_protocol::{HubKey, ai::AiChoice, chats::Contact};
+use hub_words::{and, listed};
 
 use super::first_name;
+use crate::{conversation::made::name_of as name_of_model, models::where_it_goes};
 
 /// What an assistant is until its home gives it a name.
 const ASSISTANT: &str = "Assistant";
@@ -157,7 +158,7 @@ pub fn assistants(chat: &ChatView, ours: &str) -> Vec<Assistant> {
         let (words, asks_me) = match &home.ai {
             HomeAi::Not => ("Not in this chat".to_owned(), false),
             HomeAi::Here(ai) => {
-                let model = last_model(chat, *ai).map(|model| format!(" · {model}")).unwrap_or_default();
+                let model = model_of(chat, *ai).map(|model| format!(" · {}", name_of_model(model))).unwrap_or_default();
                 (format!("Can read this chat{model}"), false)
             }
             HomeAi::Asked { by, missing } if me.is_some_and(|me| missing.contains(&me)) => {
@@ -251,6 +252,34 @@ pub fn requests(chat: &ChatView, ours: &str) -> Vec<Request> {
     chat.asks_me().filter_map(request).collect()
 }
 
+/// For each assistant in a chat, which model it uses there and who gets to read the messages for that. `usual` is the
+/// model of this home, for one that has not read anything yet.
+pub fn who_reads(chat: &ChatView, usual: Option<&AiChoice>) -> Vec<String> {
+    let of_one = |ai: &MemberView| {
+        let told = chat.ai_models.get(&ai.address);
+        let Some(home) = &ai.home else {
+            let ours = if chat.homes.len() < 2 { "the assistant" } else { "your home's assistant" };
+            let model = told.map(|told| &told.model).or(usual);
+            let usual = usual.map(|usual| Vec::from_iter((!usual.at_home).then(|| usual.provider.clone())));
+            let sends_to = told.map(|told| &told.sends_to).or(usual.as_ref());
+            let goes = where_it_goes(&format!("What {ours} reads"), sends_to.map(Vec::as_slice));
+            return match model {
+                Some(model) => format!("{goes} It uses {}.", model.name),
+                None => goes,
+            };
+        };
+        let Some(AiModels { model, sends_to, .. }) = told else {
+            return format!("The assistant from {home} uses models chosen by that home.");
+        };
+        let goes = match and(sends_to) {
+            Some(outside) => format!("is sent to {outside}, where that home's models run"),
+            None => "stays on the hub of that home, because its models run there".into(),
+        };
+        format!("What the assistant from {home} reads {goes}. It uses {}.", model.name)
+    };
+    chat.ais().map(of_one).collect()
+}
+
 /// What the home of an assistant is called, if it is another one.
 fn elsewhere(home: &HomeView) -> Option<&str> {
     (!home.is_mine).then_some(home.name.as_str())
@@ -265,14 +294,15 @@ fn name_of<'a>(chat: &'a ChatView, home: &HomeView, ours: &'a str) -> &'a str {
     }
 }
 
-/// The model behind the newest answer of an AI, and where that runs. Only its own home knows what it will use next.
-fn last_model(chat: &ChatView, ai: Address) -> Option<String> {
-    let by =
+/// The model that an AI uses here, as it said itself. An older one doesn't say that, but which model was behind an answer.
+fn model_of(chat: &ChatView, ai: Address) -> Option<&AiChoice> {
+    let last = || {
         chat.messages.iter().rev().filter(|message| message.from == ai).find_map(|message| match &message.body {
             Body::Text { answer: Some(answer), .. } => answer.made.as_ref().map(|made| &made.by),
             _ => None,
-        })?;
-    Some(format!("{} ({})", by.name, if by.at_home { "local" } else { &by.provider }))
+        })
+    };
+    chat.ai_models.get(&ai).map(|models| &models.model).or_else(last)
 }
 
 fn homes_called(chat: &ChatView, homes: &[HubKey]) -> String {
@@ -289,7 +319,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::chat::tests::key;
+    use crate::chat::tests::{address, chat, key};
 
     #[test]
     fn everybody_knows_which_assistant_is_meant() {
@@ -328,5 +358,58 @@ mod tests {
         assert_eq!(chosen[1].include, "Include the assistant from The Hansens");
         assert_eq!(chosen[1].words, "Joins when The Hansens allows it");
         assert!(assistants_to_choose(&homes, "Hubert", |_| false).iter().all(|one| one.words == "Not in this chat"));
+    }
+
+    #[test]
+    fn everybody_sees_which_model_reads_a_chat() {
+        let model = |name: &str, provider: &str| AiChoice {
+            name: name.into(),
+            provider: provider.into(),
+            at_home: provider == "Ollama",
+            ..AiChoice::default()
+        };
+        let (opus, qwen) = (model("Opus", "Claude"), model("Qwen", "Ollama"));
+        let mut chat = chat(Vec::new());
+        let ai = |number, home: Option<&str>| MemberView {
+            address: address(number),
+            role: MemberRole::Ai,
+            home: home.map(str::to_owned),
+            ..chat.members[0].clone()
+        };
+        let both = [ai(7, None), ai(8, Some("The Hansens"))];
+        let home = |number: u8| HomeView {
+            key: key(number),
+            name: String::new(),
+            is_mine: number == 1,
+            ai: HomeAi::Here(both[usize::from(number) - 1].address),
+        };
+        chat.homes = vec![home(1)];
+        chat.members.push(both[0].clone());
+        assert_eq!(
+            who_reads(&chat, Some(&opus)),
+            ["What the assistant reads is sent to Claude, where the assistant's models run. It uses Opus."]
+        );
+
+        chat.members.push(both[1].clone());
+        chat.homes = vec![home(1), home(2)];
+        let says = |model: &AiChoice, sends_to: &[&str]| AiModels {
+            model: model.clone(),
+            sends_to: sends_to.iter().map(ToString::to_string).collect(),
+            by: None,
+            text: String::new(),
+        };
+        chat.ai_models.insert(address(7), says(&qwen, &[]));
+        assert_eq!(
+            who_reads(&chat, Some(&opus)),
+            [
+                "What your home's assistant reads stays at home, because the assistant's models run there. It uses Qwen.",
+                "The assistant from The Hansens uses models chosen by that home.",
+            ]
+        );
+        chat.ai_models.insert(address(8), says(&opus, &["Claude"]));
+        assert_eq!(
+            who_reads(&chat, None)[1],
+            "What the assistant from The Hansens reads is sent to Claude, where that home's models run. It uses Opus."
+        );
     }
 }

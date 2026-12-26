@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, SharedString, Window, div, px};
 use hub_app::{
-    Account, HomeAssistant, Loaded, Section, change_details, failure, on_change, online, seen_by, turn_back,
+    Account, AskHub, HomeAssistant, Loaded, Section, Seen, change_details, failure, on_change, seen_by, turn_back,
     words::{day_name, many},
 };
 use hub_chat_ui::model_input;
@@ -32,8 +32,9 @@ use hub_views::{
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-pub const ACTIVITY: Section =
-    Section::new("activity", "Activity", Icon::History, |_, cx| cx.new(Activity::new).into()).setting();
+pub const ACTIVITY: Section = Section::new("activity", "Activity", Icon::History, |_, cx| cx.new(Activity::new).into())
+    .seen(Seen::Each)
+    .setting();
 
 const WIDTH: f32 = 620.;
 /// Fields that stand under the title. All of them are there after a press.
@@ -107,24 +108,20 @@ impl Activity {
             return;
         }
         let (session, area, filter, parts) = (Account::session(cx), self.area, self.filter, self.parts);
-        let answer = online(cx, async move { fetch(session, area, filter, parts).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_loading = false;
-                match answer {
-                    // Somebody has chosen another part of it meanwhile.
-                    Ok(_) if (this.area, this.filter) != (area, filter) => {}
-                    Ok(all) => this.all = Loaded::Ready(all),
-                    // What is there already is better than nothing.
-                    Err(error) if this.all.ready().is_none() => this.all = Loaded::Failed(failure(&error, cx)),
-                    Err(_) => {}
-                }
-                if std::mem::take(&mut this.is_old) {
-                    this.load(cx);
-                }
-                cx.notify();
-            });
+        cx.ask(async move { fetch(session, area, filter, parts).await }, move |this, answer, cx| {
+            this.is_loading = false;
+            match answer {
+                // Somebody has chosen another part of it meanwhile.
+                Ok(_) if (this.area, this.filter) != (area, filter) => {}
+                Ok(all) => this.all = Loaded::Ready(all),
+                // What is there already is better than nothing.
+                Err(error) if this.all.ready().is_none() => this.all = Loaded::Failed(failure(&error, cx)),
+                Err(_) => {}
+            }
+            if std::mem::take(&mut this.is_old) {
+                this.load(cx);
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -134,18 +131,14 @@ impl Activity {
             return;
         }
         (self.busy, self.said) = (Some(id), None);
-        let answer = online(cx, turn_back(Account::session(cx), id, is_undone));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = None;
-                this.said = match answer {
-                    Ok(words) => words.map(|words| (Tone::Info, words)),
-                    Err(error) => Some((Tone::Critical, failure(&error, cx))),
-                };
-                this.load(cx);
-                cx.notify();
-            });
+        cx.ask(turn_back(Account::session(cx), id, is_undone), |this, answer, cx| {
+            this.busy = None;
+            this.said = match answer {
+                Ok(words) => words.map(|words| (Tone::Info, words)),
+                Err(error) => Some((Tone::Critical, failure(&error, cx))),
+            };
+            this.load(cx);
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -226,9 +219,7 @@ impl Activity {
         if let Some(for_whom) = item.person.as_ref().filter(|by| item.by == By::Assistant && Some(by.id) != me) {
             caption.push(format!("For {}", for_whom.name));
         }
-        if item.audience != Audience::Home {
-            caption.push(seen_by(item.audience, cx).to_string());
-        }
+        caption.push(seen_by(item.audience, cx).to_string());
         match only {
             Some(change) => {
                 if let [thing] = &change.things[..] {

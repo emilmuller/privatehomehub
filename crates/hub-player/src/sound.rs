@@ -11,8 +11,8 @@ use hub_sound::Frame;
 use hub_soundtrack::Sound;
 
 use crate::{
-    begin,
     lines::{Lines, Reader},
+    player::begin,
     stage::{SoundState, Stage},
 };
 
@@ -70,7 +70,7 @@ pub fn run(stage: &Arc<Stage>, lines: &Arc<Lines>) {
             if rested.elapsed() > REST {
                 speakers = None;
             }
-            drop(stage.wait(state, Duration::from_millis(20)));
+            stage.wait(&mut state, Duration::from_millis(20));
             continue;
         }
         match &speakers {
@@ -130,7 +130,7 @@ fn decode(stage: &Stage, lines: &Arc<Lines>) {
                 return;
             }
             state.sound.over = true;
-            drop(stage.wait(state, Duration::from_millis(100)));
+            stage.wait(&mut state, Duration::from_millis(100));
         }
     };
     let mut take = 0;
@@ -147,8 +147,7 @@ fn decode(stage: &Stage, lines: &Arc<Lines>) {
             continue;
         }
         if state.sound.over || state.sound.ready.len() >= AHEAD {
-            state = stage.wait(state, Duration::from_millis(100));
-            drop(state);
+            stage.wait(&mut state, Duration::from_millis(100));
             continue;
         }
         drop(state);

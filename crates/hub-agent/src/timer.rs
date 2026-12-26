@@ -28,7 +28,7 @@ use crate::{
     clock,
     finds::TASKS,
     secrecy::Secrecy,
-    show,
+    show, standing,
     tasks::{self, Brief},
     tools, whereabouts, work,
 };
@@ -61,6 +61,8 @@ pub struct NewSchedule {
     pub project: Option<Uuid>,
     /// The conversation in which it was made.
     pub asked_in: Option<Uuid>,
+    /// The task that it was made for. When somebody deletes that one, this one goes as well.
+    pub part_of: Option<Uuid>,
 }
 
 /// What only the AI changes about a schedule.
@@ -97,6 +99,7 @@ struct Row {
     own: bool,
     asks_first: bool,
     model: Option<String>,
+    part_of: Option<Uuid>,
     /// Only looked up for the list.
     #[sqlx(default)]
     dollars: Option<f64>,
@@ -142,6 +145,7 @@ impl From<Row> for Schedule {
             is_ready: row.is_ready,
             asks_first: row.asks_first,
             runs: Vec::new(),
+            instruction: None,
         }
     }
 }
@@ -164,9 +168,11 @@ pub async fn list(account: &Account) -> sqlx::Result<Vec<(Schedule, Secrecy)>> {
     for (task, run) in tasks::runs(&account.books).await? {
         runs.entry(task).or_default().push(run);
     }
+    let instructions = standing::instructions_of(account).await?;
     let mut shown = |row: Row| {
         let secrecy = row.secrecy();
-        let mut schedule = Schedule::from(row);
+        let instruction = instructions.get(&row.part_of.unwrap_or(row.id)).copied();
+        let mut schedule = Schedule { instruction, ..Schedule::from(row) };
         schedule.runs = runs.remove(&schedule.id).unwrap_or_default();
         (schedule, secrecy)
     };
@@ -176,7 +182,9 @@ pub async fn list(account: &Account) -> sqlx::Result<Vec<(Schedule, Secrecy)>> {
 /// One of them, without what it did.
 pub async fn one(account: &Account, id: Uuid) -> sqlx::Result<Option<Schedule>> {
     let row = sqlx::query_as::<_, Row>("select * from schedules where id = $1 and source is null").bind(id);
-    Ok(row.fetch_optional(&account.books.pool).await?.map(Schedule::from))
+    let Some(row) = row.fetch_optional(&account.books.pool).await? else { return Ok(None) };
+    let instruction = standing::instructions_of(account).await?.get(&row.part_of.unwrap_or(row.id)).copied();
+    Ok(Some(Schedule { instruction, ..row.into() }))
 }
 
 /// Without a conversation, it is a task that does its work in one of its own each time.
@@ -187,9 +195,12 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     let count: i64 =
         sqlx::query_scalar("select count(*) from schedules where enabled and source is null").fetch_one(pool).await?;
     ensure!(count < MOST_SCHEDULES, "There are already {count} tasks. Delete some first");
-    // What was for once and is long over.
+    // What was for once and is long over, unless it still stands for something.
     sqlx::query(
-        "delete from schedules where not enabled and source is null and rule::jsonb ? 'once' and last_at < now() - interval '30 days'",
+        "delete from schedules s where not enabled and source is null and rule::jsonb ? 'once'
+             and last_at < now() - interval '30 days'
+             and not exists (select from schedules where part_of = s.id)
+             and not exists (select from standing where task = s.id and gone_at is null)",
     )
     .execute(pool)
     .await?;
@@ -210,8 +221,8 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     };
     let row: Row = sqlx::query_as(
         "insert into schedules (conversation_id, title, instructions, rule, watches, seen, time_zone, private, next_at,
-             about, model, own, asks_first, groups, asked_in, from_outside)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+             about, model, own, asks_first, groups, asked_in, part_of, from_outside)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
              exists (select from conversations where id = $15 and from_outside)) returning *",
     )
     .bind(conversation)
@@ -229,6 +240,7 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     .bind(new.asks_first)
     .bind(new.secrecy.groups())
     .bind(new.asked_in)
+    .bind(new.part_of)
     .fetch_one(pool)
     .await?;
     touched(TASKS, row.id, Touch::Added, Some(account.audience()));
@@ -291,7 +303,7 @@ pub async fn change(
         work::call_it(account, row.conversation_id, &row.title).await;
     }
     match change.words {
-        Some(words) if row.own && words.trim() != row.words => tasks::reword(account, id, &words).await?,
+        Some(words) if row.own && words.trim() != row.words => account.reword_task(id, &words).await?,
         // What goes on in a chat about other things is only a text for the AI there.
         Some(words) if !row.own && !words.trim().is_empty() => {
             let done = sqlx::query("update schedules set instructions = $2 where id = $1").bind(id).bind(words.trim());
@@ -301,6 +313,30 @@ pub async fn change(
     }
     account.changed(TASKS, id);
     account.schedules_changed();
+    Ok(row.into())
+}
+
+/// Chooses the model for one task, also for what takes care of something that comes in. None for the one that does all tasks
+/// without their own. Whatever the task does right now goes on with it.
+pub async fn set_model(account: &Arc<Account>, id: Uuid, name: Option<&str>) -> anyhow::Result<Schedule> {
+    let is_known = |name| account.models().iter().any(|one| one.choice.name == name);
+    ensure!(name.is_none_or(is_known), "There is no such model");
+    let pool = &account.books.pool;
+    let row = sqlx::query_as("update schedules set model = $2 where id = $1 and own returning *").bind(id).bind(name);
+    let row: Option<Row> = row.fetch_optional(pool).await?;
+    let row = row.context("There is no such schedule")?;
+    let talks = "update conversations set model = $2
+                 where (schedule_id = $1 or id = $3) and model is distinct from $2 returning id";
+    let mut talks: Vec<Uuid> =
+        sqlx::query_scalar(talks).bind(id).bind(name).bind(row.conversation_id).fetch_all(pool).await?;
+    talks.sort_unstable();
+    // Nobody looks at more of them than that.
+    for talk in talks.into_iter().rev().take(20) {
+        if let Some(talk) = account.books.talk(talk).await? {
+            account.show(talk.shown);
+        }
+    }
+    account.emit(AiEvent::SchedulesChanged);
     Ok(row.into())
 }
 
@@ -328,7 +364,9 @@ pub async fn give_away(
     Ok(tasks::begun(account, talk).await?)
 }
 
-pub async fn remove(account: &Account, id: Uuid) -> sqlx::Result<bool> {
+/// Takes back that something was planned, as if it never was. What somebody deletes goes through
+/// [`Account::remove_task`], so that they can restore it.
+pub async fn unplan(account: &Account, id: Uuid) -> sqlx::Result<bool> {
     let title: Option<String> =
         sqlx::query_scalar("delete from schedules where id = $1 and source is null returning title")
             .bind(id)
@@ -340,6 +378,12 @@ pub async fn remove(account: &Account, id: Uuid) -> sqlx::Result<bool> {
         account.changed(TASKS, id);
     }
     Ok(title.is_some())
+}
+
+/// When it is its turn after somebody has restored it. What it missed meanwhile does not count.
+pub fn next_after_a_while(when: &When, time_zone: &str) -> Timestamp {
+    let now = Timestamp::now();
+    clock::next(when, &clock::zone(time_zone), now).ok().flatten().unwrap_or(now)
 }
 
 /// The first time of a rule, if it is a sensible one.

@@ -15,7 +15,7 @@ mod sessions;
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -24,9 +24,11 @@ use hub_protocol::{
     Bytes,
     meet::{Decision, Guest},
 };
+use hub_reach::{Chosen, Relays};
 use hub_relay::{Calls, Going, JoiningGuest, RelayError};
 use iroh::SecretKey;
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use tokio::{
     net::lookup_host,
     sync::{
@@ -53,8 +55,10 @@ const NEAR: Duration = Duration::from_secs(60 * 60);
 pub struct Setup {
     /// The key by which relays know this hub.
     pub secret: [u8; 32],
-    /// The relays to choose from for new links. Nobody can join from outside without any.
-    pub relays: Vec<String>,
+    /// The relays that the home uses.
+    pub chosen: Chosen,
+    /// The ones to choose from for new links while it uses the public ones. Nobody can join from outside without any.
+    pub public: Vec<String>,
     /// Servers that say how a device looks from outside, as `host:port`.
     pub servers: Vec<String>,
     pub calls: Calls,
@@ -82,10 +86,6 @@ struct Door {
     work: AbortHandle,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 fn now() -> Now {
     Now { instant: Instant::now(), clock: Timestamp::now().as_second() }
 }
@@ -102,9 +102,9 @@ impl Guests {
             work: Mutex::default(),
         }));
         let inner = Arc::downgrade(&this.0);
-        lock(&this.0.work).spawn(async move {
+        this.0.work.lock().spawn(async move {
             while let Some(inner) = inner.upgrade() {
-                if lock(&inner.sessions).is_empty() {
+                if inner.sessions.lock().is_empty() {
                     // Not forever, because a link may begin to work or stop. Nobody is there who waits for it.
                     _ = tokio::time::timeout(Duration::from_secs(60), inner.came.notified()).await;
                 } else {
@@ -122,9 +122,17 @@ impl Guests {
         *SecretKey::from_bytes(&self.0.setup.secret).public().as_bytes()
     }
 
+    /// The relays to choose from for new links. Older ones stay with theirs.
+    fn relays(&self) -> Vec<String> {
+        match self.0.setup.chosen.now() {
+            Relays::Own(relays) => relays,
+            Relays::Public => self.0.setup.public.clone(),
+        }
+    }
+
     /// Whether new links may use this relay.
     pub fn uses(&self, relay: &str) -> bool {
-        self.0.setup.relays.iter().any(|it| it == relay)
+        self.relays().iter().any(|it| it == relay)
     }
 
     /// The relay for a new link.
@@ -132,10 +140,11 @@ impl Guests {
         let mut nearest = self.0.nearest.lock().await;
         if let Some((since, relay)) = &*nearest
             && since.elapsed() < NEAR
+            && self.uses(relay)
         {
             return Some(relay.clone());
         }
-        let relay = door::nearest(&self.0.setup.relays).await?;
+        let relay = door::nearest(&self.relays()).await?;
         *nearest = Some((Instant::now(), relay.clone()));
         Some(relay)
     }
@@ -144,8 +153,8 @@ impl Guests {
     /// that.
     pub fn keep(&self, links: Vec<Link>) {
         Inner::act(&self.0, |sessions| sessions.keep(now(), links));
-        let relays = lock(&self.0.sessions).relays();
-        let mut doors = lock(&self.0.doors);
+        let relays = self.0.sessions.lock().relays();
+        let mut doors = self.0.doors.lock();
         doors.retain(|relay, door| {
             let stays = relays.contains(relay);
             if !stays {
@@ -161,7 +170,7 @@ impl Guests {
     fn open(&self, relay: String) -> Door {
         let (say, to_say) = unbounded_channel();
         let (inner, secret) = (Arc::downgrade(&self.0), self.0.setup.secret);
-        let work = lock(&self.0.work).spawn(async move {
+        let work = self.0.work.lock().spawn(async move {
             let heard = |browser, packet: &[u8]| {
                 let Some(inner) = inner.upgrade() else { return };
                 Inner::act(&inner, |sessions| sessions.arrived(now(), &relay, browser, packet));
@@ -174,12 +183,12 @@ impl Guests {
 
     /// The guests of a chat who ask to join or were let in.
     pub fn of(&self, chat: Uuid) -> Vec<Guest> {
-        lock(&self.0.sessions).of(chat)
+        self.0.sessions.lock().of(chat)
     }
 
     /// The chats with guests.
     pub fn chats(&self) -> Vec<Uuid> {
-        lock(&self.0.sessions).chats()
+        self.0.sessions.lock().chats()
     }
 
     /// Returns whether there is such a guest.
@@ -210,7 +219,7 @@ impl Guests {
 
 impl Inner {
     fn act(this: &Arc<Self>, what: impl FnOnce(&mut Sessions) -> Vec<Act>) {
-        let acts = what(&mut lock(&this.sessions));
+        let acts = what(&mut this.sessions.lock());
         Self::carry_out(this, acts);
     }
 
@@ -218,7 +227,7 @@ impl Inner {
         for act in acts {
             match act {
                 Act::Send { relay, to, packet } => {
-                    if let Some(door) = lock(&this.doors).get(&relay) {
+                    if let Some(door) = this.doors.lock().get(&relay) {
                         _ = door.say.send((to, packet));
                     }
                 }
@@ -227,7 +236,7 @@ impl Inner {
                     let this = this.clone();
                     tokio::spawn(async move {
                         let answer = this.join(chat, guest, part, offer).await;
-                        let acts = lock(&this.sessions).joined(now(), guest, part, answer);
+                        let acts = this.sessions.lock().joined(now(), guest, part, answer);
                         Self::carry_out(&this, acts);
                     });
                 }

@@ -5,8 +5,8 @@ use std::{fs, io, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui_kit::{App, Context, SharedString};
 use hub_app::{
-    About, Account, HomeAssistant, Line, Nudge, Says, failure, line, nudge, nudge_all, online, open_thing_from_afar,
-    own_folder, shown_in, take_back,
+    About, Account, AskHub, HomeAssistant, Line, Nudge, Says, failure, line, nudge, nudge_all, online,
+    open_thing_from_afar, own_folder, shown_in, take_back,
 };
 use hub_client::protocol::{
     ai::{Notification, handling::CameFrom},
@@ -58,8 +58,8 @@ pub(crate) fn old_news(cx: &App) -> Option<Timestamp> {
 }
 
 fn keep(newest: Timestamp, cx: &App) -> io::Result<()> {
-    let file = file(cx).ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
-    fs::write(file, newest.to_string())
+    // A page in a browser keeps nothing.
+    file(cx).map_or(Ok(()), |file| fs::write(file, newest.to_string()))
 }
 
 fn file(cx: &App) -> Option<PathBuf> {
@@ -69,18 +69,14 @@ fn file(cx: &App) -> Option<PathBuf> {
 impl Assistant {
     pub(crate) fn load_news(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.notifications().await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| match answer {
-                Ok(all) => {
-                    let old = *this.old_news.get_or_insert_with(|| newest(&all));
-                    let missed = missed(&this.news, &all, old);
-                    this.set_news(all, cx);
-                    this.tell_missed(missed, cx);
-                }
-                Err(error) => drop(failure(&error, cx)),
-            })
+        cx.ask(async move { ai.notifications().await }, |this, answer, cx| match answer {
+            Ok(all) => {
+                let old = *this.old_news.get_or_insert_with(|| newest(&all));
+                let missed = missed(&this.news, &all, old);
+                this.set_news(all, cx);
+                this.tell_missed(missed, cx);
+            }
+            Err(error) => drop(failure(&error, cx)),
         })
         .detach();
     }

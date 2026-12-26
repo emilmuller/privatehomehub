@@ -1,7 +1,7 @@
 //! What every part of the desktop app shares. A new feature, such as the calendar, is a crate that builds on this
 //! one and on `hub-ui`, and gives the app a page to show.
 //!
-//! - [`online`] runs a call to the hub and brings the answer back to the user interface.
+//! - [`online`] runs a call to the hub and brings the answer back to the user interface, and [`AskHub`] does so for a page.
 //! - [`Loaded`] is something that comes from the hub and may still be on its way. [`Loaded::follow`] keeps it up to date
 //!   when somebody else changes it, and [`could_not_load`] says that it did not come, with a way to try again.
 //! - A [`Thing`] is what a window or a tab shows, such as a section, a chat or a photo. [`show`] opens it, or finds the
@@ -33,14 +33,19 @@
 //!   is about.
 //! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`PlaceSearch`] is a field for a place on the map, and [`SavedPlaces`] offers those that people saved there.
+//! - [`ModelPicker`] says which model the assistant uses at a place, and lets people choose another one. It belongs wherever
+//!   the assistant works.
 //! - [`changed_things`] shows what is different about something, such as what the assistant has changed.
 //! - [`words`] says things the way the whole app says them.
 
 mod access;
 mod ai_sees;
 mod arranged;
+#[cfg_attr(target_family = "wasm", path = "ask_files_in_browser.rs")]
 mod ask_files;
 mod audience;
+#[cfg_attr(target_family = "wasm", path = "awake_in_browser.rs")]
+mod awake;
 mod background;
 mod before_sharing;
 mod changed;
@@ -49,6 +54,7 @@ mod devices;
 mod doing;
 mod dragged;
 mod each;
+#[cfg_attr(target_family = "wasm", path = "extras_in_browser.rs")]
 mod extras;
 mod faces;
 mod facts;
@@ -56,10 +62,12 @@ mod find_who;
 mod groups;
 mod half_written;
 mod handed;
+mod hub_form;
 mod in_use;
 mod kept;
 mod live;
 mod loaded;
+mod model_picker;
 pub mod moments;
 mod news;
 mod nudge;
@@ -67,6 +75,8 @@ mod on_desktop;
 mod online;
 pub mod open;
 mod own;
+pub mod passkeys;
+mod people_and_groups;
 mod place_search;
 mod reference;
 mod relation;
@@ -74,6 +84,7 @@ mod saved_places;
 mod search_field;
 mod section;
 mod share;
+mod standing;
 mod takes;
 mod taskbar;
 pub mod tint;
@@ -85,13 +96,13 @@ mod who;
 mod windows;
 pub mod words;
 
-pub use access::{AccessChip, Fact, stands, you_and};
+pub use access::{AccessChip, Fact, seen_sign, stands};
 pub use ai_sees::{AiSeesRows, AskAiSees};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
-pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
+pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders, ask_where_to};
 pub use audience::{
-    Circles, audiences, faces, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_picture,
-    seen_by_whom, things_for, who_can_see,
+    Circles, audiences, faces, name_of_chosen, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members,
+    seen_by_picture, seen_by_whom, things_for, who_can_see, who_can_see_and_change,
 };
 pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
@@ -102,7 +113,7 @@ pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use each::{each, each_of};
 pub use extras::{Awaited, For, awaited, on_awaited};
-pub use faces::forget_face;
+pub use faces::{forget_face, picture_of_contact};
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use find_who::{AddWho, FindWho, WhoPicked};
 pub use groups::{
@@ -111,6 +122,7 @@ pub use groups::{
 };
 pub use half_written::{half_written, keep_half_written};
 pub use handed::{Handed, HandedKind, Handles, Openers, open_address};
+pub use hub_form::{Errand, HubForm};
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, is_somebody_here, keep_screen_on, longest_pause, stay_awake, stay_on};
 pub use kept::{keep, keep_in, kept, let_go};
@@ -119,6 +131,7 @@ pub use live::{
     when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
+pub use model_picker::{ModelPicker, icon_of_model, model_of_home};
 pub use news::{
     HubIs, Turns, every_minute, fetch_again, last_heard, on_any_change, on_change, on_change_of, on_fetch_again,
 };
@@ -129,9 +142,10 @@ pub use nudge::{
 };
 pub use on_desktop::{OnDesktop, has_widgets, is_on_desktop, show_on_desktop, show_on_desktop_words};
 pub use online::{
-    Online, Step, ask_hub, follow, follow_work, online, online_aside, online_at_quit, run_with, runtime, soon,
+    AskHub, Online, Step, ask_hub, follow, follow_work, online, online_aside, online_at_quit, run_with, runtime, soon,
 };
 pub use own::{copies_of, folder_of, forget_account, own_folder};
+pub use people_and_groups::choose_people_and_groups;
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation};
@@ -139,27 +153,30 @@ pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_not
 pub use search_field::{OpenSearch, SEARCH_ADD_ASK, search_field};
 pub use section::{
     AI_MODELS, ASSISTANT_MAY, BRING, Badges, CONNECTIONS, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
-    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
+    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Seen, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
     go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
 pub use share::{ToShare, hide_shared, share};
+pub use standing::{Standing, StandingKind, StandingState, Standings, ThereFor, offer_standing};
 pub use takes::Taker;
 pub use taskbar::{OPEN, QUIET, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
 pub use to_dos::{
     TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, task_line, tick_task,
 };
 pub use told::Told;
-pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, say_here, undo, went_wrong};
-pub use visible::{ForOthers, ask_for_whom, choose_people, for_whom, seen_by_option, visible_to, visible_to_others};
+pub use undo::{
+    can_restore, can_undo, did_not_work, gone, gone_and, is_anything_done, keep_clear, say_here, undo, went_wrong,
+};
+pub use visible::{ForOthers, ask_for_whom, for_whom, seen_by_button, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{
-    InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
-    count_window, desktop_frame, follow_start_window, follow_window, forget_window_set, frame, frame_on, gather,
-    had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy, keep_windows_for_later, known_place,
-    new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame,
-    remember_window, reopen_windows, save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in,
-    stay_on_top, tab_count, tab_to_window, thing, usual_place, when_none_is_left, window_count, window_sets,
-    window_used_last,
+    Asks, InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, close_window,
+    connection_line, count_window, desktop_frame, follow_start_window, follow_window, forget_window_set, frame,
+    frame_on, gather, had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy,
+    keep_windows_for_later, known_place, new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set,
+    own_section, own_window, plain_frame, remember_window, reopen_windows, save_window_set, save_windows, show,
+    show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing, usual_place,
+    when_none_is_left, window_count, window_sets, window_used_last,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};
@@ -235,7 +252,14 @@ pub fn test_account() -> Option<TestAccount> {
     Some(TestAccount { username: username.into(), password: password.into(), hub: hub.into() })
 }
 
+/// Where the app keeps its own files. What belongs to somebody goes in [`own_folder`]. A page in a browser keeps nothing.
+#[cfg(target_family = "wasm")]
+pub fn folder() -> Option<std::path::PathBuf> {
+    None
+}
+
 /// Where the app keeps its own files. What belongs to somebody goes in [`own_folder`].
+#[cfg(not(target_family = "wasm"))]
 pub fn folder() -> Option<std::path::PathBuf> {
     match std::env::var_os("HOMEHUB_APP_DATA") {
         Some(folder) => Some(folder.into()),

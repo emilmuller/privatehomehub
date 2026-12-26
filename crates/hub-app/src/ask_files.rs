@@ -3,7 +3,8 @@
 
 use std::{future::Future, path::PathBuf};
 
-use gpui_kit::Window;
+use gpui_kit::{App, Window};
+use hub_client::protocol::safe_name;
 use rfd::{AsyncFileDialog, FileHandle};
 
 /// The only files that can be picked: what people call them, and how their names end.
@@ -34,6 +35,13 @@ pub fn ask_folders(title: &str, window: &Window) -> impl Future<Output = Vec<Pat
 pub fn ask_folder(title: &str, window: &Window) -> impl Future<Output = Option<PathBuf>> + use<> {
     let asked = dialog(title, None, window).pick_folder();
     async move { asked.await.map(PathBuf::from) }
+}
+
+/// Asks where a new file goes, beginning with the downloads. `name` is what it is called if they leave it like that.
+pub fn ask_where_to(name: &str, cx: &App) -> impl Future<Output = Option<PathBuf>> + use<> {
+    let folder = std::env::home_dir().map(|home| home.join("Downloads")).filter(|folder| folder.is_dir());
+    let asked = cx.prompt_for_new_path(&folder.unwrap_or_else(|| PathBuf::from(".")), Some(&safe_name(name)));
+    async move { asked.await.ok()?.ok()? }
 }
 
 async fn paths(asked: impl Future<Output = Option<Vec<FileHandle>>>) -> Vec<PathBuf> {

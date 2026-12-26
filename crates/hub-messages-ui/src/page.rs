@@ -10,27 +10,27 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, BRING, Fact, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept,
-    own_window, show, show_and,
+    model_of_home, own_window, show, show_and,
     words::{capital, listed, short_time},
 };
-use hub_chat_ui::where_it_goes;
 use hub_client::{
     Source,
-    messenger::{Address, Body, ChatKind, ChatView, Emblem, HomeAi, MemberView, Message},
-    protocol::Audience,
+    messenger::{Address, Body, ChatKind, ChatView, Emblem, MemberView, Message},
+    protocol::{Audience, ai::AiUse},
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
-    StyledText, Tone, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row, menu,
+    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Portrait, RightClickMenu, Scrolls,
+    StyledText, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row, menu,
     motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth, wide,
 };
-use hub_views::chat::{self, Friend, all_called, asked, find_words, first_name, label, last_words, others};
+use hub_views::chat::{self, Friend, all_called, asked, find_words, first_name, label, last_words, others, who_reads};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
-    MESSAGES,
+    MESSAGES, album,
     assistants::ai_face,
+    calls,
     chats::Chats,
     composer::Composer,
     conversation::Conversation,
@@ -197,7 +197,7 @@ impl Messages {
         let chats = self.chats.read(cx);
         let (is_there, may_come) = match spot {
             // A device that is new here gets them one after the other.
-            Spot::Chat(id) => (chats.view().chat(id).is_some(), !chats.view().online && chats.trouble().is_none()),
+            Spot::Chat(id) => (chats.view().chat(id).is_some(), !chats.view().online && chats.closed().is_none()),
             Spot::Old(id) => (self.old_chats.read(cx).has(id), self.old_chats.read(cx).is_loading()),
         };
         if !is_there && may_come {
@@ -374,6 +374,10 @@ impl Messages {
                     .flex()
                     .flex_col()
                     .gap(px(1.))
+                    // In a wider window it is next to the list.
+                    .children(
+                        self.chats.read(cx).closed().filter(|_| self.is_narrow).map(|why| div().p(px(8.)).child(why)),
+                    )
                     // The chat with the newest message goes to the top.
                     .child(in_order("in-order", px(1.), lines))
                     .children(old)
@@ -540,7 +544,7 @@ impl Messages {
         // Whose hub it goes to is the first thing to know about somebody who lives elsewhere.
         let home = others(chat).next().filter(|_| names.len() < 2 && !chat.gone).and_then(|other| other.home.as_ref());
         let ais: Vec<&MemberView> = chat.ais().collect();
-        let going = hub_calls_ui::going(chat.id, cx);
+        let going = calls::going(chat.id, cx);
         // Next to the call, the face alone says it, so that the name of the chat keeps its room.
         let has_words = going.is_none() && room >= wide(ROOM_FOR_WORDS);
         let ai = (!ais.is_empty()).then(|| {
@@ -623,7 +627,7 @@ impl Messages {
                 false if going.is_here => "Call in progress".to_owned(),
                 false => "Join".to_owned(),
             };
-            let green = hub_calls_ui::green();
+            let green = calls::green();
             toolbar = toolbar.right(
                 div()
                     .id("join")
@@ -640,7 +644,7 @@ impl Messages {
                     .border_1()
                     .border_color(green.opacity(0.4))
                     .hover(|this| this.border_color(green))
-                    .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx))
+                    .on_click(move |_, _, cx| calls::call(id, false, cx))
                     .child(
                         Icon::Named(if going.video { "video-call" } else { "call" })
                             .size(px(16.))
@@ -649,26 +653,26 @@ impl Messages {
                     )
                     .child(div().text_caption(&style).text_color(c.text).child(words)),
             );
-        } else if hub_calls_ui::can_call(chat, cx) && room < wide(ROOM_FOR_CALLS) {
+        } else if calls::can_call(chat, cx) && room < wide(ROOM_FOR_CALLS) {
             // One button for both leaves the name of the chat its room.
             let trigger = Button::icon_only("call", Icon::Named("call"), "Call");
             let options = vec!["Voice call".into(), "Video call".into()];
-            let call = move |index, _: &mut Window, cx: &mut App| hub_calls_ui::call(id, index == 1, cx);
+            let call = move |index, _: &mut Window, cx: &mut App| calls::call(id, index == 1, cx);
             toolbar = toolbar.right(menu("call-menu", trigger, Anchor::TopRight, options, call));
-        } else if hub_calls_ui::can_call(chat, cx) {
+        } else if calls::can_call(chat, cx) {
             toolbar = toolbar
                 .right(
                     Button::icon_only("call", Icon::Named("call"), "Voice call")
-                        .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx)),
+                        .on_click(move |_, _, cx| calls::call(id, false, cx)),
                 )
                 .right(
                     Button::icon_only("video-call", Icon::Named("video-call"), "Video call")
-                        .on_click(move |_, _, cx| hub_calls_ui::call(id, true, cx)),
+                        .on_click(move |_, _, cx| calls::call(id, true, cx)),
                 );
-        } else if hub_calls_ui::can_meet(chat, cx) {
+        } else if calls::can_meet(chat, cx) {
             toolbar = toolbar.right(
                 Button::icon_only("start-meeting", Icon::Named("video-call"), "Start meeting")
-                    .on_click(move |_, _, cx| hub_calls_ui::meet(id, true, cx)),
+                    .on_click(move |_, _, cx| calls::meet(id, true, cx)),
             );
         }
         if self.only.is_none() {
@@ -683,11 +687,8 @@ impl Messages {
     fn welcome(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let chats = self.chats.read(cx);
-        if let Some(words) = chats.trouble() {
-            return div()
-                .p(px(40.))
-                .child(Notice::new(Tone::Critical, "Couldn't open your chats").text(words))
-                .into_any_element();
+        if let Some(why) = chats.closed() {
+            return div().p(px(40.)).child(why).into_any_element();
         }
         if !chats.is_open() || self.back_to.is_some() {
             return div()
@@ -936,8 +937,8 @@ pub fn thing(chat: &str, cx: &mut App) -> Option<Thing> {
         let page = move |window: &mut Window, cx: &mut App| Messages::back_to(Some(spot), window, cx);
         return Some(MESSAGES.thing_at(whole(Some(spot)), page));
     }
-    if let Some(old) = old::thing(chat, cx) {
-        return Some(old);
+    if let Some(thing) = album::thing(chat, cx).or_else(|| old::thing(chat, cx)) {
+        return Some(thing);
     }
     Some(thing_of(chat.parse().ok()?, cx))
 }
@@ -1032,14 +1033,8 @@ fn who_sees_it(chat: &ChatView, cx: &mut App) -> AccessChip {
             Fact::new(Icon::Assistant, format!("{} can read it as a member.", capital(&all_called(chat)))),
         ];
     }
-    if chat.my_home().is_some_and(|home| matches!(home.ai, HomeAi::Here(_))) {
-        facts.push(Fact::new(Icon::Cloud, where_it_goes("What your home's assistant reads", cx)));
-    }
-    let mut elsewhere: Vec<&str> = chat.ais().filter_map(|ai| ai.home.as_deref()).collect();
-    elsewhere.dedup();
-    facts.extend(elsewhere.into_iter().map(|home| {
-        Fact::new(Icon::Named("homes"), format!("The assistant from {home} uses models chosen by that home."))
-    }));
+    let usual = model_of_home(AiUse::Messages, cx).and_then(|now| now.model);
+    facts.extend(who_reads(chat, usual.as_ref()).into_iter().map(|words| Fact::new(Icon::Chip, words)));
     AccessChip::of("chat-access", Audience::Private, listed(&names), facts).words(words)
 }
 

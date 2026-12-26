@@ -8,6 +8,7 @@ use hub_client::protocol::ai::{
     computer::{ChangeKind, CommandState, Surroundings},
     computers::{Ask, ComputerCall, Step, Undone},
 };
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -604,6 +605,17 @@ async fn files_in_another_folder_that_somebody_allowed() {
     let undone: Undone = serde_json::from_value(undo(&new).await.unwrap()).unwrap();
     assert_eq!(undone, Undone::Done(vec!["june.csv".into()]));
     assert!(!new.join("june.csv").exists());
+
+    // The data of a hub stays out of reach, whatever somebody allows.
+    std::fs::create_dir_all(there.join("hub/secrets")).unwrap();
+    std::fs::create_dir_all(there.join("hub/files")).unwrap();
+    std::fs::write(there.join("hub/secrets/identity"), "secret").unwrap();
+    for (folder, name) in [("hub/secrets", "identity"), ("hub/files", "new.txt")] {
+        let input = json!({ "path": path(&format!("{folder}/{name}")), "text": "mine" });
+        let tool = if name == "identity" { "read_file" } else { "write_file" };
+        let refused = here.does_elsewhere("5", &there.join(folder), tool, input).await.unwrap_err();
+        assert!(refused.contains("belongs to the hub"), "{refused}");
+    }
 
     // They were asked about the name that they saw.
     #[cfg(unix)]

@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Window, div, px};
-use hub_app::Section;
+use hub_app::{Section, Seen};
 use hub_setup::Opener;
 use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, page, row};
 
@@ -9,6 +9,7 @@ use crate::{NAME, handing};
 pub const DEFAULT_APPS: Section = Section::new("default-apps", "Default apps", Icon::Link, |window, cx| {
     cx.new(|cx| DefaultApps::new(window, cx)).into()
 })
+.seen(Seen::App)
 .setting()
 // Elsewhere there is no way to ask yet.
 .if_possible(cfg!(windows));

@@ -72,7 +72,7 @@ pub use order::{Diary, DiaryDay, FREELY, Form, Judge, Judging, Look, Shown, Verd
 pub use reader::FileReader;
 pub use routes::{between_homes, router};
 pub use seen::{Closely, Loose, Seen, Shows};
-pub use texts::{FileText, LooseText, TextPage};
+pub use texts::{FileText, LooseText, TextPage, can_read};
 
 /// Everything about files. Cheap to clone.
 #[derive(Clone)]
@@ -116,7 +116,7 @@ struct Inner {
     shared_otherwise: Notify,
     drive: drive::Shared,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
-    busy: std::sync::Mutex<HashSet<Uuid>>,
+    busy: parking_lot::Mutex<HashSet<Uuid>>,
 }
 
 /// The models that look at pictures and listen to recordings. Each is downloaded once there is something for it.

@@ -7,26 +7,61 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, px,
 };
-use hub_app::{Account, Loaded, failure, half_written, keep_half_written, online, words::ago};
+use hub_app::{
+    Account, AskHub, Loaded, ModelPicker, Standing, StandingKind, StandingState, ThereFor, can_restore, failure,
+    go_to_part, half_written, keep_half_written, online, words::ago,
+};
 use hub_client::{
     Error,
-    protocol::ai::{AiEvent, ConversationState, NewTask, Schedule, ScheduleChange, TaskRun, Undone},
+    protocol::ai::{AiEvent, AiUse, ConversationState, NewTask, SCHEDULES, Schedule, ScheduleChange, TaskRun, Undone},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Icon, Kind, StyledText, Sure, badge, edges, go_on_with, progress_ring,
-    region, row, smooth, switch,
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, Kind, StyledText, badge, edges, go_on_with, region, row, smooth, switch,
 };
-use hub_views::tasks as words;
+use hub_views::{
+    models::picker::{Own, Place},
+    tasks as words,
+};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, saved::SavedList};
+use crate::{assistant::Assistant, page, saved::SavedList};
 
 /// More of what a task did only shows on request.
 const AT_FIRST: usize = 4;
 
 /// Something to do once stays in the list for so long after it is done.
 const STAYS: SignedDuration = SignedDuration::from_hours(24);
+
+/// The tasks for the page of the wiki with everything that somebody told their assistant.
+pub const STANDING: StandingKind = StandingKind {
+    name: "Scheduled tasks",
+    about: "Tasks that you added yourself or asked for in a chat.",
+    none: "No scheduled tasks",
+    topics: &[SCHEDULES],
+    fetch: |session| {
+        Box::pin(async move {
+            let mut all = session.ai().schedules().await?;
+            all.retain(|task| is_shown(task) || task.instruction.is_some());
+            in_order(&mut all);
+            Ok(all.iter().map(standing).collect())
+        })
+    },
+    open: |id, cx| page::in_the_window(move |page, _, cx| page.show_task(id, cx), cx),
+    open_all: |cx| page::in_the_window(|page, _, cx| page.show_tasks(cx), cx),
+};
+
+fn standing(task: &Schedule) -> Standing {
+    let (state, about) = state(task);
+    Standing {
+        id: task.id,
+        icon: icon(task),
+        title: task.title.clone(),
+        about,
+        state,
+        there_for: task.instruction.map(ThereFor::Instruction),
+    }
+}
 
 /// Show this chat.
 pub struct ShowChat(pub Uuid);
@@ -43,6 +78,8 @@ pub struct Tasks {
     all: Loaded<Vec<Schedule>>,
     /// The one that shows its details.
     opened: Option<Uuid>,
+    /// Which model does that one.
+    model: Option<Entity<ModelPicker>>,
     /// Whether all it did is shown, instead of only the latest.
     shows_all: bool,
     /// The one with other words for it.
@@ -65,6 +102,7 @@ impl Tasks {
             is_adding: false,
             all: Loaded::Loading,
             opened: None,
+            model: None,
             shows_all: false,
             editing: None,
             stayed: HashMap::new(),
@@ -138,17 +176,13 @@ impl Tasks {
     /// Does something on the hub. What changes comes back as news from there.
     fn ask(&mut self, call: impl Future<Output = Result<(), Error>> + Send + 'static, cx: &mut Context<Self>) {
         self.trouble = None;
-        let answer = online(cx, call);
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                if this.trouble.is_some() {
-                    // What was shown ahead of the hub may not be true.
-                    this.load(cx);
-                }
-                cx.notify();
-            })
+        cx.ask(call, |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            if this.trouble.is_some() {
+                // What was shown ahead of the hub may not be true.
+                this.load(cx);
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -200,25 +234,21 @@ impl Tasks {
             time_zone: TimeZone::system().iana_name().map(str::to_owned),
         };
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.add_task(&new).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                this.is_adding = false;
-                match answer {
-                    Ok(task) => {
-                        text.update(cx, |text, cx| text.set_value("", window, cx));
-                        keep_half_written(this.place(), "", cx);
-                        // Right below the field where somebody has just written it.
-                        if let Some(all) = this.all.ready_mut() {
-                            all.retain(|one| one.id != task.id);
-                            all.insert(0, task);
-                        }
+        cx.ask_in(window, async move { ai.add_task(&new).await }, move |this, answer, window, cx| {
+            this.is_adding = false;
+            match answer {
+                Ok(task) => {
+                    text.update(cx, |text, cx| text.set_value("", window, cx));
+                    keep_half_written(this.place(), "", cx);
+                    // Right below the field where somebody has just written it.
+                    if let Some(all) = this.all.ready_mut() {
+                        all.retain(|one| one.id != task.id);
+                        all.insert(0, task);
                     }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -259,11 +289,26 @@ impl Tasks {
     }
 
     fn remove(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let is_instruction = self.task(id).is_some_and(|task| task.instruction.is_some());
         if let Some(all) = self.all.ready_mut() {
             all.retain(|task| task.id != id);
         }
+        self.trouble = None;
         let ai = Account::session(cx).ai();
-        self.ask(async move { ai.remove_schedule(id).await }, cx);
+        let answer = online(cx, async move { ai.remove_schedule(id).await });
+        let words = if is_instruction { "Task and instruction deleted" } else { "Task deleted" };
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| match answer {
+                Ok(deleted) => can_restore(words, deleted.change, cx),
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    this.load(cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn edit(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
@@ -299,20 +344,16 @@ impl Tasks {
             (run.undone, run.can_undo) = (true, false);
         }
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.undo_run(id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(Undone { stayed: 0, out_of_reach: 0 }) => {}
-                    Ok(undone) => drop(this.stayed.insert(id, undone.in_words().into())),
-                    Err(error) => {
-                        this.trouble = Some(failure(&error, cx));
-                        this.load(cx);
-                    }
+        cx.ask(async move { ai.undo_run(id).await }, move |this, answer, cx| {
+            match answer {
+                Ok(Undone { stayed: 0, out_of_reach: 0 }) => {}
+                Ok(undone) => drop(this.stayed.insert(id, undone.in_words().into())),
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    this.load(cx);
                 }
-                cx.notify();
-            })
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -380,25 +421,12 @@ impl Tasks {
         let (id, number) = (task.id, task.id.as_u64_pair().1);
         let is_open = self.opened == Some(id);
         let questions = task.questions();
-        let color = if task.enabled { c.accent_text } else { c.text_disabled };
-        let is_done = task.is_over();
-        let is_busy = !task.is_ready && questions == 0;
-        let icon = match () {
-            () if task.problem.is_some() => Icon::Warning.size(px(20.)).text_color(c.waiting_text).into_any_element(),
-            () if is_busy => progress_ring(("setting-up", number), px(20.), cx).into_any_element(),
-            () if is_done => Icon::Success.size(px(20.)).text_color(c.accent_text).into_any_element(),
-            () if task.watches.is_some() => Icon::Eye.size(px(20.)).text_color(color).into_any_element(),
-            () => Icon::Clock.size(px(20.)).text_color(color).into_any_element(),
-        };
-        let state = match &task.problem {
-            Some(problem) => problem.clone(),
-            None if is_busy => "Setting up…".into(),
-            None if is_done => format!("Done {}", task.last_at.map(ago).unwrap_or_default()),
-            None => words::when(task, &ZonedDateTime::now(), region()),
-        };
+        let (state, about) = state(task);
+        let sign = state.sign(icon(task), ("setting-up", number), px(20.), cx);
         let this = cx.weak_entity();
         // It is on as soon as it is set up, and there is nothing to turn off when it is done.
-        let turn = (!is_busy && !is_done).then(|| {
+        let can_turn = task.is_ready && !task.is_over();
+        let turn = can_turn.then(|| {
             let turn = switch(("turn", number), "", task.enabled, cx, move |on, _, cx| {
                 let _ = this.update(cx, |this, cx| this.turn(id, on, cx));
             });
@@ -407,7 +435,7 @@ impl Tasks {
         });
         let count = (questions > 0).then(|| badge(questions, &style).into_any_element());
         let actions = count.into_iter().chain(turn).collect();
-        let line = row(icon, task.title.clone(), state, actions, false, cx);
+        let line = row(sign, task.title.clone(), about, actions, false, cx);
         let waiting = task.runs.iter().filter_map(|run| self.question(run, cx));
         let is_edge = is_last && questions == 0;
         div()
@@ -446,6 +474,14 @@ impl Tasks {
         Some(line.into_any_element())
     }
 
+    /// The picker turns to the one that is open.
+    fn show_model(&mut self, cx: &mut Context<Self>) {
+        let opened = self.all.ready().and_then(|all| all.iter().find(|task| self.opened == Some(task.id)));
+        let Some((place, model)) = opened.map(|task| (Place::Task(task.id), task.model.clone())) else { return };
+        let picker = self.model.get_or_insert_with(|| cx.new(|cx| ModelPicker::new(place, cx).first_in_line()));
+        picker.update(cx, |picker, _| picker.turn_to(place, AiUse::Tasks, Own { model, effort: None }));
+    }
+
     fn details(&self, task: &Schedule, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
@@ -472,6 +508,19 @@ impl Tasks {
                 .into_any_element(),
             None => text(said(task)).text_color(c.text).into_any_element(),
         };
+        let instruction = task.instruction.map(|_| {
+            let words = "This task is from your instructions. Editing or deleting it changes the instruction too.";
+            let open = Button::new(("instruction", number), "Open instructions")
+                .small()
+                .on_click(|_, _, cx| go_to_part("wiki", "Instructions", cx));
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(10.))
+                .child(div().text_caption(&style).child(words))
+                .child(open)
+        });
         let has_notes = !task.words.is_empty() && !task.instructions.trim().is_empty() && editing.is_none();
         let notes = has_notes.then(|| {
             let words = div().flex().flex_col().gap(px(2.)).child(heading("Assistant's notes"));
@@ -519,15 +568,15 @@ impl Tasks {
                     .on_click(cx.listener(move |this, _, window, cx| this.edit(id, window, cx))),
                 Button::new(("chat", number), "Open chat")
                     .on_click(cx.listener(move |this, _, _, cx| this.open(conversation, cx))),
-                Button::new(("remove", number), "Remove").kind(Kind::Danger).on_click(cx.listener(
-                    move |_, _, window, cx| {
-                        let words = "The assistant stops doing this. What it already did stays, and so does its chat.";
-                        let then = Sure::then(move |this: &mut Self, _, cx| this.remove(id, cx), window, cx);
-                        Sure::lose("Remove this task?", words, "Remove", then, window, cx);
-                    },
-                )),
+                Button::new(("remove", number), "Delete")
+                    .kind(Kind::Danger)
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx))),
             ],
         };
+        // The words of the button begin where the others do.
+        let model = self.model.clone().map(|model| {
+            div().flex().flex_col().gap(px(2.)).child(heading("Model")).child(div().flex().ml(px(-11.)).child(model))
+        });
         let costs = div().flex_1().text_right().text_caption(&style).text_color(c.text_tertiary);
         div()
             .flex()
@@ -538,8 +587,10 @@ impl Tasks {
             .pr(CARD_EDGE)
             .pb(px(18.))
             .child(what)
+            .children(instruction)
             .children(notes)
             .children(asks)
+            .children(model)
             .children(activity)
             .child(
                 div()
@@ -608,6 +659,23 @@ fn said(task: &Schedule) -> &str {
     if task.words.is_empty() { &task.instructions } else { &task.words }
 }
 
+fn icon(task: &Schedule) -> Icon {
+    if task.watches.is_some() { Icon::Eye } else { Icon::Clock }
+}
+
+/// How it is, and the same in words.
+fn state(task: &Schedule) -> (StandingState, String) {
+    let when = || words::when(task, &ZonedDateTime::now(), region());
+    match &task.problem {
+        Some(problem) => (StandingState::Failed, problem.clone()),
+        None if task.questions() > 0 => (StandingState::Asks, "Waiting for your reply".into()),
+        None if !task.is_ready => (StandingState::SettingUp, "Setting up…".into()),
+        None if task.is_over() => (StandingState::Done, format!("Done {}", task.last_at.map(ago).unwrap_or_default())),
+        None if task.enabled => (StandingState::On, when()),
+        None => (StandingState::Paused, when()),
+    }
+}
+
 /// A reminder is over when it has been, and what somebody wanted done once is there for a while longer.
 fn is_shown(task: &Schedule) -> bool {
     let is_fresh = task.last_at.is_some_and(|at| Timestamp::now().duration_since(at) < STAYS);
@@ -624,6 +692,7 @@ fn in_order(all: &mut [Schedule]) {
 
 impl Render for Tasks {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.show_model(cx);
         let new = self.new_one(window, cx);
         let examples = self.ideas(cx);
         let rows = self.all.show(cx, |all| {
@@ -660,6 +729,7 @@ mod tests {
             is_ready: true,
             asks_first: false,
             runs: Vec::new(),
+            instruction: None,
         }
     }
 

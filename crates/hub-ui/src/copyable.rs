@@ -51,6 +51,7 @@ impl RenderOnce for Copyable {
             .gap(px(12.))
             .pl(CARD_EDGE)
             .pr(px(6.))
+            .py(px(8.))
             .min_h(px(52.))
             .child(
                 div()

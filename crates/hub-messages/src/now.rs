@@ -3,12 +3,12 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 use hub_homes::Parcel;
 use hub_protocol::{HubKey, chats::*};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -89,7 +89,7 @@ impl Messages {
         if !self.0.homes.is_here(home) {
             return;
         }
-        let mut queues = self.0.between.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut queues = self.0.between.queues.lock();
         let is_busy = queues.contains_key(&home);
         let queue = queues.entry(home).or_default();
         queue.retain(|old| (old.by, old.chat) != (by, chat) || !what.replaces(&old.what));
@@ -105,7 +105,7 @@ impl Messages {
     async fn bring(&self, home: Uuid) {
         loop {
             let next = {
-                let mut queues = self.0.between.queues.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut queues = self.0.between.queues.lock();
                 match queues.get_mut(&home).and_then(VecDeque::pop_front) {
                     Some(next) => next,
                     None => return drop(queues.remove(&home)),

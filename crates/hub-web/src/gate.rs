@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     ops::Deref,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -21,6 +21,7 @@ use hub_crypto::{device::Proof, secret::random_bytes};
 use hub_home::{Asking, Doer};
 use hub_protocol::{DeviceKind, ProblemCode, Role, emergency::EMERGENCY_HEADER};
 use hub_vault::{SignedInDevice, Vault};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::ApiError;
@@ -131,7 +132,7 @@ impl Gate {
     /// Only called for valid signatures of signed-in devices, so strangers cannot fill the list.
     fn first_use(&self, proof_id: String) -> bool {
         let now = Instant::now();
-        let mut seen = self.0.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = self.0.seen.lock();
         if seen.len() > 10_000 {
             seen.retain(|_, used| now - *used < 2 * NONCE_PERIOD);
         }
@@ -204,6 +205,7 @@ fn is_in_copy(path: &str) -> bool {
 pub struct FromWithin(pub SignedInDevice);
 
 /// The signed-in user and device behind a request.
+#[derive(Clone)]
 pub struct SignedIn {
     pub device: SignedInDevice,
     /// The assistant asks for them. It may do what they can, except where they have allowed it less.
@@ -231,7 +233,14 @@ where
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        Gate::from_ref(state).check(parts).await
+        // A handler may ask for this more than once, such as for an administrator and for what is theirs, but the proof
+        // that comes with a request counts only once.
+        if let Some(who) = parts.extensions.get::<Self>() {
+            return Ok(who.clone());
+        }
+        let who = Gate::from_ref(state).check(parts).await?;
+        parts.extensions.insert(who.clone());
+        Ok(who)
     }
 }
 

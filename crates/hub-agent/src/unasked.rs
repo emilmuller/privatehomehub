@@ -28,7 +28,7 @@ impl Account {
     pub fn chosen_autonomy(&self) -> AutonomySettings {
         match self.works_for {
             WorksFor::Home => self.hub.settings.household().shared,
-            _ => self.autonomy.read().unwrap_or_else(|e| e.into_inner()).clone(),
+            _ => self.autonomy.read().clone(),
         }
     }
 
@@ -82,7 +82,7 @@ impl Account {
             .fetch_one(&self.books.pool)
             .await?;
         let settings = AutonomySettings { level: from_word(&level).unwrap_or_default(), areas };
-        *self.autonomy.write().unwrap_or_else(|e| e.into_inner()) = settings;
+        *self.autonomy.write() = settings;
         Ok(())
     }
 
@@ -100,6 +100,7 @@ impl Account {
 
     /// Lets the parts of the hub know that do something at some levels, such as reading new mail.
     pub fn levels_changed(&self) {
+        self.instructions_changed.notify_one();
         if let WorksFor::Person { user, .. } = self.works_for {
             (self.hub.on_levels)(user);
         }

@@ -16,8 +16,8 @@ use gpui_kit::{
     ScrollHandle, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, Loaded, ToShare, did_not_work, every_minute, failure, on_any_change, on_change, online, open,
-    share,
+    AccessChip, Account, AskHub, Loaded, ToShare, ask_where_to, did_not_work, every_minute, failure, on_any_change,
+    on_change, online, open, share,
     words::{ago, size},
 };
 use hub_client::{
@@ -26,6 +26,7 @@ use hub_client::{
         Audience,
         homes::WIKI,
         search::Named,
+        skills::INCLUDED,
         wiki::{AppliesTo, SaveWikiPage, WikiEdit, WikiLine, WikiPage, WikiSource},
         wiki_data::{Shows, live_values},
     },
@@ -224,18 +225,14 @@ impl Reading {
 
     fn load_history(&mut self, cx: &mut Context<Self>) {
         let (session, of, id) = (Account::session(cx), self.of, self.id);
-        let answer = online(cx, async move { session.wiki_page_history(of, id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if this.history.is_some() {
-                    this.history = Some(match answer {
-                        Ok(edits) => Loaded::Ready(edits),
-                        Err(error) => Loaded::Failed(failure(&error, cx)),
-                    });
-                    cx.notify();
-                }
-            })
+        cx.ask(async move { session.wiki_page_history(of, id).await }, |this, answer, cx| {
+            if this.history.is_some() {
+                this.history = Some(match answer {
+                    Ok(edits) => Loaded::Ready(edits),
+                    Err(error) => Loaded::Failed(failure(&error, cx)),
+                });
+                cx.notify();
+            }
         })
         .detach();
     }
@@ -287,21 +284,17 @@ impl Reading {
             return;
         }
         (self.is_busy, self.trouble) = (true, None);
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok((page, is_both)) => {
-                        (this.then, this.is_both) = (None, is_both);
-                        then(this, &page, cx);
-                        this.show(page, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok((page, is_both)) => {
+                    (this.then, this.is_both) = (None, is_both);
+                    then(this, &page, cx);
+                    this.show(page, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -863,16 +856,14 @@ impl Reading {
         let name = path.rsplit('/').next().unwrap_or_default().to_owned();
         let (session, of, page) = (Account::session(cx), self.of, self.id);
         let bring =
-            move |to: PathBuf| async move { Ok(std::fs::write(to, session.wiki_file(of, page, &path).await?)?) };
+            move |to: PathBuf| async move { Ok(hub_disk::write(to, session.wiki_file(of, page, &path).await?).await?) };
         let opened = if open::can_open(&name) {
             open::open(id, &name, bring, cx)
         } else {
-            let home = std::env::home_dir().unwrap_or_default();
-            let folder = Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home);
-            let asked = cx.prompt_for_new_path(&folder, Some(&open::safe_name(&name)));
+            let asked = ask_where_to(&name, cx);
             cx.spawn(async move |_, cx| match asked.await {
-                Ok(Ok(Some(to))) => cx.update(|cx| online(cx, bring(to))).await,
-                _ => Ok(()),
+                Some(to) => cx.update(|cx| online(cx, bring(to))).await,
+                None => Ok(()),
             })
         };
         cx.spawn(async move |_, cx| {
@@ -935,8 +926,11 @@ impl Reading {
         let by = if card.changed_by.is_some() { Icon::Edit } else { Icon::Assistant };
         let origin = page.origin.as_ref().map(|origin| {
             let version = Some(&origin.version).filter(|version| !version.is_empty());
-            let from = origin.from.trim_start_matches("https://");
-            let words = [Some(format!("From {from}")), version.map(|version| format!("version {version}"))];
+            let from = match origin.from.starts_with(INCLUDED) {
+                true => "Included with your hub".to_owned(),
+                false => format!("From {}", origin.from.trim_start_matches("https://")),
+            };
+            let words = [Some(from), version.map(|version| format!("version {version}"))];
             let license = origin.license.as_ref().map(|license| format!("license {license}"));
             let words = words.into_iter().flatten().chain(license).collect::<Vec<_>>().join(", ");
             let address = Some(origin.from.clone()).filter(|from| is_safe(from));

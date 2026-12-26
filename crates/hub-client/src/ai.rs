@@ -3,11 +3,11 @@ use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEffort, AiEvent, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer,
-        Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort, ChooseForUse,
-        ChooseLevel, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails, FirstWords, Helper,
-        HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask,
-        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Undone, Website,
+        AiEffort, AiEvent, AiInChat, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble,
+        AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort,
+        ChooseForUse, ChooseLevel, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails,
+        FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation,
+        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
         handling::{Handled, Handling},
     },
@@ -45,6 +45,25 @@ impl Ai {
 
     pub async fn choose_for_use(&self, choice: &ChooseForUse) -> Result<AiUses, Error> {
         self.with(Method::PUT, "/uses", choice).await
+    }
+
+    /// The same for everyone who has not chosen another one, and for what people share. Only for administrators.
+    pub async fn choose_for_home(&self, choice: &ChooseForUse) -> Result<AiUses, Error> {
+        self.with(Method::PUT, "/uses/home", choice).await
+    }
+
+    /// Which models the AI uses in a chat between people. Only for those who are in it, as long as the AI is.
+    pub async fn in_chat(&self, chat: Uuid) -> Result<AiInChat, Error> {
+        self.0.get(&format!("/chats/{chat}/ai/model")).await
+    }
+
+    /// Chooses the model for a chat between people. The one that the home uses there when there is no name.
+    pub async fn choose_model_in_chat(&self, chat: Uuid, model: Option<String>) -> Result<AiInChat, Error> {
+        self.0.put(&format!("/chats/{chat}/ai/model"), &ChooseModel { model }).await
+    }
+
+    pub async fn choose_effort_in_chat(&self, chat: Uuid, effort: Option<AiEffort>) -> Result<AiInChat, Error> {
+        self.0.put(&format!("/chats/{chat}/ai/effort"), &ChooseEffort { effort }).await
     }
 
     /// What the AI may look at by itself.
@@ -337,7 +356,7 @@ impl Ai {
         self.with(Method::PATCH, &format!("/schedules/{id}"), change).await
     }
 
-    pub async fn remove_schedule(&self, id: Uuid) -> Result<(), Error> {
+    pub async fn remove_schedule(&self, id: Uuid) -> Result<DeletedBy, Error> {
         self.with(Method::DELETE, &format!("/schedules/{id}"), &()).await
     }
 
@@ -424,14 +443,14 @@ impl Ai {
     }
 
     /// Opens a page to sign in on, for a call that waits for it if there is one. It is used like the page of a
-    /// conversation, under the id of the website.
-    pub async fn begin_sign_in(&self, address: &str, call: Option<Uuid>) -> Result<Website, Error> {
-        self.post("/websites", &BeginSignIn { address: address.into(), call, by_hand: false }).await
+    /// conversation, under the id of the website. `has_passkeys` is whether this device can ask them for theirs.
+    pub async fn begin_sign_in(&self, address: &str, call: Option<Uuid>, has_passkeys: bool) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into(), call, by_hand: false, has_passkeys }).await
     }
 
     /// The same for somebody who wants to look at the website, or to do it all themselves.
-    pub async fn open_website(&self, address: &str) -> Result<Website, Error> {
-        self.post("/websites", &BeginSignIn { address: address.into(), call: None, by_hand: true }).await
+    pub async fn open_website(&self, address: &str, has_passkeys: bool) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into(), call: None, by_hand: true, has_passkeys }).await
     }
 
     /// The person is done, so the AI can use the website as them from now on.

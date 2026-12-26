@@ -26,7 +26,7 @@ mod tests;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -43,6 +43,7 @@ use hub_protocol::{
 };
 use hub_safe::Safe;
 use jiff::Timestamp;
+use parking_lot::{Mutex, RwLock};
 use rmcp::{ServiceError, model::JsonObject};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -240,17 +241,13 @@ fn has(all: &[Found], server: &Server) -> bool {
     all.iter().any(|one| one.server.name.eq_ignore_ascii_case(&server.name) && site(&one.server) == site(server))
 }
 
-fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
-    what.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Used {
     fn now(&self) -> Now {
-        self.now.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.now.read().clone()
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut Now) -> T) -> T {
-        change(&mut self.now.write().unwrap_or_else(PoisonError::into_inner))
+        change(&mut self.now.write())
     }
 }
 
@@ -390,7 +387,7 @@ impl Connectors {
 
     fn may_use(&self, who: Who, added: &Added) -> bool {
         let is_resting = {
-            let resting = lock(&self.0.resting);
+            let resting = self.0.resting.lock();
             resting.contains(&added.owner) || resting.contains(&who.user)
         };
         if is_resting {
@@ -556,7 +553,7 @@ impl Connectors {
             self.hang_up(using).await;
             self.keeper(using).throw_away(&reach).await?;
             self.0.store.forget_mine(user, added.id)?;
-            lock(&self.0.used).remove(&using);
+            self.0.used.lock().remove(&using);
             let _ = std::fs::remove_file(self.file(using));
         }
         self.0.store.remove(added.id)?;
@@ -566,7 +563,7 @@ impl Connectors {
 
     /// Whether the hub leaves everything of this person alone, because their account here was removed.
     pub fn set_resting(&self, user: Uuid, rests: bool) {
-        let mut resting = lock(&self.0.resting);
+        let mut resting = self.0.resting.lock();
         if rests {
             resting.insert(user)
         } else {
@@ -638,7 +635,7 @@ impl Connectors {
             Ok(visit) => {
                 let page =
                     SignInPage { id: Uuid::now_v7(), address: visit.address.clone(), state: visit.state.clone() };
-                let mut visits = lock(&self.0.visits);
+                let mut visits = self.0.visits.lock();
                 visits.retain(|_, visit| visit.since.elapsed() < PATIENCE);
                 visits.insert(page.id, visit);
                 Ok(ConnectorSignInStep::Page(page))
@@ -653,7 +650,7 @@ impl Connectors {
 
     pub async fn finish_sign_in(&self, who: Who, finish: &FinishSignIn) -> Result<Connector> {
         let visit = {
-            let mut visits = lock(&self.0.visits);
+            let mut visits = self.0.visits.lock();
             let is_theirs = visits.get(&finish.id).is_some_and(|visit| visit.user == who.user);
             visits.remove(&finish.id).filter(|visit| is_theirs && visit.since.elapsed() < PATIENCE)
         };
@@ -833,7 +830,7 @@ impl Connectors {
     }
 
     fn used(&self, using: Use) -> Arc<Used> {
-        let mut used = lock(&self.0.used);
+        let mut used = self.0.used.lock();
         let new = || {
             let catalog = Catalog::open(&self.file(using));
             let now = Now { catalog, state: State::Quiet, last_used: Instant::now() };

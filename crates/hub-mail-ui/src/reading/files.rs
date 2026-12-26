@@ -1,10 +1,8 @@
 //! What came with a mail: photos and letters as small pictures that open in the app, and everything else as a card.
 
-use std::path::PathBuf;
-
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, ObjectFit, Role, SharedString, Window, div, img, px};
-use hub_app::{Account, ask_folder, open, words::size};
+use hub_app::{Account, ask_folder, ask_where_to, open, show, words::size};
 use hub_client::{
     Error,
     protocol::{
@@ -17,8 +15,8 @@ use uuid::Uuid;
 
 use super::{Busy, Reading};
 use crate::{
+    attachments::{fetch, file_of, id_of},
     looks::Sheet,
-    viewer::{Did, Viewer},
 };
 
 /// A small picture, and what is below it.
@@ -42,26 +40,12 @@ fn places() -> Vec<Picked> {
 }
 
 impl Reading {
-    /// Shows it here if the app can, and in another program if not.
-    fn look_at(&mut self, mail: &Mail, file: &MailFile, window: &mut Window, cx: &mut Context<Self>) {
-        let files: Vec<_> = mail.files.iter().filter(|file| self.can_show(mail.id, file, cx)).cloned().collect();
-        let Some(at) = files.iter().position(|one| one.index == file.index) else {
-            return self.open_file(mail.id, file, window, cx);
-        };
-        self.said = None;
-        let id = mail.id;
-        let viewer = cx.new(|cx| Viewer::new(id, files, at, window, cx));
-        let does = cx.subscribe_in(&viewer, window, move |this, _, did: &Did, window, cx| match did {
-            Did::Closed => {
-                (this.viewer, this.said) = (None, None);
-                cx.notify();
-            }
-            Did::Keep(file) => this.save(id, vec![file.clone()], Place::Hub, window, cx),
-            Did::Download(file) => this.save(id, vec![file.clone()], Place::Computer, window, cx),
-            Did::Open(file) => this.open_file(id, file, window, cx),
-        });
-        self.viewer = Some((viewer, does));
-        cx.notify();
+    /// Shows it in the app if that can, and in another program if not.
+    fn look_at(&mut self, mail: Uuid, file: &MailFile, window: &mut Window, cx: &mut Context<Self>) {
+        match self.thread.ready().filter(|_| file.has_look()) {
+            Some(thread) => show(file_of(thread, mail, file), cx),
+            None => self.open_file(mail, file, window, cx),
+        }
     }
 
     /// A file that is damaged or locked has nothing to look at.
@@ -74,14 +58,7 @@ impl Reading {
         if !open::can_open(&file.name) {
             return self.save(mail, vec![file.clone()], Place::Computer, window, cx);
         }
-        let (session, index) = (Account::session(cx), file.index);
-        let fetch = async move |path: PathBuf| {
-            let content = session.mail_file(mail, index).await?;
-            tokio::fs::write(path, content).await.map_err(|error| Error::Disk(error.into()))
-        };
-        // Each file of a mail has a place of its own.
-        let id = Uuid::from_u128(mail.as_u128() ^ (u128::from(index) + 1));
-        let opened = open::open(id, &file.name, fetch, cx);
+        let opened = open::open(id_of(mail, file.index), &file.name, fetch(mail, file.index, cx), cx);
         self.wait_for(opened, cx);
     }
 
@@ -109,12 +86,10 @@ impl Reading {
 
     /// Asks where on this computer they should go.
     fn download(&mut self, mail: Uuid, files: Vec<MailFile>, window: &Window, cx: &mut Context<Self>) {
-        let home = std::env::home_dir().unwrap_or_default();
-        let folder = Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home);
         let paths = match files.as_slice() {
             [file] => {
-                let asked = cx.prompt_for_new_path(&folder, Some(&open::safe_name(&file.name)));
-                cx.spawn(async move |_, _| Some(vec![asked.await.ok()?.ok()??]))
+                let asked = ask_where_to(&file.name, cx);
+                cx.spawn(async move |_, _| Some(vec![asked.await?]))
             }
             files => {
                 let names: Vec<_> = files.iter().map(|file| file.name.clone()).collect();
@@ -132,7 +107,7 @@ impl Reading {
                 let mut names = Vec::new();
                 for (file, path) in files.into_iter().zip(paths) {
                     let content = session.mail_file(mail, file.index).await?;
-                    tokio::fs::write(path, content).await.map_err(|error| Error::Disk(error.into()))?;
+                    hub_disk::write(path, content).await.map_err(|error| Error::Disk(error.into()))?;
                     names.push(file.name);
                 }
                 Ok(names)
@@ -228,7 +203,7 @@ impl Reading {
                 stage.child(paper).appears(SharedString::from(format!("{id}-look"))).into_any_element()
             }
         };
-        let (shown, this_file) = (mail.clone(), file.clone());
+        let (shown, this_file) = (mail.id, file.clone());
         div()
             .id(id.clone())
             .role(Role::Button)
@@ -241,7 +216,7 @@ impl Reading {
             .border_1()
             .border_color(c.edge)
             .hover(|this| this.border_color(c.accent))
-            .on_click(cx.listener(move |this, _, window, cx| this.look_at(&shown, &this_file, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.look_at(shown, &this_file, window, cx)))
             .child(stage)
             .child(
                 div()

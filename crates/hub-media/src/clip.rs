@@ -6,12 +6,14 @@
 use std::{
     io::Cursor,
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     },
     thread,
     time::{Duration, Instant},
 };
+
+use parking_lot::Mutex;
 
 use crate::{Film, MediaError, Result, Shot, film::Part};
 
@@ -63,7 +65,7 @@ impl Clip {
 
     /// Whether it can be played from the start without a stop.
     pub fn is_ready(&self) -> bool {
-        let done: usize = self.0.done.iter().map(|part| lock(part).pictures.len()).sum();
+        let done: usize = self.0.done.iter().map(|part| part.lock().pictures.len()).sum();
         let left = self.0.pictures.saturating_sub(done);
         if left == 0 || self.0.is_over() {
             return true;
@@ -75,7 +77,7 @@ impl Clip {
     /// Whether everything until some moment is decoded.
     fn reaches(&self, at: f64) -> bool {
         for part in &self.0.done {
-            let done = lock(part);
+            let done = part.lock();
             if !done.all {
                 return done.until > at;
             }
@@ -85,7 +87,7 @@ impl Clip {
 
     /// How long it took to decode everything, once it is done.
     pub fn took(&self) -> Option<Duration> {
-        *lock(&self.0.ended)
+        *self.0.ended.lock()
     }
 
     /// What is to be seen at some moment. `None` if that is not decoded yet.
@@ -95,13 +97,13 @@ impl Clip {
         }
         let mut found = None;
         for part in &self.0.done {
-            let done = lock(part);
+            let done = part.lock();
             match done.pictures.partition_point(|shot| shot.at <= at) {
                 0 => break,
                 count => found = Some(done.pictures[count - 1].clone()),
             }
         }
-        found.or_else(|| self.0.done.iter().find_map(|part| lock(part).pictures.first().cloned()))
+        found.or_else(|| self.0.done.iter().find_map(|part| part.lock().pictures.first().cloned()))
     }
 
     /// The size, the right way up, and four bytes for each point: blue, green, red and one that is always full.
@@ -117,6 +119,7 @@ impl Drop for Clip {
 }
 
 impl Work {
+    #[allow(clippy::disallowed_methods, reason = "only the hub makes clips")]
     fn new(video: Vec<u8>, most: u32) -> Result<Self> {
         let film = Film::open(Cursor::new(&video))?;
         if film.seconds() > MAX_SECONDS {
@@ -142,7 +145,7 @@ impl Work {
         struct Ends<'a>(&'a Mutex<Done>);
         impl Drop for Ends<'_> {
             fn drop(&mut self) {
-                lock(self.0).all = true;
+                self.0.lock().all = true;
             }
         }
         loop {
@@ -153,12 +156,12 @@ impl Work {
         }
         // The others may still be at it.
         if self.is_over() {
-            *lock(&self.ended) = Some(self.began.elapsed());
+            *self.ended.lock() = Some(self.began.elapsed());
         }
     }
 
     fn is_over(&self) -> bool {
-        self.done.iter().all(|part| lock(part).all)
+        self.done.iter().all(|part| part.lock().all)
     }
 
     fn decode(&self, part: &Part, done: &Mutex<Done>) {
@@ -168,7 +171,7 @@ impl Work {
             // The film has looked whether they are inside.
             let from = sample.from as usize;
             let shot = decoder.put(&self.video[from..from + sample.size], sample.at, false);
-            let mut done = lock(done);
+            let mut done = done.lock();
             if let Some(shot) = shot {
                 let place = done.pictures.partition_point(|before| before.at <= shot.at);
                 done.pictures.insert(place, Arc::new(shot));
@@ -176,10 +179,6 @@ impl Work {
             done.until = sample.until;
         }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|broken| broken.into_inner())
 }
 
 #[cfg(test)]
@@ -208,7 +207,7 @@ mod tests {
         for (name, limit) in [("h264.mp4", 4.), ("hevc.mov", 4.), ("turned.mov", 4.), ("hlg.mov", 24.)] {
             let clip = clip(name, 1000);
             assert!(clip.is_ready());
-            let count: usize = clip.0.done.iter().map(|part| lock(part).pictures.len()).sum();
+            let count: usize = clip.0.done.iter().map(|part| part.lock().pictures.len()).sum();
             assert_eq!(count, clip.0.pictures, "{name}");
             // The same as what is shown while it does not move, at one of the moments.
             let still = std::fs::File::open(format!("tests/samples/{name}")).unwrap();

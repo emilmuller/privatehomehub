@@ -780,6 +780,19 @@ impl Books {
         sqlx::query(visits).bind(id).bind(other).execute(&self.pool).await.map(drop)
     }
 
+    /// No conversation works on this computer any more.
+    pub async fn leave(&self, device: Uuid) -> Result<()> {
+        let query = "update conversations set
+                workspace = case when workspace->>'device_id' = $1 then also_on->0 else workspace end,
+                also_on = case when workspace->>'device_id' = $1 then also_on - 0
+                    else coalesce((select jsonb_agg(place order by at)
+                        from jsonb_array_elements(also_on) with ordinality as places (place, at)
+                        where place->>'device_id' <> $1), '[]') end
+            where workspace->>'device_id' = $1
+                or exists (select from jsonb_array_elements(also_on) as place where place->>'device_id' = $1)";
+        sqlx::query(query).bind(device.to_string()).execute(&self.pool).await.map(drop)
+    }
+
     /// Where a conversation works from now on, unless its project decides that.
     pub async fn set_places(&self, id: Uuid, main: Option<&Computer>, also_on: &[Computer]) -> Result<Talk> {
         sqlx::query("update conversations set workspace = $2, also_on = $3 where id = $1")

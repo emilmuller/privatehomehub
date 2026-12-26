@@ -29,6 +29,7 @@ serde_json.workspace = true
 unicode-segmentation = "1.14.0"
 url.workspace = true
 uuid.workspace = true
+web-time.workspace = true
 
 [lints]
 workspace = true

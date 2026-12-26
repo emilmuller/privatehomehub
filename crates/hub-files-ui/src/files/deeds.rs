@@ -6,8 +6,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, Window};
 use hub_app::{
-    Account, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, can_undo, failure, gone, hide_shared,
-    online, open, share,
+    Account, AskHub, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, ask_where_to, can_undo, failure,
+    gone, hide_shared, share,
 };
 use hub_client::{
     Error, FilesDone, Session,
@@ -123,10 +123,7 @@ impl Explorer {
                 self.open_apart(Where::Folder(file.id), deed == Deed::Tab, window, cx);
             }
             (Deed::Tab, _) => {}
-            (Deed::Apart, [file, ..]) => {
-                let id = file.id.to_string();
-                cx.defer(move |cx| crate::viewer::reopen(&id, cx));
-            }
+            (Deed::Apart, [file, ..]) => crate::viewer::open_one_apart(file.id, cx),
             (Deed::Rename, [file, ..]) => self.rename(file, window, cx),
             (Deed::AddToDo, [file, ..]) => {
                 let source = source_of(file.id, file.title(), file.space);
@@ -179,29 +176,25 @@ impl Explorer {
         work: impl Future<Output = FilesDone> + Send + 'static,
         then: impl FnOnce(&mut Self, &mut FilesDone) -> Option<String> + 'static,
     ) {
-        let done = online(cx, work);
-        cx.spawn(async move |this, cx| {
-            let mut done = done.await;
-            this.update(cx, |this, cx| {
-                let said = then(this, &mut done);
-                this.trouble = done.error.map(|error| failure(&error, cx));
-                if this.trouble.is_some() {
-                    this.said = None;
-                }
-                let back = done.undo.map(|undo| async move |session: Session| session.undo_in_files(undo).await);
-                match (back, said) {
-                    // What went to the trash may be wanted back.
-                    (Some(back), Some(said)) => gone(said, back, cx),
-                    (Some(back), None) => can_undo(back, cx),
-                    (None, Some(said)) => this.say(said, cx),
-                    (None, None) => {}
-                }
-                if !done.made.is_empty() {
-                    this.expected = done.made;
-                }
-                this.load(cx);
-                cx.notify();
-            })
+        cx.ask(work, |this, mut done, cx| {
+            let said = then(this, &mut done);
+            this.trouble = done.error.map(|error| failure(&error, cx));
+            if this.trouble.is_some() {
+                this.said = None;
+            }
+            let back = done.undo.map(|undo| async move |session: Session| session.undo_in_files(undo).await);
+            match (back, said) {
+                // What went to the trash may be wanted back.
+                (Some(back), Some(said)) => gone(said, back, cx),
+                (Some(back), None) => can_undo(back, cx),
+                (None, Some(said)) => this.say(said, cx),
+                (None, None) => {}
+            }
+            if !done.made.is_empty() {
+                this.expected = done.made;
+            }
+            this.load(cx);
+            cx.notify();
         })
         .detach();
     }
@@ -265,23 +258,23 @@ impl Explorer {
             return then(self, files, window, cx);
         }
         let session = Account::session(cx);
-        let answer = online(cx, async move {
-            let mut files = Vec::new();
-            for id in ids.iter() {
-                files.push(session.file(*id).await?);
-            }
-            Ok::<_, Error>(files)
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| match answer {
+        cx.ask_in(
+            window,
+            async move {
+                let mut files = Vec::new();
+                for id in ids.iter() {
+                    files.push(session.file(*id).await?);
+                }
+                Ok::<_, Error>(files)
+            },
+            |this, answer, window, cx| match answer {
                 Ok(files) => then(this, files, window, cx),
                 Err(error) => {
                     this.trouble = Some(failure(&error, cx));
                     cx.notify();
                 }
-            })
-        })
+            },
+        )
         .detach();
     }
 
@@ -335,12 +328,11 @@ impl Explorer {
             [file] if file.kind != FileKind::Folder => Some(file.clone()),
             _ => None,
         };
-        let home = std::env::home_dir().unwrap_or_default();
-        let as_one = one.as_ref().map(|file| cx.prompt_for_new_path(&home, Some(&open::safe_name(&file.name))));
+        let as_one = one.as_ref().map(|file| ask_where_to(&file.name, cx));
         let as_many = one.is_none().then(|| ask_folder(&format!("Save {}", named(&files)), window));
         cx.spawn(async move |this, cx| {
             let path = match (as_one, as_many) {
-                (Some(asked), _) => asked.await.ok().and_then(Result::ok).flatten(),
+                (Some(asked), _) => asked.await,
                 (_, Some(asked)) => asked.await,
                 _ => None,
             };
@@ -435,22 +427,16 @@ impl Explorer {
         let session = Account::session(cx);
         let work = async move {
             let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H.%M.%S").to_string();
-            let folder = std::env::temp_dir().join(format!("homehub-paste-{}", Uuid::new_v4()));
-            let path = folder.join(format!("Image {now}.{ending}"));
-            let write = async {
-                #[cfg_attr(not(unix), expect(unused_mut))]
-                let mut private = tokio::fs::DirBuilder::new();
-                #[cfg(unix)]
-                private.mode(0o700);
-                private.create(&folder).await?;
-                tokio::fs::write(&path, bytes).await
+            let kept = async {
+                let folder = hub_disk::Passing::new()?;
+                let path = folder.join(format!("Image {now}.{ending}"));
+                hub_disk::write(&path, bytes).await?;
+                Ok::<_, std::io::Error>((folder, path))
             };
-            let done = match write.await {
-                Ok(()) => session.bring_file(&path, to).await,
+            match kept.await {
+                Ok((_folder, path)) => session.bring_file(&path, to).await,
                 Err(error) => FilesDone { error: Some(error.into()), ..Default::default() },
-            };
-            let _ = tokio::fs::remove_dir_all(&folder).await;
-            done
+            }
         };
         self.run(cx, work, |_, _| None);
     }

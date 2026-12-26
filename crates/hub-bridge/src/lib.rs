@@ -17,7 +17,7 @@ mod http;
 use std::{
     collections::{HashMap, HashSet},
     fmt,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
@@ -27,12 +27,13 @@ use hub_protocol::{HubKey, homes::Way};
 use hub_reach::{Flows, ReachError};
 use hub_tls::HubIdentity;
 use iroh::{
-    Endpoint, TransportAddr, Watcher,
+    Endpoint, TransportAddr,
     endpoint::{
         ConnectError, ConnectingError, Connection, ConnectionError, Incoming, QuicTransportConfig, TransportErrorCode,
         VarInt,
     },
 };
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::{
     sync::{Notify, Semaphore, broadcast},
@@ -42,7 +43,7 @@ use tokio::{
 use hello::Run;
 pub use http::Caller;
 pub use hub_protocol::Place;
-pub use hub_reach::{Flow, FlowSender, Reach, Relays};
+pub use hub_reach::{Chosen, Flow, FlowSender, Reach, Relays, is_relay};
 
 /// How a connection begins and what a request is. Everything else can grow without another number, see
 /// `docs/between-homes.md`. A hub that knows two of them offers both, for as long as there are homes that only know one.
@@ -171,10 +172,6 @@ impl Drop for Kept {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// Whether the other end is there and does not know [`PROTOCOL`].
 fn is_unheard_of(error: &ConnectError) -> bool {
     /// What TLS says when two programs have no protocol in common (RFC 7301).
@@ -233,7 +230,10 @@ impl Bridge {
             knocking: Semaphore::new(KNOCKING),
         }));
         tokio::spawn(bridge.clone().let_in());
-        tokio::spawn(bridge.clone().notice_moves());
+        let news = bridge.0.news.clone();
+        tokio::spawn(hub_reach::tell_moves(bridge.0.endpoint.clone(), reach.clone(), move || {
+            _ = news.send(News::Moved)
+        }));
         Ok(bridge)
     }
 
@@ -257,16 +257,16 @@ impl Bridge {
 
     /// Says goodbye to everybody.
     pub async fn close(&self) {
-        lock(&self.0.kept).clear();
+        self.0.kept.lock().clear();
         self.0.endpoint.close().await;
-        *lock(&self.0.router) = Router::new();
+        *self.0.router.lock() = Router::new();
     }
 
     /// Stays connected to this hub from now on, or looks for it at a new place.
     pub fn keep(&self, hub: HubKey, place: Place) {
-        let mut kept = lock(&self.0.kept);
+        let mut kept = self.0.kept.lock();
         if let Some(known) = kept.get(&hub).filter(|known| !known.work.is_finished()) {
-            let is_news = std::mem::replace(&mut *lock(&known.place), place.clone()) != place;
+            let is_news = std::mem::replace(&mut *known.place.lock(), place.clone()) != place;
             if is_news {
                 known.hurry.notify_one();
             }
@@ -281,8 +281,8 @@ impl Bridge {
     /// Does not call this hub again, and hangs up as soon as the last answers are out. A new connection to it may begin
     /// right away.
     pub fn forget(&self, hub: HubKey) {
-        lock(&self.0.kept).remove(&hub);
-        let lines = lock(&self.0.lines).remove(&hub).unwrap_or_default();
+        self.0.kept.lock().remove(&hub);
+        let lines = self.0.lines.lock().remove(&hub).unwrap_or_default();
         let closed = self.0.endpoint.closed();
         tokio::spawn(async move {
             _ = tokio::time::timeout(LAST_WORDS, closed).await;
@@ -296,7 +296,7 @@ impl Bridge {
 
     /// Whether this hub answers but one of the two needs an update before they can talk.
     pub fn is_other_version(&self, hub: HubKey) -> bool {
-        lock(&self.0.other_versions).contains(&hub)
+        self.0.other_versions.lock().contains(&hub)
     }
 
     /// Whether packets go straight to this hub, or through a relay. Nothing if there is no connection.
@@ -328,7 +328,7 @@ impl Bridge {
 
     /// The newest one, because an older one may be dead without knowing it.
     pub(crate) fn connection(&self, hub: HubKey) -> Option<Connection> {
-        let lines = lock(&self.0.lines);
+        let lines = self.0.lines.lock();
         let mut newest = lines.get(&hub)?.iter().rev().map(|line| &line.connection);
         newest.find(|connection| connection.close_reason().is_none()).cloned()
     }
@@ -346,7 +346,7 @@ impl Bridge {
                 .await;
                 continue;
             }
-            let now = lock(&place).clone();
+            let now = place.lock().clone();
             match self.call(hub, &now).await {
                 Ok((Welcome::Home, line)) => {
                     self.came(hub, line);
@@ -362,7 +362,7 @@ impl Bridge {
                     return;
                 }
                 Err(BridgeError::OtherVersion) => {
-                    if lock(&self.0.other_versions).insert(hub) {
+                    if self.0.other_versions.lock().insert(hub) {
                         tracing::warn!("the hub of another home has a version that this one can't connect to");
                         _ = self.0.news.send(News::OtherVersion(hub));
                     }
@@ -441,9 +441,9 @@ impl Bridge {
     /// From now on this line leads to that hub.
     fn came(&self, hub: HubKey, line: Line) {
         let connection = line.connection.clone();
-        lock(&self.0.other_versions).remove(&hub);
+        self.0.other_versions.lock().remove(&hub);
         let is_first = {
-            let mut lines = lock(&self.0.lines);
+            let mut lines = self.0.lines.lock();
             let lines = lines.entry(hub).or_default();
             // It has started again, so nobody is at the other end of these. Whoever waits for an answer there hears that
             // now, and not only once the silence was long enough.
@@ -466,7 +466,7 @@ impl Bridge {
         if tokio::time::timeout(TWICE, self.0.endpoint.closed()).await.is_ok() {
             return;
         }
-        if let Some((_, older)) = lock(&self.0.lines).get(&hub).and_then(|lines| lines.split_last()) {
+        if let Some((_, older)) = self.0.lines.lock().get(&hub).and_then(|lines| lines.split_last()) {
             older.iter().for_each(|line| line.connection.close(VarInt::from_u32(0), b"there is a newer one"));
         }
     }
@@ -475,12 +475,12 @@ impl Bridge {
     async fn work(self, hub: HubKey, connection: Connection) {
         let requests = async {
             while let Ok(streams) = connection.accept_bi().await {
-                tokio::spawn(http::serve(hub, streams, lock(&self.0.router).clone()));
+                tokio::spawn(http::serve(hub, streams, self.0.router.lock().clone()));
             }
         };
         tokio::join!(requests, self.0.flows.follow(hub.0, &connection), self.notice_ways(hub, &connection));
         let is_last = {
-            let mut lines = lock(&self.0.lines);
+            let mut lines = self.0.lines.lock();
             let Some(others) = lines.get_mut(&hub) else { return };
             others.retain(|other| other.connection.stable_id() != connection.stable_id());
             let is_last = others.is_empty();
@@ -503,21 +503,6 @@ impl Bridge {
             if now.is_some() && now != last {
                 last = now;
                 _ = self.0.news.send(News::Rerouted(hub));
-            }
-        }
-    }
-
-    async fn notice_moves(self) {
-        let mut address = self.0.endpoint.watch_addr();
-        let closed = self.0.endpoint.closed();
-        tokio::pin!(closed);
-        loop {
-            tokio::select! {
-                Ok(_) = address.updated() => {
-                    _ = self.0.news.send(News::Moved);
-                }
-                _ = &mut closed => return,
-                else => return,
             }
         }
     }

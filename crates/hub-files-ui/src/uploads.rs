@@ -1,6 +1,7 @@
 //! Files on their way to the hub. They keep going whatever page is open.
 
 use std::{
+    fs::FileType,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -14,7 +15,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Entity, ExternalPaths, Global, Hsla, SharedString, Stateful, Window, div, px, relative,
 };
-use hub_app::{Account, Doing, Offer, done_doing, failure, go_to, now_doing, online, seen_by, seen_by_icon};
+use hub_app::{Account, AskHub, Doing, Offer, done_doing, failure, go_to, now_doing, seen_by, seen_by_icon};
 use hub_client::{
     Session,
     protocol::{Audience, Destination, NewFolder},
@@ -86,33 +87,32 @@ impl Uploads {
         self.looking = true;
         self.place = if pictures { photos::PHOTOS.id } else { FILES.id };
         let session = Account::session(cx);
-        let found = online(cx, async move {
-            let mut found = Vec::new();
-            for path in paths {
-                let result = if pictures {
-                    tokio::task::spawn_blocking(move || pictures_in(&path))
-                        .await
-                        .unwrap_or_else(|crashed| Err(crashed.into()))
-                        .map(|paths| {
-                            found.extend(paths.into_iter().map(|path| (path, target)));
-                        })
-                } else {
-                    all_in(&session, path, target, &mut found).await
-                };
-                if let Err(error) = result {
-                    tracing::warn!(%error, "a folder could not be read completely");
+        cx.ask(
+            async move {
+                let mut found = Vec::new();
+                for path in paths {
+                    let result = if pictures {
+                        hub_tasks::spawn_blocking(move || pictures_in(&path))
+                            .await
+                            .unwrap_or_else(|crashed| Err(crashed.into()))
+                            .map(|paths| {
+                                found.extend(paths.into_iter().map(|path| (path, target)));
+                            })
+                    } else {
+                        all_in(&session, path, target, &mut found).await
+                    };
+                    if let Err(error) = result {
+                        tracing::warn!(%error, "a folder could not be read completely");
+                    }
                 }
-            }
-            let mut sized = Vec::new();
-            for (path, target) in found {
-                let size = tokio::fs::metadata(&path).await.map_or(0, |meta| meta.len());
-                sized.push((path, target, size));
-            }
-            sized
-        });
-        cx.spawn(async move |this, cx| {
-            let found = found.await;
-            this.update(cx, |this, cx| {
+                let mut sized = Vec::new();
+                for (path, target) in found {
+                    let size = hub_disk::size(&path).await.unwrap_or_default();
+                    sized.push((path, target, size));
+                }
+                sized
+            },
+            |this, found, cx| {
                 this.looking = false;
                 // What went well before is no longer interesting.
                 if !this.busy() {
@@ -133,8 +133,8 @@ impl Uploads {
                 this.send_more(cx);
                 this.watch(cx);
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }
@@ -204,13 +204,12 @@ impl Uploads {
             item.state = State::Sending;
             let (id, path, target, sent) = (item.id, item.path.clone(), item.target, item.sent.clone());
             let session = Account::session(cx);
-            let answer = online(cx, async move {
-                let progress = |progress: hub_client::Progress| sent.store(progress.sent, Ordering::Relaxed);
-                session.upload(&path, target.space, target.parent, progress).await
-            });
-            cx.spawn(async move |this, cx| {
-                let answer = answer.await;
-                this.update(cx, |this, cx| {
+            cx.ask(
+                async move {
+                    let progress = |progress: hub_client::Progress| sent.store(progress.sent, Ordering::Relaxed);
+                    session.upload(&path, target.space, target.parent, progress).await
+                },
+                move |this, answer, cx| {
                     let state = match answer {
                         Ok(_) => State::Done,
                         Err(error) => State::Failed(failure(&error, cx)),
@@ -220,8 +219,8 @@ impl Uploads {
                     }
                     this.send_more(cx);
                     cx.notify();
-                })
-            })
+                },
+            )
             .detach();
         }
     }
@@ -302,6 +301,12 @@ pub(crate) fn pictures_in(path: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+fn entries_of(folder: &Path) -> std::io::Result<Vec<(PathBuf, FileType)>> {
+    let entries =
+        std::fs::read_dir(folder)?.map(|entry| entry.and_then(|entry| Ok((entry.path(), entry.file_type()?))));
+    entries.collect()
+}
+
 /// Makes the same folders on the hub, and lists the files that go into them.
 pub(crate) async fn all_in(
     session: &Session,
@@ -319,16 +324,14 @@ pub(crate) async fn all_in(
         let folder = NewFolder { space: target.space, parent: target.parent, name, keep_out_of_photos: false };
         let folder = session.create_folder(&folder).await.map_err(std::io::Error::other)?;
         let target = Destination { parent: Some(folder.id), ..target };
-        let mut entries = tokio::fs::read_dir(&path).await?;
-        while let Some(entry) = entries.next_entry().await? {
-            let kind = entry.file_type().await?;
-            if is_hidden(&entry.path()) {
+        for (path, kind) in hub_tasks::spawn_blocking(move || entries_of(&path)).await?? {
+            if is_hidden(&path) {
                 continue;
             }
             if kind.is_dir() {
-                folders.push((entry.path(), target));
+                folders.push((path, target));
             } else if kind.is_file() {
-                found.push((entry.path(), target));
+                found.push((path, target));
             }
         }
     }

@@ -23,6 +23,7 @@ hub-words.workspace = true
 image.workspace = true
 jiff.workspace = true
 mime_guess.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sys-locale.workspace = true
@@ -55,7 +56,6 @@ windows = { workspace = true, features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem",
 ] }
-windows-core.workspace = true
 windows-registry.workspace = true
 
 [lints]

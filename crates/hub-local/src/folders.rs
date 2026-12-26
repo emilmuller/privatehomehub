@@ -9,15 +9,17 @@ use std::{
     fs, io,
     ops::Deref,
     path::{Path, PathBuf},
-    sync::Mutex,
+    time::SystemTime,
 };
 
 use hub_client::protocol::ai::Freedom;
+use jiff::{SignedDuration, Timestamp};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::lock;
+use crate::place::is_in_a_hub;
 
 /// What one account has chosen. Several people may use this computer.
 pub struct Folders {
@@ -29,6 +31,7 @@ pub struct Folders {
     inside: Mutex<HashMap<PathBuf, usize>>,
     /// Where new folders go when nobody says anything else.
     documents: PathBuf,
+    is_the_hub: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -61,6 +64,26 @@ struct Own {
     /// Something in it may come from somewhere else than the conversation.
     #[serde(default)]
     has_others: bool,
+    /// When something last happened there, to the hour. Only the hub itself keeps this, and the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    used: Option<Timestamp>,
+    /// What came from the hub, by the way to it from the folder.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    copies: BTreeMap<String, Copied>,
+}
+
+/// How a copy looked when it came. If it still does, nobody has worked on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Copied {
+    size: u64,
+    changed: SystemTime,
+}
+
+impl Copied {
+    fn at(place: &Path) -> io::Result<Self> {
+        let file = fs::symlink_metadata(place)?;
+        Ok(Self { size: file.len(), changed: file.modified()? })
+    }
 }
 
 /// A folder where the AI may work, for as long as something happens there.
@@ -85,7 +108,7 @@ impl Drop for Inside<'_> {
         if !self.is_own {
             return;
         }
-        let mut inside = lock(&self.folders.inside);
+        let mut inside = self.folders.inside.lock();
         let Some(count) = inside.get_mut(&self.folder) else { return };
         *count -= 1;
         if *count > 0 {
@@ -114,7 +137,18 @@ impl Folders {
     pub fn open(file: PathBuf, account: Uuid) -> Self {
         let text = fs::read_to_string(&file).unwrap_or_default();
         let kept = Mutex::new(serde_json::from_str(&text).unwrap_or_default());
-        Self { file, account, kept, changed: Notify::new(), inside: Mutex::default(), documents: documents() }
+        let (changed, inside) = (Notify::new(), Mutex::default());
+        Self { file, account, kept, changed, inside, documents: documents(), is_the_hub: false }
+    }
+
+    /// The folders of an account on the hub itself. Nobody sits there, and everything else on it belongs to the hub or to
+    /// others. So there are only the folders of conversations, and each one is gone together with its conversation.
+    pub fn on_the_hub(place: &Path, account: Uuid) -> Self {
+        Self { is_the_hub: true, ..Self::open(place.join("folders.json"), account).with_documents(place.to_owned()) }
+    }
+
+    pub(crate) fn is_the_hub(&self) -> bool {
+        self.is_the_hub
     }
 
     /// Makes new folders in another place than where people keep their documents.
@@ -137,19 +171,19 @@ impl Folders {
 
     /// The AI may not work there any more. Nothing happens to the folder itself.
     pub fn forget(&self, folder: &Path) -> io::Result<()> {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         kept.chosen.entry(self.account).or_default().retain(|other| other.folder != folder);
         self.write(&kept)
     }
 
     /// Whether the other devices of this person may choose folders here, and say how freely the AI works in them.
     pub fn is_shared(&self) -> bool {
-        lock(&self.kept).shared.contains(&self.account)
+        self.kept.lock().shared.contains(&self.account)
     }
 
     /// Only for somebody who sits at this computer.
     pub fn share(&self, is_shared: bool) -> io::Result<()> {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         if is_shared {
             kept.shared.insert(self.account)
         } else {
@@ -160,12 +194,12 @@ impl Folders {
 
     /// Whether every conversation can get a folder here, not only those for which the person has chosen one.
     pub fn is_for_every_chat(&self) -> bool {
-        !lock(&self.kept).only_chosen.contains(&self.account)
+        !self.kept.lock().only_chosen.contains(&self.account)
     }
 
     /// Only for somebody who sits at this computer.
     pub fn let_every_chat(&self, work_here: bool) -> io::Result<()> {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         if work_here {
             kept.only_chosen.remove(&self.account)
         } else {
@@ -177,11 +211,18 @@ impl Folders {
     /// Goes into a folder for as long as something happens there. The one of a conversation is made for that if it is not
     /// there.
     pub(crate) fn enter(&self, folder: PathBuf) -> io::Result<Inside<'_>> {
+        // On the hub itself there are only folders that it has made for conversations.
+        if !self.is_the_hub && is_in_a_hub(&folder) {
+            return Err(io::Error::other("This folder belongs to the hub itself"));
+        }
         let is_own = self.is_own(&folder);
         if is_own {
-            let mut inside = lock(&self.inside);
+            let mut inside = self.inside.lock();
             fs::create_dir_all(&folder)?;
             *inside.entry(folder.clone()).or_default() += 1;
+        }
+        if self.is_the_hub {
+            self.is_used(&folder, Timestamp::now());
         }
         Ok(Inside { folders: self, folder, is_own, stays: false })
     }
@@ -193,18 +234,18 @@ impl Folders {
         conversation: Uuid,
         make: impl FnOnce(&HashSet<PathBuf>) -> io::Result<PathBuf>,
     ) -> io::Result<PathBuf> {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         if let Some(own) = kept.own.get(&self.account).and_then(|own| own.get(&conversation)) {
             return Ok(own.place.folder.clone());
         }
         let taken = kept.own.values().flat_map(BTreeMap::values).map(|own| own.place.folder.clone()).collect();
         let folder = {
-            let _nobody_leaves = lock(&self.inside);
+            let _nobody_leaves = self.inside.lock();
             make(&taken)?
         };
         let own = kept.own.entry(self.account).or_default();
         let place = Chosen { folder: folder.clone(), freedom: AT_FIRST };
-        own.insert(conversation, Own { place, has_others: false });
+        own.insert(conversation, Own { place, has_others: false, used: None, copies: BTreeMap::new() });
         self.write(&kept)?;
         Ok(folder)
     }
@@ -221,29 +262,91 @@ impl Folders {
     pub(crate) fn has_others(&self, folder: &Path) {
         let is_new = self.with_own(folder, |own| !std::mem::replace(&mut own.has_others, true));
         if is_new == Some(true)
-            && let Err(error) = self.write(&lock(&self.kept))
+            && let Err(error) = self.write(&self.kept.lock())
         {
             tracing::warn!("What is in a folder of a conversation cannot be written down: {error}");
         }
     }
 
+    fn is_used(&self, folder: &Path, now: Timestamp) {
+        const PRECISELY: SignedDuration = SignedDuration::from_hours(1);
+        let is_known = |own: &mut Own| {
+            let is_known = own.used.is_some_and(|used| now.duration_since(used) < PRECISELY);
+            if !is_known {
+                own.used = Some(now);
+            }
+            is_known
+        };
+        if self.with_own(folder, is_known) == Some(false) {
+            self.keep_copies();
+        }
+    }
+
+    /// The hub has put a copy of something into the folder of a conversation.
+    pub(crate) fn has_copy(&self, folder: &Path, path: &str) {
+        let Ok(copied) = Copied::at(&folder.join(path)) else { return };
+        self.with_own(folder, |own| own.copies.insert(path.to_owned(), copied));
+        self.keep_copies();
+    }
+
+    fn keep_copies(&self) {
+        if let Err(error) = self.write(&self.kept.lock()) {
+            tracing::warn!("Which copies are in the folders of conversations cannot be written down: {error}");
+        }
+    }
+
+    /// Deletes copies in folders where nothing has happened since then. The hub still has what they are copies of, and a
+    /// small one would be full of them at some point.
+    pub(crate) fn delete_copies(&self, unused_since: Timestamp) {
+        let mut kept = self.kept.lock();
+        // Whoever goes into a folder waits until this is over.
+        let inside = self.inside.lock();
+        let own = kept.own.get_mut(&self.account).into_iter().flat_map(BTreeMap::values_mut);
+        let mut are_gone = false;
+        for own in own.filter(|own| !own.copies.is_empty() && own.used.is_none_or(|used| used < unused_since)) {
+            let folder = &own.place.folder;
+            if inside.contains_key(folder) {
+                continue;
+            }
+            own.copies.retain(|path, copied| {
+                let place = folder.join(path);
+                let is_as_it_came = Copied::at(&place).is_ok_and(|now| now == *copied);
+                is_as_it_came
+                    && fs::remove_file(&place)
+                        .inspect_err(|error| tracing::warn!("A copy on the hub cannot be deleted: {error}"))
+                        .is_err()
+            });
+            are_gone = true;
+        }
+        drop(inside);
+        if are_gone && let Err(error) = self.write(&kept) {
+            tracing::warn!("Which copies are left in the folders of conversations cannot be written down: {error}");
+        }
+    }
+
     fn with_own<T>(&self, folder: &Path, act: impl FnOnce(&mut Own) -> T) -> Option<T> {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         kept.own.get_mut(&self.account)?.values_mut().find(|own| own.place.folder == folder).map(act)
     }
 
-    /// The conversation is gone. What it has made stays, but nobody needs an empty folder.
+    /// The conversation is gone. What it has made stays where people can find it, but nobody needs an empty folder.
     pub(crate) fn forget_own(&self, conversation: Uuid) {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         let Some(own) = kept.own.get_mut(&self.account).and_then(|own| own.remove(&conversation)) else { return };
-        let _ = fs::remove_dir(own.place.folder);
+        let folder = own.place.folder;
+        let removed = if self.is_the_hub { fs::remove_dir_all(&folder) } else { fs::remove_dir(&folder) };
+        if let Err(error) = removed.or_else(|error| if folder.exists() { Err(error) } else { Ok(()) })
+            && self.is_the_hub
+        {
+            tracing::error!("What a deleted conversation has made cannot be deleted: {error}");
+        }
         if let Err(error) = self.write(&kept) {
             tracing::warn!("A folder of a conversation cannot be forgotten: {error}");
         }
     }
 
     fn change(&self, folder: &Path, freedom: impl FnOnce(Option<&Chosen>) -> Freedom) -> io::Result<Chosen> {
-        let mut kept = lock(&self.kept);
+        let mut kept = self.kept.lock();
         let mut own = kept.own.get_mut(&self.account).into_iter().flat_map(BTreeMap::values_mut);
         if let Some(own) = own.find(|own| own.place.folder == folder) {
             own.place.freedom = freedom(Some(&own.place));
@@ -275,12 +378,12 @@ impl Folders {
 
     /// The last one that was chosen comes first.
     pub fn mine(&self) -> Vec<Chosen> {
-        lock(&self.kept).chosen.get(&self.account).cloned().unwrap_or_default()
+        self.kept.lock().chosen.get(&self.account).cloned().unwrap_or_default()
     }
 
     /// Every folder where the AI may work, also those of single conversations.
     pub(crate) fn all(&self) -> Vec<PathBuf> {
-        let kept = lock(&self.kept);
+        let kept = self.kept.lock();
         let chosen = kept.chosen.get(&self.account).into_iter().flatten();
         let own = kept.own.get(&self.account).into_iter().flat_map(BTreeMap::values).map(|own| &own.place);
         chosen.chain(own).map(|one| one.folder.clone()).collect()
@@ -291,7 +394,7 @@ impl Folders {
         if let Some(freedom) = self.with_own(folder, |own| own.place.freedom) {
             return Some(freedom);
         }
-        let kept = lock(&self.kept);
+        let kept = self.kept.lock();
         kept.chosen.get(&self.account)?.iter().find(|other| other.folder == folder).map(|one| one.freedom)
     }
 }
@@ -347,5 +450,58 @@ mod tests {
         assert!(folder.exists() && !of(bob).is_own(&folder));
         of(bob).let_every_chat(false).unwrap();
         assert!(!of(bob).is_for_every_chat() && of(Uuid::now_v7()).is_for_every_chat());
+    }
+
+    #[test]
+    fn on_the_hub_everything_goes_with_the_conversation() {
+        let place = tempfile::tempdir().unwrap();
+        let (chat, folder) = (Uuid::now_v7(), place.path().join("Drawing"));
+        let folders = Folders::on_the_hub(place.path(), Uuid::now_v7());
+        folders.own(chat, |_| fs::create_dir(&folder).map(|()| folder.clone())).unwrap();
+        fs::write(folder.join("a.txt"), "a").unwrap();
+        folders.forget_own(Uuid::now_v7());
+        assert!(folder.join("a.txt").exists());
+        folders.forget_own(chat);
+        assert!(!folder.exists() && !folders.is_own(&folder));
+    }
+
+    #[test]
+    fn copies_on_the_hub_go_when_nobody_uses_them() {
+        let place = tempfile::tempdir().unwrap();
+        let (bob, chat, folder) = (Uuid::now_v7(), Uuid::now_v7(), place.path().join("Drawing"));
+        let folders = Folders::on_the_hub(place.path(), bob);
+        folders.own(chat, |_| fs::create_dir(&folder).map(|()| folder.clone())).unwrap();
+        let inside = folders.enter(folder.clone()).unwrap();
+        for name in ["survey.dta", "bills.csv", "sum.txt"] {
+            fs::write(folder.join(name), name).unwrap();
+        }
+        folders.has_copy(&folder, "survey.dta");
+        folders.has_copy(&folder, "bills.csv");
+        // Somebody works on this one.
+        fs::write(folder.join("bills.csv"), "only the ones of June").unwrap();
+        let left = || ["survey.dta", "bills.csv", "sum.txt"].map(|name| folder.join(name).exists());
+        let later = Timestamp::now() + SignedDuration::from_secs(1);
+        folders.delete_copies(later);
+        assert_eq!(left(), [true; 3]);
+        drop(inside);
+        folders.delete_copies(Timestamp::now() - SignedDuration::from_hours(2));
+        assert_eq!(left(), [true; 3]);
+        Folders::on_the_hub(place.path(), bob).delete_copies(later);
+        assert_eq!(left(), [false, true, true]);
+    }
+
+    #[test]
+    fn nobody_gets_into_what_belongs_to_a_hub() {
+        let place = tempfile::tempdir().unwrap();
+        let files = place.path().join("hub/files");
+        fs::create_dir_all(&files).unwrap();
+        let folders = Folders::open(place.path().join("folders.json"), Uuid::now_v7());
+        folders.choose(&files).unwrap();
+        assert!(folders.enter(files.clone()).is_ok());
+        fs::create_dir(place.path().join("hub/secrets")).unwrap();
+        fs::write(place.path().join("hub/secrets/identity"), "secret").unwrap();
+        assert!(folders.enter(files).is_err());
+        assert!(folders.enter(place.path().join("hub")).is_err());
+        assert!(folders.enter(place.path().to_owned()).is_ok());
     }
 }

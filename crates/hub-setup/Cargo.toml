@@ -13,6 +13,7 @@ hub-keeper.workspace = true
 hub-protocol.workspace = true
 hub-release.workspace = true
 hub-service.workspace = true
+parking_lot.workspace = true
 russh.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -5,7 +5,21 @@ use hub_protocol::{
 use reqwest::Method;
 use uuid::Uuid;
 
-use crate::{Error, Session};
+use crate::{Error, PageSignIn, Session};
+
+/// How signing in to a connector goes on.
+pub enum ConnectorPage {
+    /// The page to open in a browser.
+    Open(PageSignIn),
+    /// The service only lets in programs that somebody has registered there.
+    Register {
+        site: String,
+        /// The address to enter there.
+        go_back_to: String,
+        /// Where somebody does that, if the hub knows the page.
+        page: Option<String>,
+    },
+}
 
 /// Servers outside of the home that the assistant of whoever is signed in can use. Follow the topic
 /// [`CONNECTORS`](hub_protocol::connectors::CONNECTORS).

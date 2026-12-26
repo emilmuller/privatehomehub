@@ -10,11 +10,11 @@ use futures::{
 };
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
 use hub_protocol::{
-    AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces,
-    FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName, NewInvite,
-    NewPerson, NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown,
-    ProblemCode, RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself,
-    WallPhoto, emergency::EMERGENCY_HEADER, weather::Forecast,
+    AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, ChooseRelay, CodeFinish, CodeStart, CodeStarted, Device,
+    FindPlaces, FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName,
+    NewInvite, NewPerson, NewRelay, NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place,
+    PlaceShown, ProblemCode, RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn,
+    StartByItself, WallPhoto, emergency::EMERGENCY_HEADER, weather::Forecast,
 };
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response};
@@ -325,6 +325,18 @@ impl Session {
     /// Only for administrators.
     pub async fn set_from_anywhere(&self, who: FromAnywhere) -> Result<(), Error> {
         self.send(Method::PUT, "/hub/away", |request| request.json(&who)).await.map(drop)
+    }
+
+    /// How to set up a relay of one's own. Only for administrators.
+    pub async fn new_relay(&self) -> Result<NewRelay, Error> {
+        self.get("/hub/relay").await
+    }
+
+    /// Has the hub use the relay at this address, or the public ones without any. It looks first whether that responds.
+    /// Only for administrators.
+    pub async fn choose_relay(&self, address: Option<String>) -> Result<(), Error> {
+        let choice = ChooseRelay { address };
+        self.send(Method::PUT, "/hub/relay", |request| request.json(&choice)).await.map(drop)
     }
 
     pub fn hub(&self) -> &Hub {

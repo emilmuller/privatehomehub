@@ -15,8 +15,8 @@ use gpui_kit::{
 };
 use hub_accounts_ui::{service_tile, service_tiles};
 use hub_app::{
-    Account, HomeAssistant, Loaded, can_undo, failure, gone, keep_in, on_change, online, online_aside, tint::Tint,
-    words::many,
+    Account, AskHub, HomeAssistant, Loaded, can_undo, failure, gone, keep_in, on_change, online, online_aside,
+    tint::Tint, words::many,
 };
 use hub_client::{
     Error, Session,
@@ -445,6 +445,11 @@ impl MailPage {
         cx.notify();
     }
 
+    /// Whether nothing is open or chosen.
+    fn is_at_rest(&self) -> bool {
+        self.open.is_none() && self.writing.is_none() && self.waiting.is_none() && self.chosen.is_empty()
+    }
+
     /// Lets go of what is open, with what somebody was writing in it.
     fn leave(&mut self, cx: &mut Context<Self>) {
         if let Some(open) = self.open.take() {
@@ -685,21 +690,21 @@ impl MailPage {
         let new = NewDraft { mailbox: self.mailbox, begins: None };
         let (files, words) = (email.files.clone(), email);
         let session = Account::session(cx);
-        let answer = online(cx, async move {
-            let draft = session.begin_mail(&new).await?;
-            if words.is_empty() {
-                return Ok(draft);
-            }
-            let content = words.into_content(draft.content);
-            session.change_mail_draft(draft.id, &content).await
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| match answer {
+        cx.ask_in(
+            window,
+            async move {
+                let draft = session.begin_mail(&new).await?;
+                if words.is_empty() {
+                    return Ok(draft);
+                }
+                let content = words.into_content(draft.content);
+                session.change_mail_draft(draft.id, &content).await
+            },
+            |this, answer, window, cx| match answer {
                 Ok(draft) => {
                     this.write(draft, true, window, cx);
                     if let Some(writing) = this.writing.clone().filter(|_| !files.is_empty()) {
-                        writing.update(cx, |writing, cx| writing.add_files(files, window, cx));
+                        writing.update(cx, |writing, cx| writing.add_files(files, cx));
                     }
                     this.begin_typing(window, cx);
                 }
@@ -707,8 +712,8 @@ impl MailPage {
                     this.trouble = Some(failure(&error, cx));
                     cx.notify();
                 }
-            })
-        })
+            },
+        )
         .detach();
     }
 
@@ -796,9 +801,7 @@ impl MailPage {
 
     /// The tools of what is open.
     fn toolbar(&self, is_alone: bool, cx: &mut Context<Self>) -> Toolbar {
-        let back = || {
-            Button::icon_only("back-to-list", Icon::Back, "Back").on_click(cx.listener(|this, _, _, cx| this.close(cx)))
-        };
+        let back = || Button::back("back-to-list").on_click(cx.listener(|this, _, _, cx| this.close(cx)));
         let toolbar = match &self.writing {
             Some(_) if self.here == Here::Drafts => Toolbar::new("Draft").inner(),
             Some(_) => Toolbar::new("New email").inner(),

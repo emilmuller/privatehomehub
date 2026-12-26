@@ -7,11 +7,14 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+tokio = { version = "1.55.0", features = ["macros", "sync"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 hub-audio.workspace = true
 hub-media.workspace = true
 hub-sound.workspace = true
 hub-soundtrack.workspace = true
-tokio.workspace = true
+parking_lot.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]

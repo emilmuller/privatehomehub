@@ -24,17 +24,14 @@ use windows::{
             CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, HDC, SelectObject,
         },
         System::{
-            Com::{
-                CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, SAFEARRAY,
-            },
+            Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize},
             LibraryLoader::GetModuleHandleW,
             Variant::VARIANT,
         },
         UI::{
             Accessibility::{
-                CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationStructureChangedEventHandler,
-                IUIAutomationStructureChangedEventHandler_Impl, StructureChangeType, TreeScope_Descendants,
-                TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId,
+                CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
+                UIA_ButtonControlTypeId, UIA_ControlTypePropertyId,
             },
             Controls::WM_MOUSELEAVE,
             HiDpi::GetDpiForWindow,
@@ -42,7 +39,7 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::{BOOL, HSTRING, PCWSTR, Ref, Result, implement, w},
+    core::{BOOL, HSTRING, PCWSTR, Result, w},
 };
 
 use super::{FieldDeed, FieldLook, HEIGHT, IconPlace, Looks, Room, find_room, picture, still_icon};
@@ -64,7 +61,7 @@ const LIGHTS: f32 = 110.;
 /// For the one that looks for room.
 enum Told {
     Look(FieldLook),
-    /// A window has opened, closed, or come to the front, or something new is on the taskbar.
+    /// A window has opened, closed, or come to the front, so the taskbar may have changed.
     Changed,
     /// A window has another title.
     Renamed,
@@ -129,24 +126,14 @@ impl Field {
         let (tell, told) = channel();
         let (order, orders) = channel();
         let (ready, owner) = channel();
-        let (tell_of_changes, tell_of_buttons) = (tell.clone(), tell.clone());
+        let tell_of_changes = tell.clone();
         let windows = thread::Builder::new().name("taskbar field".into()).spawn(move || {
             run(Here::new(orders, tell_of_changes, menu, does), &ready);
         });
         windows.inspect_err(|error| tracing::warn!(%error, "there is no field on the taskbar")).ok()?;
         let owner = owner.recv().ok()?;
         let looks = thread::Builder::new().name("taskbar room".into()).spawn(move || {
-            let finder = Finder {
-                look,
-                painter,
-                orders: order,
-                tell: tell_of_buttons,
-                owner,
-                before: None,
-                drawn: None,
-                hears: 0,
-            };
-            finder.run(&told);
+            Finder { look, painter, orders: order, owner, before: None, drawn: None }.run(&told);
         });
         looks.inspect_err(|error| tracing::warn!(%error, "there is no field on the taskbar")).ok()?;
         Some(Self(tell))
@@ -169,32 +156,11 @@ struct Finder {
     look: FieldLook,
     painter: SvgRenderer,
     orders: Sender<Order>,
-    /// For what the taskbar says about itself.
-    tell: Sender<Told>,
     /// The window that hears of new orders.
     owner: isize,
     before: Option<Room>,
     /// What the pictures that are there were made of.
     drawn: Option<Drawn>,
-    /// The taskbar that it listens to. Explorer makes a new one when it starts again.
-    hears: isize,
-}
-
-/// Hears when a button comes to the taskbar or leaves it. Not every window says that it opens, and icons beside the clock
-/// come without one.
-#[implement(IUIAutomationStructureChangedEventHandler)]
-struct Ear(Sender<Told>);
-
-impl IUIAutomationStructureChangedEventHandler_Impl for Ear_Impl {
-    fn HandleStructureChangedEvent(
-        &self,
-        _: Ref<IUIAutomationElement>,
-        _: StructureChangeType,
-        _: *const SAFEARRAY,
-    ) -> Result<()> {
-        let _ = self.0.send(Told::Changed);
-        Ok(())
-    }
 }
 
 #[derive(PartialEq)]
@@ -223,8 +189,6 @@ impl Finder {
         match eyes {
             Ok(eyes) => {
                 self.look_after(told, &eyes);
-                // SAFETY: only ours, and nobody waits for them any more.
-                let _ = unsafe { eyes.RemoveAllEventHandlers() };
                 drop(eyes);
             }
             Err(error) => tracing::warn!(%error, "the field cannot see what is on the taskbar"),
@@ -257,27 +221,8 @@ impl Finder {
         }
     }
 
-    fn listen(&mut self, taskbar: isize, eyes: &IUIAutomation) {
-        if self.hears == taskbar {
-            return;
-        }
-        self.hears = taskbar;
-        // SAFETY: the taskbar is asked for itself, and COM keeps the ear for as long as somebody may tell it something.
-        let done = unsafe {
-            // What it said about the one before is over.
-            let _ = eyes.RemoveAllEventHandlers();
-            let ear: IUIAutomationStructureChangedEventHandler = Ear(self.tell.clone()).into();
-            eyes.ElementFromHandle(window(taskbar))
-                .and_then(|whole| eyes.AddStructureChangedEventHandler(&whole, TreeScope_Subtree, None, &ear))
-        };
-        if let Err(error) = done {
-            tracing::debug!(%error, "the taskbar does not say when it changes");
-        }
-    }
-
     fn see(&mut self, eyes: &IUIAutomation) {
         let found = taskbar().and_then(|taskbar| {
-            self.listen(taskbar.window, eyes);
             let taken = taken(&taskbar, eyes)
                 .inspect_err(|error| tracing::debug!(%error, "the taskbar does not say what is on it"))
                 .ok()?;

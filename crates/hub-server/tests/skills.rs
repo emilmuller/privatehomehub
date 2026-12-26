@@ -7,7 +7,7 @@ use hub_client::{
     Session,
     protocol::{
         Audience, ProblemCode,
-        skills::{AddSkills, AddedSkill, Adding, Package},
+        skills::{AddSkills, AddedSkill, Adding, INCLUDED, Package},
         wiki::{AppliesTo, WikiPage},
     },
 };
@@ -53,6 +53,17 @@ async fn a_skill_becomes_a_page_and_stays_up_to_date() {
     assert_eq!((updated.page, updated.how), (added.page, Adding::Updated));
     let page = emil.wiki_page(Audience::Private, added.page).await.unwrap();
     assert_eq!((page.lines.len(), texts(&page)[2]), (3, "3. Sign it."));
+
+    // What comes with the hub is offered first, and becomes a page like the others.
+    let lead = emil.look_for_skills("").await.unwrap().leads.remove(0);
+    assert_eq!((&*lead.name, lead.link.starts_with(INCLUDED)), ("Orchestrator", true));
+    for how in [Adding::New, Adding::Same] {
+        let package = emil.look_for_skills(&lead.link).await.unwrap().package.unwrap();
+        let [added] = add(&emil, &package, Audience::Home).await.try_into().unwrap();
+        assert_eq!(added.how, how);
+        let page = anna.wiki_page(Audience::Home, added.page).await.unwrap();
+        assert_eq!((&page.card.about, page.origin.unwrap().from), (&lead.about, lead.link.clone()));
+    }
 
     // Something else with the same name gets a page of its own. A CLAUDE.md always applies.
     let other = open(&emil, "other.md", &LETTERS.replace("the date", "your name")).await;

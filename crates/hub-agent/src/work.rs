@@ -15,7 +15,7 @@ use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
     Absence, AiEvent, AiUse, Answer, Computer, Conversation, ConversationKind, ConversationState, Effects, Instead,
     LIMIT_REACHED, Made, RunsOn, STOPPED, WaitsFor,
-    computers::{ComputerCall, ComputerEvent, ComputerResult},
+    computers::{ComputerCall, ComputerEvent, ComputerResult, THE_HUB},
     record::Record,
     signed_out_of,
 };
@@ -26,7 +26,6 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::{
-    account::lock,
     account::{Account, WorksFor},
     answer::Composer,
     backs::Back,
@@ -420,23 +419,23 @@ impl Thread {
         };
         // In a chat others see what it thinks about, and nobody can open its thoughts.
         let request = seen.request(job, &conversation, account.chat().is_some());
-        let draft = std::sync::Mutex::new(String::new());
+        let draft = parking_lot::Mutex::new(String::new());
         let is_calling = std::sync::atomic::AtomicBool::new(false);
         // How much it has written so far, or thought, once it has begun.
-        let output = std::sync::Mutex::new(None);
+        let output = parking_lot::Mutex::new(None);
         let mut words = None;
         let on_piece = |piece| {
             let long = match &piece {
                 Piece::Thinking(text) | Piece::Text(text) | Piece::Input(text) => context::tokens(text) as u64,
                 Piece::Call(_) | Piece::Web(_) => 0,
             };
-            *lock(&output).get_or_insert_default() += long;
+            *output.lock().get_or_insert_default() += long;
             match piece {
                 Piece::Thinking(text) => {
                     account.think(id, text);
                 }
                 Piece::Text(text) => {
-                    lock(&draft).push_str(&text);
+                    draft.lock().push_str(&text);
                     account.write(id, text);
                 }
                 Piece::Call(name) => {
@@ -477,7 +476,7 @@ impl Thread {
                 }
             }
         };
-        let written = std::mem::take(&mut *lock(&draft));
+        let written = std::mem::take(&mut *draft.lock());
         match answer {
             Some(Ok(mut reply)) => {
                 tell_apart(self.path(), &mut reply);
@@ -490,7 +489,7 @@ impl Thread {
             }
             None => {
                 // The provider wants to be paid for what it has done until now.
-                let output = lock(&output).take();
+                let output = output.lock().take();
                 let usage = output.map(|output| Usage { output, ..spending::asked(&request) });
                 let made = usage.map(made);
                 if let Some(made) = &made {
@@ -849,7 +848,7 @@ impl Thread {
 
     fn cancel(&self, call: &StoredCall) {
         // A server that waits for an answer hears that there is none.
-        lock(&self.account.open_calls).remove(&call.id);
+        self.account.open_calls.lock().remove(&call.id);
         if let Some(WaitsFor::Computer { device_id, .. }) = call.waits_for {
             self.account.tell_computer(device_id, &ComputerEvent::Cancel { id: call.id });
         }
@@ -899,7 +898,7 @@ impl Thread {
     /// somebody has undone it is another one.
     fn deed(&mut self, run: &Run) -> Uuid {
         let deed = self.shift.deed.unwrap_or(run.id);
-        let is_undone = lock(&self.account.hub.undone).contains(&deed);
+        let is_undone = self.account.hub.undone.lock().contains(&deed);
         let deed = if is_undone { Uuid::now_v7() } else { deed };
         self.shift.deed = Some(deed);
         deed
@@ -1052,8 +1051,9 @@ impl Thread {
         {
             return Ok(false);
         }
+        let works_on_the_hub = tools::ON_THE_HUB.contains(&&*call.call.name);
         let why = match tools::wanted_computer(work, &call.call.input).await {
-            Ok(on) => match self.account.give_folder(&work.talk, on).await {
+            Ok(on) => match self.account.give_folder_for(&work.talk, on, works_on_the_hub).await {
                 Ok(_) => return Ok(true),
                 Err(why) => why.to_string(),
             },
@@ -1161,7 +1161,7 @@ impl Thread {
             (CallState::Waiting, Some(waits_for), answer) => {
                 let answer = answer.clone().and_then(|answer| serde_json::from_value::<Answer>(answer).ok());
                 match (waits_for, answer) {
-                    (WaitsFor::Computer { .. }, _) => {
+                    (WaitsFor::Computer { device_id, .. }, _) => {
                         if speaks_up && call.answer.is_none() {
                             self.cancel(call);
                             Err(Failure("The person wrote something before their computer did this.".into()))
@@ -1169,7 +1169,8 @@ impl Thread {
                             let result = call.answer.clone().unwrap_or_default();
                             let result: ComputerResult = serde_json::from_value(result)?;
                             // Files on somebody's own computer are as private as it gets, unless the AI has made them here.
-                            if !result.is_all_own {
+                            // On the hub, only the AI puts anything there, and what that is was marked then.
+                            if !result.is_all_own && *device_id != THE_HUB {
                                 work.mark(Secrecy::Own).await?;
                             }
                             (pictures, changes, rules) = (result.pictures, result.changes, result.rules);
@@ -1515,7 +1516,7 @@ impl Thread {
         let kept = match waits.then {
             Some(Then::Kept(kept)) => Some(kept),
             Some(Then::Open(open)) => {
-                lock(&self.account.open_calls).insert(call.id, open);
+                self.account.open_calls.lock().insert(call.id, open);
                 None
             }
             None => None,
@@ -1535,7 +1536,7 @@ impl Thread {
         answer: Option<Answer>,
         record: &mut Record,
     ) -> Result<Option<std::result::Result<String, Failure>>> {
-        let open = lock(&self.account.open_calls).remove(&call.id).map(Then::Open);
+        let open = self.account.open_calls.lock().remove(&call.id).map(Then::Open);
         let then = match open {
             Some(open) => Some(open),
             None => self.account.books.goes_on_with(call.id).await?.map(Then::Kept),

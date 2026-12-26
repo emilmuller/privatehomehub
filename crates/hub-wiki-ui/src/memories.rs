@@ -9,14 +9,14 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    AccessChip, Account, Loaded, ToShare, audiences, every_minute, failure, on_change, online, seen_by_means,
+    AccessChip, Account, AskHub, Loaded, ToShare, audiences, every_minute, failure, on_change, seen_by_means,
     seen_by_option, share, visible_to, words::shortened,
 };
 use hub_client::protocol::{
     Audience,
     homes::WIKI,
     search::Named,
-    wiki::{NewWikiMemo, WikiMemo},
+    wiki::{NewWikiMemo, SaidIn, WikiMemo},
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, Icon, Kind, LineAbove, Notice, PAGE_EDGE, Picked, Scrolls,
@@ -26,7 +26,7 @@ use hub_views::wiki::{memory, quote};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::source::said;
+use crate::source::{icon_of_place, said};
 
 /// What the hub sends at once.
 const AT_ONCE: usize = 50;
@@ -95,16 +95,15 @@ impl Memories {
     fn load(&mut self, before: Option<Uuid>, cx: &mut Context<Self>) {
         self.is_loading = true;
         let (session, which) = (Account::session(cx), self.which);
-        let answer = online(cx, async move {
-            match which {
-                Which::All => session.wiki_memos(None, before).await,
-                Which::Shared => session.shared_wiki_memos(before).await,
-                Which::Of(of) => session.wiki_memos(of, before).await,
-            }
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                match which {
+                    Which::All => session.wiki_memos(None, before).await,
+                    Which::Shared => session.shared_wiki_memos(before).await,
+                    Which::Of(of) => session.wiki_memos(of, before).await,
+                }
+            },
+            move |this, answer, cx| {
                 if this.which != which {
                     return;
                 }
@@ -133,8 +132,8 @@ impl Memories {
                     this.load(memos.last().map(|last| last.id), cx);
                 }
                 cx.notify();
-            });
-        })
+            },
+        )
         .detach();
     }
 
@@ -153,13 +152,9 @@ impl Memories {
         }
         self.new.update(cx, |new, cx| new.set_value("", window, cx));
         let (session, memo) = (Account::session(cx), NewWikiMemo { of: self.new_of, text });
-        let answer = online(cx, async move { session.add_wiki_memo(&memo).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(async move { session.add_wiki_memo(&memo).await }, |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
     }
@@ -167,21 +162,17 @@ impl Memories {
     fn remove(&mut self, of: Audience, id: Uuid, cx: &mut Context<Self>) {
         self.gone.insert(id);
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.forget_wiki_memo(of, id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.gone.remove(&id);
-                match answer {
-                    Ok(()) => {
-                        if let Loaded::Ready(memos) = &mut this.memos {
-                            memos.retain(|memo| memo.id != id);
-                        }
+        cx.ask(async move { session.forget_wiki_memo(of, id).await }, move |this, answer, cx| {
+            this.gone.remove(&id);
+            match answer {
+                Ok(()) => {
+                    if let Loaded::Ready(memos) = &mut this.memos {
+                        memos.retain(|memo| memo.id != id);
                     }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -192,8 +183,9 @@ impl Memories {
         let c = &style.colors;
         let (id, of) = (memo.id, memo.of);
         let about = memory(memo, &ZonedDateTime::now(), region());
-        let origin = memo.talk.and_then(|talk| said(talk, memo.message, memo.is_chat, cx)).map(|go| {
-            Button::icon_only(("origin", id.as_u64_pair().1), Icon::Comment, "Open chat")
+        let origin = memo.talk.and_then(|talk| said(talk, memo.message, memo.said_in, cx)).map(|go| {
+            let opens = if memo.said_in == SaidIn::Post { "Open post" } else { "Open chat" };
+            Button::icon_only(("origin", id.as_u64_pair().1), icon_of_place(memo.said_in), opens)
                 .on_click(move |_, window, cx| go(window, cx))
         });
         let share = (memo.said_by == Some(cx.global::<Account>().me.user_id)).then(|| {

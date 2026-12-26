@@ -5,7 +5,8 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{
-    AccessChip, Account, Connected, Fact, IsFor, Loaded, Meant, ToConnect, failure, icon_on_plate, online,
+    AccessChip, Account, AskHub, Connected, Fact, IsFor, Loaded, Meant, ToConnect, failure, icon_of_model,
+    icon_on_plate,
     words::{ago, capital},
 };
 use hub_client::protocol::{
@@ -19,7 +20,7 @@ use hub_ui::{
 use hub_views::{models::where_it_runs, search::is_address};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, model::icon, take_over};
+use crate::{assistant::Assistant, take_over};
 
 pub struct Websites {
     all: Loaded<Vec<Website>>,
@@ -51,16 +52,12 @@ impl Websites {
         }
         self.trouble = None;
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.forget_website(id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if let Err(error) = answer {
-                    this.trouble = Some(failure(&error, cx));
-                    this.load(cx);
-                }
-                cx.notify();
-            })
+        cx.ask(async move { ai.forget_website(id).await }, |this, answer, cx| {
+            if let Err(error) = answer {
+                this.trouble = Some(failure(&error, cx));
+                this.load(cx);
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -162,16 +159,12 @@ impl Options {
 
     fn change(&mut self, change: ChangeWebsite, cx: &mut Context<Self>) {
         let (ai, id) = (Account::session(cx).ai(), self.website.id);
-        let answer = online(cx, async move { ai.change_website(id, &change).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(website) => (this.website, this.trouble) = (website, None),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { ai.change_website(id, &change).await }, |this, answer, cx| {
+            match answer {
+                Ok(website) => (this.website, this.trouble) = (website, None),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -212,8 +205,10 @@ impl Options {
         let status = listening.read(cx).status()?;
         let usual = status.models.iter().find(|one| Some(&one.name) == status.model.as_ref());
         let default = Picked::from("Default").note(usual.map_or(String::new(), |one| one.name.clone()));
-        let models =
-            status.models.iter().map(|one| Picked::from(one.name.clone()).icon(icon(one)).note(where_it_runs(one)));
+        let models = status
+            .models
+            .iter()
+            .map(|one| Picked::from(one.name.clone()).icon(icon_of_model(one)).note(where_it_runs(one)));
         let options: Vec<Picked> = std::iter::once(default).chain(models).collect();
         let names: Vec<String> = status.models.iter().map(|one| one.name.clone()).collect();
         let reader = self.website.reader.as_ref();

@@ -69,7 +69,7 @@ mod posts;
 mod road;
 mod screens;
 mod session;
-#[cfg(not(target_family = "wasm"))]
+#[cfg_attr(target_family = "wasm", path = "sign_in_in_browser.rs")]
 mod sign_in;
 mod skills;
 mod sources;
@@ -87,8 +87,7 @@ pub use calendar::Birthday;
 pub use chat_files::SentFile;
 pub use chats::{Chats, HubPost};
 pub use computers::{Arriving, Choosing, SavedWorker, Wanted, Worker};
-#[cfg(not(target_family = "wasm"))]
-pub use connector_sign_in::ConnectorPage;
+pub use connectors::ConnectorPage;
 #[cfg(not(target_family = "wasm"))]
 pub use disk::fingerprint;
 pub use error::Error;
@@ -107,9 +106,9 @@ pub use nearby::{Sighting, nearby};
 pub use news::{Contact, Loaded, News, turns};
 pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use on_map::EventsThere;
+pub use passkeys::passkey_for_website;
 pub use phone::{Phone, now, time_zone};
 pub use session::{SavedSession, Session};
-#[cfg(not(target_family = "wasm"))]
 pub use sign_in::PageSignIn;
 pub use talk::{Topic, Topics};
 #[cfg(not(target_family = "wasm"))]

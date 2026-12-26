@@ -6,7 +6,7 @@
 //! time is one line a day for each home, with everything that went there. Whoever cannot see a thing does not read about
 //! it here either: a line is written where the thing itself is.
 
-use std::{collections::HashMap, sync::PoisonError};
+use std::collections::HashMap;
 
 use hub_home::{Doer, Entry};
 use hub_protocol::{
@@ -152,7 +152,7 @@ impl Homes {
             Gave::ItsState => (Uuid::nil(), now.hour()),
             Gave::File(file, _) => (file, 0),
         };
-        let mut today = self.0.today.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut today = self.0.today.lock();
         if today.day != now.date() {
             *today = Today { day: now.date(), ..Today::default() };
         }

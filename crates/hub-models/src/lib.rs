@@ -2,12 +2,13 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use aws_lc_rs::digest;
 use futures::StreamExt;
+use parking_lot::Mutex;
 use tokio::io::AsyncWriteExt;
 
 #[derive(Debug, thiserror::Error)]
@@ -98,7 +99,7 @@ impl<T> Default for Loaded<T> {
 
 impl<T> Loaded<T> {
     pub fn get<E>(&self, load: impl FnOnce() -> Result<T, E>) -> Result<Arc<T>, E> {
-        let mut loaded = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut loaded = self.0.lock();
         let value = match loaded.take() {
             Some((value, _)) => value,
             None => Arc::new(load()?),
@@ -109,7 +110,7 @@ impl<T> Loaded<T> {
 
     /// Lets go of it if nobody has asked for it for this long.
     pub fn release(&self, unused: Duration) {
-        let mut loaded = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut loaded = self.0.lock();
         if loaded.as_ref().is_some_and(|(_, used)| used.elapsed() >= unused) {
             *loaded = None;
         }

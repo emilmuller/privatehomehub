@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     path::Path,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
@@ -38,6 +38,7 @@ use hub_client::{
 use hub_pretend_mail::{PretendMail, Skills};
 use hub_server::Hub;
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
+use parking_lot::Mutex;
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -205,7 +206,8 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
 
 /// What nobody can share with a group from the start, such as their mail.
 async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
-    let address = format!("{}@post.example", who.name.to_lowercase());
+    // Nobody else gets to know that they have this mailbox.
+    let address = format!("{word}@post.example");
     mail.add_mailbox(&address, "abcd efgh");
     let sent = Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
     mail.deliver(
@@ -797,6 +799,8 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/features/{id}/issue", &[], r#"{"title":"mine","body":"mine"}"#),
     // Chats between people. The hub cannot read what is said there, and keeps others out all the same.
     ("POST", "/chats/{id}/call", &[], r#"{"call":"$id","video":false,"part":"AAAAAAAAAAAAAAAAAAAAAA","terms":{}}"#),
+    ("PUT", "/chats/{id}/ai/model", &[], r#"{"model":null}"#),
+    ("PUT", "/chats/{id}/ai/effort", &[], r#"{"effort":"low"}"#),
     ("POST", "/chats/{id}/letters", &[], r#"{"id":"$id","epoch":0,"data":"AAAA"}"#),
     ("POST", "/chats/{id}/read", &[], r#"{"number":1}"#),
     ("POST", "/chats/{id}/signals", &[], r#"{"epoch":0,"about":null,"data":"AAAA"}"#),
@@ -1353,7 +1357,7 @@ impl Lived {
             tokio::time::sleep(Duration::from_secs(1)).await;
             for (name, (topics, listening)) in heard {
                 // The hub says for everyone that it works on something, but not on what.
-                let mut topics = topics.lock().unwrap().clone();
+                let mut topics = topics.lock().clone();
                 topics.retain(|topic| !["activity", "notices"].contains(&topic.as_str()));
                 if !topics.is_empty() {
                     found.push(format!("{name} hears of {topics:?} while {} saves private things", who.name));
@@ -1438,6 +1442,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/ai/sees",
     "/ai/settings",
     "/ai/uses",
+    "/ai/uses/home",
     "/ai/websites",
     "/assistant/name",
     "/customizations",
@@ -1643,7 +1648,7 @@ async fn nobody_gets_at_it_in_another_way() {
     lies_around("On the computer of the hub", hub.folder.path(), &[SAID]);
     assert!(!plain_in(hub.folder.path(), WORDS[0]).is_empty(), "the page about privacy says something else");
     // Whoever the assistant works for, a model never gets to see what is private to two people at once.
-    for request in asked.lock().unwrap().iter() {
+    for request in asked.lock().iter() {
         let words: Vec<&str> = WORDS.iter().copied().filter(|word| says(request, word)).collect();
         let is_somebody = people.iter().any(|who| words.iter().all(|word| who.words.contains(word)));
         if !is_somebody || says(request, SAID) {
@@ -1664,9 +1669,9 @@ fn nothing_was(found: Vec<String>) {
 /// Waits until nobody has heard of anything for a while.
 async fn until_quiet<'a>(all: impl Iterator<Item = &'a Arc<Mutex<BTreeSet<String>>>> + Clone) {
     for _ in 0..30 {
-        all.clone().for_each(|topics| topics.lock().unwrap().clear());
+        all.clone().for_each(|topics| topics.lock().clear());
         tokio::time::sleep(Duration::from_secs(3)).await;
-        if all.clone().all(|topics| topics.lock().unwrap().is_empty()) {
+        if all.clone().all(|topics| topics.lock().is_empty()) {
             return;
         }
     }
@@ -1681,7 +1686,7 @@ fn listens(session: &Session) -> (Arc<Mutex<BTreeSet<String>>>, tokio::task::Joi
         let topics = topics.clone();
         async move {
             while let Some(changed) = changes.next().await {
-                topics.lock().unwrap().extend(changed.topics.unwrap_or_else(|| vec!["everything".into()]));
+                topics.lock().extend(changed.topics.unwrap_or_else(|| vec!["everything".into()]));
             }
         }
     });

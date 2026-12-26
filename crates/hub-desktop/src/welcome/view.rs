@@ -6,11 +6,13 @@ use gpui_kit::{
     Animation, AnimationExt, AnyElement, Context, Div, Entity, FontWeight, Pixels, SharedString, Window, div, px,
     relative,
 };
+use hub_app::passkeys;
 use hub_client::{
     Error, Hub,
     here::Start,
     protocol::{LinkDetails, LinkPurpose},
 };
+use hub_pages_ui::hub_details;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, Scrolls,
     StyledText, TitleBar, Tone, by_night, logo, motion::Appears, progress_ring, pt, sheet, smooth, switch,
@@ -22,8 +24,6 @@ use super::{Ask, Step, Strength, Welcome};
 use crate::{
     NAME,
     code::ChooseCode,
-    hub_details::hub_details,
-    passkeys,
     remember::{Known, Person, WayIn, about_way_in, choose_way_in},
 };
 
@@ -44,7 +44,7 @@ impl Welcome {
         let can_go_back = !self.before.is_empty() && !matches!(self.step, Step::Making(_));
         let back = (can_go_back && !self.busy).then(|| {
             div().absolute().top(px(14.)).left(px(14.)).child(
-                Button::icon_only("back", Icon::Back, "Back")
+                Button::back("back")
                     .kind(Kind::Subtle)
                     .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
             )

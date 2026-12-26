@@ -4,7 +4,8 @@ use gpui_kit::SharedString;
 use hub_client::Error;
 use hub_ui::region;
 pub use hub_words::{
-    and, capital, count, day_name, dollars, due, length, listed, listed_in_short, many, playback_time, shortened, size,
+    and, capital, count, day_name, dollars, due, length, listed, listed_in_short, many, playback_time, sentence,
+    shortened, size,
 };
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
@@ -20,6 +21,12 @@ pub fn ago(moment: Timestamp) -> String {
 /// The same for something that stays on the screen, where “a minute ago” would soon be wrong.
 pub fn at(moment: Timestamp) -> String {
     region().at(moment, &ZonedDateTime::now())
+}
+
+/// The same at the start of a line, with the day in words: `Today at 14:05`, or `Tuesday 4 March at 14:05`.
+pub fn when(moment: Timestamp) -> String {
+    let (then, now) = (TimeZone::system().to_datetime(moment), ZonedDateTime::now());
+    format!("{} at {}", day_name(then.date(), now.date()), region().time(then.time()))
 }
 
 /// The same as short as it can be, for lists.

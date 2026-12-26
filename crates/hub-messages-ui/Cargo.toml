@@ -8,26 +8,31 @@ publish.workspace = true
 
 [dependencies]
 bytes.workspace = true
-dirs.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
-hub-calls-ui.workspace = true
 hub-chat-ui.workspace = true
 hub-client.workspace = true
+hub-disk.workspace = true
 hub-emoji.workspace = true
 hub-files-ui.workspace = true
 hub-map-ui.workspace = true
 hub-position.workspace = true
+hub-tasks.workspace = true
 hub-ui.workspace = true
+hub-viewer-ui.workspace = true
 hub-views.workspace = true
 hub-words.workspace = true
 image.workspace = true
 jiff.workspace = true
+tempfile.workspace = true
 thumbhash.workspace = true
-tokio.workspace = true
+tokio = { version = "1.55.0", features = ["macros", "sync"] }
 tracing.workspace = true
 uuid.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+hub-calls-ui.workspace = true
 
 [lints]
 workspace = true

@@ -1,9 +1,6 @@
 //! One program and its view.
 
-use std::{
-    sync::{Arc, PoisonError, RwLock},
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -13,16 +10,19 @@ use gpui_kit::{
     SharedString, Subscription, Task, WeakEntity, Window, canvas, div, img, point, px,
 };
 use hub_app::{Account, online, own_folder};
-use hub_browser::{BrowserError, Held, MouseButton as Pressed, Press, Sealed, Size, in_browsers};
 use hub_client::protocol::screens::{Act, OnDevice, ShowProgram};
 use hub_sealed::{Begin, Said, Tell, Theme, Under, addresses};
+use hub_tasks::Instant;
 use hub_ui::{ActiveStyle, Button, Icon, OnGlass, Style, StyledText, glass, motion::Appears, progress_ring};
 use hub_words::shortened;
+use parking_lot::RwLock;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
-    engine::{self, Bring, Started, Wanted},
+    engine::{
+        self, Bring, BrowserError, Held, MouseButton as Pressed, Press, Sealed, Size, Started, Wanted, in_browsers,
+    },
     large,
     pointer::{cursor, takes_wheel},
     running::Running,
@@ -216,7 +216,7 @@ impl Runner {
             || names(&self.piece) != names(piece);
         let has_other_data = self.piece.data != piece.data || self.piece.files != piece.files;
         self.piece = piece.clone();
-        self.files.write().unwrap_or_else(PoisonError::into_inner).clone_from(&piece.files);
+        self.files.write().clone_from(&piece.files);
         if is_other {
             self.begin_again(cx);
         } else if has_other_data && let Some(sealed) = &self.sealed {
@@ -305,7 +305,7 @@ impl Runner {
             // It can ask for whatever it likes.
             let may_have = match &wanted {
                 Wanted::Library(_) => true,
-                Wanted::File(id) => files.read().unwrap_or_else(PoisonError::into_inner).contains(id),
+                Wanted::File(id) => files.read().contains(id),
             };
             Box::pin(async move {
                 let file = match &wanted {

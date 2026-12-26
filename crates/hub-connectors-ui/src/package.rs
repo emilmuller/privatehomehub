@@ -7,8 +7,8 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Pixels, SharedString, Window, div, px};
 use hub_app::{
-    Account, Reference, failure, go_to, online, seen_by_means, visible_to,
-    words::{capital, size},
+    Account, AskHub, Reference, failure, go_to, online, seen_by_means, visible_to,
+    words::{capital, sentence, size},
 };
 use hub_client::protocol::{
     Audience,
@@ -146,17 +146,13 @@ impl Review {
         (self.is_adding, self.trouble) = (true, None);
         let picked = AddSkills { paths: self.picked.iter().cloned().collect(), audience: self.audience };
         let (session, id) = (Account::session(cx), self.package.id);
-        let answer = online(cx, async move { session.add_skills(id, &picked).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.is_adding = false;
-                match answer {
-                    Ok(added) => this.show(Shown::Added(added), cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.add_skills(id, &picked).await }, |this, answer, cx| {
+            this.is_adding = false;
+            match answer {
+                Ok(added) => this.show(Shown::Added(added), cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -414,7 +410,7 @@ impl Review {
                 Some(path) => this.open(path, cx),
                 None => this.show(Shown::All, cx),
             });
-            Button::new("back", "Back").icon(Icon::Back).on_click(back).into_any_element()
+            Button::new("back", "Back").leads_back().icon(Icon::Back).on_click(back).into_any_element()
         });
         let words = match self.picked.len() {
             0 | 1 => "Add".to_owned(),
@@ -464,7 +460,7 @@ fn what_changed(added: &[AddedSkill]) -> (String, &'static str) {
 /// When the assistant reads it, as a sentence.
 fn when(skill: &SkillOffer) -> String {
     match skill.is_only_on_request {
-        true => format!("{} Your assistant only uses it when you ask for it.", crate::sentence(&skill.about)),
+        true => format!("{} Your assistant only uses it when you ask for it.", sentence(&skill.about)),
         false => skill.about.clone(),
     }
 }

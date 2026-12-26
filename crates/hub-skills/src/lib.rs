@@ -10,6 +10,7 @@
 //! there, and [`picked`] makes pages of it.
 
 mod fetch;
+mod included;
 mod leads;
 mod link;
 mod picked;
@@ -21,7 +22,7 @@ mod unpack;
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -30,6 +31,7 @@ use hub_connectors::{Connectors, Who, words};
 use hub_internet::{Internet, is_at_home, owner_of};
 use hub_protocol::skills::{FoundSkills, InstructionsOffer, Package};
 use hub_wiki::Brought;
+use parking_lot::{Mutex, MutexGuard};
 use url::Url;
 use uuid::Uuid;
 
@@ -119,6 +121,8 @@ impl Skills {
         // Whoever copies a whole file begins with its first line.
         let found = if text.trim_start().starts_with("---") {
             Some((From::default(), read::text("", text)?))
+        } else if let Some(included) = included::at(text) {
+            Some(included?)
         } else {
             match link::read(text) {
                 Some(Place::Repository(at)) => Some(self.repository(&at).await?),
@@ -255,7 +259,7 @@ impl Skills {
     }
 
     fn all(&self) -> MutexGuard<'_, HashMap<Uuid, Arc<Opened>>> {
-        self.0.opened.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.opened.lock()
     }
 }
 

@@ -106,8 +106,8 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn part(name: &str) -> Result<Part, String> {
-    let mut parts = [Part::Hub, Part::App, Part::Helper].into_iter();
-    parts.find(|part| part.name() == name).ok_or_else(|| "hub, app or helper".into())
+    let mut parts = [Part::Hub, Part::App, Part::Helper, Part::Relay].into_iter();
+    parts.find(|part| part.name() == name).ok_or_else(|| "hub, app, helper or relay".into())
 }
 
 fn new_key(file: &Path) -> anyhow::Result<()> {
@@ -174,6 +174,7 @@ fn pack(part: Part, target: &str, from: &Path, to: &Path) -> anyhow::Result<()> 
         Part::Hub => vec![hub_keeper::SERVER, hub_keeper::KEEPER],
         Part::App => vec!["homehub"],
         Part::Helper => vec!["homehub-helper"],
+        Part::Relay => vec!["homehub-relay"],
         Part::Other => vec![],
     };
     let mut files: Vec<PathBuf> = programs.iter().map(|program| from.join(format!("{program}{ending}"))).collect();

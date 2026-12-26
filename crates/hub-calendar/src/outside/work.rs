@@ -2,11 +2,12 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use hub_protocol::{Audience, homes::CALENDARS};
+use parking_lot::Mutex;
 use tokio::{
     sync::{Notify, OwnedMutexGuard},
     task::JoinSet,
@@ -63,10 +64,6 @@ struct Inner {
     something: Notify,
 }
 
-fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
-    what.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Worker {
     pub fn wake(&self) {
         self.0.something.notify_one();
@@ -74,14 +71,14 @@ impl Worker {
 
     /// Somebody looks at their calendars, so they should be up to date.
     pub fn somebody_looks(&self) {
-        *lock(&self.0.seen) = Some(Instant::now());
+        *self.0.seen.lock() = Some(Instant::now());
         self.wake();
     }
 
     /// Tries these again right away, whatever went wrong with them.
     pub fn start_over(&self, calendars: impl IntoIterator<Item = Uuid>) {
         for calendar in calendars {
-            if let Some(pace) = lock(&self.0.paces).get_mut(&calendar) {
+            if let Some(pace) = self.0.paces.lock().get_mut(&calendar) {
                 (pace.failures, pace.wait_until, pace.looked) = (0, None, None);
                 pace.is_behind = pace.is_busy;
             }
@@ -91,20 +88,20 @@ impl Worker {
 
     /// Only one at a time does something with a calendar.
     pub async fn turn(&self, calendar: Uuid) -> OwnedMutexGuard<()> {
-        let turn = lock(&self.0.turns).entry(calendar).or_default().clone();
+        let turn = self.0.turns.lock().entry(calendar).or_default().clone();
         turn.lock_owned().await
     }
 
     /// Whether it is time to look at a calendar, or only to tell the other side what is new here. `is_told` if the other
     /// side says when something is new there.
     fn is_due(&self, calendar: Uuid, state: (i64, i64), is_told: bool) -> Option<bool> {
-        let was_seen = lock(&self.0.seen).is_some_and(|seen| seen.elapsed() < FRESH);
+        let was_seen = self.0.seen.lock().is_some_and(|seen| seen.elapsed() < FRESH);
         let round = match (is_told, was_seen) {
             (true, _) => ROUND_IF_TOLD,
             (false, true) => FRESH,
             (false, false) => ROUND,
         };
-        let mut paces = lock(&self.0.paces);
+        let mut paces = self.0.paces.lock();
         let pace = paces.entry(calendar).or_default();
         if pace.is_busy || pace.wait_until.is_some_and(|until| Instant::now() < until) {
             return None;
@@ -118,7 +115,7 @@ impl Worker {
 
     /// How the last look at a calendar went, and when it was. `None` if there was none yet.
     pub fn last_look(&self, calendar: Uuid) -> Option<std::result::Result<Instant, Trouble>> {
-        let paces = lock(&self.0.paces);
+        let paces = self.0.paces.lock();
         let pace = paces.get(&calendar)?;
         pace.trouble.clone().map(Err).or(pace.looked.map(Ok))
     }
@@ -132,7 +129,7 @@ impl Worker {
         went: &std::result::Result<(), Failed>,
     ) -> bool {
         let mut is_news = false;
-        if let Some(pace) = lock(&self.0.paces).get_mut(&calendar) {
+        if let Some(pace) = self.0.paces.lock().get_mut(&calendar) {
             let trouble = match went {
                 Err(Failed::There(trouble)) => Some(trouble.clone()),
                 // Without a look, nobody knows whether the other side is there.
@@ -170,7 +167,7 @@ impl Worker {
 impl Calendars {
     /// Looks at all connected calendars right away.
     pub fn look_at_connected(&self) {
-        let all: Vec<Uuid> = lock(&self.worker.0.paces).keys().copied().collect();
+        let all: Vec<Uuid> = self.worker.0.paces.lock().keys().copied().collect();
         self.worker.start_over(all);
     }
 

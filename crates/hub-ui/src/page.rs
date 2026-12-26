@@ -61,6 +61,16 @@ pub fn note_width(style: &Style) -> Pixels {
 
 /// The heading of a part of a page, with quiet words under it that explain it. There are none for an empty text.
 pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
+    heading_with(title, None::<Div>, words, cx)
+}
+
+/// A [`heading`] with something small right after its title that holds for all of it, such as who can see it.
+pub fn heading_with(
+    title: impl Into<SharedString>,
+    sign: Option<impl IntoElement>,
+    words: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
     let (style, title, words) = (cx.style(), title.into(), words.into());
     let words = (!words.is_empty()).then(|| div().text_note(&style).max_w(note_width(&style)).child(words));
     div()
@@ -70,7 +80,14 @@ pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, c
         .gap(px(2.))
         .px(CARD_EDGE)
         .child(place(title.clone()))
-        .child(div().text_strong(&style).child(title))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(div().min_w_0().text_strong(&style).child(title))
+                .children(sign.map(|sign| div().flex_none().child(sign))),
+        )
         .children(words)
 }
 
@@ -80,7 +97,18 @@ pub fn section(title: impl Into<SharedString>, words: impl Into<SharedString>, c
     section_with(title, words, None::<Div>, cx)
 }
 
-/// A [`section`] with a button beside its heading, for what belongs to all of it, such as adding something.
+/// A [`section`] with something small right after its title, see [`heading_with`].
+pub fn signed_section(
+    title: impl Into<SharedString>,
+    sign: impl IntoElement,
+    words: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(heading_with(title, Some(sign), words, cx))
+}
+
+/// A [`section`] with a button beside its heading, for what belongs to all of it, such as adding something or choosing the
+/// model that does it.
 pub fn section_with(
     title: impl Into<SharedString>,
     words: impl Into<SharedString>,
@@ -88,7 +116,8 @@ pub fn section_with(
     cx: &App,
 ) -> Div {
     let heading = heading(title, words, cx).flex_1().min_w_0();
-    let row = div().flex().items_end().gap(px(16.)).child(heading).children(button);
+    let row = div().flex().items_end().gap(px(16.)).child(heading);
+    let row = row.children(button.map(|button| div().flex_none().child(button)));
     div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(row)
 }
 
@@ -208,7 +237,7 @@ pub fn row(
     first: bool,
     cx: &App,
 ) -> Div {
-    row_of(front, title.into(), div().child(text.into()), actions, first, cx)
+    row_of(front, title.into(), text.into(), None, actions, first, cx)
 }
 
 /// The same for a text that others have written and that can be of any length. Two lines of it are enough to recognise it.
@@ -220,18 +249,24 @@ pub fn short_row(
     first: bool,
     cx: &App,
 ) -> Div {
-    row_of(front, title.into(), div().line_clamp(2).text_ellipsis().child(text.into()), actions, first, cx)
+    row_of(front, title.into(), text.into(), Some(2), actions, first, cx)
 }
 
 fn row_of(
     front: impl IntoElement,
     title: SharedString,
-    text: Div,
+    text: SharedString,
+    lines: Option<usize>,
     actions: Vec<AnyElement>,
     first: bool,
     cx: &App,
 ) -> Div {
     let style = cx.style();
+    // Without a text, the title stands in the middle.
+    let text = (!text.is_empty()).then(|| {
+        let text = div().text_note(&style).max_w(note_width(&style)).child(text);
+        text.when_some(lines, |this, lines| this.line_clamp(lines).text_ellipsis())
+    });
     let words = div()
         .relative()
         .flex_1()
@@ -240,7 +275,7 @@ fn row_of(
         .flex_col()
         .child(place(title.clone()))
         .child(div().text_body(&style).line_clamp(2).child(title))
-        .child(text.text_note(&style).max_w(note_width(&style)));
+        .children(text);
     div()
         .flex()
         .flex_wrap()

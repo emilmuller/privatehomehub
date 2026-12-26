@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui_kit::{App, Context, Entity, RenderImage};
-use hub_app::{Account, keep, online};
+use hub_app::{Account, AskHub, keep};
 use hub_client::{Error, open_picture, protocol::mail::FileLook};
 use hub_ui::for_screen;
 use uuid::Uuid;
@@ -51,18 +51,14 @@ impl Looks {
         let of = (mail, file);
         if !self.looks.contains_key(&of) && self.asked.insert(of) {
             let session = Account::session(cx);
-            let answer = online(cx, async move { session.mail_file_look(mail, file).await });
-            cx.spawn(async move |this, cx| {
-                let answer = answer.await;
-                this.update(cx, |this, cx| {
-                    match answer {
-                        Ok(look) => drop(this.looks.insert(of, look)),
-                        // Asked for again when it is drawn the next time.
-                        Err(Error::Unreachable) => drop(this.asked.remove(&of)),
-                        Err(_) => drop(this.looks.insert(of, FileLook::default())),
-                    }
-                    cx.notify();
-                })
+            cx.ask(async move { session.mail_file_look(mail, file).await }, move |this, answer, cx| {
+                match answer {
+                    Ok(look) => drop(this.looks.insert(of, look)),
+                    // Asked for again when it is drawn the next time.
+                    Err(Error::Unreachable) => drop(this.asked.remove(&of)),
+                    Err(_) => drop(this.looks.insert(of, FileLook::default())),
+                }
+                cx.notify();
             })
             .detach();
         }
@@ -77,14 +73,13 @@ impl Looks {
         if !self.failed.contains(&sheet) && self.loading.insert(sheet) {
             let session = Account::session(cx);
             let Sheet { mail, file, page, is_large } = sheet;
-            let answer = online(cx, async move {
-                let bytes = session.mail_file_page(mail, file, page, is_large).await?;
-                let open = move || open_picture(&bytes).map(|picture| for_screen(picture.into_rgba8()));
-                Ok::<_, Error>(tokio::task::spawn_blocking(open).await.unwrap_or(None))
-            });
-            cx.spawn(async move |this, cx| {
-                let answer = answer.await;
-                this.update(cx, |this, cx| {
+            cx.ask(
+                async move {
+                    let bytes = session.mail_file_page(mail, file, page, is_large).await?;
+                    let open = move || open_picture(&bytes).map(|picture| for_screen(picture.into_rgba8()));
+                    Ok::<_, Error>(hub_tasks::spawn_blocking(open).await.unwrap_or(None))
+                },
+                move |this, answer, cx| {
                     this.loading.remove(&sheet);
                     match answer {
                         Ok(Some(image)) => this.keep(sheet, image, cx),
@@ -92,8 +87,8 @@ impl Looks {
                         _ => drop(this.failed.insert(sheet)),
                     }
                     cx.notify();
-                })
-            })
+                },
+            )
             .detach();
         }
         None

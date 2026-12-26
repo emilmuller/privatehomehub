@@ -1,9 +1,6 @@
 //! Everything the harness has about one account: its databases, the work going on, and the apps that watch.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, RwLock},
-};
+use std::{collections::HashMap, sync::Arc};
 
 use hub_home::{Home, HomeError, PrivateHome, RestorePoints};
 use hub_index::Audience;
@@ -11,13 +8,14 @@ use hub_live::{Listening, To};
 use hub_protocol::{
     self as protocol,
     ai::{
-        AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, Queued,
+        AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, MODELS, Queued, SCHEDULES,
         computer::{CommandState, RunningCommand},
         computers::Step,
         handling::CameFrom,
     },
     changes::CHANGES,
 };
+use parking_lot::{Mutex, RwLock};
 use tokio::{
     sync::{Notify, broadcast, watch},
     task::JoinHandle,
@@ -35,6 +33,7 @@ use crate::{
     own::Own,
     recorder::Running,
     settings::Wishes,
+    standing,
     standins::Candidate,
     tidy, timer,
     tools::served,
@@ -87,6 +86,12 @@ pub struct Account {
     pub something_happened: Notify,
     /// Something came in that the AI handles, or it is done with something.
     pub something_arrived: Notify,
+    /// Somebody has said something, or written it for everyone at home.
+    pub somebody_spoke: Notify,
+    /// What needs a task may be different now for another reason than that somebody changed their instructions.
+    pub instructions_changed: Notify,
+    /// Held while the tasks and the instructions that they come from are changed, see [`crate::standing`].
+    pub standing: tokio::sync::Mutex<()>,
     /// Held while it looks for something to do that nobody has asked for.
     pub looking_around: tokio::sync::Mutex<()>,
     /// What this person has chosen, as it is in the books.
@@ -107,6 +112,8 @@ pub struct Account {
     pub judged_requests: Mutex<HashMap<String, bool>>,
     /// The calls for which somebody signs in to a website right now, by the website.
     pub signing_in: Mutex<HashMap<Uuid, Uuid>>,
+    /// The hub signs in to one website after the other when it does that without them.
+    pub signs_in_alone: tokio::sync::Mutex<()>,
     /// Which steps on websites need a yes, by what was asked about them.
     pub judged_steps: Mutex<HashMap<String, crate::tools::Counts>>,
     /// Commands that run on people's computers, with the device they run on.
@@ -156,8 +163,11 @@ impl Account {
             groups,
             own,
             schedules_changed: Notify::new(),
+            instructions_changed: Notify::new(),
+            standing: tokio::sync::Mutex::default(),
             something_happened: Notify::new(),
             something_arrived: Notify::new(),
+            somebody_spoke: Notify::new(),
             looking_around: tokio::sync::Mutex::default(),
             autonomy: RwLock::default(),
             events: broadcast::channel(1024).0,
@@ -170,14 +180,16 @@ impl Account {
             open_calls: Mutex::default(),
             judged_requests: Mutex::default(),
             signing_in: Mutex::default(),
+            signs_in_alone: tokio::sync::Mutex::default(),
             judged_steps: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
         });
-        lock(&account.background).extend([
+        account.background.lock().extend([
             tokio::spawn(timer::run(account.clone(), news)),
             tokio::spawn(happenings::run(account.clone())),
             tokio::spawn(handling::run(account.clone())),
+            tokio::spawn(standing::run(account.clone())),
             tokio::spawn(initiative::run(account.clone())),
             tokio::spawn(tidy::run(account.clone())),
             tokio::spawn(minutes::run(account.clone())),
@@ -193,6 +205,22 @@ impl Account {
             protocol::Audience::Private => Ok(self.private.clone()),
             protocol::Audience::Circle(id) => self.groups.open(id).await,
         }
+    }
+
+    /// Every database that it can write to, with who sees what is in there. The one of the family is only there once, also
+    /// for whoever works for all of them.
+    pub async fn databases(&self) -> Result<Vec<(protocol::Audience, Home)>, HomeError> {
+        use protocol::Audience;
+        let mut all = vec![(Audience::Home, self.home.home.clone())];
+        match &self.works_for {
+            WorksFor::Home => {}
+            WorksFor::Group(group) => all.push((Audience::Circle(group.id()), self.private.home.clone())),
+            WorksFor::Person { .. } | WorksFor::Chat(_) => all.push((Audience::Private, self.private.home.clone())),
+        }
+        for group in self.groups.all() {
+            all.push((Audience::Circle(group.id), self.groups.open(group.id).await?.home));
+        }
+        Ok(all)
     }
 
     /// The name of the person it works for.
@@ -234,6 +262,9 @@ impl Account {
         for conversation in open {
             self.nudge(conversation);
         }
+        if self.has_work_on_the_hub().await? {
+            self.wake_the_hub();
+        }
         Ok(())
     }
 
@@ -242,7 +273,7 @@ impl Account {
         if self.hub.is_stopping() {
             return; // It is written down and happens after the next start.
         }
-        let mut workers = lock(&self.workers);
+        let mut workers = self.workers.lock();
         if let Some(worker) = workers.get(&conversation) {
             worker.news.send_replace(());
             return;
@@ -261,9 +292,9 @@ impl Account {
         loop {
             news.mark_unchanged();
             work::work(&self, conversation, &mut news).await;
-            lock(&self.drafts).remove(&conversation);
+            self.drafts.lock().remove(&conversation);
             // Under the lock, so that news cannot get lost between looking and leaving.
-            let mut workers = lock(&self.workers);
+            let mut workers = self.workers.lock();
             if self.hub.is_stopping() || !news.has_changed().unwrap_or(false) {
                 workers.remove(&conversation);
                 return;
@@ -273,10 +304,12 @@ impl Account {
 
     /// Lets tools that are running finish for a moment. Everything else goes on after the next start.
     pub async fn stop(&self) {
-        for task in lock(&self.background).drain(..) {
+        for task in self.background.lock().drain(..) {
             task.abort();
         }
-        let tasks: Vec<_> = lock(&self.workers)
+        let tasks: Vec<_> = self
+            .workers
+            .lock()
             .values_mut()
             .filter_map(|worker| {
                 worker.news.send_replace(());
@@ -291,9 +324,16 @@ impl Account {
             });
         }
         futures::future::join_all(tasks).await;
+        if let Some(works) = self.computers.the_hub_works.lock().take() {
+            works.abort();
+        }
     }
 
     pub fn emit(&self, event: AiEvent) {
+        if let (AiEvent::SchedulesChanged, WorksFor::Person { user, .. }) = (&event, &self.works_for) {
+            // Not only the page of the tasks shows them.
+            self.hub.live.tell(To::User(*user), SCHEDULES);
+        }
         let _ = self.events.send(event);
     }
 
@@ -315,8 +355,16 @@ impl Account {
 
     /// There are other models now, or this person has chosen another one.
     pub fn models_changed(&self, event: AiEvent) {
-        self.emit(event);
         self.hub.files.judge_changed();
+        self.show_models(event);
+    }
+
+    /// Lets the apps show which models they use now, and how.
+    pub fn show_models(&self, event: AiEvent) {
+        self.emit(event);
+        if let WorksFor::Person { user, .. } = self.works_for {
+            self.hub.live.tell(To::User(user), MODELS);
+        }
     }
 
     pub fn listen(&self) -> broadcast::Receiver<AiEvent> {
@@ -325,7 +373,7 @@ impl Account {
 
     /// What somebody has in front of them on a device from now on.
     pub fn looks_at(&self, device: Uuid, conversation: Option<Uuid>) {
-        let mut in_view = lock(&self.in_view);
+        let mut in_view = self.in_view.lock();
         match conversation {
             Some(conversation) => in_view.insert(device, conversation),
             None => in_view.remove(&device),
@@ -335,7 +383,7 @@ impl Account {
     /// Whether this person has the conversation in front of them, so that nobody has to tell them what happens there. An
     /// app that is only open says nothing about that: it goes on without a window.
     pub fn is_in_view(&self, conversation: Uuid) -> bool {
-        lock(&self.in_view).values().any(|seen| *seen == conversation)
+        self.in_view.lock().values().any(|seen| *seen == conversation)
     }
 
     pub fn show(&self, conversation: Conversation) {
@@ -466,16 +514,7 @@ impl Account {
     }
 
     pub fn work_of(&self, talk: &Conversation) -> AiUse {
-        match talk.kind {
-            _ if self.chat().is_some() => AiUse::Messages,
-            // In a folder of its own it makes whatever somebody asks for.
-            _ if talk.computer.as_ref().is_some_and(|computer| !computer.is_own) => AiUse::Coding,
-            ConversationKind::Chat | ConversationKind::Helper => AiUse::Assistant,
-            ConversationKind::Task => AiUse::Tasks,
-            ConversationKind::Tidying => AiUse::Wiki,
-            // Nobody has asked for it. Once somebody wants what was suggested, it is a task.
-            ConversationKind::Idea => AiUse::Suggestions,
-        }
+        if self.chat().is_some() { AiUse::Messages } else { talk.work() }
     }
 
     /// What somebody chose. A conversation can have a model of its own, which goes before everything else, except for the
@@ -491,6 +530,10 @@ impl Account {
     }
 
     pub async fn wishes(&self) -> sqlx::Result<Wishes> {
+        // The books of a chat are new whenever somebody joins, and what people chose for it stays.
+        if let Some(chat) = self.chat() {
+            return Ok(chat.room().wish.into());
+        }
         let (model, uses, effort) = self.books.wishes().await?;
         Ok(Wishes { model, uses, effort, ..self.without_wishes() })
     }
@@ -501,12 +544,17 @@ impl Account {
             WorksFor::Person { person, .. } => Some(*person),
             WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
-        Wishes { person, own: self.own.clone(), ..Wishes::default() }
+        // Also when the AI wants another model for a part of the work there.
+        let stays = self.chat().is_some_and(|chat| chat.room().wish.at_home);
+        Wishes { person, stays, own: self.own.clone(), ..Wishes::default() }
     }
 
     /// All models that somebody can choose from here.
     pub fn models(&self) -> Vec<Candidate> {
-        self.hub.settings.all_for(&self.without_wishes())
+        let wishes = self.without_wishes();
+        let mut all = self.hub.settings.all_for(&wishes);
+        all.retain(|one| one.choice.at_home || !wishes.stays);
+        all
     }
 
     /// Whether whoever chose this model wants what they say to stay at home.
@@ -519,6 +567,7 @@ impl Account {
         for conversation in self.books.stop_waiting().await? {
             self.nudge(conversation);
         }
+        self.instructions_changed.notify_one();
         Ok(())
     }
 
@@ -563,12 +612,12 @@ impl Account {
     }
 
     pub fn draft(&self, conversation: Uuid) -> Option<Draft> {
-        lock(&self.drafts).get(&conversation).cloned()
+        self.drafts.lock().get(&conversation).cloned()
     }
 
     /// Adds to what the AI is writing, for apps that open the conversation in the middle of it.
     pub fn think(&self, conversation: Uuid, text: String) {
-        let mut drafts = lock(&self.drafts);
+        let mut drafts = self.drafts.lock();
         let thinking = &mut drafts.entry(conversation).or_default().thinking;
         let at = thinking.len();
         thinking.push_str(&text);
@@ -577,7 +626,7 @@ impl Account {
     }
 
     pub fn write(&self, conversation: Uuid, text: String) {
-        let mut drafts = lock(&self.drafts);
+        let mut drafts = self.drafts.lock();
         let written = &mut drafts.entry(conversation).or_default().text;
         let at = written.len();
         written.push_str(&text);
@@ -586,18 +635,18 @@ impl Account {
 
     /// The finished answer is in the books.
     pub fn forget_draft(&self, conversation: Uuid) {
-        lock(&self.drafts).remove(&conversation);
+        self.drafts.lock().remove(&conversation);
     }
 
     pub fn drop_draft(&self, conversation: Uuid) {
-        if lock(&self.drafts).remove(&conversation).is_some() {
+        if self.drafts.lock().remove(&conversation).is_some() {
             self.emit(AiEvent::DraftDropped { conversation });
         }
     }
 
     /// How a command is getting on, for everybody who looks at the conversation.
     pub fn command(&self, command: RunningCommand) {
-        let mut commands = lock(&self.commands);
+        let mut commands = self.commands.lock();
         commands.retain(|other| (other.conversation, &other.call) != (command.conversation, &command.call));
         // What the AI has waited for stands in the result.
         if command.state == CommandState::Running || command.in_background {
@@ -612,7 +661,7 @@ impl Account {
     }
 
     pub fn commands(&self, conversation: Uuid) -> Vec<RunningCommand> {
-        lock(&self.commands).iter().filter(|command| command.conversation == conversation).cloned().collect()
+        self.commands.lock().iter().filter(|command| command.conversation == conversation).cloned().collect()
     }
 
     /// A computer that was away says which commands still run there. The others ended when nobody could hear it.
@@ -621,22 +670,18 @@ impl Account {
             let is_it = |step: &Step| step.conversation == command.conversation && step.call == command.call;
             command.device_id == device && command.state == CommandState::Running && !running.iter().any(is_it)
         };
-        let over: Vec<_> = lock(&self.commands).iter().filter(is_over).cloned().collect();
+        let over: Vec<_> = self.commands.lock().iter().filter(is_over).cloned().collect();
         for command in over {
             self.command(RunningCommand { state: CommandState::Stopped, ..command });
         }
     }
 
     pub fn forget_commands(&self, conversation: Uuid) {
-        lock(&self.commands).retain(|command| command.conversation != conversation);
+        self.commands.lock().retain(|command| command.conversation != conversation);
     }
 }
 
 pub fn queued(letters: Vec<Letter>) -> Vec<Queued> {
     let from_people = letters.into_iter().filter(|letter| !letter.notice);
     from_people.map(|letter| Queued { id: letter.id, content: letter.content }).collect()
-}
-
-pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }

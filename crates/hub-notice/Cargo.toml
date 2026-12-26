@@ -16,6 +16,7 @@ hub-protocol.workspace = true
 hub-web.workspace = true
 hub-words.workspace = true
 jiff.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

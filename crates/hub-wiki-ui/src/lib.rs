@@ -18,13 +18,14 @@ mod pages;
 mod reading;
 mod sign;
 mod source;
+mod standing;
 mod tables;
 mod whole;
 
 use std::rc::Rc;
 
 use gpui_kit::{App, SharedString, Window};
-use hub_app::{Go, Part, Reference, Section, Thing, show};
+use hub_app::{Go, Part, Reference, Section, Seen, Thing, show};
 use hub_client::protocol::Audience;
 use hub_ui::Icon;
 
@@ -33,11 +34,13 @@ use page::{Here, WikiPages};
 use uuid::Uuid;
 
 pub const WIKI: Section = Section::new("wiki", "Wiki", Icon::Book, |window, cx| WikiPages::of(window, cx).into())
+    .seen(Seen::Each)
     .about("Facts about your family and home")
     .size(SIZE.0, SIZE.1)
     .parts(&[
         Part::of("Instructions", INSTRUCTIONS).entered(enter_instructions),
         Part::of("Skills", Icon::Idea).entered(enter_instructions),
+        Part::of("Memories", Icon::Notes).entered(enter_memories),
         Part::of("Tables", Icon::Table).entered(enter_tables),
     ])
     .things(|key, _| Some(thing_at(Here::from_key(key)?, "Wiki".into())))
@@ -50,6 +53,10 @@ const INSTRUCTIONS: Icon = Icon::Named("checklist");
 
 fn enter_instructions(window: &mut Window, cx: &mut App) {
     WikiPages::of(window, cx).update(cx, |page, cx| page.go(Here::Instructions, window, cx));
+}
+
+fn enter_memories(window: &mut Window, cx: &mut App) {
+    WikiPages::of(window, cx).update(cx, |page, cx| page.go(Here::Memories(None), window, cx));
 }
 
 fn enter_tables(window: &mut Window, cx: &mut App) {
