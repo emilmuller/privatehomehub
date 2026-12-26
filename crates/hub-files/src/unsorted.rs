@@ -144,6 +144,20 @@ impl Files {
         Ok(rows.into_iter().map(shelf).collect())
     }
 
+    /// The file with exactly this content that somebody can see already. Of several, the first one that came. `content`
+    /// is its BLAKE3.
+    pub async fn with_content(&self, viewer: &Viewer, content: &[u8]) -> Result<Option<File>> {
+        let item: Option<Item> = sqlx::query_as(items!(
+            "where b.content = $1 and b.len > 0 and i.audience = any($2) and i.trashed_at is null
+               and i.kind in ('photo', 'video', 'file') order by i.added_at, i.id limit 1"
+        ))
+        .bind(content)
+        .bind(viewer.audiences())
+        .fetch_optional(&self.0.pool)
+        .await?;
+        Ok(item.map(|item| item.show(viewer)))
+    }
+
     /// Which of these files are there already with exactly the same content, and where. Of several new ones that are the
     /// same, the first counts as the one that is there.
     pub async fn there_already(&self, viewer: &Viewer, ids: &[Uuid]) -> Result<HashMap<Uuid, File>> {

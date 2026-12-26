@@ -134,7 +134,7 @@ async fn keep(work: &Work, pictures: &[usize], text: bool) -> Result<Vec<Uuid>, 
     let me = viewer(work).await?.handing_on();
     let mut ids = vec![];
     for (name, mime, content) in found {
-        ids.push(work.account.hub.files.add(&me, to, name, mime, content).await?.id);
+        ids.push(work.account.hub.files.keep_at(&me, to, name, mime, content).await?.file.id);
     }
     Ok(ids)
 }
