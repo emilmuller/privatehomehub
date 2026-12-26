@@ -12,7 +12,10 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Context, Div, Entity, KeyBinding, Pixels, Role, ScrollHandle, SharedString,
     Stateful, Task, Window, actions, div, px, size,
 };
-use hub_app::{Account, Hit, bring_back, gather, go_to_and, online, open_window_set, show_twice, window_sets};
+use hub_app::{
+    Account, Hit, bring_back, gather, go_to_and, online, open_window_set, show_twice, shown_in, window_count,
+    window_sets,
+};
 use hub_client::protocol::search::{Find, Found};
 use hub_files_ui::Shelf;
 use hub_find_ui::{PICTURE_GAP, hit};
@@ -22,6 +25,7 @@ use hub_ui::{ActiveStyle, Follows, Icon, Scrolls, Style, StyledText, high, short
 use crate::{
     anywhere, assistant_panel, desk, dock, floating, quick_add,
     sections::{all_places, creates, sections},
+    single::Ask,
     window_menu,
 };
 
@@ -92,7 +96,7 @@ pub fn init(cx: &mut App) {
 /// Opens it over the window that is in front, or closes it again.
 pub fn open(cx: &mut App) {
     if !Account::is_in(cx) {
-        return desk::show_home(cx);
+        return desk::does(Ask::Search, cx);
     }
     floating::toggle(SEARCH, size(WIDTH, HEIGHT), Finder::new, cx);
 }
@@ -208,7 +212,7 @@ impl Finder {
         self.scroll.scroll_to_item(0);
         self.asking.clear();
         cx.notify();
-        let mut known = known(!words.is_empty(), cx);
+        let mut known = known(!words.is_empty(), self.from, cx);
         if words.is_empty() {
             (self.known, self.filter, self.results) = (known, 0, Results::default());
             self.sections.clear();
@@ -395,15 +399,14 @@ impl Finder {
         if let Some(question) = question {
             return assistant_panel::answer(question, SEARCH, cx);
         }
-        let from = self.from;
+        let from = self.from.filter(|from| cx.windows().contains(from));
+        let Some(from) = from else {
+            // They searched from another program. What opens now stands where the search was, and not in it.
+            (hit.open)(window, cx);
+            return floating::close(SEARCH, window, cx);
+        };
         floating::close(SEARCH, window, cx);
-        cx.defer(move |cx| {
-            let is_open = from.is_some_and(|from| from.update(cx, |_, window, cx| (hit.open)(window, cx)).is_ok());
-            // They searched from another program, or have closed the window since.
-            if !is_open {
-                desk::in_a_window(Box::new(move |window, cx| (hit.open)(window, cx)), cx);
-            }
-        });
+        cx.defer(move |cx| drop(from.update(cx, |_, window, cx| (hit.open)(window, cx))));
     }
 
     /// The lines of a group of which the first thing is `first` among all.
@@ -507,12 +510,16 @@ fn is_said_to_somebody(words: &str) -> bool {
 
 /// Every place to go and everything that can be made, whoever looks for it. The parts of pages are too many for a list
 /// that nobody has asked anything of yet.
-fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
+fn known(with_parts: bool, from: Option<AnyWindowHandle>, cx: &mut App) -> Vec<Hit> {
     let mut known = Vec::new();
-    known.push(Hit::new(Icon::Home, "Home", shortcut("Ctrl+1"), |_, cx| desk::show_home(cx)).place());
+    if desk::has_home(cx) {
+        known.push(Hit::new(Icon::Home, "Home", shortcut("Ctrl+1"), |_, cx| desk::open_hub(cx)).place());
+    }
+    let first = dock::first_number(cx);
     // The first ones have a number. The others say what they are for.
     for (index, entry) in dock::all(cx).into_iter().enumerate() {
-        let note = if index < 8 { shortcut(&format!("Ctrl+{}", index + 2)).into() } else { entry.about };
+        let number = index + first;
+        let note = if number < 10 { shortcut(&format!("Ctrl+{number}")).into() } else { entry.about };
         let key = entry.key;
         known.push(Hit::new(entry.icon, entry.name, note, move |_, cx| desk::open(&key, cx)).place());
     }
@@ -566,11 +573,16 @@ fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
     let mut command = |icon, title: &'static str, keys: &str, open: fn(&mut Window, &mut App)| {
         known.push(Hit::new(icon, title, shortcut(keys), open));
     };
-    command(Icon::Window, "Duplicate window", "Ctrl+Shift+N", show_twice);
+    if from.is_some_and(|window| shown_in(window.window_id(), cx).is_some()) {
+        command(Icon::Window, "Duplicate window", "Ctrl+Shift+N", show_twice);
+    }
     command(Icon::Undo, "Reopen closed tab", "Ctrl+Shift+T", |_, cx| bring_back(cx));
-    command(Icon::Panel, "Merge all windows", "", gather);
-    command(Icon::Named("window-set"), "Save window layout", "", window_menu::remember);
+    if window_count(cx) > 0 && from.is_some() {
+        command(Icon::Panel, "Merge all windows", "", gather);
+        command(Icon::Named("window-set"), "Save window layout", "", window_menu::remember);
+    }
     command(Icon::Named("keyboard"), "Keyboard shortcuts", "Ctrl+/", crate::shortcuts::show);
+    command(Icon::SignOut, "Sign out", "", |_, cx| desk::sign_out(cx));
     known
 }
 

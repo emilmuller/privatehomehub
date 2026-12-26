@@ -1,4 +1,4 @@
-//! Everything there is to open, in the order in which it is on the bar at the bottom of Home.
+//! Every page there is to open, in the order in which they are on the bar at the bottom of Home and in the search.
 //!
 //! [`all`] lists every feature and every screen that the AI made, from the first day on, the way this home arranged them.
 //! Everybody can put them in another order and hide what they don't use. That is a part of how the pages are arranged, so
@@ -9,7 +9,10 @@ use hub_app::{Badges, Create, own_section};
 use hub_client::protocol::customize::Arrangement;
 use hub_ui::Icon;
 
-use crate::sections::{Is, Place, all_places, creates};
+use crate::{
+    desk,
+    sections::{Is, Place, all_places, creates},
+};
 
 /// Something to open.
 #[derive(Clone)]
@@ -54,6 +57,11 @@ impl Entry {
 pub fn all(cx: &mut App) -> Vec<Entry> {
     let places = all_places(cx).into_iter().filter(|place| !place.is_hidden);
     places.map(|place| Entry::of(place, cx)).collect()
+}
+
+/// The number of the first page for the keyboard. Home comes before it where there is one.
+pub fn first_number(cx: &App) -> usize {
+    if desk::has_home(cx) { 2 } else { 1 }
 }
 
 /// What has to change so that a page goes where another one is. `places` are all pages in their order, with those that

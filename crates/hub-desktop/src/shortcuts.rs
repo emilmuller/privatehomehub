@@ -11,8 +11,12 @@ pub fn show(window: &mut Window, cx: &mut App) {
         left.push(Shortcuts { name: "This page", lines: vec![(create.name.into(), "Ctrl+N".to_owned())] });
     }
     let line = |what: &'static str, keys: &str| (what.into(), keys.to_owned());
-    let mut open = vec![line("Home", "Ctrl+1")];
-    open.extend(dock::all(cx).into_iter().zip(2..=9).map(|(entry, number)| (entry.name, format!("Ctrl+{number}"))));
+    let mut open = Vec::new();
+    if desk::has_home(cx) {
+        open.push(line("Home", "Ctrl+1"));
+    }
+    let first = dock::first_number(cx);
+    open.extend(dock::all(cx).into_iter().zip(first..=9).map(|(entry, number)| (entry.name, format!("Ctrl+{number}"))));
     left.push(Shortcuts { name: "Go to", lines: open });
     let mut windows = vec![
         line("New tab", "Ctrl+T"),

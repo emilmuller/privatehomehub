@@ -33,6 +33,13 @@ pub fn init(cx: &mut App) {
     cx.set_quit_mode(if cfg!(target_os = "macos") { QuitMode::Explicit } else { QuitMode::LastWindowClosed });
 }
 
+/// Where the app ends with its last window: whether it goes on for now, while its windows make room for another one.
+pub fn go_on_without_window(goes_on: bool, cx: &mut App) {
+    if cfg!(not(any(target_os = "windows", target_os = "macos"))) {
+        cx.set_quit_mode(if goes_on { QuitMode::Explicit } else { QuitMode::LastWindowClosed });
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod windows {
     use std::{rc::Rc, sync::Arc};
@@ -46,7 +53,10 @@ mod windows {
         menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, accelerator::Accelerator},
     };
 
-    use crate::{NAME, anywhere::Anywhere, assistant_panel, commands, desk, look, quick_add, search, single::Ask};
+    use crate::{
+        NAME, anywhere::Anywhere, assistant_panel, commands, desk, look, quick_add, search, sections::SETTINGS,
+        single::Ask,
+    };
 
     /// The icon goes away with this.
     struct Tray {
@@ -125,8 +135,8 @@ mod windows {
                     Asked::Assistant => assistant_panel::open(cx),
                     Asked::Search => search::open(cx),
                     Asked::Widgets => desk::does(Ask::Thing(hub_widgets_ui::WIDGETS.id.into()), cx),
-                    Asked::Settings if Account::is_in(cx) => desk::open_settings(None, cx),
-                    Asked::Open | Asked::Settings => desk::show_home(cx),
+                    Asked::Settings => desk::does(Ask::Thing(SETTINGS.into()), cx),
+                    Asked::Open => desk::open_hub(cx),
                     Asked::Quit => commands::quit(cx),
                 });
             }
@@ -144,7 +154,7 @@ mod windows {
                                 "Still running in the system tray",
                                 "You'll keep getting messages and reminders.",
                             ),
-                            open: Rc::new(desk::show_home),
+                            open: Rc::new(desk::open_hub),
                             or: Some(("Quit".into(), Rc::new(commands::quit))),
                         },
                         cx,
