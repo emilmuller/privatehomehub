@@ -10,30 +10,32 @@ use futures::{
 };
 use gpui_kit::{App, AsyncApp, Context, Global, SharedString, Task, Window};
 use hub_client::{Error, Session};
+use hub_tasks::Handle;
 use hub_ui::{Coming, PATIENCE};
-use tokio::{
-    runtime::{Builder, Handle, Runtime},
-    sync::{
-        mpsc::{UnboundedReceiver, unbounded_channel},
-        watch,
-    },
+use tokio::sync::{
+    mpsc::{UnboundedReceiver, unbounded_channel},
+    watch,
 };
 
 use crate::{Account, failure};
 
 /// How long the app waits at its end for what is being written or looked up. Windows can take many seconds to find out
 /// that a computer is not there, and nobody wants to wait for that any more.
+#[cfg(not(target_family = "wasm"))]
 const LAST_WORDS: Duration = Duration::from_millis(500);
 
-/// The runtime that talks to the network. The user interface has its own and must never wait for this one.
+/// The runtime that talks to the network. The user interface has its own and must never wait for this one. A page has one
+/// for everything.
 pub struct Online {
     handle: Handle,
     /// Only gone while the app ends.
-    runtime: Option<Runtime>,
+    #[cfg(not(target_family = "wasm"))]
+    runtime: Option<tokio::runtime::Runtime>,
 }
 
 impl Global for Online {}
 
+#[cfg(not(target_family = "wasm"))]
 impl Drop for Online {
     fn drop(&mut self) {
         if let Some(runtime) = self.runtime.take() {
@@ -43,8 +45,14 @@ impl Drop for Online {
 }
 
 impl Online {
+    #[cfg(target_family = "wasm")]
     pub(crate) fn start() -> Self {
-        let runtime = Builder::new_multi_thread()
+        Self { handle: Handle }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn start() -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("online")
             .enable_all()
@@ -83,10 +91,11 @@ fn run<T: Send + 'static>(coming: Option<Coming>, cx: &App, call: impl Future<Ou
         drop(coming);
         match answer {
             Ok(answer) => answer,
-            // The app is about to be gone.
-            Err(error) if error.is_cancelled() => pending().await,
             // A bug inside of the call.
-            Err(error) => std::panic::resume_unwind(error.into_panic()),
+            #[cfg(not(target_family = "wasm"))]
+            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+            // The app is about to be gone.
+            Err(_) => pending().await,
         }
     })
 }
@@ -207,12 +216,11 @@ where
     let (sender, receiver) = unbounded_channel();
     cx.global::<Online>().handle.spawn(async move {
         let mut work = pin!(work);
-        let mut tick = tokio::time::interval(TELL);
         loop {
             tokio::select! {
                 outcome = &mut work => return drop(sender.send(Step::Ended(outcome))),
                 () = sender.closed() => return,
-                _ = tick.tick() => {}
+                () = hub_tasks::sleep(TELL) => {}
             }
             if progress.has_changed().unwrap_or(false) {
                 let now = progress.borrow_and_update().clone();

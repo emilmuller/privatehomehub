@@ -18,7 +18,7 @@ use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -39,6 +39,7 @@ use hub_client::{
         to_dos::Source,
     },
 };
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Tone, is_text, list_room,
     on_page, page_width, side_width, smooth, wide, with_list,

@@ -3,7 +3,6 @@ use std::{
     io::{BufWriter, Write},
     path::{Path, PathBuf},
     pin::pin,
-    str::FromStr,
     time::Duration,
 };
 
@@ -15,7 +14,7 @@ use tempfile::TempPath;
 use tokio_util::io::ReaderStream;
 use url::Url;
 
-use crate::{Download, Error, Release, Result, Sealed, package::Check};
+use crate::{Download, Error, Release, Result, Sealed, Source, package::Check, place::at};
 
 /// The name of the file that says what is in a release.
 pub const RELEASE_FILE: &str = "release.json";
@@ -23,66 +22,7 @@ pub const RELEASE_FILE: &str = "release.json";
 /// A release is a few kilobytes. Whoever sends more has something else in mind.
 const MOST: u64 = 1 << 20;
 
-/// Where new versions come from. Nobody has to trust it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Source {
-    /// The releases of a project on GitHub, which keeps all of them.
-    GitHub(Url),
-    /// Any web server with `release.json` and the packages in one place.
-    Web(Url),
-    /// The same on a disk or a memory stick.
-    Folder(PathBuf),
-}
-
-/// The app under the name that people download it by. It puts itself in place when they open it.
-const SETUP_FILE: &str = "PrivateHomeHubSetup.exe";
-const HELPER_SCRIPT: &str = "helper.sh";
-
-impl FromStr for Source {
-    type Err = Error;
-
-    fn from_str(place: &str) -> Result<Self> {
-        match Url::parse(place) {
-            Ok(mut url) if matches!(url.scheme(), "http" | "https") => {
-                if !url.path().ends_with('/') {
-                    url.set_path(&format!("{}/", url.path()));
-                }
-                let is_project = url.path_segments().is_some_and(|parts| parts.count() == 3);
-                Ok(if url.host_str() == Some("github.com") && is_project { Self::GitHub(url) } else { Self::Web(url) })
-            }
-            // `C:\` looks like an address too.
-            _ => Ok(Self::Folder(std::path::absolute(place)?)),
-        }
-    }
-}
-
 impl Source {
-    /// Where people get the app who do not have it yet. Nothing if that is not a place that others can go to.
-    pub fn app(&self) -> Option<Url> {
-        match self {
-            Self::GitHub(url) => at(url, &format!("releases/latest/download/{SETUP_FILE}")).ok(),
-            Self::Web(url) => at(url, SETUP_FILE).ok(),
-            Self::Folder(_) => None,
-        }
-    }
-
-    /// The script that lets the AI work on a computer without the app.
-    pub fn helper(&self) -> Option<Url> {
-        match self {
-            Self::GitHub(url) => at(url, &format!("releases/latest/download/{HELPER_SCRIPT}")).ok(),
-            Self::Web(url) => at(url, HELPER_SCRIPT).ok(),
-            Self::Folder(_) => None,
-        }
-    }
-
-    /// Who hears that somebody asks. `None` for a folder.
-    pub fn host(&self) -> Option<&str> {
-        match self {
-            Self::GitHub(url) | Self::Web(url) => url.host_str(),
-            Self::Folder(_) => None,
-        }
-    }
-
     /// The newest release, still sealed.
     pub async fn newest(&self) -> Result<Sealed> {
         self.sealed(None).await
@@ -122,9 +62,13 @@ impl Source {
                 };
                 return serde_json::from_slice(&text).map_err(|_| Error::Damaged);
             }
-            (Self::Web(url), _) => at(url, RELEASE_FILE)?,
-            (Self::GitHub(url), None) => at(url, &format!("releases/latest/download/{RELEASE_FILE}"))?,
-            (Self::GitHub(url), Some(version)) => at(url, &format!("releases/download/v{version}/{RELEASE_FILE}"))?,
+            (Self::Web(url), _) => at(url, RELEASE_FILE).ok_or(Error::Nothing)?,
+            (Self::GitHub(url), None) => {
+                at(url, &format!("releases/latest/download/{RELEASE_FILE}")).ok_or(Error::Nothing)?
+            }
+            (Self::GitHub(url), Some(version)) => {
+                at(url, &format!("releases/download/v{version}/{RELEASE_FILE}")).ok_or(Error::Nothing)?
+            }
         };
         let mut reply = get(url).await?;
         let mut text = Vec::new();
@@ -157,8 +101,10 @@ impl Source {
                 let file = tokio::fs::File::open(folder.join(name)).await?;
                 return Ok(ReaderStream::with_capacity(file, 1 << 20).err_into().boxed());
             }
-            Self::Web(url) => at(url, &download.file)?,
-            Self::GitHub(url) => at(url, &format!("releases/download/v{version}/{}", download.file))?,
+            Self::Web(url) => at(url, &download.file).ok_or(Error::Nothing)?,
+            Self::GitHub(url) => {
+                at(url, &format!("releases/download/v{version}/{}", download.file)).ok_or(Error::Nothing)?
+            }
         };
         Ok(get(url).await?.bytes_stream().err_into().boxed())
     }
@@ -225,10 +171,6 @@ impl<'a> Saving<'a> {
     }
 }
 
-fn at(base: &Url, file: &str) -> Result<Url> {
-    base.join(file).map_err(|_| Error::Nothing)
-}
-
 async fn get(url: Url) -> Result<Response> {
     // Says nothing about the home that asks.
     let client = Client::builder()
@@ -247,21 +189,6 @@ async fn get(url: Url) -> Result<Response> {
 mod tests {
     use super::*;
     use crate::{Package, Part, ReleaseKey, TARGET, fingerprint, pack};
-
-    #[test]
-    fn places_are_told_apart() {
-        let source = |place: &str| place.parse::<Source>().unwrap();
-        assert!(matches!(source("https://github.com/emilmuller/privatehomehub"), Source::GitHub(_)));
-        assert!(matches!(source("https://github.com/emilmuller/privatehomehub/"), Source::GitHub(_)));
-        assert!(matches!(source("https://example.com/hub"), Source::Web(url) if url.path() == "/hub/"));
-        assert!(matches!(source("/media/stick"), Source::Folder(_)));
-        assert!(matches!(source(r"C:\releases"), Source::Folder(_)));
-        let app = |place: &str| source(place).app().map(String::from);
-        let there = "https://github.com/emilmuller/privatehomehub/releases/latest/download/PrivateHomeHubSetup.exe";
-        assert_eq!(app("https://github.com/emilmuller/privatehomehub").as_deref(), Some(there));
-        assert_eq!(app("https://example.com/hub").as_deref(), Some("https://example.com/hub/PrivateHomeHubSetup.exe"));
-        assert_eq!(app("/media/stick"), None);
-    }
 
     #[tokio::test]
     async fn a_package_that_was_changed_on_the_way_is_refused() {

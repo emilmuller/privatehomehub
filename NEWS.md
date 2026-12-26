@@ -34,6 +34,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Feature requests: what the assistant can't do yet is added to a list in Settings > Customize. You get a notification when it's available, and you can create a GitHub issue from it or send it to a friend's home.
 - Transcripts of voice messages, below the message in the chat. Recordings and videos in Files can be found by what people say in them. The hub transcribes them itself, so nothing is sent to the cloud.
 - Meeting links, so that people without an account can join a call in their browser.
+- Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home, then sign in with a passkey or approve the sign-in on another device. Chats and calls aren't available in a browser yet.
 - Backgrounds for the start window, Home and the sign-in, such as falling snow around a church, or a photo of your own. Choose one in Settings > Background, or None.
 - One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.
 - One field to search, add or ask: type “Dentist on Friday at 14:00” for an event, “Buy milk” for a task, or a question for the assistant. It opens over any program with a keyboard shortcut.

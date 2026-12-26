@@ -13,7 +13,7 @@ hub-calendar-ui.workspace = true
 hub-client.workspace = true
 hub-ui.workspace = true
 jiff.workspace = true
-tokio.workspace = true
+tokio = { version = "1.55.0", features = ["macros", "sync"] }
 uuid.workspace = true
 
 [lints]

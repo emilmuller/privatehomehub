@@ -2,20 +2,19 @@
 //!
 //! Nothing here trusts what a page says. No script in it runs, and nothing is fetched: whoever shows a page hands over its
 //! pictures, which it knows as `picture:0`, `picture:1` and so on. Each page has a thread of its own, so one that is too much
-//! for it takes nothing else with it, and nobody who types or scrolls ever waits for it.
+//! for it takes nothing else with it, and nobody who types or scrolls ever waits for it. Only in a browser there are no
+//! threads.
 
 mod dark;
 mod drawing;
 
-use std::{
-    ops::Range,
-    sync::{
-        Arc,
-        mpsc::{self, Receiver, Sender},
-    },
-};
+use std::{ops::Range, sync::Arc};
 
 use bytes::Bytes;
+use futures::{
+    FutureExt, StreamExt,
+    channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
+};
 
 use drawing::Drawing;
 pub use drawing::{add_fonts, get_ready};
@@ -68,7 +67,7 @@ pub enum Paper {
 }
 
 /// A page that is open. It goes when this does.
-pub struct Page(Sender<Ask>);
+pub struct Page(UnboundedSender<Ask>);
 
 enum Ask {
     Picture(u32, Option<Bytes>),
@@ -123,10 +122,12 @@ pub struct Link {
 
 impl Page {
     /// Nothing is drawn before [`Self::look`] and [`Self::show`].
+    #[cfg(not(target_family = "wasm"))]
     pub fn open(html: String, say: impl Fn(Said) + Send + 'static) -> Self {
-        let (asks, asked) = mpsc::channel();
+        let (asks, asked) = unbounded();
         let begun = std::thread::Builder::new().name("page".into()).stack_size(STACK).spawn(move || {
-            let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&html, &asked, &say)));
+            let work = || futures::executor::block_on(run(&html, asked, &say));
+            let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
             if !matches!(drawn, Ok(Some(()))) {
                 say(Said::Failed);
             }
@@ -138,44 +139,57 @@ impl Page {
         Self(asks)
     }
 
+    /// Nothing is drawn before [`Self::look`] and [`Self::show`]. In a browser there is only one thread, so it is drawn
+    /// between everything else.
+    #[cfg(target_family = "wasm")]
+    pub fn open(html: String, say: impl Fn(Said) + 'static) -> Self {
+        let (asks, asked) = unbounded();
+        hub_tasks::spawn(async move {
+            if run(&html, asked, &say).await.is_none() {
+                say(Said::Failed);
+            }
+        });
+        Self(asks)
+    }
+
     // It does not listen any more only once it has failed, and has said so.
 
     /// One of its pictures. None if there is nothing to see.
     pub fn picture(&self, number: u32, content: Option<Vec<u8>>) {
-        let _ = self.0.send(Ask::Picture(number, content.map(Bytes::from)));
+        let _ = self.0.unbounded_send(Ask::Picture(number, content.map(Bytes::from)));
     }
 
     pub fn look(&self, look: Look) {
-        let _ = self.0.send(Ask::Look(look));
+        let _ = self.0.unbounded_send(Ask::Look(look));
     }
 
     /// Somebody sees this part, in points from the top.
     pub fn show(&self, part: Range<f32>) {
-        let _ = self.0.send(Ask::Show(part));
+        let _ = self.0.unbounded_send(Ask::Show(part));
     }
 
     /// The pointer moved, in points from the top left.
     pub fn point(&self, x: f32, y: f32) {
-        let _ = self.0.send(Ask::Point(x, y));
+        let _ = self.0.unbounded_send(Ask::Point(x, y));
     }
 
     /// Begins to select. Two clicks select a word, and three everything around it.
     pub fn press(&self, x: f32, y: f32, clicks: usize) {
-        let _ = self.0.send(Ask::Press { x, y, clicks });
+        let _ = self.0.unbounded_send(Ask::Press { x, y, clicks });
     }
 
     /// Selects up to there.
     pub fn drag(&self, x: f32, y: f32) {
-        let _ = self.0.send(Ask::Drag(x, y));
+        let _ = self.0.unbounded_send(Ask::Drag(x, y));
     }
 
     pub fn select_all(&self) {
-        let _ = self.0.send(Ask::SelectAll);
+        let _ = self.0.unbounded_send(Ask::SelectAll);
     }
 
     /// Selects nothing any more.
     pub fn clear(&self) {
-        let _ = self.0.send(Ask::Clear);
+        let _ = self.0.unbounded_send(Ask::Clear);
     }
 }
 
@@ -219,14 +233,14 @@ fn with_page<T: Send + 'static>(
 }
 
 /// None if nobody can draw it.
-fn run(html: &str, asked: &Receiver<Ask>, say: &dyn Fn(Said)) -> Option<()> {
+async fn run(html: &str, mut asked: UnboundedReceiver<Ask>, say: &dyn Fn(Said)) -> Option<()> {
     let mut drawing = Drawing::new(html, &[])?;
     let mut shown = 0. ..0.;
     let (mut over, mut selected) = (Over::default(), String::new());
-    while let Ok(ask) = asked.recv() {
-        let mut point = None;
+    while let Some(first) = asked.next().await {
+        let (mut next, mut point) = (Some(first), None);
         // What waits belongs together, and only the last look and place of the pointer count.
-        for ask in std::iter::once(ask).chain(asked.try_iter()) {
+        while let Some(ask) = next {
             match ask {
                 Ask::Picture(number, content) => drawing.picture(number, content),
                 Ask::Look(look) => drawing.look(look),
@@ -237,6 +251,7 @@ fn run(html: &str, asked: &Receiver<Ask>, say: &dyn Fn(Said)) -> Option<()> {
                 Ask::SelectAll => drawing.select_all(),
                 Ask::Clear => drawing.clear(),
             }
+            next = asked.next().now_or_never().flatten();
         }
         if let Some(height) = drawing.lay_out()? {
             say(Said::Height(height));
