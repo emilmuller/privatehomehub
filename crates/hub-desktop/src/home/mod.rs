@@ -121,7 +121,7 @@ impl Home {
         cx.observe_in(&front, window, |this, _, window, cx| this.set_the_scene(window, cx)).detach();
         let photo = cx.new(PhotoOfTheDay::new);
         cx.observe(&photo, |_, _, cx| cx.notify()).detach();
-        let behind = PhotoOfTheDay::background(cx);
+        let behind = cx.new(PhotoOfTheDay::background);
         cx.observe_in(&behind, window, |this, _, window, cx| this.set_the_scene(window, cx)).detach();
         cx.observe_global_in::<HomeBackground>(window, Self::set_the_scene).detach();
         // A larger window can show more of it.

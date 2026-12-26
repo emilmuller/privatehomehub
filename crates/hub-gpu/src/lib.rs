@@ -2,8 +2,6 @@
 //! draws its windows, so whatever is slow here never holds up a click.
 
 mod paper;
-#[cfg(windows)]
-mod screen;
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -11,8 +9,6 @@ use anyhow::{Context, Result, bail};
 use image::{DynamicImage, GenericImageView};
 
 pub use paper::Paper;
-#[cfg(windows)]
-pub use screen::Screen;
 pub use wgpu;
 
 /// Something that the graphics card draws, as often as it changes.
@@ -51,8 +47,6 @@ pub const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
 /// The graphics card, or the processor when there is none.
 pub struct Gpu {
-    #[cfg(windows)]
-    instance: wgpu::Instance,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pub name: String,
@@ -107,16 +101,7 @@ impl Gpu {
         device.set_device_lost_callback(move |reason, words| {
             lost(format!("the graphics card is gone: {reason:?} {words}"))
         });
-        Ok(Self {
-            #[cfg(windows)]
-            instance,
-            device,
-            queue,
-            name,
-            is_real,
-            trouble,
-            halves: Default::default(),
-        })
+        Ok(Self { device, queue, name, is_real, trouble, halves: Default::default() })
     }
 
     /// Hands a picture to the graphics card, with smaller copies for where it is far away.

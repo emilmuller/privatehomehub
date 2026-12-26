@@ -17,7 +17,6 @@ use hub_app::folder;
 /// In the folder of each person.
 const TEXT: &str = "text-size.json";
 const FONT: &str = "reading-font.json";
-const WALLPAPER: &str = "wallpaper.json";
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -139,15 +138,6 @@ pub fn set_text_size(size: TextSize, cx: &mut App) {
 
 pub fn set_reading_font(font: ReadingFont, cx: &mut App) {
     choose(FONT, font, cx);
-}
-
-/// Whether whoever is signed in wants their background on the desktop of this computer as well.
-pub fn wants_wallpaper(cx: &App) -> bool {
-    own(WALLPAPER, cx)
-}
-
-pub fn set_wants_wallpaper(wants: bool, cx: &App) {
-    remember(WALLPAPER, &wants, cx);
 }
 
 /// Whether it is time to say that the app goes on without a window. That is so only once.
