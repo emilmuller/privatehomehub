@@ -1,0 +1,15 @@
+SUCCESS: The process "homehub.exe" with PID 5412 has been terminated.
+SUCCESS: The process "homehub-test-home.exe" with PID 8920 has been terminated.
+SUCCESS: The process "msedge.exe" with PID 8692 has been terminated.
+SUCCESS: The process "msedge.exe" with PID 7888 has been terminated.
+SUCCESS: The process "msedge.exe" with PID 3308 has been terminated.
+SUCCESS: The process "msedge.exe" with PID 4700 has been terminated.
+SUCCESS: The process "msedge.exe" with PID 7284 has been terminated.
+SUCCESS: The process "msedge.exe" with PID 11388 has been terminated.
+SUCCESS: The process "msedge.exe" with PID 1316 has been terminated.
+SUCCESS: The process "msedge.exe" with PID 5448 has been terminated.
+SUCCESS: The process "msedge.exe" with PID 1972 has been terminated.
+ended with 0
+   Compiling hub-chat-ai v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-chat-ai)
+   Compiling hub-test-home v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-test-home)
+    Finished `dev` profile [unoptimized] target(s) in 14m 11s
