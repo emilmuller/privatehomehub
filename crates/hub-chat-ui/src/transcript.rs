@@ -248,6 +248,7 @@ impl Transcript {
             effort: None,
             project: project.map(|project| project.id),
             computer: project.and_then(|project| project.computer.clone()),
+            also_on: project.map(|project| project.also_on.clone()).unwrap_or_default(),
             task: None,
             archived: false,
             created_at: now,

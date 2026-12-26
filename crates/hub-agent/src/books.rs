@@ -202,6 +202,8 @@ pub struct Talk {
     /// Its project is a folder on a computer, and this conversation is about what lies there. Others can also have a
     /// [`Computer`], for what they make on the way.
     pub is_in_a_folder: bool,
+    /// The person has more than one computer that it can work on.
+    pub has_choice: bool,
     /// The device that somebody last wrote on.
     pub written_on: Option<Uuid>,
     /// The tools that its task needed the last times.
@@ -241,8 +243,12 @@ struct TalkRow {
     project_id: Option<Uuid>,
     /// Of the project.
     computer: Option<Json<Computer>>,
+    also_in_project: Option<Json<Vec<Computer>>>,
     /// Its own.
     workspace: Option<Json<Computer>>,
+    also_on: Json<Vec<Computer>>,
+    mainly_on: Option<Uuid>,
+    has_choice: bool,
     written_on: Option<Uuid>,
     state: String,
     problem: Option<String>,
@@ -263,6 +269,18 @@ struct TalkRow {
 impl From<TalkRow> for Talk {
     fn from(row: TalkRow) -> Self {
         let is_in_a_folder = row.computer.is_some();
+        // The project decides everything about where it works, or nothing. Only which place comes first is up to the
+        // conversation.
+        let (main, also_on) = if is_in_a_folder {
+            (row.computer, row.also_in_project.unwrap_or_default())
+        } else {
+            (row.workspace, row.also_on)
+        };
+        let mut places: Vec<_> = main.into_iter().map(|main| main.0).chain(also_on.0).collect();
+        if let Some(first) = places.iter().position(|place| Some(place.device_id) == row.mainly_on) {
+            places[..=first].rotate_right(1);
+        }
+        let mut places = places.into_iter();
         Self {
             shown: Conversation {
                 id: row.id,
@@ -277,7 +295,8 @@ impl From<TalkRow> for Talk {
                 model: row.model,
                 effort: row.effort.as_deref().and_then(from_word),
                 project: row.project_id,
-                computer: row.computer.or(row.workspace).map(|computer| computer.0),
+                computer: places.next(),
+                also_on: places.collect(),
                 archived: row.archived,
                 created_at: row.created_at.to_jiff(),
                 updated_at: row.updated_at.to_jiff(),
@@ -288,6 +307,7 @@ impl From<TalkRow> for Talk {
             for_task: row.for_task,
             about: row.about,
             is_in_a_folder,
+            has_choice: row.has_choice,
             written_on: row.written_on,
             used: row.used,
             source: row.source.map(|source| source.0),
@@ -553,7 +573,8 @@ pub async fn mark(connection: &mut PgConnection, id: Uuid, secrecy: &Secrecy) ->
 
 /// Conversations as [`TalkRow`]s, with the folder of their project. What is done by itself has the whole hub instead of
 /// a folder.
-const TALKS: &str = "select c.*, p.computer, s.id as task, coalesce(s.id, above.id) as for_task,
+const TALKS: &str = "select c.*, p.computer, p.also_on as also_in_project,
+        (select count(*) from computers) > 1 as has_choice, s.id as task, coalesce(s.id, above.id) as for_task,
         coalesce(s.asks_first, above.asks_first, false) as asks_first,
         coalesce(s.about, '{}') as about, s.source,
         case when c.state = 'waiting' then (
@@ -715,13 +736,57 @@ impl Books {
     }
 
     /// Where a conversation works from now on, unless its project decides that.
-    pub async fn set_workspace(&self, id: Uuid, computer: Option<&Computer>) -> Result<Talk> {
-        sqlx::query("update conversations set workspace = $2 where id = $1")
+    pub async fn set_places(&self, id: Uuid, main: Option<&Computer>, also_on: &[Computer]) -> Result<Talk> {
+        sqlx::query("update conversations set workspace = $2, also_on = $3 where id = $1")
             .bind(id)
-            .bind(computer.map(Json))
+            .bind(main.map(Json))
+            .bind(Json(also_on))
             .execute(&self.pool)
             .await?;
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// In a project with several places, a conversation can begin with another one than the others do.
+    pub async fn work_mainly_on(&self, id: Uuid, device: Uuid) -> Result<Talk> {
+        let query = "update conversations set mainly_on = $2 where id = $1";
+        sqlx::query(query).bind(id).bind(device).execute(&self.pool).await?;
+        self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// What a computer has not done yet is for the one that takes over, in one conversation or in all of a project.
+    pub async fn move_work(&self, whose: Uuid, from: Uuid, to: Uuid) -> Result<()> {
+        sqlx::query(
+            "update calls set waits_for = jsonb_set(waits_for::jsonb, '{device_id}', to_jsonb($3::text))::json
+             where conversation_id in (select id from conversations where $1 in (id, parent_id, project_id))
+                 and state = 'waiting' and answer is null and waits_for->>'device_id' = $2",
+        )
+        .bind(whose)
+        .bind(from.to_string())
+        .bind(to.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// A computer goes by another name now, wherever it is mentioned. False if that name was known everywhere.
+    pub async fn call_computer(&self, device: Uuid, name: &str) -> Result<bool> {
+        let mut is_new = false;
+        for (table, main) in [("conversations", "workspace"), ("projects", "computer")] {
+            let query = format!(
+                "update {table} set
+                     {main} = case when {main}->>'device_id' = $1
+                         then jsonb_set({main}, '{{name}}', to_jsonb($2::text)) else {main} end,
+                     also_on = coalesce((select jsonb_agg(case when place->>'device_id' = $1
+                         then jsonb_set(place, '{{name}}', to_jsonb($2::text)) else place end order by at)
+                         from jsonb_array_elements(also_on) with ordinality as places (place, at)), '[]')
+                 where {main}->>'device_id' = $1 and {main}->>'name' <> $2 or exists (
+                     select from jsonb_array_elements(also_on) as place
+                     where place->>'device_id' = $1 and place->>'name' <> $2)"
+            );
+            let changed = sqlx::query(sqlx::AssertSqlSafe(query));
+            is_new |= changed.bind(device.to_string()).bind(name).execute(&self.pool).await?.rows_affected() > 0;
+        }
+        Ok(is_new)
     }
 
     /// Somebody writes in a conversation on this device.
@@ -731,20 +796,23 @@ impl Books {
         Ok(())
     }
 
-    /// Every conversation that works somewhere on its own.
-    pub async fn workspaces(&self) -> Result<Vec<(Uuid, Computer)>> {
-        let query = "select id, workspace from conversations where workspace is not null";
-        let rows: Vec<(Uuid, Json<Computer>)> = sqlx::query_as(query).fetch_all(&self.pool).await?;
-        Ok(rows.into_iter().map(|(id, computer)| (id, computer.0)).collect())
+    /// Every conversation that works somewhere on its own, with its main place and the others.
+    pub async fn workspaces(&self) -> Result<Vec<(Uuid, Computer, Vec<Computer>)>> {
+        let query = "select id, workspace, also_on from conversations where workspace is not null";
+        let rows: Vec<(Uuid, Json<Computer>, Json<Vec<Computer>>)> =
+            sqlx::query_as(query).fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().map(|(id, main, also_on)| (id, main.0, also_on.0)).collect())
     }
 
     // Helpers
 
     pub async fn new_helper(&self, parent: Uuid, new: &NewHelper<'_>) -> Result<Talk> {
         let id = sqlx::query_scalar(
-            "insert into conversations (kind, parent_id, title, model, effort, project_id, private, groups, from_outside)
+            "insert into conversations
+                 (kind, parent_id, title, model, effort, project_id, private, groups, from_outside, mainly_on)
              values ('helper', $1, $2, $3, $4, $5, $6, $7,
-                 exists (select from conversations where id = $1 and from_outside)) returning id",
+                 exists (select from conversations where id = $1 and from_outside),
+                 (select mainly_on from conversations where id = $1)) returning id",
         )
         .bind(parent)
         .bind(new.title)
@@ -986,6 +1054,8 @@ impl Books {
 
     /// Asks the work on a conversation to stop. Returns whether there was any.
     pub async fn ask_to_stop(&self, talk: Uuid) -> Result<bool> {
+        // Nobody wants to hear any more what comes of it.
+        sqlx::query("delete from left_behind where conversation_id = $1").bind(talk).execute(&self.pool).await?;
         let done =
             sqlx::query("update runs set stop = true where conversation_id = $1 and state in ('working', 'waiting')")
                 .bind(talk)
@@ -1173,6 +1243,37 @@ impl Books {
         .bind(device.to_string())
         .fetch_all(&self.pool)
         .await
+    }
+
+    /// The conversation goes on without what this computer should do.
+    pub async fn leave_behind(&self, call: &StoredCall, device: Uuid, title: &str) -> Result<()> {
+        sqlx::query("insert into left_behind (call_id, conversation_id, device_id, title) values ($1, $2, $3, $4)")
+            .bind(call.id)
+            .bind(call.conversation)
+            .bind(device)
+            .bind(title)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// What conversations have left behind on a computer that doesn't work on it either, by conversation. Only says so once.
+    pub async fn not_done_by(&self, device: Uuid, running: &[Uuid]) -> Result<Vec<(Uuid, Vec<String>)>> {
+        sqlx::query_as(
+            "with gone as (
+                 delete from left_behind where device_id = $1 and call_id <> all($2) returning *
+             ) select conversation_id, array_agg(title order by call_id) from gone group by conversation_id",
+        )
+        .bind(device)
+        .bind(running)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// The conversation that has left this behind, and what it was.
+    pub async fn done_late(&self, call: Uuid, device: Uuid) -> Result<Option<(Uuid, String)>> {
+        let query = "delete from left_behind where call_id = $1 and device_id = $2 returning conversation_id, title";
+        sqlx::query_as(query).bind(call).bind(device).fetch_optional(&self.pool).await
     }
 
     // Inbox

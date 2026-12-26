@@ -110,6 +110,8 @@ pub fn topics(computer: &Computer, about: &AboutComputer, around: Option<&Surrou
     topics
 }
 
+/// The topic about how commands run, which is the same on every computer that has it.
+pub const THE_SANDBOX: &str = "The sandbox";
 /// The topic that says what lies there.
 pub const FILES: &str = "What lies in the folder";
 
@@ -148,7 +150,7 @@ pub fn what_it_may(freedom: Freedom, about: &AboutComputer) -> Vec<(String, Stri
     };
     let mut topics = vec![("What you may do here".to_owned(), may.to_owned())];
     if about.has_sandbox_for_commands && freedom != Freedom::Everything {
-        topics.push(("The sandbox".into(), SANDBOX.into()));
+        topics.push((THE_SANDBOX.into(), SANDBOX.into()));
     }
     topics
 }

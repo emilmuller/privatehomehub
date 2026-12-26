@@ -43,6 +43,7 @@ mod audience;
 mod background;
 mod before_sharing;
 mod changed;
+mod devices;
 mod doing;
 mod dragged;
 mod each;
@@ -91,6 +92,7 @@ pub use audience::{
 pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
 pub use changed::{change_details, changed_things, turn_back};
+pub use devices::rename_device_button;
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use each::{each, each_of};

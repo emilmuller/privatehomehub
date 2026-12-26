@@ -11,7 +11,8 @@ use std::{
 
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
 use hub_app::{
-    Account, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, online, run_with, set_badges,
+    Account, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, on_change, online, run_with,
+    set_badges,
 };
 use hub_client::{
     Error,
@@ -89,6 +90,8 @@ impl Assistant {
                 |this: &mut Self| &mut this.projects,
                 |session| async move { session.ai().projects().await },
             );
+            // One of them may have another name now.
+            on_change(cx, &["devices"], |this: &mut Self, cx| this.load_computers(cx));
             let looks = cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(LOOKS).await;
@@ -450,7 +453,7 @@ impl Assistant {
         if let Loaded::Ready(all) = &mut self.projects
             && let Some(known) = all.iter_mut().find(|project| project.id == id)
         {
-            let ProjectChange { name, icon, about, audience, computer, archived } = change.clone();
+            let ProjectChange { name, icon, about, audience, computer, also_on, archived } = change.clone();
             known.name = name.unwrap_or(std::mem::take(&mut known.name));
             known.icon = icon.unwrap_or(std::mem::take(&mut known.icon));
             known.about = about.unwrap_or(std::mem::take(&mut known.about));
@@ -458,6 +461,9 @@ impl Assistant {
             known.archived = archived.unwrap_or(known.archived);
             if let Some(computer) = computer {
                 known.computer = Some(computer).filter(|computer| !computer.folder.is_empty());
+            }
+            if let Some(place) = also_on {
+                place.put_among(&mut known.also_on);
             }
         }
         let ai = Account::session(cx).ai();

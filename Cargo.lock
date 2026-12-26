@@ -8531,6 +8531,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "windows-registry 0.101.0",
  "zstd",
 ]
 

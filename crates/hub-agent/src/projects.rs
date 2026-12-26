@@ -64,6 +64,7 @@ type Result<T> = std::result::Result<T, ProjectError>;
 struct Own {
     id: Uuid,
     computer: Option<Json<Computer>>,
+    also_on: Json<Vec<Computer>>,
     archived: bool,
     open_words: String,
 }
@@ -88,7 +89,8 @@ impl Whole {
     fn shown(self) -> Project {
         let hub_projects::Project { id, name, icon, about, made_by, audience, created_at } = self.project;
         let computer = self.own.computer.map(|computer| computer.0);
-        Project { id, name, icon, about, audience, made_by, computer, archived: self.own.archived, created_at }
+        let (also_on, archived) = (self.own.also_on.0, self.own.archived);
+        Project { id, name, icon, about, audience, made_by, computer, also_on, archived, created_at }
     }
 }
 
@@ -135,6 +137,7 @@ impl Account {
         let own = Own {
             id: project.id,
             computer: new.computer.map(Json),
+            also_on: Json::default(),
             archived: false,
             open_words: if is_open { words(&name, &about) } else { String::new() },
         };
@@ -169,13 +172,21 @@ impl Account {
         // What was private in it stays so until nothing is left of it.
         let is_open = if is_different { is_open && (was_open || is_written_anew) } else { was_open };
         own.open_words = if is_open { words(&project.name, &project.about) } else { String::new() };
-        let moves = change.computer.is_some();
+        let moves = change.computer.is_some() || change.also_on.is_some();
         if let Some(computer) = change.computer {
-            let leaves = computer.folder.is_empty();
-            if !leaves {
-                self.books.move_work_to(id, computer.device_id).await?;
+            let was = own.computer.take();
+            if !computer.folder.is_empty() {
+                own.also_on.retain(|place| place.device_id != computer.device_id);
+                if let Some(was) = was.filter(|was| was.device_id != computer.device_id) {
+                    self.books.move_work(id, was.device_id, computer.device_id).await?;
+                }
+                own.computer = Some(Json(computer));
             }
-            own.computer = (!leaves).then_some(Json(computer));
+        }
+        // The person decides on which computer a project is, and in which folder.
+        let is_other = |place: &Computer| own.computer.as_ref().is_none_or(|main| main.device_id != place.device_id);
+        if let Some(place) = change.also_on.filter(is_other) {
+            place.put_among(&mut own.also_on);
         }
         own.archived = change.archived.unwrap_or(own.archived);
         own.id = id;
@@ -245,9 +256,10 @@ impl Account {
             Some(project) => self.project(project).await?.computer,
             None => None,
         };
+        let was = self.books.talk(conversation).await?.and_then(|talk| talk.shown.computer);
         self.books.set_project(conversation, project).await?;
-        if let (Some(project), Some(computer)) = (project, computer) {
-            self.books.move_work_to(project, computer.device_id).await?;
+        if let (Some(was), Some(computer)) = (was, computer) {
+            self.books.move_work(conversation, was.device_id, computer.device_id).await?;
         }
         self.show_conversation(conversation).await
     }
@@ -304,11 +316,13 @@ impl Books {
 
     async fn keep_project(&self, own: &Own) -> sqlx::Result<()> {
         sqlx::query(
-            "insert into projects (id, computer, archived, open_words) values ($1, $2, $3, $4) on conflict (id) do update
-                 set computer = excluded.computer, archived = excluded.archived, open_words = excluded.open_words",
+            "insert into projects (id, computer, also_on, archived, open_words) values ($1, $2, $3, $4, $5)
+             on conflict (id) do update set computer = excluded.computer, also_on = excluded.also_on,
+                 archived = excluded.archived, open_words = excluded.open_words",
         )
         .bind(own.id)
         .bind(&own.computer)
+        .bind(&own.also_on)
         .bind(own.archived)
         .bind(&own.open_words)
         .execute(&self.pool)
@@ -331,21 +345,6 @@ impl Books {
     async fn talks_of(&self, project: Uuid) -> sqlx::Result<Vec<Uuid>> {
         let query = "select id from conversations where project_id = $1";
         sqlx::query_scalar(query).bind(project).fetch_all(&self.pool).await
-    }
-
-    /// What another computer has not done yet is for the one that takes over.
-    /// It belongs to one conversation, or to all of a project.
-    pub async fn move_work_to(&self, whose: Uuid, device: Uuid) -> sqlx::Result<()> {
-        sqlx::query(
-            "update calls set waits_for = jsonb_set(waits_for::jsonb, '{device_id}', to_jsonb($2::text))::json
-             where conversation_id in (select id from conversations where project_id = $1 or id = $1)
-                 and state = 'waiting' and answer is null and waits_for->>'device_id' <> $2",
-        )
-        .bind(whose)
-        .bind(device.to_string())
-        .execute(&self.pool)
-        .await?;
-        Ok(())
     }
 
     /// Conversations with people in a project, newest first.
@@ -494,10 +493,9 @@ pub fn in_short(project: &Project, groups: &Names) -> String {
         Audience::Private => "only this person".into(),
         audience => groups.who(audience),
     };
-    let folder = match &project.computer {
-        Some(computer) => format!(", works in {} on “{}”", computer.folder, computer.name),
-        None => String::new(),
-    };
+    let places = project.computer.iter().chain(&project.also_on);
+    let places: Vec<_> = places.map(|place| format!("in {} on “{}”", place.folder, place.name)).collect();
+    let folder = if places.is_empty() { String::new() } else { format!(", works {}", places.join(" and ")) };
     let put_away = if project.archived { ", put away" } else { "" };
     format!("“{}” (for {whose}{folder}{put_away}, id {})", project.name, project.id)
 }

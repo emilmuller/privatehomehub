@@ -648,6 +648,7 @@ impl Talk {
             effort: None,
             project: None,
             computer: None,
+            also_on: Vec::new(),
             task: None,
             archived: false,
             created_at: at,

@@ -738,11 +738,25 @@ pub struct Conversation {
     /// The [project](crate::projects::Project) it belongs to.
     #[serde(default)]
     pub project: Option<Uuid>,
-    /// The folder of its project, if that has one for this person. The AI works there.
+    /// Where the AI works: in the folder of its project, if that has one for this person, or in one of its own.
     pub computer: Option<Computer>,
+    /// The other computers that it uses as well, one folder on each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_on: Vec<Computer>,
     pub archived: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl Conversation {
+    /// Everywhere that the AI works, the main place first.
+    pub fn places(&self) -> impl Iterator<Item = &Computer> {
+        self.computer.iter().chain(&self.also_on)
+    }
+
+    pub fn place_on(&self, device: Uuid) -> Option<&Computer> {
+        self.places().find(|place| place.device_id == device)
+    }
 }
 
 /// A folder on somebody's own computer that the AI may work in. The app or the helper there does the work.
@@ -766,6 +780,16 @@ impl Computer {
     /// However freely the AI may work there.
     pub fn is_same_place(&self, other: &Self) -> bool {
         self.device_id == other.device_id && self.folder == other.folder
+    }
+
+    /// Takes the place of the one on the same computer. Without a folder it only makes that one go away.
+    pub fn put_among(self, places: &mut Vec<Self>) {
+        match places.iter().position(|place| place.device_id == self.device_id) {
+            Some(at) if self.folder.is_empty() => drop(places.remove(at)),
+            Some(at) => places[at] = self,
+            None if self.folder.is_empty() => {}
+            None => places.push(self),
+        }
     }
 }
 
@@ -814,6 +838,10 @@ pub struct ConversationChange {
     /// Where it works, and how freely. In a project with a folder, the project decides that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computer: Option<Computer>,
+    /// Another computer that it uses as well, and how freely. An empty folder ends that. In a project with a folder, it
+    /// counts for the project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub also_on: Option<Computer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
 }

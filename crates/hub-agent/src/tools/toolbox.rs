@@ -340,6 +340,9 @@ pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
     let groups = closed(account, talk);
     let define = |tool: &'static dyn Tool| {
         let mut definition = tool.definition();
+        if (tool.is_on_the_computer() || tool.name() == delegate::Delegate::NAME) && !talk.has_choice {
+            computer::without_choice(&mut definition.input);
+        }
         if tool.name() == OPEN_TOOLS {
             for group in &groups {
                 definition.description.push_str(&format!("\n- {}: {}", group.name, group.about));
