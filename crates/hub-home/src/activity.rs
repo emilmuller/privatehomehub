@@ -18,6 +18,7 @@ use hub_protocol::{
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::{Connection, FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
@@ -377,6 +378,21 @@ impl Journal {
         }
     }
 
+    /// Everything with this key, for [`Self::bring_back`].
+    pub async fn lines(&self, owner: Option<Uuid>, key: &str) -> Result<Vec<Value>> {
+        let Some(home) = self.home(owner).await? else { return Ok(Vec::new()) };
+        let lines = "select to_json(a) from hub.activity a where key = $1";
+        Ok(sqlx::query_scalar(lines).bind(key).fetch_all(&mut *home.connection().await?).await?)
+    }
+
+    /// Writes down again what was forgotten, because what it was about is restored.
+    pub async fn bring_back(&self, owner: Option<Uuid>, lines: &[Value]) -> Result<()> {
+        match self.home(owner).await? {
+            Some(home) => Doer::nobody(Preview::none(home.bring_activity_back(lines))).await,
+            None => Ok(()),
+        }
+    }
+
     /// Forgets everything with this key, because what it was about is deleted.
     pub async fn forget(&self, owner: Option<Uuid>, key: &str) -> Result<()> {
         match self.home(owner).await? {
@@ -496,6 +512,14 @@ impl Home {
         .bind(title)
         .execute(&mut *connection)
         .await?;
+        tell(&mut connection).await
+    }
+
+    async fn bring_activity_back(&self, lines: &[Value]) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let back = "insert into hub.activity select * from jsonb_populate_recordset(null::hub.activity, $1)
+            on conflict (id) do nothing";
+        sqlx::query(back).bind(Json(lines)).execute(&mut *connection).await?;
         tell(&mut connection).await
     }
 

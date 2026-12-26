@@ -14,13 +14,14 @@ use gpui_kit::{
     SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{
-    Account, Loaded, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change, on_change, online,
-    own_folder,
+    Account, Loaded, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change, on_change,
+    online, own_folder,
 };
 use hub_client::protocol::{
     Audience, Person,
     calendar::*,
     colors::{self, GRAY},
+    to_dos::Source,
     weather::Forecast,
 };
 use hub_files_ui::Shelf;
@@ -38,7 +39,7 @@ use uuid::Uuid;
 
 use crate::{
     CALENDAR, TOPICS,
-    details::{self, Details},
+    details::{self, Details, source_of},
     drag::Landing,
     editor::Editor,
     inviting, layout,
@@ -704,6 +705,7 @@ impl CalendarPage {
             Tick,
             Open,
             ShowDay,
+            AddToDo(Source),
             Delete,
         }
         let mut options = vec![];
@@ -715,16 +717,20 @@ impl CalendarPage {
         if !matches!(self.view, View::Day | View::Family) {
             options.push((Do::ShowDay, Picked::from("Go to this day").icon(Icon::Clock)));
         }
+        if let Some(source) = source_of(occurrence, &self.known()) {
+            options.push((Do::AddToDo(source), Picked::from("Add to To-do").icon(Icon::Named("chores"))));
+        }
         if self.is_editable(occurrence) {
             options.push((Do::Delete, Picked::from("Delete").icon(Icon::Delete).divided()));
         }
         let (does, options): (Vec<_>, Vec<_>) = options.into_iter().unzip();
         let (this, occurrence) = (cx.weak_entity(), occurrence.clone());
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| match does[index] {
+            let _ = this.update(cx, |this, cx| match &does[index] {
                 Do::Tick => this.tick_off(&occurrence, cx),
                 Do::Open => this.open(&occurrence, window, cx),
                 Do::ShowDay => this.open_day(this.zone.to_datetime(occurrence.starts_at).date(), cx),
+                Do::AddToDo(source) => add_to_do(source.clone(), occurrence.title.clone(), window, cx),
                 Do::Delete if occurrence.original.is_some() => {
                     Details::open_to_delete(occurrence.clone(), this.known(), window, cx);
                 }

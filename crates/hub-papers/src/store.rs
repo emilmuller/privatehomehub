@@ -92,6 +92,14 @@ impl ProposalRow {
         }
     }
 
+    /// The task that came of it.
+    pub fn task(&self) -> Option<Uuid> {
+        match (self.state(), &self.what.0) {
+            (ProposalState::Added { thing }, Suggested::Task(_)) => Some(thing),
+            _ => None,
+        }
+    }
+
     /// Whether somebody still has to decide, and has not just done so.
     pub fn is_open(&self) -> bool {
         self.state == "waiting"

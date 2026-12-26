@@ -30,6 +30,8 @@ impl Program {
     fn command(path: &OsString, data: &Path) -> Command {
         let mut command = Command::new(path);
         command.arg("--data").arg(data).env("HOMEHUB_LOG", "info,sqlx=warn");
+        // Not as an argument, because an earlier version doesn't know it.
+        command.env("HOMEHUB_NO_TRANSCRIPTION", "true");
         command
     }
 

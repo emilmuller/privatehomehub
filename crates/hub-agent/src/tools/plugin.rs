@@ -10,7 +10,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use super::{Failure, Job, Output, Request, Sent, Work, cut, skill::Edit, skill::edited};
+use super::{
+    Failure, Job, Output, Request, Sent, Work, cut,
+    given::in_words,
+    skill::{Edit, edited},
+};
 use crate::{
     account::{Account, WorksFor},
     deeds::HubRequest,
@@ -213,9 +217,9 @@ impl Job for SavePlugin {
         Ok(Some(Request {
             keys: vec!["plugin:build".into()],
             question,
-            details: format!("{about}\nConnects to: {reaches}\n{why}\n\n{code}"),
-            can_always: false,
-            always: None,
+            details: format!("{about}\nConnects to: {reaches}\n{why}"),
+            code,
+            ..Request::default()
         }))
     }
 
@@ -283,18 +287,17 @@ impl Job for UsePlugin {
         let ability = ability(&work.account, input)?;
         let careful = ability.actions[&input.action].careful;
         // What it is given leaves the home.
-        Ok((careful || work.keeps_to_itself()).then(|| Request {
+        if !careful && !work.keeps_to_itself() {
+            return Ok(None);
+        }
+        let details = in_words(work, &Value::Object(input.input.clone())).await?;
+        Ok(Some(Request {
             keys: vec![format!("plugin:{}:{}", ability.plugin, input.action)],
             question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
-            details: format!(
-                "{}: {} ({})\n{}",
-                ability.name,
-                ability.actions[&input.action].about,
-                input.action,
-                serde_json::to_string_pretty(&input.input).unwrap_or_default()
-            ),
+            details: format!("{}: {}\n{details}", ability.name, ability.actions[&input.action].about).trim_end().into(),
+            code: format!("{}\n{}", input.action, serde_json::to_string_pretty(&input.input).unwrap_or_default()),
             can_always: !careful,
-            always: None,
+            ..Request::default()
         }))
     }
 

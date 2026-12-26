@@ -2,14 +2,15 @@
 //! assistant and the apps on every system use it, so the same thing never reads differently in two places.
 //!
 //! It knows nothing about the hub or about screens, and it asks nobody. Who reads it, where they are and what time it is
-//! comes from whoever calls: a [`Region`], a time zone and a now.
+//! comes from whoever calls: a [`Region`], a time zone and a now. A browser runs this too, so there is no `Instant`, no
+//! thread, no file and no tokio in it.
 
 mod amounts;
 mod lists;
 mod region;
 mod times;
 
-pub use amounts::{count, length, many, size};
+pub use amounts::{count, length, many, playback_time, size};
 pub use lists::{and, capital, listed};
 pub use region::{Region, clock};
-pub use times::day_name;
+pub use times::{Moment, Urgency, day_name, due, planned_day};

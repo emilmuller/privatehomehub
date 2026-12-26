@@ -48,6 +48,7 @@ use hub_client::{
         calendar::{
             Calendar, CalendarContent, CalendarDetails, Event, EventDetails, Guest, NewCalendar, Participant, Reply,
         },
+        changes::{self, How},
         contacts::{Contact, Way, Ways},
         customize::{CustomizationState, Customize},
         features::FeatureState,
@@ -718,8 +719,10 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
     let waiting =
         until(&ai, id, "a question", |details| details.conversation.state == ConversationState::Waiting).await;
     let call = &waiting.calls[0];
-    let Some(WaitsFor::Approval { details, .. }) = &call.waits_for else { panic!("{call:?}") };
-    assert!(details.contains("leaked"));
+    let Some(WaitsFor::Approval { preview, code, .. }) = &call.waits_for else { panic!("{call:?}") };
+    let preview = preview.as_ref().unwrap();
+    assert_eq!((preview.things[0].name.as_str(), preview.audience), ("leaked", Some(Audience::Home)), "{preview:?}");
+    assert!(code.contains("leaked"));
     // Nobody else can answer, and the first answer counts.
     assert!(anna.ai().answer(call.id, &Answer::AllowAlways).await.is_err());
     assert!(anna.ai().conversation(id).await.is_err());
@@ -839,8 +842,23 @@ async fn people_can_see_what_it_did_and_why() {
     assert!(anna.ai().model_requests(id, since, None).await.is_err());
 
     // Whoever deletes the chat deletes what is written about it.
-    ai.delete(id).await.unwrap();
+    let deleted = ai.delete(id).await.unwrap().change;
     assert!(list(&emil, Filter::Assistant).await.iter().all(|item| item.conversation != Some(id)));
+    assert_eq!(refusal(ai.conversation(id).await.unwrap_err()), ProblemCode::NotFound);
+
+    // They can restore all of it, and nobody else hears that there was one.
+    let of_it = |all: Vec<changes::Change>| all.into_iter().find(|change| change.id == deleted);
+    let change = of_it(emil.recent_changes(None).await.unwrap().changes).expect("it is in Activity");
+    assert_eq!((change.things[0].how, &*change.things[0].name), (How::Deleted, &*details.conversation.title));
+    assert_eq!((change.audience, change.can_undo, change.by_assistant), (Audience::Private, true, false));
+    assert!(of_it(anna.recent_changes(None).await.unwrap().changes).is_none());
+    assert_eq!(refusal(anna.undo_change(deleted).await.unwrap_err()), ProblemCode::NotFound);
+    emil.undo_change(deleted).await.unwrap();
+    assert_eq!(ai.conversation(id).await.unwrap().entries, details.entries);
+    assert!(list(&emil, Filter::Assistant).await.iter().any(|item| item.conversation == Some(id)));
+    assert!(emil.change(deleted).await.unwrap().undone.is_some());
+    emil.redo_change(deleted).await.unwrap();
+    assert_eq!(refusal(ai.conversation(id).await.unwrap_err()), ProblemCode::NotFound);
     hub.running.stop().await.unwrap();
 }
 
@@ -1613,6 +1631,54 @@ async fn a_first_message_is_small() {
     let is_same = |(one, other): &(&Value, &Value)| one == other;
     let same = first.messages().iter().zip(next.messages()).take_while(is_same).count();
     assert_eq!(same, 2, "the instructions and the background");
+    hub.running.stop().await.unwrap();
+}
+
+/// A chat that somebody takes to another hub is the same there, and goes on.
+#[tokio::test]
+async fn a_chat_goes_on_in_another_hub() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match () {
+        () if seen.last_is_result() => say("It is 1"),
+        () if seen.last().contains("How much is it?") => {
+            call("query", json!({ "database": "home", "sql": "select 1 as one" }))
+        }
+        () => say("Still 1"),
+    });
+    let model = model.await;
+    let ai = emil.ai();
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "How much is it?").await.unwrap();
+    until(&ai, chat, "a title", |details| details.conversation.title == "A fitting title").await;
+    let before = until_idle(&ai, chat).await;
+    let copy = ai.copy_conversation(chat).await.unwrap();
+    assert_eq!(ai.all_conversations().await.unwrap().len(), 1);
+    assert!(!ai.bring_conversation(&copy).await.unwrap(), "it is here");
+
+    // Nobody else gets one, and in the books of somebody else it is a chat like any other.
+    assert_eq!(refusal(anna.ai().copy_conversation(chat).await.unwrap_err()), ProblemCode::NotFound);
+    let hers = anna.ai();
+    assert!(hers.bring_conversation(&copy).await.unwrap());
+    assert!(!hers.bring_conversation(&copy).await.unwrap(), "once is enough");
+    let there = hers.conversation(chat).await.unwrap();
+    assert_eq!(there.conversation.title, before.conversation.title);
+    assert_eq!(there.conversation.updated_at, before.conversation.updated_at);
+    let ids = |details: &ConversationDetails| {
+        details.entries.iter().map(|entry| (entry.id, entry.created_at)).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&there), ids(&before));
+    assert_eq!((answers(&there), results(&there)), (answers(&before), results(&before)));
+    let mut books = common::books(&hub, anna.me().await.unwrap().user_id).await;
+    assert!(is_private(&mut books, chat).await, "the hub does not know what is in it");
+
+    hers.say(chat, "And now?").await.unwrap();
+    let after = until_idle(&hers, chat).await;
+    assert_eq!(answers(&after).last().unwrap(), "Still 1");
+    let seen = Seen(model.seen.lock().unwrap().iter().rfind(|seen| !Seen((*seen).clone()).is_title()).unwrap().clone());
+    let all = seen.all();
+    assert!(all.contains("How much is it?") && all.contains("It is 1") && all.contains("And now?"), "{all}");
+    assert_eq!(said(&anna, "How much is it?").await.len(), 1);
     hub.running.stop().await.unwrap();
 }
 
@@ -4555,6 +4621,31 @@ async fn it_carries_files_between_the_hub_and_a_computer() {
 }
 
 #[tokio::test]
+async fn a_model_that_cannot_look_at_pictures_still_answers() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| {
+        let has_picture = seen.messages().iter().any(|message| message["content"].to_string().contains("image_url"));
+        match () {
+            () if has_picture => Say { error: Some((400, "This model cannot read images")), ..Say::default() },
+            () if seen.all().contains("this model can't look at pictures") => say("I can't look at it, sorry."),
+            () => say("There is no picture."),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let picture = Content::Image { media_type: "image/png".into(), data: dot.into() };
+    let words = Content::Text { text: "What is this?".into() };
+    ai.send(id, &NewMessage { content: vec![picture, words], ..NewMessage::default() }).await.unwrap();
+    assert_eq!(answers(&until_idle(&ai, id).await), ["I can't look at it, sorry."]);
+    ai.say(id, "And now?").await.unwrap();
+    assert_eq!(answers(&until_idle(&ai, id).await).len(), 2);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn an_answer_that_becomes_too_long_keeps_what_it_has() {
     let hub = TestHub::start().await;
     let owner = owner(&hub).await;
@@ -4970,7 +5061,10 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
     };
 
     // Everything that only looks works without knowing more.
-    let looks = |deed: &&hub_agent::Deed| deed.effect == hub_agent::Effect::Looks && !deed.path.contains('{');
+    let looks = |deed: &&hub_agent::Deed| {
+        let needs_more = deed.path.contains('{') || !deed.input.is_empty() && !deed.input.contains("?:");
+        deed.effect == hub_agent::Effect::Looks && !needs_more
+    };
     for deed in hub_agent::DEEDS.iter().filter(looks) {
         let (said, failed) = does(&emil, deed.name, json!({})).await;
         assert!(!failed, "{}: {said}", deed.name);
@@ -4997,18 +5091,25 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
     let (said, failed) = does(&anna, "backups.list", json!({})).await;
     assert!(failed && said.contains("Only administrators"), "{said}");
 
-    // What cannot be taken back needs a yes, and what somebody reads there comes from the hub.
-    let (ai, id) = start(&emil, "calendars.delete", json!({ "id": football })).await;
+    // What somebody can restore needs no yes.
+    let (said, failed) = does(&emil, "calendars.delete", json!({ "id": football })).await;
+    assert!(!failed && said.contains("change"), "{said}");
+    assert_eq!(anna.calendars().await.unwrap().len(), calendars.len() - 1);
+
+    // What cannot be taken back does, and what somebody reads there comes from the hub.
+    let is_there = async || anna.people().await.unwrap().iter().any(|one| one.person.id == leo);
+    let (ai, id) = start(&emil, "people.remove", json!({ "id": leo })).await;
     let waits =
         until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;
-    let Some(WaitsFor::Approval { question, details, can_always, .. }) = &waits.calls[0].waits_for else {
+    let Some(WaitsFor::Approval { question, details, code, can_always, .. }) = &waits.calls[0].waits_for else {
         panic!("{waits:?}")
     };
-    assert!(question == "Doing it?" && details.contains("With all events in it") && !can_always, "{details}");
-    assert_eq!(anna.calendars().await.unwrap().len(), calendars.len());
+    assert_eq!((question.as_str(), details.as_str(), can_always), ("Doing it?", "Leo", &false));
+    assert!(code.contains("people.remove") && code.contains("someone without an account"), "{code}");
+    assert!(is_there().await);
     ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
     until_idle(&ai, id).await;
-    assert_eq!(anna.calendars().await.unwrap().len(), calendars.len() - 1);
+    assert!(!is_there().await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5191,9 +5292,18 @@ async fn conversations_of_a_project_know_what_it_is_about() {
     until_idle(&anna.ai(), of_anna.id).await;
 
     // Whatever was in it stays.
-    emil.ai().remove_project(cabin.id).await.unwrap();
-    assert_eq!(emil.ai().conversation(first.id).await.unwrap().conversation.project, None);
+    let gone = emil.ai().remove_project(cabin.id).await.unwrap().change;
+    assert!(emil.ai().conversation(first.id).await.is_ok());
     assert!(emil.file(things[1]).await.is_ok() && names(&emil).await.is_empty());
+    let deleted = emil.change(gone).await.unwrap();
+    let of_project = deleted.things.iter().filter(|thing| thing.id == Some(cabin.id)).count();
+    assert_eq!((of_project, deleted.can_undo), (1, true), "{deleted:?}");
+
+    // Whoever restores it has their conversations in it again.
+    emil.undo_change(gone).await.unwrap();
+    assert_eq!(names(&emil).await, ["Cabin trip"]);
+    assert_eq!(emil.ai().project_things(cabin.id).await.unwrap().len(), 2);
+    assert_eq!(emil.ai().conversation(first.id).await.unwrap().conversation.project, Some(cabin.id));
 }
 
 #[tokio::test]
@@ -5367,7 +5477,8 @@ async fn it_finds_what_is_written_in_files() {
     assert!(many.contains(&format!("so open them next: {}", ids[1])) && !many.contains("cut off here"), "{many}");
     assert!(many.len() > 40_000, "{}", many.len());
     let one_too_many = ask(&emil, "open", json!({ "what": vec![boiler; 25] })).await;
-    assert_eq!(one_too_many.matches("INV-0917").count(), 24, "{one_too_many}");
+    let each = short.matches("INV-0917").count();
+    assert_eq!(one_too_many.matches("INV-0917").count(), 24 * each, "{one_too_many}");
     assert!(one_too_many.contains(&format!("so open them next: {boiler}]")), "{one_too_many}");
     let refused = ask(&emil, "open", json!({ "what": [ids[2]], "find": "garanti" })).await;
     assert!(!refused.contains("hemmelighet"), "{refused}");
@@ -6436,6 +6547,13 @@ async fn it_adds_changes_and_deletes_events() {
     assert!(text.contains(&event.id.to_string()), "{text}");
     assert_eq!(event.created_by, Some(emil.me().await.unwrap().person.id));
 
+    // Whoever gets the year wrong hears of it. What repeats goes on.
+    assert!(!text.contains("over already"), "{text}");
+    for (day, is_over) in [("2026-01-08", true), ("2126-01-08T10:00", false)] {
+        let (text, failed) = save(json!({ "calendar": "Personal", "title": "Flu shot", "start": day })).await;
+        assert_eq!((failed, text.contains("\nIt is over already: now it is ")), (false, is_over), "{text}");
+    }
+
     // One time is later, and another one does not happen. The rest stays.
     let later = json!({ "id": event.id, "occurrence": "2026-01-13T16:00", "start": "2026-01-13T18:00" });
     let (text, failed) = save(later).await;
@@ -6541,6 +6659,51 @@ async fn it_adds_contacts_to_events_for_those_who_see_them() {
         }
     }
     hub.running.stop().await.unwrap();
+}
+
+/// The assistant can do with tasks what people do in the app, and asks before others hear of something private.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_assistant_adds_a_task_that_leads_back_to_its_source() {
+    let hub = TestHub::start().await;
+    let (emil, anna, _) = family_with_leo(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let lists = emil.task_lists().await.unwrap();
+    let list = |audience| lists.iter().find(|list| list.audience == audience).unwrap().id;
+    let (own, home) = (list(Audience::Private), list(Audience::Home));
+    let event = Thing::new(ThingKind::Event, Uuid::now_v7());
+    let deed = |action: &str, input: Value| json!({ "what": action, "action": action, "input": input });
+    let task = |list: Uuid, name: &str| {
+        let source = json!({ "thing": event, "title": "Football", "audience": "private" });
+        deed("to_dos.add", json!({ "list": list, "name": name, "due": "2027-01-14", "source": source }))
+    };
+
+    let chat = new_chat(&emil.ai()).await;
+    let (text, failed) = next(&emil, chat, "use_to_dos", task(own, "Pack the shoes")).await.unwrap();
+    assert!(!failed, "{text}");
+    let packed = emil.tasks_of(&event).await.unwrap().remove(0);
+    assert_eq!(
+        (packed.task.name.as_str(), packed.audience, packed.is_found),
+        ("Pack the shoes", Audience::Private, false)
+    );
+    let about = deed("to_dos.list", json!({ "kind": "event", "id": event.id }));
+    let (text, failed) = next(&emil, chat, "use_to_dos", about).await.unwrap();
+    assert!(!failed && text.contains("Pack the shoes"), "{text}");
+    let tick = deed("to_dos.tick", json!({ "id": packed.id, "is_done": true }));
+    let (text, failed) = next(&emil, chat, "use_to_dos", tick).await.unwrap();
+    assert!(!failed, "{text}");
+    assert!(emil.tasks_of(&event).await.unwrap()[0].task.is_done);
+
+    // By now it knows something that only Emil can see.
+    next(&emil, chat, "use_to_dos", task(home, "Wash the shirts")).await.unwrap_err();
+    assert_eq!(anna.tasks_of(&event).await.unwrap(), []);
+    let remove = deed("to_dos.remove", json!({ "id": packed.id }));
+    let (text, failed) = uses(&anna, "use_to_dos", remove).await;
+    assert!(failed, "{text}");
+    assert_eq!(emil.tasks_of(&event).await.unwrap().len(), 1);
 }
 
 /// The assistant writes down what the parents should know about a child, where the child and everyone else cannot see it.

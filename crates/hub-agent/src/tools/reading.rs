@@ -121,17 +121,39 @@ pub(super) async fn file(work: &Work, id: Uuid, asked: &Asked<'_>, zone: &TimeZo
         }
         let count = seen.pages.map(|count| format!(", {count} pages")).unwrap_or_default();
         let nothing = if seen.pictures.is_empty() { ": it can't be opened" } else { "" };
-        return Ok(Some(opened(format!("{about}{count}{nothing}")).with_pictures(seen.pictures)));
+        let said = match file.is_video() && asked.count <= LARGE {
+            true => said(files.text_of(&viewer, id).await.map(|read| read.pages), asked),
+            false => String::new(),
+        };
+        return Ok(Some(opened(format!("{about}{count}{nothing}{said}")).with_pictures(seen.pictures)));
     }
     let read = files.text_of(&viewer, id).await?;
     let text = format!("# {about}, {}\n{}", size(&read.pages), shown(&read.pages, asked, BEGINNING));
-    let is_picture = read.unseen || characters(&read.pages) == 0;
-    let mut opened = opened(text + &missing(read.unseen, read.is_cut));
+    let is_heard = hub_files::is_sound(&file.mime);
+    let is_picture = !is_heard && (read.unseen || characters(&read.pages) == 0);
+    let mut opened = opened(text + &missing(read.unseen, read.is_cut) + if is_heard { HEARD } else { "" });
     // Nobody would get anything out of a scan otherwise.
     if is_picture && asked.find.is_none() && !work.is_tidying() {
         opened.pictures = files.look_at(&viewer, id, closely(asked, &pages)).await?.pictures;
     }
     Ok(Some(opened))
+}
+
+/// Stands below what was transcribed.
+const HEARD: &str =
+    "\n[This was transcribed automatically, so some words can be wrong. A number before a paragraph is its time.]";
+
+/// What people say in a video, for below its pictures.
+fn said(heard: Result<Vec<TextPage>, FilesError>, asked: &Asked<'_>) -> String {
+    match heard {
+        Ok(pages) if characters(&pages) == 0 => "\n[Nobody speaks in it.]".into(),
+        Ok(pages) => format!("\n\nWhat people say in it:\n{}{HEARD}", shown(&pages, asked, BEGINNING)),
+        Err(FilesError::BadRequest(why)) => format!("\n[What people say in it isn't known: {why}.]"),
+        Err(error) => {
+            tracing::warn!("A video could not be transcribed: {error}");
+            "\n[What people say in it could not be transcribed.]".into()
+        }
+    }
 }
 
 /// What was not read of a document.
@@ -167,13 +189,18 @@ pub(super) async fn came_along(work: &Work, id: FileId, found: &Found, asked: &A
             return Err(cannot_be_shown());
         }
         let count = count.map(|count| format!(", {count} pages")).unwrap_or_default();
-        return Ok(opened(format!("{about}{count}")).with_pictures(pictures));
+        let said = match hub_files::is_sound(&loose.mime) {
+            true => said(files.text_of_loose(&loose).await.map(|read| read.pages), asked),
+            false => String::new(),
+        };
+        return Ok(opened(format!("{about}{count}{said}")).with_pictures(pictures));
     }
     let loose = found.open(work).await?;
     let read = files.text_of_loose(&loose).await?;
     let text = format!("# {about}, {}\n{}", size(&read.pages), shown(&read.pages, asked, BEGINNING));
-    let is_picture = read.unseen || characters(&read.pages) == 0;
-    let mut opened = opened(text + &missing(read.unseen, read.is_cut));
+    let is_heard = hub_files::is_sound(&loose.mime);
+    let is_picture = !is_heard && (read.unseen || characters(&read.pages) == 0);
+    let mut opened = opened(text + &missing(read.unseen, read.is_cut) + if is_heard { HEARD } else { "" });
     if is_picture && asked.find.is_none() {
         opened.pictures = files.look_at_loose(&loose, closely(asked, &pages)).await.0;
     }

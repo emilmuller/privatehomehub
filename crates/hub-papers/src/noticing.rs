@@ -28,8 +28,8 @@ struct Deed {
 /// The day by which something in it has to be done or takes place.
 fn day_of(what: &Suggested) -> Option<Date> {
     match what {
-        Suggested::Event(details) | Suggested::Reminder(details) => Some(details.when.start().date()),
-        Suggested::Chore(chore) => chore.due,
+        Suggested::Event(details) => Some(details.when.start().date()),
+        Suggested::Task(task) => task.due,
     }
 }
 
@@ -134,7 +134,7 @@ fn reader(asked: &Asked) -> Reader {
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::papers::NewChore;
+    use hub_protocol::to_dos::NewTask;
     use jiff::{Timestamp, tz::TimeZone};
 
     use super::*;
@@ -145,7 +145,8 @@ mod tests {
     }
 
     fn letter(number: u128, due: Option<&str>, doubt: Option<&str>) -> Paper {
-        let chore = NewChore { title: "Pay for the trip".into(), who: None, due: due.map(|day| day.parse().unwrap()) };
+        let due = due.map(|day| day.parse().unwrap());
+        let task = NewTask { name: "Pay for the trip".into(), due, ..NewTask::default() };
         Paper {
             id: Uuid::from_u128(number),
             state: PaperState::Read,
@@ -157,12 +158,13 @@ mod tests {
             originals: vec![],
             proposals: vec![Proposal {
                 id: Uuid::from_u128(100 + number),
-                what: Suggested::Chore(chore),
+                what: Suggested::Task(task),
                 repeats: None,
                 quote: String::new(),
                 doubt: doubt.map(str::to_owned),
                 already: None,
                 state: ProposalState::Waiting,
+                task: None,
             }],
             place: None,
         }

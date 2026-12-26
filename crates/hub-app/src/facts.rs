@@ -300,7 +300,7 @@ impl TheFacts {
                 let people = HomePeople { all, with_account };
                 if people != *cx.global::<HomePeople>() {
                     cx.set_global(people);
-                    cx.refresh_windows();
+                    cx.draw_changed();
                 }
             }
             // This is called for every other answer of the hub as well. Until there is a new one about groups, what somebody
@@ -309,14 +309,14 @@ impl TheFacts {
                 said.clone_from(circles);
                 if said != Circles::all(cx) {
                     cx.set_global(Circles(said.clone()));
-                    cx.refresh_windows();
+                    cx.draw_changed();
                 }
             }
             if let Some(assistant) = facts.read(cx).assistant.ready() {
                 let assistant = Some(assistant.clone());
                 if assistant != cx.global::<HomeAssistant>().0 {
                     cx.set_global(HomeAssistant(assistant));
-                    cx.refresh_windows();
+                    cx.draw_changed();
                 }
             }
             if let Some(homes) = facts.read(cx).homes.ready() {
@@ -324,7 +324,7 @@ impl TheFacts {
                     homes.homes.iter().filter(|home| !matches!(home.state, HomeState::Ended { .. })).cloned().collect();
                 if homes != cx.global::<OtherHomes>().0 {
                     cx.set_global(OtherHomes(homes));
-                    cx.refresh_windows();
+                    cx.draw_changed();
                 }
             }
             if let Some(background) = facts.read(cx).background.ready().copied() {

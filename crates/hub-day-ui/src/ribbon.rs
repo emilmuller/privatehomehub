@@ -126,7 +126,7 @@ fn line(today: &Today, plans: &[(Plan, (f32, f32))], whose: Uuid, hours: Hours, 
             .min_w(px(8.))
             .flex()
             .items_center()
-            .tooltip(about(plan, day))
+            .tooltip(about(plan))
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 open_event(it.clone(), window, cx);

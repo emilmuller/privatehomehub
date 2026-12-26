@@ -7,6 +7,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
 use hub_accounts_ui::service_tile;
+use hub_app::moments;
 use hub_app::{Account, failure, online};
 use hub_client::protocol::mail::{Away, Mailbox};
 use hub_ui::{
@@ -15,7 +16,7 @@ use hub_ui::{
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{post::Post, when};
+use crate::post::Post;
 
 /// The automatic reply of each mailbox.
 pub struct Replies {
@@ -120,7 +121,7 @@ impl Reply {
         let away = mailbox.away.clone();
         self.is_on = away.is_some();
         self.only_known = away.as_ref().is_none_or(|away| away.only_known);
-        let from = away.as_ref().map_or(when::now().date(), |away| day(away.from));
+        let from = away.as_ref().map_or(moments::now().date(), |away| day(away.from));
         self.from.update(cx, |state, cx| state.set_date(from, window, cx));
         // It ends with a day, and people name that day and not the one after it.
         let until = away.as_ref().and_then(|away| away.until).map(|until| day(until - 1.second()));

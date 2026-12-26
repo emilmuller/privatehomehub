@@ -17,6 +17,7 @@ pub mod reads;
 mod restore;
 pub mod sql;
 mod tables;
+mod taking;
 pub mod undo;
 
 pub use activity::{Entry, Journal};
@@ -29,6 +30,7 @@ pub use preview::{Applied, Draft, Preview};
 pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
 pub use tables::Tables;
+pub use taking::{bring, rename, take};
 
 use std::{
     collections::{HashMap, HashSet},
