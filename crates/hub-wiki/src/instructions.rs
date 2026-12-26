@@ -28,7 +28,7 @@ use crate::{
     page::{Cited, Cover, Line, PAGE, PageRow, Seen, Sight, Source, without_empty_headings},
     person::again,
     refused, sources,
-    text::{heading, is_code, marker, plain},
+    text::{Written, heading, is_code, marker, plain, read},
 };
 
 /// Where a new page with instructions goes, if nobody says anything else.
@@ -38,6 +38,12 @@ const GENERAL: &str = "General";
 
 /// If two begin the same page at once, the second one finds it when it looks again.
 const TRIES: usize = 5;
+
+/// So many bytes of what a thing is called go into the name of its page. That leaves room for a word more.
+const LONGEST: usize = 100;
+
+/// Why a page went together with the thing that it was about.
+const NOTHING_LEFT: &str = "There is nothing left that it applies to";
 
 /// A part of the hub that people can give instructions for.
 pub trait Topics: Send + Sync {
@@ -274,7 +280,12 @@ impl Wiki {
 
     /// Adds something that this person wants from now on, in their own words. The page is made if there is none yet.
     pub async fn instruct(&self, who: &Person, applies_to: &AppliesTo, words: &str) -> Result<Instruction> {
-        self.add_instruction(who, applies_to, words, None).await
+        self.add_instruction(who, applies_to, &in_one_line(words), None).await
+    }
+
+    /// The same for everything that they wrote about it at once, with its lists and headings.
+    pub async fn instruct_at_length(&self, who: &Person, applies_to: &AppliesTo, text: &str) -> Result<Instruction> {
+        self.add_instruction(who, applies_to, &read(text), None).await
     }
 
     /// The same for something that they said to the AI, in the words of the AI. `memo` is where this wiki has kept what they
@@ -285,7 +296,7 @@ impl Wiki {
             return Err(refused("Only someone whose assistant you are can tell you what to do"));
         };
         let who = Person { id: who, name: said.said_by_name.clone() };
-        let instruction = self.add_instruction(&who, applies_to, words, Some(&said)).await?;
+        let instruction = self.add_instruction(&who, applies_to, &in_one_line(words), Some(&said)).await?;
         // The page has it, so nobody has to look for another place for it.
         self.worked_in(&[memo]).await?;
         Ok(instruction)
@@ -295,13 +306,10 @@ impl Wiki {
         &self,
         who: &Person,
         applies_to: &AppliesTo,
-        words: &str,
+        lines: &[Written],
         said: Option<&Source>,
     ) -> Result<Instruction> {
-        let text = words.split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.is_empty() {
-            return Err(refused("Enter an instruction"));
-        }
+        let [first, ..] = lines else { return Err(refused("Enter an instruction")) };
         let mut tries = 1..=TRIES;
         loop {
             let is_last = tries.next().is_none_or(|now| now == TRIES);
@@ -309,7 +317,8 @@ impl Wiki {
                 Err(WikiError::NotFound | WikiError::Refused(_)) if !is_last => continue,
                 draft => draft?,
             };
-            if let Some(same) = draft.lines.iter().find(|line| line.text == text && !line.about) {
+            let is_there = |new: &Written| draft.lines.iter().find(|line| line.text == new.text && !line.about);
+            if let Some(same) = is_there(first).filter(|_| lines.iter().all(|new| is_there(new).is_some())) {
                 return Ok(Instruction { page: draft.page.id, line: same.number as u32 });
             }
             let line = match said {
@@ -325,8 +334,13 @@ impl Wiki {
                 }
             };
             let private = line.private;
-            let place = draft.place_after(draft.last_place());
-            let (page, line) = (draft.page.id, draft.add(place, NewLine { text, ..line }).await? as u32);
+            let (page, mut number) = (draft.page.id, None);
+            for Written { text, gap, .. } in lines {
+                let place = draft.place_after(draft.last_place());
+                let new = draft.add(place, NewLine { text: text.clone(), gap: *gap, ..line.clone() }).await?;
+                number.get_or_insert(new as u32);
+            }
+            let line = number.unwrap_or_default();
             let sources = said.map(|said| said.id);
             let why = Why { says: "Added an instruction", private, sources: sources.as_slice(), ..Why::default() };
             draft.finish(self, said.is_none().then_some(who), why).await?;
@@ -343,6 +357,7 @@ impl Wiki {
             AppliesTo::WhenItFits => return Err(refused("Give the page a name first")),
             AppliesTo::Topic(topic) => self.name_of(who.id, topic).await?,
         };
+        let name = as_a_name(&name);
         let cover = |name: &str| Cover::new(FOLDER, name).with(false, Some(applies_to));
         match Draft::new(&self.pool, &cover(&name), Some(who.id)).await {
             // Another page is called that, and says what is known.
@@ -398,12 +413,64 @@ impl Wiki {
         Ok(())
     }
 
-    /// There is no such thing any more, such as a mail account. Whoever wants the page back finds it among the changes.
+    /// There is no such thing any more, such as a project. Whoever wants the page back finds it among the changes.
     pub async fn drop_topic(&self, topic: &Topic) -> Result<()> {
         let Some(row) = self.row_about(&topic.clone().into()).await? else { return Ok(()) };
         let mut draft = Draft::of(&self.pool, row.id).await?;
         draft.end_all().await?;
-        draft.finish(self, None, Why { says: "There is nothing left that it applies to", ..Why::default() }).await?;
+        draft.finish(self, None, Why { says: NOTHING_LEFT, ..Why::default() }).await?;
         Ok(())
     }
+
+    /// It is there again, and so is the page that went with it.
+    pub async fn restore_topic(&self, who: &Person, topic: &Topic) -> Result<()> {
+        let applies_to = AppliesTo::from(topic.clone());
+        if self.row_about(&applies_to).await?.is_some() {
+            return Ok(());
+        }
+        let query = "select p.id, p.version from pages p join edits e on e.page = p.id and e.version = p.version
+                     where p.gone_at is not null and p.applies_to = $1 and e.why = $2 order by p.gone_at desc limit 1";
+        let gone: Option<(Uuid, i32)> = sqlx::query_as(query)
+            .bind(applies_to.to_string())
+            .bind(NOTHING_LEFT)
+            .fetch_optional(&self.pool)
+            .await?;
+        if let Some((page, version)) = gone {
+            self.go_back(who, page, version as u32 - 1).await?;
+        }
+        Ok(())
+    }
+
+    /// It is called something else from now on. A page that somebody has renamed keeps its name.
+    pub async fn rename_topic(&self, who: &Person, topic: &Topic, before: &str, name: &str) -> Result<()> {
+        let Some(row) = self.row_about(&topic.clone().into()).await? else { return Ok(()) };
+        let mut draft = Draft::of(&self.pool, row.id).await?;
+        let mut cover = draft.page.cover.clone();
+        if cover.name != as_a_name(before) {
+            return Ok(());
+        }
+        cover.name = as_a_name(name);
+        match draft.cover_with(cover).await {
+            // Another page is called that.
+            Err(WikiError::Refused(_)) => return Ok(()),
+            renamed => renamed?,
+        }
+        if !draft.is_changed() {
+            return Ok(());
+        }
+        draft.finish(self, Some(who), Why { says: "Renamed", ..Why::default() }).await?;
+        Ok(())
+    }
+}
+
+fn in_one_line(words: &str) -> Vec<Written> {
+    let text = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() { Vec::new() } else { vec![Written { text, ..Written::default() }] }
+}
+
+/// What a thing is called can be longer than the name of a page, and have signs that a link to it can't.
+fn as_a_name(name: &str) -> String {
+    let name = name.replace(['[', ']', '|'], " ");
+    let end = name.char_indices().map(|(at, letter)| at + letter.len_utf8()).take_while(|end| *end <= LONGEST).last();
+    name[..end.unwrap_or_default()].split_whitespace().collect::<Vec<_>>().join(" ")
 }

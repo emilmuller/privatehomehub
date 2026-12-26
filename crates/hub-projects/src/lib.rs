@@ -7,8 +7,9 @@
 //! **Privacy.** In a project that several people have, somebody can have things that not all of them see. That these belong
 //! to it stands in the database of those who do, so the others do not even hear that there is something.
 //!
-//! Which conversations belong to a project, and in which folder of a computer the AI works for it, is not in here: that
-//! belongs to one person and is kept where the AI cannot change it, in the books of `hub-agent`.
+//! What the AI should do in a project is on a page of the wiki. Which conversations belong to it, and in which folder of a
+//! computer the AI works for it, is not in here either: that belongs to one person and is kept where the AI cannot change
+//! it, in the books of `hub-agent`.
 
 use hub_home::{Home, HomeConnection, HomeError, Tables};
 use hub_protocol::{Audience, projects::ProjectThing};
@@ -26,7 +27,6 @@ static TABLES: Tables = Tables::new(
     &[
         ("projects", "id", "uuid"),
         ("projects", "icon", "text"),
-        ("projects", "about", "text"),
         ("projects", "made_by", "uuid"),
         ("project_things", "project", "uuid"),
         ("project_things", "thing", "uuid"),
@@ -42,7 +42,6 @@ pub struct Project {
     pub id: Uuid,
     pub name: String,
     pub icon: String,
-    pub about: String,
     /// The person who made it. Nobody else can delete it or decide who has it.
     pub made_by: Option<Uuid>,
     pub audience: Audience,
@@ -56,9 +55,9 @@ impl Project {
     }
 }
 
-type Row = (Uuid, String, String, String, Option<Uuid>, SqlTimestamp);
+type Row = (Uuid, String, String, Option<Uuid>, SqlTimestamp);
 
-const ROWS: &str = "select id, name, icon, about, made_by, e.created_at from projects join entities e using (id)";
+const ROWS: &str = "select id, name, icon, made_by, e.created_at from projects join entities e using (id)";
 
 /// Puts the tables into a database.
 pub async fn furnish(home: Home) -> Result<()> {
@@ -109,20 +108,12 @@ impl Projects {
         Ok(None)
     }
 
-    pub async fn make(
-        &self,
-        name: &str,
-        icon: &str,
-        about: &str,
-        made_by: Uuid,
-        audience: Audience,
-    ) -> Result<Project> {
+    pub async fn make(&self, name: &str, icon: &str, made_by: Uuid, audience: Audience) -> Result<Project> {
         let (id, created_at) = (Uuid::now_v7(), Timestamp::now());
         let project = Project {
             id,
             name: name.into(),
             icon: icon.into(),
-            about: about.into(),
             made_by: Some(made_by),
             audience,
             created_at,
@@ -147,12 +138,11 @@ impl Projects {
         .execute(&mut *tx)
         .await?;
         sqlx::query(
-            "insert into projects (id, icon, about, made_by) values ($1, $2, $3, $4) on conflict (id) do update set
-                 icon = excluded.icon, about = excluded.about, made_by = excluded.made_by",
+            "insert into projects (id, icon, made_by) values ($1, $2, $3) on conflict (id) do update set
+                 icon = excluded.icon, made_by = excluded.made_by",
         )
         .bind(project.id)
         .bind(&project.icon)
-        .bind(&project.about)
         .bind(project.made_by)
         .execute(&mut *tx)
         .await?;
@@ -274,8 +264,8 @@ impl Projects {
     }
 }
 
-fn project((id, name, icon, about, made_by, created_at): Row, audience: Audience) -> Project {
-    Project { id, name, icon, about, made_by, audience, created_at: created_at.to_jiff() }
+fn project((id, name, icon, made_by, created_at): Row, audience: Audience) -> Project {
+    Project { id, name, icon, made_by, audience, created_at: created_at.to_jiff() }
 }
 
 /// The id, the kind and the name of an entity.

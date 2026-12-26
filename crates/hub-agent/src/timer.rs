@@ -27,6 +27,7 @@ use crate::{
     books::{self, Books, NewLetter, Origin},
     clock,
     finds::TASKS,
+    lookback,
     secrecy::Secrecy,
     show, standing,
     tasks::{self, Brief},
@@ -410,6 +411,10 @@ pub async fn run(account: Arc<Account>, mut news: Listening) {
                 Duration::from_secs(60)
             }
         };
+        let wait = wait.min(lookback::look_back(&account).await.unwrap_or_else(|error| {
+            tracing::error!("Looking back at a conversation failed: {error:#}");
+            Duration::MAX
+        }));
         // The clock of a computer that was asleep jumps, so never trust a long wait.
         tokio::select! {
             () = tokio::time::sleep(wait.min(Duration::from_secs(60))) => {}

@@ -9,8 +9,8 @@ use hub_client::protocol::{
     mail::Change,
     wiki::{AppliesTo, Topic},
 };
+use hub_instructions_ui::Instructions;
 use hub_ui::{Button, empty_page, heading};
-use hub_wiki_ui::Instructions;
 use uuid::Uuid;
 
 use crate::{access::MailboxAccess, mailbox::add_mailbox, post::Post};

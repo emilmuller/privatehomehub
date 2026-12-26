@@ -1,5 +1,6 @@
 //! What people work on for longer with the AI: a trip, a move, a website. A project has its own conversations, and in all
-//! of them the AI knows what the project is about and what belongs to it.
+//! of them the AI knows what the project is about and what belongs to it. What it should do there is on a page of the wiki
+//! about [`Topic::project`](crate::wiki::Topic::project).
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -19,9 +20,6 @@ pub struct Project {
     /// One emoji. Empty if nothing fits the name and nobody chose one.
     #[serde(default)]
     pub icon: String,
-    /// What the AI has to know in every conversation of the project.
-    #[serde(default)]
-    pub about: String,
     /// Who has it. The conversations are still everybody's own.
     pub audience: Audience,
     /// The person who made it. Nobody else can delete it or decide who has it.
@@ -49,6 +47,7 @@ pub struct NewProject {
     pub name: String,
     #[serde(default)]
     pub icon: String,
+    /// What the AI has to know in every conversation of the project. The page about it in the wiki begins with this.
     #[serde(default)]
     pub about: String,
     pub audience: Audience,
@@ -73,8 +72,6 @@ pub struct ProjectChange {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub about: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub audience: Option<Audience>,
     /// Only the app on that computer can choose a folder there. An empty one ends the work on a computer, which any app can
     /// do.
@@ -90,10 +87,9 @@ pub struct ProjectChange {
 impl ProjectChange {
     /// What an app shows until the hub says it too.
     pub fn apply_to(&self, known: &mut Project) {
-        let Self { name, icon, about, audience, computer, also_on, archived } = self.clone();
+        let Self { name, icon, audience, computer, also_on, archived } = self.clone();
         known.name = name.unwrap_or(std::mem::take(&mut known.name));
         known.icon = icon.unwrap_or(std::mem::take(&mut known.icon));
-        known.about = about.unwrap_or(std::mem::take(&mut known.about));
         known.audience = audience.unwrap_or(known.audience);
         known.archived = archived.unwrap_or(known.archived);
         if let Some(computer) = computer {
