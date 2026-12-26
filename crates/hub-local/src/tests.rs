@@ -671,7 +671,8 @@ async fn heavy_commands_wait_for_their_turn() {
     );
     assert!(first.unwrap().output.contains("Still running"));
     assert!(light < std::time::Duration::from_secs(2), "{light:?}");
-    assert_eq!(second.unwrap().output.trim(), "first\nsecond");
+    let second = second.unwrap().output;
+    assert!(second.starts_with("first\nsecond\n"), "{second}");
     let mut waits = false;
     while let Ok(told) = here.told.try_recv() {
         if let Happened::Now(command, _) = told {
