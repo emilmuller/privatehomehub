@@ -1,10 +1,9 @@
-use hub_chat_ui::talk::{Effect, Row, StepState, Talk, listening};
-use hub_client::protocol::ai::{
+use hub_protocol::ai::{
     AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, Draft,
     Entry, EntryBody, Preview, Queued, WaitsFor,
     record::{Act, Did, Record, WebPage},
 };
-use hub_ui::Mood;
+use hub_views::conversation::{Doing, Effect, Row, StepState, Talk, listening};
 use jiff::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
@@ -17,11 +16,12 @@ fn conversation(state: ConversationState) -> Conversation {
         title: "Milk".into(),
         kind: ConversationKind::Chat,
         parent: None,
-        call: None,
+        calls: Vec::new(),
         state,
         problem: None,
         asks: None,
         model: None,
+        effort: None,
         project: None,
         computer: None,
         task: None,
@@ -94,22 +94,22 @@ fn an_answer_stays_the_same_one_from_the_first_word_to_the_last() {
 fn its_icon_thinks_speaks_and_rests_without_changing_its_mind_in_between() {
     let mut talk = talk(None);
     talk.apply(entry(EntryBody::Person { content: words("Is there milk?") }));
-    assert_eq!(talk.doing(), (Mood::Thinking, 0));
+    assert_eq!(talk.doing(), (Doing::Thinking, 0));
     talk.apply(writes(0, "I'll look."));
-    assert_eq!(talk.doing(), (Mood::Speaking, 10));
+    assert_eq!(talk.doing(), (Doing::Speaking, 10));
     let done = AiPart::Text { text: "I'll look.".into() };
     talk.apply(entry(EntryBody::Ai { parts: vec![done, call("a")], interrupted: false, made: None }));
-    assert_eq!(talk.doing(), (Mood::Thinking, 0));
+    assert_eq!(talk.doing(), (Doing::Thinking, 0));
     talk.apply(writes(0, "There is."));
     let done = AiPart::Text { text: "There is.".into() };
     talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false, made: None }));
     // The hub has not said yet that this was all.
-    assert_eq!(talk.doing().0, Mood::Speaking);
+    assert_eq!(talk.doing().0, Doing::Speaking);
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
-    assert_eq!(talk.doing(), (Mood::Resting, 0));
+    assert_eq!(talk.doing(), (Doing::Nothing, 0));
 
-    assert_eq!(listening(talk.doing(), 4), (Mood::Listening, 4));
-    assert_eq!(listening((Mood::Speaking, 9), 4), (Mood::Speaking, 9));
+    assert_eq!(listening(talk.doing(), 4), (Doing::Listening, 4));
+    assert_eq!(listening((Doing::Speaking, 9), 4), (Doing::Speaking, 9));
 }
 
 #[test]

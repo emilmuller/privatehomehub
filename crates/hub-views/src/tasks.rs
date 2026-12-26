@@ -1,19 +1,20 @@
-//! When a task does its work and what that costs, in words.
+//! When a task of the assistant does its work and what that costs, in words.
 
-use hub_app::words::{ago, capital, listed};
-use hub_client::protocol::ai::{AnswerWatch, Passing, PersonWatch, Schedule, TaskRun, Watch, When};
-use jiff::{Timestamp, tz::TimeZone};
+use hub_protocol::ai::{AnswerWatch, Passing, PersonWatch, Schedule, TaskRun, Watch, When};
+use hub_words::{Region, capital, listed};
+use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
 
 /// When it works, such as `Weekdays at 07:00 · Next on Thursday at 07:00`.
-pub fn when(schedule: &Schedule, now: Timestamp) -> String {
-    let zone = TimeZone::get(&schedule.time_zone).unwrap_or(TimeZone::system());
+pub fn when(schedule: &Schedule, now: &ZonedDateTime, region: &Region) -> String {
+    let zone = TimeZone::get(&schedule.time_zone).unwrap_or_else(|_| now.time_zone().clone());
+    let soon = |at| soon(at, now.timestamp(), &zone, region);
     let looks = match (&schedule.watches, &schedule.when) {
         (Some(Watch::Happens(_)), When::EveryMinutes(_)) => "Every time it happens".into(),
         (Some(Watch::New(_)), When::EveryMinutes(_)) => String::new(),
-        (Some(Watch::Happens(_) | Watch::Answer(_)), When::Once(at)) => format!("Until {}", soon(*at, now, &zone)),
+        (Some(Watch::Happens(_) | Watch::Answer(_)), When::Once(at)) => format!("Until {}", soon(*at)),
         (Some(Watch::Home(_) | Watch::Private(_) | Watch::Group(_) | Watch::Person(_)), When::EveryMinutes(_))
         | (Some(_), When::EveryMinutes(..=10)) => "When it changes".into(),
-        (_, when) => often(when),
+        (_, when) => often(when, region),
     };
     let watches = schedule.watches.as_ref().map(|watch| match watch {
         Watch::WebPage(address) => {
@@ -39,7 +40,7 @@ pub fn when(schedule: &Schedule, now: Timestamp) -> String {
     } else if schedule.watches.is_some() {
         None
     } else {
-        schedule.next_at.map(|at| soon(at, now, &zone))
+        schedule.next_at.map(|at| soon(at))
     };
     let next = match (&schedule.when, next) {
         (When::Once(_), Some(next)) => Some(capital(&next)),
@@ -50,8 +51,8 @@ pub fn when(schedule: &Schedule, now: Timestamp) -> String {
 }
 
 /// Who works on it, since when, and what that costs, such as `Last worked on it an hour ago · Haiku · $0.12 in 30 days`.
-pub fn worked(schedule: &Schedule) -> String {
-    let last = schedule.last_at.map(|at| format!("Last run {}", ago(at)));
+pub fn worked(schedule: &Schedule, now: &ZonedDateTime, region: &Region) -> String {
+    let last = schedule.last_at.map(|at| format!("Last run {}", region.ago(at, now)));
     let cost = schedule.dollars.filter(|dollars| *dollars > 0.).map(|dollars| match dollars {
         ..0.01 => "less than $0.01 in the last 30 days".into(),
         _ => format!("${dollars:.2} in the last 30 days"),
@@ -68,9 +69,9 @@ pub fn changes(run: &TaskRun) -> Option<String> {
     }
 }
 
-fn soon(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
+fn soon(at: Timestamp, now: Timestamp, zone: &TimeZone, region: &Region) -> String {
     let (then, today) = (zone.to_datetime(at), zone.to_datetime(now).date());
-    let time = hub_ui::region().time(then.time());
+    let time = region.time(then.time());
     let days = then.date().since(today).map_or(i32::MAX, |span| span.get_days());
     match days {
         ..=0 => format!("today at {time}"),
@@ -81,7 +82,7 @@ fn soon(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
 }
 
 /// The usual ways to repeat something, in words. Empty when there are none for it, and for what happens only once.
-fn often(when: &When) -> String {
+fn often(when: &When, region: &Region) -> String {
     const DAYS: [(&str, &str); 7] = [
         ("SUN", "Sunday"),
         ("MON", "Monday"),
@@ -115,10 +116,8 @@ fn often(when: &When) -> String {
     if (hour, day, weekday) == ("*", "*", "*") {
         return every(60);
     }
-    let times: Option<Vec<String>> = hour
-        .split(',')
-        .map(|hour| Some(hub_ui::region().time(jiff::civil::Time::new(hour.parse().ok()?, minute, 0, 0).ok()?)))
-        .collect();
+    let times: Option<Vec<String>> =
+        hour.split(',').map(|hour| Some(region.time(Time::new(hour.parse().ok()?, minute, 0, 0).ok()?))).collect();
     let Some(times) = times else { return String::new() };
     let name = |day: &str| {
         let number = day.parse::<usize>().ok().map(|day| day % 7);
@@ -155,14 +154,15 @@ mod tests {
 
     #[test]
     fn rules_become_words() {
-        let time = |hour| hub_ui::region().time(jiff::civil::time(hour, 0, 0, 0));
-        let cron = |rule: &str| often(&When::Cron(rule.into()));
-        assert_eq!(cron("0 7 * * MON-FRI"), format!("Every weekday at {}", time(7)));
-        assert_eq!(cron("0 8,20 * * *"), format!("Every day at {} and {}", time(8), time(20)));
-        assert_eq!(cron("0 18 * * 1,thu,7"), format!("Every Monday, Thursday and Sunday at {}", time(18)));
-        assert_eq!(cron("0 9 1 * *"), format!("On day 1 of every month at {}", time(9)));
+        let region = Region::from_locale("nb-NO");
+        let often = |when| often(&when, &region);
+        let cron = |rule: &str| often(When::Cron(rule.into()));
+        assert_eq!(cron("0 7 * * MON-FRI"), "Every weekday at 07:00");
+        assert_eq!(cron("0 8,20 * * *"), "Every day at 08:00 and 20:00");
+        assert_eq!(cron("0 18 * * 1,thu,7"), "Every Monday, Thursday and Sunday at 18:00");
+        assert_eq!(cron("0 9 1 * *"), "On day 1 of every month at 09:00");
         assert_eq!(cron("*/30 * * * *"), "Every 30 minutes");
         assert_eq!(cron("0 9 * 1-3 FRI#2"), "");
-        assert_eq!(often(&When::EveryMinutes(180)), "Every 3 hours");
+        assert_eq!(often(When::EveryMinutes(180)), "Every 3 hours");
     }
 }

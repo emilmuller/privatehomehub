@@ -1,6 +1,6 @@
 //! What kind of thing a file is, and in which order files stand.
 
-use hub_client::protocol::{File, FileKind};
+use hub_protocol::{File, FileKind};
 use serde::{Deserialize, Serialize};
 
 /// What people sort by, and what the columns of the list say.

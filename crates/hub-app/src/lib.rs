@@ -116,9 +116,7 @@ pub use nudge::{
 pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
 pub use own::{copies_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
-pub use reference::{
-    Go, Opens, Reference, Ways, icon_of_kind, kind_in_words, open_thing, open_thing_from_afar, places_in_words,
-};
+pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use section::{

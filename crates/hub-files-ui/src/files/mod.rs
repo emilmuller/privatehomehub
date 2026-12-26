@@ -9,7 +9,6 @@ mod grid;
 pub mod habits;
 mod items;
 mod keys;
-mod order;
 mod pages;
 mod places;
 mod preview;
@@ -44,6 +43,7 @@ use hub_ui::{
     ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Tone, is_text, list_room,
     on_page, page_width, side_width, smooth, wide, with_list,
 };
+use hub_views::file_order::{self, Column};
 use uuid::Uuid;
 
 use crate::{
@@ -146,7 +146,7 @@ pub struct Explorer {
     /// How many are next to each other, for the arrow keys.
     columns: usize,
     /// What the list says about each file, after its name.
-    with_columns: Option<Vec<order::Column>>,
+    with_columns: Option<Vec<Column>>,
     chosen: Chosen,
     /// Things to choose as soon as they are here.
     expected: Vec<Uuid>,
@@ -323,7 +323,7 @@ impl Explorer {
     fn show(&mut self, mut files: Vec<File>, cx: &mut Context<Self>) {
         let look = self.habits.read(cx).look(&self.here);
         if let Some(by) = look.by {
-            order::sort(&mut files, by, look.down);
+            file_order::sort(&mut files, by, look.down);
         }
         self.chosen.keep(files.iter().map(|file| file.id));
         let expected = |id: &Uuid| files.iter().any(|file| file.id == *id);

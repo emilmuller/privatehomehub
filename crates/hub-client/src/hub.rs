@@ -19,6 +19,7 @@ use tokio::sync::watch;
 
 use crate::{
     Error, SavedSession, Session,
+    phone::device_name,
     road::{Road, Whereabouts, client},
 };
 
@@ -297,7 +298,7 @@ fn login_start(username: &str, request: Vec<u8>, device: &DeviceKey) -> LoginSta
 
 pub(crate) fn this_device(key: &DeviceKey, away_key: &AwayKey) -> NewDevice {
     NewDevice {
-        name: computer(),
+        name: device_name(),
         platform: std::env::consts::OS.into(),
         public_key: key.public_key().as_bytes().to_vec().into(),
         away: Some(away_key.name().to_vec().into()),
@@ -345,10 +346,4 @@ mod tests {
         assert_eq!(complete("fd00::1"), "[fd00::1]:7443");
         assert_eq!(complete("[fd00::1]:99"), "[fd00::1]:99");
     }
-}
-
-/// What this computer is called on the network.
-pub(crate) fn computer() -> String {
-    let name = gethostname::gethostname().into_string().ok();
-    name.filter(|name| !name.is_empty()).unwrap_or("Computer".into())
 }

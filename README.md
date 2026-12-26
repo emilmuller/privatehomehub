@@ -28,7 +28,7 @@ On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayl
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-This installs or updates the version in this folder for your Windows user. The app appears in the Start menu, and the hub runs in the background as soon as you sign in to Windows. The owner can turn that off in the app under **Settings**, then **Your home**. The log is in the `logs` folder of the hub's data.
+This installs or updates the version in this folder for your Windows user, so every program you run can read the hub's data. The app appears in the Start menu, and the hub runs in the background as soon as you sign in to Windows. The owner can turn that off in the app under **Settings**, then **Your home**. The log is in the `logs` folder of the hub's data.
 
 | Option | Effect |
 |---|---|
@@ -51,7 +51,7 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
 cargo build --release --target aarch64-unknown-linux-gnu --bin homehub-server --bin homehub-background
 ```
 
-Copy both programs from `target/aarch64-unknown-linux-gnu/release` to a folder on the device and run `./homehub-server install` there as a regular user, not as root. The hub then starts with the device, and you get a link to set it up. To move an existing hub, restore its backup there with `homehub-server restore`.
+Copy both programs from `target/aarch64-unknown-linux-gnu/release` to a folder on the device and run `sudo ./homehub-server install` there. The hub gets a user of its own and starts with the device, and you get a link to set it up. To move an existing hub, restore its backup there with `sudo homehub-server restore`.
 
 ## Test home
 

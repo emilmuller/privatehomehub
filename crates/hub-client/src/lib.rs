@@ -3,8 +3,10 @@
 //! 1. Reach a hub with [`nearby`] (it is on the same network), [`Hub::from_link`] (someone opened a link) or
 //!    [`Hub::find`] (someone typed an address).
 //! 2. Get a [`Session`] with [`Hub::sign_in`] or [`Hub::sign_up`].
-//! 3. Store [`Session::save`] in the system's credential store and bring it back with [`Session::restore`].
+//! 3. Store [`Session::save`] in the system's credential store and bring it back with [`Session::restore`]. [`here`] does
+//!    that for all the people who share a device.
 //! 4. With [`Session::with_copies`], people can go on reading while the hub cannot be reached.
+//! 5. [`Session::news`] keeps what an app shows up to date, and says whether the hub is there.
 //!
 //! All futures need a tokio runtime.
 
@@ -30,15 +32,18 @@ mod features;
 mod files;
 mod find;
 mod front;
+pub mod here;
 mod homes;
 mod hub;
 mod line;
 mod mail;
 mod nearby;
+mod news;
 mod notices;
 mod old_chats;
 mod papers;
 mod passkeys;
+mod phone;
 mod plugins;
 mod posts;
 mod road;
@@ -65,8 +70,10 @@ pub use hub_crypto::locker::Locker;
 pub use hub_messenger as messenger;
 pub use hub_passkey as passkey;
 pub use hub_protocol as protocol;
-pub use nearby::nearby;
+pub use nearby::{Sighting, nearby};
+pub use news::{Contact, Loaded, News, turns};
 pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
+pub use phone::Phone;
 pub use session::{SavedSession, Session};
 pub use sign_in::PageSignIn;
 pub use talk::{Topic, Topics};
@@ -74,7 +81,8 @@ pub use updates::NewApp;
 
 use hub_protocol::{HubKey, HubLink};
 
-/// The link to set up a new hub that runs on this very computer, if there is one waiting for an owner.
+/// The link to set up a new hub that runs on this very computer, if there is one waiting for an owner. Only for a hub
+/// that belongs to the same user.
 pub fn local_setup_link() -> Option<HubLink> {
     from_local_hub("setup-link.txt")?.parse().ok()
 }
@@ -95,6 +103,9 @@ pub fn local_trouble() -> Option<String> {
 fn from_local_hub(file: &str) -> Option<String> {
     let folder = match std::env::var_os("HOMEHUB_DATA") {
         Some(folder) => folder.into(),
+        // Only the installed hub gets to its data. It writes what others may know somewhere else, and gives its setup
+        // link to nobody but the app that has installed it.
+        None if hub_service::state().is_some() => hub_service::folder_for_all().ok()?,
         None => dirs::data_local_dir()?.join("PrivateHomeHub").join("server"),
     };
     std::fs::read_to_string(folder.join(file)).ok()

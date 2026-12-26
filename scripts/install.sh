@@ -4,8 +4,10 @@
 #
 #   curl -fsSL https://github.com/emilmuller/privatehomehub/releases/latest/download/install.sh | sh
 #
-# It gets the program of the hub, which does everything else: it gets the complete version, checks who made it, and puts
-# it into ~/.local/lib/private-home-hub. What comes after "sh -s --" goes to `homehub-server install`.
+# It gets the program of the hub, which does everything else: it gets the complete version, checks who made it, puts it
+# into /opt/private-home-hub, and gives the hub an account of its own, so that no other program can read its data. That
+# needs sudo. What comes after "sh -s --" goes to `homehub-server install`. With --user, the hub runs in your own account
+# and needs no sudo.
 set -eu
 
 releases=https://github.com/emilmuller/privatehomehub/releases
@@ -20,7 +22,6 @@ download() {
 }
 
 [ "$(uname -s)" = Linux ] || fail "This installer is for Linux. On Windows, install the app and set up the hub there."
-[ "$(id -u)" != 0 ] || fail "Don't run this as root. Run it as the user who will run the hub."
 case "$(uname -m) $(getconf LONG_BIT)" in
     "aarch64 64") target=aarch64-unknown-linux-gnu ;;
     "x86_64 64") target=x86_64-unknown-linux-gnu ;;
@@ -33,4 +34,10 @@ echo "Downloading the hub…"
 download "$releases/latest/download/homehub-server-$target.gz" | gunzip > "$folder/homehub-server" ||
     fail "The download failed. Check your internet connection and try again."
 chmod +x "$folder/homehub-server"
-"$folder/homehub-server" install "$@"
+sudo=sudo
+[ "$(id -u)" != 0 ] || sudo=
+for word in "$@"; do
+    [ "$word" != --user ] || sudo=
+done
+[ -z "$sudo" ] || command -v sudo > /dev/null || fail "Run this as root, or install sudo."
+$sudo "$folder/homehub-server" install "$@"

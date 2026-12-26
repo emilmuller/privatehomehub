@@ -7,9 +7,10 @@ use gpui_kit::{AnyElement, App, Context, Div, Role, SharedString, Window, div, p
 use hub_app::{AccessChip, Account, TasksOf, access_words, online, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind, PreviewSize, homes::Access, search::Named};
 use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Scrolls, Side, StyledText, high, region, side, side_width};
+use hub_views::file_order;
 use jiff::{Timestamp, tz::TimeZone};
 
-use super::{ASIDE, Explorer, about, as_photo, order, places::Where, things};
+use super::{ASIDE, Explorer, about, as_photo, places::Where, things};
 use crate::cover::{photo, whole};
 
 /// How much of a text is fetched. Nobody reads more in a narrow column.
@@ -35,7 +36,7 @@ impl Explorer {
         TasksOf::turn_to(&mut self.tasks, about(file.id), cx);
         self.look_into(&file, cx);
         let version = (file.id, file.size, file.taken_at);
-        if !order::is_text(&file) || self.lines.as_ref().is_some_and(|(known, _)| *known == version) {
+        if !file_order::is_text(&file) || self.lines.as_ref().is_some_and(|(known, _)| *known == version) {
             return;
         }
         // What was there before stays until somebody's changes are here.
@@ -251,7 +252,7 @@ impl Explorer {
             None => self.drawing(file, room, window, cx),
         };
         let mut access = None;
-        let mut facts: Vec<(&'static str, SharedString)> = vec![("Type", order::kind(file).into())];
+        let mut facts: Vec<(&'static str, SharedString)> = vec![("Type", file_order::kind(file).into())];
         match file.kind {
             FileKind::Folder => facts.push(("Items", things(file.inside.unwrap_or_default() as usize).into())),
             _ => facts.push(("Size", words::size(file.size as i64).into())),

@@ -269,7 +269,8 @@ pub struct Disk {
     /// The one that the files themselves would go into.
     pub files: PathBuf,
     pub bytes: u64,
-    pub free: u64,
+    /// Not known while somebody uses the disk on the hub's computer. The hub takes it from them if it is chosen.
+    pub free: Option<u64>,
     /// Can be unplugged.
     pub removable: bool,
     /// The hub itself is on it. If it breaks, both are gone.

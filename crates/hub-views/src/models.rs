@@ -1,6 +1,6 @@
 //! Which of the many models of a provider are worth showing, and which one to suggest.
 
-use hub_client::protocol::ai::{AiModel, AiOffer, AiProtocol, AiProvider, AiSettings};
+use hub_protocol::ai::{AiModel, AiOffer, AiProtocol, AiProvider, AiSettings};
 
 /// The AI reads everything again at every step. More than this costs more than it helps, so the oldest part of a
 /// conversation is summed up from there on.
@@ -86,10 +86,9 @@ pub fn title(offer: &AiOffer) -> String {
     if let Some(name) = name.strip_prefix("gpt-") {
         let mut parts = name.split('-');
         let version = parts.next().unwrap_or_default();
-        return parts
-            .fold(format!("GPT-{version}"), |title, part| format!("{title} {}", hub_app::words::capital(part)));
+        return parts.fold(format!("GPT-{version}"), |title, part| format!("{title} {}", hub_words::capital(part)));
     }
-    hub_app::words::capital(name)
+    hub_words::capital(name)
 }
 
 /// What a new model is for.

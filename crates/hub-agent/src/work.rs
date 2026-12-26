@@ -40,7 +40,8 @@ use crate::{
     recorder::Recorder,
     saved,
     secrecy::Secrecy,
-    show, spending,
+    show::{self, Ending},
+    spending,
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{self, AnswerFor, AskWhoSees, BrowserTakeOver, Failure, Work, consent::SAID_NO},
@@ -55,6 +56,12 @@ const MOST_REPEATS: usize = 3;
 const STUCK: &str = "You have made exactly this call several times already with the same result. Do something else.";
 
 const LONGEST_RESULT: usize = 30_000;
+/// And of what a helper has found out, which is the only thing that is left of its work.
+const LONGEST_REPORT: usize = 60_000;
+
+/// What the AI hears when somebody stops a single helper.
+const HELPER_STOPPED: &str = "Someone stopped it before it was done. What it did until then stays. Go on with what you have, \
+and only give this to a helper again when they ask for it.";
 /// How much is kept of what somebody said yes to.
 const LONGEST_ALLOWED: usize = 1_500;
 
@@ -669,7 +676,7 @@ impl Thread {
             entry.title = format!("Read new messages in {}", chat.called());
         }
         account.note(entry).await;
-        self.report(talk, run, &answer).await?;
+        self.report(talk, run, Ending::Finished, &answer).await?;
         if talk.shown.kind == ConversationKind::Idea {
             ideas::finished(&account, talk.shown.id, &answer).await?;
         }
@@ -710,7 +717,7 @@ impl Thread {
         books.set_run_state(run.id, RunState::Failed).await?;
         self.account.show(books.set_state(talk.shown.id, ConversationState::Failed, Some(problem)).await?.shown);
         self.account.note(self.account.work_in(&talk.shown).failed(problem)).await;
-        self.report(talk, run, &format!("It failed: {problem}")).await?;
+        self.report(talk, run, Ending::Failed, problem).await?;
         // Nobody waits for helpers, and what could not be put in order now has time.
         let is_idea = talk.shown.kind == ConversationKind::Idea;
         if is_idea {
@@ -753,11 +760,15 @@ impl Thread {
     }
 
     /// Tells the conversation a helper works for how it went.
-    async fn report(&self, talk: &Talk, run: &Run, answer: &str) -> Result<()> {
+    async fn report(&self, talk: &Talk, run: &Run, ending: Ending, answer: &str) -> Result<()> {
         let Some(parent) = talk.shown.parent.filter(|_| talk.shown.kind == ConversationKind::Helper) else {
             return Ok(());
         };
-        let text = show::report(&talk.shown.title, &tools::cut(answer, LONGEST_RESULT));
+        let mut said = tools::cut(answer, LONGEST_REPORT);
+        if said.len() != answer.len() {
+            said += "\nIf the rest matters, give the same helper the task to say it in parts.";
+        }
+        let text = show::report(&talk.shown.title, ending, &said);
         let secrecy = self.account.books.talk(talk.shown.id).await?.map_or(Secrecy::Own, |talk| talk.secrecy);
         self.account.books.mark(parent, &secrecy).await?;
         let letter = NewLetter::notice(run.origin(), text, secrecy == Secrecy::Own);
@@ -779,6 +790,12 @@ impl Thread {
         books.set_run_state(run.id, RunState::Stopped).await?;
         account.note(Happened { status: Some("Stopped".into()), ..account.work_in(&talk.shown) }).await;
         account.show(books.set_state(id, ConversationState::Idle, None).await?.shown);
+        // Whoever it works for waits for it, unless all of the work was stopped.
+        if let Some(parent) = talk.shown.parent
+            && !books.was_stopped(parent).await?
+        {
+            self.report(talk, run, Ending::Stopped, HELPER_STOPPED).await?;
+        }
         // Whoever stops a task does not want its helpers to go on either.
         let helpers: Vec<Uuid> = sqlx::query_scalar(
             "update runs set stop = true from conversations c
@@ -1339,12 +1356,7 @@ impl Thread {
         let request = tools::permission(tool, work, &call.call.input).await.ok().flatten();
         let Some(request) = request else { return Ok(()) };
         let counts_for = match answer {
-            // Each time that a task does its work is a conversation of its own, and people mean the task.
-            Answer::AllowInConversation => {
-                // What comes in next can be from somebody else, so that counts only here.
-                let is_task = work.talk.is_run() && !work.talk.from_outside;
-                Some(work.talk.shown.parent.filter(|_| is_task).unwrap_or(work.talk.shown.id))
-            }
+            Answer::AllowInConversation => Some(self.account.books.whole(work.talk.shown.id).await?),
             Answer::AllowAlways if request.can_always => None,
             _ => return Ok(()),
         };

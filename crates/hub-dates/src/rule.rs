@@ -1,6 +1,6 @@
 //! The repeats that can be put together from fields. Others are typed in words.
 
-use hub_client::protocol::calendar::{Repeat, When};
+use hub_protocol::calendar::{Repeat, When};
 use jiff::civil::{Date, Weekday};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -141,20 +141,8 @@ impl InMonth {
     /// Such as `On the 25th` or `On the 4th Friday`.
     pub fn name(self, day: Date) -> String {
         let monthly = Fields { unit: Unit::Month, in_month: self, ..Fields::starting(day) };
-        let words = hub_dates::describe(&When::Days { first: day, last: day }, &monthly.repeat(day));
+        let words = crate::describe(&When::Days { first: day, last: day }, &monthly.repeat(day));
         words.replacen("Every month on", "On", 1)
-    }
-}
-
-pub fn name_of(day: Weekday) -> &'static str {
-    match day {
-        Weekday::Monday => "Monday",
-        Weekday::Tuesday => "Tuesday",
-        Weekday::Wednesday => "Wednesday",
-        Weekday::Thursday => "Thursday",
-        Weekday::Friday => "Friday",
-        Weekday::Saturday => "Saturday",
-        Weekday::Sunday => "Sunday",
     }
 }
 
@@ -188,7 +176,7 @@ mod tests {
     fn what_the_fields_say_is_read_back() {
         // The fourth and last Friday of its month.
         let friday = date(2026, 12, 25);
-        for (_, common) in hub_dates::common_repeats(friday) {
+        for (_, common) in crate::common_repeats(friday) {
             let fields = Fields::read(&rule(&common), friday).unwrap_or_else(|| panic!("{common}"));
             assert_eq!(fields.repeat(friday), rule(&common));
         }

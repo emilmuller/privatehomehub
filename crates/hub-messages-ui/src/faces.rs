@@ -1,42 +1,13 @@
 //! Who a chat is with, as a picture.
 
-use std::collections::BTreeSet;
-
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels};
-use hub_app::{several_faces, words::listed};
-use hub_client::messenger::{ChatKind, ChatView, Emblem, MemberRole, MemberView, Reach};
+use hub_app::several_faces;
+use hub_client::messenger::{ChatKind, ChatView, Emblem, MemberRole, MemberView};
 use hub_ui::{Avatar, Faces, GROUP, emoji_face};
-use uuid::Uuid;
+use hub_views::chat::{names_in, others};
 
 use crate::assistants::ai_face;
-
-/// Everybody but the one who looks and the AIs.
-pub fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> {
-    chat.members.iter().filter(|member| !member.is_me && member.role != MemberRole::Ai)
-}
-
-/// Whose home the hub cannot reach any more, if nobody else is left to talk to.
-pub fn cut_off(chat: &ChatView) -> Option<&MemberView> {
-    let mut others = others(chat).peekable();
-    let first = *others.peek()?;
-    others.all(|member| member.reach == Reach::Cut).then_some(first)
-}
-
-/// What to know about homes that do not answer, in a few words.
-pub fn silence(chat: &ChatView) -> Option<String> {
-    if let Some(home) = &chat.waits_for {
-        return Some(format!("{home} is offline. Your messages will be sent when it's back online."));
-    }
-    let away = others(chat).filter(|member| member.reach == Reach::Away).filter_map(|member| member.home.as_deref());
-    let away: Vec<&str> = away.collect::<BTreeSet<_>>().into_iter().collect();
-    let are = match away.len() {
-        0 => return None,
-        1 => "is",
-        _ => "are",
-    };
-    Some(format!("{} {are} offline. Messages will be delivered later.", listed(&away)))
-}
 
 /// The other person, or the photo or the emoji of a group, or a few of those in it.
 pub fn face(chat: &ChatView, size: Pixels, cx: &App) -> AnyElement {
@@ -51,11 +22,6 @@ pub fn face(chat: &ChatView, size: Pixels, cx: &App) -> AnyElement {
         return Avatar::new(chat.title.clone()).of(person).size(size).into_any_element();
     }
     several_faces(&names_in(chat), &chat.title, size, cx)
-}
-
-/// Those in a chat who can stand for it.
-pub fn names_in(chat: &ChatView) -> Vec<(String, Option<Uuid>)> {
-    others(chat).map(|member| (member.name.clone(), member.person)).collect()
 }
 
 /// The face of a member.
