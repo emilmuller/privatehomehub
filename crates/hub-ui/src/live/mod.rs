@@ -20,12 +20,12 @@ use gpui_kit::{
     Size, Subscription, Task, WeakEntity, Window, canvas, div, point, px,
 };
 use hub_gpu::Picture;
-use hub_wallpaper::covered::is_covered;
 use image::{Frame, RgbaImage};
 use web_time::Instant;
 
 use crate::{
     MovingPicture,
+    covered::is_covered,
     effects::{Effects, effects, observe_effects},
     number_of,
     system::wants_motion,

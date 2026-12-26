@@ -21,7 +21,6 @@ use gpui_kit::{
     Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, canvas, div,
     point, px, size,
 };
-use hub_wallpaper::Behind;
 use uuid::Uuid;
 use web_time::Instant;
 
@@ -596,32 +595,7 @@ struct Wallpapers {
 
 impl Global for Wallpapers {}
 
-/// Pictures of a wallpaper of our own, one for each screen. None while there is none. It may take a moment.
-pub type OurWallpaper = Arc<dyn Fn() -> Option<Vec<Behind>> + Send + Sync>;
-
-struct Ours(OurWallpaper);
-
-impl Global for Ours {}
-
-/// Says what to show behind the glass in place of the wallpaper of the system. Say when that looks different, see
-/// [`look_again`].
-pub fn set_wallpaper(ours: OurWallpaper, cx: &mut App) {
-    cx.set_global(Ours(ours));
-    look_again(cx);
-}
-
-/// What is behind the windows now.
-fn seen(screens: &[Place], ours: Option<OurWallpaper>) -> anyhow::Result<Vec<Wallpaper>> {
-    let Some(ours) = ours.and_then(|ours| ours()) else { return Ok(native::wallpapers(screens)?) };
-    let one = |Behind { left, top, picture }: Behind| {
-        let (width, height) = (picture.width() as i32, picture.height() as i32);
-        Wallpaper::new(Place { left, top, width, height }, &picture)
-    };
-    Ok(ours.into_iter().map(one).collect())
-}
-
-/// The wallpaper has changed.
-pub fn look_again(cx: &App) {
+fn look_again(cx: &App) {
     if let Some(all) = cx.try_global::<Wallpapers>() {
         let _ = all.look.unbounded_send(());
     }
@@ -641,11 +615,8 @@ fn watch(unit: f32, cx: &mut App) {
             // Windows says it a few times for each, and before the picture is there.
             cx.background_executor().timer(Duration::from_millis(150)).await;
             while looks.try_recv().is_ok() {}
-            let (screens, ours) = cx.update(|cx| {
-                let screens: Vec<_> = cx.displays().iter().map(|it| pixels(it.bounds(), unit)).collect();
-                (screens, cx.try_global::<Ours>().map(|ours| ours.0.clone()))
-            });
-            let found = cx.background_executor().spawn(async move { seen(&screens, ours) }).await;
+            let screens: Vec<_> = cx.update(|cx| cx.displays().iter().map(|it| pixels(it.bounds(), unit)).collect());
+            let found = cx.background_executor().spawn(async move { native::wallpapers(&screens) }).await;
             cx.update(|cx| {
                 let all = cx.global_mut::<Wallpapers>();
                 all.is_known = true;

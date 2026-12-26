@@ -145,6 +145,12 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) {
     });
     who.does("POST", "/wiki/pages", page).await;
     who.does("POST", "/papers", json!({ "files": [diary.id] })).await;
+    // There are no posts for oneself.
+    if space != Audience::Private {
+        let post = json!({ "audience": of, "text": format!("Post {word}"), "photos": [beach.id], "homes": [] });
+        let post = id(&who.does("POST", "/posts", post).await);
+        who.does("POST", &format!("/posts/{post}/comments"), json!({ "text": format!("Comment {word}") })).await;
+    }
     let source = json!({ "thing": { "kind": "file", "id": diary.id }, "title": diary.name, "audience": of });
     let task = json!({ "name": format!("Do {word}"), "notes": format!("Because of {word}"), "source": source });
     who.does("POST", "/to-dos", task).await;
@@ -364,6 +370,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/papers", &["files"], r#"{"files":["$id"]}"#),
     ("POST", "/papers/{id}/accept", &[], r#"[{"proposal":"$id"}]"#),
     ("POST", "/posts", &["files"], r#"{"text":"look","photos":["$id"]}"#),
+    ("PATCH", "/posts/{id}", &[], r#"{"text":"mine","audience":"home"}"#),
     ("PUT", "/calendars/{id}", &[], r##"{"version":1,"name":"mine","color":"#000000"}"##),
     ("POST", "/calendars/{id}/share", &[], r#"{"audience":"home"}"#),
     ("POST", "/to-dos", &["to-dos"], r#"{"name":"in yours","list":"$id"}"#),

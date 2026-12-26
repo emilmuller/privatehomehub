@@ -8,6 +8,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use hub_client::protocol::ai::{
@@ -18,7 +19,10 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTran
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{history::Trouble, printed::end_of_file};
+use crate::{
+    history::{Trouble, open_book},
+    printed::end_of_file,
+};
 
 /// By the id of the call.
 const CALLS: TableDefinition<u128, &[u8]> = TableDefinition::new("calls");
@@ -78,12 +82,19 @@ pub fn printed_by(folder: &Path, step: &Step) -> PathBuf {
     folder.join(name.to_hex().as_str()).with_extension("txt")
 }
 
+/// Files are not for the threads that everything else runs on.
+pub async fn write_down<T: Send + 'static>(
+    book: Option<Arc<Calls>>,
+    what: impl FnOnce(&Calls) -> Result<T> + Send + 'static,
+) -> Option<T> {
+    let book = book?;
+    let written = tokio::task::spawn_blocking(move || what(&book)).await.ok()?;
+    written.inspect_err(|error| tracing::warn!("What the hub asked for cannot be written down: {error}")).ok()
+}
+
 impl Calls {
     pub fn open(file: &Path) -> Result<Self> {
-        if let Some(folder) = file.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let book = Database::create(file)?;
+        let book = open_book(file)?;
         let write = book.begin_write()?;
         write.open_table(CALLS)?;
         write.open_table(GOING)?;

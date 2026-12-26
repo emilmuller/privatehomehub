@@ -8,6 +8,7 @@ mod access;
 mod apps;
 mod calendar;
 mod chats;
+mod clinic;
 mod coding;
 mod contacts;
 mod day;

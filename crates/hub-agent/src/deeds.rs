@@ -1186,8 +1186,8 @@ pub static DEEDS: &[Deed] = &[
         "/posts?count",
         Looks,
         "{ count?: number }",
-        "The newest posts of the family and of friends in other homes, with what people said about them. Homes are \
-         those that see a post apart from this one.",
+        "The newest posts of the family and of friends in other homes, with what people said about them. The audience \
+         is who sees a post at home, and homes are the other homes that do.",
     )
     .shortened(posts),
     deed(
@@ -1195,15 +1195,17 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/posts",
         Final,
-        "{ text: string, photos?: ids of photos, homes?: ids of other homes that see it too, from homes.list }",
-        "Writes a post in the name of the person. Everyone at home sees it at once, also photos that were private.",
+        "{ text: string, audience?: \"home\" | names of the others, photos?: ids of photos, homes?: ids of other homes that \
+         see it too, from homes.list }",
+        "Writes a post in the name of the person. Everyone at home sees it at once, or the audience if you give one, \
+         also photos that were private.",
     ),
     deed(
         "posts.change",
         "PATCH",
         "/posts/{id}",
         Final,
-        "{ id, text?: string, photos?: ids, homes?: ids }",
+        "{ id, text?: string, audience?: as in posts.write, photos?: ids, homes?: ids }",
         "Changes a post of the person. What you give takes the place of what was there.",
     ),
     deed(
@@ -1274,8 +1276,7 @@ pub static DEEDS: &[Deed] = &[
         "/background",
         Looks,
         "",
-        "The person's background: what is behind Home on a tablet on the wall, what they see when they sign in, and the \
-         wallpaper of their PC if they turned that on there.",
+        "The person's background: what is behind Home on a tablet on the wall, and what they see when they sign in.",
     ),
     deed(
         "background.choose",

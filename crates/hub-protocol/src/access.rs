@@ -191,9 +191,12 @@ pub struct AboutToShare {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Uuid>,
     pub reach: Reach,
-    /// Whether it could also be for some of the people at home, or for nobody else. A post, for instance, is for everybody.
+    /// Whether it could also be for some of the people at home.
     #[serde(default)]
     pub for_some: bool,
+    /// Whether it could also be for nobody else. A post, for instance, is always for somebody.
+    #[serde(default)]
+    pub for_nobody: bool,
     /// What else could be done with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub instead: Vec<Instead>,

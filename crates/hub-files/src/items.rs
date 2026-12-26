@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::{
     Files, FilesError, Result, Viewer,
     enclosed::{Place, name_outside},
+    previews::TRIES,
 };
 
 /// How many files one reply holds at most.
@@ -647,12 +648,16 @@ impl Files {
         .bind(blob)
         .execute(&mut *tx)
         .await?;
+        // Whoever shares a photo right after it came may be faster than its previews.
         sqlx::query(
-            "insert into preview_jobs (blob) select $1 where exists (select from previews where source = $2)
-                     on conflict do nothing",
+            "insert into preview_jobs (blob) select $1
+             where exists (select from previews where source = $2)
+                 or exists (select from preview_jobs where blob = $2 and tries < $3)
+             on conflict do nothing",
         )
         .bind(added.as_bytes())
         .bind(blob)
+        .bind(TRIES)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;

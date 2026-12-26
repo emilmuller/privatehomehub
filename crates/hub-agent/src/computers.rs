@@ -10,7 +10,7 @@ use std::{
 use hub_protocol::{
     Device, DeviceKind,
     ai::{
-        AiEvent, Computer, Conversation, Freedom,
+        AiEvent, Computer, Conversation, Freedom, WaitsFor,
         computer::Surroundings,
         computers::{AboutComputer, Ask, ComputerCall, ComputerEvent, ComputerReady, KnownComputer, Told},
     },
@@ -146,7 +146,9 @@ impl Account {
         for id in waiting.into_iter().filter(|id| !ready.running.contains(id)) {
             let Some(call) = self.books.call(id).await? else { continue };
             let Some(talk) = self.books.talk(call.conversation).await? else { continue };
-            calls.extend(talk.shown.computer.map(|computer| work::computer_call(&call, talk.head, &computer.folder)));
+            let in_sandbox = matches!(call.waits_for, Some(WaitsFor::Computer { in_sandbox: true, .. }));
+            let here = talk.shown.computer;
+            calls.extend(here.map(|here| work::computer_call(&call, talk.head, &here.folder, in_sandbox)));
         }
         Ok(calls)
     }

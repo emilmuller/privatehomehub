@@ -130,8 +130,8 @@ const SETTLES: Duration = Duration::from_millis(150);
 const SETTLED: Duration = Duration::from_millis(700);
 /// How long a button may have another name, which can make it wider. Some programs change it all the time.
 const RENAMED: Duration = Duration::from_secs(1);
-/// How often to look for what nobody tells about, such as another icon beside the clock.
-const LOOK_AGAIN: Duration = Duration::from_secs(4);
+/// How often to look for what neither the windows nor the taskbar tell.
+const LOOK_AGAIN: Duration = Duration::from_secs(15);
 
 /// When to look at the taskbar again. However much changes there, it neither waits forever nor looks all the time.
 #[derive(Debug, Clone, Copy)]
@@ -288,7 +288,7 @@ mod tests {
         looks.looked(at(1150));
         assert_eq!(looks.next, at(1700));
         looks.looked(at(1700));
-        assert_eq!(looks.next, at(5700));
+        assert_eq!(looks.next, at(16700));
         // Windows that open one after the other cannot put it off.
         (0..10).for_each(|number| looks.changed(at(2000 + number * 50)));
         assert_eq!(looks.next, at(2150));

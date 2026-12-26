@@ -32,6 +32,7 @@ mod code_colors;
 mod code_field;
 mod colors;
 mod copyable;
+mod covered;
 pub mod daylight;
 mod details;
 mod dialog;
@@ -136,7 +137,7 @@ pub use drawer::{
 };
 pub use effects::{
     AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_anywhere, effects_choice,
-    init_effects, may_move, observe_effects, when_effects_change,
+    init_effects, when_effects_change,
 };
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use face_tabs::{FaceTab, FaceTabs};

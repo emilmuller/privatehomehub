@@ -3,10 +3,13 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, EventEmitter, Window, div};
-use hub_app::{HomeLocation, Loaded};
+use hub_app::{HomeLocation, Loaded, PLACE_TOPICS};
 use hub_client::{
     Session,
-    protocol::calendar::{Country, ReadyMade, WorldPlace},
+    protocol::{
+        SavedPlace,
+        calendar::{Country, ReadyMade},
+    },
 };
 use hub_ui::{Choice, FormGroup};
 use hub_views::calendar::around::{around, flag, offered};
@@ -23,7 +26,7 @@ pub struct Picked {
 pub struct HolidayPicker {
     countries: Loaded<Vec<Country>>,
     /// Where this person has something to do with, so those are offered first.
-    places: Loaded<Vec<WorldPlace>>,
+    places: Loaded<Vec<SavedPlace>>,
     pub picked: Picked,
 }
 
@@ -40,8 +43,8 @@ impl HolidayPicker {
     pub fn new(picked: Picked, cx: &mut Context<Self>) -> Self {
         let countries = |session: Session| async move { session.holiday_countries().await };
         Loaded::follow(cx, &[], |this: &mut Self| &mut this.countries, countries);
-        let places = |session: Session| async move { session.world_places().await };
-        Loaded::follow(cx, &[], |this: &mut Self| &mut this.places, places);
+        let places = |session: Session| async move { session.saved_places().await };
+        Loaded::follow(cx, PLACE_TOPICS, |this: &mut Self| &mut this.places, places);
         Self { countries: Loaded::Loading, places: Loaded::Loading, picked }
     }
 
@@ -90,10 +93,16 @@ impl HolidayPicker {
         };
         let mut options = vec![(Picked::default(), home)];
         for place in self.places.ready().into_iter().flatten() {
-            if let Some((country, region)) = around(countries, &place.location) {
+            if let Some((country, region)) = around(countries, &place.place.location()) {
                 let name = region.map_or(country.name.clone(), |region| format!("{}, {}", region.1, country.name));
-                let option = hub_ui::Picked::from(name).emoji(flag(&country.code)).note(format!("Near {}", place.name));
-                options.push((pick(country, region.map(|region| region.0)), option));
+                let there = pick(country, region.map(|region| region.0));
+                // Many saved places are around home, and one of them is enough.
+                let is_listed = options.iter().any(|(other, _)| *other == there);
+                let is_home = lives_in.is_some_and(|home| home.code == country.code) && region.is_none();
+                if !is_listed && !is_home {
+                    let note = format!("Near {}", place.place.name);
+                    options.push((there, hub_ui::Picked::from(name).emoji(flag(&country.code)).note(note)));
+                }
             }
         }
         let near = options.len();

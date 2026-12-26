@@ -9,6 +9,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The assistant reads new posts and notes at home and suggests what to do about them, such as adding what's missing to the shopping list. To turn this off, set “Shared” under Autonomy to “Only when asked”.
 - Before a post goes to other homes, the assistant asks you if it looks like it's only meant for your home.
 - The assistant can handle new email automatically, mark as read what you don't have to look at, and notify you only when it matters. Turn it on for each mailbox in Mail.
+- The assistant can use websites as you, such as your health service, a shop or your bank. It asks before you have to sign in, and next time you only approve in your app. Choose in Settings what it can do on each website, and which AI model reads it.
 - Helpers for big jobs: the assistant can hand parts of a job to several helpers at the same time. The chat lists what each one is doing, with its model and cost.
 - Choose how hard the assistant thinks, from Low to Max, in the menu with the models.
 - Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
@@ -17,7 +18,9 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Feature requests: what the assistant can't do yet is added to a list in Settings > Customize. You get a notification when it's available, and you can create a GitHub issue from it.
 - Transcripts of voice messages, below the message in the chat. Recordings and videos in Files can be found by what people say in them. The hub transcribes them itself, so nothing is sent to the cloud.
 - Meeting links, so that people without an account can join a call in their browser.
+- Backgrounds for Home and the sign-in, such as falling snow around a church, or a photo of your own. Choose one in Settings > Background.
 - Widgets on the desktop, and every page as an app in the Start menu.
 - Notifications for messages, reminders and questions from the assistant while every window is closed. The app starts with Windows for that, unless you turn it off in Settings.
+- Reply to messages right in the notification on Windows.
 - Automatic updates for the hub and the app.
 - Backgrounds and call effects are downloaded the first time you use them.

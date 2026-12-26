@@ -57,7 +57,7 @@ impl ModelInUse {
     }
 }
 
-fn icon(choice: &AiChoice) -> Icon {
+pub(crate) fn icon(choice: &AiChoice) -> Icon {
     let is_near = choice.provider == OWN_COMPUTER || (choice.at_home && !choice.plan);
     if is_near { Icon::Home } else { Icon::Cloud }
 }

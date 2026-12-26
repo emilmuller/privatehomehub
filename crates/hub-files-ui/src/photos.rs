@@ -29,6 +29,7 @@ use hub_client::{
         ai::AiSees,
         contacts::CONTACTS,
         homes::{ALBUMS, FILES},
+        notices::ThingKind,
         search::Named,
     },
 };
@@ -95,7 +96,7 @@ struct Talk(#[expect(dead_code, reason = "it only has to be there")] Entity<List
 impl Talk {
     fn new(cx: &mut Context<Self>) -> Self {
         let open = |photo: Uuid, cx: &mut App| viewer::reopen(&photo.to_string(), cx);
-        Self(cx.new(|cx| Listener::new(Topics::Files, PHOTOS.id, "photo", open, cx)))
+        Self(cx.new(|cx| Listener::new(Topics::Files, PHOTOS.id, "photo", ThingKind::File, open, cx)))
     }
 }
 

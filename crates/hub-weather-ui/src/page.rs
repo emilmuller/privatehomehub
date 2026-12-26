@@ -10,12 +10,12 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, could_not_load, failure, for_whom,
-    go_to, gone, keep_in, on_change, online,
+    go_to, gone, keep_in, on_change, online, places_in, show_in, undo_show_in,
 };
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience, Location,
+        Audience, Location, SavedPlace, ShownIn,
         calendar::{Calendar, CalendarContent, CalendarDetails, NewCalendar},
         weather::Forecast,
     },
@@ -51,13 +51,15 @@ struct Spot {
     name: SharedString,
     /// None for home, which can move.
     place: Option<Location>,
+    /// If somebody added it to their list.
+    saved: Option<SavedPlace>,
     /// Those with the weather there.
     calendars: Vec<Calendar>,
     forecast: Option<Forecast>,
 }
 
 pub struct WeatherPage {
-    /// Home, and all places with a weather calendar.
+    /// Home, the saved places that somebody follows, and all others with a weather calendar.
     spots: Loaded<Vec<Spot>>,
     /// Somewhere somebody only wanted to have a look at.
     visited: Option<Location>,
@@ -77,9 +79,18 @@ pub struct WeatherPage {
 }
 
 async fn spots(session: Session) -> Result<Vec<Spot>, Error> {
-    let home = Spot { name: "Home".into(), place: None, calendars: Vec::new(), forecast: None };
+    let (saved, calendars) =
+        futures::future::try_join(places_in(session.clone(), ShownIn::WEATHER), session.calendars()).await?;
+    let home = Spot { name: "Home".into(), place: None, saved: None, calendars: Vec::new(), forecast: None };
     let mut spots = vec![home];
-    for calendar in session.calendars().await? {
+    spots.extend(saved.into_iter().map(|saved| Spot {
+        name: saved.place.name.clone().into(),
+        place: Some(saved.place.location()),
+        saved: Some(saved),
+        calendars: Vec::new(),
+        forecast: None,
+    }));
+    for calendar in calendars {
         let CalendarContent::Provided { by, options } = &calendar.details.content else { continue };
         if by != "weather" {
             continue;
@@ -91,6 +102,7 @@ async fn spots(session: Session) -> Result<Vec<Spot>, Error> {
             None => spots.push(Spot {
                 name: place.as_ref().map(short).unwrap_or_default(),
                 place,
+                saved: None,
                 calendars: vec![calendar],
                 forecast: None,
             }),
@@ -251,7 +263,7 @@ impl WeatherPage {
         self.before.clone().filter(|_| is_waiting)
     }
 
-    /// Everything in the list. The place somebody looked up comes last, until it has a calendar.
+    /// Everything in the list. The place somebody looked up comes last, until they add it.
     fn all(&self) -> Vec<Spot> {
         let mut all = self.spots.ready().cloned().unwrap_or_default();
         if let Some(place) = &self.visited
@@ -260,6 +272,7 @@ impl WeatherPage {
             all.push(Spot {
                 name: short(place),
                 place: Some(place.clone()),
+                saved: None,
                 calendars: Vec::new(),
                 forecast: self.visit.ready().cloned().flatten(),
             });
@@ -303,11 +316,34 @@ impl WeatherPage {
         cx.notify();
     }
 
+    /// Follows a place that somebody had a look at.
+    fn follow(&mut self, spot: &Spot, cx: &mut Context<Self>) {
+        let Some(place) = spot.place.clone().filter(|_| !self.is_busy) else { return };
+        self.is_busy = true;
+        self.trouble = None;
+        let call = online(cx, show_in(Account::session(cx), place, ShownIn::WEATHER));
+        cx.spawn(async move |this, cx| {
+            let answer = call.await;
+            let _ = this.update(cx, |this, cx| {
+                this.is_busy = false;
+                match answer {
+                    Ok(shown) => can_undo(move |session| undo_show_in(session, shown, ShownIn::WEATHER), cx),
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Takes a place out of the list, and its calendars along with it. Somebody can have it back right away.
     fn remove(&mut self, spot: &Spot, cx: &mut Context<Self>) {
         let (session, place) = (Account::session(cx), spot.place.clone());
         let calendars: Vec<_> = spot.calendars.iter().map(|calendar| calendar.id).collect();
-        if calendars.is_empty() {
+        // On the map it stays.
+        let saved = spot.saved.as_ref().map(|saved| (saved.id, saved.shown_in));
+        if calendars.is_empty() && saved.is_none() {
             return self.forget(place.as_ref(), cx);
         }
         let again: Vec<_> = spot
@@ -320,6 +356,9 @@ impl WeatherPage {
             None => "Removed the weather from the calendar".into(),
         };
         let call = online(cx, async move {
+            if let Some((id, shown_in)) = saved {
+                session.show_place(id, shown_in.without(ShownIn::WEATHER)).await?;
+            }
             for id in calendars {
                 session.delete_calendar(id).await?;
             }
@@ -332,6 +371,9 @@ impl WeatherPage {
                 Ok(()) => {
                     this.forget(place.as_ref(), cx);
                     let back = move |session: Session| async move {
+                        if let Some((id, shown_in)) = saved {
+                            session.show_place(id, shown_in).await?;
+                        }
                         for calendar in again {
                             session.add_calendar(&calendar).await?;
                         }
@@ -519,6 +561,15 @@ impl WeatherPage {
         }
         if spot.forecast.is_none() {
             return bar;
+        }
+        if spot.place.is_some() && spot.saved.is_none() {
+            let followed = spot.clone();
+            let add = match is_narrow {
+                true => Button::icon_only("follow", Icon::Add, "Add to list"),
+                false => Button::new("follow", "Add to list").icon(Icon::Add).folds(),
+            };
+            let add = add.busy(self.is_busy).on_click(cx.listener(move |this, _, _, cx| this.follow(&followed, cx)));
+            bar = bar.right(add);
         }
         let (this, spot) = (cx.entity().downgrade(), spot.clone());
         let button = button("keep-button", "Add to calendar").busy(self.is_busy);
