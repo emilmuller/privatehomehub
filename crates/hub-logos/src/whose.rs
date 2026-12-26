@@ -71,6 +71,7 @@ fn is_named_after(local: &str, called: &[String]) -> bool {
     let whole: String = parts.concat();
     let initial = first.chars().next().map(String::from).unwrap_or_default();
     begins == first
+        || whole == initial
         || whole.starts_with(&format!("{first}{last}"))
         || called.len() > 1 && (whole == format!("{initial}{last}") || whole == format!("{last}{first}"))
 }
@@ -84,17 +85,25 @@ pub fn is_company(called: &str, address: &str, is_automatic: bool) -> bool {
     };
     let Some(site) = site.filter(|site| !is_for_everybody(site)) else { return false };
     let brand: String = words(name(&hub_sites::readable(&site))).concat();
-    let called = words(called);
+    let mut called = words(called);
+    if called.len() > 1 && called[0] == "the" {
+        called.remove(0);
+    }
     let begins_with_brand = called.first().is_some_and(|word| word.len() > 2 && brand.contains(word.as_str()));
     if !begins_with_brand && is_named_after(local, &called) {
         return false;
     }
-    // Families have sites of their own, and many companies are called after the family of whoever began them.
-    let is_family = called.len() > 1 && called.last() == Some(&brand);
-    let has_brand = !brand.is_empty() && !is_family && called.concat().contains(&brand);
+    let has_brand = match local.is_empty() {
+        // Families have websites too, and nothing before an @ says that this is one of them.
+        true => called.concat().contains(&brand) && called.last() != Some(&brand),
+        false => {
+            let is_most = |word: &String| brand.contains(word.as_str()) && word.len() * 2 > brand.len();
+            called.concat().contains(&brand) || called.iter().any(is_most)
+        }
+    };
     let local = plain(local);
     let is_for_all = FOR_ALL.iter().any(|word| local.starts_with(word)) || local.contains("reply");
-    begins_with_brand || has_brand || is_for_all || is_automatic
+    begins_with_brand || has_brand && !brand.is_empty() || is_for_all || is_automatic
 }
 
 #[cfg(test)]
@@ -113,6 +122,10 @@ mod tests {
             ("", "no-reply@shop.example"),
             ("Tannlege Berg", "https://www.tannlegeberg.no/time"),
             ("The Slow Kitchen", "https://slowkitchen.example"),
+            ("The Railway", "https://railway.example"),
+            ("Hotel Fjell", "booking.oslo@fjell.example"),
+            ("Hotel Fjell", "oslo@fjell.example"),
+            ("Your Fjell Team", "oslo@fjell-home.example"),
             ("Blåkors", "leder@xn--blkors-jua.no"),
         ] {
             assert!(is_company(called, address, false), "{called} {address}");
@@ -129,6 +142,7 @@ mod tests {
             ("Nora Vik", "https://vikdental.example"),
             ("Nora Vik", "vik@vikdental.example"),
             ("Kari Holm", "https://holm.no"),
+            ("Kari Holm", "k@holm.no"),
             ("", "nora@clinic.example"),
         ] {
             assert!(!is_company(called, address, false), "{called} {address}");
