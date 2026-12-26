@@ -12,6 +12,7 @@ hub-app.workspace = true
 hub-client.workspace = true
 hub-dates.workspace = true
 hub-ui.workspace = true
+hub-views.workspace = true
 jiff.workspace = true
 
 [lints]

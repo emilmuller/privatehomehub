@@ -3,12 +3,12 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, ask_relation, did_not_work, failure, online, visible_to, your};
+use hub_app::{Account, Loaded, ask_relation, did_not_work, failure, online, visible_to};
 use hub_client::{
     Error, Session,
     protocol::{
         Audience, clean_name,
-        contacts::{CONTACTS, Contact, Contacts, Introduce, KNOWN, KnownAs, Way, Ways},
+        contacts::{CONTACTS, Contact, Contacts, Introduce, KNOWN, Way, Ways},
         mail::Party,
     },
 };
@@ -18,6 +18,7 @@ use hub_ui::{
     ActiveStyle, Button, Field, FormGroup, Icon, Link, LongField, Notice, Picked, Reachable, StyledText, Tone,
     close_dialog, dialog_buttons, dialog_content, form_block, form_clickable, menu, open_one_beside, smooth,
 };
+use hub_views::people::known_as;
 use uuid::Uuid;
 
 use super::care::{A_DAY, NO_DAY};
@@ -164,19 +165,9 @@ fn line(id: (&'static str, usize), kind: Kind, name: &str, label: String, value:
         .child(copy)
 }
 
-/// What only whoever looks knows about somebody.
-fn known(id: Uuid, contacts: &Contacts) -> Option<&KnownAs> {
-    contacts.known.iter().find(|known| known.id == id)
-}
-
-/// What somebody is to whoever looks, such as `Your mother`.
-pub fn relation(id: Uuid, contacts: &Contacts) -> Option<String> {
-    your(&known(id, contacts)?.relation)
-}
-
 /// The addresses that whoever looks has said in Mail are theirs. Nobody else sees those.
 pub fn own_lines(id: Uuid, name: &str, contacts: &Contacts, cx: &App) -> Vec<Div> {
-    let emails = known(id, contacts).map(|known| known.emails.as_slice()).unwrap_or_default();
+    let emails = known_as(id, contacts).map(|known| known.emails.as_slice()).unwrap_or_default();
     let lines = emails.iter().enumerate().map(|(index, way)| {
         let address = way.value.clone();
         let remove = Button::icon_only(("remove-own", index), Icon::Close, "Remove").on_click(move |_, _, cx| {
@@ -198,7 +189,7 @@ pub fn own_lines(id: Uuid, name: &str, contacts: &Contacts, cx: &App) -> Vec<Div
 
 /// Says what somebody is to whoever looks, or asks for it.
 pub fn relation_link(id: Uuid, name: SharedString, contacts: &Contacts) -> Link {
-    let now = known(id, contacts).map(|known| known.relation.clone()).unwrap_or_default();
+    let now = known_as(id, contacts).map(|known| known.relation.clone()).unwrap_or_default();
     let words = if now.is_empty() { "Add relation" } else { "Edit relation" };
     Link::new("relation", words, move |_, window, cx| ask_relation(id, name.clone(), &now, window, cx))
 }

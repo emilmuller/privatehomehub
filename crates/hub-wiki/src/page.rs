@@ -11,6 +11,7 @@ use hub_protocol::{
     wiki::{AppliesTo, WikiCard, WikiCite, WikiLine, WikiLink, WikiMention, WikiPage, WikiSource},
     wiki_data::live_values,
 };
+use hub_words::shortened;
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Date as SqlDate, Timestamp as SqlTimestamp};
 use serde::{Deserialize, Serialize};
@@ -244,11 +245,7 @@ impl Source {
 
 pub(crate) fn short(text: &str) -> String {
     const LONGEST: usize = 120;
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match text.char_indices().nth(LONGEST) {
-        Some((at, _)) => format!("{}…", text[..at].trim_end()),
-        None => text,
-    }
+    shortened(text, LONGEST)
 }
 
 /// Lines with their sources, after leaving out what this reader may not see.

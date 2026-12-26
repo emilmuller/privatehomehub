@@ -1,7 +1,8 @@
 //! Works out where events go. Nothing here draws, so all of it can be tested.
 //!
-//! [`ahead`] is what comes next, [`plans`] what a day is made of, and [`reminders`] when to say something about it.
-//! [`changes`] is about events that somebody makes or moves, [`guests`] about whom to tell, and [`around`] about other
+//! [`ahead`] is what comes next, [`plans`] what a day is made of, [`repeats`] how something repeats, and [`reminders`] when
+//! to say something about it.
+//! [`changes`] is about events that somebody makes or moves, [`moving`] about how they are drawn and moved, [`guests`] about whom to tell, and [`around`] about other
 //! places.
 
 use std::{
@@ -21,8 +22,11 @@ pub mod ahead;
 pub mod around;
 pub mod changes;
 pub mod guests;
+pub mod moving;
+pub mod page;
 pub mod plans;
 pub mod reminders;
+pub mod repeats;
 mod words;
 
 /// The days an occurrence touches, the last one included.

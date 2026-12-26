@@ -1,4 +1,5 @@
 use hub_protocol::ai::{Skill, SkillName};
+use hub_words::shortened;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -125,9 +126,9 @@ pub fn edited(text: &str, edits: &[Edit]) -> Result<String, Failure> {
         }
         match text.matches(&edit.old).count() {
             1 => text = text.replacen(&edit.old, &edit.new, 1),
-            0 => return Err(Failure(format!("It does not contain “{}”", super::first_words(&edit.old, 100)))),
+            0 => return Err(Failure(format!("It does not contain “{}”", shortened(&edit.old, 100)))),
             count => {
-                let old = super::first_words(&edit.old, 100);
+                let old = shortened(&edit.old, 100);
                 return Err(Failure(format!("“{old}” is there {count} times. Give more of the text around it")));
             }
         }

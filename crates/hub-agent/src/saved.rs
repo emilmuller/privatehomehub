@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use hub_home::Home;
 use hub_index::{Audience as Shelf, HomeSource, Key, Touch, Touched};
 use hub_protocol::{Audience, access::Saved, ai::Effects, changes::How};
+use hub_words::shortened;
 use sqlx::types::Json;
 use uuid::Uuid;
 
@@ -17,7 +18,7 @@ use crate::{
     books::{Books, Extras},
     finds::CONVERSATIONS,
     hidden,
-    tools::{Work, first_words},
+    tools::Work,
 };
 
 /// Nobody reads more than that, and Activity has all of it.
@@ -120,7 +121,7 @@ async fn find(work: &Work, mut touched: Vec<Touched>) -> anyhow::Result<Vec<Save
     saved.truncate(MOST);
     look_up(account, &mut saved).await?;
     for one in &mut saved {
-        one.name = first_words(&one.name, LONGEST_NAME);
+        one.name = shortened(&one.name, LONGEST_NAME);
         one.before = one.before.filter(|before| *before != one.audience);
     }
     // A page has a part for others and one that is only for its owner, and both are the same page for people.

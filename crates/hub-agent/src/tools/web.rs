@@ -10,6 +10,7 @@ use hub_protocol::ai::{
     Content, ConversationKind,
     record::{Did, WebPage},
 };
+use hub_words::shortened;
 use jiff::Timestamp;
 use reqwest::Url;
 use schemars::JsonSchema;
@@ -86,7 +87,7 @@ impl Job for SearchWeb {
         may have changed since you learned it, and whenever you are not sure. In your answer, link what is from a page to it.";
 
     fn title(input: &Self::Input) -> String {
-        format!("Searching the web: {}", super::first_words(&input.question, 120))
+        format!("Searching the web: {}", shortened(&input.question, 120))
     }
 
     /// Some providers open pages while they search, so an address in the question reaches as far as opening it here.
@@ -238,7 +239,7 @@ fn with_pages(text: &str, pages: Vec<(String, String)>) -> Output {
 fn pages(reply: &Reply) -> impl Iterator<Item = (&str, String)> {
     let lookups = reply.parts.iter().filter_map(|part| if let Part::Web(lookup) = part { Some(lookup) } else { None });
     let pages = lookups.flat_map(|lookup| &lookup.pages).filter(|page| !page.address.contains(char::is_whitespace));
-    pages.map(|page| (page.address.as_str(), super::first_words(&page.title, 100)))
+    pages.map(|page| (page.address.as_str(), shortened(&page.title, 100)))
 }
 
 /// What a page or a web service at this address says.
@@ -258,7 +259,7 @@ pub(super) async fn read(work: &Work, address: &str, asked: &Asked<'_>) -> Resul
     let page = opened?;
     let title = if page.title.is_empty() { address } else { &page.title };
     let text = reading::shown(&reading::one_page(page.text), asked, BEGINNING);
-    Ok(Opened::new(format!("{TITLE}{} ({address})\n{text}", super::first_words(title, 120)), false))
+    Ok(Opened::new(format!("{TITLE}{} ({address})\n{text}", shortened(title, 120)), false))
 }
 
 /// Whether it is one, and not a name or an id.
@@ -276,7 +277,7 @@ pub(super) fn host(address: &str) -> String {
 
 /// Whoever has the page learns that somebody opened it, and what is in its address.
 pub fn address(address: &str) -> Sent {
-    let what = |text: &str| super::first_words(text, 300);
+    let what = |text: &str| shortened(text, 300);
     Sent { to: what(&host(address)), what: what(address) }
 }
 

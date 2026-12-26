@@ -233,11 +233,6 @@ impl Opener {
         let clicked = window.last_clicked().filter(|clicked| clicked.at.elapsed() < Duration::from_secs(1));
         Self { bounds: clicked.map(|clicked| clicked.bounds), side: MIDDLE }
     }
-
-    /// The same, or if nothing was clicked, it is on this side.
-    pub fn or_beside(self, side: Point<f32>) -> Self {
-        Self { side, ..self }
-    }
 }
 
 pub trait Appears: IntoElement + 'static {

@@ -44,6 +44,7 @@ mod audience;
 mod background;
 mod before_sharing;
 mod changed;
+mod connections;
 mod devices;
 mod doing;
 mod dragged;
@@ -95,6 +96,7 @@ pub use audience::{
 pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
 pub use changed::{change_details, changed_things, turn_back};
+pub use connections::{AnyConnected, Connected, IsFor, Meant, Suits, ToConnect, icon_on_plate, sign_on_plate};
 pub use devices::rename_device_button;
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
@@ -102,7 +104,7 @@ pub use each::{each, each_of};
 pub use extras::{Awaited, For, awaited, on_awaited};
 pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
-pub use find_who::{AddWho, FindWho, Known, WhoPicked};
+pub use find_who::{AddWho, FindWho, WhoPicked};
 pub use groups::{
     GroupPicture, GroupPictures, GroupWays, OnMade, add_group, add_group_with, delete_group, edit_group, group_deeds,
     group_face, group_sign, leave_group, open_group, remove_from_group, several_faces,
@@ -130,11 +132,11 @@ pub use online::{
 pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
-pub use relation::{Entered, Relation, ask_relation, your};
+pub use relation::{Entered, Relation, ask_relation};
 pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use search_field::{OpenSearch, SEARCH_ADD_ASK, search_field};
 pub use section::{
-    AI_MODELS, ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
+    AI_MODELS, ASSISTANT_MAY, BRING, Badges, CONNECTIONS, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
     OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
     go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };

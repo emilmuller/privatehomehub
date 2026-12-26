@@ -105,7 +105,6 @@ hub-stamp.workspace = true
 
 [dev-dependencies]
 url.workspace = true
-zeroize.workspace = true
 blake3.workspace = true
 aws-lc-rs.workspace = true
 data-encoding.workspace = true

@@ -7,7 +7,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, Pixels, Role, SharedString, Task,
     Window, div, px,
 };
-use hub_app::{Account, Hit, Loaded, could_not_load, go_to, keep_in};
+use hub_app::{Account, CONNECTIONS, Hit, Loaded, could_not_load, go_to, keep_in};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
     ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picture,
@@ -18,7 +18,7 @@ use hub_ui::{
 use hub_views::house::{self, Note, Room, Weight, notes, rooms};
 
 use crate::{
-    HOUSE, PLUGINS, controls, signs,
+    HOUSE, controls, signs,
     state::{House, act},
     tile::{Tiles, menu},
 };
@@ -413,7 +413,7 @@ fn nothing(cx: &App) -> AnyElement {
         )
         .when(is_in_charge, |this| {
             let connect = Button::new("connect", "Add devices").primary().large();
-            this.child(div().pt(px(12.)).child(connect.on_click(|_, _, cx| go_to(PLUGINS.id, cx))))
+            this.child(div().pt(px(12.)).child(connect.on_click(|_, _, cx| go_to(CONNECTIONS, cx))))
         })
         .appears("nothing")
         .into_any_element()

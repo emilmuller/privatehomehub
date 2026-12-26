@@ -96,6 +96,7 @@ pub use page::{AtField, PANEL, PANEL_RADIUS, Page, at_field, begin, panel, show,
 pub use setup::MODELS;
 pub use signs::mood;
 pub use transcript::{InChat, Moved, Shape, Transcript};
+pub use websites::Websites;
 
 /// Chats with the assistant, and the projects they belong to.
 pub const ASSISTANT: Section =

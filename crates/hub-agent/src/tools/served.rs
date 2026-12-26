@@ -19,10 +19,11 @@ use hub_protocol::{
     connectors::{CONNECTORS, ConnectorState, Does, Form, Right},
     screens::Look,
 };
+use hub_words::shortened;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{Failure, Output, Request, Shown, Tool, Work, consent, cut, first_words};
+use super::{Failure, Output, Request, Shown, Tool, Work, consent, cut};
 use crate::{
     account::{Account, WorksFor, lock},
     books::{Body, Talk, text_of},
@@ -116,11 +117,11 @@ impl Kit {
     pub fn about(&self) -> String {
         let Offered { name, site, about, .. } = &*self.connector;
         let does = match about {
-            Some(about) => first_words(about, LONGEST_ABOUT),
+            Some(about) => shortened(about, LONGEST_ABOUT),
             None if self.connector.needs_sign_in => "They sign in when you open it".into(),
             None => {
                 let titles: Vec<_> = self.tools.iter().map(|tool| tool.tool.title.as_str()).collect();
-                first_words(&titles.join(", "), LONGEST_ABOUT)
+                shortened(&titles.join(", "), LONGEST_ABOUT)
             }
         };
         format!("a connector of the person, {name} ({site}). {does}")

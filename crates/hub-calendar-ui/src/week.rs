@@ -6,7 +6,11 @@ use gpui_kit::{
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence, When};
 use hub_ui::{ActiveStyle, Button, Icon, Scrolls, Settles, Settling, StyledText, daylight::Daylight, high, pt, region};
-use hub_views::calendar::ahead::done;
+use hub_views::calendar::{
+    ahead::done,
+    moving::{Pull, minute},
+    page::View,
+};
 use jiff::{
     SpanRelativeTo, Unit,
     civil::{Date, Time},
@@ -17,9 +21,9 @@ use crate::{
     layout::{self, Block},
     marks::marks,
     month::{event, room_for_faces},
-    page::{CalendarPage, Tints, View},
+    page::{CalendarPage, Tints},
     photos::{row, share, strip},
-    pull::{self, Pull},
+    pull,
     tasks::{circle, faces},
     words,
     world::WorldPlaces,
@@ -498,7 +502,7 @@ fn column(
             this.child(div().absolute().top(px(now - 1.)).left_0().right_0().h(px(2.)).bg(c.today))
         })
         .child(div().absolute().top_0().bottom_0().left(px(2.)).right(px(8.)).children(blocks))
-        .children(page.pull.as_ref().and_then(|pull| pull.draw(day, cx)))
+        .children(page.pull.as_ref().and_then(|pull| pull::draw(pull, day, cx)))
         // When it is let go somewhere else, nobody says so.
         .children(page.landing.as_ref().filter(|_| cx.has_active_drag()).and_then(|landing| landing.draw(day, cx)))
         .when(day == page.today, |this| {
@@ -600,7 +604,7 @@ fn draw_block(
     };
     let title = title.letters(style.metrics.caption).font_weight(gpui_kit::FontWeight::SEMIBOLD);
     let start = page.zone.to_datetime(occurrence.starts_at);
-    let top = pull::minute(day, (block.top * 24. * 60.).round() as i64);
+    let top = minute(day, (block.top * 24. * 60.).round() as i64);
     let before = (top - start).total((Unit::Minute, SpanRelativeTo::days_are_24_hours())).unwrap_or_default() as i64;
     let grab = move |at: Point<Pixels>| before + (f32::from(at.y) / hour_high() * 60.) as i64;
     let drawn = event("block", page, occurrence, tint, grab, cx)

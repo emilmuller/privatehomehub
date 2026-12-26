@@ -1,38 +1,34 @@
-//! The websites that the person is signed in to for the assistant, in the settings.
+//! The websites that the person is signed in to for the assistant.
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{
-    Account, Loaded, failure, online,
+    AccessChip, Account, Connected, Fact, IsFor, Loaded, Meant, ToConnect, failure, icon_on_plate, online,
     words::{ago, capital},
 };
-use hub_client::protocol::ai::{AiEvent, ChangeWebsite, Website, WebsiteRight};
-use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, FormGroup, Icon, Kind, LineAbove, Notice, Picked, Tone,
-    close_dialog, dialog_buttons, form_row, open_dialog, row, section, switch,
+use hub_client::protocol::{
+    Audience,
+    ai::{AiEvent, ChangeWebsite, Website, WebsiteRight},
 };
-use hub_views::models::where_it_runs;
+use hub_ui::{
+    ActiveStyle, Button, Card, Choice, FormGroup, Icon, Kind, Notice, Picked, Tone, close_dialog, dialog_buttons,
+    form_row, open_dialog, row, section, smooth, switch,
+};
+use hub_views::{models::where_it_runs, search::is_address};
 use uuid::Uuid;
 
 use crate::{assistant::Assistant, model::icon, take_over};
 
 pub struct Websites {
     all: Loaded<Vec<Website>>,
-    new: Entity<InputState>,
     trouble: Option<SharedString>,
-    _typing: Subscription,
 }
 
 impl Websites {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let new = cx.new(|cx| InputState::new(window, cx).placeholder("example.com"));
-        let typing = cx.subscribe_in(&new, window, |this, _, event, window, cx| match event {
-            InputEvent::PressEnter { .. } => this.add(window, cx),
-            InputEvent::Change => cx.notify(),
-            _ => {}
-        });
-        let mut this = Self { all: Loaded::Loading, new, trouble: None, _typing: typing };
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let mut this = Self { all: Loaded::Loading, trouble: None };
         this.load(cx);
         let listening = Assistant::listening(cx);
         cx.subscribe(&listening, |this, _, event, cx| {
@@ -47,16 +43,6 @@ impl Websites {
     fn load(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         Loaded::fetch(cx, |this: &mut Self| &mut this.all, async move { ai.websites().await });
-    }
-
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let address = self.new.read(cx).value().trim().to_owned();
-        if address.is_empty() {
-            return;
-        }
-        self.trouble = None;
-        self.new.update(cx, |state, cx| state.set_value("", window, cx));
-        take_over::sign_in(&address, None, window, cx);
     }
 
     fn remove(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -83,19 +69,6 @@ impl Websites {
     fn list(&self, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let is_empty = self.new.read(cx).value().trim().is_empty();
-        let field = div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .px(CARD_EDGE)
-            .py(px(10.))
-            .child(div().flex_1().min_w_0().child(Field::new(&self.new, "Website address").bare()))
-            .child(
-                Button::new("add-website", "Sign in")
-                    .needs(is_empty.then_some("Enter the address of a website"))
-                    .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-            );
         self.all.show(cx, |all| {
             let rows = all.iter().enumerate().map(|(index, website)| {
                 let (id, shown) = (website.id, website.clone());
@@ -112,28 +85,65 @@ impl Websites {
                     .kind(Kind::Subtle)
                     .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx)));
                 let front = Icon::Globe.size(px(20.)).text_color(c.accent_text);
-                let actions = vec![options.into_any_element(), open.into_any_element(), remove.into_any_element()];
+                let facts = [
+                    Fact::new(Icon::Assistant, "Your assistant can use this website as you."),
+                    Fact::new(Icon::Key, "Your assistant never sees your password."),
+                ];
+                let who = AccessChip::for_all_of(("who", index), Audience::Private, facts, cx).plain();
+                let actions = vec![
+                    who.into_any_element(),
+                    options.into_any_element(),
+                    open.into_any_element(),
+                    remove.into_any_element(),
+                ];
                 row(front, website.site.clone(), about, actions, index == 0, cx)
             });
             let rows: Vec<_> = rows.collect();
-            let has_some = !rows.is_empty();
-            Card::new()
-                .flush()
-                .children(rows)
-                .child(div().when(has_some, |this| this.line_above(&style)).child(field))
-                .into_any_element()
+            Card::new().flush().children(rows).into_any_element()
         })
+    }
+}
+
+impl Connected for Websites {
+    fn is_empty(&self) -> Option<bool> {
+        match &self.all {
+            Loaded::Loading => None,
+            Loaded::Ready(all) => Some(all.is_empty()),
+            Loaded::Failed(_) => Some(false),
+        }
+    }
+
+    /// There are too many websites for a list. Somebody types the address of theirs.
+    fn to_connect(&self, _: &App) -> Vec<ToConnect> {
+        Vec::new()
+    }
+
+    fn understands(&self, words: &str, _: &App) -> Vec<(Meant, ToConnect)> {
+        if is_address(words).is_none() {
+            return Vec::new();
+        }
+        let address = words.to_owned();
+        let host = words.split("://").last().and_then(|rest| rest.split('/').next()).unwrap_or(words);
+        let website = ToConnect {
+            key: "website".into(),
+            name: format!("Sign in to {}", host.trim_start_matches("www.")).into(),
+            about: "Your assistant can then use this website as you. It never sees your password".into(),
+            kind: "Website for your assistant",
+            is_for: IsFor::Always(Audience::Private),
+            sign: icon_on_plate(Icon::Globe),
+            connect: Rc::new(move |window, cx| take_over::sign_in(&address, None, window, cx)),
+        };
+        vec![(Meant::Otherwise, website)]
     }
 }
 
 impl Render for Websites {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let about = "Your assistant can use these websites as you, for example to order groceries, read a letter from your \
-                     doctor or book an appointment. You sign in yourself, and your assistant never sees your password. \
-                     Nobody else at home can use your sign-ins. If a website signs you out, your assistant asks before it \
-                     goes there again.";
+                     doctor or book an appointment. If a website signs you out, your assistant asks before it goes there \
+                     again.";
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Couldn't sign out").text(words));
-        section("Signed-in websites", about, cx).children(trouble).child(self.list(cx))
+        section("Signed-in websites", about, cx).child(smooth("trouble").children(trouble)).child(self.list(cx))
     }
 }
 

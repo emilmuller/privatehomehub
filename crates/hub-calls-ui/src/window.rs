@@ -17,9 +17,11 @@ use hub_ui::{
     StyledText, TitleBar, app_window_options, by_night, colors_of, glass, high, keep_on_top, motion::Appears,
     open_menu, pt, set_corner, set_title, smooth,
 };
+use hub_views::calls::Other;
+use hub_words::playback_time;
 
 use crate::{
-    Calls, Other,
+    Calls,
     devices::{Connected, Part, system_settings, trouble_in_words},
     effects::open_effects,
     grid::{beside_screen, grid},
@@ -28,7 +30,6 @@ use crate::{
     ringing::{green, red, round},
     settings::CALL_SETTINGS,
     share::{SOUND, open_share},
-    time,
 };
 
 /// How long the pointer rests before the buttons go away in front of a picture.
@@ -527,7 +528,7 @@ impl CallWindow {
                 }
                 Stage::Calling | Stage::Ringing => "Calling…".into(),
                 Stage::Connecting => "Connecting".into(),
-                Stage::Talking { since } => time(since.elapsed()).into(),
+                Stage::Talking { since } => playback_time(since.elapsed().as_secs_f32()).into(),
             },
         }
     }

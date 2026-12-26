@@ -78,7 +78,8 @@ flowchart LR
     desktop --> dayui[hub-day-ui]
     dayui --> calendarui
     dayui --> accountsui
-    desktop --> accountsui
+    desktop --> connectionsui[hub-connections-ui]
+    connectionsui --> accountsui
     server --> mail[hub-mail]
     mail --> accounts
     mail --> papers
@@ -136,7 +137,7 @@ flowchart LR
     connectors --> safe
     local --> agentfiles
     chatui --> connectorsui[hub-connectors-ui]
-    desktop --> connectorsui
+    connectionsui --> connectorsui
     plugins --> internet
     plugins --> safe
     plugins --> home
@@ -362,7 +363,7 @@ flowchart LR
 | `hub-find-ui` | What the hub has found, for every page that shows it: a line for each hit, the dialog that chooses a source, and an entry of the database that no page shows |
 | `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, and the memories. |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
-| `hub-accounts-ui` | Letting the hub into an account at another service, for mail, calendars, both or a subscription, and the page **Accounts** in the settings |
+| `hub-accounts-ui` | Letting the hub into an account at another service, for mail, calendars, both or a subscription, and the list of accounts under **Connections** |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
 | `hub-posts-ui` | The page with posts and the wall, the place to write a post or a note, and the wall for the widget and Home |
 | `hub-activity-ui` | The page Activity, and the part of it that belongs to one app |
@@ -375,8 +376,9 @@ flowchart LR
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-add-ons-ui` | The add-ons in Settings > Customize: what one can access, trying it in a window of its own, and the dialog that sends a page to another home |
 | `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, the dialog that creates an issue on GitHub, and those that send one to another home and show what arrived |
-| `hub-apps-ui` | The screen for connected apps |
-| `hub-connectors-ui` | The page **Connectors** in the settings: finding a server, signing in, and the rights of each tool. Also the form with what a server wants to know, for the chat |
+| `hub-apps-ui` | The apps that use the hub: the list, what each may do, and letting new ones in |
+| `hub-connections-ui` | The page **Connections** in the settings, with everything that the hub is connected with, and the dialog that adds more |
+| `hub-connectors-ui` | The connectors of the assistant: signing in, and the rights of each tool. Its `Finder` is how somebody finds anything to connect. Also the form with what a server wants to know, for the chat |
 | `hub-desktop` | The desktop app |
 | `hub-wording` | Checks that the texts of all other crates follow [wording.md](wording.md), and says what to write instead |
 
@@ -426,9 +428,10 @@ If the standard can tell an app that something changed, use `live.listen(user_id
 
 The app for Windows, Mac and Linux draws with GPUI, an iPhone with SwiftUI and Android with Compose. Nothing of `hub-ui` or `hub-app` reaches a phone, so what every app needs is in crates that know no screen:
 
-- `hub-client` has the `Session`, and `here` who uses this device and how they come back. `Session::news` is the one connection on which the hub says what changed. `News::follow` fetches something now and after every change of it, and `News::contact` says whether the hub is there, away or no longer knows this device. A phone says with `Phone` what only its system can tell: its name, and which hubs are nearby.
+- `hub-client` has the `Session`, and `here` who uses this device and how they come back. `Session::news` is the one connection on which the hub says what changed. `News::follow` fetches something now and after every change of it, and `News::contact` says whether the hub is there, away or no longer knows this device. A phone says with `Phone` what only its system can tell: its name, its time zone, and which hubs are nearby. Whatever depends on the day asks `now` there, and not the system.
 - `hub-words` has times, amounts, sizes and distances, and `Error::explain` in `hub-client` says what went wrong.
-- `hub-views` has what a page works out: which rows a chat has, where an event goes in the week, how photos fill the wall.
+- `hub-views` has what a page works out: which rows a chat has, where an event goes in the week, how photos fill the wall. What is shown before the hub knows it is there as well, such as a lamp that somebody has just turned on (`house::Wishes`) or a notice that is dismissed (`today::Known`).
+- `hub-import` and `hub-export` say how far they are and what came of it.
 
 So a page has two halves. Whatever it works out goes into `hub-views`, as a function that takes what the hub says and gives back plain values: no colors, no GPUI, no lifetimes, and the time and the `Region` come from whoever calls. A browser runs it too, so it has no `Instant`, no thread, no file and no tokio. Its tests are beside it and need no window. The user interface crate only draws the result, in the way of its system. Whoever writes a page for a second app then has nothing to work out again, and both always say the same.
 
@@ -531,7 +534,7 @@ Everything has one `Audience`: `Home`, `Private`, or a `Circle`, which is what p
 
 Nobody should have to open something, or remember where they put it, to know who can see it. So the same small sign is on everything, and it says "Private", "Everyone at home" or who it is.
 
-- **The sign.** `AccessChip` in `hub-app` (`access.rs`) takes a `Named`, which is the part of the hub that keeps a thing and its id. On the card behind it are the people by name, other homes and why they see it, what the assistant can read and which companies that goes to, connected apps, where it is stored and what is encrypted there, backups, and who added it. Who can see it is changed there, too. Whatever shows a thing shows this sign, and never words of its own.
+- **The sign.** `AccessChip` in `hub-app` (`access.rs`) takes a `Named`, which is the part of the hub that keeps a thing and its id. On the card behind it are the people by name, other homes and why they see it, what the assistant can read and which companies that goes to, connected apps, where it is stored and what is encrypted there, backups, and who added it. Who can see it is changed there, too. Whatever shows a thing shows this sign, and never words of its own. The words are in `hub-views`: `audience` for who that is, and `access` for every line of the card.
 - **One question to the hub.** `POST /v1/access` knows all of that for anything that can be found, because it asks the index (`Index::standing`), and `Homes::how_far` for other homes. `POST /v1/access/now` says for a whole list who can see each thing at the moment. A new kind of thing has the card as soon as it is [findable](#making-something-findable). `Shareable::around` says what it is in, such as the albums of a photo, for whoever sees it because of that.
 - **What is not in the index**, such as a chat between people or a task, says its `Fact`s itself with `AccessChip::of`. Only write what is true: a file is encrypted, but whoever has full access to the computer of the hub could read the databases.
 - **What the assistant saves** is listed under its answer while it works: each thing by name, who can see it, who could before, and Undo. No tool does anything for that. The databases write down what each step changed (`hub_changes::done`), and a store that is none of them says so with `hub_index::touched`, which `Index::changed` does by itself (`saved.rs` in `hub-agent`). The same list is on the page of tasks and with what the assistant did without being asked (`SavedList` in `hub-chat-ui`).
@@ -1175,9 +1178,18 @@ The originals are ordinary files, and the paper and its proposals are in the pri
 
 `crates/hub-papers/letters` has made-up letters with what should come out of them, and `cargo run -p hub-papers --example score` measures how often it does. Half of them are only for checking (`--held-out`), so do not look at them while improving the instructions.
 
+## Connections
+
+Everything that the hub is connected with is on one page, **Settings > Connections**: accounts, photo libraries, plugins, connectors, websites that the assistant uses, and the apps that use the hub. Nobody has to know first which of these a service is.
+
+- Every kind is a `Connected` (`connections.rs` in `hub-app`), in the crate that knows it: a view with the ones that are there, and a `ToConnect` for each that somebody can add. `Page::kinds` in `hub-connections-ui` lists them, and that is all it takes to add another kind.
+- "Add connection" has one field for all of them (`Finder` in `hub-connectors-ui`). It searches the names, asks the hub for connectors, and lets every kind say what else it understands (`Connected::understands`): the address of a website, an email address, the code that an app shows. What can only be one thing, such as an email address or a code, is never looked up on the internet.
+- Every line says what the connection is for and who has something from it, with an `AccessChip` or in words. When that is always the same people, `IsFor::Always` says so before anybody connects anything.
+- What somebody brings along once is under Import and not here. A photo library that stays connected is here.
+
 ## Accounts elsewhere
 
-People have one account at Google or iCloud and not one for mail and another for calendars. So somebody signs in once (`hub-accounts`), and the account is then good for as many **parts** as they want: `Mail`, `Calendars`, or `Models` where a subscription can pay for somebody's own AI. Each can be turned on and off at any time without signing in again. **Settings > Accounts** shows all of them that have mail or calendars, what the hub does with each, which servers it asks and how that goes.
+People have one account at Google or iCloud and not one for mail and another for calendars. So somebody signs in once (`hub-accounts`), and the account is then good for as many **parts** as they want: `Mail`, `Calendars`, or `Models` where a subscription can pay for somebody's own AI. Each can be turned on and off at any time without signing in again. **Settings > Connections** shows all of them that have mail or calendars, what the hub does with each, which servers it asks and how that goes.
 
 - `Connections` has everything that is the same for all parts: finding the service, signing in, keeping the password or the key in the safe, and letting go again. A part of the hub that does something with accounts implements `PartOfHub` (`hub-mail/src/account.rs`, `hub-calendar/src/outside/account.rs` and `hub-agent/src/plans.rs`), and `hub-server` hands all of them over. Another part, such as contacts, would be one more of these.
 - What a part has to know about an account, such as its servers, is with the account in the safe under a name of its own (`Account::used_for`). When the last part is turned off, the hub forgets the account.
@@ -1354,6 +1366,10 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 **Who may know what.** Within what the person wants, the AI decides for whom something is: everyone at home, one person, or a group of people at home, such as the parents (`groups.rs`). There is no list of secret things. Its instructions say how a trusted person decides, it knows who lives here and who looks after whom (`people.rs`), and it remembers how people want it. The hub makes sure that this holds afterwards. A conversation remembers whose things it has seen (`secrecy.rs`), and as soon as someone else would see them, the hub asks first, unless the person asked for exactly that. What the person said themselves goes to others only if they want it, see above. The tasks of the set `audience` in `hub-eval` measure how well it decides.
 
 **Tasks.** Anyone can write down what the AI should keep doing for them, in their own words (`tasks.rs`). A task is a schedule with a conversation of its own, in which the AI works out when it has to do what, and goes through what is there already. It never changes the words. Every time that the task does its work is another conversation, a run, which begins with the words, the AI's notes, what has happened, and what came of the last few runs. So a question that waits holds up nothing else, nothing from one mail gets into the answer to another, and a task that has run for a year costs no more than a new one. When several things come at once and one of them has to wait for a yes or an answer, it goes on in a run of its own (`hand_over`). Whatever a run changes is recorded and can be undone, like what the AI does without being asked. A task does not hear of what it changed itself (`touched`), and is paused when it runs unusually often. It is not a permission: sending mail, for instance, still depends on the mailbox and asks first. With “Ask before sending” (`asks_first`), the hub shows the person every mail and message of the task, even to people it may always write to, and only the person can turn that off. `Tasks` in `hub-chat-ui` shows the field and the list, in the assistant and in any section that wants the tasks about its kind of thing.
+
+**Conversations that get too long.** When a conversation no longer fits into the model's window, notes replace its older part (`summarise` in `context.rs`). The model writes them itself, as the next message of the same conversation, because it still sees everything that it has read, and the provider has only just read it, too. After a pause the provider has forgotten it, so the model is told what happened, with the long results in short.
+
+**Scripts** (`tools/script.rs`) work through more than a model can read. What a script puts into `kept` is there in the next scripts of the conversation, so nothing that took long or cost money is worked out twice.
 
 **Everything new, and everything there is.** A schedule can watch for everything new of a kind, such as mail or photos. The hub compares nothing for that, so nothing is missed. For a thousand things that are there already, a script asks the small model the same question about each of them (`hub.ask_each`), in batches that see nothing but their own few things, and works with the answers.
 
