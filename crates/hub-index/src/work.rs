@@ -302,7 +302,7 @@ impl Index {
                 anyhow::Ok((known, changes))
             })
             .await??;
-            let changes: Vec<Change> = changes.into_iter().filter(Change::is_for_all_ears).collect();
+            let changes: Vec<Change> = changes.into_iter().filter_map(Change::for_all_ears).collect();
             if !changes.is_empty() {
                 let _ = self.0.heard.send(News { audience, changes: changes.into() });
             }
