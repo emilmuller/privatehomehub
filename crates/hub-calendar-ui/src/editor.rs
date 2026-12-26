@@ -97,7 +97,11 @@ pub fn name_in_list(calendar: &Calendar, cx: &App) -> String {
     match calendar.audience {
         Audience::Home => calendar.details.name.clone(),
         Audience::Private => format!("{} (private)", calendar.details.name),
-        space => format!("{} ({})", calendar.details.name, seen_by(space, cx)),
+        space => {
+            let (name, group) = (&calendar.details.name, seen_by(space, cx));
+            // The first calendar of a group is called what the group is called.
+            if *name == *group { name.clone() } else { format!("{name} ({group})") }
+        }
     }
 }
 

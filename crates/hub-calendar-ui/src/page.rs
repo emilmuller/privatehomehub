@@ -14,9 +14,15 @@ use gpui_kit::{
     SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{
-    Account, Loaded, can_undo, failure, go_to_and, gone, keep_in, on_any_change, on_change, online, own_folder,
+    Account, Loaded, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change, on_change, online,
+    own_folder,
 };
-use hub_client::protocol::{Person, calendar::*, colors::GRAY, weather::Forecast};
+use hub_client::protocol::{
+    Audience, Person,
+    calendar::*,
+    colors::{self, GRAY},
+    weather::Forecast,
+};
 use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Menu, Notice, Picked, Picture, Segmented, Tone, Toolbar, Tools, apart,
@@ -244,6 +250,41 @@ pub fn show(occurrence: Occurrence, cx: &mut App) {
 /// Opens the form for a new event, with this in it already.
 pub fn fill_in(details: EventDetails, cx: &mut App) {
     show_wanted(details.when.start().date(), Wanted::Edit(Box::new(details)), cx);
+}
+
+/// Opens the form for a new event that a group sees. If the group has no calendar yet, it gets one with its name.
+pub fn new_event_for(audience: Audience, name: String, cx: &mut App) {
+    let session = Account::session(cx);
+    let found = online(cx, async move {
+        let all = session.calendars().await?;
+        let is_theirs = |calendar: &&Calendar| calendar.audience == audience && calendar.details.content.can_change();
+        if let Some(calendar) = all.iter().find(is_theirs) {
+            return Ok(calendar.id);
+        }
+        let details = CalendarDetails {
+            name,
+            description: String::new(),
+            color: colors::free(all.iter().map(|calendar| calendar.details.color.as_str())).into(),
+            icon: None,
+            people: Vec::new(),
+            content: CalendarContent::Events,
+        };
+        Ok::<_, hub_client::Error>(session.add_calendar(&NewCalendar { audience, details }).await?.id)
+    });
+    cx.spawn(async move |cx| {
+        let found = found.await;
+        cx.update(|cx| match found {
+            Ok(calendar) => {
+                let now = ZonedDateTime::now();
+                let start = now.date().at((now.hour() + 1).min(23), 0, 0, 0);
+                let end = start.saturating_add(1.hour());
+                let when = When::Times { start, end, time_zone: hub_client::time_zone(), end_time_zone: None };
+                fill_in(crate::editor::empty(calendar, when), cx);
+            }
+            Err(error) => did_not_work("Couldn't add an event.", &error, cx),
+        });
+    })
+    .detach();
 }
 
 /// Goes to a day in the calendar.
@@ -949,6 +990,10 @@ impl Render for CalendarPage {
             match self.wanted.take() {
                 Some(Wanted::Occurrence(wanted)) => {
                     cx.defer_in(window, move |this, window, cx| this.open(&wanted, window, cx));
+                }
+                // It is in a calendar that somebody has only just made.
+                Some(Wanted::Edit(details)) if self.calendars.iter().all(|one| one.id != details.calendar) => {
+                    self.wanted = Some(Wanted::Edit(details));
                 }
                 Some(Wanted::New) => cx.defer_in(window, |this, window, cx| this.new_event_now(window, cx)),
                 Some(Wanted::Edit(details)) => {

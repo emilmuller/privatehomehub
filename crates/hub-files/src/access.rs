@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use hub_blobs::Key;
 use hub_home::Entry;
-use hub_protocol::Audience;
+use hub_protocol::{Audience, Circle};
 use uuid::Uuid;
 
 use crate::{Files, FilesError, Result};
@@ -121,6 +121,18 @@ impl Files {
     /// for the circle, what is in there is the own.
     pub async fn viewer_of_a_circle(&self, circle: Uuid) -> Result<Viewer> {
         self.viewer(circle, Uuid::nil(), false).await
+    }
+
+    /// The people in the chat of a circle together, who see what is in the circle and what belongs to everybody at home.
+    pub async fn viewer_of_a_chat(&self, circle: &Circle) -> Result<Viewer> {
+        let household = self.audience_of(None).await?;
+        let own = self.audience_of(Some(circle.id)).await?;
+        let people = circle.people.clone();
+        let sees = [
+            Sees { space: Audience::Home, id: household, people: vec![] },
+            Sees { space: Audience::Circle(circle.id), id: own, people },
+        ];
+        Ok(Viewer { sees: sees.into(), ..Viewer::guest(household) })
     }
 
     /// `owner` is an account or a circle, or nobody for what everybody at home can see.
