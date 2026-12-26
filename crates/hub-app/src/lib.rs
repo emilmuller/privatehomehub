@@ -56,6 +56,7 @@ mod find_who;
 mod groups;
 mod half_written;
 mod handed;
+mod hub_form;
 mod in_use;
 mod kept;
 mod live;
@@ -111,6 +112,7 @@ pub use groups::{
 };
 pub use half_written::{half_written, keep_half_written};
 pub use handed::{Handed, HandedKind, Handles, Openers, open_address};
+pub use hub_form::{Errand, HubForm};
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, is_somebody_here, keep_screen_on, longest_pause, stay_awake, stay_on};
 pub use kept::{keep, keep_in, kept, let_go};
