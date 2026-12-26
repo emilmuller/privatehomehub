@@ -17,6 +17,7 @@ dirs.workspace = true
 futures.workspace = true
 hub-autostart.workspace = true
 hub-client.workspace = true
+hub-licenses.workspace = true
 hub-local.workspace = true
 hub-release.workspace = true
 keepawake.workspace = true
