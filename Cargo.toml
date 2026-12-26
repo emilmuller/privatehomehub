@@ -597,7 +597,7 @@ strip = "none"
 hub-app = { debug-assertions = true }
 hub-desktop = { debug-assertions = true }
 
-# A trial, for a page in a browser.
+# For the page in a browser, which people load again and again.
 [profile.web]
 inherits = "app"
 opt-level = "s"
@@ -605,12 +605,3 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
-
-[profile.webtry]
-inherits = "app"
-opt-level = "s"
-lto = "off"
-codegen-units = 16
-incremental = false
-panic = "abort"
-strip = "debuginfo"
