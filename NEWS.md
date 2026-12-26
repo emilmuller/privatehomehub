@@ -7,6 +7,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The first release: calendar, to-do lists, messages, calls, photos, files, mail, posts, map, weather, wiki and the assistant.
 - A wall in Posts for notes at home, such as “Back at 5”. Notes that are no longer needed are removed automatically.
 - The assistant can handle new email automatically and notify you only when it matters. Turn it on for each mailbox in Mail.
+- The assistant can use websites as you, such as your health service, a shop or your bank. It asks before you have to sign in, and next time you only approve in your app. Choose in Settings what it can do on each website, and which AI model reads it.
 - Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
 - One place for everything you have to do: what the assistant finds in your email goes on your list in To-do, and a checkmark counts everywhere.
 - Photos organized into albums automatically. AI only looks at your photos if you allow it, or if it runs at home.

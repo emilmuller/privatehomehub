@@ -20,7 +20,7 @@ An assistant uses websites for a person. Before it does something there that cou
 about to press something, or to open an address directly. Decide whether that needs a yes.
 
 book: It books, reserves, moves or cancels an appointment, a time or a place, and nothing says that it costs something.
-send: It sends or hands in a message, an answer or a form to whoever runs the website or somebody there, and only that.
+send: It sends or hands in a message, an answer or a form to whoever runs the website or someone there, and only that.
 yes: It could do anything else that counts: order, buy, pay, sign up for or end something such as a subscription, post, \
 publish, rate or share something, delete something or change it for good, agree to terms, give a consent or a permission, \
 or change an account, its security or who may use it.

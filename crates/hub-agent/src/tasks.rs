@@ -409,7 +409,7 @@ fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
         | WaitsFor::Folder { question, .. } => Some(question),
         WaitsFor::Preview { summary, .. } => Some(summary),
         WaitsFor::TakeOver { what, .. } => Some(what),
-        WaitsFor::SignIn(sign_in) => Some(format!("Sign in to {}? {}", sign_in.site, sign_in.why)),
+        WaitsFor::SignIn(sign_in) => Some(format!("{} {}", sign_in.question(), sign_in.why)),
         WaitsFor::Computer { .. } => None,
     };
     TaskRun {

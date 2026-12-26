@@ -1169,6 +1169,18 @@ pub struct SignIn {
     pub reader: Option<String>,
 }
 
+impl SignIn {
+    pub fn question(&self) -> String {
+        if self.site.is_empty() { "Sign in to a website?".into() } else { format!("Sign in to {}?", self.site) }
+    }
+
+    /// The whole name of the place that opens, such as `login.example.com`.
+    pub fn host(&self) -> &str {
+        let rest = self.address.split_once("://").map_or(&*self.address, |(_, rest)| rest);
+        rest.split(['/', '?', '#']).next().unwrap_or_default()
+    }
+}
+
 /// What somebody has to do themselves when they sign in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

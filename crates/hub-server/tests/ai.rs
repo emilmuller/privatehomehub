@@ -7168,7 +7168,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ("send_message", json!({ "to": "Anna", "text": WORD })),
         ("open", json!({ "what": [page] })),
         ("browser_open", json!({ "url": page })),
-        ("visit_site", json!({ "site": page, "why": "Sign in" })),
+        ("visit_site", json!({ "site": format!("http://shop.localhost:9/{WORD}?q={WORD}"), "why": "Sign in" })),
         (
             "create_schedule",
             json!({
@@ -7203,7 +7203,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
             // They only see where they sign in, so that is all that the website gets.
             "visit_site" => {
                 let (_, sign_in) = sign_in(&after).unwrap();
-                assert_eq!(sign_in.address, "http://127.0.0.1:9/", "{all:?}");
+                assert_eq!(sign_in.address, "http://shop.localhost:9/", "{all:?}");
             }
             _ => assert!(asks, "{tool} did not ask: {all:?}"),
         }

@@ -1804,11 +1804,8 @@ impl Transcript {
                         .child(div().flex_1().min_w_0().text_note(&style).text_color(c.text_secondary).child(words))
                 });
                 let facts = div().flex().flex_col().gap(px(8.)).children(facts.collect::<Vec<_>>());
-                let SignIn { site, address, why, about, .. } = *sign_in;
-                let question = match site.is_empty() {
-                    true => "Sign in to a website?".into(),
-                    false => format!("Sign in to {site}?"),
-                };
+                let question = sign_in.question();
+                let SignIn { address, why, about, .. } = *sign_in;
                 let open = Button::new(("sign-in", id.as_u128() as u64), "Sign in").primary().on_click(
                     move |_, window, cx| match address.is_empty() {
                         true => take_over::ask_where(id, window, cx),
@@ -2307,8 +2304,8 @@ fn sign_in_facts(sign_in: &SignIn, has_home: bool) -> Vec<(Icon, SharedString)> 
         facts.push((Icon::Info, words.into()));
     } else if sign_in.is_new {
         let words = format!(
-            "You haven't used {} with your assistant before. Check that this is the right address.",
-            sign_in.site
+            "You haven't used this website with your assistant before. Check that this is the right address: {}",
+            sign_in.host()
         );
         facts.push((Icon::Info, words.into()));
     }

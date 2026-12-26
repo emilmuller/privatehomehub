@@ -1023,8 +1023,7 @@ impl Thread {
         if let Some(question) = question.filter(|_| !is_seen && !is_asked) {
             let has_a_name = for_another || talk.shown.task.is_some();
             let title = match sign_in {
-                Some(sign_in) if sign_in.site.is_empty() => "Sign in to a website?".into(),
-                Some(sign_in) => format!("Sign in to {}?", sign_in.site),
+                Some(sign_in) => sign_in.question(),
                 None if has_a_name => talk.shown.title.clone(),
                 None => "I need an answer from you".into(),
             };
