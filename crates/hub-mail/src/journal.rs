@@ -3,6 +3,8 @@
 //!
 //! Only the person whose mail it is sees any of it. What was done to conversations is in [`activity`](crate::activity).
 
+use std::collections::BTreeMap;
+
 use hub_accounts::Account;
 use hub_home::Entry;
 use hub_internet::reqwest::Url;
@@ -163,6 +165,19 @@ impl Mail {
             }
         };
         self.put_down(account.user, entry.because("Automatic replies are on"));
+    }
+
+    /// The websites that the hub asked for a logo, and whether each had one.
+    pub(crate) fn has_looked_for_logos(&self, user: Uuid, asked: &BTreeMap<String, bool>) {
+        if asked.is_empty() {
+            return;
+        }
+        let found = asked.values().filter(|found| **found).count() as u64;
+        let entry = Entry::hub("mail-logos", "Looked for logos of companies that email you")
+            .because("They make it easier to see who an email is from")
+            .counting(found, "logo", "logos");
+        let sent = |entry: Entry, site: &String| entry.sent(site, "Requests for the logo on its website");
+        self.put_down(user, asked.keys().fold(entry, sent));
     }
 
     /// `from` are the addresses of the pictures.

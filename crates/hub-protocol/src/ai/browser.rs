@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::Bytes;
+
 /// Something new about the page that is open.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "news", rename_all = "snake_case")]
@@ -15,6 +17,8 @@ pub enum BrowserNews {
     Pointer { x: f32, y: f32 },
     /// How far somebody is with signing in here.
     SignIn { is: SignInState },
+    /// The website asks for a passkey, which only the device in front of them can get. The answer is [`Hand::Passkey`].
+    Passkey { ask: PasskeyAsk },
     /// This page is closed or no longer in front, and nothing comes any more. Another one may be open already.
     Gone,
     /// From a newer hub.
@@ -37,6 +41,42 @@ pub enum SignInState {
     Waits,
     /// They are signed in, and the page is about to close.
     Done,
+}
+
+/// A question for whoever keeps the passkeys of somebody.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyAsk {
+    pub id: u64,
+    /// The website that the passkey is for, such as `example.com`.
+    pub rp_id: String,
+    /// What the passkey signs, as JSON.
+    pub client_data: String,
+    /// Only one of these. If there are none, the person picks from all they have there.
+    #[serde(default)]
+    pub only: Vec<Bytes>,
+    #[serde(default)]
+    pub verifies: Verifies,
+}
+
+/// Whether they have to show that it is them, such as with their finger.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verifies {
+    Required,
+    Discouraged,
+    #[default]
+    #[serde(other)]
+    Preferred,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyAnswer {
+    pub credential_id: Bytes,
+    /// Whose it is, if the passkey says so.
+    #[serde(default)]
+    pub user: Option<Bytes>,
+    pub authenticator_data: Bytes,
+    pub signature: Bytes,
 }
 
 /// One piece of the stream.
@@ -151,6 +191,11 @@ pub enum Hand {
     },
     Back,
     Reload,
+    /// The answer to [`BrowserNews::Passkey`]. None if they don't want to, or have none.
+    Passkey {
+        id: u64,
+        answer: Option<PasskeyAnswer>,
+    },
 }
 
 /// Keys that are held down while another one is pressed.

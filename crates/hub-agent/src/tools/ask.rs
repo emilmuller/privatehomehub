@@ -119,7 +119,7 @@ impl AskWhoSees {
     pub async fn answered(work: &Work, viewers: Viewers) -> Result<String, Failure> {
         let spot = match viewers {
             Viewers::Audience(audience) => Spot::There(audience),
-            Viewers::People(others) => Spot::New(others),
+            Viewers::Chosen(chosen) => Spot::New(chosen),
         };
         let who = spot.who(&work.account).await?;
         // The place has to be there to be told apart from another group with some of the same people.
@@ -155,7 +155,7 @@ impl Job for AskWhoSees {
         for place in std::iter::once(&input.best).chain(&input.others) {
             let viewers = match place.find(&work.account).await? {
                 Spot::There(audience) => Viewers::Audience(audience),
-                Spot::New(others) => Viewers::People(others),
+                Spot::New(chosen) => Viewers::Chosen(chosen),
             };
             if !choices.contains(&viewers) {
                 choices.push(viewers);

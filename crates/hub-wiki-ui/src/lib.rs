@@ -18,6 +18,7 @@ mod pages;
 mod reading;
 mod sign;
 mod source;
+mod standing;
 mod tables;
 mod whole;
 
@@ -38,6 +39,7 @@ pub const WIKI: Section = Section::new("wiki", "Wiki", Icon::Book, |window, cx| 
     .parts(&[
         Part::of("Instructions", INSTRUCTIONS).entered(enter_instructions),
         Part::of("Skills", Icon::Idea).entered(enter_instructions),
+        Part::of("Memories", Icon::Notes).entered(enter_memories),
         Part::of("Tables", Icon::Table).entered(enter_tables),
     ])
     .things(|key, _| Some(thing_at(Here::from_key(key)?, "Wiki".into())))
@@ -50,6 +52,10 @@ const INSTRUCTIONS: Icon = Icon::Named("checklist");
 
 fn enter_instructions(window: &mut Window, cx: &mut App) {
     WikiPages::of(window, cx).update(cx, |page, cx| page.go(Here::Instructions, window, cx));
+}
+
+fn enter_memories(window: &mut Window, cx: &mut App) {
+    WikiPages::of(window, cx).update(cx, |page, cx| page.go(Here::Memories(None), window, cx));
 }
 
 fn enter_tables(window: &mut Window, cx: &mut App) {

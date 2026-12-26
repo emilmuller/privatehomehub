@@ -126,10 +126,7 @@ impl Explorer {
                 self.open_apart(Where::Folder(file.id), deed == Deed::Tab, window, cx);
             }
             (Deed::Tab, _) => {}
-            (Deed::Apart, [file, ..]) => {
-                let id = file.id.to_string();
-                cx.defer(move |cx| crate::viewer::reopen(&id, cx));
-            }
+            (Deed::Apart, [file, ..]) => crate::viewer::open_one_apart(file.id, cx),
             (Deed::Rename, [file, ..]) => self.rename(file, window, cx),
             (Deed::AddToDo, [file, ..]) => {
                 let source = source_of(file.id, file.title(), file.space);

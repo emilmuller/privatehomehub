@@ -12,7 +12,10 @@ use hub_views::sharing::access_words;
 use jiff::{Timestamp, tz::TimeZone};
 
 use super::{ASIDE, Explorer, about, as_photo};
-use crate::cover::{photo, whole};
+use crate::{
+    cover::{photo, whole},
+    shelf::show_photos,
+};
 
 /// How much of a text is fetched. Nobody reads more in a narrow column.
 const LINES: u64 = 6_000;
@@ -111,7 +114,7 @@ impl Explorer {
                     .aria_label(words.clone())
                     .w(px(width))
                     .hover(|this| this.opacity(0.88))
-                    .on_click(cx.listener(move |this, _, window, cx| this.look_at(all.to_vec(), id, window, cx)))
+                    .on_click(move |_, _, cx| show_photos(all.iter().filter_map(as_photo).collect(), id, cx))
                     .child(
                         div()
                             .relative()

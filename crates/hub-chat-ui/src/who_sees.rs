@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Div, SharedString, Window, div, px};
-use hub_app::{ask_for_whom, faces, seen_by, seen_by_icon, seen_by_means, you_and};
+use hub_app::{ask_for_whom, faces, name_of_chosen, seen_by, seen_by_icon, seen_by_means};
 use hub_client::protocol::{Audience, ai::Viewers};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText};
 
@@ -23,11 +23,13 @@ pub fn who_sees(choices: &[Viewers], on_pick: OnPick, cx: &App) -> Div {
     let rows = choices.iter().enumerate().map(|(index, viewers)| {
         let (audience, name, note) = match viewers {
             Viewers::Audience(audience) => (*audience, seen_by(*audience, cx), seen_by_means(*audience, cx)),
-            Viewers::People(others) => (Audience::Private, you_and(others, cx), "Hidden from everyone else.".into()),
+            Viewers::Chosen(chosen) => {
+                (Audience::Private, name_of_chosen(chosen, cx), "Hidden from everyone else.".into())
+            }
         };
         let sign = match viewers {
             Viewers::Audience(audience) => faces(*audience, 20., c.control, cx).map(IntoElement::into_any_element),
-            Viewers::People(_) => Some(Icon::Named("group").size(px(16.)).into_any_element()),
+            Viewers::Chosen(_) => Some(Icon::Named("group").size(px(16.)).into_any_element()),
         };
         let sign = sign.unwrap_or_else(|| seen_by_icon(audience).size(px(16.)).into_any_element());
         let is_best = index == 0 && has_others;
@@ -57,7 +59,7 @@ pub fn who_sees(choices: &[Viewers], on_pick: OnPick, cx: &App) -> Div {
             }))
     });
     let rows: Vec<_> = rows.collect();
-    let others = Button::new("other-viewers", "Other people").kind(Kind::Subtle).opens_menu().on_click(
+    let others = Button::new("other-viewers", "Other people and groups").kind(Kind::Subtle).opens_menu().on_click(
         move |event: &ClickEvent, window, cx| {
             let on_pick = on_pick.clone();
             let pick = move |audience, window: &mut Window, cx: &mut App| {
