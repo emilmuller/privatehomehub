@@ -86,19 +86,22 @@ async fn people_take_their_things_along() {
         ..Contact::new()
     };
     emil.save_contact(&plumber).await.unwrap();
-    emil.save_wiki_page(&SaveWikiPage {
-        of: Audience::Private,
+    let page = |of, name: &str, text: &str| SaveWikiPage {
+        of,
         id: None,
         folder: "Money".into(),
-        name: "Tax: 2026".into(),
+        name: name.into(),
         about: "What to deduct".into(),
         always: false,
-        private: true,
-        text: "The trips to Oslo".into(),
+        private: of == Audience::Private,
+        text: text.into(),
         version: 0,
         shown: vec![],
         sources: vec![],
-    })
+    };
+    emil.save_wiki_page(&page(Audience::Home, "Trips", "To Oslo in May")).await.unwrap();
+    emil.save_wiki_page(&page(Audience::Private, "Index", "Follows [[Tax: 2026|the taxes]]")).await.unwrap();
+    emil.save_wiki_page(&page(Audience::Private, "Tax: 2026", "Trips to Oslo, see the index of prices"))
     .await
     .unwrap();
 
@@ -136,7 +139,9 @@ async fn people_take_their_things_along() {
         "Messages/Anna/_chat.txt",
         "Messages/Anna/cat.jpg",
         "Private/Taxes/letter.txt",
+        "Wiki/Private/Money/Index (2).md",
         "Wiki/Private/Money/Tax  2026.md",
+        "Wiki/index.md",
     ];
     assert_eq!(all, wanted.map(str::to_owned).into());
     assert_eq!(outcome, Outcome { files: wanted.len(), left_out: vec![] });
@@ -145,9 +150,23 @@ async fn people_take_their_things_along() {
     assert_eq!((last.part, last.done), (Part::Files, last.all));
     let read = |name: &str| std::fs::read_to_string(mine.folder.join(name)).unwrap();
     assert_eq!(read("Private/Taxes/letter.txt"), "letter.txt");
+    // It also says who wrote it, and where each line is from. Pages that are not there are no links.
     let page = read("Wiki/Private/Money/Tax  2026.md");
-    // It also says where each line is from.
-    assert!(page.starts_with("# Tax: 2026\n\nThe trips to Oslo [^1]\n\n[^1]: "), "{page}");
+    let (head, text) = page.strip_prefix("---\n").unwrap().split_once("\n---\n").unwrap();
+    let begin = "type: Wiki page\ntitle: \"Tax: 2026\"\ndescription: \"What to deduct\"\ntags: [\"Money\"]\n\
+                 generated: { by: \"human:Emil Müller\", at: \"";
+    assert!(head.starts_with(begin), "{head}");
+    assert!(head.contains("\nsources:\n  - id: \"emil-müller\"\n    resource: \"urn:uuid:"), "{head}");
+    assert!(head.contains("\n    author: \"human:Emil Müller\"\n"), "{head}");
+    let begin = "\n# Tax: 2026\n\nTrips to Oslo, see the index of prices [^emil-müller]\n\n[^emil-müller]: written here, ";
+    assert!(text.starts_with(begin), "{text}");
+    let index = read("Wiki/Private/Money/Index (2).md");
+    assert!(index.contains("\nFollows [the taxes](Tax%20%202026.md) [^emil-müller]\n"), "{index}");
+    let index = read("Wiki/index.md");
+    assert!(index.starts_with("---\nokf_version: \"0.3\"\n"), "{index}");
+    let pages = "\n# Private / Money\n\n* [Index](Private/Money/Index%20%282%29.md) - What to deduct\n\
+                 * [Tax: 2026](Private/Money/Tax%20%202026.md) - What to deduct\n";
+    assert!(index.ends_with(pages), "{index}");
     assert_eq!(read("Messages/Anna/cat.jpg"), "a cat");
     assert!(read("Contacts/Private.vcf").contains("FN:Plumber\r\n"));
 
@@ -173,6 +192,8 @@ async fn people_take_their_things_along() {
     let all = files(&everything.folder);
     assert!(wanted.iter().all(|name| all.contains(*name)), "{all:?}");
     assert!(all.contains("Everyone at home/recipe.txt") && !all.iter().any(|name| name.contains("secret")), "{all:?}");
+    let page = std::fs::read_to_string(everything.folder.join("Wiki/Private/Money/Tax  2026.md")).unwrap();
+    assert!(page.contains("\n[Trips](../../Everyone%20at%20home/Money/Trips.md) to Oslo, "), "{page}");
     drop((emil, anna));
     hub.running.stop().await.unwrap();
 }

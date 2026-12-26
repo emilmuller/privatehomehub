@@ -7,6 +7,11 @@ use hub_sync::place::{fitting, numbered};
 pub struct Names(HashSet<String>);
 
 impl Names {
+    /// Nothing gets this name.
+    pub fn reserve(&mut self, name: &str) {
+        self.0.insert(name.to_lowercase());
+    }
+
     pub fn file(&mut self, name: &str) -> String {
         self.free(name, false)
     }
