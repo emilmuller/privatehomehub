@@ -26,7 +26,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Meeting links, so that people without an account can join a call in their browser.
 - Backgrounds for Home and the sign-in, such as falling snow around a church, or a photo of your own. Choose one in Settings > Background.
 - One field to search, add or ask: type “Dentist on Friday at 14:00” for an event, “Buy milk” for a task, or a question for the assistant. It opens over any program with a keyboard shortcut.
-- Widgets on the desktop, and every page as an app in the Start menu.
+- Widgets on the desktop, and every page as an app in the Start menu. The same widgets are on Home, where you can choose what is shown and how large.
 - Notifications for messages, reminders and questions from the assistant while every window is closed. The app starts with Windows for that, unless you turn it off in Settings.
 - Reply to messages right in the notification on Windows.
 - Automatic updates for the hub and the app.

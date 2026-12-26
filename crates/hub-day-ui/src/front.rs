@@ -173,9 +173,15 @@ impl Front {
         self.shown.as_ref().map(|page| page.things.clone()).unwrap_or_default()
     }
 
-    /// Says whether somebody always or never wants to see something. They see it before the hub has answered.
-    pub fn want(&mut self, thing: HomeThing, show: Option<bool>, cx: &mut Context<Self>) {
-        let (before, wish) = (self.wish(&thing), Wish { show });
+    /// Somebody never wants to see it again.
+    pub fn hide(&mut self, thing: HomeThing, cx: &mut Context<Self>) {
+        let wish = Wish { show: Some(false), ..self.wish(&thing) };
+        self.want(thing, wish, cx);
+    }
+
+    /// Says what somebody wants of something. They see it before the hub has answered.
+    pub fn want(&mut self, thing: HomeThing, wish: Wish, cx: &mut Context<Self>) {
+        let before = self.wish(&thing);
         if wish == before {
             return;
         }
@@ -195,7 +201,7 @@ impl Front {
                 match answer {
                     Ok(_) => {
                         let back = move |session: Session| async move { session.want_on_home(&old).await.map(drop) };
-                        match show == Some(false) {
+                        match wish.show == Some(false) && before.show != wish.show {
                             true if has_place(cx) => gone(format!("“{name}” won't be suggested again"), back, cx),
                             true => gone(format!("“{name}” is hidden from Home"), back, cx),
                             false => can_undo(back, cx),
@@ -236,7 +242,7 @@ impl Front {
         .detach();
     }
 
-    fn wish(&self, thing: &HomeThing) -> Wish {
+    pub fn wish(&self, thing: &HomeThing) -> Wish {
         let Some(page) = &self.shown else { return Wish::default() };
         let placed = page.things.iter().find(|placed| placed.thing == *thing).map(|placed| placed.wish);
         let other = || page.others.iter().find(|other| other.thing == *thing).map(|other| other.wish);
@@ -244,8 +250,10 @@ impl Front {
     }
 
     fn name(&self, thing: &HomeThing) -> String {
-        let placed = self.shown.iter().flat_map(|page| &page.things).find(|placed| placed.thing == *thing);
-        placed.map(|placed| placed.name.clone()).unwrap_or_default()
+        let Some(page) = &self.shown else { return String::new() };
+        let placed = page.things.iter().find(|placed| placed.thing == *thing).map(|placed| placed.name.clone());
+        let other = || page.others.iter().find(|other| other.thing == *thing).map(|other| other.name.clone());
+        placed.or_else(other).unwrap_or_default()
     }
 }
 
