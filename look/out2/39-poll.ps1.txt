@@ -1,0 +1,14 @@
+3382 1b0042 996x708 Test copy: Settings   <- in front
+3958 370082 1096x748 Test copy: Calendar   <- in front | 1b0042 996x708 Test copy: Settings
+4268 3a0084 996x728 Test copy: Messages   <- in front | 370082 1096x748 Test copy: Calendar | 1b0042 996x708 Test copy: Settings
+4597 5a0088 1196x788 Test copy: Photos   <- in front | 3a0084 996x728 Test copy: Messages | 370082 1096x748 Test copy: Calendar | 1b0042 996x708 Test copy: Settings
+5007 e0168 1116x748 Test copy: Files   <- in front | 5a0088 1196x788 Test copy: Photos | 3a0084 996x728 Test copy: Messages | 370082 1096x748 Test copy: Calendar | 1b0042 996x708 Test copy: Settings
+5429 90178 1096x788 Test copy: People   <- in front | e0168 1116x748 Test copy: Files | 5a0088 1196x788 Test copy: Photos | 3a0084 996x728 Test copy: Messages | 370082 1096x748 Test copy: Calendar | 1b0042 996x708 Test copy: Settings
+5765 2202a8 684x756    <- in front | 90178 1096x788 Test copy: People | e0168 1116x748 Test copy: Files | 5a0088 1196x788 Test copy: Photos | 3a0084 996x728 Test copy: Messages | 370082 1096x748 Test copy: Calendar | 1b0042 996x708 Test copy: Settings
+6246 250268 1336x848 Test copy: Mail   <- in front | 5022a 1196x788 Test copy: Map | 90178 1096x788 Test copy: People | e0168 1116x748 Test copy: Files | 5a0088 1196x788 Test copy: Photos | 3a0084 996x728 Test copy: Messages | 370082 1096x748 Test copy: Calendar | 1b0042 996x708 Test copy: Settings
+[2m2026-12-26T16:02:46.977317Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
+[2m2026-12-26T16:02:46.984445Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Microsoft Basic Render Driver
+[2m2026-12-26T16:02:46.989769Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-26T16:02:46.991670Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-26T16:02:47.704211Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-26T16:02:47.710551Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
