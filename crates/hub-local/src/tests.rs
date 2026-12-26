@@ -35,7 +35,7 @@ fn computer() -> Computer {
     let tools = Tools {
         folders: Arc::new(folders),
         history: Some(Arc::new(history)),
-        commands: Commands::new(tell),
+        commands: Commands::new(tell, None),
         pages: Pages::new(place.path().join("browser")),
         python: Arc::new(Python::new(place.path().join("python"))),
         desks: Mutex::default(),
@@ -105,7 +105,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
     let other = Tools {
         folders: Arc::new(other),
         history: None,
-        commands: Commands::new(tell),
+        commands: Commands::new(tell, None),
         pages: Pages::new(here.place.path().join("other")),
         python: Arc::new(Python::new(here.place.path().join("python"))),
         desks: Mutex::default(),
@@ -422,6 +422,7 @@ async fn it_works_with_what_runs_in_the_background() {
         match tokio::time::timeout(Duration::from_secs(5), here.told.recv()).await.unwrap().unwrap() {
             Happened::Now(now, _) => seen.push((now.number, now.state, now.printed)),
             Happened::News(_, news) => break news,
+            Happened::GoesOn(_) | Happened::Over(_) => {}
         }
     };
     assert!(news.now && news.text.contains("Command 2") && news.text.contains("ended. Exit code 4"), "{}", news.text);

@@ -10,6 +10,7 @@
 mod access;
 mod activity;
 mod assistant;
+mod automatic;
 mod away;
 mod composer;
 mod designed;

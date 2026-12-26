@@ -44,7 +44,7 @@ use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
 use crate::{
-    addresses,
+    access, addresses,
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
@@ -169,6 +169,7 @@ pub fn router(app: &App) -> Router {
         .merge(arrivals::router())
         .merge(manage::router())
         .merge(circles::router())
+        .merge(access::router())
         .merge(emergency::router())
         .merge(place::router())
         .merge(start_by_itself::router())

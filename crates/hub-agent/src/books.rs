@@ -7,13 +7,16 @@ use hub_ai::{Reply, ToolCall, ToolDefinition};
 use hub_postgres::AccountDatabase;
 use hub_protocol::{
     Era,
+    access::Saved,
     activity::Sent,
     ai::{
         AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
         computer::{FileChange, Picture},
+        handling::CameFrom,
         record::{Kept, Record},
     },
     screens::Keep,
+    wiki::Topic,
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -114,6 +117,9 @@ pub struct Extras {
     /// What it changed, see [`hub_home::changes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deed: Option<Uuid>,
+    /// What it saved, changed or deleted in the hub, and who could see that right afterwards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved: Vec<Saved>,
     /// What the person said yes to before it ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed: Option<String>,
@@ -137,6 +143,27 @@ impl Body {
             | Self::Pause { .. } => String::new(),
         }
     }
+}
+
+/// As JSON for PostgreSQL, which cannot keep a text with the NUL character in it. Code that has `\u0000` written out stays as
+/// it is.
+fn without_nul(what: &impl Serialize) -> Result<String> {
+    fn clean(value: &mut Value) {
+        match value {
+            Value::String(text) => text.retain(|letter| letter != '\0'),
+            Value::Array(all) => all.iter_mut().for_each(clean),
+            Value::Object(all) => all.values_mut().for_each(clean),
+            _ => {}
+        }
+    }
+    let wrong = |error: serde_json::Error| sqlx::Error::Encode(error.into());
+    let text = serde_json::to_string(what).map_err(wrong)?;
+    if !text.contains("\\u0000") {
+        return Ok(text);
+    }
+    let mut value = serde_json::to_value(what).map_err(wrong)?;
+    clean(&mut value);
+    Ok(value.to_string())
 }
 
 /// The words of an answer, with those and the titles of the pieces in it.
@@ -183,6 +210,11 @@ pub struct Talk {
     pub written_on: Option<Uuid>,
     /// The tools that its task needed the last times.
     pub used: Vec<String>,
+    /// Where something came in that it is about, see [`crate::handling`].
+    pub source: Option<Topic>,
+    /// Something from outside is the reason for it, such as a mail, also if it only goes on with what such a conversation
+    /// began. Then the AI may do less without a yes, see [`crate::tools`].
+    pub from_outside: bool,
 }
 
 impl Talk {
@@ -219,6 +251,8 @@ struct TalkRow {
     asks_first: bool,
     about: Vec<String>,
     used: Vec<String>,
+    source: Option<Json<Topic>>,
+    from_outside: bool,
 }
 
 impl From<TalkRow> for Talk {
@@ -249,6 +283,8 @@ impl From<TalkRow> for Talk {
             is_in_a_folder,
             written_on: row.written_on,
             used: row.used,
+            source: row.source.map(|source| source.0),
+            from_outside: row.from_outside,
         }
     }
 }
@@ -419,6 +455,7 @@ struct NotificationRow {
     text: String,
     urgent: bool,
     repeats: bool,
+    about: Option<Json<CameFrom>>,
     read: bool,
     created_at: SqlTimestamp,
 }
@@ -431,6 +468,7 @@ impl From<NotificationRow> for Notification {
             text: row.text,
             urgent: row.urgent,
             repeats: row.repeats,
+            about: row.about.map(|about| about.0),
             conversation: row.conversation_id,
             created_at: row.created_at.to_jiff(),
             read: row.read,
@@ -469,7 +507,7 @@ pub async fn mark(connection: &mut PgConnection, id: Uuid, secrecy: &Secrecy) ->
 /// Conversations as [`TalkRow`]s, with the folder of their project. What is done by itself has the whole hub instead of
 /// a folder.
 const TALKS: &str = "select c.*, p.computer, s.id as task, coalesce(s.asks_first, false) as asks_first,
-        coalesce(s.about, '{}') as about,
+        coalesce(s.about, '{}') as about, s.source,
         case when c.state = 'waiting' then (
             select coalesce(a.waits_for->>'question', a.waits_for->>'summary', a.waits_for->>'what')
             from calls a where a.conversation_id = c.id and a.state = 'waiting' and a.answer is null
@@ -527,7 +565,7 @@ impl Books {
     /// The latest ones. Of all the times that a task did its work, only those that have something to say.
     pub async fn talks(&self) -> Result<Vec<Talk>> {
         let query = format!(
-            "{TALKS} where c.schedule_id is null or c.state <> 'idle'
+            "{TALKS} where c.schedule_id is null and s.source is null or c.state <> 'idle'
                  or exists (select from notifications n where n.conversation_id = c.id)
              order by c.updated_at desc limit 2000"
         );
@@ -567,8 +605,9 @@ impl Books {
         secrecy: &Secrecy,
     ) -> Result<Talk> {
         let id = sqlx::query_scalar(
-            "insert into conversations (kind, parent_id, title, model, project_id, private, groups)
-             values ($1, $2, $3, $4, $5, $6, $7) returning id",
+            "insert into conversations (kind, parent_id, title, model, project_id, private, groups, from_outside)
+             values ($1, $2, $3, $4, $5, $6, $7, exists (select from conversations where id = $2 and from_outside))
+             returning id",
         )
         .bind(word(kind))
         .bind(parent.map(|parent| parent.shown.id))
@@ -646,7 +685,7 @@ impl Books {
             let kind = serde_json::to_value(&body).ok().and_then(|value| Some(value["kind"].as_str()?.to_owned()));
             // PostgreSQL cannot store this character, and binary files and broken web pages contain it.
             let text = body.text().replace('\0', "");
-            let json = serde_json::to_string(&body).map_err(|e| sqlx::Error::Encode(e.into()))?.replace("\\u0000", "");
+            let json = without_nul(&body)?;
             let (id, at): (Uuid, SqlTimestamp) = sqlx::query_as(
                 "insert into entries (conversation_id, parent_id, kind, body, text) values ($1, $2, $3, $4::json, $5)
                  returning id, created_at",
@@ -816,7 +855,7 @@ impl Books {
         .bind(position as i32)
         .bind(&call.id)
         .bind(&call.name)
-        .bind(call.input.to_string().replace("\\u0000", ""))
+        .bind(without_nul(&call.input)?)
         .execute(connection)
         .await?;
         Ok(())
@@ -930,7 +969,7 @@ impl Books {
     }
 
     pub async fn post(connection: &mut PgConnection, talk: Uuid, letter: &NewLetter) -> Result<Uuid> {
-        let content = serde_json::to_string(&letter.content).map_err(|error| sqlx::Error::Encode(error.into()))?;
+        let content = without_nul(&letter.content)?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
                  quiet, pressed)
@@ -938,7 +977,7 @@ impl Books {
         )
         .bind(talk)
         .bind(word(letter.origin))
-        .bind(content.replace("\\u0000", ""))
+        .bind(content)
         .bind(letter.later)
         .bind(letter.replaces)
         .bind(letter.schedule)
@@ -1022,13 +1061,14 @@ impl Books {
     pub async fn notify(
         &self,
         talk: Option<Uuid>,
+        about: Option<CameFrom>,
         title: &str,
         text: &str,
         urgent: bool,
         repeats: bool,
     ) -> Result<Notification> {
         let row: NotificationRow = sqlx::query_as(
-            "insert into notifications (conversation_id, title, text, urgent, repeats) values ($1, $2, $3, $4, $5)
+            "insert into notifications (conversation_id, title, text, urgent, repeats, about) values ($1, $2, $3, $4, $5, $6)
              returning *, false as read",
         )
         .bind(talk)
@@ -1036,6 +1076,7 @@ impl Books {
         .bind(text)
         .bind(urgent)
         .bind(repeats)
+        .bind(about.map(Json))
         .fetch_one(&self.pool)
         .await?;
         Ok(row.into())
@@ -1090,4 +1131,18 @@ pub fn word(value: impl Serialize) -> String {
 
 pub fn from_word<T: DeserializeOwned>(word: &str) -> Option<T> {
     serde_json::from_value(Value::String(word.into())).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::without_nul;
+
+    #[test]
+    fn only_the_nul_character_itself_goes_away() {
+        let code = json!({ "text": "let end = \"\\u0000\";", "all": ["a\0b"] });
+        let kept: serde_json::Value = serde_json::from_str(&without_nul(&code).unwrap()).unwrap();
+        assert_eq!(kept, json!({ "text": "let end = \"\\u0000\";", "all": ["ab"] }));
+    }
 }

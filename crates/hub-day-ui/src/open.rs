@@ -2,7 +2,7 @@
 
 use gpui_kit::{App, Window};
 use hub_accounts_ui::sign_in_again;
-use hub_app::{Account, go_to, go_to_part, go_to_screen, online, show, thing as thing_with};
+use hub_app::{Account, go_to, go_to_part, go_to_screen, online, show, thing as thing_with, window_used_last};
 use hub_calendar_ui::{open_event_of, show_day};
 use hub_client::protocol::notices::{Thing, ThingKind};
 use hub_features_ui::open_by_id;
@@ -22,6 +22,23 @@ pub fn open(thing: &Thing, window: &mut Window, cx: &mut App) {
         }
         (ThingKind::FeatureRequest, Ok(request)) => open_by_id(request, window, cx),
         _ => open_window(thing, cx),
+    }
+}
+
+/// The same for whoever is in no window, such as somebody who clicks a notification.
+pub fn open_from_afar(thing: &Thing, cx: &mut App) {
+    if thing.kind != ThingKind::Event {
+        return open_window(thing, cx);
+    }
+    let opened = window_used_last(cx).map(|window| {
+        window.update(cx, |_, window, cx| {
+            window.activate_window();
+            open(thing, window, cx);
+        })
+    });
+    if !matches!(opened, Some(Ok(()))) {
+        let day = thing.id_and_day().1.and_then(|day| day.parse().ok());
+        show_day(day.unwrap_or_else(|| ZonedDateTime::now().date()), cx);
     }
 }
 

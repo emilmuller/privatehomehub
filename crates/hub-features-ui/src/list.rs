@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{Loaded, open_address, seen_by, words::ago};
 use hub_client::protocol::features::{FEATURES, FeatureRequest, FeatureState, Features, OnGitHub};
-use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, StyledText, menu, motion::Rise, place, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, StyledText, menu, motion::Appears, place, smooth};
 
 use crate::{ask_assistant, delete, form, issue, name, open, settle, share, state_icon, state_words, times};
 
@@ -136,7 +136,7 @@ impl Requests {
                     ),
             )
             .child(Self::options(request, repository))
-            .rise(name("feature-in", request.id), at)
+            .appears(name("feature-in", request.id))
             .into_any_element()
     }
 

@@ -12,7 +12,6 @@
 mod bar;
 mod by_hand;
 mod dock;
-pub mod front;
 mod things;
 mod tiles;
 
@@ -42,7 +41,7 @@ use crate::{
     updates,
 };
 use dock::{Dock, Stands};
-use front::Front;
+use hub_day_ui::Front;
 use tiles::Pane;
 
 /// Between the panes and the edges, in a narrow window that has no room to give away, and in a wide one with plenty.

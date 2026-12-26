@@ -265,6 +265,7 @@ pub async fn step(account: &Account, talk: Uuid, id: &str) -> anyhow::Result<Opt
         failed: result.as_ref().is_some_and(|(_, failed, _)| *failed),
         sent: result.as_ref().map(|(.., extras)| extras.sent.clone()).unwrap_or_default(),
         deed: result.as_ref().and_then(|(.., extras)| extras.deed),
+        saved: result.as_ref().map(|(.., extras)| hidden::saved(&extras.saved)).unwrap_or_default(),
         output: result.map(|(output, ..)| output),
         record,
     }))

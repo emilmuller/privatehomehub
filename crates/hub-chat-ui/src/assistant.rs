@@ -118,8 +118,7 @@ impl Assistant {
     pub(crate) fn load(&mut self, cx: &mut Context<Self>) {
         self.load_news(cx);
         let ai = Account::session(cx).ai();
-        let status = ai.clone();
-        Loaded::fetch(cx, |this: &mut Self| &mut this.status, async move { status.status().await });
+        self.load_status(cx);
         let answer = online(cx, async move { ai.conversations().await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -137,6 +136,11 @@ impl Assistant {
             })
         })
         .detach();
+    }
+
+    fn load_status(&self, cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        Loaded::fetch(cx, |this: &mut Self| &mut this.status, async move { ai.status().await });
     }
 
     fn load_projects(&self, cx: &mut Context<Self>) {
@@ -166,7 +170,9 @@ impl Assistant {
                 if let Loaded::Ready(status) = &mut self.status {
                     status.model = model.clone().or(status.models.first().map(|first| first.name.clone()));
                 }
-                return cx.notify();
+                cx.notify();
+                // Another one may run somewhere else.
+                return self.load_status(cx);
             }
             AiEvent::ProjectsChanged => return self.load_projects(cx),
             AiEvent::ComputersChanged => return self.load_computers(cx),
@@ -246,7 +252,8 @@ impl Assistant {
         self.conversations.ready().is_none_or(|all| all.iter().any(|one| one.id == id))
     }
 
-    /// What people can find again, newest first: the chats, and the tasks that had something to say.
+    /// What people can find again, newest first: the chats, and the tasks that had something to say. What came in is with
+    /// the other things of its kind, such as mail, so it is only here as long as it waits for an answer.
     pub(crate) fn chats(&self) -> impl Iterator<Item = &Conversation> + Clone {
         self.conversations().iter().filter(|one| !one.archived && self.is_chat(one))
     }
@@ -256,10 +263,10 @@ impl Assistant {
     }
 
     fn is_chat(&self, one: &Conversation) -> bool {
-        let has_spoken = || self.news.iter().any(|news| news.conversation == Some(one.id));
+        let has_spoken = || self.news.iter().any(|news| news.conversation == Some(one.id) && news.about.is_none());
         match one.kind {
             ConversationKind::Chat => true,
-            ConversationKind::Task => has_spoken(),
+            ConversationKind::Task => one.asks.is_some() || has_spoken(),
             _ => false,
         }
     }

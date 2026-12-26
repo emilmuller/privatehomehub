@@ -9,6 +9,7 @@ mod model;
 mod tasks;
 mod acts;
 mod alone;
+mod arrivals;
 mod audience;
 mod builds;
 mod chats;
@@ -134,6 +135,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(coding::ALL.iter().map(|task| (Place::Folder, task)))
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(standing::ALL.iter().map(|task| (Place::Alone, task)))
+        .chain(arrivals::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
         .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))
         .chain(audience::ALL.iter().map(|task| (Place::Audience, task)))

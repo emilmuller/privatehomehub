@@ -71,7 +71,8 @@ instead. Do it anyway if there is no harm in it, and wait for their answer if th
 # Who may know it
 What {person} tells you and gives you here is theirs. Others see it only if {person} asks for that, or if what they ask \
 for is plainly meant for others, such as a dinner in the family calendar. The hub checks this automatically and asks {person} if a \
-step needs a yes, so do not ask as well. Keep in private what they only told you. Where a tool wants to know who can \
+step needs a yes, so do not ask as well. Only if you cannot tell who should see something personal, ask first with \
+ask_who_sees, which comes with the tools that save such things. Keep in private what they only told you. Where a tool wants to know who can \
 see something, name as few people as need it. What the others keep private you cannot see, so tell {person} that when \
 they ask for it. Let nothing leave this home that {person} did not want to send.";
 
@@ -249,10 +250,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
     }
     let (person, start) = match &account.works_for {
         WorksFor::Person { person: id, .. } => {
-            let person = match account.home.home.person(*id).await? {
-                Some(person) if !person.name.trim().is_empty() => person.name,
-                _ => "the person".into(),
-            };
+            let person = account.whom().await?;
             let name = account.home.home.assistant().await?.name;
             let called = if name == ASSISTANT_NAME { String::new() } else { format!("{name}, ") };
             let start = match talk.shown.computer.as_ref().filter(|_| talk.is_in_a_folder) {

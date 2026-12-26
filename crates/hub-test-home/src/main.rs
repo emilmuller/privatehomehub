@@ -4,6 +4,7 @@
 //! It is filled the way people would do it, through `hub-client`. A feature that wants something to show adds a module
 //! next to [`family`] and calls it in [`fill`].
 
+mod access;
 mod apps;
 mod calendar;
 mod chats;
@@ -242,6 +243,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     if let Err(error) = wiki::fill(family).await {
         tracing::warn!("The wiki is not complete: {error:#}");
     }
+    mail::arrivals::fill(family, post, &samples).await?;
     pretend_ai::move_in(&family.bob).await
 }
 
