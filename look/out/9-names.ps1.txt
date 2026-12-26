@@ -208,3 +208,103 @@ Button "Minimize" at 1774,304 46x52
 Button "Maximize" at 1820,304 46x52
 Button "Close" at 1866,304 46x52
 
+=== map
+[Map]
+TitleBar "Map" at 732,252 1180x23
+MenuBar "System Menu Bar" at 732,252 22x22
+MenuItem "System" at 732,252 22x22
+Button "Menu" at 745,255 30x30
+Button "Map settings" at 966,252 36x36
+Button "Hide sidebar" at 1008,252 36x36
+Edit "Search the map" at 779,297 250x28
+ListItem "Emma. Kongens gate, Kvadraturen" at 744,372 296x56
+Button "Message Emma" at 1001,385 30x30
+ListItem "Rose. Bogstadveien, Majorstuen" at 744,428 296x56
+Button "Message Rose" at 1001,441 30x30
+ListItem "Concert Hall" at 744,520 296x32
+ListItem "Hillside School" at 744,552 296x32
+ListItem "Jaipur" at 744,584 296x32
+ListItem "Riverside Pool" at 744,616 296x32
+ListItem "Rose's place" at 744,648 296x32
+ListItem "Sports Hall" at 744,680 296x32
+Button "Hillside School" at 1471,711 26x26
+Button "Judo with Leo" at 1450,781 26x26
+Button "Coffee with Bob (+1)" at 1549,852 26x26
+Button "Swimming with Emma (+3)" at 1507,843 26x26
+Button "Emma's recital" at 1576,932 26x26
+Button "Home" at 1308,295 28x28
+Button "Emma Berg, Emma" at 1609,931 46x46
+Button "Rose Hill, Rose" at 1520,829 46x46
+Button "Map options" at 1869,301 34x34
+Button "Zoom in" at 1869,345 34x34
+Button "Zoom out" at 1869,381 34x34
+Button "Share location" at 1598,255 166x30
+Button "Minimize" at 1774,244 46x52
+Button "Maximize" at 1820,244 46x52
+Button "Close" at 1866,244 46x52
+
+=== weather
+[Weather]
+TitleBar "Weather" at 8,232 1180x23
+MenuBar "System Menu Bar" at 8,232 22x22
+MenuItem "System" at 8,232 22x22
+Button "Play" at 1080,656 80x30
+Hyperlink "Yr" at 887,987 27x26
+Button "Menu" at 21,235 30x30
+ComboBox "Home" at 51,235 80x30
+TabItem "Sky" at 612,234 75x32
+TabItem "Table" at 687,234 75x32
+TabItem "21 days" at 762,234 75x32
+Button "Added to calendar" at 847,235 193x30
+Button "Minimize" at 1050,224 46x52
+Button "Maximize" at 1096,224 46x52
+Button "Close" at 1142,224 46x52
+[Weather]
+TitleBar "Weather" at 1556,208 346x23
+Hyperlink "Weather. 21°. Snow starts in 11 min" at 1556,200 346x164
+
+=== posts
+[Posts]
+TitleBar "Posts" at 1092,132 820x23
+MenuBar "System Menu Bar" at 1092,132 22x22
+MenuItem "System" at 1092,132 22x22
+TabItem "Post" at 1193,206 56x30
+TabItem "Note" at 1249,206 56x30
+Button "Everyone at home" at 1620,206 191x30
+Edit "New post" at 1251,251 556x64
+Button "Photos" at 1193,330 98x30
+Button "Emoji" at 1295,330 30x30
+Button "Post" at 1753,330 58x30
+Button "Visible to: Everyone at home" at 1243,397 120x16
+Button "Show on desktop" at 1631,390 30x30
+Button "Note history" at 1669,390 30x30
+Button "New note" at 1707,390 115x30
+Button "Alice: I'm at the store, back soon. until 11:02 pm" at 1182,428 205x148
+Button "Remove" at 1356,435 24x24
+Button "Emma: The oat milk is gone. 10:02 pm" at 1399,428 205x148
+Button "Add oat milk" at 1480,541 110x26
+Button "Remove" at 1573,435 24x24
+Button "Alice: The dishwasher is clean. 10:02 pm" at 1617,428 205x148
+Button "Remove" at 1791,435 24x24
+Button "Rose: Soup is on the stove 🍲. until 3:02 am" at 1182,588 205x148
+Button "Remove" at 1356,595 24x24
+Button "Emma: A parcel for Rose is behind the door. It's heavy, please don't carry it alone!. 10:0" at 1399,588 423x148
+Button "Remove" at 1791,595 24x24
+Button "Bob: Wi-Fi for guests Snowman-42. 10:02 pm" at 1182,748 205x148
+Button "Remove" at 1356,755 24x24
+Button "Visible to: Everyone at home" at 1466,955 12x12
+Button "Photo, 10 October at 9:03 am" at 1193,1044 325x218
+Button "Photo, 10 October at 1:52 pm" at 1522,1044 289x218
+Button "Photo, 11 October at 2:14 pm" at 1193,1266 187x142
+Button "Photo, 11 October at 6:40 pm" at 1384,1266 212x142
+Button "Photo, 26 October at 5:15 pm" at 1600,1266 211x142
+Button "Like" at 1185,1420 70x32
+Button "Delete" at 1787,1459 24x24
+Edit "Comment" at 1237,1512 511x36
+Button "Emoji" at 1748,1516 30x30
+Button "Send" at 1778,1516 30x30
+Button "Menu" at 1105,135 30x30
+Button "Minimize" at 1774,124 46x52
+Button "Maximize" at 1820,124 46x52
+Button "Close" at 1866,124 46x52
+
