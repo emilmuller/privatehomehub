@@ -112,7 +112,7 @@ impl Session {
         let jpeg = as_face(photo.into()).await?;
         chats.is_there(chat).await;
         let SentFile { id, key } = self.send_chat_bytes(chat, jpeg.into()).await?;
-        let emblem = Emblem::Photo(Photo { id, key, from: chats.me() });
+        let emblem = Emblem::Photo(Photo { id, key, from: chats.me(), newer: Default::default() });
         chats.change(chat, Wish::Show(emblem.clone())).map_err(|error| {
             tracing::warn!("A chat could not get its photo: {error}");
             Error::Protocol

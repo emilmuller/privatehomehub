@@ -11,7 +11,7 @@ use hub_blobs::ByteStream;
 use hub_homes::{Content, FromHome, Gave, HomesError, Result as HomesResult, Shareable, Sharer};
 use hub_media::{Blot, Ink};
 use hub_protocol::{
-    Audience, ChangeFile, Destination, FileKind, NewFolder, NewUpload, Replaces,
+    Audience, ChangeFile, Destination, FileKind, List, NewFolder, NewUpload, Replaces,
     homes::{ALBUMS, Access, FILES},
 };
 use hub_talk::Subject;
@@ -63,8 +63,8 @@ impl Shareable for SharedAlbums {
     fn show_to<'a>(&'a self, sharer: Sharer, item: &'a str, audience: Audience) -> BoxFuture<'a, HomesResult<()>> {
         Box::pin(async move {
             let id = item.parse().map_err(|_| HomesError::NotFound)?;
-            let viewer = self.0.viewer(sharer.account, sharer.person, false).await.map_err(refused)?;
-            self.0.show_album_to(&viewer, id, audience).await.map_err(refused)
+            let viewer = self.0.viewer(sharer.account, sharer.person, false).await.map_err(HomesError::from)?;
+            self.0.show_album_to(&viewer, id, audience).await.map_err(HomesError::from)
         })
     }
 
@@ -82,13 +82,15 @@ impl Shareable for SharedAlbums {
     }
 }
 
-fn refused(error: FilesError) -> HomesError {
-    match error {
-        FilesError::NotFound => HomesError::NotFound,
-        FilesError::NotAllowed(why) => HomesError::Refused(why.into()),
-        FilesError::BadRequest(why) => HomesError::Refused(why),
-        FilesError::Homes(error) => error,
-        other => HomesError::Thing(other.into()),
+impl From<FilesError> for HomesError {
+    fn from(error: FilesError) -> Self {
+        match error {
+            FilesError::NotFound => Self::NotFound,
+            FilesError::NotAllowed(why) => Self::Refused(why.into()),
+            FilesError::BadRequest(why) => Self::Refused(why),
+            FilesError::Homes(error) => error,
+            other => Self::Thing(other.into()),
+        }
     }
 }
 
@@ -135,8 +137,8 @@ impl Shareable for SharedFiles {
     fn show_to<'a>(&'a self, sharer: Sharer, item: &'a str, audience: Audience) -> BoxFuture<'a, HomesResult<()>> {
         Box::pin(async move {
             let id = item.parse().map_err(|_| HomesError::NotFound)?;
-            let viewer = self.0.viewer(sharer.account, sharer.person, false).await.map_err(refused)?;
-            self.0.show_item_to(&viewer, id, audience).await.map_err(refused)
+            let viewer = self.0.viewer(sharer.account, sharer.person, false).await.map_err(HomesError::from)?;
+            self.0.show_item_to(&viewer, id, audience).await.map_err(HomesError::from)
         })
     }
 
@@ -307,11 +309,11 @@ impl Files {
         if guest.can_edit { Ok(guest) } else { Err(ONLY_LOOK) }
     }
 
-    pub(crate) async fn lent_photos(&self, home: Uuid, album: Uuid, after: i64) -> Result<Vec<LentPhoto>> {
+    pub(crate) async fn lent_photos(&self, home: Uuid, album: Uuid, after: i64) -> Result<List<LentPhoto>> {
         let guest = self.guest(home, album).await?;
         let items = self.items_of_album(&guest.viewer, album, after).await?;
         self.gave(home, &guest, Gave::ItsState);
-        Ok(items.into_iter().map(|item| LentPhoto::new(item, &guest.viewer)).collect())
+        Ok(page(items, after, &guest.viewer))
     }
 
     fn gave(&self, home: Uuid, guest: &Guest, what: Gave) {
@@ -362,15 +364,14 @@ impl Files {
         thing: Uuid,
         folder: Uuid,
         after: i64,
-    ) -> Result<Vec<LentPhoto>> {
+    ) -> Result<List<LentPhoto>> {
         let (guest, item) = self.lent_file(home, thing, folder).await?;
         if item.kind != "folder" {
             return Err(FilesError::NotFound);
         }
         let inside = self.items_in(&guest.viewer, Audience::Home, Some(folder), after).await?;
-        debug_assert!(inside.len() <= PAGE as usize);
         self.gave(home, &guest, Gave::ItsState);
-        Ok(inside.into_iter().map(|item| LentPhoto::new(item, &guest.viewer)).collect())
+        Ok(page(inside, after, &guest.viewer))
     }
 
     // What they change
@@ -593,6 +594,13 @@ impl Files {
             .await?;
         Ok(found)
     }
+}
+
+/// The next one begins after everything up to the end of this one.
+fn page(items: Vec<Item>, after: i64, viewer: &Viewer) -> List<LentPhoto> {
+    let count = items.len() as i64;
+    let next = (count >= PAGE).then(|| (after.max(0) + count).to_string());
+    List { items: items.into_iter().map(|item| LentPhoto::new(item, viewer)).collect(), next }
 }
 
 fn write_blot(blot: &Blot) -> [i64; 3] {

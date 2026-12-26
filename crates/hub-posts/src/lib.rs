@@ -29,18 +29,18 @@ use std::{
 use futures::future::BoxFuture;
 use hub_files::Files;
 use hub_home::Home;
-use hub_homes::{Homes, Share};
+use hub_homes::{Homes, HomesError, Share};
 use hub_index::Index;
 use hub_live::{Live, To};
 use hub_protocol::{
-    Audience, ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, Note, NoteEnd, POSTS, Post, Posts as Page,
+    Audience, ChangePost, Extra, LONGEST_POST, MOST_IN_A_POST, NewPost, Note, NoteEnd, POSTS, Post, Posts as Page,
     ProblemCode, Who, homes::Access,
 };
 use hub_talk::{Books, Faces, Me, Speaker, Thing, talks};
 use hub_web::ApiError;
 use hub_written::in_words;
 use jiff_sqlx::{Timestamp, ToSqlx};
-use sqlx::PgPool;
+use sqlx::{PgPool, types::Json};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -62,7 +62,7 @@ pub enum PostsError {
     #[error(transparent)]
     Files(#[from] hub_files::FilesError),
     #[error(transparent)]
-    Homes(#[from] hub_homes::HomesError),
+    Homes(#[from] HomesError),
     #[error(transparent)]
     Home(#[from] hub_home::HomeError),
     #[error(transparent)]
@@ -80,6 +80,17 @@ impl From<PostsError> for ApiError {
             PostsError::Home(error) => error.into(),
             PostsError::Talk(error) => error.into(),
             PostsError::Database(error) => error.into(),
+        }
+    }
+}
+
+/// What stops this home from learning what is new in another one.
+impl From<PostsError> for HomesError {
+    fn from(error: PostsError) -> Self {
+        match error {
+            PostsError::Homes(error) => error,
+            PostsError::Files(error) => error.into(),
+            other => Self::Thing(other.into()),
         }
     }
 }
@@ -136,6 +147,7 @@ struct Row {
     at: Timestamp,
     edited: bool,
     arrived_at: Timestamp,
+    extras: Json<Vec<Extra>>,
     is_note: bool,
     #[sqlx(flatten)]
     note: NoteRow,
@@ -178,11 +190,11 @@ macro_rules! posts {
             "select * from (
                  select id, null::uuid as home, id as theirs, author, name, text, at, edited_at is not null as edited,
                         at as arrived_at, is_note, color, until, chosen_by, why, removed_at, removed_by, removed_name,
-                        coalesce(hung_at, at) as hung_at
+                        coalesce(hung_at, at) as hung_at, '[]'::jsonb as extras
                  from posts
                  union all
                  select id, home, theirs, author, name, text, at, edited, arrived_at,
-                        false, '', null, '', '', null, null, null, at from posts_elsewhere
+                        false, '', null, '', '', null, null, null, at, extras from posts_elsewhere
              ) p ",
             $rest
         )
@@ -318,7 +330,8 @@ impl Posts {
         let keys: HashMap<Uuid, _> = self.0.homes.connected().into_iter().map(|home| (home.id, home.key)).collect();
 
         let posts = rows.into_iter().filter_map(|row| {
-            let Row { id, home, theirs, author, name, text, at, edited, arrived_at, is_note, note } = row;
+            let Row { id, home, theirs, author, name, text, at, edited, arrived_at, is_note, note, extras } = row;
+            let Json(extras) = extras;
             let (photos, author, is_mine) = match home {
                 None => {
                     let who = Who { id: author, name, home: None };
@@ -330,7 +343,7 @@ impl Posts {
                 }
             };
             // All it had were photos that somebody has deleted.
-            if text.is_empty() && photos.is_empty() {
+            if text.is_empty() && photos.is_empty() && extras.is_empty() {
                 return None;
             }
             Some(Post {
@@ -338,6 +351,7 @@ impl Posts {
                 author,
                 text,
                 photos,
+                extras,
                 at: at.to_jiff(),
                 edited,
                 homes: shared.remove(&id.to_string()).unwrap_or_default(),
