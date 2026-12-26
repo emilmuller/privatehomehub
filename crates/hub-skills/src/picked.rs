@@ -52,7 +52,7 @@ fn skill(opened: &Opened, skill: &SkillOffer) -> Picked {
     let file = |path: &String| opened.files.get(&at(home, path)).map(|bytes| (path.clone(), bytes.clone()));
     let mut about = skill.about.trim().to_owned();
     if skill.is_only_on_request {
-        about = format!("Only when somebody asks for it: {about}");
+        about = format!("Only when someone asks for it: {about}");
     }
     let mut text = skill.text.trim().to_owned();
     if let Some(needs) = &skill.needs {

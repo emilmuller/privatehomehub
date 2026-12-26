@@ -171,7 +171,7 @@ async fn what_somebody_picked_becomes_pages() {
     let package = keep(From { placed: Some(placed), version: Some("2".into()), ..From::default() });
     let found = pick(&package, &["AGENTS.md", "skills/maps/SKILL.md"]).unwrap();
     let [drawing, brief] = &found[..] else { panic!("{found:#?}") };
-    assert_eq!((&*drawing.name, &*drawing.about), ("Draw maps", "Only when somebody asks for it: Draws maps"));
+    assert_eq!((&*drawing.name, &*drawing.about), ("Draw maps", "Only when someone asks for it: Draws maps"));
     assert_eq!(drawing.text, "Run it.\n\nThis skill needs: Python 3");
     assert_eq!(drawing.files, Folder::from([("scripts/draw.py".into(), b"print('north')".to_vec())]));
     let from = drawing.from.as_ref().unwrap();
