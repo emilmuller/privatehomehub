@@ -1,24 +1,25 @@
+//! What somebody typed in the field for everything, read as something for a calendar: an event, or something for the part
+//! of the hub that fills one, such as a task. Before it is saved, it shows what was understood, which calendar it goes to
+//! and who can see it there.
+
 use std::sync::Arc;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Context, Div, Entity, EventEmitter, SharedString, Stateful, Window, anchored, div, px, size, transparent_black,
-};
-use hub_app::{AccessChip, Account, HubIs, failure, online};
+use gpui_kit::{Context, Div, EventEmitter, SharedString, div, px};
+use hub_app::{AccessChip, Account, HubIs, can_undo, failure, online};
 use hub_client::protocol::{Person, calendar::*, search::Named};
-use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, StyledText, capsule, fitting_icon, glass, high, in_front,
-    motion::Appears, progress_ring, region,
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, Picture, StyledText, fitting_icon, high, region};
+use hub_views::{
+    calendar::{changes::empty, guests::in_short},
+    search::is_to_add,
 };
-use hub_views::calendar::{changes::empty, guests::in_short};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
 use crate::{editor::name_in_list, guests, tint::Tint, words};
 
-pub enum QuickEvent {
-    Added(Box<Event>),
+pub enum Added {
+    Event(Box<Event>),
     /// Something went to another part of the hub, for this day. The calendar shows it.
     Planned {
         calendar: Uuid,
@@ -28,16 +29,19 @@ pub enum QuickEvent {
     Edit(Box<EventDetails>),
 }
 
-/// Adds an event from a sentence, or a task. What it understands is shown while you type, and which calendar it goes to.
-///
-/// It draws itself as a field for a toolbar. Something else can have the field where it likes, with [`Quick::text`] and
-/// [`Quick::preview`].
-pub struct Quick {
-    text: Entity<InputState>,
+/// In one line what would be added.
+pub struct InShort {
+    pub calendar: SharedString,
+    pub title: SharedString,
+    pub when: SharedString,
+}
+
+/// Reads what somebody types, and adds it. Whoever has the field hands over the words with [`ToAdd::read`] at every letter.
+pub struct ToAdd {
+    typed: String,
     calendars: Arc<Vec<Calendar>>,
     people: Arc<Vec<Person>>,
-    /// Whether these are there yet.
-    has_known: bool,
+    known: Known,
     /// Where events go, if somebody picked one.
     calendar: Option<Uuid>,
     draft: Option<EventDraft>,
@@ -50,31 +54,29 @@ pub struct Quick {
     trouble: Option<SharedString>,
 }
 
-impl EventEmitter<QuickEvent> for Quick {}
+/// Whether the calendars and people are there yet.
+#[derive(PartialEq)]
+enum Known {
+    No,
+    Asked,
+    Yes,
+}
 
-impl Quick {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let text = cx.new(|cx| InputState::new(window, cx).placeholder("New event or task"));
-        cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
-            InputEvent::Change => this.read(false, window, cx),
-            InputEvent::PressEnter { .. } => this.add(window, cx),
-            _ => {}
-        })
-        .detach();
-        cx.observe_global_in::<HubIs>(window, |this, window, cx| {
+impl EventEmitter<Added> for ToAdd {}
+
+impl ToAdd {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        cx.observe_global::<HubIs>(|this, cx| {
             if this.trouble.is_some() && !this.saving && *cx.global::<HubIs>() == HubIs::There {
-                if !this.has_known {
-                    this.fetch_known(window, cx);
-                }
-                this.read(false, window, cx);
+                this.understand(false, cx);
             }
         })
         .detach();
         Self {
-            text,
+            typed: String::new(),
             calendars: Arc::default(),
             people: Arc::default(),
-            has_known: false,
+            known: Known::No,
             calendar: None,
             draft: None,
             asked: 0,
@@ -85,27 +87,27 @@ impl Quick {
         }
     }
 
-    pub fn set_known(&mut self, calendars: Arc<Vec<Calendar>>, people: Arc<Vec<Person>>, cx: &mut Context<Self>) {
-        (self.calendars, self.people, self.has_known) = (calendars, people, true);
-        cx.notify();
-    }
-
-    /// Asks the hub for the calendars and people, for a place that has none to hand over.
-    pub fn fetch_known(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Asks the hub for the calendars and people, which nobody needs before they type.
+    fn fetch_known(&mut self, cx: &mut Context<Self>) {
+        self.known = Known::Asked;
         let session = Account::session(cx);
         let call = online(cx, async move { tokio::try_join!(session.calendars(), session.people()) });
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
+            this.update(cx, |this, cx| {
                 match answer {
                     Ok((calendars, people)) => {
-                        let people = people.into_iter().map(|person| person.person).collect();
-                        this.set_known(Arc::new(calendars), Arc::new(people), cx);
+                        this.calendars = Arc::new(calendars);
+                        this.people = Arc::new(people.into_iter().map(|person| person.person).collect());
+                        this.known = Known::Yes;
                         if this.is_read && std::mem::take(&mut this.adds_when_ready) {
-                            this.add(window, cx);
+                            this.add(cx);
                         }
                     }
-                    Err(error) => (this.trouble, this.adds_when_ready) = (Some(failure(&error, cx)), false),
+                    Err(error) => {
+                        (this.trouble, this.adds_when_ready) = (Some(failure(&error, cx)), false);
+                        this.known = Known::No;
+                    }
                 }
                 cx.notify();
             })
@@ -113,19 +115,41 @@ impl Quick {
         .detach();
     }
 
-    /// The field, for whoever draws it.
-    pub fn text(&self) -> &Entity<InputState> {
-        &self.text
-    }
-
-    /// Goes on with what somebody had begun to write.
-    pub fn go_on_with(&mut self, begun: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.text.update(cx, |text, cx| text.set_value(begun, window, cx));
-        self.read(false, window, cx);
+    /// Takes the words that are in the field now.
+    pub fn read(&mut self, typed: &str, cx: &mut Context<Self>) {
+        if typed == self.typed {
+            return;
+        }
+        self.typed = typed.to_owned();
+        if typed.is_empty() {
+            self.calendar = None;
+        }
+        self.understand(false, cx);
     }
 
     pub fn is_saving(&self) -> bool {
         self.saving
+    }
+
+    /// Whether the hub has not answered yet to what is typed.
+    pub fn is_reading(&self) -> bool {
+        !self.is_read && self.trouble.is_none()
+    }
+
+    /// What was understood, in short. Nothing if there is no name for it, or no calendar.
+    pub fn in_short(&self) -> Option<InShort> {
+        let draft = self.draft.as_ref().filter(|draft| self.is_read && !draft.title.is_empty())?;
+        let when = self.plan().and_then(|(_, _, touch)| touch.when).unwrap_or_else(|| draft.when.clone());
+        Some(InShort {
+            calendar: self.target()?.details.name.clone().into(),
+            title: draft.title.clone().into(),
+            when: words::when(&when).into(),
+        })
+    }
+
+    /// Whether they more likely want to add this than to find it.
+    pub fn is_likely(&self) -> bool {
+        self.draft.as_ref().is_some_and(|draft| is_to_add(&self.typed, draft, ZonedDateTime::now().date()))
     }
 
     /// What the calendar with this id is called.
@@ -150,29 +174,31 @@ impl Quick {
         self.calendars.iter().filter(|calendar| takes_new(calendar))
     }
 
-    fn read(&mut self, then_add: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn understand(&mut self, then_add: bool, cx: &mut Context<Self>) {
         self.asked += 1;
         self.trouble = None;
         let asked = self.asked;
-        let text = self.text.read(cx).value().to_string();
-        self.is_read = text.trim().is_empty();
+        self.is_read = self.typed.trim().is_empty();
         self.adds_when_ready = then_add && !self.is_read;
+        cx.notify();
         if self.is_read {
             self.draft = None;
-            cx.notify();
             return;
         }
+        if self.known == Known::No {
+            self.fetch_known(cx);
+        }
         let typed = ReadText {
-            text,
+            text: self.typed.clone(),
             now: ZonedDateTime::now().datetime(),
             time_zone: hub_client::time_zone(),
             clock_24: region().clock_24,
         };
         let session = Account::session(cx);
         let call = online(cx, async move { session.read_event(&typed).await });
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
+            this.update(cx, |this, cx| {
                 if this.asked != asked {
                     return;
                 }
@@ -181,7 +207,7 @@ impl Quick {
                     Ok(draft) => {
                         (this.draft, this.is_read) = (Some(draft), true);
                         if is_to_add {
-                            this.add(window, cx);
+                            this.add(cx);
                         }
                     }
                     // What was read before is not what it says now.
@@ -229,21 +255,20 @@ impl Quick {
         Some(details)
     }
 
-    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn clear(&mut self) {
         self.asked += 1;
+        self.typed.clear();
         self.is_read = true;
         self.adds_when_ready = false;
         self.draft = None;
         self.calendar = None;
         self.trouble = None;
-        self.text.update(cx, |text, cx| text.set_value("", window, cx));
-        cx.notify();
     }
 
-    pub fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_read || self.draft.is_some() && !self.has_known {
+    pub fn add(&mut self, cx: &mut Context<Self>) {
+        if !self.is_read || self.draft.is_some() && self.known != Known::Yes {
             match self.trouble {
-                Some(_) => self.read(true, window, cx),
+                Some(_) => self.understand(true, cx),
                 None => self.adds_when_ready = true,
             }
             return;
@@ -260,18 +285,22 @@ impl Quick {
         let call = online(cx, async move {
             match plan {
                 Some((calendar, day, touch)) => {
-                    session.touch_provided(calendar, &touch).await.map(|()| QuickEvent::Planned { calendar, day })
+                    session.touch_provided(calendar, &touch).await.map(|()| Added::Planned { calendar, day })
                 }
-                None => session.add_event(&details).await.map(|event| QuickEvent::Added(Box::new(event))),
+                None => session.add_event(&details).await.map(|event| Added::Event(Box::new(event))),
             }
         });
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
+            this.update(cx, |this, cx| {
                 this.saving = false;
                 match answer {
                     Ok(added) => {
-                        this.clear(window, cx);
+                        this.clear();
+                        if let Added::Event(event) = &added {
+                            let (id, delete) = (event.id, DeleteEvent::default());
+                            can_undo(move |session| async move { session.delete_event(id, &delete).await }, cx);
+                        }
                         cx.emit(added);
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),
@@ -402,10 +431,10 @@ impl Quick {
                     .children(place)
                     .children(is_event.then(|| {
                         Button::new("more", "More options").kind(hub_ui::Kind::Subtle).on_click(cx.listener(
-                            |this, _, window, cx| {
+                            |this, _, _, cx| {
                                 if let Some(details) = this.details() {
-                                    this.clear(window, cx);
-                                    cx.emit(QuickEvent::Edit(Box::new(details)));
+                                    this.clear();
+                                    cx.emit(Added::Edit(Box::new(details)));
                                 }
                             },
                         ))
@@ -414,83 +443,15 @@ impl Quick {
                         Button::new("add", "Add")
                             .primary()
                             .busy(self.saving)
-                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
                     ),
             )
     }
 }
 
-/// What comes up below the field.
-fn panel() -> Stateful<Div> {
-    div().id("understood").occlude().p(px(16.)).rounded(px(16.)).on_glass(glass(px(16.)).thick(0.8))
-}
-
 /// Whether something new can go there: an event, or something for the part of the hub that fills it.
 fn takes_new(calendar: &Calendar) -> bool {
     calendar.details.content.can_change() || calendar.to_add.is_some()
-}
-
-impl Render for Quick {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let height = style.metrics.tool_height;
-        let preview = self.preview(cx);
-        let is_understood = self.draft.is_some();
-        let text = self.text.clone();
-        div()
-            .relative()
-            .flex_none()
-            .child(
-                div()
-                    .id("quick")
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .h(height)
-                    .px(px(12.))
-                    .rounded(height / 2.)
-                    .on_glass(capsule(height / 2.))
-                    .border_1()
-                    .border_color(if is_understood { c.accent } else { transparent_black() })
-                    .on_click(move |_, window, cx: &mut App| text.update(cx, |text, cx| text.focus(window, cx)))
-                    .child(if self.saving {
-                        progress_ring("saving", px(14.), cx).into_any_element()
-                    } else {
-                        Icon::Assistant.size(px(14.)).text_color(c.accent_text).into_any_element()
-                    })
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&self.text)
-                                .appearance(false)
-                                .bordered(false)
-                                .focus_bordered(false)
-                                .aria_label("Add an event or a task")
-                                .px(px(0.))
-                                .letters(style.metrics.body),
-                        ),
-                    )
-                    .when(is_understood, |this| {
-                        this.child(
-                            div()
-                                .flex_none()
-                                .px(px(8.))
-                                .py(px(2.))
-                                .rounded(px(5.))
-                                .border_1()
-                                .border_color(c.control_border)
-                                .text_caption(&style)
-                                .child("Enter"),
-                        )
-                    }),
-            )
-            .children(preview.map(|preview| {
-                // Wherever the field is, all of it stays inside the window.
-                let panel = div().w(px(440.)).child(div().child(panel().child(preview)).fades_out("suggestions"));
-                let panel = anchored().snap_to_window_with_margin(px(10.)).child(panel);
-                in_front(div().absolute().top(height + px(6.)).left_0().child(panel), size(px(440.), px(420.)), window)
-            }))
-    }
 }
 
 /// People as small circles.

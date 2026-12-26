@@ -2,9 +2,15 @@
 
 use std::ops::Range;
 
-use hub_protocol::search::Found;
+use hub_protocol::{
+    calendar::{EventDraft, Meaning},
+    search::Found,
+};
 use hub_words::Region;
-use jiff::{Timestamp, ZonedDateTime, civil::Time};
+use jiff::{
+    Timestamp, ZonedDateTime,
+    civil::{Date, Time},
+};
 use uuid::Uuid;
 
 use crate::kinds::{kind_in_words, places_in_words};
@@ -166,6 +172,25 @@ pub fn fits(name: &str, typed: &str) -> Option<u8> {
     }
 }
 
+/// Whether somebody asks something, also without a question mark. The words are those of the languages that the hub reads
+/// dates in, because only there "What's on on Friday" could pass for something to add.
+fn is_question(words: &str) -> bool {
+    const BEGIN: [&str; 27] = [
+        "what", "when", "where", "who", "why", "how", "which", "is", "are", "do", "does", "did", "find", "search",
+        "hva", "når", "hvor", "hvem", "hvorfor", "hvordan", "hvilken", "hvilke", "hvilket", "er", "har", "finn", "søk",
+    ];
+    let first: String = words.trim().chars().take_while(|letter| letter.is_alphabetic()).collect();
+    words.ends_with(['?', '？', '؟']) || BEGIN.contains(&first.to_lowercase().as_str())
+}
+
+/// Whether somebody more likely wants to add what they typed than to find it: it says when, and that is still to come.
+/// `draft` is what the hub understood of it.
+pub fn is_to_add(words: &str, draft: &EventDraft, today: Date) -> bool {
+    let says_when = draft.words.iter().any(|part| matches!(part.meaning, Meaning::When | Meaning::Repeat));
+    let is_to_come = draft.repeat.is_some() || draft.when.start().date() >= today;
+    says_when && is_to_come && !draft.title.is_empty() && !is_question(words) && !names_photos(words)
+}
+
 /// Whether this is a question or something to do, and not a few words to look for. It goes by the form alone, so that it
 /// works in every language.
 pub fn is_said_to_somebody(words: &str) -> bool {
@@ -264,6 +289,27 @@ mod tests {
         for words in ["dentist", "dentist with leo", "New event"] {
             assert!(!is_said_to_somebody(words), "{words}");
         }
+    }
+
+    #[test]
+    fn what_says_when_it_will_be_is_to_add() {
+        let today = jiff::civil::date(2026, 12, 26);
+        let is_to_add = |words: &str, title: &str, day: &str, meanings: &[&str]| {
+            let part = |meaning: &&str| json!({ "start": 0, "end": 1, "meaning": meaning });
+            let draft = json!({
+                "title": title, "when": { "type": "days", "first": day, "last": day }, "repeat": null, "repeats": null,
+                "location": "", "people": [], "words": meanings.iter().map(part).collect::<Vec<_>>(),
+            });
+            super::is_to_add(words, &serde_json::from_value(draft).unwrap(), today)
+        };
+        assert!(is_to_add("Dentist on Friday", "Dentist", "2027-01-01", &["title", "when"]));
+        assert!(is_to_add("Middag i dag", "Middag", "2026-12-26", &["title", "when"]));
+        for words in ["What's on on Friday", "Hva skjer fredag", "Dentist on Friday?", "photos from Friday"] {
+            assert!(!is_to_add(words, "Dentist", "2027-01-01", &["title", "when"]), "{words}");
+        }
+        assert!(!is_to_add("dentist", "dentist", "2026-12-26", &["title"]));
+        assert!(!is_to_add("dentist yesterday", "dentist", "2026-12-25", &["title", "when"]));
+        assert!(!is_to_add("friday", "", "2027-01-01", &["when"]));
     }
 
     #[test]

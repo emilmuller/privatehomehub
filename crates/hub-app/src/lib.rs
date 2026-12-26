@@ -67,6 +67,7 @@ mod place_search;
 mod reference;
 mod relation;
 mod saved_places;
+mod search_field;
 mod section;
 mod share;
 mod takes;
@@ -126,6 +127,7 @@ pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{
     PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, places_in, says_nothing, show_in, undo_show_in,
 };
+pub use search_field::{OpenSearch, SEARCH_ADD_ASK, search_field};
 pub use section::{
     AI_MODELS, ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
     OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
