@@ -213,7 +213,10 @@ fn drawn(table: &Table, shows: Shows) -> Result<Vec<Part>, ScreenError> {
     }
     let mut parts = vec![match shows {
         Shows::Table => Part::Table {
-            columns: columns.iter().map(|column| TableColumn { title: column.title(), number: column.is_number() }).collect(),
+            columns: columns
+                .iter()
+                .map(|column| TableColumn { title: column.title(), number: column.is_number() })
+                .collect(),
             rows: table
                 .rows
                 .iter()

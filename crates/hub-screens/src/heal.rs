@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::{
     Ran, Reach, Row, ScreenError, Task, Viewer,
     on_calendar::emoji,
-    on_page::{Asked, still_shows},
+    on_page::{self, still_shows},
     run,
     run::still_works,
     versions::{self, RESTORED, before, go_back, mark},
@@ -70,7 +70,7 @@ pub(crate) async fn show(
 pub struct OnPage {
     /// What the page is called.
     pub page: String,
-    pub asked: Asked,
+    pub asked: on_page::Asked,
 }
 
 /// Something that a change to the tables would break.

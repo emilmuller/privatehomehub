@@ -383,11 +383,7 @@ Below it
             texts,
             [
                 ("How it is done:", false, &[1][..]),
-                (
-                    "```live\nselect day\n\nfrom boiler_services\n[^1]: is no footnote here\n```",
-                    false,
-                    &[2][..]
-                ),
+                ("```live\nselect day\n\nfrom boiler_services\n[^1]: is no footnote here\n```", false, &[2][..]),
                 ("Below it", false, &[][..]),
                 ("~~~text\n```\n~~~", true, &[][..]),
             ]
@@ -398,7 +394,10 @@ Below it
 
         assert_eq!(links("```\n[[Emma]]\n```"), BTreeSet::new());
         let line = "Due `= '[[Leo]]'` for [[Emma]]";
-        assert_eq!((links(line).into_iter().collect::<Vec<_>>(), without_values(line)), (vec!["Emma".into()], "Due  for [[Emma]]".into()));
+        assert_eq!(
+            (links(line).into_iter().collect::<Vec<_>>(), without_values(line)),
+            (vec!["Emma".into()], "Due  for [[Emma]]".into())
+        );
     }
 
     /// Does what the changes say, as somebody would who has only them.

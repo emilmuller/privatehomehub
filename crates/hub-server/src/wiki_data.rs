@@ -42,11 +42,7 @@ impl Data for OnPages {
         Box::pin(async move { self.0.tell_on_page(&page_for(viewing), block, new).await.map_err(wrong) })
     }
 
-    fn values<'a>(
-        &'a self,
-        viewing: &'a Viewing,
-        asks: Vec<&'a str>,
-    ) -> BoxFuture<'a, Vec<Result<String, Wrong>>> {
+    fn values<'a>(&'a self, viewing: &'a Viewing, asks: Vec<&'a str>) -> BoxFuture<'a, Vec<Result<String, Wrong>>> {
         Box::pin(async move {
             let values = self.0.values_on_page(&page_for(viewing), &asks).await;
             values.into_iter().map(|value| value.map_err(wrong)).collect()

@@ -241,7 +241,8 @@ impl WikiPage {
         let mut done = 0;
         for (at, asks) in live_values(&line.text) {
             self.add_named(line, done..at.start, &mut parts);
-            parts.push(LinePart::Value { asks, is: self.values.iter().find(|value| value.asks == asks).map(|v| &v.is) });
+            parts
+                .push(LinePart::Value { asks, is: self.values.iter().find(|value| value.asks == asks).map(|v| &v.is) });
             done = at.end;
         }
         self.add_named(line, done..line.text.len(), &mut parts);

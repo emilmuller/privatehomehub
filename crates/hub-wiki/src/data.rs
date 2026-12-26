@@ -53,8 +53,7 @@ pub trait Data: Send + Sync {
     ) -> BoxFuture<'a, Result<String, Wrong>>;
 
     /// What stands between words, in the same order.
-    fn values<'a>(&'a self, viewing: &'a Viewing, asks: Vec<&'a str>)
-    -> BoxFuture<'a, Vec<Result<String, Wrong>>>;
+    fn values<'a>(&'a self, viewing: &'a Viewing, asks: Vec<&'a str>) -> BoxFuture<'a, Vec<Result<String, Wrong>>>;
 }
 
 /// Why something cannot be shown.
@@ -110,12 +109,7 @@ impl Wiki {
     }
 
     /// The page with its values between the words, as they are now.
-    pub async fn with_values(
-        &self,
-        mut page: WikiPage,
-        person: Option<Uuid>,
-        time_zone: Option<String>,
-    ) -> WikiPage {
+    pub async fn with_values(&self, mut page: WikiPage, person: Option<Uuid>, time_zone: Option<String>) -> WikiPage {
         let asked: BTreeSet<&str> =
             page.lines.iter().flat_map(|line| live_values(&line.text)).map(|(_, asks)| asks).collect();
         if asked.is_empty() {
@@ -154,13 +148,7 @@ impl Wiki {
     }
 
     /// What the block in this line shows, also if the line is only on an earlier version of the page.
-    pub async fn look(
-        &self,
-        page: Uuid,
-        line: u32,
-        touch: Touch,
-        person: Option<Uuid>,
-    ) -> Result<Look, ApiError> {
+    pub async fn look(&self, page: Uuid, line: u32, touch: Touch, person: Option<Uuid>) -> Result<Look, ApiError> {
         let (data, viewing) = self.data(person, touch.time_zone.clone()).map_err(wrong_for_apps)?;
         let line = self.line_ever(page, line, Sight::All).await?.ok_or_else(ApiError::not_found)?;
         let block = LiveBlock::read(&line.text).ok_or_else(ApiError::not_found)?;

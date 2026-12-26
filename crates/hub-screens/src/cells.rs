@@ -16,12 +16,21 @@ pub struct Shown<'a> {
     at: usize,
     name: &'a str,
     kind: &'a str,
+    /// Whether all of its numbers have only zeros behind the point, which say nothing then.
+    is_whole: bool,
 }
 
 /// The columns that say something to people, which ids do not.
 pub fn shown(table: &Table) -> Vec<Shown<'_>> {
     let columns = table.columns.iter().enumerate();
-    let columns = columns.map(|(at, column)| Shown { at, name: &column.name, kind: &column.kind });
+    let is_whole = |at: usize| {
+        let mut cells = table.rows.iter().filter_map(|row| row.get(at)?.as_deref()?.split_once('.'));
+        cells.all(|(_, rest)| rest.bytes().all(|digit| digit == b'0'))
+    };
+    let columns = columns.map(|(at, column)| {
+        let is_whole = column.kind == "NUMERIC" && is_whole(at);
+        Shown { at, name: &column.name, kind: &column.kind, is_whole }
+    });
     columns.filter(|column| column.kind != "UUID" && column.kind != "UUID[]").collect()
 }
 
@@ -56,7 +65,9 @@ impl Shown<'_> {
     }
 
     fn written(&self, row: &[Option<String>], room: Room) -> String {
-        row.get(self.at).and_then(Option::as_ref).map_or_else(String::new, |text| written(self.kind, text, room))
+        let Some(text) = row.get(self.at).and_then(Option::as_deref) else { return String::new() };
+        let text = if self.is_whole { text.split('.').next().unwrap_or_default() } else { text };
+        written(self.kind, text, room)
     }
 }
 
@@ -82,7 +93,8 @@ pub fn as_markdown(table: &Table) -> String {
         return format!("No rows yet. Columns: {}", titles.join(", "));
     }
     let line = |cells: Vec<String>| {
-        let cells = cells.into_iter().map(|cell| cell.split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "\\|"));
+        let cells =
+            cells.into_iter().map(|cell| cell.split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "\\|"));
         format!("| {} |", cells.collect::<Vec<_>>().join(" | "))
     };
     let rule = columns.iter().map(|column| if column.is_number() { "---:|" } else { "---|" }).collect::<String>();
@@ -106,10 +118,8 @@ fn written(kind: &str, text: &str, room: Room) -> String {
         "FLOAT4" | "FLOAT8" => text.parse::<f64>().map_or_else(|_| text.into(), |number| grouped(&short(number))),
         "DATE" => text.parse().map_or_else(|_| text.into(), as_date),
         "TIME" | "TIMETZ" => text.parse::<Time>().map_or_else(|_| text.into(), clock),
-        "TIMESTAMP" | "TIMESTAMPTZ" => moment(text).map_or_else(
-            || text.into(),
-            |moment| format!("{}, {}", as_date(moment.date()), clock(moment.time())),
-        ),
+        "TIMESTAMP" | "TIMESTAMPTZ" => moment(text)
+            .map_or_else(|| text.into(), |moment| format!("{}, {}", as_date(moment.date()), clock(moment.time()))),
         kind if kind.ends_with("[]") || kind.starts_with("JSON") => in_a_row(kind, &sql::typed(kind, text), room),
         _ => text.trim().into(),
     }
@@ -209,12 +219,14 @@ mod tests {
     fn a_table_can_be_read_as_text() {
         let services = table(
             &[("id", "UUID"), ("day", "DATE"), ("paid_in_kr", "NUMERIC"), ("note", "TEXT")],
-            &[&["7", "2026-12-04", "1250.00", "A | b\nc"], &["8", "2025-12-01", "null", "null"]],
+            &[&["7", "2026-12-04", "12500.00", "A | b\nc"], &["8", "2025-12-01", "null", "null"]],
         );
-        let text = "| Day | Paid in kr | Note |\n|---|---:|---|\n| 4 Dec 2026 | 1250.00 | A \\| b c |\n| 1 Dec 2025 |  |  |";
+        let text = "| Day | Paid in kr | Note |\n|---|---:|---|\n| 4 Dec 2026 | 12\u{a0}500 | A \\| b c |\n| 1 Dec 2025 |  |  |";
         assert_eq!(as_markdown(&services), text);
-        assert_eq!(in_words(&services), "4 December 2026 1250.00 A | b\nc, 1 December 2025");
+        assert_eq!(in_words(&services), "4 December 2026 12\u{a0}500 A | b\nc, 1 December 2025");
         assert_eq!(as_markdown(&table(&[("day", "DATE")], &[])), "No rows yet. Columns: Day");
+        let costs = table(&[("cost", "NUMERIC")], &[&["80.00"], &["9.50"]]);
+        assert_eq!(in_words(&costs), "80.00, 9.50");
         assert_eq!(in_words(&table(&[("max", "DATE")], &[&["null"]])), "–");
     }
 }

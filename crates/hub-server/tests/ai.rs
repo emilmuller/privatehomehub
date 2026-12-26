@@ -58,7 +58,7 @@ use hub_client::{
         projects::{NewProject, ProjectChange},
         screens::{Act, Doing, Item, Look, Part, Screen, Subject, Touch},
         search::{Find, Found},
-        wiki::{AppliesTo, NewInstruction, NewWikiMemo, Topic},
+        wiki::{AppliesTo, NewInstruction, NewWikiMemo, SaveWikiPage, Topic},
     },
 };
 use hub_pretend_mail::{PretendMail, Skills};
@@ -1575,6 +1575,105 @@ async fn what_somebody_asks_for_becomes_an_instruction() {
     // If they take it back, the instruction goes as well.
     emil.forget_wiki_memo(Audience::Private, page.sources[0].id).await.unwrap();
     assert!(all().await.is_none());
+    hub.running.stop().await.unwrap();
+}
+
+/// The assistant makes the tables, a page shows what is in them, and neither can break the other.
+#[tokio::test]
+async fn a_page_shows_a_table_live() {
+    const BLOCK: &str = "```live\nselect day, work, cost from boiler_services order by day desc\n```";
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    // What comes after the database is the statement.
+    let model = model(&emil, 100_000, |seen| match seen.last().split_once("Run in ") {
+        Some((_, run)) if !seen.last_is_result() => {
+            let (database, statement) = run.split_once(": ").unwrap();
+            let statement = statement.lines().next().unwrap();
+            let input = json!({ "database": database, "summary": "Change", "statements": [statement] });
+            call("change_data", input)
+        }
+        _ => say("Done."),
+    });
+    model.await;
+    let ai = emil.ai();
+    let run = async |words: &str| {
+        let id = new_chat(&ai).await;
+        ai.say(id, words).await.unwrap();
+        results(&until_idle(&ai, id).await).pop().unwrap()
+    };
+    for statement in [
+        "Run in home: create table boiler_services (day date primary key, work text not null, cost numeric(10, 2))",
+        "Run in home: insert into boiler_services values ('2025-10-21', 'Service', 2190), ('2026-10-14', 'Service', 2290)",
+        "Run in private: create table presents (name text primary key, cost numeric(10, 2))",
+        "Run in private: insert into presents values ('Skis', 3490)",
+    ] {
+        let (output, failed) = run(statement).await;
+        assert!(!failed, "{output}");
+    }
+
+    let page = |of: Audience, name: &str, text: &str| SaveWikiPage {
+        of,
+        id: None,
+        folder: "House".into(),
+        name: name.into(),
+        about: String::new(),
+        always: false,
+        applies_to: None,
+        private: of == Audience::Private,
+        text: text.into(),
+        version: 0,
+        shown: vec![],
+        sources: vec![],
+    };
+    let text = format!("Last serviced on `= max(day) from boiler_services`.\n\n{BLOCK}");
+    let boiler = emil.save_wiki_page(&page(Audience::Home, "Boiler", &text)).await.unwrap().page;
+    let seen = anna.wiki_page(Audience::Home, boiler.card.id).await.unwrap();
+    assert_eq!(seen.in_words(&seen.lines[0].text), "Last serviced on 14 October 2026.");
+    let look = |who: Session, of: Audience, page: Uuid, line: u32| async move {
+        who.wiki_data(of, page, line, &Touch::default()).await
+    };
+    let block = seen.lines[1].number;
+    let table = look(anna.clone(), Audience::Home, boiler.card.id, block).await.unwrap();
+    let [Part::Table { columns, rows }] = &table.parts[..] else { panic!("{table:?}") };
+    assert_eq!(columns.iter().map(|column| column.title.as_str()).collect::<Vec<_>>(), ["Day", "Work", "Cost"]);
+    assert_eq!(
+        rows[0].cells.iter().map(|cell| cell.0.as_str()).collect::<Vec<_>>(),
+        ["14 Oct 2026", "Service", "2290"]
+    );
+    let as_text = anna.wiki_page_as_text(Audience::Home, boiler.card.id).await.unwrap();
+    assert!(as_text.lines[1].text.starts_with("| Day | Work | Cost |"), "{}", as_text.lines[1].text);
+
+    // It is as it is now.
+    run("Run in home: insert into boiler_services values ('2026-12-20', 'New valve', 640.5)").await;
+    let table = look(anna.clone(), Audience::Home, boiler.card.id, block).await.unwrap();
+    assert!(matches!(&table.parts[..], [Part::Table { rows, .. }] if rows.len() == 3), "{table:?}");
+    let seen = anna.wiki_page(Audience::Home, boiler.card.id).await.unwrap();
+    assert_eq!(seen.in_words(&seen.lines[0].text), "Last serviced on 20 December 2026.");
+
+    // Whatever the page needs stays.
+    let (output, failed) = run("Run in home: alter table boiler_services rename cost to price").await;
+    assert!(failed && output.contains("the page “Boiler” of the wiki shows this data"), "{output}");
+    let (output, failed) = run("Run in home: alter table boiler_services add note text").await;
+    assert!(!failed, "{output}");
+    for broken in ["`= max(price) from boiler_services`", "```live line\nselect day, work from boiler_services\n```"] {
+        assert!(emil.save_wiki_page(&page(Audience::Home, "Oven", broken)).await.is_err(), "{broken}");
+    }
+
+    // A page for one person reads what is theirs and what everyone sees. A page for everyone reads only that.
+    let presents = "`= sum(cost) from presents`\n\n```live list\nselect name, cost from presents\n```\n\n".to_owned();
+    assert!(emil.save_wiki_page(&page(Audience::Home, "Presents", &presents)).await.is_err());
+    let presents = emil.save_wiki_page(&page(Audience::Private, "Presents", &(presents + BLOCK))).await.unwrap().page;
+    assert_eq!(presents.in_words(&presents.lines[0].text), "3490");
+    for line in &presents.lines[1..] {
+        let shown = look(emil.clone(), Audience::Private, presents.card.id, line.number).await.unwrap();
+        assert_eq!(shown.parts.len(), 1);
+        for of in [Audience::Private, Audience::Home] {
+            let error = look(anna.clone(), of, presents.card.id, line.number).await.unwrap_err();
+            assert!(error.is_not_found(), "{error}");
+        }
+    }
+    let error = emil.show_to(homes::WIKI, &presents.card.id.to_string(), Audience::Home).await.unwrap_err();
+    assert!(error.to_string().contains("these people can't see"), "{error}");
     hub.running.stop().await.unwrap();
 }
 

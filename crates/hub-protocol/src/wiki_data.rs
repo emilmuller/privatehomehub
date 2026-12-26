@@ -176,13 +176,19 @@ mod tests {
         let block = |line| LiveBlock::read(line).map(|block| (block.shows, block.code, block.is_query()));
         assert_eq!(block("```live\nselect 1\n```"), Some((Shows::Table, "select 1", true)));
         assert_eq!(block("``` Live  bar \n\nwith a as (select 1)\n\nselect * from a\n```  ").unwrap().0, Shows::Bar);
-        assert_eq!(block("~~~~live list\n-- all\nSELECT '~~~'\n~~~~"), Some((Shows::List, "-- all\nSELECT '~~~'", true)));
+        assert_eq!(
+            block("~~~~live list\n-- all\nSELECT '~~~'\n~~~~"),
+            Some((Shows::List, "-- all\nSELECT '~~~'", true))
+        );
         let program = "const view = () => table(['a'], sql`select a from b`)";
-        assert_eq!(block(&format!("```live\n{program}\n```")), Some((Shows::Table, program, false)));
+        let written = format!("```live\n{program}\n```");
+        assert_eq!(block(&written), Some((Shows::Table, program, false)));
         // Nobody has written its end yet.
         assert_eq!(block("```live\nselect 1"), Some((Shows::Table, "select 1", true)));
         assert_eq!(block("```live"), Some((Shows::Table, "", false)));
-        for other in ["```sql\nselect 1\n```", "```\nlive\n```", "live", "```lively\n1\n```", "`live` and ```live```", ""] {
+        for other in
+            ["```sql\nselect 1\n```", "```\nlive\n```", "live", "```lively\n1\n```", "`live` and ```live```", ""]
+        {
             assert_eq!(block(other), None, "{other}");
         }
         for code in ["select 1", "text`\n```\n`"] {

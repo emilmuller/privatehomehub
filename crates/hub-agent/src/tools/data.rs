@@ -646,9 +646,9 @@ async fn on_pages(work: &Work, place: Audience) -> Vec<OnPage> {
         Some(block) => vec![Asked::from(block)],
         None => live_values(line).into_iter().map(|(_, asks)| Asked::value(asks)).collect(),
     };
-    let all = found.into_iter().flat_map(|one| {
-        asked(&one.line).into_iter().map(move |asked| OnPage { page: one.page.clone(), asked })
-    });
+    let all = found
+        .into_iter()
+        .flat_map(|one| asked(&one.line).into_iter().map(move |asked| OnPage { page: one.page.clone(), asked }));
     all.collect()
 }
 

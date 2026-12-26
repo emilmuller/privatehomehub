@@ -5,7 +5,10 @@ use std::{collections::HashMap, ops::Range};
 use hub_search::Folded;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::{page::PageRow, text::{heading, is_code}};
+use crate::{
+    page::PageRow,
+    text::{heading, is_code},
+};
 
 /// Shorter names are too often something else.
 const SHORTEST: usize = 3;
@@ -243,7 +246,7 @@ mod tests {
             let wanted: Vec<(String, &str)> = wanted.iter().map(|(words, page)| ((*words).into(), *page)).collect();
             assert_eq!(found(line), wanted, "{line}");
         }
-        let lines = names.in_lines(["```", "Emma", "```", "Emma"]);
-        assert_eq!(lines.iter().map(Vec::len).collect::<Vec<_>>(), [0, 0, 0, 1]);
+        let lines = names.in_lines(["```\nEmma\n```", "Emma"]);
+        assert_eq!(lines.iter().map(Vec::len).collect::<Vec<_>>(), [0, 1]);
     }
 }

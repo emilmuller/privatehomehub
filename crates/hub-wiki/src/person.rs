@@ -68,7 +68,8 @@ impl Wiki {
         .map(|line| line.text)
         .collect();
         // What was there before stays, also if it has stopped working since.
-        let new: Vec<&str> = after.iter().map(|line| line.text.as_str()).filter(|line| !shown.contains(*line)).collect();
+        let new: Vec<&str> =
+            after.iter().map(|line| line.text.as_str()).filter(|line| !shown.contains(*line)).collect();
         self.can_show(&new, true).await?;
         let cover = Cover::new(&change.folder, &change.name).with(change.always, change.applies_to.as_ref());
         let (base, draft) = match change.id {

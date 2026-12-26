@@ -8,11 +8,11 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, ScrollAnchor,
-    ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
+    ScrollHandle, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    Account, Loaded, ToShare, can_undo, every_minute, failure, on_any_change, on_change, online, seen_by, seen_by_icon, share,
-    words::ago,
+    Account, Loaded, ToShare, can_undo, every_minute, failure, on_any_change, on_change, online, seen_by, seen_by_icon,
+    share, words::ago,
 };
 use hub_client::{
     Error, Session,
@@ -149,11 +149,9 @@ impl Reading {
     pub fn new(of: Audience, id: Uuid, is_main: bool, scroll: &ScrollHandle, cx: &mut Context<Self>) -> Self {
         on_change(cx, &["wiki", "files", "mail", "entities"], |this, cx| this.load(cx));
         // A value between the words can come from any table. The blocks of data look after themselves.
-        on_any_change(cx, |this: &mut Self, cx| {
-            match this.laid.ready() {
-                Some(laid) if !laid.page.values.is_empty() => this.fetch(cx),
-                _ => Task::ready(()),
-            }
+        on_any_change(cx, |this: &mut Self, cx| match this.laid.ready() {
+            Some(laid) if !laid.page.values.is_empty() => this.fetch(cx),
+            _ => Task::ready(()),
         });
         every_minute(cx);
         let mut this = Self {
@@ -177,6 +175,9 @@ impl Reading {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         self.fetch(cx).detach();
+        if self.history.is_some() {
+            self.load_history(cx);
+        }
     }
 
     fn fetch(&mut self, cx: &mut Context<Self>) -> Task<()> {
@@ -204,9 +205,6 @@ impl Reading {
                 None => {}
             });
         })
-        if self.history.is_some() {
-            self.load_history(cx);
-        }
     }
 
     fn arrived(&mut self, answer: Result<WikiPage, Error>, cx: &mut Context<Self>) {
@@ -393,7 +391,7 @@ impl Reading {
                 .default_value(words)
         });
         text.update(cx, |text, cx| text.focus(window, cx));
-        let typing = cx.subscribe(&text, |this, _, event, cx| match event {
+        let typing = cx.subscribe(&text, move |this, _, event, cx| match event {
             InputEvent::PressEnter { shift: false, .. } if !is_code => this.write_done(cx),
             _ => cx.notify(),
         });
@@ -492,7 +490,6 @@ impl Reading {
     }
 
     fn text(&self, laid: &Laid, block: &Block, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         if let Some(data) = block.data.as_ref().and_then(|data| laid.data.get(data)) {
             let sources = Some(self.words(laid, block, cx)).filter(|_| !block.markdown.trim().is_empty());
             return div().py(px(4.)).child(data.clone()).children(sources).into_any_element();
