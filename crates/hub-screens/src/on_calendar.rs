@@ -106,7 +106,8 @@ fn about(screen: Screen, plans: bool) -> ProviderAbout {
         icon: icon.unwrap_or_default(),
         options: vec![],
         offer: Some(screen.audience),
-        to_add: plans.then(|| json!(Doing { action: "plan".into(), with: Map::new(), values: Map::new(), of: None, at: None })),
+        to_add: plans
+            .then(|| json!(Doing { action: "plan".into(), with: Map::new(), values: Map::new(), of: None, at: None })),
     }
 }
 

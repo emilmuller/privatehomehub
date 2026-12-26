@@ -268,14 +268,16 @@ const DAYS = [
     field("repeat", "", { kind: "repeat", optional: true, after_done: true }),
 ];
 
-function row_for(i, all, { with_list = false, with_last = false }) {
+function row_for(i, all, { with_list = false, with_last = false } = {}) {
     const on = all.find(l => l.id === i.list), others = all.filter(l => is_plain(l) && l.place === i.place);
     const family = people(i.place), doer = doer_at(i.place);
     const mine = [i.who, ...(i.who ? [] : for_whom(i))].includes(doer), several = !i.done && for_whom(i).length > 1;
+    // Among those of the family, what is only on a private list is for whoever sees it.
+    const alone = with_list && is_everything && i.place === own ? me?.name : undefined;
     return {
-        title: i.name, person: i.person, people: several && !i.person ? named(i) : [],
+        title: i.name, person: i.person || alone, people: several && !i.person ? named(i) : [],
         text: [
-            with_list && on.name, with_list && i.place !== own && i.place.name, i.repeat && repeat_text(i.repeat, i.first_due || i.due || today),
+            with_list && on.name, with_list && is_everything && i.place.name, i.repeat && repeat_text(i.repeat, i.first_due || i.due || today),
             several && i.repeat && `${first_names(i)} take turns`,
             with_last && i.last && `Last done ${in_a_sentence(day(i.last))}`,
         ].filter(Boolean).join(" · "),

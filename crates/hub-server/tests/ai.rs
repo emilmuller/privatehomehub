@@ -5095,7 +5095,8 @@ async fn it_opens_photos_and_files_wherever_they_are() {
     // How many pictures the model got last.
     let pictures = || {
         let seen = model.seen.lock().unwrap();
-        let last = seen.iter().rfind(|seen| Seen((*seen).clone()).last_is_result() || seen.to_string().contains("above"));
+        let last =
+            seen.iter().rfind(|seen| Seen((*seen).clone()).last_is_result() || seen.to_string().contains("above"));
         last.map_or(0, |seen| seen.to_string().matches("data:image/jpeg").count())
     };
     let photo = include_bytes!("../../hub-eval/photos/rome.jpg");
@@ -6705,7 +6706,8 @@ async fn what_an_email_asks_for_is_a_task_until_it_is_settled_anywhere() {
     shows(plants, Some(("Water the plants", false))).await;
     let is_told = {
         let seen = model.seen.lock().unwrap();
-        let about_plants = seen.iter().map(Value::to_string).filter(|seen| seen.contains("The conversation \\\"Plants"));
+        let about_plants =
+            seen.iter().map(Value::to_string).filter(|seen| seen.contains("The conversation \\\"Plants"));
         about_plants.into_iter().any(|seen| seen.contains("Leave out what is like them: Claim the discount"))
     };
     assert!(is_told);

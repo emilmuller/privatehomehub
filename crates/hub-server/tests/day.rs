@@ -24,7 +24,7 @@ use hub_client::{
     },
 };
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 

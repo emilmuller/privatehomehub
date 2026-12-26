@@ -1436,11 +1436,8 @@ mod tests {
         let planned = |takes: &str| {
             let code = format!("const view = () => []; const actions = {{ plan({takes}) {{ return 'Added' }} }};");
             let values = json!({ "title": "Bins", "repeat": { "type": "rule", "rule": "FREQ=WEEKLY" } });
-            let doing = Doing {
-                action: "plan".into(),
-                values: values.as_object().cloned().unwrap(),
-                ..Doing::default()
-            };
+            let doing =
+                Doing { action: "plan".into(), values: values.as_object().cloned().unwrap(), ..Doing::default() };
             let task = Task::Try(vec![Attempt { doing, on: None }]);
             let seen = alone(&code, "{}", &task).unwrap();
             seen.looks[1]["say"].clone()

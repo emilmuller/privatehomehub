@@ -393,8 +393,7 @@ impl Guest {
     }
 
     fn item(&self, item: Item) -> Item {
-        let mut tags: Vec<Tag> =
-            item.tags.into_iter().map(|tag| Tag { press: self.press(tag.press), ..tag }).collect();
+        let mut tags: Vec<Tag> = item.tags.into_iter().map(|tag| Tag { press: self.press(tag.press), ..tag }).collect();
         // Somebody here can have the same name, and this is not their portrait.
         tags.extend(item.person.into_iter().chain(item.people).map(|text| Tag {
             text,

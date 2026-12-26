@@ -348,8 +348,7 @@ async fn whatever_is_shared_can_change_who_sees_it() {
 
 /// Runs what a page or a person does on it.
 async fn act(session: &Session, screen: Uuid, action: &str, with: serde_json::Value) -> Look {
-    let doing =
-        Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), ..Doing::default() };
+    let doing = Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), ..Doing::default() };
     session.screen(screen, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap()
 }
 

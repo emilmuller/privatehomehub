@@ -117,7 +117,8 @@ impl ScreenPage {
         if all.len() <= SIDE_BY_SIDE {
             return toolbar.right(Segmented::of("whose", names.collect(), now, pick));
         }
-        let options: Vec<_> = names.zip(all.iter().map(sign)).map(|(name, icon)| Picked::from(name).icon(icon)).collect();
+        let options: Vec<_> =
+            names.zip(all.iter().map(sign)).map(|(name, icon)| Picked::from(name).icon(icon)).collect();
         let button = Button::new("whose", name(&all[now])).icon(sign(&all[now]));
         toolbar.right(menu("whose-menu", button, Anchor::TopRight, options, pick))
     }

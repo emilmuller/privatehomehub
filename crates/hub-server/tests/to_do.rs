@@ -17,8 +17,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 async fn act(session: &Session, screen: Uuid, state: &Map<String, Value>, action: &str, with: Value) -> Look {
-    let doing =
-        Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), ..Doing::default() };
+    let doing = Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), ..Doing::default() };
     session.screen(screen, &Touch { state: state.clone(), act: Some(doing), ..Touch::default() }).await.unwrap()
 }
 
@@ -158,10 +157,16 @@ async fn each_trip_has_a_list() {
         below(look, over).iter().map(line).collect()
     };
     let all = with_whom(&look(&anna, hers).await, "Packing");
-    assert!(all.len() == 4 && all.iter().any(|line| line.starts_with("Skiing") && line.ends_with("Private")), "{all:?}");
+    assert!(
+        all.len() == 4 && all.iter().any(|line| line.starts_with("Skiing") && line.ends_with("Private")),
+        "{all:?}"
+    );
     let own_lists = look(&emil, his).await;
     let lists = ["Tasks: Private", "Chores: Everyone at home", "Shopping: Everyone at home"];
-    assert_eq!((with_whom(&own_lists, "Lists"), below(&own_lists, "Packing").len()), (lists.map(String::from).into(), 3));
+    assert_eq!(
+        (with_whom(&own_lists, "Lists"), below(&own_lists, "Packing").len()),
+        (lists.map(String::from).into(), 3)
+    );
     assert!(emil.screen(hers, &Touch::default()).await.is_err(), "nobody else gets there");
     let seen = act(&emil, screen, &own, "add", add("Umbrella", None)).await;
     assert!(!format!("{seen:?}").contains("present"));

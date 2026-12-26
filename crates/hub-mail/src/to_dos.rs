@@ -92,10 +92,12 @@ pub async fn write_down(tx: &mut PgConnection, thread: Uuid, now: &Now, due: Opt
         .bind(thread)
         .bind(text)
         .bind(due),
-        Now::Changed(text) => sqlx::query("update threads set to_do = $2, due = $3, is_reply = to_answer where id = $1")
-            .bind(thread)
-            .bind(text)
-            .bind(due),
+        Now::Changed(text) => {
+            sqlx::query("update threads set to_do = $2, due = $3, is_reply = to_answer where id = $1")
+                .bind(thread)
+                .bind(text)
+                .bind(due)
+        }
         Now::Settled => sqlx::query("update threads set done_at = now() where id = $1").bind(thread),
     };
     query.execute(tx).await?;
@@ -154,7 +156,9 @@ impl Store {
         Ok(match before {
             None => String::new(),
             Some((text, _, true, _)) => format!("The person has done this already: {text}\n"),
-            Some((text, _, _, true)) => format!("The person took this off their list, so it is nothing to do: {text}\n"),
+            Some((text, _, _, true)) => {
+                format!("The person took this off their list, so it is nothing to do: {text}\n")
+            }
             Some((text, due, ..)) => {
                 let due = due.map(|due| format!(", by {}", due.to_jiff())).unwrap_or_default();
                 format!("On their to-do list because of this conversation: {text}{due}\n")
@@ -415,8 +419,16 @@ mod tests {
         assert_eq!(now(before(false, false), Some("Pay 20 kr")), Now::Changed("Pay 20 kr".into()));
         assert_eq!(now(before(false, false), None), Now::Settled, "they wrote that it is paid");
         assert_eq!(now(before(true, false), None), Now::Same);
-        assert_eq!(now(before(true, false), Some("Pay the bill")), Now::New("Pay the bill".into()), "there is another one");
-        assert_eq!(now(before(false, true), Some("pay the bill.")), Now::Same, "the person said that it is nothing to do");
+        assert_eq!(
+            now(before(true, false), Some("Pay the bill")),
+            Now::New("Pay the bill".into()),
+            "there is another one"
+        );
+        assert_eq!(
+            now(before(false, true), Some("pay the bill.")),
+            Now::Same,
+            "the person said that it is nothing to do"
+        );
         assert_eq!(now(before(false, true), Some("Send the form")), Now::New("Send the form".into()));
         let asked = Now::new(Some(&before(false, false)), None, true);
         assert_eq!(asked, Now::Same, "nothing has come since");

@@ -33,7 +33,7 @@ use hub_client::{
     protocol::{
         contacts::{CONTACTS, KNOWN},
         mail::{
-            AnswerInvitation, Begins, Change, Draft, DraftState, FolderRole, Invitation, InvitationState, Mail,
+            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail,
             MailAccess, NewDraft, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
         },
         notices::{Thing, ThingKind},
@@ -866,10 +866,11 @@ impl Reading {
             .child(Tick::new("done", format!("Mark “{}” as done", to_do.text), is_done).on_change(tick))
             .child(words);
         let about = words::about_to_do(to_do, &HomeAssistant::begins(cx), ZonedDateTime::now().date());
-        let list = to_do.task.map(|_| Link::new("to-dos", "Open To-do", |_, _, cx| go_to_screen_called("To-do".into(), cx)));
+        let list =
+            to_do.task.map(|_| Link::new("to-dos", "Open To-do", |_, _, cx| go_to_screen_called("To-do".into(), cx)));
         let wrong = (!is_done).then(|| {
             let wrong = cx.listener(|_, _, _, cx| cx.emit(Wants::Change(Change::NoToDo(true))));
-            Link::new("no-to-do", "Not a to-do", wrong)
+            Link::new("no-to-do", "Not a task", wrong)
         });
         let about = div()
             // Below the words, which are beside the box.

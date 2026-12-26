@@ -262,17 +262,13 @@ pub struct There<'a> {
 /// Goes through what a private program shows and wants to do where others see it, such as ticking off something on the list
 /// of the family. What it hands over is either from there or something that somebody types, or it asks first. The error says
 /// what does not work.
-pub fn ask_before_telling(
-    shown: &mut Value,
-    there: &HashMap<Audience, There<'_>>,
-    viewer: &str,
-) -> Result<(), String> {
+pub fn ask_before_telling(shown: &mut Value, there: &HashMap<Audience, There<'_>>, viewer: &str) -> Result<(), String> {
     let all = match shown {
         Value::Array(all) => return all.iter_mut().try_for_each(|one| ask_before_telling(one, there, viewer)),
         Value::Object(all) => all,
         _ => return Ok(()),
     };
-    let chosen: Vec<Value> = all.get("fields").map(|fields| places_in(fields)).unwrap_or_default();
+    let chosen: Vec<Value> = all.get("fields").map(places_in).unwrap_or_default();
     for (name, one) in all.iter_mut() {
         if name != "run" {
             ask_before_telling(one, there, viewer)?;
@@ -401,7 +397,8 @@ mod tests {
         let there = HashMap::from([(Audience::Home, There { code: "kind === 'shopping'", texts: &texts })]);
         let after = |mut shown: Value| ask_before_telling(&mut shown, &there, "me").map(|()| shown);
         let run = |with: Value, at: &str| json!([{ "check": { "run": { "action": "add", "with": with, "at": at } } }]);
-        let asks = |shown: Value| after(shown).unwrap()[0]["check"]["run"]["shares"]["what"].as_str().map(str::to_owned);
+        let asks =
+            |shown: Value| after(shown).unwrap()[0]["check"]["run"]["shares"]["what"].as_str().map(str::to_owned);
 
         let known = json!({ "id": "chore", "done": true, "was": { "due": "2026-12-24", "size": 3 }, "who": "me", "kind": "shopping" });
         assert_eq!(asks(run(known, "home")), None);
