@@ -27,6 +27,11 @@ public static class Win {
   public static void Glide(int x, int y, int tox, int toy, int steps) { for (int i = 1; i <= steps; i++) { SetCursorPos(x + (tox - x) * i / steps, y + (toy - y) * i / steps); Thread.Sleep(16); } }
   public static void Wheel(int d) { mouse_event(0x800, 0, 0, d, IntPtr.Zero); }
   public static void Keys(params int[] ks) { foreach (int k in ks) keybd_event((byte)k, 0, 0, IntPtr.Zero); Thread.Sleep(50); Array.Reverse(ks); foreach (int k in ks) keybd_event((byte)k, 0, 2, IntPtr.Zero); }
+  public static int[] Rect(string title) { int[] found = null;
+    EnumWindows((h, l) => { if (found != null || !IsWindowVisible(h)) return true;
+      var t = new StringBuilder(200); GetWindowText(h, t, 200); if (t.ToString() != title) return true;
+      R r; GetWindowRect(h, out r); found = new[] { r.l, r.t, r.r - r.l, r.b - r.t }; return true; }, IntPtr.Zero);
+    return found; }
   public static string List() {
     var all = new StringBuilder(); var front = GetForegroundWindow();
     EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true;
@@ -47,3 +52,6 @@ function Shot($name, $quality = 82) {
   $b.Save("$PWD\look\$out\$name.jpg", $e, $p); $g.Dispose(); $b.Dispose()
 }
 function Wait($s) { Start-Sleep -Milliseconds ([int]($s * 1000)) }
+# The middle of a window with this title.
+function Middle($title) { $r = [Win]::Rect($title); if (!$r) { "no window $title"; return }; ,@([int]($r[0] + $r[2] / 2), [int]($r[1] + $r[3] / 2)) }
+function Names($what) { "--- $what"; [Win]::List() -split "`n" | % { if ($_ -match '^\s*(\S+)\s+(\d+) (\S+) at (\S+) .*\[(.*?)\] (.*)$') { "$($matches[2]) $($matches[3]) at $($matches[4]) [$($matches[5])] $($matches[6])" } } }
