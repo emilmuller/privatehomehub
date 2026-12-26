@@ -118,8 +118,7 @@ impl Assistant {
     pub(crate) fn load(&mut self, cx: &mut Context<Self>) {
         self.load_news(cx);
         let ai = Account::session(cx).ai();
-        let status = ai.clone();
-        Loaded::fetch(cx, |this: &mut Self| &mut this.status, async move { status.status().await });
+        self.load_status(cx);
         let answer = online(cx, async move { ai.conversations().await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -137,6 +136,11 @@ impl Assistant {
             })
         })
         .detach();
+    }
+
+    fn load_status(&self, cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        Loaded::fetch(cx, |this: &mut Self| &mut this.status, async move { ai.status().await });
     }
 
     fn load_projects(&self, cx: &mut Context<Self>) {
@@ -166,7 +170,9 @@ impl Assistant {
                 if let Loaded::Ready(status) = &mut self.status {
                     status.model = model.clone().or(status.models.first().map(|first| first.name.clone()));
                 }
-                return cx.notify();
+                cx.notify();
+                // Another one may run somewhere else.
+                return self.load_status(cx);
             }
             AiEvent::ProjectsChanged => return self.load_projects(cx),
             AiEvent::ComputersChanged => return self.load_computers(cx),
@@ -196,16 +202,22 @@ impl Assistant {
 
     /// Puts a conversation where it belongs by its time.
     pub(crate) fn put(&mut self, conversation: Conversation, cx: &mut Context<Self>) {
-        let is_seen = self.is_seen(InView::Chat(conversation.id), cx);
+        let about = conversation.id;
+        let is_seen = self.is_seen(InView::Chat(about), cx);
         let Loaded::Ready(all) = &mut self.conversations else { return };
         let before = all.iter().position(|other| other.id == conversation.id).map(|at| all.remove(at).state);
-        let is_done = before == Some(ConversationState::Working)
-            && matches!(conversation.state, ConversationState::Idle | ConversationState::Failed);
-        if is_done && !is_seen && conversation.kind == ConversationKind::Chat {
+        let is_news = before == Some(ConversationState::Working)
+            && conversation.state != ConversationState::Working
+            && !is_seen
+            && conversation.kind == ConversationKind::Chat;
+        if is_news && conversation.state != ConversationState::Waiting {
             self.unseen.insert(conversation.id);
         }
         let place = all.partition_point(|other| other.updated_at > conversation.updated_at);
         all.insert(place, conversation);
+        if let Some(chat) = self.looked_at.filter(|id| is_news && *id == about) {
+            self.nudge_about_chat(chat, cx);
+        }
         cx.notify();
     }
 

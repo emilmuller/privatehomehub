@@ -1,5 +1,6 @@
 //! The Private Home Hub server as a library, so that tests can run a complete one.
 
+mod access;
 mod across;
 mod addresses;
 mod app;

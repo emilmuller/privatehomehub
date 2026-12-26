@@ -1,6 +1,7 @@
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt, stream};
 use hub_blobs::BlobId;
+use hub_index::Touch;
 use hub_protocol::{Destination, File, FileKind, NewUpload, Replaces, UploadState};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, types::Json};
@@ -380,6 +381,7 @@ impl Files {
         if blob != stored.id {
             self.0.store.delete(&stored.id).await?;
         }
+        viewer.touched(item, audience, if instead_of.is_some() { Touch::Changed } else { Touch::Added });
         self.0.new_pictures.notify_one();
         self.home_changed();
         Ok(item)

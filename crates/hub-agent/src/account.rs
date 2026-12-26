@@ -13,6 +13,7 @@ use hub_protocol::{
     ai::{
         AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, Queued,
         computer::{CommandState, RunningCommand},
+        computers::Step,
     },
     changes::CHANGES,
 };
@@ -96,7 +97,7 @@ pub struct Account {
     /// Which steps on websites need a yes, by what was asked about them.
     pub judged_steps: Mutex<HashMap<String, bool>>,
     /// Commands that run on people's computers, with the device they run on.
-    commands: Mutex<Vec<(Uuid, RunningCommand)>>,
+    commands: Mutex<Vec<RunningCommand>>,
     background: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -509,15 +510,15 @@ impl Account {
     }
 
     /// How a command is getting on, for everybody who looks at the conversation.
-    pub fn command(&self, device: Uuid, command: RunningCommand) {
+    pub fn command(&self, command: RunningCommand) {
         let mut commands = lock(&self.commands);
-        commands.retain(|(_, other)| (other.conversation, &other.call) != (command.conversation, &command.call));
+        commands.retain(|other| (other.conversation, &other.call) != (command.conversation, &command.call));
         // What the AI has waited for stands in the result.
         if command.state == CommandState::Running || command.in_background {
-            commands.push((device, command.clone()));
+            commands.push(command.clone());
         }
         if commands.len() > MOST_COMMANDS {
-            let over = commands.iter().position(|(_, command)| command.state != CommandState::Running);
+            let over = commands.iter().position(|command| command.state != CommandState::Running);
             commands.remove(over.unwrap_or(0));
         }
         // Still under the lock, so that nobody gets them in another order.
@@ -525,18 +526,23 @@ impl Account {
     }
 
     pub fn commands(&self, conversation: Uuid) -> Vec<RunningCommand> {
-        let commands = lock(&self.commands);
-        let mine = commands.iter().filter(|(_, command)| command.conversation == conversation);
-        mine.map(|(_, command)| command.clone()).collect()
+        lock(&self.commands).iter().filter(|command| command.conversation == conversation).cloned().collect()
     }
 
-    pub fn commands_on(&self, device: Uuid) -> Vec<RunningCommand> {
-        let commands = lock(&self.commands);
-        commands.iter().filter(|(on, _)| *on == device).map(|(_, command)| command.clone()).collect()
+    /// A computer that was away says which commands still run there. The others ended when nobody could hear it.
+    pub fn commands_that_run(&self, device: Uuid, running: &[Step]) {
+        let is_over = |command: &&RunningCommand| {
+            let is_it = |step: &Step| step.conversation == command.conversation && step.call == command.call;
+            command.device_id == device && command.state == CommandState::Running && !running.iter().any(is_it)
+        };
+        let over: Vec<_> = lock(&self.commands).iter().filter(is_over).cloned().collect();
+        for command in over {
+            self.command(RunningCommand { state: CommandState::Stopped, ..command });
+        }
     }
 
     pub fn forget_commands(&self, conversation: Uuid) {
-        lock(&self.commands).retain(|(_, command)| command.conversation != conversation);
+        lock(&self.commands).retain(|command| command.conversation != conversation);
     }
 }
 
