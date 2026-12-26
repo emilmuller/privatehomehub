@@ -40,6 +40,11 @@ pub fn pulled(cx: &App) -> Option<&ElementId> {
     cx.try_global::<Pulls>()?.held.as_ref().map(|held| &held.edge)
 }
 
+/// Lets go of the edge for whoever pulls it, because what it belongs to goes away. Says how wide that was before.
+pub(crate) fn stop_pulling(cx: &mut App) -> Option<f32> {
+    Some(cx.default_global::<Pulls>().held.take()?.width)
+}
+
 fn wanted(held: &Held, at: Pixels, stands: Edge) -> f32 {
     let gone = (at - held.at).as_f32();
     match stands {

@@ -14,6 +14,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 async-stream.workspace = true
 axum.workspace = true
+base64.workspace = true
 axum-server.workspace = true
 clap.workspace = true
 dirs.workspace = true
@@ -21,6 +22,7 @@ futures.workspace = true
 gethostname.workspace = true
 hub-backup.workspace = true
 hub-blobs.workspace = true
+hub-emoji.workspace = true
 hub-calendar.workspace = true
 hub-accounts.workspace = true
 hub-agent.workspace = true
@@ -94,7 +96,6 @@ rustix.workspace = true
 hub-stamp.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
 url.workspace = true
 zeroize.workspace = true
 blake3.workspace = true

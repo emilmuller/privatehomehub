@@ -233,8 +233,13 @@ async fn whoever_leaves_a_group_sees_nothing_of_it_at_once() {
     let matches = leo.add_calendar(&calendar("Matches", of)).await.unwrap();
     leo.add_event(&event(matches.id, "Final")).await.unwrap();
     let plan = upload(&leo, of, "plan.txt", b"Four four two").await;
-    let spot =
-        NewPlace { name: "Football field".into(), address: "Harbour Park".into(), latitude: 55.7, longitude: 12.6 };
+    let spot = NewPlace {
+        name: "Football field".into(),
+        address: "Harbour Park".into(),
+        latitude: 55.7,
+        longitude: 12.6,
+        icon: None,
+    };
     leo.save_place(&SavePlace { audience: of, place: spot }).await.unwrap();
     assert_eq!(emil.saved_places().await.unwrap().len(), 1);
     assert_eq!(anna.saved_places().await.unwrap().len(), 0);

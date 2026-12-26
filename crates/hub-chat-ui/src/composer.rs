@@ -22,9 +22,10 @@ use hub_client::protocol::{
     ai::{Computer, Content, Freedom, computers::Ask},
 };
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Kind, Picked, StyledText, go_on_with, halo, high, menu,
+    ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, SendButton, Sends, StyledText, go_on_with, halo, high,
+    menu,
     motion::{mix, settle},
-    progress_ring, smooth, well,
+    progress_ring, smooth, writing_bar, writing_field, writing_line, writing_tool,
 };
 
 use uuid::Uuid;
@@ -96,7 +97,7 @@ const LARGEST_FILE: u64 = 16 << 20;
 
 /// Half as high as the field with one line, so that its ends are round.
 const RADIUS: Pixels = px(ROUND);
-pub(crate) const ROUND: f32 = 25.;
+pub(crate) const ROUND: f32 = 18.;
 
 impl Composer {
     /// It gets higher with what somebody writes, up to so many lines.
@@ -534,7 +535,7 @@ impl Composer {
     }
 
     /// What can go along with the words: photos and files, or a folder to work in.
-    fn more_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn more_menu(&self, cx: &mut Context<Self>) -> Menu {
         enum More {
             Files,
             Mention,
@@ -570,7 +571,6 @@ impl Composer {
                 });
             });
         })
-        .into_any_element()
     }
 
     /// Something that goes along, with a button that takes it out again.
@@ -608,6 +608,7 @@ impl Composer {
                         .top(px(4.))
                         .right(px(4.))
                         .bg(gpui_kit::black().opacity(0.6))
+                        .hover(|this| this.bg(gpui_kit::black().opacity(0.8)))
                         .text_color(white()),
                 )
                 .into_any_element(),
@@ -695,50 +696,18 @@ impl Composer {
         .into_any_element()
     }
 
-    fn button(&self, is_empty: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let stops = self.is_working && is_empty;
-        let is_ready = stops || !is_empty;
-        let strength = transition("ready", if is_ready { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let square = transition("stops", if stops { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let name = if stops { "Stop" } else { "Send" };
-        div()
-            .id("send")
-            .role(Role::Button)
-            .aria_label(name)
-            .relative()
-            .flex_none()
-            .size(px(38.))
-            .mx(px(1.))
-            // In the middle of a single line, however large the text is.
-            .my((high(40.) - px(38.)) / 2.)
-            .rounded_full()
-            .bg(style.colors.subtle_hover)
-            .when(is_ready, |this| {
-                this.hover(|this| this.opacity(0.9)).active(|this| this.opacity(0.75)).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        if stops { cx.emit(Said::Stop) } else { this.send(window, cx) }
-                    },
-                ))
-            })
-            .child(div().absolute().inset_0().rounded_full().opacity(strength).bg(style.colors.accent))
-            .child(div().absolute().inset_0().flex().items_center().justify_center().opacity(1. - square).child(
-                Icon::Up.size(px(16.)).text_color(if is_ready {
-                    style.colors.on_accent
-                } else {
-                    style.colors.text_disabled
-                }),
-            ))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(square)
-                    .child(div().size(px(11.)).rounded(px(3.)).bg(style.colors.on_accent)),
-            )
+    fn button(&self, is_empty: bool, there: f32, cx: &mut Context<Self>) -> SendButton {
+        let sends = match is_empty {
+            true if self.is_working => Sends::Stop,
+            true => Sends::Nothing,
+            false => Sends::Message,
+        };
+        let click = cx.listener(
+            move |this, _, window, cx| {
+                if sends == Sends::Stop { cx.emit(Said::Stop) } else { this.send(window, cx) }
+            },
+        );
+        SendButton::new(sends, click).there(there)
     }
 }
 
@@ -802,9 +771,7 @@ impl Render for Composer {
         let style = cx.style();
         let c = &style.colors;
         let is_empty = self.is_empty(cx);
-        let focused = self.text.focus_handle(cx).is_focused(window);
         let bare = transition("bare", if self.is_bare { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let lit = transition("lit", if focused { 1.0_f32 } else { 0. }, quick(), window, cx);
         let hint: SharedString = match (self.is_answering, self.is_working) {
             (true, _) => "Your answer".into(),
             (_, true) => "Send a follow-up".into(),
@@ -859,18 +826,11 @@ impl Render for Composer {
             .py(px(0.))
             .text_reading(&style);
 
-        div()
+        let there = 1. - bare;
+        let field = writing_field(there, cx)
             .id("composer")
-            .relative()
-            .w_full()
-            .max_w(px(WIDEST))
-            .rounded(RADIUS)
             .children(self.light(window, cx))
-            .child(div().absolute().inset_0().opacity(1. - bare).child(well(RADIUS, lit)))
-            .flex()
-            .flex_col()
             .gap(px(10.))
-            .p(px(5.))
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
             .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))
@@ -902,13 +862,7 @@ impl Render for Composer {
                     .children(saved)
             })))
             .child(smooth("trouble").in_gap(px(10.)).children(trouble))
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .child(div().flex().items_center().h(high(40.)).pl(px(2.)).text_color(c.text_secondary).child(more))
-                    .child(div().flex_1().min_w_0().child(text))
-                    .child(self.button(is_empty, window, cx)),
-            )
+            .child(writing_line(text, &style).px(px(14.)));
+        writing_bar(writing_tool(more, there, cx), field, self.button(is_empty, there, cx)).max_w(px(WIDEST))
     }
 }

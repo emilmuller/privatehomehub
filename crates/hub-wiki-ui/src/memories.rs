@@ -19,8 +19,8 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiMemo},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar, in_order,
-    page_column, screen, smooth,
+    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, StyledText, Tone,
+    Toolbar, in_order, page_column, screen, smooth,
 };
 use uuid::Uuid;
 
@@ -351,7 +351,7 @@ impl Render for Memories {
             .size_full()
             .scrolls()
             .track_scroll(&self.scroll)
-            .px(px(28.))
+            .px(PAGE_EDGE)
             .pt(px(18.))
             .pb(px(48.))
             .child(

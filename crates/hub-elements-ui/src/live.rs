@@ -19,7 +19,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Icon, Notice, OnGlass, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
+    ActiveStyle, Asked, Button, Icon, Notice, OnGlass, PAGE_EDGE, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
     motion::Rise, open_dialog, page_column,
 };
 use serde_json::{Map, Value};
@@ -579,8 +579,8 @@ impl Render for Live {
                 .child(
                     div().id("page").size_full().scrolls().track_scroll(&self.scroll).child(
                         page_column()
-                            .max_w(PAGE_WIDTH + px(48.))
-                            .px(px(24.))
+                            .max_w(PAGE_WIDTH + PAGE_EDGE * 2.)
+                            .px(PAGE_EDGE)
                             .pt(px(18.))
                             .pb(px(80.))
                             .children(repair)
