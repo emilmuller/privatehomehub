@@ -389,36 +389,55 @@ impl Details {
         open_menu(at, options, on_pick, window, cx);
     }
 
-    fn folder(&self, computer: Option<&Computer>, cx: &mut Context<Self>) -> Div {
+    /// Where the assistant works, one folder for each computer that it uses.
+    fn folders(&self, project: &Project, cx: &mut Context<Self>) -> Div {
+        let places: Vec<_> = project.computer.iter().chain(&project.also_on).cloned().collect();
+        let there: Vec<_> = places.iter().map(|place| place.device_id).collect();
+        let has_more = hands::computers(cx).0.iter().any(|(id, _)| !there.contains(id));
+        let name = if places.is_empty() { "Choose a folder" } else { "Add a folder on another computer" };
+        let add = has_more.then(|| {
+            Button::icon_only("add-folder", Icon::Add, name).small().on_click(cx.listener(
+                move |this, event: &ClickEvent, window, cx| {
+                    let options = places_to_work(&there, cx).into_iter();
+                    let is_first = there.is_empty();
+                    let deed = |place| if is_first { Deed::Work(place) } else { Deed::AlsoWork(place) };
+                    let options = options.map(|(option, place)| (option, deed(place))).collect();
+                    this.folder_menu(event.position(), options, window, cx);
+                },
+            ))
+        });
+        let part = Self::part(if places.len() > 1 { "Folders" } else { "Folder" }, add, cx);
+        if places.is_empty() {
+            return part
+                .child(Self::quiet("Where the assistant can create and edit files with you, such as a website.", cx));
+        }
+        part.children(places.iter().enumerate().map(|(at, place)| self.folder(at, place, cx)))
+    }
+
+    fn folder(&self, at: usize, computer: &Computer, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
-        let Some(computer) = computer else {
-            let choose =
-                Button::icon_only("choose-folder", Icon::Add, "Choose a folder").small().on_click(cx.listener(
-                    |this, event: &ClickEvent, window, cx| this.folder_menu(event.position(), None, window, cx),
-                ));
-            return Self::part("Folder", Some(choose), cx)
-                .child(Self::quiet("Where the assistant can create and edit files with you, such as a website.", cx));
-        };
         let is_here = hands::is_here(computer, cx);
         let more = {
             let computer = computer.clone();
-            Button::icon_only("folder-menu", Icon::More, "More").small().on_click(cx.listener(
+            Button::icon_only(("folder-menu", at), Icon::More, "More").small().on_click(cx.listener(
                 move |this, event: &ClickEvent, window, cx| {
-                    this.folder_menu(event.position(), Some(computer.clone()), window, cx);
+                    cx.stop_propagation();
+                    let options = Self::deeds(at == 0, &computer, cx);
+                    this.folder_menu(event.position(), options, window, cx);
                 },
             ))
         };
-        let name = SharedString::from(format!("Folder {}", hands::on_which(computer, cx)));
-        let is_off = !hands::is_on(computer.device_id, cx);
-        let (note, is_missing): (SharedString, bool) = match is_here && !is_there(&computer.folder) {
-            true => ("This folder was moved or deleted.".into(), true),
-            false if is_off => (hands::OFF.into(), false),
-            false => (computer.folder.clone().into(), false),
+        let place = hands::name_of(computer, cx);
+        let is_missing = is_here && !is_there(&computer.folder);
+        let note: SharedString = match is_missing {
+            true => "This folder was moved or deleted.".into(),
+            false if !hands::is_on(computer.device_id, cx) => format!("{place}: {}", hands::OFF).into(),
+            false => format!("{place}: {}", computer.folder).into(),
         };
         let folder = PathBuf::from(&computer.folder);
-        let row = div()
-            .id("folder")
+        div()
+            .id(("folder", at))
             .flex()
             .items_center()
             .gap(px(10.))
@@ -447,30 +466,35 @@ impl Details {
                             .text_color(if is_missing { c.critical } else { c.text_tertiary })
                             .child(note),
                     ),
-            );
-        Self::part(name, Some(more), cx).child(row)
+            )
+            .child(div().flex_none().child(more))
     }
 
-    fn folder_menu(&self, at: Point<Pixels>, now: Option<Computer>, window: &mut Window, cx: &mut Context<Self>) {
-        let is_here = now.as_ref().is_some_and(|computer| hands::is_here(computer, cx));
-        let mut options = Vec::new();
+    /// What somebody can do with one of the folders.
+    fn deeds(is_main: bool, computer: &Computer, cx: &App) -> Vec<(Picked, Deed)> {
         let mut deeds = Vec::new();
-        let mut add = |option: Picked, deed: Deed| {
-            options.push(option);
-            deeds.push(deed);
-        };
-        if let Some(computer) = now.as_ref().filter(|_| is_here) {
-            let folder = PathBuf::from(&computer.folder);
-            add(Picked::from("Show in folder").icon(Icon::Folder), Deed::Show(folder));
+        if hands::is_here(computer, cx) {
+            let show = Picked::from("Show in folder").icon(Icon::Folder);
+            deeds.push((show, Deed::Show(PathBuf::from(&computer.folder))));
         }
-        for (option, place) in places_to_work(now.is_none(), cx) {
-            add(option, Deed::Work(place));
-        }
-        if now.is_some() {
-            add(Picked::from("Remove").icon(Icon::Close).note("Keeps the folder and its files").divided(), Deed::Leave);
+        if hands::is_on(computer.device_id, cx) {
+            let place = Where::Existing(computer.device_id);
+            let deed = if is_main { Deed::Work(place) } else { Deed::AlsoWork(place) };
+            deeds.push((Picked::from("Choose another folder").icon(Icon::Folder), deed));
         }
         // Without a folder in it, the work there ends.
-        let none = now.map(|computer| Computer { folder: String::new(), ..computer });
+        let none = Some(Computer { folder: String::new(), ..computer.clone() });
+        let change = match is_main {
+            true => ProjectChange { computer: none, ..Default::default() },
+            false => ProjectChange { also_on: none, ..Default::default() },
+        };
+        let remove = Picked::from("Remove").icon(Icon::Close).note("Keeps the folder and its files");
+        deeds.push((if deeds.is_empty() { remove } else { remove.divided() }, Deed::Change(Box::new(change))));
+        deeds
+    }
+
+    fn folder_menu(&self, at: Point<Pixels>, deeds: Vec<(Picked, Deed)>, window: &mut Window, cx: &mut Context<Self>) {
+        let (options, deeds): (Vec<_>, Vec<_>) = deeds.into_iter().unzip();
         let this = cx.weak_entity();
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| match &deeds[index] {
@@ -478,7 +502,10 @@ impl Details {
                 Deed::Work(place) => {
                     let _ = this.page.update(cx, |page, cx| page.work_in(place.clone(), window, cx));
                 }
-                Deed::Leave => this.change(ProjectChange { computer: none.clone(), ..Default::default() }, cx),
+                Deed::AlsoWork(place) => {
+                    let _ = this.page.update(cx, |page, cx| page.also_work_in(place.clone(), window, cx));
+                }
+                Deed::Change(change) => this.change(change.as_ref().clone(), cx),
             });
         };
         open_menu(at, options, on_pick, window, cx);
@@ -488,7 +515,8 @@ impl Details {
 enum Deed {
     Show(PathBuf),
     Work(Where),
-    Leave,
+    AlsoWork(Where),
+    Change(Box<ProjectChange>),
 }
 
 fn is_file(thing: &ProjectThing) -> bool {
@@ -533,7 +561,7 @@ impl Render for Details {
             .child(self.instructions(&project, cx))
             .child(self.files(cx))
             .children(self.related(cx))
-            .child(self.folder(project.computer.as_ref(), cx));
+            .child(self.folders(&project, cx));
         div()
             .rounded(cx.style().metrics.card_radius)
             .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))

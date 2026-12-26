@@ -7,7 +7,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
@@ -50,6 +50,9 @@ fn key(step: &Step) -> String {
 #[derive(Serialize, Deserialize)]
 struct Kept {
     at: Timestamp,
+    /// Where the files are. Empty for what was kept before this was written down.
+    #[serde(default)]
+    folder: PathBuf,
     files: Vec<KeptFile>,
     #[serde(default)]
     undone: bool,
@@ -142,7 +145,7 @@ impl History {
             let hash = |bytes: Option<&[u8]>| bytes.map(|bytes| put_away(&write, bytes)).transpose();
             let file = KeptFile { path: path.into(), before: hash(before)?, after: hash(after)? };
             now_known(&write, folder, [(path, file.after)])?;
-            add(&write, step, vec![file])?;
+            add(&write, step, folder, vec![file])?;
             write.commit()?;
             Ok(())
         };
@@ -177,7 +180,7 @@ impl History {
                 after: now.after.as_ref().map(|(hash, _)| *hash),
             });
             let write = self.book.begin_write()?;
-            add(&write, step, files.collect())?;
+            add(&write, step, folder, files.collect())?;
             write.commit()?;
             let mut room = LONGEST_DIFFS;
             let shown = differences.into_iter().take(MOST_SHOWN).map(|now| {
@@ -271,6 +274,11 @@ impl History {
     /// Whether these steps have something to undo, and whether that has happened already.
     pub fn is_undone(&self, step: &Step) -> Option<bool> {
         self.kept(step).ok().flatten().map(|kept| kept.undone)
+    }
+
+    /// Whether all of these steps have changed something in this folder.
+    pub fn were_in(&self, folder: &Path, steps: &[Step]) -> bool {
+        steps.iter().all(|step| self.kept(step).ok().flatten().is_some_and(|kept| kept.folder == folder))
     }
 
     fn kept(&self, step: &Step) -> Result<Option<Kept>> {
@@ -430,11 +438,12 @@ fn now_known<'a>(
 }
 
 /// A command in the background can go on changing files after its step.
-fn add(write: &WriteTransaction, step: &Step, files: Vec<KeptFile>) -> Result<()> {
+fn add(write: &WriteTransaction, step: &Step, folder: &Path, files: Vec<KeptFile>) -> Result<()> {
     let mut steps = write.open_table(STEPS)?;
     let key = key(step);
     let old = steps.get(key.as_str())?.map(|kept| serde_json::from_slice::<Kept>(kept.value())).transpose()?;
-    let mut kept = old.unwrap_or(Kept { at: Timestamp::now(), files: Vec::new(), undone: false });
+    let folder = folder.to_owned();
+    let mut kept = old.unwrap_or(Kept { at: Timestamp::now(), folder, files: Vec::new(), undone: false });
     for file in files {
         match kept.files.iter_mut().find(|other| other.path == file.path) {
             Some(other) => other.after = file.after,

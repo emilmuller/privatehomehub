@@ -3473,6 +3473,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
+name = "dta"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7dc1471d5023b6710062b4db0c09b786ac37e5bdba62a350eacd44912bc73bef"
+dependencies = [
+ "encoding_rs",
+]
+
+[[package]]
 name = "dtoa"
 version = "1.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4139,6 +4148,12 @@ checksum = "3b0a5cff589680ff103df1735af675a35ebc6c8cf4e380414febcd1d08c7e26a"
 dependencies = [
  "memoffset",
 ]
+
+[[package]]
+name = "file-format"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "55d9ccda37e95b4f0978a3074b4a9939979103a7256459cfb449c9c84d1adf23"
 
 [[package]]
 name = "file_icon_provider"
@@ -9410,19 +9425,31 @@ name = "hub-reader"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bytes",
  "calamine",
  "cfb",
+ "dta",
  "emf-core",
+ "encoding_rs",
+ "file-format",
+ "flate2",
  "hayro",
  "htmd",
  "hub-media",
  "hub-protocol",
  "hub-vision",
+ "hub-words",
  "image",
  "mail-parser 1.0.6",
+ "parquet",
  "percent-encoding",
+ "quick-xml 0.42.0",
  "resvg",
  "roxmltree",
+ "serde_json",
+ "sevenz-rust2",
+ "symphonia",
+ "tar",
  "thiserror 2.0.21",
  "tokio",
  "zip",
@@ -12173,6 +12200,15 @@ checksum = "5c463f9c428b7fc5ec885dcd39ce4aa61e29111d0e33483f6f98c74e89d8621e"
 dependencies = [
  "lyon_geom",
  "num-traits",
+]
+
+[[package]]
+name = "lz4_flex"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
+dependencies = [
+ "twox-hash",
 ]
 
 [[package]]
@@ -14946,13 +14982,16 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "chrono",
+ "flate2",
  "half",
  "hashbrown 0.17.2",
+ "lz4_flex",
  "num-bigint 0.5.1",
  "num-integer",
  "num-traits",
  "seq-macro",
  "serde_json",
+ "snap",
  "twox-hash",
  "zstd",
 ]
@@ -18193,6 +18232,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "snap"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
 
 [[package]]
 name = "socket-pktinfo"
