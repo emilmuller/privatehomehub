@@ -11,7 +11,7 @@ use hub_app::{Account, Hit, Loaded, could_not_load, go_to, keep_in};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
     ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picture,
-    Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, cheer, fitting_icon, high, list_room, motion::Rise,
+    Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, cheer, fitting_icon, high, list_room, motion::Appears,
     page_width, paper, progress_ring, screen, side, side_heading, side_icon, side_item, side_title, smooth, wide,
     with_list,
 };
@@ -169,7 +169,7 @@ impl HousePage {
         side(LIST, Edge::Left, WIDE, content, cx)
     }
 
-    fn room(&self, room: &Room<'_>, turn: usize, is_alone: bool, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn room(&self, room: &Room<'_>, is_alone: bool, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let owned = room.name.map(str::to_owned);
@@ -268,7 +268,7 @@ impl HousePage {
             .when(!room.tiles.is_empty(), |this| this.child(Tiles::new(key.clone(), of(&room.tiles)).as_wide_as(width)))
             .child(smooth(SharedString::from(format!("{key} unfolds"))).in_gap(px(10.)).children(rest))
             .children(more.map(|more| div().flex().child(more)))
-            .rise(SharedString::from(format!("{key} rises")), turn)
+            .appears(SharedString::from(format!("{key} rises")))
             .into_any_element()
     }
 }
@@ -458,7 +458,7 @@ fn nothing(cx: &App) -> AnyElement {
             let connect = Button::new("connect", "Add devices").primary().large();
             this.child(div().pt(px(12.)).child(connect.on_click(|_, _, cx| go_to(PLUGINS.id, cx))))
         })
-        .rise("nothing", 0)
+        .appears("nothing")
         .into_any_element()
 }
 
@@ -519,11 +519,10 @@ impl HousePage {
         let mut sections: Vec<AnyElement> = Vec::new();
         let mut left = shown.as_slice();
         while let [first, rest @ ..] = left {
-            let turn = sections.len() + 1;
             match rest {
                 [second, others @ ..] if room_for_two && is_small(first) && is_small(second) => {
                     let mut half = |room| {
-                        let room = self.room(room, turn, is_alone, (width - BETWEEN) / 2., cx);
+                        let room = self.room(room, is_alone, (width - BETWEEN) / 2., cx);
                         div().flex_1().min_w_0().child(room)
                     };
                     let (one, other) = (half(first), half(second));
@@ -531,7 +530,7 @@ impl HousePage {
                     left = others;
                 }
                 _ => {
-                    sections.push(self.room(first, turn, is_alone, width, cx));
+                    sections.push(self.room(first, is_alone, width, cx));
                     left = rest;
                 }
             }

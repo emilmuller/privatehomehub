@@ -43,7 +43,7 @@ use hub_client::{
 use hub_papers_ui::Suggestions;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Link, Notice, Peek, Picked, Scrolls, StyledText,
-    Sure, Tick, Tone, high, menu, motion::Rise, progress_ring, pt, smooth,
+    Sure, Tick, Tone, high, menu, motion::Appears, progress_ring, pt, smooth,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -995,7 +995,7 @@ impl Reading {
                 };
                 let _ = this.update(cx, |_, cx| cx.emit(wants));
             };
-            leaving::card(&draft, act, cx).border_t_1().rise("leaving", 0).into_any_element()
+            leaving::card(&draft, act, cx).border_t_1().appears("leaving").into_any_element()
         };
         drafts.into_iter().map(show).collect()
     }
@@ -1213,7 +1213,7 @@ impl Reading {
         );
         match self.at_once.contains(&id) {
             true => mail.into_any_element(),
-            false => mail.rise(id, turn).into_any_element(),
+            false => mail.appears(id).into_any_element(),
         }
     }
 
@@ -1268,7 +1268,7 @@ impl Reading {
                 .border_1()
                 .border_color(c.card_border)
                 .child(answer.clone())
-                .rise("answer", 0)
+                .appears("answer")
                 .into_any_element();
         }
         let is_busy = self.busy == Some(Busy::Answering);

@@ -35,6 +35,7 @@ use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
     ActiveStyle, Button, DetailRows, Icon, Kind, Mood, Notice, Scrolls, Style, StyledText, Tone, dialog_content, high,
+    motion::{Moves as _, ROOM},
     open_beside, paper, smooth,
 };
 use jiff::Timestamp;
@@ -51,7 +52,7 @@ use crate::{
     look,
     made::{in_full, in_short, read_elsewhere, sent_in_full},
     model_input::Of,
-    motion::{FOLDING, appear, quick},
+    motion::{FOLDING, appear},
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     setup::OWN_MODELS,
@@ -880,7 +881,7 @@ impl Transcript {
                 this.child(div().absolute().inset(px(-10.)).rounded(px(18.)).bg(glow))
             })
             .child(content);
-        appear(block, born, px(10.), window, cx).into_any_element()
+        appear(block, born, window, cx).into_any_element()
     }
 
     /// Something of an answer that people can use. It runs on the hub from when it comes into view for the first time.
@@ -1155,7 +1156,7 @@ impl Transcript {
         let openness = transition(
             SharedString::from(format!("turn-{}-{number}", cx.entity_id())),
             if is_open { 1.0_f32 } else { 0. },
-            quick(),
+            ROOM.transition(),
             window,
             cx,
         );
@@ -1244,7 +1245,7 @@ impl Transcript {
         let openness = transition(
             SharedString::from(format!("work-{}-{number}", cx.entity_id())),
             if is_open { 1.0_f32 } else { 0. },
-            quick(),
+            ROOM.transition(),
             window,
             cx,
         );
