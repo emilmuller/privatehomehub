@@ -15,16 +15,16 @@ use std::{
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Global, MouseButton,
+    AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Empty, Entity, FocusHandle, Global, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, ScrollHandle,
     SharedString, Size, Subscription, Task, Window, WindowBounds, WindowId, WindowOptions, canvas, div, point, px,
     size,
 };
 use hub_ui::{
-    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, LIGHTS, OnGlass, Picked, Sign, Style, StyledText,
-    app_window_options, drag_area, forget_window, glass, glides, ground, high, keep_on_top, mark_windows, menu_layer,
-    open_menu, progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face,
-    set_window_icon, show_window_menu, smooth, turns, window_buttons, window_line, window_menu_arrow,
+    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, OnGlass, Picked, Sign, Style, StyledText,
+    app_window_options, forget_window, glass, glides, ground, high, keep_on_top, mark_windows, menu_layer, open_menu,
+    progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title, set_window_face, set_window_icon,
+    show_window_menu, smooth, turns, window_line,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -51,8 +51,8 @@ fn mark() -> Option<SharedString> {
     }
 }
 
-/// How high the row of tabs is.
-const STRIP: Pixels = px(46.);
+/// How high a tab is, at the usual text size.
+const TAB: f32 = 28.;
 /// How many closed tabs and windows can come back.
 const CLOSED: usize = 20;
 
@@ -1015,7 +1015,7 @@ struct Tab {
     focus: Option<FocusHandle>,
 }
 
-/// A window with things in it. With more than one there is a row of tabs, which is the title bar then.
+/// A window with things in it. With more than one there is a row of tabs.
 struct HubWindow {
     tabs: Vec<Tab>,
     active: usize,
@@ -1110,14 +1110,19 @@ impl HubWindow {
         Saved { tabs, active: self.active, place: self.place, on_top: self.on_top }
     }
 
-    /// Whether there is a row of tabs. As on a Mac, a single one needs none.
-    fn has_strip(&self) -> bool {
-        self.tabs.len() > 1
+    /// Has the page draw the tabs as they are now. As on a Mac, a single one isn't shown.
+    fn show_tabs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let draw = move |window: &mut Window, cx: &mut App| {
+            let row = this.update(cx, |this, cx| this.row(window, cx).into_any_element());
+            row.unwrap_or_else(|_| Empty.into_any_element())
+        };
+        set_tabs(self.tabs.len() > 1, draw, window, cx);
     }
 
     /// Tells everybody else what it shows: the pages, which ask how much room they have, and the taskbar.
     fn tell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        set_strip(if self.has_strip() { STRIP } else { px(0.) }, window, cx);
+        self.show_tabs(window, cx);
         let Tab { made, view, .. } = self.shown();
         set_rail(made.rail, window, cx);
         set_arranged(made.how_arranged.and_then(|how| how(view, cx)), window, cx);
@@ -1254,8 +1259,8 @@ impl HubWindow {
             let tab = self.tabs.remove(was);
             self.tabs.insert(at.min(self.tabs.len()), tab);
             self.active = self.tabs.iter().position(|tab| tab.id == active).unwrap_or_default();
+            self.show_tabs(window, cx);
             save_soon(cx);
-            cx.notify();
             return;
         }
         let other = cx.global::<Open>().windows.iter().find(|(window, _)| window.window_id() == from).cloned();
@@ -1357,16 +1362,20 @@ impl HubWindow {
             .flex_1()
             .min_w(least)
             .overflow_hidden()
-            .h(high(30.))
+            .h_full()
             .items_center()
             .justify_center()
             .gap(px(7.))
             .px(px(if has_button { 28. } else { 8. }))
-            .rounded(high(30.) / 2.)
+            .rounded(high(TAB) / 2.)
             .text_caption(&style)
             .map(|this| match is_active {
-                true => this.bg(c.in_front),
-                false => this.text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)),
+                true => this.bg(c.in_front).text_color(c.text).shadow_xs(),
+                false => this.hover(|this| this.bg(c.subtle_hover)),
+            })
+            // A line tells two of them apart, but not from the one in front, which is told by its ground.
+            .when(at > 0 && !is_active && at - 1 != self.active, |this| {
+                this.child(div().absolute().left_0().top(px(7.)).bottom(px(7.)).w(px(1.)).bg(c.divider))
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -1467,61 +1476,47 @@ impl HubWindow {
             )
     }
 
-    /// The row of tabs. It moves the window, like any title bar.
-    fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // What is left beside the buttons, about.
-        let room = window.viewport_size().width - px(300.);
-        let room = room / self.tabs.len() as f32;
+    /// The row of tabs, which the page draws below its tools.
+    fn row(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // What is left beside a list, about.
+        let room = (window.viewport_size().width - px(300.)) / self.tabs.len() as f32;
         let tabs: Vec<_> = self.tabs.iter().enumerate().map(|(at, tab)| self.tab(at, tab, room, cx)).collect();
         div()
             .id("tabs")
-            .relative()
             .flex()
-            .flex_none()
-            .w_full()
-            .h(STRIP)
-            .child(drag_area())
+            .size_full()
+            .gap(px(4.))
+            .pl(px(10.))
+            .pr(px(6.))
+            // They get narrower to make room for more of them, and after that they can be scrolled.
             .child(
                 div()
-                    .relative()
+                    .id("row")
+                    .occlude()
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .items_center()
-                    .pl(LIGHTS)
-                    .gap(px(4.))
-                    // They get narrower to make room for more of them, and after that they can be scrolled.
-                    .child(
-                        div()
-                            .id("row")
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .gap(px(4.))
-                            .overflow_x_scroll()
-                            .track_scroll(&self.scroll)
-                            .children(tabs),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .occlude()
-                            .pl(px(2.))
-                            .child(
-                                Button::icon_only("new-tab", Icon::Add, "New tab")
-                                    .on_click(|_, window, cx| new_tab(window, cx)),
-                            )
-                            .children(window_menu_arrow(window, cx)),
-                    )
-                    .child(div().id("after-tabs").flex_none().w(px(40.)).h_full().on_drop(cx.listener(
-                        |this, _: &TabRef, window, cx| {
-                            this.dropped(this.tabs.len(), window, cx);
-                        },
-                    ))),
+                    .h(high(TAB))
+                    .rounded(high(TAB) / 2.)
+                    .bg(cx.style().colors.control)
+                    .overflow_x_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(tabs),
             )
-            .children(window_buttons(STRIP, window, cx))
+            .child(
+                div()
+                    .id("after-tabs")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(high(TAB))
+                    .occlude()
+                    .on_drop(cx.listener(|this, _: &TabRef, window, cx| this.dropped(this.tabs.len(), window, cx)))
+                    .child(
+                        Button::icon_only("new-tab", Icon::Add, "New tab")
+                            .on_click(|_, window, cx| new_tab(window, cx)),
+                    ),
+            )
     }
 }
 
@@ -1530,20 +1525,12 @@ struct TabRef;
 
 impl Render for HubWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_strip = self.has_strip();
-        let strip = has_strip.then(|| self.strip(window, cx).into_any_element());
         let page = self.shown().view.clone();
         let here = window.window_handle().window_id();
         let comes = cx.has_active_drag() && cx.global::<Open>().dragged.is_some_and(|(from, _)| from != here);
         let place = comes.then(|| self.place_for_tab(cx));
         let page = turns("tab", page, window, cx);
-        let content = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .children(strip)
-            .child(div().relative().flex_1().min_h_0().w_full().child(page).children(place));
-        frame(content, window, cx)
+        frame(div().relative().size_full().child(page).children(place), window, cx)
     }
 }
 

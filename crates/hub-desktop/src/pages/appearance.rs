@@ -225,9 +225,9 @@ impl AppearancePage {
         let words = match current {
             _ if !hub_ui::lets_through(cx) => "Transparency effects are turned off in the settings of this computer.",
             Transparency::Off => "Windows have a solid background.",
-            Transparency::High => "Pages and side lists show what's behind the window.",
-            Transparency::Medium => "Side lists show a hint of the colors behind the window.",
-            Transparency::Low => "Side lists show very little of the colors behind the window.",
+            Transparency::High => "Pages and sidebars show what's behind the window.",
+            Transparency::Medium => "Sidebars show a hint of the colors behind the window.",
+            Transparency::Low => "Sidebars show very little of the colors behind the window.",
         };
         let pick = Segmented::new("transparency", &["High", "Medium", "Low", "Off"], selected, |index, _, cx| {
             look::set_transparency(ALL[index], cx);

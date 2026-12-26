@@ -26,7 +26,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Kind, Notice, Tone, Toolbar, Turn, list_room, on_page, page_bounds,
-    page_width, smooth as smooth_box, wide, with_list,
+    page_width, smooth as smooth_box, tools_height, wide, with_list,
 };
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -810,7 +810,7 @@ impl Page {
         let is_start = matches!(self.shown, Shown::Start(_));
         let rise = transition("rise", if is_start { 1.0_f32 } else { 0. }, smooth(), window, cx);
         let calm = transition("calm", if is_start { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let height = page_bounds(window, cx).size.height.as_f32() - style_height(cx);
+        let height = page_bounds(window, cx).size.height.as_f32() - tools_height(window, cx).as_f32();
         // What stands over the field needs so much. A project has its chats under it, and they need more. A field that
         // says in which folder the AI works is higher.
         let below = match &project {
@@ -901,10 +901,6 @@ const NARROW: f32 = 600.;
 
 /// How wide the instructions and the files of a project are.
 const DETAILS: f32 = 320.;
-
-fn style_height(cx: &App) -> f32 {
-    cx.style().metrics.title_bar_height.as_f32()
-}
 
 /// What was next to the list when somebody closed the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

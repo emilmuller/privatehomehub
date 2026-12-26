@@ -334,6 +334,8 @@ pub struct Style {
     pub text_font: SharedString,
     /// The one that the app starts with, also when somebody has chosen another one for all text.
     pub own_font: SharedString,
+    /// What Windows draws the buttons of a window with.
+    pub(crate) window_font: Option<SharedString>,
     pub display_font: SharedString,
     /// What people write is in this one, see [`ReadingFont`].
     pub reading_font: SharedString,
@@ -502,6 +504,10 @@ impl Style {
             reading_font: text_font.clone(),
             reading_scale: 1.,
             own_font: text_font.clone(),
+            window_font: (platform == Platform::Windows)
+                .then(|| installed(&["Segoe Fluent Icons", "Segoe MDL2 Assets"]))
+                .flatten()
+                .map(SharedString::from),
             text_font,
             display_font,
             mono_font: installed(&mono).unwrap_or(".SystemUIFont").into(),
@@ -650,7 +656,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         theme.colors.muted_foreground = colors.text_tertiary;
         theme.colors.background = colors.window;
         theme.colors.caret = colors.accent_text;
-        theme.colors.selection = colors.selected;
+        theme.colors.selection = colors.selected_text;
         theme.colors.border = colors.flyout_border;
         theme.colors.popover = colors.flyout;
         theme.colors.popover_foreground = colors.text;
