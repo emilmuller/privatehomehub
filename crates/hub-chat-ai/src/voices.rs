@@ -43,7 +43,7 @@ impl ChatAi {
     }
 
     async fn listen_to(&self, chat: Uuid, message: Uuid, file: &Attachment) -> anyhow::Result<()> {
-        let content = self.0.content(chat, file.id, &file.key).await?;
+        let content = self.0.content(chat, file.id, &file.key.0).await?;
         if let Some(text) = self.0.agents.words_in(&file.name, &file.media, content).await? {
             self.0.messenger.say(chat, Content::Heard { message, file: file.id, text })?;
         }

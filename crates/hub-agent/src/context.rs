@@ -216,6 +216,10 @@ pub fn tokens(text: &str) -> usize {
 
 const IMAGE_TOKENS: usize = 1600;
 
+/// Stands where a picture was, for a model that can't look at any.
+const UNSEEN: &str = "[There is a picture here, but this model can't look at pictures. If it matters, say so and that \
+another model can, which somebody can choose at the top of the chat]";
+
 /// What a list says that has nothing in it.
 pub const NONE: &str = "None yet.";
 
@@ -732,6 +736,32 @@ impl Seen {
             conversation: Some(conversation),
             titles,
             ..Request::default()
+        }
+    }
+
+    pub fn has_pictures(&self) -> bool {
+        self.messages.iter().any(|message| match message {
+            Message::User { content } => content.iter().any(|content| matches!(content, hub_ai::Content::Image { .. })),
+            Message::Tool { pictures, .. } => !pictures.is_empty(),
+            Message::Assistant(_) => false,
+        })
+    }
+
+    /// For a model that can't look at any. It hears where they are, so that it can say so.
+    pub fn leave_out_pictures(&mut self) {
+        for message in &mut self.messages {
+            match message {
+                Message::User { content } => {
+                    for content in content.iter_mut().filter(|content| matches!(content, hub_ai::Content::Image { .. })) {
+                        *content = hub_ai::Content::Text { text: UNSEEN.into() };
+                    }
+                }
+                Message::Tool { output, pictures, .. } if !pictures.is_empty() => {
+                    pictures.clear();
+                    *output += &format!("\n{UNSEEN}");
+                }
+                _ => {}
+            }
         }
     }
 

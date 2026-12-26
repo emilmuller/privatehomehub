@@ -4456,6 +4456,31 @@ async fn it_carries_files_between_the_hub_and_a_computer() {
 }
 
 #[tokio::test]
+async fn a_model_that_cannot_look_at_pictures_still_answers() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| {
+        let has_picture = seen.messages().iter().any(|message| message["content"].to_string().contains("image_url"));
+        match () {
+            () if has_picture => Say { error: Some((400, "This model cannot read images")), ..Say::default() },
+            () if seen.all().contains("this model can't look at pictures") => say("I can't look at it, sorry."),
+            () => say("There is no picture."),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let picture = Content::Image { media_type: "image/png".into(), data: dot.into() };
+    let words = Content::Text { text: "What is this?".into() };
+    ai.send(id, &NewMessage { content: vec![picture, words], ..NewMessage::default() }).await.unwrap();
+    assert_eq!(answers(&until_idle(&ai, id).await), ["I can't look at it, sorry."]);
+    ai.say(id, "And now?").await.unwrap();
+    assert_eq!(answers(&until_idle(&ai, id).await).len(), 2);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn an_answer_that_becomes_too_long_keeps_what_it_has() {
     let hub = TestHub::start().await;
     let owner = owner(&hub).await;
