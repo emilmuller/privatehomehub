@@ -13,6 +13,7 @@ use crate::{
     ActiveStyle, OnGlass, Style,
     button::Button,
     choose::{Menu, Segmented},
+    field::Field,
     flyout::Flyout,
     glass::capsule,
     motion::Appears,
@@ -22,10 +23,8 @@ use crate::{
 pub(crate) const GAP: Pixels = px(8.);
 /// Between those that share one ground.
 const IN_GROUP: Pixels = px(1.);
-/// A field to search in is no narrower than this, so that what it says can be read.
+/// A field to search in is no narrower than this, so that what it says can be read. With less room it is a button.
 const LEAST_TO_SEARCH: Pixels = px(196.);
-/// Not even where there is no room for anything else.
-const SHORTEST_TO_SEARCH: Pixels = px(110.);
 /// The line between the parts of a group.
 const LINE: Pixels = px(1.);
 
@@ -46,8 +45,6 @@ pub(crate) struct Tool {
     is_on_ground: bool,
     /// Only an icon. Those next to each other share one ground, so that few shapes stand on the bar.
     is_quiet: bool,
-    /// How wide it would like to be, for one that makes room for the title.
-    width: Option<Pixels>,
     id: Option<ElementId>,
     has: Has,
     /// See [`Look::folded`].
@@ -62,8 +59,8 @@ enum Has {
     Words(Button),
     /// The names of all views, instead of which one button says the picked one.
     Views(Segmented),
-    /// A field that is `width` wide where there is room.
-    Room,
+    /// A field to search in, instead of which there is a button that leads to it. It would like to be this wide.
+    Search(Field, Pixels),
     /// [`Tools`] that share one ground.
     Several(Vec<Tool>),
     Nothing,
@@ -100,29 +97,51 @@ impl Tool {
             tool.into_any_element()
         };
         let draw = Box::new(move |look| draw(tool, look));
-        Self { draw, is_on_ground, is_quiet, width: None, id, has, folded: None, takes: Default::default() }
+        Self { draw, is_on_ground, is_quiet, id, has, folded: None, takes: Default::default() }
     }
 
-    /// It would like to be this wide, and gets narrower before anything else does.
-    pub fn makes_room(self, width: Pixels) -> Self {
-        Self { width: Some(width), has: Has::Room, ..self }
+    /// A field that would like to be `width` wide. It gets narrower before the title does, and then it is a button.
+    pub fn search(field: Field, width: Pixels) -> Self {
+        let id = Some("search".into());
+        Self { id, has: Has::Search(field, width), ..Self::new(div()) }
+    }
+
+    /// The field that is only a button now.
+    pub fn folded_search(&self) -> Option<&Field> {
+        match &self.has {
+            Has::Search(field, _) if self.folded == Some(true) => Some(field),
+            _ => None,
+        }
+    }
+
+    /// See [`Tool::is_on_ground`].
+    fn has_ground(&self) -> bool {
+        self.is_on_ground || self.folded_search().is_some()
     }
 
     fn draw(self, look: Look) -> AnyElement {
         match self.has {
             Has::Several(tools) => Tools(tools).into_any_element(),
+            Has::Search(field, _) if look.folded == Some(true) => {
+                let mut button = field.behind_button();
+                button.put_in_toolbar(look);
+                button.into_any_element()
+            }
+            Has::Search(field, _) => field.into_any_element(),
             _ => (self.draw)(look),
         }
     }
 
     /// What the ground of a group is called that begins with this.
     fn ground(&self) -> Option<ElementId> {
-        self.id.clone().map(|id| (id, "ground").into())
+        let is_field = matches!(self.has, Has::Search(..)) && !self.has_ground();
+        self.id.clone().filter(|_| !is_field).map(|id| (id, "ground").into())
     }
 
     fn is_icon(&self) -> bool {
         let is_folded = self.folded == Some(true) && self.is_on_ground;
-        self.is_quiet || (is_folded && matches!(&self.has, Has::Words(button) if button.can_fold()))
+        let is_bare = is_folded && matches!(&self.has, Has::Words(button) if button.can_fold());
+        self.is_quiet || is_bare || self.folded_search().is_some()
     }
 
     /// Finds out how wide it is, for which it can be necessary to draw it already.
@@ -130,7 +149,7 @@ impl Tool {
         self.folded = Some(false);
         let looks = [false, true].map(|folded| Look { in_group: self.is_on_ground, folded: Some(folded) });
         self.takes = match &mut self.has {
-            Has::Room => [LEAST_TO_SEARCH, SHORTEST_TO_SEARCH],
+            Has::Search(..) => [LEAST_TO_SEARCH, cx.style().metrics.tool_height],
             Has::Several(tools) => {
                 tools.iter_mut().for_each(|tool| tool.measure(window, cx));
                 Default::default()
@@ -178,30 +197,33 @@ impl Tool {
 }
 
 /// Folds as many of these as it takes for all of them to be no wider than `room`. Whatever only says what an icon shows as
-/// well goes first, then the names of the views, then the main action, and a field to search in last.
-pub(crate) fn fit(mut parts: [&mut Vec<Tool>; 3], room: Pixels, window: &mut Window, cx: &mut App) {
+/// well goes first, then the field to search in, then the names of the views, and the main action last. Returns how wide
+/// they are then.
+pub(crate) fn fit(mut parts: [&mut Vec<Tool>; 3], room: Pixels, window: &mut Window, cx: &mut App) -> Pixels {
     parts.iter_mut().flat_map(|tools| tools.iter_mut()).for_each(|tool| tool.measure(window, cx));
     let steps: [fn(&Has) -> bool; 4] = [
         |has| matches!(has, Has::Words(button) if !button.is_colored()),
+        |has| matches!(has, Has::Search(..)),
         |has| matches!(has, Has::Views(_)),
         |has| matches!(has, Has::Words(button) if button.is_colored()),
-        |has| matches!(has, Has::Room),
     ];
+    let mut wide = parts.iter().map(|tools| takes(tools)).sum::<Pixels>();
     for goes in steps {
-        if parts.iter().map(|tools| takes(tools)).sum::<Pixels>() <= room {
-            return;
+        if wide <= room {
+            break;
         }
         parts.iter_mut().flat_map(|tools| tools.iter_mut()).for_each(|tool| tool.fold(goes));
+        wide = parts.iter().map(|tools| takes(tools)).sum();
     }
-    let over = parts.iter().map(|tools| takes(tools)).sum::<Pixels>() - room; // TEMPORARY
-    if over > px(0.) {
-        eprintln!("BAR over {over:?} at {:?}", window.viewport_size());
+    if wide > room {
+        eprintln!("BAR over {:?} at {:?}", wide - room, window.viewport_size()); // TEMPORARY
     }
+    wide
 }
 
 /// Whether all of these stand on the same piece of glass.
 fn share_ground(tools: &[Tool]) -> bool {
-    !tools.is_empty() && tools.iter().all(|tool| tool.is_on_ground)
+    !tools.is_empty() && tools.iter().all(Tool::has_ground)
 }
 
 /// How wide these are together, with the gap before each group.
@@ -248,19 +270,16 @@ pub(crate) fn tools(tools: Vec<Tool>, cx: &App) -> Vec<Div> {
             let (id, look) = (tool.ground(), Look { in_group: false, folded: tool.folded });
             match id {
                 // A button with a color is its own piece of glass.
-                Some(id) if !tool.is_on_ground => tool.draw(look).swells(id).into_any_element(),
+                Some(id) if !tool.has_ground() => tool.draw(look).swells(id).into_any_element(),
                 _ => tool.draw(look),
             }
         });
         div().flex_none().children(tools)
     };
-    let draw = |tools: Vec<Tool>| match tools[0].width {
-        Some(width) => {
-            let least = tools[0].takes();
-            alone(tools).flex_shrink(1000.).w(width).min_w(least)
-        }
-        None if share_ground(&tools) => group(tools, false, &style),
-        None => alone(tools),
+    let draw = |tools: Vec<Tool>| match tools[0].has {
+        _ if share_ground(&tools) => group(tools, false, &style),
+        Has::Search(_, width) => alone(tools).flex_shrink(1000.).w(width).min_w(LEAST_TO_SEARCH),
+        _ => alone(tools),
     };
     groups.into_iter().map(|(_, tools)| draw(tools)).collect()
 }

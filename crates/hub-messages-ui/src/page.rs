@@ -19,8 +19,8 @@ use hub_client::{
     protocol::{Audience, ai::AiUse},
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, LEAST_FACE, ListKey, ListKeys, Portrait, RightClickMenu,
-    Scrolls, StyledText, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row,
+    ActiveStyle, AfterClick, Button, Edge, Faces, Field, Icon, Kind, LEAST_FACE, ListKey, ListKeys, Portrait,
+    RightClickMenu, Scrolls, StyledText, Toolbar, Tools, Turn, badge, fold_arrow, high, in_order, list_room, main_row,
     menu, motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth,
     wide,
 };
@@ -395,10 +395,10 @@ impl Messages {
         (content, spots)
     }
 
-    fn list_beside(&self, page: impl IntoElement, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn list_beside(&self, page: impl IntoElement, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (list, spots) = self.list(window, cx);
         let list = side(LIST, Edge::Left, LIST_WIDTH, list, cx);
-        let whole = beside_list(list, page, window, cx);
+        let whole = with_list(list, page, AfterClick::Goes, window, cx);
         let select = cx.listener(|this, spot: &Spot, window, cx| match *spot {
             Spot::Chat(id) => this.show(id, window, cx),
             Spot::Old(id) => this.show_old(id, cx),

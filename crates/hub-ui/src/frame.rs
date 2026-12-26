@@ -240,6 +240,12 @@ pub fn page_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
 const MENU_BUTTON: Pixels = px(30.);
 /// As much of a title stays there as fits into this, before the tools beside it give up their words.
 const LEAST_OF_TITLE: Pixels = px(150.);
+/// Of a title with less room than this, only a letter or two would be there.
+const READABLE: Pixels = px(80.);
+/// What a name that opens the list has around its words: the edges of the button and the arrow.
+const AROUND_NAME: Pixels = px(28.);
+/// Between a title and [how it goes on](Toolbar::goes_on).
+const GOES_ON: Pixels = px(7.);
 /// What is between the title, the tools and the buttons of the window.
 const AROUND_TOOLS: Pixels = px(18.);
 /// A toolbar with less room than this leaves its quieter words out where its title opens the list.
@@ -290,6 +296,7 @@ pub struct Toolbar {
     lead: Option<AnyElement>,
     across: Option<AnyElement>,
     title: SharedString,
+    shorter: Option<SharedString>,
     goes_on: Option<SharedString>,
     detail: Option<SharedString>,
     left: Vec<Tool>,
@@ -352,6 +359,12 @@ impl Toolbar {
         self
     }
 
+    /// What the title is where there is no room for all of it, such as “Dec” for a month.
+    pub fn or_shorter(mut self, title: impl Into<SharedString>) -> Self {
+        self.shorter = Some(title.into());
+        self
+    }
+
     /// Quieter words under the title.
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into()).filter(|detail: &SharedString| !detail.is_empty());
@@ -378,9 +391,10 @@ impl Toolbar {
     }
 
     /// The field to search in, which goes where the next tool on the right would. It is `width` wide where there is room
-    /// for that, and gets narrower before the title is cut off.
+    /// for that, and gets narrower before the title is cut off. With even less room it is a button with the name of the
+    /// field, and takes the place of everything else while somebody searches.
     pub fn search(mut self, field: Field, width: Pixels) -> Self {
-        self.right.push(Tool::new(field).makes_room(width));
+        self.right.push(Tool::search(field, width));
         self
     }
 
@@ -468,12 +482,12 @@ impl Toolbar {
         // Before a path it is there as well, and a title makes way for a button that leads back.
         let (places, has_lead) = (self.places.filter(|_| folds), self.lead.is_some() || self.across.is_some());
         let is_place = folds && !has_lead && !self.title.is_empty();
-        let name = places.clone().or_else(|| is_place.then(|| self.title.clone())).filter(|_| !has_lead);
+        let mut name = places.clone().or_else(|| is_place.then(|| self.title.clone())).filter(|_| !has_lead);
         let before = places.filter(|_| has_lead).map(WhereButton);
         let [before, lead] = [before.map(WhereButton::into_any_element), self.lead]
             .map(|part| part.map(|part| Drawn::new(part, window, cx)));
         let has_words = name.is_some() || !self.title.is_empty();
-        let has_title = has_words || self.detail.is_some() || self.sign.is_some();
+        let mut has_title = has_words || self.detail.is_some() || self.sign.is_some();
         let inner = self.inner && !folds;
         // Its list slides out of the window while somebody hides it, and what takes its place comes from the same side.
         let shown = if inner { list_shown(window, cx) } else { 0. };
@@ -482,21 +496,46 @@ impl Toolbar {
         let edge = if inner { px(mix(corner.as_f32(), PAGE_EDGE.as_f32(), shown)) } else { corner };
         // As in macOS the quieter words are under the title.
         let is_stacked = self.detail.is_some() && name.is_none();
-        let menu = window_menu_button(window, cx).filter(|_| shown < 1. && around(window, cx).rail <= 0.);
+        let mut menu = window_menu_button(window, cx).filter(|_| shown < 1. && around(window, cx).rail <= 0.);
         let show_list = (inner && shown < 1.).then(|| tools(vec![Tool::new(toggle_button(false))], cx));
         let sign = self.sign.filter(|_| menu.is_none() || !has_sign(window, cx));
         // The sign in the corner says it as well.
         let can_go = menu.is_some() && !is_stacked && self.on_title.is_none() && is_its_name(&self.title, window, cx);
         let menu_takes = if menu.is_some() { MENU_BUTTON + GAP } else { px(0.) };
-        let takes = menu_takes + if show_list.is_some() { style.metrics.tool_height + GAP } else { px(0.) };
-        let words = if name.is_some() { name.as_ref() } else { Some(&self.title) };
-        let words =
-            words.map(|words| text_width(words, style.metrics.subtitle.size, FontWeight::SEMIBOLD, &style, window));
+        let mut takes = menu_takes + if show_list.is_some() { style.metrics.tool_height + GAP } else { px(0.) };
+        let around = if name.is_some() { AROUND_NAME } else { px(0.) };
+        let size =
+            if name.is_none() && self.goes_on.is_some() { style.metrics.title } else { style.metrics.subtitle.size };
+        let wide = |words: &SharedString| text_width(words, size, FontWeight::SEMIBOLD, &style, window) + around;
+        let words = wide(name.as_ref().unwrap_or(&self.title));
+        let least = self.shorter.as_ref().map_or(LEAST_OF_TITLE, wide).min(words);
+        let more =
+            self.goes_on.as_ref().map(|more| text_width(more, size, FontWeight::LIGHT, &style, window) + GOES_ON);
         let taken = [&before, &lead].into_iter().flatten().fold(px(0.), |sum, part| sum + part.width() + GAP);
-        let taken = taken + edge + takes * (1. - shown) + words.unwrap_or_default().min(LEAST_OF_TITLE);
+        let taken = taken + edge + takes * (1. - shown);
         let sign_takes = if sign.is_some() { MENU_BUTTON } else { px(0.) };
         let taken = taken + sign_takes + AROUND_TOOLS + width_of_buttons(window, cx);
-        fit([&mut self.left, &mut self.middle, &mut self.right], room - taken, window, cx);
+        let for_tools = room - taken - least;
+        let mut left =
+            for_tools - fit([&mut self.left, &mut self.middle, &mut self.right], for_tools, window, cx) + least;
+        // While somebody searches, the field takes the place of everything else.
+        let searched = self.right.iter().find_map(Tool::folded_search).filter(|field| field.is_in_use(window, cx));
+        if let Some(field) = searched {
+            let (inner, opens_list) = (self.inner, self.opens_list);
+            let bar = Self { inner, opens_list, across: Some(field.clone().into_any_element()), ..Self::default() };
+            return bar.in_room(room, window, cx);
+        }
+        // Before the title can no longer be read, the icon in the corner goes. A right click opens its menu as well.
+        if left < least.min(READABLE) && menu.take().is_some() {
+            takes -= menu_takes;
+            left += menu_takes;
+        }
+        let is_short = words > left && self.shorter.is_some();
+        if is_short && let Some(shorter) = self.shorter {
+            name = name.map(|_| shorter.clone());
+            self.title = shorter;
+        }
+        has_title &= name.is_some() || left >= words.min(READABLE);
         let first = (menu.is_some() || show_list.is_some()).then(|| {
             let first = div().flex().flex_none().items_center().gap(GAP);
             first.ml(-takes * shown).opacity(1. - shown).children(menu).children(show_list.into_iter().flatten())
@@ -514,6 +553,7 @@ impl Toolbar {
             words
         });
         let goes_on = self.goes_on.filter(|_| name.is_none());
+        let has_room = more.is_none_or(|more| words + more <= left);
         // Without a title the quieter words are in the middle, not on its line.
         let title = match name {
             Some(name) => Some(WhereButton(name).into_any_element()),
@@ -522,9 +562,9 @@ impl Toolbar {
                 Some(whole_or_nothing(style.metrics.subtitle.line, Some(words.child(self.title))).into_any_element())
             }
             None if let Some(words) = goes_on => {
-                let words = div().font_weight(FontWeight::LIGHT).child(words);
-                let title = div().flex().gap(px(7.)).truncate().text_title(&style);
-                Some(title.child(self.title).child(words).into_any_element())
+                let words = has_room.then(|| div().font_weight(FontWeight::LIGHT).child(words));
+                let title = div().flex().gap(GOES_ON).truncate().text_title(&style);
+                Some(title.child(self.title).children(words).into_any_element())
             }
             None => Some(self.title).filter(|title| !title.is_empty()).map(|title| {
                 div()

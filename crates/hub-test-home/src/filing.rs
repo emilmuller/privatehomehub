@@ -40,7 +40,8 @@ pub async fn fill(bob: &Session, scratch: &Path) -> anyhow::Result<()> {
         bob.upload_unsorted(&path, |_| {}).await?;
         fs::remove_file(&path)?;
     }
-    for _ in 0..60 {
+    // It takes long while something else is compiled.
+    for _ in 0..240 {
         let handling = bob.ai().handling(&Topic::files()).await?;
         let runs: Vec<_> = handling.handled.iter().filter_map(|one| one.run.as_ref()).collect();
         if runs.len() == UPLOADED.len() && runs.iter().all(|run| run.state != ConversationState::Working) {

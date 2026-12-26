@@ -511,7 +511,7 @@ fn name(whose: Whose, cx: &App) -> Div {
         .items_center()
         .gap(px(10.))
         .child(div().flex_none().child(face))
-        .child(div().min_w_0().truncate().text_label(&style).child(words))
+        .child(div().min_w_0().line_clamp(2).text_label(&style).child(words))
 }
 
 /// About how wide a few words of a caption are.

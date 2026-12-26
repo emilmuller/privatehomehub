@@ -144,7 +144,7 @@ struct EmojiTile {
 impl RenderOnce for EmojiTile {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         // It is as quiet as this on any ground, also on the blue of a selected row.
-        let page = cx.style().colors.card.alpha(1.);
+        let page = cx.style().colors.page.alpha(1.);
         let quiet = |color: Hsla| page.blend(color.opacity(0.6));
         let (light, deep) = self.colors;
         div()

@@ -880,10 +880,15 @@ impl Render for Composer {
                     .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
             );
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
+        // Where it has a page to itself. A click there goes on writing as well.
+        let rest = div().id("rest").flex_grow(1.).cursor_text().on_click(cx.listener(|this, _, window, cx| {
+            this.text.update(cx, |text, cx| text.focus(window, cx));
+        }));
         div()
             .id("composer")
             .flex()
             .flex_col()
+            .flex_grow(1.)
             .gap(px(12.))
             .w_full()
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -894,6 +899,7 @@ impl Render for Composer {
             .children(self.helper(cx))
             .child(self.with_format_keys(text, cx))
             .child(smooth("signature").in_gap(px(12.)).children(self.signature(cx)))
+            .child(rest.mt(px(-12.)))
             .child(smooth("original").in_gap(px(12.)).children(self.original(cx)))
             .child(smooth("left-out").in_gap(px(12.)).children(self.left_out(cx)))
             .child(smooth("styled").in_gap(px(12.)).children(styled))
