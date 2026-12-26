@@ -233,6 +233,7 @@ fn add(sum: &mut Option<Made>, made: &Made) {
     sum.remembered += made.remembered;
     sum.written += made.written;
     sum.milliseconds += made.milliseconds;
+    sum.requests = sum.requests.zip(made.requests).map(|(sum, more)| sum + more);
 }
 
 /// What went into a step and what came out.

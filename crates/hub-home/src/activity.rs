@@ -215,6 +215,7 @@ impl Entry {
                     known.remembered += made.remembered;
                     known.written += made.written;
                     known.milliseconds += made.milliseconds;
+                    known.requests = known.requests.zip(made.requests).map(|(known, more)| known + more);
                     known.instead = made.instead.or(known.instead.take());
                 }
             }

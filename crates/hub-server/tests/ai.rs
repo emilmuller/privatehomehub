@@ -818,6 +818,8 @@ async fn people_can_see_what_it_did_and_why() {
     let all = ai.model_requests(id, since, until).await.unwrap();
     let answers = details.entries.iter().filter(|entry| matches!(entry.body, EntryBody::Ai { .. })).count();
     assert_eq!((all.len(), &all[0]), (answers, &request));
+    let requests = item.models.iter().map(|made| made.requests.unwrap()).sum::<u32>();
+    assert_eq!(requests, answers as u32 + item.requests, "{item:#?}");
     assert!(ai.model_requests(id, item.at, None).await.unwrap().is_empty());
     assert!(anna.ai().model_requests(id, since, None).await.is_err());
 
