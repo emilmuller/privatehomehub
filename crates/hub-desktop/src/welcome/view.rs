@@ -6,6 +6,7 @@ use gpui_kit::{
     Animation, AnimationExt, AnyElement, Context, Div, Entity, FontWeight, Pixels, SharedString, Window, div, px,
     relative,
 };
+use hub_app::passkeys;
 use hub_client::{
     Error, Hub,
     here::Start,
@@ -23,7 +24,6 @@ use crate::{
     NAME,
     code::ChooseCode,
     hub_details::hub_details,
-    passkeys,
     remember::{Known, Person, WayIn, about_way_in, choose_way_in},
 };
 

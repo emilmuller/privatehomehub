@@ -21,7 +21,6 @@ mod lock;
 mod look;
 mod menus;
 mod pages;
-mod passkeys;
 mod pill;
 mod remember;
 mod screenshots;

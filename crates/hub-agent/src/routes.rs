@@ -853,8 +853,7 @@ async fn websites(mine: Mine) -> Reply<Vec<Website>> {
 }
 
 async fn begin_sign_in(mine: Mine, new: Sent<BeginSignIn>) -> Reply<Website> {
-    let BeginSignIn { address, call, by_hand } = new?.0;
-    Ok(Json(mine.account.begin_sign_in(&address, call, by_hand).await?))
+    Ok(Json(mine.account.begin_sign_in(new?.0).await?))
 }
 
 async fn change_website(mine: Mine, Path(id): Path<Uuid>, change: Sent<ChangeWebsite>) -> Reply<Website> {
@@ -911,6 +910,7 @@ async fn use_page(mine: Mine, Path(id): Path<Uuid>, hands: Sent<Vec<Hand>>) -> R
             }
             Hand::Back => view.back(),
             Hand::Reload => view.reload(),
+            Hand::Passkey { id, answer } => view.give_passkey(id, answer.as_ref()),
         }
     }
     if opens {

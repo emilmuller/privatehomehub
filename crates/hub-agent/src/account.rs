@@ -107,6 +107,8 @@ pub struct Account {
     pub judged_requests: Mutex<HashMap<String, bool>>,
     /// The calls for which somebody signs in to a website right now, by the website.
     pub signing_in: Mutex<HashMap<Uuid, Uuid>>,
+    /// The hub signs in to one website after the other when it does that without them.
+    pub signs_in_alone: tokio::sync::Mutex<()>,
     /// Which steps on websites need a yes, by what was asked about them.
     pub judged_steps: Mutex<HashMap<String, crate::tools::Counts>>,
     /// Commands that run on people's computers, with the device they run on.
@@ -170,6 +172,7 @@ impl Account {
             open_calls: Mutex::default(),
             judged_requests: Mutex::default(),
             signing_in: Mutex::default(),
+            signs_in_alone: tokio::sync::Mutex::default(),
             judged_steps: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),

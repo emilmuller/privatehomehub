@@ -424,14 +424,14 @@ impl Ai {
     }
 
     /// Opens a page to sign in on, for a call that waits for it if there is one. It is used like the page of a
-    /// conversation, under the id of the website.
-    pub async fn begin_sign_in(&self, address: &str, call: Option<Uuid>) -> Result<Website, Error> {
-        self.post("/websites", &BeginSignIn { address: address.into(), call, by_hand: false }).await
+    /// conversation, under the id of the website. `has_passkeys` is whether this device can ask them for theirs.
+    pub async fn begin_sign_in(&self, address: &str, call: Option<Uuid>, has_passkeys: bool) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into(), call, by_hand: false, has_passkeys }).await
     }
 
     /// The same for somebody who wants to look at the website, or to do it all themselves.
-    pub async fn open_website(&self, address: &str) -> Result<Website, Error> {
-        self.post("/websites", &BeginSignIn { address: address.into(), call: None, by_hand: true }).await
+    pub async fn open_website(&self, address: &str, has_passkeys: bool) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into(), call: None, by_hand: true, has_passkeys }).await
     }
 
     /// The person is done, so the AI can use the website as them from now on.

@@ -94,7 +94,13 @@ fn page(asked: &Asked, world: &World) -> Html<String> {
 
         // The one who proves who they are still knows them, and asks for nothing.
         ("known", "/") => lines(&[&format!("<a href='http://id-known.localhost:{port}/'>Continue with ID</a>")]),
-        ("id-known", "/") => to(&format!("http://known.localhost:{port}/in")),
+        ("id-known", "/") if world.code().is_empty() => to(&format!("http://known.localhost:{port}/in")),
+        // Sometimes the other website wants to know again, and sends something to their phone.
+        ("id-known", "/") => form(
+            &format!("http://sms-known.localhost:{port}/"),
+            &["<label>Name <input name=who></label>", "<button>Send request</button>"],
+        ),
+        ("sms-known", "/") => to(&format!("http://known.localhost:{port}/in")),
 
         // A country where people choose their bank first, and scan what is on the screen.
         ("banks", "/") => form(
@@ -271,6 +277,42 @@ async fn nothing_is_asked_where_they_are_still_known() {
     let person = all.again(&way).await;
     let before = person.sees(Progress::Done).await;
     assert!(before.iter().all(|before| *before == Progress::Goes), "{before:?}");
+}
+
+#[tokio::test]
+async fn without_them_the_hub_only_does_what_was_enough_the_last_time() {
+    needs_a_browser!();
+    let all = sites("known", page).await;
+    all.world.set_code("asks");
+    let person = all.first().await;
+    person.press(0).await;
+    person.write(0, "bob").await;
+    person.press(1).await;
+    let way = all.done(person).await;
+    assert_eq!((way.steps.len(), all.world.visits("sms-known"), way.goes_without_them()), (3, 1, false));
+
+    // The other website still knows them, so nothing is left for them to do.
+    all.world.set_code("");
+    let person = all.again(&way).await;
+    person.sees(Progress::Done).await;
+    let way = all.done(person).await;
+    assert!(way.goes_without_them() && way.steps.len() == 3, "{way:?}");
+    let nobody = all.alone(&way).await;
+    nobody.sees(Progress::Done).await;
+    let way = all.done(nobody).await;
+    assert!(way.goes_without_them() && way.steps.len() == 3, "{way:?}");
+
+    // It could do all of this, but then their phone would ring and they wouldn't know why.
+    all.world.set_code("asks");
+    let nobody = all.alone(&way).await;
+    nobody.sees(Progress::Theirs).await;
+    assert_eq!(all.world.visits("sms-known"), 1);
+    nobody.leaves().await;
+    let way = way.needs_them(None);
+    assert!(!way.goes_without_them());
+    let person = all.again(&way).await;
+    person.sees(Progress::Done).await;
+    assert_eq!(all.world.visits("sms-known"), 2);
 }
 
 #[tokio::test]

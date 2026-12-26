@@ -1491,7 +1491,7 @@ pub struct ChangeWebsite {
 
 /// Opens a page on which the person signs in. It can be seen and used under the id of the [`Website`], in the place of a
 /// conversation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BeginSignIn {
     /// People can leave out `https://`.
     pub address: String,

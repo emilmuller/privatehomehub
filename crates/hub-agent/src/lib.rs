@@ -30,6 +30,7 @@ mod happenings;
 mod helpers;
 mod hidden;
 mod ideas;
+mod impersonal;
 mod initiative;
 mod instructions;
 mod journal;

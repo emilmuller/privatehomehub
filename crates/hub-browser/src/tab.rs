@@ -24,7 +24,7 @@ use crate::{
     keys::Key,
     passkeys,
     view::{Press, Shown, Sight, Size, View},
-    way_in::{self, Progress, Usher, WayIn},
+    way_in::{self, Helps, Progress, Usher, WayIn},
 };
 
 pub(crate) const SCRIPT: &str = include_str!("page.js");
@@ -228,9 +228,9 @@ impl Tab {
     }
 
     /// Somebody signs in here now. `me` is this tab, and `known` how they did it before.
-    pub(crate) fn lead_in(&mut self, me: Weak<Mutex<Self>>, known: Option<WayIn>, goes: bool) {
+    pub(crate) fn lead_in(&mut self, me: Weak<Mutex<Self>>, known: Option<WayIn>, helps: Helps) {
         self.shown.sign_in.send_replace(Progress::ByHand);
-        self.usher = Some(Usher::begin(self.connection.clone(), self.shown.clone(), me, known, goes));
+        self.usher = Some(Usher::begin(self.connection.clone(), self.shown.clone(), me, known, helps));
     }
 
     /// Somebody is signed in now. Returns how they did it, to do the same the next time.

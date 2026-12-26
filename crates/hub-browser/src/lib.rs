@@ -51,7 +51,7 @@ pub use sealed::{Files, Sealed};
 use tab::Home;
 pub use tab::{Seen, Tab};
 pub use view::{MouseButton, Press, Sight, Size, View};
-pub use way_in::{Does, Progress, Turn, WayIn};
+pub use way_in::{Does, Helps, Progress, Turn, WayIn};
 
 /// Nobody comes back to a page after this, and a browser takes up a lot of memory.
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -242,11 +242,11 @@ impl Browsers {
         self.open(conversation, Some(profile)).await
     }
 
-    /// Somebody signs in on the page of this conversation now. If it `goes`, the hub does the steps that it knows. See
-    /// [`View::sign_in`] for how far that is, and [`Tab::way_in`] for the end of it.
-    pub async fn lead_in(&self, conversation: Uuid, known: Option<WayIn>, goes: bool) -> Result<()> {
+    /// Somebody signs in on the page of this conversation now. See [`View::sign_in`] for how far that is, and
+    /// [`Tab::way_in`] for the end of it.
+    pub async fn lead_in(&self, conversation: Uuid, known: Option<WayIn>, helps: Helps) -> Result<()> {
         let tab = self.current(conversation).await.ok_or(BrowserError::Gone)?;
-        tab.lock().await.lead_in(Arc::downgrade(&tab), known, goes);
+        tab.lock().await.lead_in(Arc::downgrade(&tab), known, helps);
         Ok(())
     }
 

@@ -16,7 +16,7 @@ use axum::{
 };
 use futures::future::BoxFuture;
 use hub_browser::{
-    Browsers, Held, Internet, Keep, PasskeyAnswer, Press, Profile, Progress, Reach, Sight, Tab, View, WayIn,
+    Browsers, Held, Helps, Internet, Keep, PasskeyAnswer, Press, Profile, Progress, Reach, Sight, Tab, View, WayIn,
 };
 use hub_passkey::{Ask, Authenticator, New, Verifies, pretend::Pretend};
 use uuid::Uuid;
@@ -188,22 +188,28 @@ impl Sites {
     }
 
     pub async fn first(&self) -> Person {
-        self.begin(None).await
+        self.begin(None, Helps::Not).await
     }
 
     /// The website has signed them out since then.
     pub async fn again(&self, way: &WayIn) -> Person {
         self.world.now().signed_in.clear();
-        self.begin(Some(way.clone())).await
+        self.begin(Some(way.clone()), Helps::Along).await
     }
 
-    async fn begin(&self, known: Option<WayIn>) -> Person {
+    /// The same without anybody who looks at it.
+    pub async fn alone(&self, way: &WayIn) -> Person {
+        self.world.now().signed_in.clear();
+        self.begin(Some(way.clone()), Helps::Alone).await
+    }
+
+    async fn begin(&self, known: Option<WayIn>, helps: Helps) -> Person {
         let me = Uuid::now_v7();
         let tab = self.browsers.kept(me, &self.profile).await.unwrap();
         tab.lock().await.let_passkeys(self.passkeys.is_some()).await.unwrap();
         tab.lock().await.go_to(&self.address("/")).await.unwrap();
         tab.lock().await.set_private(true);
-        self.browsers.lead_in(me, known, true).await.unwrap();
+        self.browsers.lead_in(me, known, helps).await.unwrap();
         tokio::time::sleep(Duration::from_millis(700)).await;
         let view = tab.lock().await.view();
         if let Some(passkeys) = self.passkeys.clone() {
@@ -230,6 +236,10 @@ pub struct Person {
 }
 
 impl Person {
+    pub async fn leaves(self) {
+        self.browsers.close(self.me).await;
+    }
+
     async fn press_at(&self, at: (f32, f32)) {
         for press in [Press::Down, Press::Up] {
             self.view.press(press, at, 1);

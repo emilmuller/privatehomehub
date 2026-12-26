@@ -65,9 +65,21 @@ pub struct WayIn {
     /// The pages on which they have been as soon as they were in.
     #[serde(default)]
     pub ends: Vec<String>,
-    /// The last time, the hub got in without them.
+    /// All that the hub has done the last time, if it got in without them.
     #[serde(default)]
-    pub goes_alone: bool,
+    alone: Vec<Turn>,
+}
+
+/// What the hub does while somebody signs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Helps {
+    /// They do it all themselves, and the hub notes how.
+    Not,
+    /// The steps that it knows. They do the rest.
+    Along,
+    /// Nobody is there. It does what was enough the last time and nothing else, because the next step could already send a
+    /// code or a request to somebody's phone.
+    Alone,
 }
 
 /// One step of it.
@@ -135,6 +147,20 @@ impl WayIn {
         self.steps.iter().any(|turn| turn.does == Does::Theirs)
     }
 
+    /// Whether the hub can try to get in without them. Never where a page has waited for them before, because many ask for
+    /// an approval on a phone as soon as they open, and nobody should get such a request out of nowhere.
+    pub fn goes_without_them(&self) -> bool {
+        !self.alone.is_empty() && self.waits.is_empty()
+    }
+
+    /// What to know after the hub has tried it without them in vain. `waits` is the page that has waited for them.
+    #[must_use]
+    pub fn needs_them(mut self, waits: Option<&str>) -> Self {
+        self.alone.clear();
+        self.waits.extend(waits.map(page_of));
+        self
+    }
+
     /// What to know from now on, after somebody has signed in this way. `before` is what was known until now.
     fn learned(self, before: Option<&Self>, sites: &[String]) -> Self {
         let Some(before) = before else { return self };
@@ -144,8 +170,9 @@ impl WayIn {
             new.iter().chain(old).take(MOST_PAGES).cloned().collect()
         };
         let (waits, ends) = (both(&self.waits, &before.waits), both(&self.ends, &before.ends));
-        let goes_alone = self.goes_alone;
-        Self { waits, ends, goes_alone, ..self.learned_steps(before, sites) }
+        // Without any step, they were still signed in, and that says nothing about signing in.
+        let alone = if self.steps.is_empty() { before.alone.clone() } else { self.alone.clone() };
+        Self { waits, ends, alone, ..self.learned_steps(before, sites) }
     }
 
     fn learned_steps(self, before: &Self, sites: &[String]) -> Self {
@@ -280,12 +307,13 @@ impl Log {
                 end = page_of(place);
             }
         }
-        let steps = steps.into_iter().map(|(_, turn)| turn).collect();
+        let steps: Vec<_> = steps.into_iter().map(|(_, turn)| turn).collect();
         let mut waits = self.waits;
         // The first page can be slow, and the same one as when they are in.
         waits.retain(|page| !is_same_page(page, &end));
         let ends = if is_elsewhere(&end) { vec![] } else { vec![end] };
-        WayIn { steps, waits, ends, goes_alone: !self.needs_them }
+        let alone = if self.needs_them { vec![] } else { steps.clone() };
+        WayIn { steps, waits, ends, alone }
     }
 }
 
@@ -449,17 +477,20 @@ impl Drop for Usher {
 }
 
 impl Usher {
-    /// `goes` is whether the hub does the steps that are known. It only listens otherwise.
     pub fn begin(
         connection: Connection,
         shown: Arc<Shown>,
         tab: Weak<Mutex<Tab>>,
         known: Option<WayIn>,
-        goes: bool,
+        helps: Helps,
     ) -> Self {
         let log = Arc::<Mutex<Log>>::default();
         let known = known.filter(|way| !way.steps.is_empty());
-        let (its, way) = (log.clone(), known.clone().filter(|_| goes));
+        let way = known.clone().filter(|_| helps != Helps::Not).map(|way| match helps {
+            Helps::Alone => WayIn { steps: way.alone.clone(), ..way },
+            _ => way,
+        });
+        let its = log.clone();
         let task = tokio::spawn(async move {
             let mut walk =
                 Walk { events: connection.events(), connection, shown, tab, log: its, places: vec![], page: None };

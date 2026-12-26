@@ -162,7 +162,9 @@ impl Program {
             // Frames from other websites are pages of their own then, also where memory is short, see `Tab::frames`.
             "--site-per-process",
             // Browsers ask people before a page may talk to a computer nearby. Here, the gate decides about that.
-            "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets",
+            // Without a window, nobody would see the list of accounts that the browser itself shows for “Sign in with …”.
+            // Websites open a window of their own instead.
+            "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets,FedCm",
             // Calls between browsers would look for ways around it too.
             // The first name is the one that newer versions know.
             "--webrtc-ip-handling-policy=disable_non_proxied_udp",

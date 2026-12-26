@@ -4304,6 +4304,8 @@ struct Clinic {
     requests: Arc<AtomicUsize>,
     /// How often an appointment was booked.
     booked: Arc<AtomicUsize>,
+    /// The website where they prove who they are still knows them, so it asks for nothing.
+    knows_them: Arc<AtomicBool>,
 }
 
 const SECOND: (f32, f32) = (60., 85.);
@@ -4328,6 +4330,9 @@ impl Clinic {
         let start = async move |State(its): State<Self>, headers: HeaderMap| {
             let is_id = headers[header::HOST].to_str().unwrap().starts_with("id.");
             Html(match () {
+                () if is_id && its.knows_them.load(Ordering::SeqCst) => {
+                    format!("<script>location.href = 'http://clinic.localhost:{port}/in'</script>")
+                }
                 () if is_id => format!(
                     r#"{STYLE}<title>Identity</title><div id="all"><label class="a">Number <input id="who"></label>
                     <button class="b">Next</button></div><script>document.querySelector('button').onclick = async () => {{
@@ -4411,7 +4416,7 @@ impl Clinic {
     /// Kari signs in for the first time, with her own hands.
     async fn sign_in(&self, ai: &Ai, call: Option<Uuid>) -> Website {
         let times = self.requests.load(Ordering::SeqCst) + 1;
-        let website = ai.begin_sign_in(&self.address, call).await.unwrap();
+        let website = ai.begin_sign_in(&self.address, call, false).await.unwrap();
         let does = async |hands: &[Hand]| {
             ai.use_page(website.id, hands).await.unwrap();
             tokio::time::sleep(Duration::from_millis(900)).await;
@@ -4531,7 +4536,7 @@ async fn it_uses_websites_as_whoever_has_signed_in_there_and_asks_before_what_co
     assert_eq!((is_new, their_part), (true, TheirPart::All));
 
     // They sign in with their own hands. Nobody else can, not even with the right number.
-    let website = ai.begin_sign_in(&page, Some(call)).await.unwrap();
+    let website = ai.begin_sign_in(&page, Some(call), false).await.unwrap();
     assert!(website.signed_in_at.is_none() && ai.websites().await.unwrap().is_empty());
     let hands = shop_hands();
     for id in [website.id, chat] {
@@ -4638,7 +4643,7 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
     assert_eq!((asked.is_new, asked.their_part), (false, TheirPart::Approval));
     assert_eq!(asked.through, ["id.localhost"]);
     assert_eq!((questions().await.len(), clinic.requests.load(Ordering::SeqCst)), (2, 1));
-    let page = ai.begin_sign_in(&asked.address, Some(call)).await.unwrap().id;
+    let page = ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap().id;
     let live = ai.browser(page).await.unwrap();
     clinic.asks_on_the_phone(2).await;
     clinic.is_approved();
@@ -4667,7 +4672,7 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
 
     // Booking asks each time, until they allow it for this website.
     let (chat, (call, asked)) = begins("Book a time at the clinic").await;
-    ai.begin_sign_in(&asked.address, Some(call)).await.unwrap();
+    ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap();
     clinic.asks_on_the_phone(3).await;
     clinic.is_approved();
     let asked = until(&ai, chat, "a question", asks).await;
@@ -4693,6 +4698,108 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
 
     // Nobody but them and the clinic knows the number that they enter.
     assert!(!model.seen.lock().unwrap().iter().any(|seen| seen.to_string().contains("01017012345")));
+    hub.running.stop().await.unwrap();
+}
+
+/// The clinic goes through another website that mostly still knows who somebody is.
+#[tokio::test]
+async fn nobody_is_asked_where_a_website_needs_nothing_from_them() {
+    if !hub_browser::Browsers::is_there() {
+        return;
+    }
+    let clinic = Clinic::open().await;
+    let hub = TestHub::start().await;
+    let kari = owner(&hub).await;
+    model(&kari, 100_000, at_the_clinic(&clinic.address)).await;
+    let ai = kari.ai();
+    clinic.sign_in(&ai, None).await;
+    let hello = async || {
+        let chat = new_chat(&ai).await;
+        ai.say(chat, "Say hello at the clinic").await.unwrap();
+        let is_there = |details: &ConversationDetails| {
+            sign_in(details).is_some() || details.conversation.state == ConversationState::Idle
+        };
+        (chat, until(&ai, chat, "an answer or a sign-in", is_there).await)
+    };
+
+    // Nobody knows that yet, so they are asked once more, and then the hub gets in without them.
+    clinic.signs_everyone_out();
+    clinic.knows_them.store(true, Ordering::SeqCst);
+    let (chat, asked) = hello().await;
+    let (call, asked) = sign_in(&asked).unwrap();
+    ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap();
+    assert!(answers(&until_idle(&ai, chat).await).last().unwrap().contains("Hello Kari"));
+    for _ in 0..2 {
+        clinic.signs_everyone_out();
+        assert!(answers(&hello().await.1).last().unwrap().contains("Hello Kari"));
+    }
+
+    // Now it wants to know again. The hub could go on and send a request to their phone, but it asks them first.
+    clinic.signs_everyone_out();
+    clinic.knows_them.store(false, Ordering::SeqCst);
+    let (chat, asked) = hello().await;
+    let (call, asked) = sign_in(&asked).unwrap();
+    assert_eq!((clinic.requests.load(Ordering::SeqCst), asked.their_part), (1, TheirPart::Approval));
+    ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap();
+    clinic.asks_on_the_phone(2).await;
+    clinic.is_approved();
+    assert!(answers(&until_idle(&ai, chat).await).last().unwrap().contains("Hello Kari"));
+    hub.running.stop().await.unwrap();
+}
+
+/// What it notes about a website is how that works, and never what somebody has there.
+#[tokio::test]
+async fn it_learns_how_a_website_works_and_notes_nothing_private() {
+    if !hub_browser::Browsers::is_there() {
+        return;
+    }
+    let clinic = Clinic::open().await;
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let to_do: Arc<Mutex<Vec<(&'static str, Value)>>> = Arc::default();
+    let calls = to_do.clone();
+    let model = model(&emil, 100_000, move |seen| match seen.last().contains("<note>") {
+        true => say(if seen.last().contains("knee") { "Private." } else { "fine" }),
+        false => Say { text: "Fine.".into(), calls: std::mem::take(&mut *calls.lock().unwrap()), ..Say::default() },
+    })
+    .await;
+    let ai = emil.ai();
+    clinic.sign_in(&ai, None).await;
+    let tell = async |id: Uuid, name: &'static str, input: Value| {
+        *to_do.lock().unwrap() = vec![(name, input)];
+        ai.say(id, "Take care of it").await.unwrap();
+        results(&until_idle(&ai, id).await).pop().unwrap()
+    };
+    let visit = || json!({ "site": clinic.address, "why": "Read the letters" });
+    let note = |how_to: &str| json!({ "name": "The clinic", "when_using": "site/clinic.localhost", "how_to": how_to, "why": "Found out" });
+
+    // Where it has never noted anything, it hears that it can.
+    let id = new_chat(&ai).await;
+    let (text, failed) = tell(id, "visit_site", visit()).await;
+    assert!(!failed && text.contains("Hello Kari") && text.contains("“site/clinic.localhost”"), "{text}");
+    for (private, why) in [
+        ("The number to sign in is 01017012345", "“01017012345” could be a number"),
+        ("Emil is at the top of each page", "it mentions Emil"),
+        ("The newest letter is about the knee", "it says something about a person"),
+    ] {
+        let (text, failed) = tell(id, "write_page", note(private)).await;
+        assert!(failed && text.contains("This wasn't noted") && text.contains(why), "{private}: {text}");
+    }
+    let (text, failed) = tell(id, "write_page", note("Letters are under “New letter” on the first page.")).await;
+    assert!(!failed, "{text}");
+
+    // The next time it knows where to look from the beginning.
+    let id = new_chat(&ai).await;
+    let (text, _) = tell(id, "visit_site", visit()).await;
+    assert!(text.contains("Your own notes") && text.contains("under “New letter”"), "{text}");
+    assert!(!text.contains("You have no notes"), "{text}");
+
+    // Another website never gets to see them.
+    let shop = shop().await.0;
+    let id = new_chat(&ai).await;
+    let (text, _) = tell(id, "browser_open", json!({ "url": shop })).await;
+    assert!(text.contains("Sign in") && !text.contains("New letter"), "{text}");
+    assert!(model.seen.lock().unwrap().iter().any(|seen| seen.to_string().contains("<note>")));
     hub.running.stop().await.unwrap();
 }
 
@@ -4741,7 +4848,7 @@ async fn what_an_email_wants_from_a_website_asks_for_itself() {
     clinic.signs_everyone_out();
     let (first, (call, asked)) = begins("Say hello at the clinic", true).await;
     let (second, _) = begins("Read the letter at the clinic", true).await;
-    ai.begin_sign_in(&asked.address, Some(call)).await.unwrap();
+    ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap();
     clinic.asks_on_the_phone(2).await;
     clinic.is_approved();
     assert!(answers(&until_idle(&ai, first).await).last().unwrap().contains("Hello Kari"));
@@ -4786,7 +4893,7 @@ async fn only_the_ai_that_was_chosen_for_a_website_reads_it() {
     let asked = until(&ai, chat, "a sign-in", |details| sign_in(details).is_some()).await;
     let (call, asked) = sign_in(&asked).unwrap();
     assert_eq!(asked.reader, None);
-    ai.begin_sign_in(&asked.address, Some(call)).await.unwrap();
+    ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap();
     clinic.asks_on_the_phone(2).await;
     clinic.is_approved();
     until_idle(&ai, chat).await;
