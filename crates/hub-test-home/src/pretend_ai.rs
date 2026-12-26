@@ -480,6 +480,9 @@ fn decide(messages: &[Value]) -> Say {
     if about("game night") {
         return game_nights().turn(turn);
     }
+    if about("plants alive") {
+        return plants().turn(turn);
+    }
     if about("personal number") {
         // The hub may add a note after the result.
         let result = messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
@@ -675,6 +678,30 @@ impl Build {
             2 => Say { calls: vec![("save_screen", self.screen)], ..Say::default() },
             _ => Say { text: self.last, ..Say::default() },
         }
+    }
+}
+
+/// What the friends ask for.
+pub const PLANTS: &str = "Can you help us keep our plants alive?";
+
+fn plants() -> Build {
+    Build {
+        thinking: "They forget to water them. I create a table for the plants and a page that says which ones need water.",
+        first: "I'll create a page that shows which plants need water today.",
+        tables: &[
+            "create table if not exists plants (id uuid primary key references entities on delete cascade, spot text, \
+             every integer not null default 7, watered date not null default current_date, \
+             who uuid references people on delete set null)",
+            "comment on table plants is 'Plants at home, how many days they can go without water, and who waters them.'",
+            "with new as (insert into entities (kind, name) values ('plant', 'Basil'), ('plant', 'Monstera') returning id) \
+             insert into plants (id, spot, watered) select id, 'Kitchen', current_date - 7 from new",
+        ],
+        screen: json!({
+            "name": "Plants", "place": "home", "icon": "plant", "why": "Water the plants on time",
+            "about": "Which plants need water today, and who waters them",
+            "code": include_str!("screens/plants.js"),
+        }),
+        last: "The page Plants is ready. It shows which plants need water today.",
     }
 }
 

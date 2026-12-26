@@ -111,6 +111,12 @@ To connect Home Assistant, open **Settings**, then **Plugins**, and enter its ad
 
 To connect anything else, describe it on the same page. The AI writes the plugin, and you see what it can access before you add it.
 
+### Add-ons
+
+You can send a page that your assistant built to a friend's home. Open the page, select **Send a copy** in its menu and choose the home. They get the page without anything that you saved on it.
+
+What other homes send you is under **Settings** > **Customize**. Select **Review** to see what an add-on can access and what data it saves. **Try** opens it with a copy of your data, which is deleted when the trial ends. **Add** adds it for you or for everyone at home. An add-on can't access anything that isn't listed. If you like the idea more than the page, select **Build your own**, and your assistant builds a similar page for your home.
+
 ### Feature requests
 
 When the assistant can't do something because the app doesn't support it yet, it adds a feature request under **Settings** > **Customize**. You can add your own, and ask the assistant to try again later. To suggest one to the developers, select **Create GitHub issue**. You see the exact text first, and nothing is public until you create the issue on GitHub. When an update brings the feature, you get a notification.

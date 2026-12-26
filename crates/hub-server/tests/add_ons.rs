@@ -124,7 +124,7 @@ async fn a_page_goes_to_another_home() {
     let seen = act(kari, trial.screen, "add", json!({ "name": "Fern" })).await.unwrap();
     assert_eq!((titles(&seen, 0), titles(&seen, 1)), (vec!["Fern"], vec!["Kari"]));
     act(kari, trial.screen, "list", json!({ "name": "Garden" })).await.unwrap();
-    let there = || connect(&ai_role(friends.other.folder()));
+    let there = async || connect(&ai_role(friends.other.folder())).await;
     let count = "select (select count(*) from entities where kind = 'plant') + (select count(*) from entities where kind = 'list' and name = 'Garden')
         + (select count(*) from pg_class where relname = 'plants')";
     assert_eq!(sqlx::query_scalar::<_, i64>(count).fetch_one(&mut there().await).await.unwrap(), 0);

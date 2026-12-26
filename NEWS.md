@@ -12,6 +12,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
 - One place for everything you have to do: what the assistant finds in your email goes on your list in To-do, and a checkmark counts everywhere.
 - Photos organized into albums automatically. AI only looks at your photos if you allow it, or if it runs at home.
+- Add-ons: send a copy of a page you built to another home, without your data. Whoever gets it sees what it can access and can try it before adding it.
 - Feature requests: what the assistant can't do yet is added to a list in Settings > Customize. You get a notification when it's available, and you can create a GitHub issue from it.
 - Meeting links, so that people without an account can join a call in their browser.
 - Widgets on the desktop, and every page as an app in the Start menu.

@@ -73,6 +73,11 @@ impl DetailRows {
         }
         self
     }
+
+    /// For what the line above already names, across the whole width.
+    pub fn whole(self, what: impl IntoElement) -> Self {
+        self.row("", [what.into_any_element()])
+    }
 }
 
 /// The last line of a [`Card`](crate::Card) without an edge, for something that the hub does by itself: when, for how long,
@@ -148,8 +153,11 @@ impl RenderOnce for DetailRows {
         let style = cx.style();
         let c = &style.colors;
         let rows = self.rows.into_iter().map(|(name, all)| {
-            let name = div().flex_none().text_color(c.text_tertiary).child(name);
             let all = div().min_w_0().flex().flex_col().gap(px(4.)).text_color(c.text).children(all);
+            if name.is_empty() {
+                return all;
+            }
+            let name = div().flex_none().text_color(c.text_tertiary).child(name);
             match self.is_narrow {
                 true => div().flex().flex_col().gap(px(1.)).child(name).child(all),
                 false => div().flex().gap(px(12.)).child(name.w(px(NAMES))).child(all.flex_1()),

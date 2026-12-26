@@ -54,7 +54,7 @@ fn notice(one: hub_protocol::add_ons::Arrived) -> Notice {
     Notice {
         id: format!("arrived:{}", one.id),
         kind: "arrived".into(),
-        icon: "puzzle".into(),
+        icon: "🧩".into(),
         title,
         text: if one.note.is_empty() { one.about } else { format!("“{}”", one.note) },
         weight: Weight::Note,

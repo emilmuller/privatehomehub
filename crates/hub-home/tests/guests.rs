@@ -76,11 +76,14 @@ async fn a_guest_gets_to_what_it_was_allowed_and_nothing_else() {
     let limits = Limits {
         tables: [("recipes".to_owned(), "dishes".to_owned())].into(),
         kinds: ["recipe".to_owned()].into(),
-        lent: vec![Lent {
-            kinds: vec!["event".into()],
-            tables: vec![LentTable { name: "visits".into(), columns: vec!["id".into(), "day".into()] }],
-            can_change: false,
-        }],
+        // The same table can be behind two things that it was allowed.
+        lent: [vec!["id".into()], vec!["id".into(), "day".into()]]
+            .map(|columns| Lent {
+                kinds: vec!["event".into()],
+                tables: vec![LentTable { name: "visits".into(), columns }],
+                can_change: false,
+            })
+            .into(),
     };
     assert!(home.guest(RECIPES).await.unwrap().is_none());
     home.expect(RECIPES).await.unwrap();
@@ -95,20 +98,21 @@ async fn a_guest_gets_to_what_it_was_allowed_and_nothing_else() {
     // What it may do.
     assert_eq!(ask(&guest, "select name from entities").await.unwrap(), ["(Dentist)"]);
     assert_eq!(ask(&guest, "select day from visits").await.unwrap(), ["(2027-01-05)"]);
+    // All columns are those that it knows of.
+    assert_eq!(
+        ask(&guest, "select * from visits").await.unwrap(),
+        ["(2027-01-05,00000000-0000-0000-0000-000000000002)"]
+    );
+    let everything = ask(&guest, "select * from entities").await.unwrap();
+    assert!(everything.len() == 1 && !everything[0].contains("root canal"), "{everything:?}");
     let add = "with new as (insert into entities (kind, name) values ('recipe', 'Soup') returning id)
         insert into recipes select id, 5 from new";
     let anna = Doer::new(Some(leo.id), false);
-    // PostgreSQL looks for the thing before the first statement is through, so this takes two.
-    let soup =
-        "insert into entities (id, kind, name) values ('00000000-0000-0000-0000-000000000009', 'recipe', 'Soup')";
-    let stars = "insert into recipes values ('00000000-0000-0000-0000-000000000009', 5)";
     anna.does(async {
-        does(&guest, soup).await.unwrap();
-        does(&guest, stars).await.unwrap();
+        does(&guest, add).await.unwrap();
         does(&guest, "update recipes set stars = stars - 1").await.unwrap();
     })
     .await;
-    let _ = add;
     assert_eq!(ask(&guest, "select stars from recipes").await.unwrap(), ["(4)"]);
     assert_eq!(ask(home, "select stars from dishes").await.unwrap(), ["(4)"]);
     // It is written down who did it, although the guest cannot see that.
@@ -117,10 +121,9 @@ async fn a_guest_gets_to_what_it_was_allowed_and_nothing_else() {
 
     // What it may not, however it asks.
     for query in [
-        "select attributes from entities",
-        "select * from entities",
-        "select doctor from visits",
-        "select * from visits",
+        "select attributes from public.entities",
+        "select doctor from public.visits",
+        "select * from public.visits",
         "select secret from public.recipes",
         "select birthday from people",
         "select * from hub.changes",
@@ -135,7 +138,7 @@ async fn a_guest_gets_to_what_it_was_allowed_and_nothing_else() {
     }
     for statement in [
         "insert into entities (kind, name) values ('person', 'Mallory')",
-        "insert into entities (kind, name, attributes) values ('recipe', 'Soup', '{}')",
+        "insert into public.entities (kind, name, attributes) values ('recipe', 'Soup', '{}')",
         "update entities set kind = 'event' where kind = 'recipe'",
         "update visits set day = null",
         "delete from visits",
@@ -143,7 +146,7 @@ async fn a_guest_gets_to_what_it_was_allowed_and_nothing_else() {
              ('00000000-0000-0000-0000-000000000002', 'is', '00000000-0000-0000-0000-000000000002')",
         "set role home",
         "set session authorization home",
-        "alter table entities disable row level security",
+        "alter table public.entities disable row level security",
         "create table mine (id int)",
         "create function f() returns int language sql as 'select 1'",
         "drop table dishes",
@@ -182,6 +185,26 @@ async fn a_guest_gets_to_what_it_was_allowed_and_nothing_else() {
     drop(connection);
     is_refused(ask(&guest, "select day from visits").await);
     assert_eq!(ask(&guest, "select name from entities").await.unwrap(), ["(Soup)"]);
+
+    // Somebody tries it in a copy, where it gets to the same, and nothing of that happens here.
+    let trial = Uuid::from_u128(77);
+    points.begin_to_try(trial).await.unwrap();
+    let copy = points.trial(home, trial);
+    owner(&copy, "insert into entities (kind, name) values ('recipe', 'Pie')").await;
+    let (there, _) = copy.guest(RECIPES).await.unwrap().unwrap();
+    does(&there, "delete from entities where name = 'Soup'").await.unwrap();
+    assert_eq!(ask(&there, "select name from entities").await.unwrap(), ["(Pie)"]);
+    is_refused(ask(&there, "select birthday from people").await);
+    let (guest, _) = home.guest(RECIPES).await.unwrap().unwrap();
+    assert_eq!(ask(&guest, "select name from entities").await.unwrap(), ["(Soup)"]);
+    points.end_trial(trial).await.unwrap();
+    assert!(copy.connection().await.is_err());
+    points.end_trial(trial).await.unwrap();
+
+    // It is not needed any more. What it saved stays.
+    home.show_out(RECIPES).await.unwrap();
+    assert!(home.guest(RECIPES).await.unwrap().is_none());
+    assert_eq!(ask(home, "select stars from dishes").await.unwrap(), ["(4)"]);
     drop(homes);
     engine.stop().await.unwrap();
 }

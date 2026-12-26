@@ -21,6 +21,7 @@ pub fn open(thing: &Thing, window: &mut Window, cx: &mut App) {
             open_event_of(event, day, window, cx);
         }
         (ThingKind::FeatureRequest, Ok(request)) => open_by_id(request, window, cx),
+        (ThingKind::AddOn, Ok(add_on)) => hub_add_ons_ui::open(add_on, window, cx),
         _ => open_window(thing, cx),
     }
 }
@@ -61,6 +62,7 @@ fn open_window(thing: &Thing, cx: &mut App) {
         (ThingKind::Backups, _) => go_to(BACKUPS.id, cx),
         (ThingKind::EmergencyAccess, _) => go_to("security", cx),
         (ThingKind::FeatureRequest, _) => go_to_part("customize", "Feature requests", cx),
+        (ThingKind::AddOn, _) => go_to_part("customize", hub_add_ons_ui::PLACE, cx),
         (ThingKind::Contacts, _) => go_to_part("people", "Contacts", cx),
         (ThingKind::File, _) => show_key(&format!("photos:{id}"), cx),
         (ThingKind::Person, _) => show_key(&format!("people:{id}"), cx),

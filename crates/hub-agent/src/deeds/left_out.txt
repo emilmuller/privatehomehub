@@ -250,7 +250,7 @@ POST /wiki/{of}/pages/{id}/versions/{version}
 DELETE /wiki/{of}/questions/{id}
 POST /wiki/{of}/sources
 
-# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public, and answers to the questions of the AI itself
+# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public or runs code from another home, and answers to the questions of the AI itself
 POST /accounts
 POST /accounts/begin
 POST /accounts/find
@@ -258,6 +258,11 @@ POST /accounts/finish
 GET /accounts/services
 PUT,DELETE /accounts/services/{id}
 POST /accounts/{id}/parts/{part}
+POST /add-ons/send
+GET /add-ons/send/{screen}
+DELETE /add-ons/{id}
+POST /add-ons/{id}/add
+POST,DELETE /add-ons/{id}/try
 POST /ai/calls/{id}/answer
 GET /ai/calls/{id}/preview
 POST /ai/ideas/{id}/answer

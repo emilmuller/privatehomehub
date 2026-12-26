@@ -129,6 +129,7 @@ impl ScreenPage {
         enum Act {
             Change,
             Share,
+            Send,
             Hide,
             Remove,
         }
@@ -146,6 +147,8 @@ impl ScreenPage {
         };
         if self.screen.home.is_none() && self.screen.page {
             all.insert(1, (Picked::from("Share").icon(Icon::Named("share")), Act::Share));
+            let send = Picked::from("Send a copy").icon(Icon::Send).note("To another home, without your data");
+            all.insert(2, (send, Act::Send));
         }
         let (options, acts): (Vec<Picked>, Vec<Act>) = all.into_iter().unzip();
         let page = cx.weak_entity();
@@ -155,6 +158,10 @@ impl ScreenPage {
                 Act::Share => {
                     let half = page.half(cx);
                     share(ToShare::new(SCREENS, half.id, half.name), window, cx);
+                }
+                Act::Send => {
+                    let half = page.half(cx);
+                    hub_add_ons_ui::send(half.id, &half.name, window, cx);
                 }
                 Act::Hide => hide_shared(vec![page.screen.id], format!("“{}”", page.screen.name), cx),
                 Act::Remove => {

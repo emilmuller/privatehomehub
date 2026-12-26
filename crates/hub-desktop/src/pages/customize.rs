@@ -5,6 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, DragMoveEvent, Entity, Pixels, SharedString, Task, Window, WindowId, div, px,
 };
+use hub_add_ons_ui::AddOnsList;
 use hub_app::{
     Account, HomePeople, Loaded, Part, Section, arrange, arrangement, can_undo, failure, on_arrangement, online,
     seen_by, words::ago,
@@ -35,6 +36,7 @@ pub const CUSTOMIZE: Section = Section::new("customize", "Customize", Icon::Name
 .setting()
 .parts(&[
     Part::of("Feature requests", Icon::Idea),
+    Part::of(hub_add_ons_ui::PLACE, Icon::Named("homes")),
     Part::of("Pages", Icon::Named("adjust")),
     Part::of("Elements", Icon::Named("adjust")),
 ]);
@@ -59,6 +61,8 @@ struct Customizing {
     elements: Entity<Gallery>,
     /// What neither the app nor the assistant can do yet.
     requests: Entity<Requests>,
+    /// Pages from other homes.
+    add_ons: Entity<AddOnsList>,
     changes: Loaded<Vec<Customization>>,
     shows_all: bool,
     /// Those that the hub is undoing or restoring.
@@ -116,6 +120,7 @@ impl Customizing {
             just_now: Arrangement::default(),
             elements: cx.new(Gallery::new),
             requests: cx.new(Requests::new),
+            add_ons: cx.new(AddOnsList::new),
             changes: Loaded::Loading,
             shows_all: false,
             busy: HashSet::new(),
@@ -560,6 +565,7 @@ impl Render for Customizing {
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(ask)
             .child(div().pt(px(8.)).child(self.requests.clone()))
+            .child(div().pt(px(8.)).child(self.add_ons.clone()))
             .child(self.pages(cx))
             .child(heading("Elements"))
             .child(self.elements.clone())

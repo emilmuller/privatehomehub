@@ -288,9 +288,13 @@ impl DialogWindow {
     }
 }
 
-/// The most that fits on the screen.
+/// How high it can get. It stays where it is, so it only grows as far as the screen goes below it. Somebody who has moved it
+/// further down keeps what they saw.
 fn most(window: &Window, cx: &App) -> Pixels {
-    window.display(cx).map_or(px(720.), |display| display.visible_bounds().size.height - px(80.))
+    let Some(display) = window.display(cx) else { return px(720.) };
+    let screen = display.visible_bounds();
+    let below = screen.bottom() - px(8.) - window.bounds().top();
+    below.max(window.viewport_size().height).min(screen.size.height - px(80.))
 }
 
 impl Render for DialogWindow {

@@ -93,6 +93,8 @@ pub struct Live {
     said: Option<Said>,
     /// What is wrong with the program, for the AI that repairs it.
     broken: Option<String>,
+    /// See [`Self::from_elsewhere`].
+    is_from_elsewhere: bool,
     /// Counts what was said, so that a new one stays for its full time.
     sayings: usize,
 }
@@ -150,6 +152,7 @@ impl Live {
             ticked: HashMap::new(),
             said: None,
             broken: None,
+            is_from_elsewhere: false,
             sayings: 0,
         };
         this.look_again(cx).detach();
@@ -163,6 +166,11 @@ impl Live {
         this.look = Loaded::Ready(look);
         this.is_picture = true;
         this
+    }
+
+    /// It is of another home, and nobody here has added it. The assistant cannot change it.
+    pub fn from_elsewhere(self) -> Self {
+        Self { is_from_elsewhere: true, ..self }
     }
 
     pub fn rename(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -571,9 +579,13 @@ impl Live {
             Room::Page => "Part of this screen has an error",
             Room::Between | Room::Added => "This has an error",
         };
-        let notice = Notice::new(Tone::Caution, what)
-            .text("The assistant can fix it.")
-            .child(div().flex().pt(px(8.)).child(Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix)));
+        let notice = Notice::new(Tone::Caution, what);
+        let notice = if self.is_from_elsewhere {
+            notice.text("The home that sent it can send a new version.")
+        } else {
+            let fix = Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix);
+            notice.text("The assistant can fix it.").child(div().flex().pt(px(8.)).child(fix))
+        };
         Some(div().pb(px(18.)).child(notice).appears(("broken", self.sayings)))
     }
 

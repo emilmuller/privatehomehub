@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
-    calendar, chats,
+    add_ons, calendar, chats,
     family::{form, invite, sign_in},
     newer, posts, pretend_ai,
 };
@@ -172,6 +172,7 @@ async fn move_in(link: &HubLink, bob: &Session, bobs_hub: SocketAddr, data: &Pat
     share_photos(&kari, bob, home.id, &data.join("samples")).await.context("the friends could not share photos")?;
     share_plans(&kari, bob, home.id, data).await.context("the friends could not share their plans")?;
     posts::between_friends(bob, &kari, &nils).await.context("the friends could not write posts")?;
+    add_ons::send_plants(&kari, home.id).await.context("the friends could not send a page")?;
     kari.sign_out().await?;
     nils.sign_out().await?;
     Ok(())
