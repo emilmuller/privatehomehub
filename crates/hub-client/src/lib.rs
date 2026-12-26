@@ -46,6 +46,7 @@ mod road;
 mod screens;
 mod session;
 mod sign_in;
+mod skills;
 mod sources;
 mod talk;
 mod updates;

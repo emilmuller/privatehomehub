@@ -132,6 +132,7 @@ hub-astronomy = { path = "crates/hub-astronomy" }
 hub-astronomy-ui = { path = "crates/hub-astronomy-ui" }
 hub-sync = { path = "crates/hub-sync" }
 hub-sites = { path = "crates/hub-sites" }
+hub-skills = { path = "crates/hub-skills" }
 hub-sound = { path = "crates/hub-sound" }
 hub-sources = { path = "crates/hub-sources" }
 hub-server = { path = "crates/hub-server" }

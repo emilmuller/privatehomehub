@@ -119,6 +119,9 @@ flowchart LR
     server --> connectors[hub-connectors]
     agent --> connectors
     connectors --> agentfiles[hub-agent-files]
+    server --> skills[hub-skills]
+    skills --> connectors
+    skills --> agentfiles
     connectors --> internet
     connectors --> safe
     local --> agentfiles
@@ -285,6 +288,7 @@ flowchart LR
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
 | `hub-connectors` | Connectors: the MCP servers that people let their assistant use. Finds them, signs in to them, keeps the keys, and says what each may do |
 | `hub-agent-files` | Reads what people write for AI assistants, whichever one it was made for: rules such as `CLAUDE.md`, skills, lists of MCP servers, and plugins. No I/O. |
+| `hub-skills` | Skills and instructions that others wrote: downloads what a link leads to, opens archives safely, and shows what is in there before somebody adds it |
 | `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders and in those of conversations, commands, Python, and the way back |
 | `hub-helper` | The same on a computer without the app: a program without a window that somebody connects with a code |
 | `hub-autostart` | Starts a program without a window when its user signs in, on every system |
@@ -1285,6 +1289,8 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 - `hub-pretend-mcp` is a server for tests that does all of this, in every version.
 
 **Files for AI assistants** (`hub-agent-files`). There are many names for the same few things, and the hub reads all of them: rules (`AGENTS.md`, `CLAUDE.md` with its imports, the instructions of GitHub Copilot, the rules of Cursor, Gemini, Windsurf and Cline), skills with the prompts and commands that came before them, and the lists of MCP servers of every common program. In a project with a folder, the AI follows the rules that apply to the files it works on.
+
+**Skills by others** (`hub-skills`). Somebody pastes a link to a skill, a repository or a website, a command from some instructions or the text itself, or chooses a zip file. `link.rs` understands what it is, `fetch.rs` downloads it (whole repositories as an archive, and websites that list their skills under `/.well-known/agent-skills/`), and `unpack.rs` opens archives in memory, with limits and nothing that leads out of them. `read.rs` says what is in there: skills, instructions, servers, and what the hub can't use. The app shows every word and every file of it, with a warning about characters that nobody sees. Nothing gets into the wiki before a person has picked it, and a skill gives the assistant no rights: it still asks where it asked before. For a word, `leads.rs` searches a few known collections. There is no official list of all skills yet.
 
 **For other AI apps** the hub speaks the Model Context Protocol at `/mcp`, behind the door for other apps (`mcp.rs`). They get a few of the tools our own AI has, and `ask_hub_ai`, which hands it a whole task that goes on when the other app is gone. What an app may do follows from what its person allowed, not from questions in between: without private things, the private database and the tools around it do not exist, and private calendars are not named. The one exception is what another home would see: that needs a yes in the hub's own app, so the other app hears to ask for it with `ask_hub_ai`. Every request stands on its own, so there are no sessions to keep. An app that knows tasks gets `ask_hub_ai` as one (`mcp/tasks.rs`): it can look in later, answer what our AI wants to know, and cancel it. An app that signs in is told which access this part of the hub needs, and asks for no more.
 

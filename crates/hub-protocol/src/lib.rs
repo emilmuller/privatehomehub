@@ -51,6 +51,7 @@ pub mod projects;
 pub mod screens;
 pub mod search;
 pub mod setup;
+pub mod skills;
 pub mod sky;
 pub mod sources;
 mod storage;

@@ -8,15 +8,14 @@ use hub_client::protocol::{
     connectors::{CONNECTORS, ChangeConnector, Connector, ConnectorState},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Notice, Reachable, Tone, heading, in_order, letter_tile, menu, on_off, page, row,
-    smooth,
+    ActiveStyle, Button, Card, Icon, Notice, Reachable, Tone, edges, heading, in_order, letter_tile, menu, on_off,
+    page, row, smooth,
 };
 use uuid::Uuid;
 
 use crate::{
-    add::add,
     details::{act, change_here, offers},
-    finder::{Chosen, Finder},
+    finder::{Chosen, Finder, For, choose},
     look::state,
     open_details, sign_in_again,
 };
@@ -35,14 +34,9 @@ impl Page {
             |this: &mut Self| &mut this.connectors,
             |session| async move { session.connectors().await },
         );
-        let finder = cx.new(|cx| Finder::new(window, cx));
-        cx.subscribe_in(&finder, window, |_, finder, Chosen(offer): &Chosen, window, cx| {
-            let offer = (**offer).clone();
-            finder.update(cx, |finder, cx| finder.clear(window, cx));
-            // The dialog reads the window, so it opens when this update is over.
-            window.defer(cx, move |window, cx| add(offer, window, cx));
-        })
-        .detach();
+        let finder = cx.new(|cx| Finder::new(For::Connectors, window, cx));
+        cx.subscribe_in(&finder, window, |_, finder, chosen: &Chosen, window, cx| choose(finder, chosen, window, cx))
+            .detach();
         Self { connectors: Loaded::Loading, finder, trouble: None }
     }
 
@@ -73,7 +67,7 @@ impl Page {
         cx.notify();
     }
 
-    fn row(&self, connector: &Connector, first: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, connector: &Connector, first: bool, last: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let (id, name) = (connector.id, connector.name.clone());
         let key = |what: &str| SharedString::from(format!("{what}-{id}"));
@@ -113,6 +107,7 @@ impl Page {
             .on_click(|_, _, cx: &mut App| cx.stop_propagation());
         div()
             .id(key("connector"))
+            .map(|this| edges(this, first, last, &style))
             .hover(|this| this.bg(style.colors.subtle_hover))
             .reachable(cx)
             .on_click(move |_, window, cx| open_details(id, name.clone(), window, cx))
@@ -131,7 +126,10 @@ impl Page {
         if connectors.is_empty() {
             return None;
         }
-        let rows = connectors.iter().enumerate().map(|(index, one)| (one.id, self.row(one, index == 0, cx)));
+        let rows = connectors
+            .iter()
+            .enumerate()
+            .map(|(index, one)| (one.id, self.row(one, index == 0, index + 1 == connectors.len(), cx)));
         let rows: Vec<_> = rows.collect();
         let words = "Turn a connector off to keep it without your assistant using it.";
         let list = div()

@@ -74,6 +74,7 @@ use hub_protocol::{
     wiki::Topic,
 };
 use hub_screens::{Screens, Things};
+use hub_skills::Skills;
 use hub_sources::Sources;
 use hub_to_dos::ToDos;
 use hub_updates::Updates;
@@ -632,6 +633,7 @@ impl Hub {
             fronts: fronts.clone(),
             days: days.clone(),
             sources: sources.clone(),
+            skills: Skills::new(internet.clone(), connectors.clone())?,
             connectors,
             plugins: plugins.clone(),
             homes: homes.clone(),

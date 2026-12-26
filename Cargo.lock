@@ -7602,9 +7602,11 @@ dependencies = [
 name = "hub-connectors-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-elements-ui",
  "hub-ui",
  "serde_json",
  "uuid",
@@ -9029,8 +9031,10 @@ dependencies = [
  "async-stream",
  "axum",
  "data-encoding",
+ "flate2",
  "serde_json",
  "sha2 0.11.3",
+ "tar",
  "tokio",
  "url",
 ]
@@ -9412,6 +9416,7 @@ dependencies = [
  "hub-safe",
  "hub-screens",
  "hub-search-models",
+ "hub-skills",
  "hub-sources",
  "hub-stamp",
  "hub-sync",
@@ -9478,6 +9483,38 @@ dependencies = [
  "idna",
  "psl",
  "unicode-security",
+]
+
+[[package]]
+name = "hub-skills"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "data-encoding",
+ "flate2",
+ "futures",
+ "hub-agent-files",
+ "hub-blobs",
+ "hub-connectors",
+ "hub-internet",
+ "hub-live",
+ "hub-protocol",
+ "hub-safe",
+ "hub-web",
+ "percent-encoding",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "shlex",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -9655,6 +9692,7 @@ dependencies = [
  "hub-colors",
  "hub-dates",
  "hub-pretend-mail",
+ "hub-pretend-mcp",
  "hub-server",
  "image",
  "jiff 1.1.1",

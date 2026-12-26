@@ -40,6 +40,7 @@ use hub_protocol::{
 };
 use hub_screens::Screens;
 use hub_search_models::Models;
+use hub_skills::Skills;
 use hub_sources::Sources;
 use hub_updates::Updates;
 use hub_vault::{DEVICES, SignedInDevice, Vault};
@@ -89,6 +90,7 @@ pub struct App {
     pub sources: Sources,
     pub plugins: Plugins,
     pub connectors: Connectors,
+    pub skills: Skills,
     pub homes: Homes,
     pub away: Away,
     pub apps: Apps,
@@ -219,6 +221,7 @@ pub fn router(app: &App) -> Router {
         .merge(hub_screens::router(gate.clone(), app.screens.clone()))
         .merge(hub_plugins::router(gate.clone(), app.plugins.clone()))
         .merge(hub_connectors::router(gate.clone(), app.connectors.clone()))
+        .merge(hub_skills::router(gate.clone(), app.skills.clone()))
         .merge(hub_messages::router(gate.clone(), app.messages.clone()))
         .merge(hub_posts::router(gate.clone(), app.posts.clone()))
         .merge(hub_chat_ai::router(gate.clone(), app.chat_ai.clone()))

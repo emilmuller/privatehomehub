@@ -60,13 +60,12 @@ impl EventEmitter<Signed> for SignIn {}
 /// Opens the sign-in of a connector, wherever somebody is in the app.
 pub fn sign_in_again(connector: Uuid, name: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     let name = name.into();
-    let title = format!("Sign in to {name}");
     let make = move |window: &mut Window, cx: &mut App| {
         let sign_in = cx.new(|cx| SignIn::new(connector, name, window, cx));
         window.subscribe(&sign_in, cx, |_, _: &Signed, window, cx| close_dialog(window, cx)).detach();
         sign_in
     };
-    open_dialog(title, px(WIDTH), make, window, cx);
+    open_dialog("Sign in", px(WIDTH), make, window, cx);
 }
 
 impl SignIn {
@@ -199,8 +198,6 @@ impl SignIn {
 
     fn waiting(&self, address: &str, cx: &App) -> AnyElement {
         let words = format!("You sign in at {}. Your hub never sees your password.", host(address));
-        let again = Button::new("open-again", "Open the page again").kind(Kind::Subtle).icon(Icon::Globe);
-        let address = address.to_owned();
         div()
             .flex()
             .flex_col()
@@ -208,7 +205,6 @@ impl SignIn {
             .child(self.head(words, cx))
             .when(self.busy.is_some(), |this| {
                 this.child(waits("Finish signing in in your browser. The app continues automatically.", cx))
-                    .child(div().flex().child(again.on_click(move |_, _, cx| cx.open_url(&address))))
             })
             .into_any_element()
     }
@@ -260,7 +256,17 @@ impl SignIn {
             Step::Register { .. } => Button::new("register", "Continue")
                 .busy(is_busy)
                 .on_click(cx.listener(|this, _, window, cx| this.register(window, cx))),
-            _ if is_busy => return div().flex().justify_end().pt(px(8.)).child(leave).into_any_element(),
+            _ if is_busy => {
+                let again = match &self.step {
+                    Step::Waiting { address } => Some(address.clone()),
+                    _ => None,
+                };
+                let again = again.map(|address| {
+                    let button = Button::new("open-again", "Open browser again").icon(Icon::Globe);
+                    button.on_click(move |_, _, cx| cx.open_url(&address)).into_any_element()
+                });
+                return dialog_buttons(leave, div(), again, cx).into_any_element();
+            }
             _ => Button::new("again", "Try again")
                 .on_click(cx.listener(|this, _, window, cx| this.begin(None, window, cx))),
         };

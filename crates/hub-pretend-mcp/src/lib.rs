@@ -6,9 +6,12 @@
 //! - `/sse` the first way over HTTP (2024-11-05)
 //! - `/private/mcp` the newest one, for people who have signed in, see [`service`]
 //!
+//! The website of the service also has skills, see [`skills`].
+//!
 //! They are written by hand and not with the library that the hub uses, so that a mistake in the library shows.
 
 mod service;
+mod skills;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -91,6 +94,7 @@ impl Pretend {
             .route("/private/mcp", post(service::private))
             .route("/v0.1/servers", get(registry))
             .merge(service::router())
+            .merge(skills::router())
             .with_state(pretend.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });
         Ok(pretend)
@@ -235,7 +239,10 @@ async fn registry(State(pretend): State<Pretend>, Query(asked): Query<HashMap<St
     let is_wanted = asked.get("search").is_some_and(|text| "notebook".contains(&text.to_lowercase()));
     let listed = |name: &str, path: &str| {
         let remotes = json!([{ "type": "streamable-http", "url": format!("{}{path}", pretend.address) }]);
-        json!({ "server": { "name": name, "description": "Keeps notes", "version": "1.0.0", "remotes": remotes } })
+        let repository = json!({ "url": format!("https://github.com/{}", name.replace("io.github.", "")) });
+        json!({ "server": {
+            "name": name, "description": "Keeps notes", "version": "1.0.0", "remotes": remotes, "repository": repository,
+        } })
     };
     let all = [listed("io.github.somebody/notebook", "/older/mcp"), listed("example.notebook/mcp", "/mcp")];
     Json(json!({ "servers": if is_wanted { all.to_vec() } else { vec![] }, "metadata": { "count": all.len() } }))

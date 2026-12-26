@@ -8,6 +8,7 @@
 //! [`later`] are for the beginning, and [`when_at`] is for the moment when somebody opens a file.
 
 use globset::GlobBuilder;
+use serde_json::{Map, Value};
 
 use crate::{Files, at, folder_of, front, join, name_of};
 
@@ -22,6 +23,17 @@ pub struct Rules {
 pub struct Later {
     pub path: String,
     pub when: When,
+}
+
+/// Rules on their own, away from the folder that they are from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    pub path: String,
+    pub text: String,
+    /// What they are about, if they say so.
+    pub about: Option<String>,
+    /// Always, if there is nothing.
+    pub when: Option<When>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +94,36 @@ pub fn when_at(files: &(impl Files + ?Sized), path: &str) -> Vec<Rules> {
     all
 }
 
+/// All rules for the whole folder and when they apply, for people who look at them before they use them somewhere else.
+pub fn written(files: &(impl Files + ?Sized)) -> Vec<Written> {
+    let always = always(files).into_iter().filter_map(|rules| one(files, &rules.path));
+    always.chain(later(files).into_iter().filter_map(|later| one(files, &later.path))).collect()
+}
+
+/// The rules of one file, whatever it is called.
+pub fn one(files: &(impl Files + ?Sized), path: &str) -> Option<Written> {
+    let text = complete(files, path)?;
+    let whole = files.read(path)?;
+    let (front, _) = front::split(&whole);
+    let about = front::text(&front, "description");
+    let when = match when(&front) {
+        None if !is_for_everything(&front) => about.clone().map(When::About),
+        when => when,
+    };
+    Some(Written { path: path.to_owned(), text, about, when })
+}
+
+/// Whether a file with this name has rules in it.
+pub fn is_one(path: &str) -> bool {
+    let is_named = |name: &&str| path == *name || path.ends_with(&format!("/{name}"));
+    let is_general = GENERAL.iter().flat_map(|names| names.iter()).any(|name| is_named(name));
+    let is_in_place = |place: &str| path.starts_with(&format!("{place}/")) || path.contains(&format!("/{place}/"));
+    is_general
+        || FOR_ONE.iter().any(|name| is_named(name))
+        || [".instructions.md", ".mdc"].iter().any(|end| path.ends_with(end))
+        || EACH.iter().any(|(place, end)| path.ends_with(end) && is_in_place(place))
+}
+
 /// Whether a path fits one of these patterns. One without a folder in it means files in all of them, as everywhere.
 pub fn fits(patterns: &[String], path: &str) -> bool {
     patterns.iter().any(|pattern| {
@@ -136,27 +178,35 @@ fn each(files: &(impl Files + ?Sized), folder: &str) -> Vec<Rule> {
             let Some(whole) = files.read(&path) else { continue };
             let (front, _) = front::split(&whole);
             let Some(text) = complete(files, &path) else { continue };
-            let mut patterns: Vec<String> =
-                ["paths", "applyTo", "globs"].iter().flat_map(|name| front::list(&front, name)).collect();
-            let is_for_all = patterns.iter().any(|pattern| matches!(pattern.as_str(), "**" | "*" | "**/*"));
-            let when = match front::is_on(&front, "alwaysApply") {
-                Some(true) => None,
-                _ if is_for_all => None,
-                _ if !patterns.is_empty() => Some(When::Files(std::mem::take(&mut patterns))),
-                // These two say what a rule without files is for. In the others it applies to everything then.
-                _ if matches!(place, ".cursor/rules" | ".github/instructions") => {
-                    match front::text(&front, "description") {
-                        Some(about) => Some(When::About(about)),
-                        // Only for people who ask for it by its name.
-                        None => continue,
-                    }
-                }
-                _ => None,
-            };
-            all.push(Rule { path, text, when });
+            let when = when(&front);
+            // These two say what a rule without files is for. In the others it applies to everything then.
+            let says_what_for = matches!(place, ".cursor/rules" | ".github/instructions");
+            if says_what_for && when.is_none() && !is_for_everything(&front) {
+                // Only for people who ask for it by its name, unless it says.
+                let Some(about) = front::text(&front, "description") else { continue };
+                all.push(Rule { path, text, when: Some(When::About(about)) });
+            } else {
+                all.push(Rule { path, text, when });
+            }
         }
     }
     all
+}
+
+/// Whether a rule says itself that it applies to everything.
+fn is_for_everything(front: &Map<String, Value>) -> bool {
+    front::is_on(front, "alwaysApply") == Some(true)
+        || patterns(front).iter().any(|pattern| matches!(pattern.as_str(), "**" | "*" | "**/*"))
+}
+
+/// The files that a rule says it is for.
+fn when(front: &Map<String, Value>) -> Option<When> {
+    let patterns = patterns(front);
+    (!patterns.is_empty() && !is_for_everything(front)).then_some(When::Files(patterns))
+}
+
+fn patterns(front: &Map<String, Value>) -> Vec<String> {
+    ["paths", "applyTo", "globs"].iter().flat_map(|name| front::list(front, name)).collect()
 }
 
 /// The text of a file without what is only for people, and with the files that it names. `None` if nothing is left.
@@ -369,5 +419,23 @@ mod tests {
         assert!(fits("*.rs", "a/b.rs") && fits("src/*.rs", "src/a.rs") && fits("src/", "src/a/b.rs"));
         assert!(fits("/Cargo.toml", "Cargo.toml") && fits("**/*.{ts,tsx}", "a.tsx"));
         assert!(!fits("src/*.rs", "src/a/b.rs") && !fits("/Cargo.toml", "a/Cargo.toml") && !fits("[", "a"));
+    }
+
+    #[test]
+    fn rules_say_when_they_apply_away_from_their_folder() {
+        let files = folder([
+            ("CLAUDE.md", "Be brief.\n@more.md"),
+            ("more.md", "Use metric units."),
+            (".cursor/rules/letters.mdc", "---\ndescription: Writing letters\n---\nBegin with the date."),
+            ("lists.instructions.md", "---\napplyTo: '**/*.csv'\n---\nSort them."),
+        ]);
+        let all = written(&files);
+        assert_eq!(all.iter().map(|one| &*one.path).collect::<Vec<_>>(), ["CLAUDE.md", ".cursor/rules/letters.mdc"]);
+        assert_eq!((&*all[0].text, &all[0].when), ("Be brief.\nUse metric units.", &None));
+        assert_eq!(all[1].when, Some(When::About("Writing letters".into())));
+        let lists = one(&files, "lists.instructions.md").expect("it has a text");
+        assert_eq!(lists.when, Some(When::Files(vec!["**/*.csv".into()])));
+        assert!(["a/AGENTS.md", ".cursorrules", "x.mdc", "a/.claude/rules/b.md"].into_iter().all(is_one));
+        assert!(!["README.md", "rules/b.md", "MY-AGENTS.md"].into_iter().any(is_one));
     }
 }

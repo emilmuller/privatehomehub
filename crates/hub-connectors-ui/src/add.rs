@@ -20,7 +20,7 @@ use crate::{
     sign_in::{SignIn, Signed, WIDTH, head},
 };
 
-struct Add {
+pub struct Add {
     offer: Offer,
     name: Entity<InputState>,
     blanks: Entity<Blanks>,
@@ -44,7 +44,7 @@ pub fn add(offer: Offer, window: &mut Window, cx: &mut App) {
 }
 
 impl Add {
-    fn new(offer: Offer, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(offer: Offer, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| {
             let mut name = InputState::new(window, cx);
             name.set_value(offer.name.clone(), window, cx);
