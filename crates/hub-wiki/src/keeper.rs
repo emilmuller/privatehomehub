@@ -296,8 +296,8 @@ impl Wiki {
             )),
             Evidence::Thing(key) => self.thing(key, sight).await,
             Evidence::Unknown(id) => Err(refused(format!(
-                "There is no source “{id}”. Use the id that search, read_page or remember shows, or the address of a page \
-                 that you opened with web_fetch in this conversation"
+                "There is no source “{id}”. Use the id that search, open or remember shows, or the address of a page \
+                 that you opened in this conversation"
             ))),
             Evidence::Web { address, title, text } => {
                 let end = text.floor_char_boundary(LONGEST_WEB_PAGE);

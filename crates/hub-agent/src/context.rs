@@ -142,7 +142,7 @@ const HUB: &str = "\
 # What you know
 When someone tells you a fact, a decision or how they want things, keep it with remember right away, in their own words. \
 Before something matters, such as money, health or a day that must not be missed, look at the source and not only at what \
-you have in mind. Read a skill with read_page before work that it is about.
+you have in mind. Open a skill before work that it is about.
 
 # What you write
 {writing}
@@ -673,7 +673,7 @@ impl Seen {
         {
             seen.messages.push(Message::user(format!(
                 "[The conversation so far was too long. These are your notes about the part that was left out. \
-                 search and read_conversation find the original words.]\n\n{text}"
+                 search and open find the original words.]\n\n{text}"
             )));
             seen.shared = 0;
             let from = keeps_from.and_then(|id| path.iter().position(|entry| entry.id == id)).unwrap_or(at);

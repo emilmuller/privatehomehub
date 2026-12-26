@@ -611,6 +611,11 @@ impl Mail {
         }
     }
 
+    /// What came with a mail.
+    pub async fn files(&self, reader: Reader, mail: Uuid) -> Result<Vec<MailFile>> {
+        Ok(self.open(reader).await?.mail(mail).await?.files.0)
+    }
+
     pub async fn file(&self, reader: Reader, mail: Uuid, index: u32) -> Result<(MailFile, Vec<u8>)> {
         let row = self.open(reader).await?.mail(mail).await?;
         let wanted = row.files.0.into_iter().find(|file| file.index == index).ok_or(MailError::NotFound)?;

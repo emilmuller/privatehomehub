@@ -23,7 +23,7 @@ pub struct LeaveOutInput {
     /// For said_already: the name of the page that says the same.
     #[serde(default)]
     page: Option<String>,
-    /// For said_already: the number of the line there, as read_page shows it.
+    /// For said_already: the number of the line there, as open shows it.
     #[serde(default)]
     line: Option<u32>,
 }
@@ -93,7 +93,7 @@ impl Job for LeaveOut {
                 Err(other) => return Err(other.into()),
             };
             if !known.lines.iter().any(|known| known.number == line) {
-                return Err(Failure(format!("“{page}” has no line {line}. Look with read_page, or write the line")));
+                return Err(Failure(format!("“{page}” has no line {line}. Open the page to look, or write the line")));
             }
         }
         let books = &account.books;
