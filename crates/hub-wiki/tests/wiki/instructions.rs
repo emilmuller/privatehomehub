@@ -1,14 +1,15 @@
 //! Pages that say what the AI should do.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use futures::future::BoxFuture;
+use hub_home::Doer;
 use hub_index::OPEN;
 use hub_protocol::{
     Audience::{Home, Private},
-    wiki::{AppliesTo, Topic, WikiSuggestion, WikiTopic},
+    wiki::{AppliesTo, Instruction, Topic, WikiSuggestion, WikiTopic},
 };
-use hub_wiki::{Ask, INSTRUCTIONS, Told, Topics};
+use hub_wiki::{Ask, INSTRUCTIONS, Orders, Told, Topics};
 
 use super::*;
 
@@ -120,6 +121,53 @@ async fn the_ai_goes_by_what_people_ask_for_and_by_nothing_else() {
     mine.write(Write { private: true, ..write(Some(id), gone(later)) }).await.unwrap();
     let told = mine.instructions(&[account()], Sight::Open).await.unwrap();
     assert_eq!(told[0].asked, "Notify him about flights at once\n");
+    kit.end().await;
+}
+
+/// Whoever does something about a line finds it again after somebody has changed it, moved it or restored it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_that_somebody_has_written_is_known_whatever_happens_to_it() {
+    let kit = Kit::new().await;
+    let home = kit.wikis.home();
+    let general = AppliesTo::Everything;
+    let short = home.instruct(&emil(), &general, "Keep it short").await.unwrap();
+    let dinner = home.instruct(&anna(), &general, "Dinner is at six").await.unwrap();
+    let list = changed(&page(&home, "General").await, |text| format!("# Every week\n- [ ] Water the *plants*\n{text}"));
+    home.save(&emil(), &list).await.unwrap();
+    let orders = async |user: Uuid| home.orders_of(user).await.unwrap().pop().unwrap();
+    let own = |orders: &Orders| -> Vec<(u32, String)> {
+        let own = orders.lines.iter().filter(|order| order.is_own);
+        own.map(|order| (order.line, order.text.clone())).collect()
+    };
+
+    let his = orders(EMIL).await;
+    assert_eq!((his.name.as_str(), &his.applies_to, his.lines.len()), ("General", &general, 4));
+    let plants = his.lines.iter().find(|order| order.text == "Water the plants").unwrap().line;
+    assert_eq!(own(&his), [(plants, "Water the plants".into()), (short.line, "Keep it short".into())]);
+    assert_eq!(own(&orders(ANNA).await), [(dinner.line, "Dinner is at six".to_owned())]);
+    assert!(his.lines.iter().any(|order| order.is_heading && order.text == "Every week"));
+
+    // Other words are another line, which knows what it was before. What marks it in a list stays.
+    let at = Instruction { page: short.page, line: plants };
+    assert_eq!(home.reword(&anna(), at, "Water the garden").await.unwrap(), None, "it is not hers");
+    let now = home.reword(&emil(), at, "Water\nthe garden").await.unwrap().unwrap();
+    let garden = orders(EMIL).await.lines.into_iter().find(|order| order.line == now.line).unwrap();
+    assert_eq!((garden.text.as_str(), &garden.before[..]), ("Water the garden", &[plants][..]));
+    assert!(page(&home, "General").await.text.contains("- [ ] Water the garden"));
+
+    let doer = Doer::new(Some(EMIL), false);
+    doer.does(home.withdraw(&emil(), now)).await.unwrap();
+    let ended = home.who_ended(now).await.unwrap().unwrap();
+    assert_eq!((ended.change, ended.is_assistant), (Some(doer.deed), false));
+    assert_eq!(home.who_ended(dinner).await.unwrap(), None);
+    assert_eq!(own(&orders(EMIL).await), [(short.line, "Keep it short".to_owned())]);
+    home.go_back(&emil(), short.page, 4).await.unwrap();
+    let back = orders(EMIL).await.lines.into_iter().find(|order| order.text == "Water the garden").unwrap();
+    assert_eq!(back.before, [now.line, plants]);
+    // What a task takes care of can be left out.
+    let but = HashSet::from([Instruction { page: short.page, line: back.line }]);
+    let told = home.instructions_but(&[general], Sight::Open, &but).await.unwrap();
+    assert_eq!(told[0].asked, "# Every week\nKeep it short\nDinner is at six\n");
     kit.end().await;
 }
 

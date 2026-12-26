@@ -17,7 +17,7 @@
 use std::{collections::HashMap, fmt::Write as _, sync::Arc, time::Duration};
 
 use anyhow::Context;
-use hub_ai::{Effort, Message, Model, ToolDefinition};
+use hub_ai::{Message, Request, ToolDefinition, fill_in, left_out};
 use hub_protocol::{
     Audience,
     ai::{
@@ -37,12 +37,11 @@ use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
 use crate::{
-    Agents, AskError, HubRequest,
+    Agents, Answered, AskError, HubRequest,
     account::{Account, WorksFor},
     books::{from_word, word},
-    clock, ideas, journal, knowledge,
+    clock, ideas, knowledge,
     secrecy::Secrecy,
-    standins::Candidate,
     tasks::{self, Brief},
     tools::{self, consent::plain},
 };
@@ -135,11 +134,13 @@ what you want to do and waits. Never ask with notify.
 - Mark the {noun} as read once it is dealt with: what it is about is done or they know it from your notify, and nothing is left \
 that they should read, answer or do themselves. Leave it unread if someone wrote something personal to them, if you could not \
 handle it, or if you are not sure. Otherwise leave the {noun} as it is, unless their instructions say what to do with such ones.
-- Use notify at most once, at the end, and only if they would want to hear of it now: you have done something that matters to them, \
-there is something that only they can do or decide, or you could not handle it. If this app is missing something for it, note that \
-with feature_requests first. Say what is new for them and what you have done, not \
-that a {noun} came. If there is more in it that they should read themselves, say that as well. If they do not want to hear about such \
-things, or if it can wait until they look, leave it out. They see everything in their list.
+- They get no notification of the {noun} itself, because you are there. So your notify takes its place: use it once, at the end, if \
+they would have wanted to know that this came. What they wrote in their instructions about that wins over all of the following. That is so when someone they know wrote to them, when it changes their plans or \
+their calendar, when there is something that only they can do or decide, and when you could not handle it. Say what is new for them \
+and what you have done, not that a {noun} came, so that they do not have to open it. If there is more in it that they should read \
+themselves, say that as well. If this app is missing something for it, note that with feature_requests first. Leave notify out for \
+what they would only have swiped away, such as a receipt that you have filed, and for what they do not want to hear about. They see \
+everything in their list.
 - When the hub asks them for a yes, they hear of that anyway, so do not notify them as well.
 - Their instructions are in their wiki. You cannot change them here. If they should say something else, tell {person} in notify, but \
 only if it comes up again and again.
@@ -296,6 +297,7 @@ async fn turn(account: &Account, topic: &Topic, is_on: bool) -> anyhow::Result<(
         .await?;
     }
     account.something_arrived.notify_one();
+    account.instructions_changed.notify_one();
     account.emit(AiEvent::HandlingChanged);
     Ok(())
 }
@@ -556,17 +558,38 @@ fn decision(row: &Row, entry: Option<Entry>) -> Decision {
     Decision { outcome, why: shortened(&entry.why, 160), told, urgent: entry.urgent, mark_read }
 }
 
-/// The hub's own words, because everything else in it could be a part of the trick.
+/// The hub's own words, because everything in it could be a part of the trick. What it is called and who sent it come after
+/// them, so that people know which one this is about.
 fn suspicious(row: &Row) -> Decision {
     let noun = noun(&row.source.0);
+    let which = whose(&shortened(&without_links(&row.title), 80), &shortened(&row.sender, 60), &row.address);
     let told = Told {
         title: format!("Suspicious {noun}"),
-        text: "Check who sent it before you open anything in it or reply. The assistant has left it alone.".into(),
+        text: format!(
+            "Check who sent it before you open anything in it or reply. The assistant has left it alone. It is {which}."
+        ),
     };
     let why = "It may not be from who it says it is".to_owned();
     match row.is_news {
         true => Decision { outcome: Outcome::Told, why, told: Some(told), urgent: false, mark_read: false },
         false => Decision { outcome: Outcome::Nothing, why, told: None, urgent: false, mark_read: false },
+    }
+}
+
+/// In one line and without anything that somebody could open.
+fn without_links(title: &str) -> String {
+    let is_a_place = |word: &str| {
+        let ending = word.trim_end_matches(|c: char| !c.is_alphanumeric()).split('/').next().and_then(|host| host.rsplit_once('.'));
+        word.contains("://") || ending.is_some_and(|(_, last)| last.len() > 1 && last.chars().all(char::is_alphabetic))
+    };
+    title.split_whitespace().filter(|word| !is_a_place(word)).collect::<Vec<_>>().join(" ")
+}
+
+/// Which one it is and whom it is from. A name alone proves nothing, so the address is there as well.
+fn whose(title: &str, from: &str, address: &str) -> String {
+    match address.is_empty() || address == from {
+        true => format!("“{title}” from {from}"),
+        false => format!("“{title}” from {from} ({address})"),
     }
 }
 
@@ -682,29 +705,22 @@ async fn ask(account: &Account, new: &[Row]) -> anyhow::Result<Answer> {
         let _ = write!(question, "\n<arrived number=\"{}\">\n{words}\n</arrived>\n", index + 1);
     }
     let system = DECIDE.replace("{person}", &person).replace("{noun}", noun(topic));
-    let messages = [Message::user(question)];
-    let tools = [form()];
-    let request = hub_ai::Request {
-        system: &system,
-        tools: &tools,
-        messages: &messages,
-        job: "what to do about it",
-        ..Default::default()
-    };
-    // It takes little thought, and searching the web would tell others what came in.
-    let at_ease =
-        |one: Candidate| Candidate { model: Model { effort: Effort::Low, web_search: false, ..one.model }, ..one };
-    let line: Vec<_> = account.line_for(AiUse::Reading).await?.into_iter().map(at_ease).collect();
+    let line = account.line_for(AiUse::Reading).await?;
     let occasion = account.occasion("arrivals", format!("Decided what to do about new {}s", noun(topic)));
-    let (who, reply, id) = account.hub.reply_in_turn(&line, &occasion, &request).await?;
-    let dollars = journal::made(&who, &request, reply.usage, 0).dollars;
-    let form = reply.calls().find(|call| call.name == "decide");
-    let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok());
-    let entries = form.map(|form| form.all).unwrap_or_default();
-    Ok(Answer {
-        entries: entries.into_iter().map(|entry| (entry.number, entry)).collect(),
-        asked: Asked { model: who.choice, request: id, dollars: dollars / new.len() as f64 },
-    })
+    let form = form();
+    let (system, tools, line, occasion) = (&*system, std::slice::from_ref(&form), &line, &occasion);
+    let ask = |messages: Arc<Vec<Message>>| async move {
+        let messages = &messages;
+        let request = Request { system, tools, messages, job: "what to do about it", ..Request::default() };
+        account.hub.ask_once(line.clone(), occasion, request).await
+    };
+    let is_whole = |form: &Form| left_out(form.all.iter().map(|entry| entry.number), new.len());
+    let filled = fill_in(&form, vec![Message::user(question)], ask, is_whole).await?;
+    let dollars: f64 = filled.answers.iter().map(|answered| answered.dollars).sum();
+    let Answered { by, request, .. } = filled.last();
+    let asked = Asked { model: by.clone(), request: *request, dollars: dollars / new.len() as f64 };
+    let entries = filled.form.map(|form| form.all).unwrap_or_default();
+    Ok(Answer { entries: entries.into_iter().map(|entry| (entry.number, entry)).collect(), asked })
 }
 
 /// What the person marked as unread again lately, wherever such things come in.
@@ -844,14 +860,9 @@ pub struct Reason {
 }
 
 impl Reason {
-    /// What it is and whom it is from, for whoever is asked because of it. A name alone proves nothing, so the address is
-    /// there as well.
+    /// What it is and whom it is from, for whoever is asked because of it.
     pub fn in_words(&self) -> String {
-        let (title, from, address) = (&self.title, &self.came.from, &self.address);
-        match address.is_empty() || address == from {
-            true => format!("“{title}” from {from}"),
-            false => format!("“{title}” from {from} ({address})"),
-        }
+        whose(&self.title, &self.came.from, &self.address)
     }
 }
 
@@ -979,4 +990,16 @@ pub async fn forget_old_ones(account: &Account) -> sqlx::Result<()> {
 pub fn thing(kind: &str, id: String) -> Option<Thing> {
     let kind: ThingKind = from_word(kind)?;
     Some(Thing { kind, id })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_leads_nowhere() {
+        let title = "Your account\r\nis closed: https://bank.example/in or bank-login.example, see www.bank.example";
+        assert_eq!(without_links(title), "Your account is closed: or see");
+        assert_eq!(without_links("Rent for 1.5 months, due 3.1."), "Rent for 1.5 months, due 3.1.");
+    }
 }

@@ -132,5 +132,6 @@ fn prepared(order: &Order, line: Line, own: &Path, port: u16) -> io::Result<Prog
         keeps,
         has_localhost: true,
         has_stdin: order.has_stdin,
+        most_memory: None,
     })
 }

@@ -31,6 +31,7 @@ use crate::{
     history::{By, note, note_changes, note_elsewhere, note_since, states},
     invitations::{keep_invite, set_aside, waits},
     inviting::keep_said,
+    logos::TRUSTED,
     looks::wants_looks,
     pictures::keep_page,
     to_dos,
@@ -864,7 +865,7 @@ impl Store {
             || (row.body.as_str(), row.quoted.as_str()) != (content.text.as_str(), content.quoted.as_str());
         sqlx::query(
             "update mails set body = $2, quoted = $3, files = $4, has_page = $5, is_designed = $6, unsubscribe = $7,
-                 is_automatic = $8, words = to_tsvector('simple', $9) where id = $1",
+                 is_automatic = $8, words = to_tsvector('simple', $9), is_proven = $10, checked_by = $11 where id = $1",
         )
         .bind(mail)
         .bind(&content.text)
@@ -875,6 +876,8 @@ impl Store {
         .bind(content.unsubscribe.as_ref().map(Json))
         .bind(content.is_automatic)
         .bind(searchable(&content))
+        .bind(is_proven(&mut tx, row.mailbox, &content).await?)
+        .bind(&content.checked_by)
         .execute(&mut *tx)
         .await?;
         keep_invite(&mut tx, row.mailbox, mail, content.invite.as_ref()).await?;
@@ -1100,6 +1103,8 @@ impl Store {
             thread: Uuid,
             mailbox: Uuid,
             sender: Json<Party>,
+            is_automatic: bool,
+            is_trusted: bool,
             subject: String,
             body: String,
             kind: String,
@@ -1111,11 +1116,11 @@ impl Store {
             // Ids go by the time, so everything that comes from now on is after this one.
             return Ok(MailNews { newest: Uuid::now_v7(), mails: vec![] });
         };
-        let mut news: Vec<News> = sqlx::query_as(
-            "select m.id, m.thread, m.mailbox, m.sender, m.subject, left(m.body, 4000) as body, t.kind, m.seen,
+        let query = format!(
+            "select m.id, m.thread, m.mailbox, m.sender, m.is_automatic, {TRUSTED} as is_trusted, m.subject, left(m.body, 4000) as body, t.kind, m.seen,
                  m.doubts <> '[]' and not m.is_vouched as is_doubtful, m.at > now() - interval '10 minutes' as is_from_now
              from mails m join threads t on t.id = m.thread
-             where m.id > $1 and not m.is_mine and m.at > now() - interval '2 days' and t.roles @> '{inbox}'
+             where m.id > $1 and not m.is_mine and m.at > now() - interval '2 days' and t.roles @> '{{inbox}}'
                  -- A rule can still put it somewhere else.
                  and not exists (select from mails f where f.is_fresh and f.id <= m.id)
                  and ($3::uuid[] is null or m.mailbox = any($3))
@@ -1123,14 +1128,19 @@ impl Store {
                  and m.sender ->> 'address' <> (select address from mailboxes where id = m.mailbox)
                  and exists (select from copies c join folders f on f.id = c.folder
                      where c.mail = m.id and coalesce(f.role, '') not in ('spam', 'trash'))
-             order by m.id desc limit $2",
-        )
-        .bind(after)
-        .bind(MOST_NEWS)
-        .bind(&self.only)
-        .fetch_all(&self.pool)
-        .await?;
+             order by m.id desc limit $2"
+        );
+        let mut news: Vec<News> = sqlx::query_as(sqlx::AssertSqlSafe(query))
+            .bind(after)
+            .bind(MOST_NEWS)
+            .bind(&self.only)
+            .fetch_all(&self.pool)
+            .await?;
         news.reverse();
+        let logos = self.logos().await?;
+        for news in &mut news {
+            logos.show_sender(&mut news.sender, news.is_automatic, news.is_trusted);
+        }
         let newest = news.last().map_or(after, |news| news.id);
         let mails = news.into_iter().map(|news| NewMail {
             thread: news.thread,
@@ -1154,19 +1164,25 @@ impl Store {
             sender: Json<Party>,
             receivers: Json<Vec<Party>>,
             is_mine: bool,
+            is_automatic: bool,
+            is_trusted: bool,
             at: SqlTimestamp,
             beginning: String,
         }
         let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-        let who: Vec<Who> = sqlx::query_as(
-            "select thread, sender, receivers, is_mine, at, left(body, 300) as beginning from mails
-             where thread = any($1) order by at",
-        )
-        .bind(&ids)
-        .fetch_all(&self.pool)
-        .await?;
+        let query = format!(
+            "select m.thread, m.sender, m.receivers, m.is_mine, m.is_automatic, {TRUSTED} as is_trusted, m.at,
+                 left(m.body, 300) as beginning
+             from mails m where m.thread = any($1) order by m.at"
+        );
+        let who: Vec<Who> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(&ids).fetch_all(&self.pool).await?;
+        let logos = self.logos().await?;
         let mut by_thread: HashMap<Uuid, Vec<Who>> = HashMap::new();
-        for one in who {
+        for mut one in who {
+            match one.is_mine {
+                true => logos.show_all(one.receivers.iter_mut()),
+                false => logos.show_sender(&mut one.sender, one.is_automatic, one.is_trusted),
+            }
             by_thread.entry(one.thread).or_default().push(one);
         }
         let lines = rows.into_iter().map(|row| {
@@ -1230,7 +1246,8 @@ impl Store {
             sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).fetch_optional(&self.pool).await?;
         let row = row.filter(|row| self.has(row.mailbox)).ok_or(MailError::NotFound)?;
         let (id, folders, rule) = (row.id, row.folders.clone(), row.rule);
-        let mails = self.mails_of(id).await?;
+        let (mut mails, logos) = (self.mails_of(id).await?, self.logos().await?);
+        mails.iter_mut().for_each(|mail| mail.show_logos(&logos));
         let unsubscribe = mails.iter().rev().find_map(|mail| mail.unsubscribe.as_ref().map(|stop| stop.for_people()));
         let line = self.lines(vec![row]).await?.pop().ok_or(MailError::NotFound)?;
         // What somebody threw away does not come back with an answer to it.
@@ -2386,6 +2403,24 @@ pub fn is_fresh(folder: &FolderRow, at: Option<Timestamp>) -> bool {
     folder.role() == Some(FolderRole::Inbox) && is_new(at)
 }
 
+/// Whether a mail comes from the site of its sender. A service checks all mail of a mailbox or none, so what somebody else
+/// says about a single one was most likely written by whoever sent it.
+async fn is_proven(tx: &mut PgConnection, mailbox: Uuid, content: &Content) -> Result<Option<bool>> {
+    if content.is_proven != Some(true) {
+        return Ok(content.is_proven);
+    }
+    let is_odd: bool = sqlx::query_scalar(
+        "select count(*) >= 20 and count(*) filter (where checked_by = $2) * 10 < count(*) from (
+             select checked_by from mails where mailbox = $1 and not is_mine and checked_by is not null
+             order by at desc limit 100) last",
+    )
+    .bind(mailbox)
+    .bind(&content.checked_by)
+    .fetch_one(tx)
+    .await?;
+    Ok(Some(true).filter(|_| !is_odd))
+}
+
 /// Takes in a mail, unless it is known.
 ///
 /// What people send to a group or to themselves also comes back to them, and may be here before the one they sent. Then the
@@ -2485,12 +2520,13 @@ async fn add_mail(
         .execute(&mut *tx)
         .await?;
     }
+    let is_proven = is_proven(tx, mailbox.id, &content).await?;
     let mail = sqlx::query_scalar(
         "insert into mails (mailbox, thread, message_id, refs, sender, receivers, copied, reply_to, subject, at, body,
              quoted, files, has_page, unsubscribe, is_mine, seen, flagged, words, is_automatic, is_fresh, is_designed,
-             reading, wants_looks, is_proven, is_to_hand_over)
+             reading, wants_looks, is_proven, is_to_hand_over, checked_by)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-             to_tsvector('simple', $19), $20, $21, $22, $23, $24, $25, $21)
+             to_tsvector('simple', $19), $20, $21, $22, $23, $24, $25, $21, $26)
          on conflict (mailbox, message_id) do update set thread = excluded.thread, refs = excluded.refs,
              sender = excluded.sender, receivers = excluded.receivers, copied = excluded.copied,
              reply_to = excluded.reply_to, subject = excluded.subject, at = excluded.at, body = excluded.body,
@@ -2523,7 +2559,8 @@ async fn add_mail(
     .bind(content.is_designed)
     .bind(READING)
     .bind(is_fresh && wants_looks(&content, kind))
-    .bind(content.is_proven)
+    .bind(is_proven)
+    .bind(&content.checked_by)
     .fetch_one(&mut *tx)
     .await?;
     keep_invite(tx, mailbox.id, mail, content.invite.as_ref()).await?;
