@@ -1,0 +1,31 @@
+--- the slideshow is over
+6520 996x728 at 924,304 [GpuiFast::Window] Messages   <- in front
+6520 1336x848 at 584,8 [GpuiFast::Window] Mail
+6520 1920x1080 at 0,0 [GpuiFast::Window] Photo, 24 December 2026 - Photos
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+--- a photo opens where photos were, and not on the whole screen
+6520 1920x1080 at 0,0 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 996x728 at 924,304 [GpuiFast::Window] Messages
+6520 1336x848 at 584,8 [GpuiFast::Window] Mail
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+--- the next one
+6520 1920x1080 at 0,0 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 996x728 at 924,304 [GpuiFast::Window] Messages
+6520 1336x848 at 584,8 [GpuiFast::Window] Mail
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+--- the whole screen
+6520 1296x861 at 36,171 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 996x728 at 924,304 [GpuiFast::Window] Messages
+6520 1336x848 at 584,8 [GpuiFast::Window] Mail
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+--- as before
+6520 996x728 at 924,304 [GpuiFast::Window] Messages   <- in front
+6520 1336x848 at 584,8 [GpuiFast::Window] Mail
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+nothing is called Square
+nothing is called Close
+--- it asks
+6520 996x728 at 924,304 [GpuiFast::Window] Messages   <- in front
+6520 1336x848 at 584,8 [GpuiFast::Window] Mail
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+nothing is called Cancel
