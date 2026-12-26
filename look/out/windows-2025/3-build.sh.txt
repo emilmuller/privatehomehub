@@ -1,0 +1,48 @@
++ date
+Sat Dec 26 14:45:56 CUT 2026
++ cargo build --locked -p hub-wallpaper --example show
++ tail -40
+   Compiling image-webp v0.2.5
+   Compiling tiff v0.11.3
+   Compiling png v0.18.1
+   Compiling occur-icu v0.2.1
+   Compiling hyper-rustls v0.27.11
+   Compiling concurrent-queue v2.5.0
+   Compiling sha2 v0.11.3
+   Compiling tower-http v0.6.11
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling regex v1.13.2
+   Compiling http-body-util v0.1.5
+   Compiling futures-executor v0.3.34
+   Compiling say-when v0.1.3
+   Compiling hub-release v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-release)
+   Compiling fastrand v2.5.0
+   Compiling pollster v1.0.3
+   Compiling astro-rust v2.1.0
+   Compiling hub-dates v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-dates)
+   Compiling tempfile v3.27.0
+   Compiling futures v0.3.34
+   Compiling reqwest v0.13.5
+   Compiling tar v0.4.47
+   Compiling hub-extras v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-extras)
+   Compiling zstd v0.14.5
+   Compiling image v0.25.10
+   Compiling semver v1.0.28
+   Compiling hub-gpu v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-gpu)
+   Compiling hub-astronomy v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-astronomy)
+   Compiling glam v0.34.4
+   Compiling lazy_static v1.5.1
+   Compiling sharded-slab v0.1.7
+   Compiling matchers v0.2.0
+   Compiling tracing-log v0.2.0
+   Compiling nu-ansi-term v0.50.3
+   Compiling hub-earth v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-earth)
+   Compiling hub-scenes v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-scenes)
+   Compiling thread_local v1.1.10
+   Compiling tracing-subscriber v0.3.24
+   Compiling hub-wallpaper v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-wallpaper)
+    Finished `dev` profile [unoptimized] target(s) in 4m 49s
++ date
+Sat Dec 26 14:50:46 CUT 2026
++ ls -la target/debug/examples/show.exe
+-rwxr-xr-x 2 runneradmin 197121 72635904 Dec 26 14:50 target/debug/examples/show.exe
