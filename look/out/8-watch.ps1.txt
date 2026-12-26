@@ -19,3 +19,4 @@
  10.11 field 1556-1732, 11 buttons, the one before it ends at 1251
 315 looks, worst 3.85 s
 
+seconds of the processor in 20 s of rest: 0.25
