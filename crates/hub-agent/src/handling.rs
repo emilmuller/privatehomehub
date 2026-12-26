@@ -297,6 +297,7 @@ async fn turn(account: &Account, topic: &Topic, is_on: bool) -> anyhow::Result<(
         .await?;
     }
     account.something_arrived.notify_one();
+    account.instructions_changed.notify_one();
     account.emit(AiEvent::HandlingChanged);
     Ok(())
 }
@@ -561,7 +562,7 @@ fn decision(row: &Row, entry: Option<Entry>) -> Decision {
 /// them, so that people know which one this is about.
 fn suspicious(row: &Row) -> Decision {
     let noun = noun(&row.source.0);
-    let which = whose(&shortened(&without_links(&row.title), 80), &shortened(&row.sender, 60), &row.address);
+    let which = whose(&without_links(&row.title), &row.sender, &row.address);
     let told = Told {
         title: format!("Suspicious {noun}"),
         text: format!(
@@ -588,9 +589,12 @@ fn without_links(title: &str) -> String {
     title.split_whitespace().filter(|word| !is_a_place(word)).collect::<Vec<_>>().join(" ")
 }
 
-/// Which one it is and whom it is from. A name alone proves nothing, so the address is there as well.
+/// Which one it is and whom it is from. A name alone proves nothing, so the address is there as well, and nothing is so long
+/// that people don't get to it.
 fn whose(title: &str, from: &str, address: &str) -> String {
-    match address.is_empty() || address == from {
+    let is_known_by_it = address.is_empty() || address == from;
+    let (title, from) = (shortened(title, 80), if is_known_by_it { from.to_owned() } else { shortened(from, 60) });
+    match is_known_by_it {
         true => format!("“{title}” from {from}"),
         false => format!("“{title}” from {from} ({address})"),
     }
@@ -998,6 +1002,14 @@ pub fn thing(kind: &str, id: String) -> Option<Thing> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_hides_the_address() {
+        let long = "Kari ".repeat(500);
+        let words = whose(&long, &long, "mallory@x.example");
+        assert!(words.chars().count() < 200 && words.ends_with(" (mallory@x.example)"), "{words}");
+        assert_eq!(whose("Hi", "kari@friends.example", "kari@friends.example"), "“Hi” from kari@friends.example");
+    }
 
     #[test]
     fn a_title_leads_nowhere() {

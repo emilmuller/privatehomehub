@@ -8,7 +8,7 @@ use hub_live::{Listening, To};
 use hub_protocol::{
     self as protocol,
     ai::{
-        AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, Queued,
+        AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, Queued, SCHEDULES,
         computer::{CommandState, RunningCommand},
         computers::Step,
         handling::CameFrom,
@@ -33,6 +33,7 @@ use crate::{
     own::Own,
     recorder::Running,
     settings::Wishes,
+    standing,
     standins::Candidate,
     tidy, timer,
     tools::served,
@@ -85,6 +86,10 @@ pub struct Account {
     pub something_happened: Notify,
     /// Something came in that the AI handles, or it is done with something.
     pub something_arrived: Notify,
+    /// What needs a task may be different now for another reason than that somebody changed their instructions.
+    pub instructions_changed: Notify,
+    /// Held while the tasks and the instructions that they come from are changed, see [`crate::standing`].
+    pub standing: tokio::sync::Mutex<()>,
     /// Held while it looks for something to do that nobody has asked for.
     pub looking_around: tokio::sync::Mutex<()>,
     /// What this person has chosen, as it is in the books.
@@ -105,6 +110,8 @@ pub struct Account {
     pub judged_requests: Mutex<HashMap<String, bool>>,
     /// The calls for which somebody signs in to a website right now, by the website.
     pub signing_in: Mutex<HashMap<Uuid, Uuid>>,
+    /// The hub signs in to one website after the other when it does that without them.
+    pub signs_in_alone: tokio::sync::Mutex<()>,
     /// Which steps on websites need a yes, by what was asked about them.
     pub judged_steps: Mutex<HashMap<String, crate::tools::Counts>>,
     /// Commands that run on people's computers, with the device they run on.
@@ -154,6 +161,8 @@ impl Account {
             groups,
             own,
             schedules_changed: Notify::new(),
+            instructions_changed: Notify::new(),
+            standing: tokio::sync::Mutex::default(),
             something_happened: Notify::new(),
             something_arrived: Notify::new(),
             looking_around: tokio::sync::Mutex::default(),
@@ -168,6 +177,7 @@ impl Account {
             open_calls: Mutex::default(),
             judged_requests: Mutex::default(),
             signing_in: Mutex::default(),
+            signs_in_alone: tokio::sync::Mutex::default(),
             judged_steps: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
@@ -176,6 +186,7 @@ impl Account {
             tokio::spawn(timer::run(account.clone(), news)),
             tokio::spawn(happenings::run(account.clone())),
             tokio::spawn(handling::run(account.clone())),
+            tokio::spawn(standing::run(account.clone())),
             tokio::spawn(initiative::run(account.clone())),
             tokio::spawn(tidy::run(account.clone())),
             tokio::spawn(minutes::run(account.clone())),
@@ -300,6 +311,10 @@ impl Account {
     }
 
     pub fn emit(&self, event: AiEvent) {
+        if let (AiEvent::SchedulesChanged, WorksFor::Person { user, .. }) = (&event, &self.works_for) {
+            // Not only the page of the tasks shows them.
+            self.hub.live.tell(To::User(*user), SCHEDULES);
+        }
         let _ = self.events.send(event);
     }
 
@@ -525,6 +540,7 @@ impl Account {
         for conversation in self.books.stop_waiting().await? {
             self.nudge(conversation);
         }
+        self.instructions_changed.notify_one();
         Ok(())
     }
 

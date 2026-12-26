@@ -2,6 +2,10 @@
 
 Release notes that the app shows for a new version, newest first. Every version has a heading with only its number, and a list of changes that people at home notice.
 
+## 0.5.0
+
+- Pictures for contacts, and the logos of companies in Mail. A picture that you choose comes first, then the one that someone chose in their own home. The assistant can find missing ones online if you ask it to. A logo is only shown if the email really comes from that company.
+
 ## 0.4.0
 
 - The first release: calendar, to-do lists, messages, calls, photos, files, mail, posts, map, weather, wiki and the assistant.
@@ -9,7 +13,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The assistant reads new posts and notes at home and suggests what to do about them, such as adding what's missing to the shopping list. To turn this off, set “Shared” under Autonomy to “Only when asked”.
 - Before a post goes to other homes, the assistant asks you if it looks like it's only meant for your home.
 - The assistant can handle new email automatically, mark as read what you don't have to look at, and notify you only when it matters. Set a mailbox to “Works freely” for that, in Mail under Autonomy.
-- The assistant can use websites as you, such as your health service, a shop or your bank. It asks before you have to sign in, and next time you only approve in your app. Choose in Settings what it can do on each website, and which AI model reads it.
+- The assistant can use websites as you, such as your health service, a shop or your bank. It asks before you have to sign in, and next time your hub repeats the steps, so you only enter a password or code, approve in your app or use a passkey. Choose in Settings what it can do on each website, and which AI model reads it.
+- The assistant notes how a website works after it has used it, so it finds its way faster next time. Your hub checks that these notes contain nothing about you.
 - Helpers for big jobs: the assistant can hand parts of a job to several helpers at the same time. The chat lists what each one is doing, with its model and cost.
 - Connectors: let your assistant use other services, such as Notion or Todoist. Add a service by its name or a link in Settings > Connections, sign in to it, and choose what the assistant can do there without asking. Every service with an MCP server works.
 - Add skills from others: choose “Add skill” in Wiki > Instructions, then paste a link or choose a file. You see every word and every file before you add it. Skills are pages in your wiki, where you can change them. Instructions such as CLAUDE.md work too.
@@ -25,6 +30,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Transcripts of voice messages, below the message in the chat. Recordings and videos in Files can be found by what people say in them. The hub transcribes them itself, so nothing is sent to the cloud.
 - Meeting links, so that people without an account can join a call in their browser.
 - Backgrounds for the start window, Home and the sign-in, such as falling snow around a church, or a photo of your own. Choose one in Settings > Background, or None.
+- One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.
 - One field to search, add or ask: type “Dentist on Friday at 14:00” for an event, “Buy milk” for a task, or a question for the assistant. It opens over any program with a keyboard shortcut.
 - Widgets on the desktop, and every page as an app in the Start menu. The same widgets are on Home, where you can choose what is shown and how large.
 - Notifications for messages, reminders and questions from the assistant while every window is closed. The app starts with Windows for that, unless you turn it off in Settings.

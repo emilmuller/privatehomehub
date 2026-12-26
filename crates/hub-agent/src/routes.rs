@@ -856,8 +856,7 @@ async fn websites(mine: Mine) -> Reply<Vec<Website>> {
 }
 
 async fn begin_sign_in(mine: Mine, new: Sent<BeginSignIn>) -> Reply<Website> {
-    let BeginSignIn { address, call, by_hand } = new?.0;
-    Ok(Json(mine.account.begin_sign_in(&address, call, by_hand).await?))
+    Ok(Json(mine.account.begin_sign_in(new?.0).await?))
 }
 
 async fn change_website(mine: Mine, Path(id): Path<Uuid>, change: Sent<ChangeWebsite>) -> Reply<Website> {
@@ -914,6 +913,7 @@ async fn use_page(mine: Mine, Path(id): Path<Uuid>, hands: Sent<Vec<Hand>>) -> R
             }
             Hand::Back => view.back(),
             Hand::Reload => view.reload(),
+            Hand::Passkey { id, answer } => view.give_passkey(id, answer.as_ref()),
         }
     }
     if opens {
@@ -1112,8 +1112,9 @@ async fn change_schedule(mine: Mine, Path(id): Path<Uuid>, change: Sent<Schedule
     changed.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
 }
 
-async fn remove_schedule(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
-    if timer::remove(&mine.account, id).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+async fn remove_schedule(mine: Mine, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    let change = mine.account.remove_task(id).await?.ok_or_else(ApiError::not_found)?;
+    Ok(Json(DeletedBy { change }))
 }
 
 // What comes in, and what the AI does about it

@@ -8,16 +8,25 @@
 //! table.
 
 mod cards;
+mod found;
 pub mod names;
 mod noticing;
+mod pictures;
 mod routes;
 mod sharing;
 mod store;
 mod ties;
 
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
-use hub_home::{Asking, Home, HomeError, Moving, PrivateHomes, may_move, move_between};
+use hub_home::{Asking, Home, HomeError, Journal, Moving, PrivateHomes, may_move, move_between};
+use hub_homes::{Homes, HomesError};
+use hub_internet::Internet;
+use hub_live::Live;
+use hub_logos::Logos;
 use hub_protocol::{
     Audience, NameError, clean_name,
     contacts::{
@@ -27,6 +36,8 @@ use hub_protocol::{
 };
 use uuid::Uuid;
 
+use cards::Card;
+pub use pictures::NewPicture;
 pub use routes::router;
 use store::{Somebody, Store, Whose};
 pub use ties::{Tie, Ties, known_in};
@@ -39,9 +50,11 @@ pub enum ContactsError {
     Name(#[from] NameError),
     /// Shown to people as it is.
     #[error("{0}")]
-    Refused(&'static str),
+    Refused(String),
     #[error(transparent)]
     Home(#[from] HomeError),
+    #[error(transparent)]
+    Homes(#[from] HomesError),
     #[error("the database failed")]
     Database(#[from] sqlx::Error),
 }
@@ -54,6 +67,28 @@ pub struct Contacts {
     family: Home,
     private: PrivateHomes,
     ties: Ties,
+    homes: Homes,
+    logos: Logos,
+    internet: Internet,
+    live: Live,
+    journal: Journal,
+    /// Held by whoever looks for logos.
+    looking: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// What the hub needs to have contacts.
+pub struct Setup {
+    pub family: Home,
+    pub private: PrivateHomes,
+    pub ties: Ties,
+    /// Contacts can live there, and have a picture of their own.
+    pub homes: Homes,
+    /// Finds what companies look like.
+    pub logos: Logos,
+    /// For what the assistant finds.
+    pub internet: Internet,
+    pub live: Live,
+    pub journal: Journal,
 }
 
 /// Puts the table into a database. Whoever opens one does this before the AI can use it.
@@ -143,17 +178,18 @@ impl Everybody {
     }
 }
 
-fn cards_in(file: &ImportContacts) -> Result<Vec<Contact>> {
+fn cards_in(file: &ImportContacts) -> Result<Vec<Card>> {
     let cards = cards::read(&file.text, file.audience);
     if cards.is_empty() {
-        return Err(ContactsError::Refused("There are no contacts in this file. Choose a vCard file (.vcf)"));
+        return Err(ContactsError::Refused("There are no contacts in this file. Choose a vCard file (.vcf)".into()));
     }
     Ok(cards)
 }
 
 impl Contacts {
-    pub fn new(family: Home, private: PrivateHomes, ties: Ties) -> Self {
-        Self { family, private, ties }
+    pub fn new(setup: Setup) -> Self {
+        let Setup { family, private, ties, homes, logos, internet, live, journal } = setup;
+        Self { family, private, ties, homes, logos, internet, live, journal, looking: Arc::default() }
     }
 
     /// What they belong to.
@@ -294,21 +330,37 @@ impl Contacts {
     /// Says who is in a file, and changes nothing.
     pub fn look_into(file: &ImportContacts) -> Result<ContactsFile> {
         const SHOWN: usize = 100;
-        let mut contacts = cards_in(file)?;
-        let count = contacts.len();
-        contacts.truncate(SHOWN);
-        Ok(ContactsFile { count, contacts })
+        let cards = cards_in(file)?;
+        let count = cards.len();
+        Ok(ContactsFile { count, contacts: cards.into_iter().take(SHOWN).map(|card| card.contact).collect() })
     }
 
     /// Reads the contacts of a phone or another service. Whoever is there already only gets what is new about them.
     pub async fn import(&self, me: Asking, file: &ImportContacts) -> Result<ImportedContacts> {
-        let cards = cards_in(file)?;
-        self.store(me, file.audience).await?.import(cards).await
+        let (mut contacts, mut photos) = (vec![], vec![]);
+        for Card { contact, photo } in cards_in(file)? {
+            photos.extend(photo.map(|photo| (contact.name.to_lowercase(), photo)));
+            contacts.push(contact);
+        }
+        let store = self.store(me, file.audience).await?;
+        let counts = store.import(contacts).await?;
+        self.take_photos(me, &store.contacts(None).await?, photos).await?;
+        Ok(counts)
     }
 
     /// The contacts of the family or the private ones, as a file that phones and other services can read.
     pub async fn export(&self, me: Asking, audience: Audience) -> Result<String> {
-        Ok(cards::write(&self.store(me, audience).await?.contacts(None).await?))
+        let contacts = self.store(me, audience).await?.contacts(None).await?;
+        let mut cards = vec![];
+        for contact in contacts {
+            let photo = match self.picture(me, contact.id).await {
+                Ok((photo, _)) => Some(photo),
+                Err(ContactsError::NotFound) => None,
+                Err(error) => return Err(error),
+            };
+            cards.push(Card { contact, photo });
+        }
+        Ok(cards::write(&cards))
     }
 
     /// Everybody whom somebody knows, to ask whose an address is. What it says about relations is only for them.
@@ -335,7 +387,7 @@ impl Contacts {
             return self.relate(me, said).await;
         };
         if address.chars().any(char::is_whitespace) || !address.contains('@') || address.len() > 320 {
-            return Err(ContactsError::Refused("This is not an email address"));
+            return Err(ContactsError::Refused("This is not an email address".into()));
         }
         let relation = said.relation.as_deref().map(relation);
         let everybody = self.everybody(me).await?;
@@ -366,9 +418,8 @@ impl Contacts {
         self.store(me, Audience::Private).await?.introduce(&address, whose.as_ref(), relation.as_deref()).await?;
         let known = self.everybody(me).await?.who(&address);
         if whose.is_none() && known.is_some() {
-            return Err(ContactsError::Refused(
-                "This address is with a contact that others see too. Change it in People, under Contacts",
-            ));
+            let words = "This address is with a contact that others see too. Change it in People, under Contacts";
+            return Err(ContactsError::Refused(words.into()));
         }
         Ok(known)
     }
@@ -376,7 +427,7 @@ impl Contacts {
     /// Somebody says what somebody else is to them.
     async fn relate(&self, me: Asking, said: &Introduce) -> Result<Option<Known>> {
         let Some(Whom::Known(id)) = said.who else {
-            return Err(ContactsError::Refused("Choose a person or a contact"));
+            return Err(ContactsError::Refused("Choose a person or a contact".into()));
         };
         let everybody = self.everybody(me).await?;
         let one = everybody.all.iter().find(|one| one.id == id).ok_or(ContactsError::NotFound)?;
