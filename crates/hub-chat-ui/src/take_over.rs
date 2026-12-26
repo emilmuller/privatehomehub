@@ -3,15 +3,15 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
+use gpui_kit::{App, Context, Entity, Focusable, Pixels, SharedString, Window, div, px};
 use hub_app::{Account, failure, online};
 use hub_client::protocol::ai::{
     Answer, Website,
     browser::{Hand, SignInState},
 };
 use hub_ui::{
-    ActiveStyle, Asked, AssistantIcon, Button, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog,
-    dialog_buttons, high, open_dialog, open_one_beside,
+    AROUND_DIALOG, ActiveStyle, Asked, AssistantIcon, Button, Field, Icon, Kind, Notice, StyledText, Tone,
+    close_dialog, dialog_buttons, dialog_room, expect_height, high, open_dialog, open_one_beside,
 };
 use uuid::Uuid;
 
@@ -19,10 +19,10 @@ use crate::own_hands::{OwnHands, Trouble};
 
 /// Wide enough for the pages that websites show on a computer.
 const WIDTH: f32 = 1040.;
-/// How high the page is, and what is around it in the window. Small screens have less room for it.
-const HEIGHT: f32 = 660.;
-const AROUND: f32 = 250.;
-const SMALLEST: f32 = 320.;
+/// How high the page is where there is room for it, and what stands above it: what happens here, and its address.
+const HEIGHT: Pixels = px(660.);
+const ABOVE: Pixels = px(96.);
+const SMALLEST: Pixels = px(240.);
 
 /// Whose page it is.
 enum Whose {
@@ -121,6 +121,7 @@ enum Why {
 
 fn open_website(title: String, address: String, why: Why, window: &mut Window, cx: &mut App) {
     let key = format!("website {address}");
+    expect_height(title.clone(), HEIGHT + ABOVE + AROUND_DIALOG, cx);
     let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| TakeOver::begin(address, why, window, cx));
     open_one_beside(key, title, px(WIDTH), make, window, cx);
 }
@@ -134,7 +135,9 @@ pub fn take_over(conversation: Uuid, call: Uuid, window: &mut Window, cx: &mut A
             this
         })
     };
-    open_one_beside(format!("page of {conversation}"), "Continue on the page", px(WIDTH), make, window, cx);
+    let title = "Continue on the page";
+    expect_height(title, HEIGHT + ABOVE + AROUND_DIALOG, cx);
+    open_one_beside(format!("page of {conversation}"), title, px(WIDTH), make, window, cx);
 }
 
 impl TakeOver {
@@ -317,7 +320,7 @@ impl Render for TakeOver {
             (Whose::Website(_), _) if !is_there => "Opening the website. Your assistant can't see this page.",
             (Whose::Website(_), _) if self.looks => {
                 "Your assistant can use this website as you. It can't see what you do in this window. You can sign out in \
-                 Settings > Assistant > Websites."
+                 Settings > Connections."
             }
             (Whose::Website(_), _) => {
                 "Sign in as you always do, and select Done. Your hub remembers the steps for next time, but not your \
@@ -331,8 +334,8 @@ impl Render for TakeOver {
             SignInState::Waits => Icon::Phone,
             SignInState::Done => Icon::Success,
         };
-        let room = window.display(cx).map(|display| f32::from(display.visible_bounds().size.height) - AROUND);
-        let height = px(room.unwrap_or(HEIGHT).clamp(SMALLEST, HEIGHT));
+        // “Done” can always be seen, also on a small screen.
+        let height = (dialog_room(window, cx).height - ABOVE).clamp(SMALLEST, HEIGHT);
         let is_used = self.page.as_ref().is_some_and(|page| page.focus_handle(cx).is_focused(window));
         let waits = || {
             let light = AssistantIcon::new("opens", px(22.)).working(self.trouble.is_none());

@@ -62,6 +62,7 @@ mod knob;
 #[cfg(target_os = "windows")]
 mod known_folder;
 mod lasso;
+mod leaf;
 mod list_keys;
 pub mod live;
 pub mod motion;
@@ -126,8 +127,8 @@ pub use colors::{Colors, contrast, hue, legible};
 pub use copyable::Copyable;
 pub use details::{DetailRows, Details};
 pub use dialog::{
-    Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content, dialog_room,
-    open_beside, open_dialog, open_one_beside, waits_for_a_dialog,
+    AROUND_DIALOG, Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content,
+    dialog_room, expect_height, open_beside, open_dialog, open_one_beside, waits_for_a_dialog,
 };
 pub use drag_picture::drag_picture;
 pub use drawer::{
@@ -176,6 +177,7 @@ pub use in_view::InView;
 #[cfg(target_os = "windows")]
 pub use known_folder::screenshots_folder;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
+pub use leaf::Leaf;
 pub use list_keys::{ListKey, ListKeys, Rows};
 pub use moving::MovingPicture;
 pub use name::AskName;

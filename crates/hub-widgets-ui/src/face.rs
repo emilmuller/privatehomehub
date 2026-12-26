@@ -9,7 +9,7 @@ use hub_client::protocol::notices::{Notice, Weight};
 use hub_day_ui::{Columns, Today, danger, in_words, notice_alone, notice_row};
 use hub_files_ui::PhotoOfTheDay;
 use hub_posts_ui::WallWidget;
-use hub_screens_ui::Screens;
+use hub_screens_ui::{Brought, ProgramWidget, Screens};
 use hub_ui::{
     ActiveStyle, HomeTile, Icon, Picked, StyledText, TILE_RADIUS, TILE_ROW, high, tile_figure, tile_icon, tile_more,
     tile_name,
@@ -29,7 +29,9 @@ pub struct Face {
     today: Entity<Today>,
     photo: Entity<PhotoOfTheDay>,
     screens: Entity<Screens>,
-    wall: WallWidget,
+    wall: Option<Entity<WallWidget>>,
+    /// What a program brings, once the hub has said which ones do.
+    brought: Option<Entity<ProgramWidget>>,
     /// What the hub chooses, for the widget that shows that.
     for_you: Option<Entity<ForYou>>,
     /// What needs attention, so that a row closes when it is settled.
@@ -46,20 +48,38 @@ impl Face {
         let screens = Screens::all(cx);
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
         hub_house_ui::follow_house(cx);
-        let wall = WallWidget::new(cx);
+        let wall = (kind == Kind::Wall).then(|| cx.new(WallWidget::new));
         let for_you = (kind == Kind::ForYou).then(|| cx.new(ForYou::new));
-        Self { kind, extent, today, photo, screens, wall, for_you, rows: Columns::default(), moves: None }
+        if let Kind::Brought { .. } = kind {
+            let brought = Brought::all(cx);
+            cx.observe(&brought, |_, _, cx| cx.notify()).detach();
+        }
+        Self {
+            kind,
+            extent,
+            today,
+            photo,
+            screens,
+            wall,
+            brought: None,
+            for_you,
+            rows: Columns::default(),
+            moves: None,
+        }
     }
 
     /// What, and how large.
     pub fn shows(&self) -> (Kind, Extent) {
-        (self.kind, self.extent)
+        (self.kind.clone(), self.extent)
     }
 
     /// What there is to do with what it shows, for the menu of its widget.
     pub fn offers(&self, cx: &App) -> (Vec<Picked>, Rc<dyn Fn(usize, &mut App)>) {
         if let Some(for_you) = &self.for_you {
             return ForYou::offers(for_you, cx);
+        }
+        if let Some(wall) = &self.wall {
+            return WallWidget::offers(wall);
         }
         if self.kind != Kind::Photo {
             return (Vec::new(), Rc::new(|_, _| {}));
@@ -75,19 +95,34 @@ impl Face {
 
     /// None for as long as there is nothing to show, or if there never is.
     fn draw(&mut self, room: Size<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Kind::Brought { screen, id } = self.kind.clone() {
+            return self.brought(screen, &id, room, cx);
+        }
         let today = self.today.read(cx);
         match self.kind {
             Kind::Events => Some(hub_calendar_ui::events_widget(today.everybody(), room, cx)),
             Kind::Weather => hub_weather_ui::widget(today.forecast()?, room, cx),
             Kind::Attention => Some(self.attention(room, cx)),
-            Kind::Wall => self.wall.draw(room, window, cx),
+            Kind::Wall => WallWidget::draw(self.wall.as_ref()?, room, cx),
             Kind::ForYou => self.for_you.clone().map(IntoElement::into_any_element),
             Kind::Today => self.day(cx),
             Kind::Schedule => hub_day_ui::schedule(today, room, cx),
             Kind::House => hub_house_ui::widget(room, cx),
             Kind::Photo => PhotoOfTheDay::framed(&self.photo, room, window, cx),
             Kind::Screen(id) => self.screen(id, room, cx),
+            Kind::Brought { .. } => None,
         }
+    }
+
+    fn brought(&mut self, screen: Uuid, id: &str, room: Size<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let about = Brought::all(cx).read(cx).get(screen, id).cloned();
+        match (&self.brought, about) {
+            (Some(there), Some(about)) => there.update(cx, |there, cx| there.set(&about, room, cx)),
+            (None, Some(about)) => self.brought = Some(cx.new(|cx| ProgramWidget::new(about, room, cx))),
+            // What was there stays until it is known whether it is gone.
+            (_, None) => {}
+        }
+        self.brought.clone().map(IntoElement::into_any_element)
     }
 
     /// The day in a sentence, as large as fits.
@@ -171,7 +206,7 @@ impl Face {
     /// What it is for, while it has nothing to show.
     fn empty(&self, cx: &mut App) -> AnyElement {
         let icon = self.kind.icon(cx);
-        let name = self.kind.name(cx).unwrap_or_else(|| "Removed".into());
+        let name = self.kind.name(cx).unwrap_or_default();
         let icon = tile_icon(icon, px(28.), cx).into_any_element();
         let open = |_: &ClickEvent, _: &mut Window, _: &mut App| {};
         let tile = HomeTile::new("empty", name.clone(), open).child(tile_name(name, None, cx));

@@ -21,7 +21,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, autonomy::HowMuch, jobs::nothing, naming::Naming, skill, websites::Websites};
+use crate::{assistant::Assistant, autonomy::HowMuch, jobs::nothing, naming::Naming, skill};
 
 pub const MIND: Section =
     Section::new(ASSISTANT_MAY, "Assistant", Icon::Assistant, |window, cx| Mind::of(window, cx).into())
@@ -29,7 +29,6 @@ pub const MIND: Section =
         .parts(&[
             Part::of("Autonomy", Icon::Shield).entered(|window, cx| Mind::enter(PERMISSIONS, window, cx)),
             Part::of("Permissions", Icon::Shield).entered(|window, cx| Mind::enter(PERMISSIONS, window, cx)),
-            Part::of("Signed-in websites", Icon::Globe).entered(|window, cx| Mind::enter(WEBSITES, window, cx)),
             Part::of("Memories", Icon::Notes).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
             Part::of("Skills", Icon::Idea).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
         ]);
@@ -40,17 +39,15 @@ pub struct Mind {
     memos: Loaded<Vec<WikiMemo>>,
     how_much: Entity<HowMuch>,
     permissions: Loaded<Vec<Permission>>,
-    websites: Entity<Websites>,
     new_memo: Entity<InputState>,
     trouble: Option<gpui_kit::SharedString>,
     naming: Entity<Naming>,
     _typing: Subscription,
 }
 
-const PARTS: [&str; 3] = ["Permissions", "Websites", "Memory"];
+const PARTS: [&str; 2] = ["Permissions", "Memory"];
 const PERMISSIONS: usize = 0;
-const WEBSITES: usize = 1;
-const MEMORY: usize = 2;
+const MEMORY: usize = 1;
 
 impl Mind {
     fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
@@ -79,7 +76,6 @@ impl Mind {
             memos: Loaded::Loading,
             how_much: cx.new(|cx| HowMuch::new(true, cx)),
             permissions: Loaded::Loading,
-            websites: cx.new(|cx| Websites::new(window, cx)),
             new_memo,
             trouble: None,
             naming: cx.new(|cx| Naming::new(window, cx)),
@@ -341,7 +337,6 @@ impl Render for Mind {
         });
         let shown = match self.part {
             PERMISSIONS => self.may(cx),
-            WEBSITES => self.websites.clone().into_any_element(),
             _ => self.knowledge(cx),
         };
         let body = div()
@@ -352,6 +347,6 @@ impl Render for Mind {
             .child(div().flex().child(parts))
             .children(self.trouble())
             .child(shown);
-        page("mind", "Assistant", "Name, permissions, websites and memory.", body, cx)
+        page("mind", "Assistant", "Name, permissions and memory.", body, cx)
     }
 }

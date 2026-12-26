@@ -1,6 +1,6 @@
 //! The assistant's browser on the hub, live, so that people see each page and each press while it happens.
 
-use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
+use std::{cell::Cell, iter, rc::Rc, sync::Arc, time::Duration};
 
 use futures::StreamExt;
 use gpui_kit::base::motion::transition;
@@ -54,18 +54,30 @@ pub struct Watch {
     _follows: Task<()>,
 }
 
+/// All news of what has arrived since the last time, and the picture that is still true. Pictures can come faster than this
+/// computer draws them, and then nobody should see what was there a while ago, or hear later that the page is closed.
+fn newest(arrived: impl Iterator<Item = Glimpse>) -> (Vec<BrowserNews>, Option<Vec<u8>>) {
+    let (mut news, mut picture) = (Vec::new(), None);
+    for glimpse in arrived {
+        match glimpse {
+            Glimpse::Picture(newer) => picture = Some(newer),
+            Glimpse::News(one) => news.push(one),
+        }
+    }
+    (news, picture)
+}
+
 impl Watch {
     /// Looks on until nobody keeps this any more.
     pub fn new(id: Uuid, cx: &mut Context<Self>) -> Self {
         let ai = Account::session(cx).ai();
-        // Only as many as can be shown. The hub leaves out the older ones when this is slower.
-        let (tell, mut heard) = mpsc::channel::<Glimpse>(2);
+        let (tell, mut heard) = mpsc::unbounded_channel::<Glimpse>();
         let follows = online(cx, async move {
             loop {
                 if let Ok(glimpses) = ai.browser(id).await {
                     let mut glimpses = std::pin::pin!(glimpses);
                     while let Some(glimpse) = glimpses.next().await {
-                        if tell.send(glimpse).await.is_err() {
+                        if tell.send(glimpse).is_err() {
                             return;
                         }
                     }
@@ -80,16 +92,15 @@ impl Watch {
         let shown = wide.clone();
         let follows = cx.spawn(async move |this, cx| {
             let _follows = follows;
-            while let Some(glimpse) = heard.recv().await {
-                let told = match glimpse {
-                    Glimpse::Picture(picture) => {
-                        let wide = Some(shown.get());
-                        let image = cx.background_executor().spawn(async move { for_screen(&picture, wide) }).await;
-                        this.update(cx, |this, cx| this.show(image, cx))
-                    }
-                    Glimpse::News(news) => this.update(cx, |this, cx| this.hear(news, cx)),
-                };
-                if told.is_err() {
+            while let Some(first) = heard.recv().await {
+                let (news, picture) = newest(iter::once(first).chain(iter::from_fn(|| heard.try_recv().ok())));
+                if this.update(cx, |this, cx| news.into_iter().for_each(|news| this.hear(news, cx))).is_err() {
+                    return;
+                }
+                let Some(picture) = picture else { continue };
+                let wide = Some(shown.get());
+                let image = cx.background_executor().spawn(async move { for_screen(&picture, wide) }).await;
+                if this.update(cx, |this, cx| this.show(image, cx)).is_err() {
                     return;
                 }
             }
@@ -274,5 +285,26 @@ impl Render for Larger {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let height = LARGE * self.0.read(cx).ratio();
         dialog_content(div().w(px(LARGE)).h(px(height)).child(self.0.clone()), window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_computer_draws_only_the_newest_picture() {
+        let page = |title: &str| BrowserNews::Page { address: "https://example.com/".into(), title: title.into() };
+        let arrived = [
+            Glimpse::Picture(vec![1]),
+            Glimpse::News(page("Sign in")),
+            Glimpse::Picture(vec![2]),
+            Glimpse::Picture(vec![3]),
+            Glimpse::News(page("Welcome")),
+            Glimpse::News(BrowserNews::Gone),
+        ];
+        let (news, picture) = newest(arrived.into_iter());
+        assert_eq!((news, picture), (vec![page("Sign in"), page("Welcome"), BrowserNews::Gone], Some(vec![3])));
+        assert_eq!(newest([Glimpse::News(BrowserNews::Gone)].into_iter()), (vec![BrowserNews::Gone], None));
     }
 }

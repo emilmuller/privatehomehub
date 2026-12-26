@@ -78,7 +78,8 @@ flowchart LR
     desktop --> dayui[hub-day-ui]
     dayui --> calendarui
     dayui --> accountsui
-    desktop --> accountsui
+    desktop --> connectionsui[hub-connections-ui]
+    connectionsui --> accountsui
     server --> mail[hub-mail]
     mail --> accounts
     mail --> papers
@@ -136,7 +137,7 @@ flowchart LR
     connectors --> safe
     local --> agentfiles
     chatui --> connectorsui[hub-connectors-ui]
-    desktop --> connectorsui
+    connectionsui --> connectorsui
     plugins --> internet
     plugins --> safe
     plugins --> home
@@ -357,7 +358,7 @@ flowchart LR
 | `hub-find-ui` | What the hub has found, for every page that shows it: a line for each hit, the dialog that chooses a source, and an entry of the database that no page shows |
 | `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, and the memories. |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
-| `hub-accounts-ui` | Letting the hub into an account at another service, for mail, calendars, both or a subscription, and the page **Accounts** in the settings |
+| `hub-accounts-ui` | Letting the hub into an account at another service, for mail, calendars, both or a subscription, and the list of accounts under **Connections** |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
 | `hub-posts-ui` | The page with posts and the wall, the place to write a post or a note, and the wall for the widget and Home |
 | `hub-activity-ui` | The page Activity, and the part of it that belongs to one app |
@@ -370,8 +371,9 @@ flowchart LR
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-add-ons-ui` | The add-ons in Settings > Customize: what one can access, trying it in a window of its own, and the dialog that sends a page to another home |
 | `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, the dialog that creates an issue on GitHub, and those that send one to another home and show what arrived |
-| `hub-apps-ui` | The screen for connected apps |
-| `hub-connectors-ui` | The page **Connectors** in the settings: finding a server, signing in, and the rights of each tool. Also the form with what a server wants to know, for the chat |
+| `hub-apps-ui` | The apps that use the hub: the list, what each may do, and letting new ones in |
+| `hub-connections-ui` | The page **Connections** in the settings, with everything that the hub is connected with, and the dialog that adds more |
+| `hub-connectors-ui` | The connectors of the assistant: signing in, and the rights of each tool. Its `Finder` is how somebody finds anything to connect. Also the form with what a server wants to know, for the chat |
 | `hub-desktop` | The desktop app |
 | `hub-wording` | Checks that the texts of all other crates follow [wording.md](wording.md), and says what to write instead |
 
@@ -660,6 +662,7 @@ The hub's AI, and with it everyone at home, can add, change and remove features 
 | A new page | a program with `view` | `hub-screens`, table `screens` |
 | Something more on a page of ours, such as a field on every event | `adds` in a program | the same |
 | Another page in the place of ours | `replaces` in a program | the same |
+| A widget for the desktop, or one for each of several things | `widget` and `widgets` in a program | the same, drawn by `ProgramWidget` in `hub-elements-ui` |
 | How a thing looks and works wherever it is shown, such as a flight | an element, which is a program with `draw` and an example | the same, `elements.rs` |
 | Something that always happens | `rules` in a program | the same, `rules.rs` |
 | Which pages there are, their names, icons and order | an `Arrangement` | `arrange.rs`, table `customizations` |
@@ -732,9 +735,13 @@ Home, a window with a page of its own, is for computers whose desktop has no pla
 
 **One field finds, adds and asks** (`search.rs`, "Search, add or ask"). It is a small window over whatever program somebody uses, and in the start window it is always there. What the hub keeps comes from its own search. What says when it is and is still to come, such as "Dentist on Friday at 14:00", stands first as something to add (`search/add.rs`, with `ToAdd` in `hub-calendar-ui`): the date, the calendar and who can see it there, and Enter saves it. A question or a sentence goes to the assistant. Everything else is found, with one line to add it and one to ask about it at the end. `is_to_add` and `is_said_to_somebody` in `hub-views/src/search.rs` decide what goes first. No page has a field of its own that understands other things: it shows the way to this one with `hub_app::search_field`. Its shortcut works in every program (`anywhere.rs`, with the crate `global-hotkey`) and can be changed under Settings > General. Wayland has no such shortcuts for programs, so there the settings give a command, `homehub --search`, for the keyboard settings of the desktop. The window itself comes from `floating.rs`: it opens over the window in front, or on the screen that somebody works on, is never higher than that, and closes with a click elsewhere. Anything else that opens for a moment should use it too.
 
-**Widgets on the desktop** are windows that lie right on it (`on_desktop.rs` in `hub-ui`): in front of the wallpaper and the icons, behind every other window, without a place on the taskbar or in Alt+Tab, and they never take the keys. "Show desktop" brings them along with the desktop. `OnDesktop::open` takes a place on a screen and a view, and `on_drag` says when somebody drags it. The wallpaper is no secret, so the window draws the part that is behind it and lays clear glass on that, which costs nothing while nothing changes. The glass is light or dark like the app. `HUB_WALLPAPER=photo.jpg` shows them over that picture, in front of all windows, also on Linux, as `cargo run -p hub-ui --example widget` does.
+**Widgets on the desktop** are windows that lie right on it (`on_desktop.rs` in `hub-ui`): in front of the wallpaper and the icons, behind every other window, without a place on the taskbar or in Alt+Tab. They take the keys only while somebody types in one of them, after a click on a field or on a plus sign. "Show desktop" brings them along with the desktop. `OnDesktop::open` takes a place on a screen and a view, and `on_drag` says when somebody drags it, which starts where nothing in the widget wants the pointer for itself, such as a field with text to select. The wallpaper is no secret, so the window draws the part that is behind it and lays clear glass on that, which costs nothing while nothing changes. The glass is light or dark like the app. `HUB_WALLPAPER=photo.jpg` shows them over that picture, in front of all windows, also on Linux, as `cargo run -p hub-ui --example widget` does.
 
 What stands on them is in `hub-widgets-ui`. `Kind` is what a widget can show, and `Extent` its size: small, medium or large, on a grid in which two small ones with the gap are as wide as a medium one. `Face` draws it with what the part of the app that it is about brings, such as `events_widget` in `hub-calendar-ui`, and these take the parts of the panes on Home (`home_tile.rs`), so rows and large numbers are alike everywhere. A new kind needs a line in `Kind::all` and in each `match` that then no longer compiles. Everybody who walks by can read a widget, so private things are counted and not shown, as on Home. `Widgets` knows which ones somebody has on this computer and keeps that in `widgets.json` in their own folder. It starts with the section, also when they come in without a window, and closes all windows when they leave. `places.rs` works out where a widget goes after a drop: in line with the edges of the screen and of the others, with one gap everywhere, and never on top of another one. A place is kept from the nearest corner, so what is on the right stays there when the screen changes, and what was on a screen that is gone comes to the main one until that is back. The window to choose them is the section `widgets`, and a click with the right button on one leads there too. `is_known` in that file says whether somebody has ever done anything with them.
+
+**Widgets of programs.** Every list has a widget because the program of the to-do lists brings one for each (`widgets()` in `to_do.js`), and any program that the AI builds can do the same. `GET /screens/widgets` lists all that somebody can have, and `Brought` in `hub-elements-ui` keeps that list in the app and asks again when something changes. `ProgramWidget` draws one of them with `Live`, the same view as on a page, in `Room::Widget`: lists have one line for each item, a form waits behind a plus sign, and what needs a dialog opens the page. What somebody checks off stays for a moment, so that nothing moves away under the pointer and a wrong click is taken back with another one (`uncheck`). A widget of a list that is gone closes after a few seconds. For the wall there is `WallWidget` in `hub-posts-ui`, where people read all notes and write one.
+
+**Adding one from where people are.** The page of a list, the wall and a photo have “Show on desktop”. They call `show_on_desktop` in `hub-app/src/on_desktop.rs`, which `hub-widgets-ui` answers, so no page knows about widgets. Where there is no desktop for them, `can_have_widgets` says no and there is nothing to press.
 
 **What goes on right now** stands in a small pill at the bottom of the screen, over whatever program somebody uses (`pill.rs`): an event that starts soon, a screenshot they just took, a verification code that came by email, an upload while no window of the app is open. A notification says that something happened, and this says how it stands. A feature calls `show_live` with a `Live` (`hub-app/src/live.rs`) as often as something about it changes, and `end_live` when it is over. It is large for a few seconds, then as small as an icon and a word, and large again under the pointer or when its `stage` changes. Most of them never come, so there is nothing at all on the screen most of the time. It never takes the keys, lets clicks beside it through, and stays away while a program has the whole screen, during a presentation, and from pictures of the screen that others see. Everything in it goes by the choice for notifications (`Says`). Whatever takes long needs nothing of its own: each `Doing` is there too. One that somebody has closed stays away until it is over, also after the app starts again. People turn off each kind (`LiveAbout`) under Settings > Notifications.
 
@@ -1164,9 +1171,18 @@ The originals are ordinary files, and the paper and its proposals are in the pri
 
 `crates/hub-papers/letters` has made-up letters with what should come out of them, and `cargo run -p hub-papers --example score` measures how often it does. Half of them are only for checking (`--held-out`), so do not look at them while improving the instructions.
 
+## Connections
+
+Everything that the hub is connected with is on one page, **Settings > Connections**: accounts, photo libraries, plugins, connectors, websites that the assistant uses, and the apps that use the hub. Nobody has to know first which of these a service is.
+
+- Every kind is a `Connected` (`connections.rs` in `hub-app`), in the crate that knows it: a view with the ones that are there, and a `ToConnect` for each that somebody can add. `Page::kinds` in `hub-connections-ui` lists them, and that is all it takes to add another kind.
+- "Add connection" has one field for all of them (`Finder` in `hub-connectors-ui`). It searches the names, asks the hub for connectors, and lets every kind say what else it understands (`Connected::understands`): the address of a website, an email address, the code that an app shows. What can only be one thing, such as an email address or a code, is never looked up on the internet.
+- Every line says what the connection is for and who has something from it, with an `AccessChip` or in words. When that is always the same people, `IsFor::Always` says so before anybody connects anything.
+- What somebody brings along once is under Import and not here. A photo library that stays connected is here.
+
 ## Accounts elsewhere
 
-People have one account at Google or iCloud and not one for mail and another for calendars. So somebody signs in once (`hub-accounts`), and the account is then good for as many **parts** as they want: `Mail`, `Calendars`, or `Models` where a subscription can pay for somebody's own AI. Each can be turned on and off at any time without signing in again. **Settings > Accounts** shows all of them that have mail or calendars, what the hub does with each, which servers it asks and how that goes.
+People have one account at Google or iCloud and not one for mail and another for calendars. So somebody signs in once (`hub-accounts`), and the account is then good for as many **parts** as they want: `Mail`, `Calendars`, or `Models` where a subscription can pay for somebody's own AI. Each can be turned on and off at any time without signing in again. **Settings > Connections** shows all of them that have mail or calendars, what the hub does with each, which servers it asks and how that goes.
 
 - `Connections` has everything that is the same for all parts: finding the service, signing in, keeping the password or the key in the safe, and letting go again. A part of the hub that does something with accounts implements `PartOfHub` (`hub-mail/src/account.rs`, `hub-calendar/src/outside/account.rs` and `hub-agent/src/plans.rs`), and `hub-server` hands all of them over. Another part, such as contacts, would be one more of these.
 - What a part has to know about an account, such as its servers, is with the account in the safe under a name of its own (`Account::used_for`). When the last part is turned off, the hub forgets the account.

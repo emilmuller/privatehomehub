@@ -8875,7 +8875,7 @@ async fn it_answers_an_invitation_once_somebody_has_seen_what_it_says() {
         last => wanted(&last).unwrap_or_else(|| say("All right.")),
     })
     .await;
-    add_mailbox(&service, &emil, "emil@post.example").await;
+    let mailbox = add_mailbox(&service, &emil, "emil@post.example").await;
     let day = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date().tomorrow().unwrap();
     let mut secret = whole_day(&emil, Audience::Private, "Clinic").await;
     secret.when = serde_json::from_value(json!({
@@ -8892,8 +8892,10 @@ async fn it_answers_an_invitation_once_somebody_has_seen_what_it_says() {
 
     // Nobody is asked about what cannot happen, and nothing goes out before they have seen it.
     let yes = json!({ "mail": mail, "answer": "yes", "note": "I bring the paint" });
+    let_in(&emil, &mailbox, false).await;
     let (said, failed) = uses(&emil, "answer_invitation", yes.clone()).await;
-    assert!(failed && said.contains("is set to “Read”"), "{said}");
+    assert!(failed && !said.contains("The boat"), "{said}");
+    let_in(&emil, &mailbox, true).await;
     let (ai, id) = want(&emil, "answer_invitation", yes).await;
     let waits =
         until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;
@@ -8930,7 +8932,7 @@ async fn it_invites_guests_once_somebody_has_seen_who_gets_what() {
         last => wanted(&last).unwrap_or_else(|| say("All right.")),
     })
     .await;
-    add_mailbox(&service, &emil, "emil@post.example").await;
+    let mailbox = add_mailbox(&service, &emil, "emil@post.example").await;
     let mut guests = vec![];
     for (name, address) in [("Kari Berg", "kari@friends.example"), ("Per", "")] {
         let emails = (!address.is_empty()).then(|| Way { label: String::new(), value: address.into() });
@@ -8944,8 +8946,10 @@ async fn it_invites_guests_once_somebody_has_seen_who_gets_what() {
     let event = emil.add_event(&EventDetails { guests: Some(guests), ..dinner }).await.unwrap().id;
 
     let wish = |event: Uuid| json!({ "event": event, "note": "Bring the kids!" });
+    let_in(&emil, &mailbox, false).await;
     let (said, failed) = uses(&emil, "invite_guests", wish(event)).await;
-    assert!(failed && said.contains("is set to “Read”"), "{said}");
+    assert!(failed && said.contains("has no access to emil@post.example"), "{said}");
+    let_in(&emil, &mailbox, true).await;
     let (said, failed) = uses(&emil, "invite_guests", wish(lonely)).await;
     assert!(failed && said.contains("Nobody from the contacts comes to this event yet"), "{said}");
     let (ai, id) = want(&emil, "invite_guests", wish(event)).await;

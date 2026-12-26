@@ -60,7 +60,7 @@
     };
     const item = thing => {
         if (!isPlain(thing)) return { title: thing };
-        const made = with_press(thing, 'press', 'check');
+        const made = with_press(thing, 'press', 'check', 'uncheck');
         if (made.tags) made.tags = made.tags.filter(Boolean).map(tag => isPlain(tag) ? with_press(tag, 'press') : { text: tag });
         if (made.buttons) made.buttons = made.buttons.filter(Boolean);
         return made;
@@ -232,6 +232,12 @@
             const all = (calendar(from, to) ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => with_press(item(thing), 'move')));
         },
+        /// Which widgets there are. Without a list of them there is one.
+        widgets(widgets) {
+            const all = widgets ? [widgets() ?? []].flat(Infinity).filter(Boolean) : [{}];
+            return json(all.map(({ id = '', open = {}, ...one }) => ({ ...one, id: String(id), open: open.set?.to ?? open })));
+        },
+        widget: (widget, id) => json({ parts: tidy(widget(id, remembered)), state: remembered }),
         notices(notices) {
             const all = (notices() ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => ({

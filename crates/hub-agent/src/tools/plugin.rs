@@ -57,7 +57,7 @@ fn state(plugin: &hub_protocol::plugins::Plugin) -> String {
         PluginState::Unfinished => {
             let labels = plugin.about.settings.iter().map(|setting| setting.label.as_str());
             let labels = labels.collect::<Vec<_>>().join(", ");
-            format!("waits until someone sets it up in the app under Settings, Plugins ({labels})")
+            format!("waits until someone sets it up in the app under Settings, Connections ({labels})")
         }
         PluginState::Starting => "starting".into(),
         PluginState::Working => "works".into(),
@@ -124,7 +124,7 @@ impl Job for LookAtPlugins {
         }
         text.push_str(
             "\n# Come with the hub\nIf one of them fits, do not build another. The owner adds it in the app under \
-             Settings, Plugins, and enters passwords there. Never ask for a password here.\n",
+             Settings, Connections, and enters passwords there. Never ask for a password here.\n",
         );
         all.offers.iter().for_each(|offer| text.push_str(&format!("- {}: {}\n", offer.about.name, offer.about.about)));
         Ok(format!("{text}\n{GUIDE}").into())
@@ -234,7 +234,7 @@ impl Job for SavePlugin {
             if let Step::Asks { why, .. } = ask(work, "POST", format!("/plugins/{}", plugin.id), Some(change)).await? {
                 return Ok(format!(
                     "Saved, but it isn't running yet: {why}. The person enters all of its settings in the app under \
-                     Settings, Plugins."
+                     Settings, Connections."
                 )
                 .into());
             }
