@@ -332,8 +332,8 @@ impl FormView {
             return;
         }
         match self.form.done.clone() {
-            Act::Run { action, with, confirm: None } => {
-                let doing = Doing { action, with, values };
+            Act::Run { action, with, confirm: None, of } => {
+                let doing = Doing { action, with, values, of };
                 if self.in_dialog { self.save(doing, window, cx) } else { self.add(doing, window, cx) }
             }
             done => {

@@ -311,11 +311,11 @@ impl Live {
         cx: &mut Context<Self>,
     ) {
         match act {
-            Act::Run { action, with, confirm } => {
-                let doing = Doing { action: action.clone(), with: with.clone(), values };
+            Act::Run { action, with, confirm, of } => {
+                let doing = Doing { action: action.clone(), with: with.clone(), values, of: of.clone() };
                 let undo = match undo {
-                    Some(Act::Run { action, with, .. }) => {
-                        Some(Doing { action: action.clone(), with: with.clone(), values: Map::new() })
+                    Some(Act::Run { action, with, of, .. }) => {
+                        Some(Doing { action: action.clone(), with: with.clone(), values: Map::new(), of: of.clone() })
                     }
                     _ => None,
                 };

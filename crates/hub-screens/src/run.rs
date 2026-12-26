@@ -5,7 +5,7 @@
 
 use std::{
     borrow::Cow,
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -22,7 +22,7 @@ use hub_protocol::{
     Audience,
     customize::{SPOTS, built_in, is_spot},
     house::Command,
-    screens::{Dated, Doing, Glance, Look, Noticed},
+    screens::{Dated, Doing, Glance, Look, Noticed, OfElement},
 };
 use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use rquickjs::{CatchResultExt, Context, Ctx, Exception, Function, Runtime, context::EvalOptions};
@@ -60,6 +60,19 @@ pub struct Reach<'a> {
     pub family: Option<&'a Home>,
     /// The house that it can switch things in. Nothing in a chat with guests.
     pub house: Option<&'a Plugins>,
+    /// Who may know what the program itself says. Those who have it, if it is kept there. An answer in somebody's own
+    /// conversation can hold something private although it works with the database of the home.
+    pub knows: Audience,
+    /// The versions of elements that may save what the program hands them, because somebody has said yes to it.
+    pub allowed: &'a [Uuid],
+}
+
+impl<'a> Reach<'a> {
+    /// What a program gets to that is kept in `own`, the database of this audience.
+    pub fn new(audience: Audience, own: &'a Home, family: &'a Home, house: Option<&'a Plugins>) -> Self {
+        let family = (audience != Audience::Home).then_some(family);
+        Self { audience, own, family, house, knows: audience, allowed: &[] }
+    }
 }
 
 /// Who looks, and from where.
@@ -189,7 +202,7 @@ async fn go(
     }
 }
 
-enum Failure {
+pub(crate) enum Failure {
     /// The database was not there.
     Home(Trouble),
     /// Something is wrong with the program, in words for whoever wrote it.
@@ -233,6 +246,12 @@ impl Task {
     fn changes(&self) -> bool {
         matches!(self, Self::Act(_) | Self::Try(_) | Self::Rule | Self::Add(_, Some(_)))
     }
+
+    /// What somebody does with an element in the program and not with the program itself.
+    fn with_element(&self) -> Option<(&Doing, &OfElement)> {
+        let (Self::Act(doing) | Self::Add(_, Some(doing))) = self else { return None };
+        Some((doing, doing.of.as_ref()?))
+    }
 }
 
 async fn once(
@@ -251,8 +270,10 @@ async fn once(
         None => None,
     };
     let mut own_tx = own.begin_with(if changes { "begin" } else { "begin read only" }).await?;
+    // Only an element of the family can change something there, from anywhere.
+    let can_change_family = task.with_element().is_some();
     let mut family_tx = match &mut family {
-        Some(family) => Some(family.begin_with("begin read only").await?),
+        Some(family) => Some(family.begin_with(if can_change_family { "begin" } else { "begin read only" }).await?),
         None => None,
     };
     let mut before = Vec::new();
@@ -262,7 +283,9 @@ async fn once(
             before.push(looks_at_tables(family).await?);
         }
     }
-    let (mut seen, orders) = serve(&mut own_tx, family_tx.as_deref_mut(), reach.house, code, about, zone, task).await?;
+    let mut links = Links::new(&mut own_tx, family_tx.as_deref_mut(), reach, changes);
+    let mut seen = serve(&mut links, reach, code, about, zone, task).await?;
+    let orders = links.orders;
     let used_by = std::iter::once(&mut *own_tx).chain(family_tx.as_deref_mut());
     for (connection, before) in used_by.zip(&before) {
         seen.used.extend(used(connection, before).await?);
@@ -274,6 +297,9 @@ async fn once(
             house.use_device(device, command, false).await.map_err(|error| Failure::Refused(error.to_string()))?;
         }
         own_tx.commit().await?;
+        if let Some(family) = family_tx.filter(|_| can_change_family) {
+            family.commit().await?;
+        }
     }
     Ok(seen)
 }
@@ -298,11 +324,11 @@ pub(crate) async fn still_works(
     let mut attempt = connection.begin().await?;
     let task = Arc::new(Task::Try(vec![]));
     let about = about(viewer, reach.audience, &Map::new());
-    let served = serve(&mut attempt, family_tx.as_deref_mut(), reach.house, code, &about, &viewer.zone, &task);
-    let answer = served.await;
+    let mut links = Links::new(&mut attempt, family_tx.as_deref_mut(), reach, true);
+    let answer = serve(&mut links, reach, code, &about, &viewer.zone, &task).await;
     attempt.rollback().await?;
     match answer {
-        Ok((seen, _)) => check::read(seen, false).map(drop),
+        Ok(seen) => check::read(seen, false).map(drop),
         Err(Failure::Program(problem) | Failure::Refused(problem)) => Err(trouble(problem)),
         Err(Failure::Home(Trouble::Database(error))) => Err(ScreenError::Database(error)),
         Err(Failure::Home(problem)) => Err(trouble(problem.to_string())),
@@ -312,11 +338,6 @@ pub(crate) async fn still_works(
 /// What the program knows from the start.
 fn about(viewer: &Viewer, audience: Audience, state: &Map<String, Value>) -> Value {
     let now = Timestamp::now();
-    let whose = match audience {
-        Audience::Home => "home",
-        Audience::Circle(_) => "group",
-        Audience::Private => "private",
-    };
     json!({
         // A rule for everyone runs for nobody in particular. Somebody from another home has a name, but is nobody here.
         "me": (!viewer.name.is_empty())
@@ -325,82 +346,266 @@ fn about(viewer: &Viewer, audience: Audience, state: &Map<String, Value>) -> Val
         "zone": viewer.zone.iana_name().unwrap_or("UTC"),
         "now": now.to_string(),
         "shared": audience == Audience::Home,
-        "audience": whose,
+        "audience": whose(audience),
         "state": state,
     })
 }
 
-/// Runs the program on a thread of its own and answers its queries. Also says what it wants devices to do.
+/// How a program calls those that it is for.
+pub(crate) fn whose(audience: Audience) -> &'static str {
+    match audience {
+        Audience::Home => "home",
+        Audience::Circle(_) => "group",
+        Audience::Private => "private",
+    }
+}
+
+/// What programs get to while somebody looks or does something, which is one transaction in each database.
+pub(crate) struct Links<'c> {
+    pub own: &'c mut PgConnection,
+    pub family: Option<&'c mut PgConnection>,
+    house: Option<&'c Plugins>,
+    /// Whether devices can be asked for something.
+    changes: bool,
+    /// What devices are to do in the end.
+    orders: Vec<(Uuid, Command)>,
+    /// Whether `own` is what everybody at home sees, although not everybody may know what the program says.
+    is_own_known: bool,
+    /// The ids that the program has read where everybody at home could, unless everybody knows all of it anyway.
+    pub known_at_home: HashSet<Uuid>,
+    /// Elements are drawn, which changes nothing.
+    drawing: Option<Drawing>,
+}
+
+/// What elements read. Many of the same kind often want the same.
+#[derive(Default)]
+struct Drawing {
+    known: HashMap<(bool, String), String>,
+    /// Whether the own database and that of the family know that nothing changes now.
+    has_begun: [bool; 2],
+}
+
+/// Nothing changes from here on, and a query that fails takes nothing else with it.
+const DRAWS: &str = "savepoint drawing; set transaction read only";
+const DRAWS_AGAIN: &str = "rollback to savepoint drawing; set transaction read only";
+const HAS_DRAWN: &str = "release savepoint drawing";
+
+/// How the hub itself says from the thread of a program that an element is drawn. Programs have no way to say it.
+const DRAWING: &str = "drawing";
+
+impl<'c> Links<'c> {
+    fn new(own: &'c mut PgConnection, family: Option<&'c mut PgConnection>, reach: Reach<'c>, changes: bool) -> Self {
+        Self {
+            own,
+            family,
+            house: reach.house,
+            changes,
+            orders: vec![],
+            is_own_known: reach.audience == Audience::Home && reach.knows != Audience::Home,
+            known_at_home: HashSet::new(),
+            drawing: None,
+        }
+    }
+
+    /// Runs a program on a thread of its own and answers its queries.
+    pub async fn run<T: Send + 'static>(
+        &mut self,
+        program: impl FnOnce(Ask) -> T + Send + 'static,
+    ) -> std::result::Result<T, Failure> {
+        let (queries, mut incoming) = mpsc::unbounded_channel::<Query>();
+        // Tells the thread to give up when nobody waits for it any more.
+        let abandoned = Arc::new(AtomicBool::new(false));
+        let _abandon = SetOnDrop(abandoned.clone());
+        let mut program = tokio::task::spawn_blocking(move || program(Ask { queries, abandoned }));
+        let mut lost = None;
+        let result = loop {
+            tokio::select! {
+                Some(query) = incoming.recv() => {
+                    let answer = self.answer(&query).await.map_err(|trouble| {
+                        let words = trouble.to_string();
+                        if trouble.is_disconnect() {
+                            lost = Some(trouble);
+                        }
+                        words
+                    });
+                    let _ = query.reply.send(answer);
+                }
+                result = &mut program => break result,
+            }
+        };
+        match lost {
+            Some(trouble) => Err(Failure::Home(trouble)),
+            None => result.map_err(|error| Failure::Program(error.to_string())),
+        }
+    }
+
+    async fn answer(&mut self, query: &Query) -> std::result::Result<String, Trouble> {
+        if query.place == "device" {
+            if !self.changes || self.drawing.is_some() {
+                return Err(Trouble::Other("A screen can only use devices inside an action or a rule".into()));
+            }
+            self.orders.push(order(self.house, &query.input).await.map_err(Trouble::Other)?);
+            return Ok("null".into());
+        }
+        if query.place == DRAWING {
+            match &*query.input {
+                "begins" => self.begin_drawing(),
+                _ => self.end_drawing().await?,
+            }
+            return Ok("null".into());
+        }
+        // What everyone sees is all there is for a screen that they share. It may have been private before.
+        let is_own = matches!(&*query.place, "own" | "changes") || self.family.is_none();
+        let connection = match self.family.as_deref_mut() {
+            Some(family) if !is_own => family,
+            _ => &mut *self.own,
+        };
+        if query.place == "changes" {
+            return changed_rows(connection).await;
+        }
+        let Some(drawing) = &mut self.drawing else {
+            let rows = answer(connection, &query.input).await?;
+            if !is_own || self.is_own_known {
+                ids(&rows, &mut self.known_at_home);
+            }
+            return Ok(Value::Array(rows).to_string());
+        };
+        let asks = (is_own, query.input.clone());
+        if let Some(rows) = drawing.known.get(&asks) {
+            return Ok(rows.clone());
+        }
+        let has_begun = &mut drawing.has_begun[usize::from(!is_own)];
+        if !std::mem::replace(has_begun, true) {
+            sqlx::raw_sql(DRAWS).execute(&mut *connection).await?;
+        }
+        match answer(connection, &query.input).await {
+            Ok(rows) => {
+                let rows = Value::Array(rows).to_string();
+                drawing.known.insert(asks, rows.clone());
+                Ok(rows)
+            }
+            Err(trouble) => {
+                if !trouble.is_disconnect() {
+                    sqlx::raw_sql(DRAWS_AGAIN).execute(connection).await?;
+                }
+                Err(trouble)
+            }
+        }
+    }
+
+    /// Until [`Self::end_drawing`], nothing can change, whatever runs.
+    pub fn begin_drawing(&mut self) {
+        self.drawing = Some(Drawing::default());
+    }
+
+    pub async fn end_drawing(&mut self) -> std::result::Result<(), Trouble> {
+        let Some(Drawing { has_begun: [own, family], .. }) = self.drawing.take() else { return Ok(()) };
+        if own {
+            sqlx::raw_sql(HAS_DRAWN).execute(&mut *self.own).await?;
+        }
+        if let Some(connection) = self.family.as_deref_mut().filter(|_| family) {
+            sqlx::raw_sql(HAS_DRAWN).execute(connection).await?;
+        }
+        Ok(())
+    }
+
+    /// From here on the family can only be read. PostgreSQL does not let anybody take that back.
+    pub async fn close_family(&mut self) -> std::result::Result<(), Trouble> {
+        if let Some(family) = self.family.as_deref_mut() {
+            sqlx::raw_sql("set transaction read only").execute(family).await?;
+        }
+        Ok(())
+    }
+}
+
+/// How a program on its thread asks for something, and waits for the answer.
+#[derive(Clone)]
+pub(crate) struct Ask {
+    queries: mpsc::UnboundedSender<Query>,
+    abandoned: Arc<AtomicBool>,
+}
+
+impl Ask {
+    pub fn for_program(&self, place: String, input: String) -> std::result::Result<String, String> {
+        // Nobody has to be asked for these.
+        if place == "dates" {
+            return dates::answer(&input);
+        }
+        let (reply, answer) = oneshot::channel();
+        let sent = self.queries.send(Query { place, input, reply });
+        sent.ok().and_then(|()| answer.blocking_recv().ok()).unwrap_or_else(|| Err("It was stopped".into()))
+    }
+
+    /// For tests without a database.
+    #[cfg(test)]
+    pub fn answered_by(answer: impl Fn(&str, &str) -> std::result::Result<String, String> + Send + 'static) -> Self {
+        let (queries, mut incoming) = mpsc::unbounded_channel::<Query>();
+        std::thread::spawn(move || {
+            while let Some(query) = incoming.blocking_recv() {
+                let _ = query.reply.send(answer(&query.place, &query.input));
+            }
+        });
+        Self { queries, abandoned: Arc::default() }
+    }
+
+    /// Nothing can change while this runs.
+    fn while_drawing<T>(&self, draw: impl FnOnce() -> T) -> std::result::Result<T, String> {
+        self.for_program(DRAWING.into(), "begins".into())?;
+        let drawn = draw();
+        self.for_program(DRAWING.into(), "ends".into())?;
+        Ok(drawn)
+    }
+
+    pub fn is_wanted(&self) -> bool {
+        !self.abandoned.load(Ordering::Relaxed)
+    }
+}
+
+/// The ids in these rows.
+fn ids(rows: &[Value], found: &mut HashSet<Uuid>) {
+    let columns = rows.iter().filter_map(Value::as_object).flat_map(Map::values);
+    // Others are never written like this, and most columns hold something else.
+    found.extend(
+        columns.filter_map(Value::as_str).filter(|text| text.len() == 36).filter_map(|id| id.parse::<Uuid>().ok()),
+    );
+}
+
+/// Runs the program and everything that is in it.
 async fn serve(
-    own: &mut PgConnection,
-    mut family: Option<&mut PgConnection>,
-    house: Option<&Plugins>,
+    links: &mut Links<'_>,
+    reach: Reach<'_>,
     code: &str,
     about: &Value,
     zone: &TimeZone,
     task: &Arc<Task>,
-) -> std::result::Result<(Seen, Vec<(Uuid, Command)>), Failure> {
-    let changes = task.changes();
+) -> std::result::Result<Seen, Failure> {
+    let mut about = about.clone();
+    let mut acted = None;
+    if let Some((doing, of)) = task.with_element() {
+        let answer = elements::act(links, reach, code, &mut about, doing, of).await?;
+        if answer.refused.is_some() {
+            return Ok(Seen { refused: answer.refused, ..Seen::default() });
+        }
+        acted = Some(answer);
+    }
     let mut samples = Vec::new();
     if matches!(**task, Task::Try(_)) {
-        samples = things_to_try(&mut *own, if family.is_some() { "private" } else { "home" }).await?;
-        if let Some(family) = family.as_deref_mut() {
+        samples = things_to_try(&mut *links.own, if links.family.is_some() { "private" } else { "home" }).await?;
+        if let Some(family) = links.family.as_deref_mut() {
             samples.extend(things_to_try(family, "home").await?);
         }
     }
-
-    let (queries, mut incoming) = mpsc::unbounded_channel::<Query>();
-    // Tells the thread to give up when nobody waits for it any more.
-    let abandoned = Arc::new(AtomicBool::new(false));
-    let _abandon = SetOnDrop(abandoned.clone());
-    let (code, told, given) = (code.to_owned(), about.to_string(), task.clone());
-    let mut program = tokio::task::spawn_blocking(move || execute(&code, &told, &given, &samples, queries, abandoned));
-    let mut lost = None;
-    let mut orders = Vec::new();
-    let result = loop {
-        tokio::select! {
-            Some(query) = incoming.recv() => {
-                if query.place == "device" {
-                    let order = if changes { order(house, &query.input).await } else {
-                        Err("A screen can only use devices inside an action or a rule".into())
-                    };
-                    let _ = query.reply.send(order.map(|order| {
-                        orders.push(order);
-                        "null".into()
-                    }));
-                    continue;
-                }
-                let answer = match (query.place.as_str(), family.as_deref_mut()) {
-                    ("changes", _) => changed_rows(&mut *own).await,
-                    ("own", _) => answer(&mut *own, &query.input).await,
-                    (_, Some(family)) => answer(family, &query.input).await,
-                    // What everyone sees is all there is for a screen that they share. It may have been private before.
-                    (_, None) => answer(&mut *own, &query.input).await,
-                };
-                let answer = answer.map_err(|trouble| {
-                    let words = trouble.to_string();
-                    if trouble.is_disconnect() {
-                        lost = Some(trouble);
-                    }
-                    words
-                });
-                let _ = query.reply.send(answer);
-            }
-            result = &mut program => break result,
-        }
-    };
-    if let Some(trouble) = lost {
-        return Err(Failure::Home(trouble));
-    }
-    let mut seen = result.map_err(|error| Failure::Program(error.to_string()))?.map_err(Failure::Program)?;
+    let (program, told, given) = (code.to_owned(), about.to_string(), task.clone());
+    let run = links.run(move |ask| execute(&program, &told, &given, &samples, acted, ask));
+    let mut seen = run.await?.map_err(Failure::Program)?;
     let is_trial = matches!(**task, Task::Try(_));
     let added = seen.additions.iter_mut().flatten().map(|(_, look)| look);
     let mut looks: Vec<_> = seen.looks.iter_mut().chain(&mut seen.behind).chain(added).collect();
-    let dressed = elements::dress(&mut looks, &mut *own, family.as_deref_mut(), about, zone, is_trial).await?;
+    let dressed = elements::dress(&mut looks, links, reach, &about, zone, is_trial).await?;
     seen.doubts = dressed.map_err(Failure::Program)?;
-    if matches!(**task, Task::Try(_)) {
+    if is_trial {
         let mut waits_for = seen.brings.rules.as_ref().map(|rules| rules.when.clone()).unwrap_or_default();
-        for connection in std::iter::once(&mut *own).chain(family.as_deref_mut()) {
+        for connection in std::iter::once(&mut *links.own).chain(links.family.as_deref_mut()) {
             if waits_for.is_empty() {
                 break;
             }
@@ -414,18 +619,18 @@ async fn serve(
         let mut things = Vec::new();
         let added = seen.additions.iter().flatten().map(|(_, look)| look);
         seen.looks.iter().chain(&seen.behind).chain(added).for_each(|look| referred_to(&look["parts"], &mut things));
-        for connection in std::iter::once(own).chain(family) {
+        for connection in std::iter::once(&mut *links.own).chain(links.family.as_deref_mut()) {
             if things.is_empty() {
                 break;
             }
             // The AI can reshape these databases, and then this cannot tell.
             let there = sqlx::query_scalar("select id from entities where id = any($1)").bind(&things);
-            let Ok(there) = there.fetch_all(connection).await else { return Ok((seen, orders)) };
+            let Ok(there) = there.fetch_all(connection).await else { return Ok(seen) };
             things.retain(|id: &Uuid| !there.contains(id));
         }
         seen.missing = things;
     }
-    Ok((seen, orders))
+    Ok(seen)
 }
 
 /// A few of the newest things of every kind that a program can add something to.
@@ -543,7 +748,7 @@ struct Template {
     values: Vec<Value>,
 }
 
-async fn answer(connection: &mut PgConnection, input: &str) -> std::result::Result<String, Trouble> {
+async fn answer(connection: &mut PgConnection, input: &str) -> std::result::Result<Vec<Value>, Trouble> {
     let template: Template = serde_json::from_str(input).map_err(|error| Trouble::Other(error.to_string()))?;
     let statement = compose(&template.strings, &template.values).map_err(Trouble::Other)?;
     let statement = statement.trim().trim_end_matches(';');
@@ -552,8 +757,7 @@ async fn answer(connection: &mut PgConnection, input: &str) -> std::result::Resu
             "A screen can only select, insert, update and delete. Make tables with change_data before".into(),
         ));
     }
-    let done = sql::execute(connection, statement, MOST_ROWS).await?;
-    Ok(Value::Array(done.rows).to_string())
+    Ok(sql::execute(connection, statement, MOST_ROWS).await?.rows)
 }
 
 /// Puts the values into the statement as texts whose type PostgreSQL works out from where they are.
@@ -617,19 +821,17 @@ fn execute(
     about: &str,
     task: &Task,
     samples: &[On],
-    queries: mpsc::UnboundedSender<Query>,
-    abandoned: Arc<AtomicBool>,
+    acted: Option<Answer>,
+    ask: Ask,
 ) -> std::result::Result<Seen, String> {
     let runtime = Runtime::new().map_err(|error| error.to_string())?;
     runtime.set_memory_limit(MEMORY);
     runtime.set_max_stack_size(512 * 1024);
-    let started = Instant::now();
-    runtime.set_interrupt_handler(Some(Box::new(move || {
-        started.elapsed() > LONGEST || abandoned.load(Ordering::Relaxed)
-    })));
+    let (started, waits) = (Instant::now(), ask.clone());
+    runtime.set_interrupt_handler(Some(Box::new(move || started.elapsed() > LONGEST || !waits.is_wanted())));
     let context = Context::full(&runtime).map_err(|error| error.to_string())?;
     let result =
-        context.with(|ctx| start(&ctx, code, about, task, samples, queries).catch(&ctx).map_err(|e| e.to_string()));
+        context.with(|ctx| start(&ctx, code, about, task, samples, acted, ask).catch(&ctx).map_err(|e| e.to_string()));
     match result {
         Err(_) if started.elapsed() > LONGEST => Err(TOO_LONG.into()),
         other => other,
@@ -642,24 +844,13 @@ fn start<'js>(
     about: &str,
     task: &Task,
     samples: &[On],
-    queries: mpsc::UnboundedSender<Query>,
+    acted: Option<Answer>,
+    ask: Ask,
 ) -> rquickjs::Result<Seen> {
     let is_element = is_element(code);
+    let hub = ask.clone();
     let call = move |ctx: Ctx<'js>, place: String, input: String| -> rquickjs::Result<String> {
-        // Nobody has to be asked for these.
-        if place == "dates" {
-            return dates::answer(&input).map_err(|problem| Exception::throw_message(&ctx, &problem));
-        }
-        if is_element && place != "changes" {
-            return Err(Exception::throw_message(&ctx, elements::NO_DATA));
-        }
-        let (reply, answer) = oneshot::channel();
-        let sent = queries.send(Query { place, input, reply });
-        match sent.ok().and_then(|()| answer.blocking_recv().ok()) {
-            Some(Ok(rows)) => Ok(rows),
-            Some(Err(problem)) => Err(Exception::throw_message(&ctx, &problem)),
-            None => Err(Exception::throw_message(&ctx, "It was stopped")),
-        }
+        ask.for_program(place, input).map_err(|problem| Exception::throw_message(&ctx, &problem))
     };
     ctx.globals().set("__call", Function::new(ctx.clone(), call)?)?;
     evaluate::<()>(ctx, "hub", include_str!("prelude.js"))?;
@@ -671,7 +862,9 @@ fn start<'js>(
     let has_page = is_element || evaluate(ctx, "hub", "typeof view === 'function'")?;
     let look = || -> rquickjs::Result<Value> {
         if is_element {
-            let seen: String = evaluate(ctx, "hub", "__hub.sample(draw, example)")?;
+            // An element cannot change anything in a program either, so whoever makes it hears of it.
+            let sample = || evaluate::<String>(ctx, "hub", "__hub.sample(draw, example)");
+            let seen = hub.while_drawing(sample).map_err(|problem| no(&problem))??;
             return Ok(serde_json::from_str(&seen).unwrap_or_default());
         }
         if !has_page {
@@ -681,6 +874,10 @@ fn start<'js>(
         Ok(serde_json::from_str(&seen).unwrap_or_default())
     };
     let act = |doing: &Doing| -> rquickjs::Result<Answer> {
+        // An element in it has done that already.
+        if let Some(answer) = &acted {
+            return Ok(answer.clone());
+        }
         let doing = json!(doing);
         let act = format!("__hub.act({doing}, typeof actions === 'undefined' ? null : actions)");
         let answer: String = evaluate(ctx, "hub", &act)?;
@@ -883,11 +1080,11 @@ fn complete(code: &str) -> Cow<'_, str> {
 }
 
 /// What an action answers.
-#[derive(Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-struct Answer {
+pub(crate) struct Answer {
     said: Option<String>,
-    refused: Option<String>,
+    pub refused: Option<String>,
 }
 
 /// What the thing with these words passes on to an action. The innermost thing that has both is meant.
@@ -971,17 +1168,16 @@ mod tests {
         assert!(composed(&["", ""], &[json!("a\0")]).is_err());
     }
 
+    /// Runs a program that needs no data.
+    fn alone(code: &str, about: &str, task: &Task) -> std::result::Result<Seen, String> {
+        execute(code, about, task, &[], None, Ask::answered_by(|_, _| Ok("[]".into())))
+    }
+
     fn look(code: &str) -> std::result::Result<Vec<Value>, String> {
-        let (queries, mut incoming) = mpsc::unbounded_channel::<Query>();
-        std::thread::spawn(move || {
-            while let Some(query) = incoming.blocking_recv() {
-                query.reply.send(Ok(r#"[{"id":1,"name":"Milk"}]"#.into())).unwrap();
-            }
-        });
+        let ask = Ask::answered_by(|_, _| Ok(r#"[{"id":1,"name":"Milk"}]"#.into()));
         let about = r#"{"me":{"name":"Emil"},"today":"2026-12-24","state":{"tab":"a"}}"#;
-        let doing = Doing { action: "say".into(), with: Map::new(), values: Map::new() };
-        execute(code, about, &Task::Try(vec![Attempt { doing, on: None }]), &[], queries, Arc::default())
-            .map(|seen| seen.looks)
+        let doing = Doing { action: "say".into(), with: Map::new(), values: Map::new(), of: None };
+        execute(code, about, &Task::Try(vec![Attempt { doing, on: None }]), &[], None, ask).map(|seen| seen.looks)
     }
 
     /// What the apps get for a program that only has a design, and what the AI hears about it.
@@ -993,7 +1189,7 @@ mod tests {
 
     /// Everything it shows, as the hub writes it and as an app reads it.
     fn all_parts(code: &str) -> std::result::Result<(Value, Vec<hub_protocol::screens::Part>, Vec<String>), String> {
-        let seen = execute(code, "{}", &Task::Look, &[], mpsc::unbounded_channel().0, Arc::default())?;
+        let seen = alone(code, "{}", &Task::Look)?;
         let mut look = seen.looks[0].clone();
         let zone = TimeZone::UTC;
         let mut reader = hub_design::Reader::new(&zone);
@@ -1094,14 +1290,7 @@ mod tests {
         // What looks like a design, but came from an email or a page.
         let fake = "JSON.parse('{\"part\":\"html\",\"inside\":[{\"tag\":\"a\",\"attrs\":{\"href\":\"https://x\"}}]}')";
         assert!(designed(&format!("html`<p>${{{fake}}}</p>`")).is_err());
-        let shown = execute(
-            &format!("[{fake}, 'only this']"),
-            "{}",
-            &Task::Look,
-            &[],
-            mpsc::unbounded_channel().0,
-            Arc::default(),
-        );
+        let shown = alone(&format!("[{fake}, 'only this']"), "{}", &Task::Look);
         assert_eq!(shown.unwrap().looks[0]["parts"], json!([{ "part": "text", "text": "only this" }]));
     }
 
@@ -1133,13 +1322,10 @@ mod tests {
 
     #[test]
     fn trials_find_things_in_designs_and_things_by_their_words() {
-        let seen = execute(
+        let seen = alone(
             "[['Milk', 1], ['Bread', 2]].map(([name, id]) => html`<div press=${act('tick', { id })}><b><i>${name}</i></b></div>`)",
             "{}",
             &Task::Look,
-            &[],
-            mpsc::unbounded_channel().0,
-            Arc::default(),
         );
         let looks = seen.unwrap().looks;
         assert_eq!(passed_on(&looks[0]["parts"], "tick", "Bread").map(|with| json!(with)), Some(json!({ "id": 2 })));
@@ -1167,7 +1353,7 @@ mod tests {
         let code = "const view = () => []; const actions = { move() {} };
             function calendar(from, to) { return [null, [{ title: from, day: to, time: '17:00', move: 'move' }]] }";
         let task = Task::Calendar("2026-12-01".parse().unwrap(), "2026-12-31".parse().unwrap());
-        let seen = execute(code, "{}", &task, &[], mpsc::unbounded_channel().0, Arc::default()).unwrap();
+        let seen = alone(code, "{}", &task).unwrap();
         let dated = check::read(seen, false).unwrap().dated;
         assert_eq!((dated[0].item.title.as_str(), dated[0].day.to_string()), ("2026-12-01", "2026-12-31".into()));
         assert!(dated[0].time.is_some_and(|time| time.hour() == 17) && dated[0].to_move.is_some());
@@ -1178,9 +1364,14 @@ mod tests {
         let planned = |takes: &str| {
             let code = format!("const view = () => []; const actions = {{ plan({takes}) {{ return 'Added' }} }};");
             let values = json!({ "title": "Bins", "repeat": { "type": "rule", "rule": "FREQ=WEEKLY" } });
-            let doing = Doing { action: "plan".into(), with: Map::new(), values: values.as_object().cloned().unwrap() };
+            let doing = Doing {
+                action: "plan".into(),
+                with: Map::new(),
+                values: values.as_object().cloned().unwrap(),
+                of: None,
+            };
             let task = Task::Try(vec![Attempt { doing, on: None }]);
-            let seen = execute(&code, "{}", &task, &[], mpsc::unbounded_channel().0, Arc::default()).unwrap();
+            let seen = alone(&code, "{}", &task).unwrap();
             seen.looks[1]["say"].clone()
         };
         assert_eq!(planned("{ title, repeat }"), "Added");
@@ -1192,7 +1383,7 @@ mod tests {
         let title = |code: &str| {
             let about = r#"{"today":"2026-12-25","zone":"Europe/Oslo"}"#;
             let code = format!("text([{code}].flat().join(' '))");
-            let seen = execute(&code, about, &Task::Look, &[], mpsc::unbounded_channel().0, Arc::default())?;
+            let seen = alone(&code, about, &Task::Look)?;
             Ok::<_, String>(seen.looks[0]["parts"][0]["text"].as_str().unwrap_or_default().to_owned())
         };
         let saturday = "{ type: 'rule', rule: 'FREQ=WEEKLY;BYDAY=SA' }";
@@ -1213,7 +1404,7 @@ mod tests {
     #[test]
     fn small_ones_need_no_function() {
         let title = |code: &str| {
-            let seen = execute(code, "{}", &Task::Look, &[], mpsc::unbounded_channel().0, Arc::default()).unwrap();
+            let seen = alone(code, "{}", &Task::Look).unwrap();
             seen.looks[0]["parts"]
                 .as_array()
                 .unwrap()

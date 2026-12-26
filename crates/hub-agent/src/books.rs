@@ -116,6 +116,9 @@ pub struct Extras {
     /// What the person said yes to before it ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed: Option<String>,
+    /// The versions of elements that may save what this hands them, see [`hub_screens::Reach::allowed`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<Uuid>,
 }
 
 impl Body {
@@ -658,10 +661,10 @@ impl Books {
         Ok(entries)
     }
 
-    /// The input of a call that is part of a conversation.
-    pub async fn call_input(&self, talk: Uuid, tool: &str, call: &str) -> Result<Option<Value>> {
-        let query = "select body from entries where conversation_id = $1 and kind = 'ai' and strpos(body::text, $2) > 0
-                     order by id desc";
+    /// The input of a call that is part of a conversation, and what came with its result.
+    pub async fn call_and_extras(&self, talk: Uuid, tool: &str, call: &str) -> Result<Option<(Value, Extras)>> {
+        let query = "select body from entries where conversation_id = $1 and kind in ('ai', 'result')
+                     and strpos(body::text, $2) > 0 order by id desc";
         let bodies: Vec<Json<Body>> = sqlx::query_as(query)
             .bind(talk)
             .bind(call)
@@ -670,12 +673,19 @@ impl Books {
             .into_iter()
             .map(|(body,)| body)
             .collect();
-        Ok(bodies.into_iter().find_map(|body| match body.0 {
-            Body::Ai { reply, .. } => {
-                reply.calls().find(|one| one.id == call && one.name == tool).map(|one| one.input.clone())
+        let mut came = Extras::default();
+        for Json(body) in bodies {
+            match body {
+                Body::Result { call: of, extras, .. } if of == call => came = extras,
+                Body::Ai { reply, .. } => {
+                    if let Some(one) = reply.calls().find(|one| one.id == call && one.name == tool) {
+                        return Ok(Some((one.input.clone(), came)));
+                    }
+                }
+                _ => {}
             }
-            _ => None,
-        }))
+        }
+        Ok(None)
     }
 
     // Runs

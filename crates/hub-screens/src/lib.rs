@@ -14,6 +14,7 @@ mod check;
 mod dates;
 mod elements;
 mod for_home;
+mod handed;
 mod heal;
 mod homes;
 mod moving;
@@ -28,7 +29,7 @@ mod things;
 mod versions;
 
 pub use brings::{Brings, Every, Rules};
-pub use elements::{Element, is_element, is_tag, uses};
+pub use elements::{Acting, Element, acting_in, is_element, is_tag, uses};
 pub use heal::Watch;
 pub use homes::{SeenPage, between_homes};
 pub use hub_design::{is_icon, no_icon};
@@ -111,6 +112,15 @@ fn defines(code: &str, name: &str) -> bool {
     [format!("function {name}("), format!("const {name} "), format!("{name} =")]
         .iter()
         .any(|start| code.contains(start))
+}
+
+/// Whether what a program shows can be another thing a moment later. What an element in it reads counts as well.
+pub fn is_live(code: &str) -> bool {
+    let is_element = |rest: &str| {
+        let tag = rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').next().unwrap_or_default();
+        is_tag(tag)
+    };
+    code.contains("sql") || code.contains("element(") || code.split('<').skip(1).any(is_element)
 }
 
 /// A screen that is there from the first day.
@@ -426,8 +436,7 @@ impl Screens {
 
     /// What a screen gets to that is kept there. Whoever sees a private one also sees what belongs to the family.
     fn reach_of<'a>(&'a self, audience: Audience, own: &'a Home) -> Reach<'a> {
-        let family = (audience != Audience::Home).then_some(&self.family);
-        Reach { audience, own, family, house: Some(&self.plugins) }
+        Reach::new(audience, own, &self.family, Some(&self.plugins))
     }
 
     async fn viewer(&self, asking: Asking, zone: Option<&str>) -> Result<Viewer, ScreenError> {

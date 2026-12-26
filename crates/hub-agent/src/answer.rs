@@ -142,7 +142,11 @@ impl Composer {
                         // Somebody had to allow it first.
                         answer.parts.extend(find(before, call).and_then(|call| self.part(&Part::Call(call.clone()))));
                     }
-                    let piece = if name == tools::SHOW && !failed { self.piece(&path, call).await } else { None };
+                    let piece = if name == tools::SHOW && !failed {
+                        self.piece(&path, call, &extras.elements).await
+                    } else {
+                        None
+                    };
                     if let Some(at) = answer.parts.iter().position(is_there) {
                         match piece {
                             Some(piece) => answer.parts[at] = piece,
@@ -179,14 +183,14 @@ impl Composer {
     }
 
     /// What a piece shows at this moment.
-    async fn piece(&mut self, path: &[Entry], id: &str) -> Option<AnswerPart> {
+    async fn piece(&mut self, path: &[Entry], id: &str, allowed: &[Uuid]) -> Option<AnswerPart> {
         let input = &find(path, id)?.input;
         if !self.looks.contains_key(id) {
-            let look = tools::touch(&self.account, input, Touch::default(), None).await.ok()??;
+            let look = tools::touch(&self.account, input, allowed, Touch::default(), None).await.ok()??;
             self.looks.insert(id.into(), look);
         }
         let title = tools::shown_title(tools::SHOW, input).unwrap_or_default().into();
-        let is_live = input["code"].as_str().is_some_and(|code| code.contains("sql"));
+        let is_live = input["code"].as_str().is_some_and(hub_screens::is_live);
         Some(AnswerPart::Piece { call: id.into(), title, look: self.looks.get(id)?.clone(), is_live })
     }
 }

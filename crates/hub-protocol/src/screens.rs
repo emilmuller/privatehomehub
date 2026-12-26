@@ -117,6 +117,17 @@ pub struct Doing {
     /// What was typed or chosen, by the name of the field.
     #[serde(default)]
     pub values: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<OfElement>,
+}
+
+/// A saved element inside of a screen, for what it brought itself and the screen knows nothing of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfElement {
+    /// The element, see [`Screen::element`].
+    pub id: Uuid,
+    /// Which one, because it can be there several times. Everything that it remembers has a name that begins with this.
+    pub copy: String,
 }
 
 /// What a screen looks like right now.
@@ -150,6 +161,9 @@ pub enum Act {
         /// Asks first, with this question.
         #[serde(default)]
         confirm: Option<String>,
+        /// Not an action of the screen, but of an element in it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<OfElement>,
     },
     /// Changes what the screen remembers and shows it again.
     Set {

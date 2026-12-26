@@ -158,7 +158,8 @@ impl<'a> Page<'a> {
     /// Does something, and shows the list it is about.
     async fn run(&self, action: &str, with: Value) -> anyhow::Result<Value> {
         let state = [("list".to_owned(), with["list"].clone())].into_iter().collect();
-        let doing = Doing { action: action.into(), with: serde_json::from_value(with)?, values: Default::default() };
+        let doing =
+            Doing { action: action.into(), with: serde_json::from_value(with)?, values: Default::default(), of: None };
         look(self.session, self.screen.id, &Touch { act: Some(doing), state, ..Touch::default() }).await
     }
 

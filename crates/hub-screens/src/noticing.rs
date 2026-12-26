@@ -97,7 +97,7 @@ impl Screens {
 
 fn notice(row: &Row, noticed: Noticed, asked: &Asked) -> Notice {
     let deed = |act: Option<Act>| match act {
-        Some(Act::Run { action, with, confirm: None }) => Some(Doing { action, with, values: Map::new() }),
+        Some(Act::Run { action, with, confirm: None, of }) => Some(Doing { action, with, values: Map::new(), of }),
         _ => None,
     };
     let presses = noticed.buttons.into_iter().filter_map(|button| {
