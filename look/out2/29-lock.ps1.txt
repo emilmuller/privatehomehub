@@ -1,0 +1,55 @@
+front 618 221 684 756
+--- account
+3684 684x756 at 618,221 [GpuiFast::Window]    <- in front
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+3684 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+3684 362x172 at 1548,200 [GpuiFast::Window] Weather
+3684 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+3684 362x172 at 1548,564 [GpuiFast::Window] For you
+4712 1920x1080 at 0,0 [Progman] Program Manager
+--- locked
+4712 54x41 at 712,987 [Xaml_WindowedPopupClass] PopupHost
+4712 1920x48 at 0,1032 [Shell_TrayWnd]    <- in front
+3684 1256x828 at 332,106 [GpuiFast::Window] Test copy: Private Home Hub
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+3684 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+3684 362x172 at 1548,200 [GpuiFast::Window] Weather
+3684 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+3684 362x172 at 1548,564 [GpuiFast::Window] For you
+4712 1920x1080 at 0,0 [Progman] Program Manager
+1729 286
+--- door
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+3684 1256x828 at 332,106 [GpuiFast::Window] Test copy: Private Home Hub   <- in front
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+3684 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+3684 362x172 at 1548,200 [GpuiFast::Window] Weather
+3684 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+3684 362x172 at 1548,564 [GpuiFast::Window] For you
+4712 1920x1080 at 0,0 [Progman] Program Manager
+--- back
+3684 684x756 at 618,221 [GpuiFast::Window]    <- in front
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+3684 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+3684 362x172 at 1548,200 [GpuiFast::Window] Weather
+3684 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+3684 362x172 at 1548,564 [GpuiFast::Window] For you
+4712 1920x1080 at 0,0 [Progman] Program Manager
+[2m2026-12-26T15:10:07.719344Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-26T15:10:09.153016Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-26T15:10:09.156746Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-26T15:10:38.970661Z[0m [32m INFO[0m [2mhub_ui::live[0m[2m:[0m the scene stands still for a while, because each picture takes too long [3mtook[0m[2m=[0m1.4356613159179688
+[2m2026-12-26T15:10:54.775223Z[0m [32m INFO[0m [2mhub_ui::live[0m[2m:[0m the scene stands still for a while, because each picture takes too long [3mtook[0m[2m=[0m0.9210289716720581
+[2m2026-12-26T15:11:05.420217Z[0m [32m INFO[0m [2mhub_ui::live[0m[2m:[0m the scene stands still for a while, because each picture takes too long [3mtook[0m[2m=[0m0.9765411019325256
+[2m2026-12-26T15:12:44.898867Z[0m [31mERROR[0m [2m[0m[2m:[0m handling hover status change for window WindowId(1v5): window not found
+[2m2026-12-26T15:12:44.898928Z[0m [31mERROR[0m [2mgpui::fast::misc::reentrant_window[0m[2m:[0m dispatching input for window WindowId(1v5): window not found
