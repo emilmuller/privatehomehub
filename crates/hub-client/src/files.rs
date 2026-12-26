@@ -6,7 +6,7 @@ use hub_protocol::{
     Album, Audience, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found,
     HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts,
     PhotoSort, Photos, PhotosApart, PreviewSize, Rename, Replaces, Seen, Tag, Tree, UploadState, WallPhoto,
-    background::Background,
+    background::Background, changes::DeletedBy,
 };
 use jiff::Timestamp;
 use reqwest::{Method, header::RANGE};
@@ -189,7 +189,12 @@ impl Session {
         name: String,
         content: Vec<u8>,
     ) -> Result<File, Error> {
-        self.send_content(space, parent, name, None, content).await
+        self.send_content((space, parent), name, None, false, content).await
+    }
+
+    /// The same without saying where it belongs, see [`NewUpload::unsorted`].
+    pub async fn add_unsorted(&self, name: String, content: Vec<u8>) -> Result<File, Error> {
+        self.send_content((Audience::Private, None), name, None, true, content).await
     }
 
     /// Gives a file new content. `before` is the BLAKE3 of what it held when the person began to change it. If it holds
@@ -201,15 +206,15 @@ impl Session {
         content: Vec<u8>,
     ) -> Result<File, Error> {
         let replaces = Replaces { file: file.id, content: before };
-        self.send_content(file.space, file.parent, file.name.clone(), Some(replaces), content).await
+        self.send_content((file.space, file.parent), file.name.clone(), Some(replaces), false, content).await
     }
 
     async fn send_content(
         &self,
-        space: Audience,
-        parent: Option<Uuid>,
+        (space, parent): (Audience, Option<Uuid>),
         name: String,
         replaces: Option<Replaces>,
+        unsorted: bool,
         content: Vec<u8>,
     ) -> Result<File, Error> {
         let new = NewUpload {
@@ -222,6 +227,7 @@ impl Session {
             modified_at: None,
             replaces,
             history: None,
+            unsorted,
         };
         let content = Bytes::from(content);
         let mut state = self.begin_upload(&new).await?;
@@ -387,8 +393,9 @@ impl Session {
         self.simple(Method::PUT, format!("/albums/{album}/cover/{file}")).await
     }
 
-    pub async fn delete_album(&self, id: Uuid) -> Result<(), Error> {
-        self.simple(Method::DELETE, format!("/albums/{id}")).await
+    /// Returns what restores it. None for one of another home, which only disappears here.
+    pub async fn delete_album(&self, id: Uuid) -> Result<Option<DeletedBy>, Error> {
+        read(self.send(Method::DELETE, &format!("/albums/{id}"), |request| request).await?).await
     }
 
     pub async fn add_to_album(&self, album: Uuid, file: Uuid) -> Result<(), Error> {

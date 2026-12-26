@@ -102,7 +102,7 @@ impl Subscriptions {
             let _ = this.update(cx, |this, cx| {
                 match answer {
                     Ok(rule) => {
-                        let undo = async move |session: Session| session.remove_mail_rule(rule.id).await;
+                        let undo = async move |session: Session| session.remove_mail_rule(rule.id).await.map(drop);
                         gone(format!("Blocked {name}. New emails from them go to spam"), undo, cx);
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),

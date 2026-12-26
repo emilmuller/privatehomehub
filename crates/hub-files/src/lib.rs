@@ -8,6 +8,7 @@ mod access;
 mod albums;
 mod background;
 mod contacts;
+mod deleted;
 mod drive;
 mod edits;
 mod elsewhere;
@@ -41,6 +42,7 @@ mod sweep;
 mod talk;
 mod texts;
 mod tree;
+mod unsorted;
 mod upkeep;
 mod uploads;
 mod wall;
@@ -73,6 +75,7 @@ pub use reader::FileReader;
 pub use routes::{between_homes, router};
 pub use seen::{Closely, Loose, Seen, Shows};
 pub use texts::{FileText, LooseText, TextPage, can_read};
+pub use unsorted::{Shelf, Unsorted};
 
 /// Everything about files. Cheap to clone.
 #[derive(Clone)]
@@ -108,6 +111,8 @@ struct Inner {
     new_texts: Notify,
     new_sounds: Notify,
     new_documents: Notify,
+    /// Somebody has uploaded something without saying where it belongs.
+    new_unsorted: Notify,
     /// Photos have arrived, and the model has seen them.
     new_order: Notify,
     order: order::Order,
@@ -176,6 +181,7 @@ impl Files {
             new_texts: Notify::new(),
             new_sounds: Notify::new(),
             new_documents: Notify::new(),
+            new_unsorted: Notify::new(),
             new_order: Notify::new(),
             order: Default::default(),
             home_changed: Notify::new(),

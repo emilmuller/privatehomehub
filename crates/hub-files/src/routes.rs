@@ -18,7 +18,7 @@ use hub_protocol::{
     Album, Audience, Bytes, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace,
     Found, HomePhotos, InPhotos, KeepPhoto, KeepsOrder, List, Location, MapArea, NewAlbum, NewFolder, NewTag,
     NewUpload, PhotoFacts, PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree,
-    UploadState, WallPhoto, background::Background, homes::ALBUMS,
+    UploadState, WallPhoto, background::Background, changes::DeletedBy, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -718,9 +718,9 @@ async fn choose_cover(As(files, me): As, Path((album, file)): Path<(Uuid, Uuid)>
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn delete_album(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    files.delete_album(&me, id).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn delete_album(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Option<DeletedBy>> {
+    let change = files.delete_album(&me, id).await?;
+    Ok(Json(change.map(|change| DeletedBy { change })))
 }
 
 async fn add_to_album(As(files, me): As, Path((album, file)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {

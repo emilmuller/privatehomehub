@@ -14,8 +14,8 @@ use hub_app::tint::Tint;
 use hub_client::protocol::Post;
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, HomeTile, Icon, Kind, Letters, Style, StyledText, TILE_RADIUS, emoji_row, high,
-    region, wide,
+    ActiveStyle, Avatar, Button, HomeTile, Icon, Kind, LEAST_FACE, Letters, Style, StyledText, TILE_RADIUS, emoji_row,
+    high, region, wide,
 };
 use hub_views::{
     emoji::only_emoji,
@@ -26,10 +26,18 @@ use jiff::ZonedDateTime;
 /// From the edges to what is on it.
 const ASIDE: Pixels = px(14.);
 const ABOVE: Pixels = px(12.);
-/// The line at the bottom that says from whom it is.
-pub const FOOT: f32 = 20.;
-/// Between the words and that line.
+/// Between the words and the line at the bottom.
 const UNDER: Pixels = px(8.);
+
+/// Whether a note of this width has room for the face of whoever wrote it. With less, the name says enough.
+fn has_face(width: Pixels) -> bool {
+    width >= wide(170.)
+}
+
+/// How high the line at the bottom is that says from whom it is.
+pub fn foot_high(width: Pixels) -> Pixels {
+    if has_face(width) { high(28.) } else { high(20.) }
+}
 
 /// How large the words are.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,7 +75,7 @@ impl Voice {
 pub fn is_long(note: &Post, width: Pixels, height: Pixels, style: &Style) -> bool {
     let words = plain(&note.text);
     let reading: Letters = style.metrics.reading;
-    let room = height - ABOVE * 2. - high(FOOT) - UNDER;
+    let room = height - ABOVE * 2. - foot_high(width) - UNDER;
     lines(&words, (width - ASIDE * 2.).into(), reading.size.into()) as f32 * reading.line > room
 }
 
@@ -135,7 +143,7 @@ pub fn paper_with(
     let photo = shots.first();
     let is_on_photo = photo.is_some();
     let ink = if is_on_photo { white() } else { tint.text };
-    let inside = size(room.width - around.width, room.height - around.height - high(FOOT) - UNDER);
+    let inside = size(room.width - around.width, room.height - around.height - foot_high(room.width) - UNDER);
     // On a photo the words are below what it shows.
     let inside = if is_on_photo { size(inside.width, inside.height * 0.6) } else { inside };
     let voice = Voice::of(&words, inside, from_afar, &style);
@@ -191,8 +199,7 @@ pub fn paper_with(
 fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer, came }: Foot, cx: &App) -> AnyElement {
     let style = cx.style();
     let is_free = offer.is_none();
-    // With little room, the name says enough.
-    let has_face = width >= wide(170.);
+    let has_face = has_face(width);
     let has_talk = (more.is_none() && is_free) || width >= wide(290.);
     let sign = |icon: Icon, count: usize| {
         (count > 0 && has_talk).then(|| {
@@ -218,11 +225,11 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer, came }:
         .flex()
         .items_center()
         .gap(px(7.))
-        .h(high(FOOT))
+        .h(foot_high(width))
         .text_caption(&style)
         .text_color(ink)
-        .when(has_face || !is_free, |this| {
-            this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(px(20.)))
+        .when(has_face, |this| {
+            this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(LEAST_FACE))
         })
         .child(match offer {
             None => div().flex_1().min_w_0().truncate().child(words),
