@@ -4,7 +4,7 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{
-    Account, Loaded, did_not_work, failure, gone, online,
+    Account, AskHub, Loaded, did_not_work, failure, gone, online,
     words::{ago, capital},
 };
 use hub_client::{
@@ -78,14 +78,13 @@ impl SkillWindow {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let (ai, name) = (Account::session(cx).ai(), self.skill.name.clone());
-        let answer = online(cx, async move {
-            let skills = ai.skills().await?;
-            let history = ai.skill_history(&name).await?;
-            Ok::<_, Error>((skills.into_iter().find(|skill| skill.name == name), history))
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                let skills = ai.skills().await?;
+                let history = ai.skill_history(&name).await?;
+                Ok::<_, Error>((skills.into_iter().find(|skill| skill.name == name), history))
+            },
+            |this, answer, cx| {
                 match answer {
                     Ok((Some(skill), history)) => {
                         if skill.text != this.skill.text {
@@ -100,21 +99,17 @@ impl SkillWindow {
                     Err(_) => {}
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
     }
 
     fn restore(&mut self, version: Uuid, cx: &mut Context<Self>) {
         let (ai, to) = (Account::session(cx).ai(), SkillGoBack { skill: self.skill.name.clone(), version });
-        let answer = online(cx, async move { ai.skill_go_back(&to).await });
         self.trouble = None;
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(async move { ai.skill_go_back(&to).await }, |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
         cx.notify();

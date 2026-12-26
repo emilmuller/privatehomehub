@@ -1,7 +1,7 @@
 //! What every part of the desktop app shares. A new feature, such as the calendar, is a crate that builds on this
 //! one and on `hub-ui`, and gives the app a page to show.
 //!
-//! - [`online`] runs a call to the hub and brings the answer back to the user interface.
+//! - [`online`] runs a call to the hub and brings the answer back to the user interface, and [`AskHub`] does so for a page.
 //! - [`Loaded`] is something that comes from the hub and may still be on its way. [`Loaded::follow`] keeps it up to date
 //!   when somebody else changes it, and [`could_not_load`] says that it did not come, with a way to try again.
 //! - A [`Thing`] is what a window or a tab shows, such as a section, a chat or a photo. [`show`] opens it, or finds the
@@ -127,7 +127,7 @@ pub use nudge::{
 };
 pub use on_desktop::{OnDesktop, can_have_widgets, has_widgets, is_on_desktop, show_on_desktop};
 pub use online::{
-    Online, Step, ask_hub, follow, follow_work, online, online_aside, online_at_quit, run_with, runtime, soon,
+    AskHub, Online, Step, ask_hub, follow, follow_work, online, online_aside, online_at_quit, run_with, runtime, soon,
 };
 pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};

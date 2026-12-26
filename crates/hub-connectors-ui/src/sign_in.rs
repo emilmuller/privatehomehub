@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, failure, online};
+use hub_app::{Account, AskHub, failure};
 use hub_client::{
     ConnectorPage, Error, PageSignIn,
     protocol::connectors::{Connector, HubThere},
@@ -113,17 +113,13 @@ impl SignIn {
         cx: &mut Context<Self>,
     ) {
         self.trouble = None;
-        let call = online(cx, call);
-        self.busy = Some(cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.busy = None;
-                match answer {
-                    Ok(value) => done(this, value, window, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        self.busy = Some(cx.ask_in(window, call, |this, answer, window, cx| {
+            this.busy = None;
+            match answer {
+                Ok(value) => done(this, value, window, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         }));
         cx.notify();
     }

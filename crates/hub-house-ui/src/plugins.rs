@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{
-    AccessChip, Account, Connected, Fact, IsFor, Loaded, Meant, ToConnect, failure, go_to, online, sign_on_plate,
+    AccessChip, Account, AskHub, Connected, Fact, IsFor, Loaded, Meant, ToConnect, failure, go_to, sign_on_plate,
     words::many,
 };
 use hub_client::{
@@ -45,13 +45,9 @@ impl PluginList {
     where
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
     }

@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, Focusable, MouseButton, MouseDownEvent, Pixels,
     Point, SharedString, WeakEntity, Window, div, px,
 };
-use hub_app::{Account, DraggedFiles, Loaded, ask_files, failure, online, show, thing};
+use hub_app::{Account, AskHub, DraggedFiles, Loaded, ask_files, failure, online, show, thing};
 use hub_client::{
     Error,
     protocol::{
@@ -153,10 +153,8 @@ impl Details {
             return;
         }
         let (ai, id) = (Account::session(cx).ai(), self.project);
-        let answer = online(cx, async move { ai.add_to_project(id, things).await.map(drop) });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| this.has_changed(answer, cx))
+        cx.ask(async move { ai.add_to_project(id, things).await.map(drop) }, |this, answer, cx| {
+            this.has_changed(answer, cx)
         })
         .detach();
     }
@@ -167,12 +165,8 @@ impl Details {
         }
         cx.notify();
         let (ai, id) = (Account::session(cx).ai(), self.project);
-        let answer = online(cx, async move { ai.take_out_of_project(id, thing).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| this.has_changed(answer, cx))
-        })
-        .detach();
+        cx.ask(async move { ai.take_out_of_project(id, thing).await }, |this, answer, cx| this.has_changed(answer, cx))
+            .detach();
     }
 
     fn has_changed(&mut self, answer: Result<(), Error>, cx: &mut Context<Self>) {

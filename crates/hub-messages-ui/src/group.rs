@@ -13,7 +13,7 @@ use gpui_kit::{
     px,
 };
 use hub_app::{
-    Account, Circles, GroupPicture, GroupPictures, GroupWays, HomePeople, OnMade, add_group_with, failure, online,
+    Account, AskHub, Circles, GroupPicture, GroupPictures, GroupWays, HomePeople, OnMade, add_group_with, failure,
     words::{ago, listed_in_short},
 };
 use hub_client::{
@@ -387,15 +387,15 @@ impl GroupDialog {
         }
         (self.is_saving, self.trouble) = (true, None);
         let id = now.map(|group| group.id);
-        let answer = online(cx, async move {
-            match id {
-                Some(id) => session.change_circle(id, name, people).await,
-                None => session.add_group(name, people).await,
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                match id {
+                    Some(id) => session.change_circle(id, name, people).await,
+                    None => session.add_group(name, people).await,
+                }
+            },
+            |this, answer, window, cx| {
                 this.is_saving = false;
                 match answer {
                     Ok(group) => {
@@ -406,8 +406,8 @@ impl GroupDialog {
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            });
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

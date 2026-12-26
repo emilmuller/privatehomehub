@@ -18,7 +18,7 @@ use gpui_kit::{
     Subscription, Task, Transformation, Window, div, img, percentage, px, svg,
 };
 use hub_app::{
-    AI_MODELS, Account, Loaded, changed_things, failure, go_to_part, go_to_screen_called, kept, online, show,
+    AI_MODELS, Account, AskHub, Loaded, changed_things, failure, go_to_part, go_to_screen_called, kept, online, show,
     words::many,
 };
 use hub_client::{
@@ -332,28 +332,24 @@ impl Transcript {
         self.behind.insert(step.clone(), Behind::Loading);
         let ai = Account::session(cx).ai();
         let call = step.clone();
-        let answer = online(cx, async move { ai.chat_step(chat, &call).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                let behind = match answer {
-                    Ok(found) => {
-                        if let Loaded::Ready(talk) = &mut this.talk {
-                            talk.look_into(&step, &found);
-                        }
-                        // While it is going on there is more to come.
-                        found.output.is_some().then_some(Behind::Known(found))
+        cx.ask(async move { ai.chat_step(chat, &call).await }, |this, answer, cx| {
+            let behind = match answer {
+                Ok(found) => {
+                    if let Loaded::Ready(talk) = &mut this.talk {
+                        talk.look_into(&step, &found);
                     }
-                    Err(_) => Some(Behind::OutOfReach),
-                };
-                match behind {
-                    Some(behind) => this.behind.insert(step, behind),
-                    None => this.behind.remove(&step),
-                };
-                this.arrange(false, cx);
-                cx.emit(Moved::Rows(0..this.rows.len()));
-                cx.notify();
-            })
+                    // While it is going on there is more to come.
+                    found.output.is_some().then_some(Behind::Known(found))
+                }
+                Err(_) => Some(Behind::OutOfReach),
+            };
+            match behind {
+                Some(behind) => this.behind.insert(step, behind),
+                None => this.behind.remove(&step),
+            };
+            this.arrange(false, cx);
+            cx.emit(Moved::Rows(0..this.rows.len()));
+            cx.notify();
         })
         .detach();
     }
@@ -447,35 +443,31 @@ impl Transcript {
     pub fn load(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.id else { return };
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.conversation(id).await });
         self.loads += 1;
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.loads -= 1;
-                // The answers can overtake each other, so each of them needs all of it.
-                let since = if this.loads == 0 { std::mem::take(&mut this.since) } else { this.since.clone() };
-                match answer {
-                    Ok(details) => {
-                        let before = match std::mem::replace(&mut this.talk, Loaded::Loading) {
-                            Loaded::Ready(talk) => Some(talk),
-                            _ => None,
-                        };
-                        let is_first = before.is_none();
-                        this.talk = Loaded::Ready(Talk::again(details, since, before));
-                        this.arrange(!is_first, cx);
-                        this.bring_into_view(cx);
-                    }
-                    Err(error) => {
-                        let words = failure(&error, cx);
-                        if this.talk.ready().is_none() {
-                            this.talk = Loaded::Failed(words);
-                        }
+        cx.ask(async move { ai.conversation(id).await }, |this, answer, cx| {
+            this.loads -= 1;
+            // The answers can overtake each other, so each of them needs all of it.
+            let since = if this.loads == 0 { std::mem::take(&mut this.since) } else { this.since.clone() };
+            match answer {
+                Ok(details) => {
+                    let before = match std::mem::replace(&mut this.talk, Loaded::Loading) {
+                        Loaded::Ready(talk) => Some(talk),
+                        _ => None,
+                    };
+                    let is_first = before.is_none();
+                    this.talk = Loaded::Ready(Talk::again(details, since, before));
+                    this.arrange(!is_first, cx);
+                    this.bring_into_view(cx);
+                }
+                Err(error) => {
+                    let words = failure(&error, cx);
+                    if this.talk.ready().is_none() {
+                        this.talk = Loaded::Failed(words);
                     }
                 }
-                cx.emit(Moved::Loaded);
-                cx.notify();
-            });
+            }
+            cx.emit(Moved::Loaded);
+            cx.notify();
         })
         .detach();
     }
@@ -507,18 +499,14 @@ impl Transcript {
 
     fn post(&self, id: Uuid, words: NewMessage, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.send(id, &words).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| match answer {
-                Ok(queued) => {
-                    if let Loaded::Ready(talk) = &mut this.talk {
-                        talk.sent(Some(queued));
-                    }
-                    this.arrange(true, cx);
+        cx.ask(async move { ai.send(id, &words).await }, |this, answer, cx| match answer {
+            Ok(queued) => {
+                if let Loaded::Ready(talk) = &mut this.talk {
+                    talk.sent(Some(queued));
                 }
-                Err(error) => this.did_not_send(&error, cx),
-            })
+                this.arrange(true, cx);
+            }
+            Err(error) => this.did_not_send(&error, cx),
         })
         .detach();
     }
@@ -1993,25 +1981,21 @@ impl Transcript {
     /// Opens the sign-in over the chat, where "Try again" is waiting afterwards.
     fn sign_in_again(&mut self, provider: String, window: &mut Window, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        let settings = online(cx, async move { ai.own_settings().await });
-        cx.spawn_in(window, async move |this, cx| {
-            let settings = settings.await;
-            this.update_in(cx, |this, window, cx| match settings {
-                Ok(settings) => {
-                    let provider = settings.providers.into_iter().find(|one| one.name == provider);
-                    match provider.and_then(|provider| provider.account) {
-                        Some(account) => {
-                            hub_accounts_ui::look_at(account.id, hub_accounts_ui::Look::SignIn, window, cx);
-                        }
-                        // It has been removed since, and can be added there.
-                        None => go_to_part(AI_MODELS, OWN_MODELS, cx),
+        cx.ask_in(window, async move { ai.own_settings().await }, move |this, settings, window, cx| match settings {
+            Ok(settings) => {
+                let provider = settings.providers.into_iter().find(|one| one.name == provider);
+                match provider.and_then(|provider| provider.account) {
+                    Some(account) => {
+                        hub_accounts_ui::look_at(account.id, hub_accounts_ui::Look::SignIn, window, cx);
                     }
+                    // It has been removed since, and can be added there.
+                    None => go_to_part(AI_MODELS, OWN_MODELS, cx),
                 }
-                Err(error) => {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            })
+            }
+            Err(error) => {
+                this.trouble = Some(failure(&error, cx));
+                cx.notify();
+            }
         })
         .detach();
     }

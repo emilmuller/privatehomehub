@@ -11,7 +11,8 @@ use gpui_kit::{
     ScrollHandle, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, Loaded, ToShare, every_minute, failure, on_any_change, on_change, online, share, words::ago,
+    AccessChip, Account, AskHub, Loaded, ToShare, every_minute, failure, on_any_change, on_change, online, share,
+    words::ago,
 };
 use hub_client::{
     Error, Session,
@@ -214,18 +215,14 @@ impl Reading {
 
     fn load_history(&mut self, cx: &mut Context<Self>) {
         let (session, of, id) = (Account::session(cx), self.of, self.id);
-        let answer = online(cx, async move { session.wiki_page_history(of, id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if this.history.is_some() {
-                    this.history = Some(match answer {
-                        Ok(edits) => Loaded::Ready(edits),
-                        Err(error) => Loaded::Failed(failure(&error, cx)),
-                    });
-                    cx.notify();
-                }
-            })
+        cx.ask(async move { session.wiki_page_history(of, id).await }, |this, answer, cx| {
+            if this.history.is_some() {
+                this.history = Some(match answer {
+                    Ok(edits) => Loaded::Ready(edits),
+                    Err(error) => Loaded::Failed(failure(&error, cx)),
+                });
+                cx.notify();
+            }
         })
         .detach();
     }
@@ -277,21 +274,17 @@ impl Reading {
             return;
         }
         (self.is_busy, self.trouble) = (true, None);
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok((page, is_both)) => {
-                        (this.then, this.is_both) = (None, is_both);
-                        then(this, &page, cx);
-                        this.show(page, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok((page, is_both)) => {
+                    (this.then, this.is_both) = (None, is_both);
+                    then(this, &page, cx);
+                    this.show(page, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

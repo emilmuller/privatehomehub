@@ -13,7 +13,7 @@ use gpui_kit::{
     AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, FocusHandle, KeyBinding, Pixels, Point, SharedString,
     Stateful, Subscription, Task, Window, actions, div, px,
 };
-use hub_app::{Account, InTab, audiences, faces, failure, keep_in, online, seen_by, seen_by_icon};
+use hub_app::{Account, AskHub, InTab, audiences, faces, failure, keep_in, online, seen_by, seen_by_icon};
 use hub_client::protocol::{
     Audience,
     search::{Find, Found},
@@ -373,16 +373,12 @@ impl WikiPages {
         }
         let ids = subject.parts().map(|card| card.id).collect();
         self.pages.update(cx, |pages, cx| pages.move_to(&folder, &ids, cx));
-        let answer = online(cx, move_to(subject.clone(), folder, Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                match answer {
-                    Ok(changed) => can_undo_all(changed, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask(move_to(subject.clone(), folder, Account::session(cx)), |this, answer, cx| {
+            match answer {
+                Ok(changed) => can_undo_all(changed, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }

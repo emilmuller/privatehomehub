@@ -3,7 +3,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, failure, online};
+use hub_app::{Account, AskHub, failure};
 use hub_client::{
     Error,
     protocol::{
@@ -106,24 +106,20 @@ impl Decide {
         let (session, code) = (Account::session(cx), self.name.read(cx).value().to_string());
         (self.busy, self.trouble) = (true, None);
         let asked = code.clone();
-        let call = online(cx, async move { session.app_request(&asked).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(request) => {
-                        this.allowed = request.wants.clone();
-                        this.about = About::Asking { code, request };
-                    }
-                    Err(Error::Refused(problem)) if problem.code == ProblemCode::NotFound => {
-                        let words = "No app is waiting for this code. Codes expire after ten minutes.";
-                        this.trouble = Some(words.into());
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(async move { session.app_request(&asked).await }, |this, answer, cx| {
+            this.busy = false;
+            match answer {
+                Ok(request) => {
+                    this.allowed = request.wants.clone();
+                    this.about = About::Asking { code, request };
                 }
-                cx.notify();
-            })
+                Err(Error::Refused(problem)) if problem.code == ProblemCode::NotFound => {
+                    let words = "No app is waiting for this code. Codes expire after ten minutes.";
+                    this.trouble = Some(words.into());
+                }
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -163,22 +159,18 @@ impl Decide {
     ) {
         self.busy = true;
         self.trouble = None;
-        let call = online(cx, call);
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(password) => {
-                        if password.is_none() {
-                            close_dialog(window, cx);
-                        }
-                        this.password = password;
+        cx.ask_in(window, call, |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(password) => {
+                    if password.is_none() {
+                        close_dialog(window, cx);
                     }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                    this.password = password;
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

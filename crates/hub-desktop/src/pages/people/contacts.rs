@@ -16,8 +16,8 @@ use gpui_kit::{
     div, px, size, uniform_list,
 };
 use hub_app::{
-    AccessChip, Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure, gone,
-    keep_in, online, seen_by_icon, share,
+    AccessChip, Account, AskHub, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure,
+    gone, keep_in, online, seen_by_icon, share,
 };
 use hub_calendar_ui::{With, next_with};
 use hub_client::{
@@ -179,17 +179,13 @@ impl ContactsPage {
         (self.is_importing, self.imported, self.trouble) = (true, None, None);
         let session = Account::session(cx);
         let file = ImportContacts { audience: Audience::Private, text };
-        let answer = online(cx, async move { session.import_contacts(&file).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_importing = false;
-                match answer {
-                    Ok(counts) => this.imported = Some(imported(counts).into()),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask(async move { session.import_contacts(&file).await }, |this, answer, cx| {
+            this.is_importing = false;
+            match answer {
+                Ok(counts) => this.imported = Some(imported(counts).into()),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

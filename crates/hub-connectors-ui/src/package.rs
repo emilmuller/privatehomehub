@@ -7,7 +7,7 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{
-    Account, Reference, failure, go_to, online, seen_by_means, visible_to,
+    Account, AskHub, Reference, failure, go_to, online, seen_by_means, visible_to,
     words::{capital, size},
 };
 use hub_client::protocol::{
@@ -143,17 +143,13 @@ impl Review {
         (self.is_adding, self.trouble) = (true, None);
         let picked = AddSkills { paths: self.picked.iter().cloned().collect(), audience: self.audience };
         let (session, id) = (Account::session(cx), self.package.id);
-        let answer = online(cx, async move { session.add_skills(id, &picked).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.is_adding = false;
-                match answer {
-                    Ok(added) => this.show(Shown::Added(added), cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.add_skills(id, &picked).await }, |this, answer, cx| {
+            this.is_adding = false;
+            match answer {
+                Ok(added) => this.show(Shown::Added(added), cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

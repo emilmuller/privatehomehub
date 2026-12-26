@@ -5,7 +5,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Task, Window, div, px};
 use hub_accounts_ui::{Enter, Look, PartSettings, add_account, add_account_at, look_at};
-use hub_app::{Account, HomeAssistant, Loaded, online};
+use hub_app::{Account, AskHub, HomeAssistant, Loaded, online};
 use hub_chat_ui::levels::{Levels, choice};
 use hub_client::{
     Error,
@@ -67,16 +67,12 @@ impl MailboxSettings {
         })
         .detach();
         let (session, id) = (Account::session(cx), account.id);
-        let call = online(cx, async move { session.mailbox(id).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                match answer {
-                    Ok(mailbox) => this.fill_in(mailbox, window, cx),
-                    Err(error) => this.mailbox = Loaded::Failed(hub_app::failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask_in(window, async move { session.mailbox(id).await }, |this, answer, window, cx| {
+            match answer {
+                Ok(mailbox) => this.fill_in(mailbox, window, cx),
+                Err(error) => this.mailbox = Loaded::Failed(hub_app::failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         let levels = Levels::of(cx);

@@ -3,7 +3,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, failure, online, seen_by_means, visible_to};
+use hub_app::{Account, AskHub, failure, seen_by_means, visible_to};
 use hub_client::protocol::{
     Audience,
     connectors::{Connector, ConnectorState, NewConnector, Offer},
@@ -107,17 +107,13 @@ impl Add {
             audience: self.audience,
         };
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.add_connector(&new).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                this.is_adding = false;
-                match answer {
-                    Ok(connector) => this.added(connector, window, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask_in(window, async move { session.add_connector(&new).await }, |this, answer, window, cx| {
+            this.is_adding = false;
+            match answer {
+                Ok(connector) => this.added(connector, window, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

@@ -1,7 +1,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Task, Window, div, px};
-use hub_app::{Account, failure, online};
+use hub_app::{Account, AskHub, failure};
 use hub_client::{
     Error, PageSignIn,
     protocol::accounts::{NewAccount, OpenedAccount, Part, Places, Registration, Service, SignIn},
@@ -141,23 +141,19 @@ impl SignInForm {
         cx: &mut Context<Self>,
     ) {
         self.trouble = None;
-        let call = online(cx, call);
-        self.busy = Some(cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.busy = None;
-                match answer {
-                    Ok(value) => done(this, value, window, cx),
-                    Err(error) => {
-                        this.trouble = Some(failure(&error, cx));
-                        // If the name does not lead there, somebody has to say where it is.
-                        if this.service().id == OTHER {
-                            this.asks.needs_places = this.service().parts.clone();
-                        }
+        self.busy = Some(cx.ask_in(window, call, |this, answer, window, cx| {
+            this.busy = None;
+            match answer {
+                Ok(value) => done(this, value, window, cx),
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    // If the name does not lead there, somebody has to say where it is.
+                    if this.service().id == OTHER {
+                        this.asks.needs_places = this.service().parts.clone();
                     }
                 }
-                cx.notify();
-            });
+            }
+            cx.notify();
         }));
         cx.notify();
     }

@@ -4,7 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, px};
 use hub_activity_ui::Activity;
-use hub_app::{Account, Loaded, every_minute, failure, online, seen_by};
+use hub_app::{Account, AskHub, Loaded, every_minute, failure, seen_by};
 use hub_client::protocol::{
     Audience,
     activity::Area,
@@ -85,15 +85,14 @@ impl Overview {
     fn settle(&mut self, of: Audience, id: Uuid, memo: Option<NewWikiMemo>, cx: &mut Context<Self>) {
         self.trouble = None;
         let session = Account::session(cx);
-        let answer = online(cx, async move {
-            if let Some(memo) = memo {
-                session.add_wiki_memo(&memo).await?;
-            }
-            session.settle_wiki_question(of, id).await
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                if let Some(memo) = memo {
+                    session.add_wiki_memo(&memo).await?;
+                }
+                session.settle_wiki_question(of, id).await
+            },
+            move |this, answer, cx| {
                 match answer {
                     Ok(()) => {
                         this.answering = None;
@@ -109,8 +108,8 @@ impl Overview {
                     }
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

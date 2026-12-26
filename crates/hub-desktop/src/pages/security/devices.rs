@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, rename_device_button, words::ago};
+use hub_app::{Account, AskHub, Loaded, failure, rename_device_button, words::ago};
 use hub_client::protocol::Device;
 use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, section, smooth};
 use uuid::Uuid;
@@ -29,14 +29,10 @@ impl Devices {
         self.leaving = Some(id);
         self.trouble = None;
         let session = Account::session(cx);
-        let call = online(cx, async move { session.sign_out_device(id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.leaving = None;
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(async move { session.sign_out_device(id).await }, |this, answer, cx| {
+            this.leaving = None;
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
         cx.notify();
