@@ -456,7 +456,7 @@ impl Care {
         let label = if is_me { "Edit your profile".to_owned() } else { format!("Edit {name}") };
         let trigger = Button::icon_only("care", Icon::More, label);
         let changed = this.clone();
-        flyout("care-sheet", trigger, Anchor::TopLeft, content, cx).open(this.read(cx).is_open).on_open_change(
+        flyout("care-sheet", trigger, Anchor::TopCenter, content).open(this.read(cx).is_open).on_open_change(
             move |open, _, cx| {
                 changed.update(cx, |this, cx| {
                     this.is_open = *open;

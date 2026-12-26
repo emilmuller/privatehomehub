@@ -12,6 +12,7 @@ axum.workspace = true
 futures.workspace = true
 hub-dates.workspace = true
 hub-home.workspace = true
+hub-postgres.workspace = true
 hub-protocol.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true
@@ -20,6 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 uuid.workspace = true
 
 [lints]

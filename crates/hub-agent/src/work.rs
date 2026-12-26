@@ -121,6 +121,8 @@ struct Shift {
     standin: Option<(String, Instead)>,
     /// Those who cannot do something with this conversation, such as a model that knows no pictures.
     failed: HashSet<String>,
+    /// Those who only hear that there is a picture, because nobody could be asked who can look at it.
+    blind: HashSet<String>,
     /// See [`Thread::deed`].
     deed: Option<Uuid>,
 }
@@ -381,7 +383,10 @@ impl Thread {
             self.append(talk, vec![pause], async |_| Ok(())).await?;
         }
 
-        let seen = Seen::of(self.path());
+        let mut seen = Seen::of(self.path());
+        if self.shift.blind.contains(&who.choice.name) {
+            seen.leave_out_pictures();
+        }
         let just_shortened = context::is_just_shortened(self.path());
         if seen.size() > context::most(model, after_a_pause) && !just_shortened && self.shorten(talk, run, who).await? {
             return Ok(Next::Again);
@@ -569,6 +574,14 @@ impl Thread {
         }
         if self.turn(run, line).is_some_and(|turn| turn.who.choice.name != who.choice.name) {
             self.account.books.try_again_at(run.id, Timestamp::now(), false).await?;
+            return Ok(Next::Again);
+        }
+        // Perhaps it was only about the pictures.
+        if matches!(error, Error::Rejected(_))
+            && !self.shift.blind.contains(&who.choice.name)
+            && Seen::of(self.path()).has_pictures()
+        {
+            self.shift.blind.extend(self.shift.failed.drain());
             return Ok(Next::Again);
         }
         let provider = &who.choice.provider;
@@ -989,18 +1002,11 @@ impl Thread {
                 WaitsFor::Computer { device_id } if !account.is_connected(*device_id) => {
                     problem = Some(account.why_away(*device_id).await?);
                 }
-                WaitsFor::Computer { .. } => {}
-                WaitsFor::Approval { question: text, .. }
-                | WaitsFor::Question { question: text, .. }
-                | WaitsFor::WhoSees { question: text, .. }
-                | WaitsFor::Folder { question: text, .. }
-                | WaitsFor::Preview { summary: text, .. }
-                | WaitsFor::TakeOver { what: text, .. } => {
-                    question.get_or_insert(text);
-                }
-                WaitsFor::SignIn(asked) => {
-                    question.get_or_insert(&asked.why);
-                    sign_in.get_or_insert(asked);
+                waits_for => {
+                    question = question.or(waits_for.asks());
+                    if let WaitsFor::SignIn(asked) = waits_for {
+                        sign_in.get_or_insert(asked);
+                    }
                 }
             }
         }
@@ -1015,7 +1021,7 @@ impl Thread {
         }
         books.set_run_state(run.id, RunState::Waiting).await?;
         account.show(books.set_state(talk.shown.id, state, problem.as_deref()).await?.shown);
-        if let Some(what_for) = problem.as_deref().or(question.map(String::as_str)) {
+        if let Some(what_for) = problem.as_deref().or(question) {
             account.note(account.work_in(&talk.shown).waiting(what_for)).await;
         }
         if talk.shown.task.is_some() {
@@ -1075,11 +1081,11 @@ impl Thread {
                         }
                     }
                     (
-                        WaitsFor::Approval { question, details, .. },
+                        WaitsFor::Approval { question, details, code, .. },
                         Some(answer @ (Answer::AllowOnce | Answer::AllowInConversation | Answer::AllowAlways)),
                     ) => {
                         self.remember_permission(work, call, &answer).await?;
-                        allowed = Some(tools::cut(&format!("{question}\n{details}"), LONGEST_ALLOWED));
+                        allowed = Some(tools::cut(&format!("{question}\n{details}\n{code}"), LONGEST_ALLOWED));
                         match self.perform(work, call, true, &mut record).await? {
                             Some(result) => result,
                             None => return Ok(()),
@@ -1211,6 +1217,8 @@ impl Thread {
         Ok(Some(WaitsFor::Approval {
             question: request.question,
             details: request.details,
+            preview: request.preview,
+            code: request.code,
             can_always: request.can_always,
             always: request.always,
             can_repeat: !request.keys.is_empty(),

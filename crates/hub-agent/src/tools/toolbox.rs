@@ -79,8 +79,8 @@ const fn of(part: usize) -> &'static str {
 const GROUPS: &[Group] = &[
     Group {
         name: COMPUTER,
-        about: "make pictures, charts, documents, sounds, games, websites and programs, and run Python and any command on \
-            a computer of the person",
+        about: "make files: pictures, charts, documents, sounds, websites and apps, and run Python and any command on a \
+            computer of the person",
         tools: &[
             <computer::RunPython as Job>::NAME,
             <computer::RunCommand as Job>::NAME,
@@ -181,9 +181,10 @@ const GROUPS: &[Group] = &[
     Group {
         name: DESIGN,
         about: "with show: draw something the way people picture it, such as a boarding pass, a timer, a score or a \
-            seating plan, and save it to use it again",
+            seating plan, or make a program that runs right in the conversation: a game, an animation, 3D, sound, a \
+            simulation or any other thing to play with. Save it to use it again",
         tools: &[<element::PreviewDesign as Job>::NAME, <element::SaveElement as Job>::NAME],
-        guides: &[Guide::Designing],
+        guides: &[Guide::Designing, Guide::Programming],
         kinds: &[],
     },
     Group {

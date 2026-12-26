@@ -404,16 +404,6 @@ async fn all(books: &Books, rows: Vec<RunRow>) -> sqlx::Result<Vec<(Uuid, TaskRu
 }
 
 fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
-    let question = |waits_for: WaitsFor| match waits_for {
-        WaitsFor::Approval { question, .. }
-        | WaitsFor::Question { question, .. }
-        | WaitsFor::WhoSees { question, .. }
-        | WaitsFor::Folder { question, .. } => Some(question),
-        WaitsFor::Preview { summary, .. } => Some(summary),
-        WaitsFor::TakeOver { what, .. } => Some(what),
-        WaitsFor::SignIn(sign_in) => Some(format!("{} {}", sign_in.question(), sign_in.why)),
-        WaitsFor::Computer { .. } => None,
-    };
     TaskRun {
         saved,
         conversation: row.id,
@@ -423,7 +413,7 @@ fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
         did: row.did,
         can_undo: row.can_undo,
         undone: row.undone,
-        question: row.waits_for.and_then(|waits_for| question(waits_for.0)),
+        question: row.waits_for.and_then(|waits_for| waits_for.0.asks().map(str::to_owned)),
     }
 }
 

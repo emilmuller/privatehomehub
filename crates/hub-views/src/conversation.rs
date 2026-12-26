@@ -342,6 +342,7 @@ pub enum StepKind {
     Devices,
     Plugins,
     Projects,
+    ToDos,
     #[default]
     Other,
 }
@@ -1318,6 +1319,7 @@ impl StepKind {
             "use_devices" | "use_house" => Self::Devices,
             "look_at_plugins" | "save_plugin" | "use_plugin" => Self::Plugins,
             "save_project" => Self::Projects,
+            "use_to_dos" => Self::ToDos,
             "answer_invitation" | "unsubscribe" | "set_automatic_reply" => Self::Mail,
             _ if tool.contains("mail") => Self::Mail,
             _ if tool.contains("file") || tool.contains("command") => Self::Computer,

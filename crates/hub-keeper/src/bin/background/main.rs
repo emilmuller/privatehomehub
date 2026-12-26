@@ -6,7 +6,7 @@
 #[cfg(windows)]
 mod service;
 
-use std::io;
+use std::{io, path::Path};
 
 use hub_keeper::{Asked, Quit, SERVICE, Update, keep};
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -23,9 +23,11 @@ fn main() -> io::Result<()> {
         #[cfg(windows)]
         return service::run(arguments);
     }
+    // Asked now, because Linux later says where this file has gone, and that is among the old programs after an update.
+    let this = std::env::current_exe()?;
     match run(&arguments, &Quit::default())? {
         Asked::Stop | Asked::Nothing => Ok(()),
-        Asked::Follow => follow(&arguments),
+        Asked::Follow => follow(&this, &arguments),
     }
 }
 
@@ -48,8 +50,8 @@ fn run(arguments: &[String], quit: &Quit) -> io::Result<Asked> {
 }
 
 /// The new keeper takes the place of this one. For the system it is still the same program.
-fn follow(arguments: &[String]) -> io::Result<()> {
-    let mut new = std::process::Command::new(std::env::current_exe()?);
+fn follow(this: &Path, arguments: &[String]) -> io::Result<()> {
+    let mut new = std::process::Command::new(this);
     new.args(arguments);
     #[cfg(unix)]
     return Err(std::os::unix::process::CommandExt::exec(&mut new));

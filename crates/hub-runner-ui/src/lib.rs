@@ -8,6 +8,7 @@
 //! - [`Runner`] is one program and its view.
 //! - `engine` starts the web engine. It ends when no program needs it.
 //! - `running` keeps few programs going at the same time, however many a chat has.
+//! - `still` gets a picture of a program from the hub where none can run.
 //! - `large` shows a program in a window of its own.
 
 mod engine;
@@ -15,5 +16,6 @@ mod large;
 mod pointer;
 mod runner;
 mod running;
+mod still;
 
 pub use runner::{Event, Runner};

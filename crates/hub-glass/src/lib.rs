@@ -28,7 +28,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-pub use pane::{Behind, Edge, Glass, Light, Pane, Range, Shadow, Through};
+pub use pane::{Arrow, Behind, Edge, Glass, Light, Pane, Range, Shadow, Side, Through};
 
 #[cfg(windows)]
 pub use on_direct3d::Painter;

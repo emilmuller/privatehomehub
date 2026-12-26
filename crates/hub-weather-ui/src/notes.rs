@@ -11,6 +11,7 @@ use gpui_kit::{
 use hub_client::protocol::weather::{Soon, Warning, WarningLevel};
 use hub_colors::Hue;
 use hub_ui::{ActiveStyle, Button, Icon, Link, Style, StyledText, close_dialog, dialog_content, high, open_one_beside};
+use hub_views::weather::{from_to, in_force};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 
 use crate::{lines, words};
@@ -30,11 +31,7 @@ pub fn warnings(warnings: &[&Warning], now: Timestamp, zone: &TimeZone, cx: &App
     let c = &style.colors;
     let pills = warnings.iter().enumerate().map(|(at, warning)| {
         let (opened, zone_there) = (Rc::new((*warning).clone()), zone.clone());
-        let when = match warning.until {
-            _ if warning.from > now => format!("from {}", moment(warning.from, now, zone)),
-            Some(until) => format!("until {}", moment(until, now, zone)),
-            None => String::new(),
-        };
+        let when = in_force(warning, now, words::clock(zone));
         div()
             .id(("warning", at))
             .occlude()
@@ -58,17 +55,6 @@ pub fn warnings(warnings: &[&Warning], now: Timestamp, zone: &TimeZone, cx: &App
     div().flex().flex_wrap().gap(px(8.)).children(pills.collect::<Vec<_>>())
 }
 
-/// Such as `06:00`, `tomorrow 06:00` or `Mon 06:00`.
-fn moment(moment: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
-    let (day, today) = (zone.to_datetime(moment).date(), zone.to_datetime(now).date());
-    let clock = words::clock(moment, zone);
-    match today.until(day).map_or(0, |ahead| ahead.get_days()) {
-        0 => clock,
-        1 => format!("tomorrow {clock}"),
-        _ => format!("{} {clock}", day.strftime("%a")),
-    }
-}
-
 struct WholeWarning {
     warning: Rc<Warning>,
     zone: TimeZone,
@@ -84,13 +70,7 @@ impl Render for WholeWarning {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let Self { warning, zone } = self;
-        let day = |moment: Timestamp| {
-            format!("{} {}", zone.to_datetime(moment).date().strftime("%A %-d %B"), words::clock(moment, zone))
-        };
-        let when = match warning.until {
-            Some(until) => format!("{} to {}", day(warning.from), day(until)),
-            None => format!("From {}", day(warning.from)),
-        };
+        let when = from_to(warning, words::clock(zone));
         let level = div()
             .flex()
             .items_center()
@@ -158,7 +138,7 @@ pub fn soon(soon: &Soon, now: Timestamp, zone: &TimeZone, width: f32, cx: &App) 
     });
     let cells = rates.iter().take(steps as usize).enumerate().map(|(at, (moment, rate))| {
         let amount = if *rate < Soon::WET { "Dry".into() } else { format!("{rate:.1} mm/h") };
-        let about = format!("{}  {amount}", words::clock(*moment, zone));
+        let about = format!("{}  {amount}", words::clock(zone).time(*moment));
         let cell = div().id(("minute", at)).flex_1().h_full().hover(|this| this.bg(gpui_kit::white().opacity(0.14)));
         cell.tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
     });

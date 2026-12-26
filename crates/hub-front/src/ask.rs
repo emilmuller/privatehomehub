@@ -30,9 +30,8 @@ Sizes: a thing only has the sizes in its brackets. Small is narrow, with a numbe
 has the details, such as the hours of the weather or a list. Large is as wide as two others, so apart from the summary \
 choose it for one thing at most.
 
-Background: a photo or the earth fills the screen behind everything else. It makes the page a nice place to \
-be, also on a day with a lot to do. So whenever there is something for the background, choose the one thing that fits the \
-day best.
+Background: a picture fills the screen behind everything else. It makes the page a nice place to be, also on a day with \
+a lot to do. So whenever there is something for the background, choose the one thing that fits the day best.
 
 Nobody likes a home screen that changes for no reason. When you are told what is there now, begin with those lines and \
 copy them, with the same sizes and in the same order. Then change only what the news calls for. What they always want \

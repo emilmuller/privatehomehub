@@ -278,11 +278,9 @@ impl Job for BrowserOpen {
         // They have signed in there so that the AI uses it.
         if as_them(work, &input.url).await?.is_some() {
             return Ok(opening_needs_yes(work, &input.url).await.then(|| Request {
-                keys: vec![],
                 question: format!("Open this page on {} as you?", host(&input.url)),
                 details: format!("{}\n\nOpening it could change something in your account.", input.url),
-                can_always: false,
-                always: None,
+                ..Request::default()
             }));
         }
         permission_to_open(work, &input.url).await
@@ -349,7 +347,7 @@ impl Job for BrowserUse {
                 input.purpose
             ),
             can_always: true,
-            always: None,
+            ..Request::default()
         }))
     }
 
@@ -464,6 +462,7 @@ impl Job for BrowserConfirm {
             question: input.summary.trim().into(),
             details: details.trim_end().into(),
             always,
+            ..Request::default()
         }))
     }
 

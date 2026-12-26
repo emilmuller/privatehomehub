@@ -71,6 +71,14 @@ pub enum Content {
     Forget {
         memo: Uuid,
     },
+    /// What is said in a voice message, as an AI has written it down for everybody. Only its own word counts for that.
+    Heard {
+        message: Uuid,
+        /// One of the files of the message.
+        file: Uuid,
+        /// Empty if nobody says anything in it.
+        text: String,
+    },
     /// Asks the others to take this person out of the chat, because nobody can do that to themselves.
     Leave,
     /// From a newer app, or from somebody's own version. Whoever sends something that is not in the list above says in a

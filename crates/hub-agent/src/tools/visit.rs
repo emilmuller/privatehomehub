@@ -96,6 +96,7 @@ impl Job for VisitSite {
             details: input.why.trim().into(),
             can_always: true,
             always: Some(format!("visits to {}", known.site())),
+            ..Request::default()
         };
         let is_in = browser::as_them(work, &known.address).await?.is_some() || is_in(work, &known).await?;
         Ok(is_in.then_some(request))

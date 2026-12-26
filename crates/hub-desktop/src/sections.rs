@@ -41,6 +41,7 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
         "You",
         &[
             ours::APPEARANCE,
+            ours::BACKGROUND,
             ours::HOME_SCREEN,
             ours::CUSTOMIZE,
             ours::SECURITY,
