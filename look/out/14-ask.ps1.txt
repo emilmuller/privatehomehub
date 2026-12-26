@@ -1,0 +1,35 @@
+--- before
+6520 1296x861 at 576,43 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+press Square at 1142 865
+press Close at 1841 69
+--- it asks
+6520 296x230 at 1076,359 [GpuiFast::Window] Save your changes?   <- in front
+6520 1296x861 at 576,43 [GpuiFast::Window] Photo, 24 December 2026 - Photos
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+--- what the question says
+
+[Photo, 24 December 2026 - Photos]
+Window "Save your changes?" at 1076,359 296x230
+TitleBar "Save your changes?" at 1084,367 280x23
+Window "Save your changes?" at 1084,359 280x222
+Button "Save" at 1101,462 246x30
+Button "Don't save" at 1101,498 246x30
+Button "Save" at 1547,850 61x30
+[Photos]
+
+--- Cancel: it stays
+6520 1296x861 at 576,43 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+press Close at 1841 69
+--- Don't save: only the photo is closed
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos   <- in front
+press Slideshow at 490 270
+--- a slideshow
+6520 1920x1080 at 0,0 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+--- it is over
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos   <- in front
+--- a photo opens at its usual size
+6520 1296x861 at 576,43 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
