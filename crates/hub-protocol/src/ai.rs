@@ -9,7 +9,7 @@ pub mod handling;
 pub mod page;
 pub mod record;
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ use crate::{
     access::Saved,
     activity::Sent,
     changes::ChangedThing,
+    connectors::{Form, FormAnswers},
     known_look::from_elsewhere,
     notices::{Notice, Thing},
     screens::Look,
@@ -1292,6 +1293,19 @@ pub enum WaitsFor {
         /// The website, such as `example.com`. The page that is open there belongs to this conversation.
         site: String,
     },
+    /// A connector wants to know something before it goes on. [`Answer::Filled`] tells it, and with [`Answer::Deny`] it has to
+    /// do without.
+    Form { form: Form },
+    /// A connector does not let the hub in any more, so the person signs in there. It goes on by itself then, or with
+    /// [`Answer::AllowOnce`].
+    Connect {
+        connector: Uuid,
+        /// What the person calls it, such as `GitHub`.
+        name: String,
+        /// Why, if it is more than that they are signed out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// The AI has something to do on a website where the person has to sign in first. They do it on the page that
     /// [`BeginSignIn`] opens, and as soon as they are in, the hub answers this for everybody who waits for that website.
     SignIn(Box<SignIn>),
@@ -1354,18 +1368,23 @@ pub enum TheirPart {
 }
 
 impl WaitsFor {
-    /// What it asks somebody. Nothing if it only waits for a computer.
-    pub fn asks(&self) -> Option<&str> {
-        match self {
-            Self::Approval { question: asks, .. }
-            | Self::Question { question: asks, .. }
-            | Self::WhoSees { question: asks, .. }
-            | Self::Preview { summary: asks, .. }
-            | Self::Folder { question: asks, .. }
-            | Self::TakeOver { what: asks, .. } => Some(asks),
-            Self::SignIn(sign_in) => Some(&sign_in.why),
-            Self::Computer { .. } => None,
-        }
+    /// What somebody has to do, in a line for people. `None` if nobody has to do anything.
+    pub fn asks(&self) -> Option<Cow<'_, str>> {
+        Some(match self {
+            Self::Approval { question, .. }
+            | Self::Question { question, .. }
+            | Self::WhoSees { question, .. }
+            | Self::Folder { question, .. } => question.into(),
+            Self::Preview { summary, .. } => summary.into(),
+            Self::TakeOver { what, .. } => what.into(),
+            Self::Form { form } => match form.questions.first() {
+                Some(question) => format!("{}: {}", form.connector, question.message).into(),
+                None => format!("{} needs an answer", form.connector).into(),
+            },
+            Self::Connect { name, .. } => format!("Sign in to {name}?").into(),
+            Self::SignIn(sign_in) => (&*sign_in.why).into(),
+            Self::Computer { .. } => return None,
+        })
     }
 }
 
@@ -1489,6 +1508,10 @@ pub enum Answer {
     /// These people can see it, and nobody else.
     SeenBy {
         viewers: Viewers,
+    },
+    /// What somebody filled in for a connector.
+    Filled {
+        answers: FormAnswers,
     },
 }
 

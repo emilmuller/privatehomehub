@@ -11,8 +11,11 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The assistant can handle new email automatically, mark as read what you don't have to look at, and notify you only when it matters. Set a mailbox to “Works freely” for that, in Mail under Autonomy.
 - The assistant can use websites as you, such as your health service, a shop or your bank. It asks before you have to sign in, and next time you only approve in your app. Choose in Settings what it can do on each website, and which AI model reads it.
 - Helpers for big jobs: the assistant can hand parts of a job to several helpers at the same time. The chat lists what each one is doing, with its model and cost.
+- Connectors: let your assistant use other services, such as Notion or Todoist. Add a service by its name or a link in Settings > Connectors, sign in to it, and choose what the assistant can do there without asking. Every service with an MCP server works.
+- In a code project, the assistant follows the instructions that are in the folder for other AI apps too, such as CLAUDE.md, AGENTS.md, Copilot instructions and skills.
 - Choose how hard the assistant thinks, from Low to Max, in the menu with the models.
 - Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
+- Everything shows who can see it. The assistant asks before you share something with more people than it seems meant for, and Settings > Privacy shows what the owner of the hub can and can't see.
 - One place for everything you have to do: what the assistant finds in your email, letters and messages goes on your list in To-do, you can add tasks from photos, files, events and messages, and a checkmark counts everywhere.
 - Photos organized into albums automatically. AI only looks at your photos if you allow it, or if it runs at home.
 - Add-ons: send a copy of a page you built to another home, without your data. Whoever gets it sees what it can access and can try it before adding it.
