@@ -1,0 +1,5 @@
+PrivateHomeHub.Test: Private Home Hub, 
+PrivateHomeHub.Test.assistant: Assistant, 
+PrivateHomeHub.Test.posts: Posts, {492452C9-407F-C240-FACB-AD21764F0DC0}
+NotifyIconGeneratedAumid_847896125816197401: ServiceFabricLocalClusterManager, 
+{492452C9-407F-C240-FACB-AD21764F0DC0}: "C:\Users\runneradmin\AppData\Local\Programs\PrivateHomeHub\homehub.exe" --quiet
