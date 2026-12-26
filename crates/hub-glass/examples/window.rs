@@ -352,6 +352,25 @@ mod shows {
         glass.change(look())?;
         println!("changing it twice took {:?}", began.elapsed());
 
+        // The glass has to be there in every frame, also while its parts change. The board is brighter than what the glass
+        // makes of white.
+        paint(below, |_, _| 0xffffff);
+        let RECT { left, top, .. } = inside(window);
+        let point = |pixels: &[u32]| pixels[((top + 200) * WIDE + left + 200) as usize] & 255;
+        let calm = point(&seen()?);
+        let sidebar = RECT { left: 0, top: 0, right: 348, bottom: SIZE.1 };
+        let mut flashes = 0;
+        for step in 0..40 {
+            glass.only(&[sidebar][..(step + 1) % 2])?;
+            work();
+            unsafe { DwmFlush()? };
+            flashes += i32::from(point(&seen()?).abs_diff(calm) > 2);
+        }
+        println!(
+            "white is {calm} through the glass, and it was something else in {flashes} of 40 frames with other parts"
+        );
+        anyhow::ensure!(calm < 250, "the glass is empty");
+
         // How dark the shadow is that Windows draws, and what it does at the corners.
         paint(below, |_, _| 0xffffff);
         for (name, corners, in_use) in [("2-in-use", 2, true), ("2-not-in-use", 2, false), ("3-square", 1, false)] {

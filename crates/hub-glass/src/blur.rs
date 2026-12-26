@@ -185,8 +185,9 @@ mod tests {
             ground: [0.; 4],
             range: Range::Whole,
             through: Through::WHOLE,
-            edge: Edge { width: 8., height: 8., base: 4., ..Edge::default() },
+            edge: Edge { width: 8., bends: 8., ..Edge::default() },
             outline: 0.,
+            sides: 0.,
             shadow: Shadow::default(),
             light: Light::default(),
         };

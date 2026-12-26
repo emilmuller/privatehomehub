@@ -62,7 +62,7 @@ use windows_numerics::{Vector2, Vector3};
 
 use self::{
     effects::{blur, factory, given, through},
-    private::Others,
+    private::{Asking, Others},
 };
 use crate::Through;
 
@@ -136,6 +136,7 @@ impl Drop for ScreenGlass {
 struct Shared {
     compositor: Compositor,
     device: IDCompositionDesktopDevice,
+    asking: Asking,
     _queue: Option<DispatcherQueueController>,
 }
 
@@ -186,7 +187,7 @@ impl Shared {
             // SAFETY: the function is there for as long as the program, and is called on this thread.
             unsafe { SetWinEventHook(event, event, None, Some(on_other_order), 0, 0, WINEVENT_OUTOFCONTEXT) };
         }
-        Ok(Self { compositor, device, _queue: queue })
+        Ok(Self { compositor, device, asking: Asking::new()?, _queue: queue })
     }
 }
 
@@ -196,7 +197,8 @@ struct Pane {
     parts: Vec<RECT>,
     shared: Rc<Shared>,
     others: Others,
-    small: Small,
+    /// The same at a fraction of its size. Nobody sees the difference once it is blurred, and it is much less work.
+    small: Others,
     layers: Option<Layers>,
     root: ContainerVisual,
     _target: DesktopWindowTarget,
@@ -211,8 +213,9 @@ impl Pane {
         let root = shared.compositor.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
         target.SetRoot(&root)?;
-        let others = Others::new(&shared.device, screens(), hidden_from(window, &in_order()))?;
-        let small = Small::new(&shared.compositor, &others.visual)?;
+        let hidden = hidden_from(window, &in_order());
+        let picture = |less| Others::new(&shared.asking, &shared.device, screens(), less, hidden.clone());
+        let (others, small) = (picture(1)?, picture(LESS)?);
         let parts = Vec::new();
         let mut pane = Self { window, look, parts, shared, others, small, layers: None, root, _target: target };
         pane.build(look)?;
@@ -225,10 +228,12 @@ impl Pane {
         // SAFETY: only asks.
         let unit = unsafe { GetDpiForWindow(self.window) } as f32 / 96.;
         let layers = Layers::new(&self.shared.compositor, self, unit)?;
-        let children = self.root.Children()?;
-        children.RemoveAll()?;
-        children.InsertAtTop(&layers.all)?;
-        self.layers = Some(layers);
+        self.root.Children()?.InsertAtTop(&layers.all)?;
+        // Both changes are seen in the same frame.
+        let before = self.layers.replace(layers);
+        if let Some(before) = &before {
+            self.root.Children()?.Remove(&before.all)?;
+        }
         self.fit(place_of(self.window))
     }
 
@@ -241,9 +246,7 @@ impl Pane {
             && inside.right > 0
             && inside.bottom > 0
         {
-            let screens = screens();
-            self.small.fit(screens)?;
-            layers.fit(at, inside, &self.parts, screens)?;
+            layers.fit(at, inside, &self.parts, screens())?;
         }
         // SAFETY: there is nothing to it.
         unsafe { self.shared.device.Commit() }
@@ -251,7 +254,8 @@ impl Pane {
 
     /// Shows everything without these windows.
     fn leave_out(&mut self, windows: Vec<HWND>) -> Result<()> {
-        if self.others.show(screens(), windows)? {
+        // Both have to know.
+        if self.small.show(screens(), windows.clone())? | self.others.show(screens(), windows)? {
             // SAFETY: there is nothing to it.
             unsafe { self.shared.device.Commit()? };
         }
@@ -259,33 +263,9 @@ impl Pane {
     }
 }
 
-/// The screen at a fraction of its size. Nobody sees the difference once it is blurred, and it is much less work.
-struct Small {
-    // A picture of something leaves out how large that is shown, so it is of what this is in. It also ends where that
-    // does, so everything here needs its size.
-    around: ContainerVisual,
-    _shown: ContainerVisual,
-}
-
-impl Small {
-    /// How many pixels of the screen become one, in each direction. With more than this, thin lines would flicker.
-    const LESS: i32 = 4;
-
-    fn new(compositor: &Compositor, others: &Visual) -> Result<Self> {
-        let around = compositor.CreateContainerVisual()?;
-        let shown = compositor.CreateContainerVisual()?;
-        let scale = 1. / Self::LESS as f32;
-        shown.SetScale(Vector3 { X: scale, Y: scale, Z: 1. })?;
-        shown.Children()?.InsertAtTop(others)?;
-        around.Children()?.InsertAtTop(&shown)?;
-        Ok(Self { around, _shown: shown })
-    }
-
-    fn fit(&self, screens: RECT) -> Result<()> {
-        let part = |from: i32, to: i32| (to - from) as f32 / Self::LESS as f32;
-        self.around.SetSize(Vector2 { X: part(screens.left, screens.right), Y: part(screens.top, screens.bottom) })
-    }
-}
+/// How many pixels of the screen become one before they are blurred, in each direction. With more than this, thin lines
+/// would flicker.
+const LESS: i32 = 4;
 
 /// How the glass is put together, from the back to the front.
 struct Layers {
@@ -325,11 +305,11 @@ impl Layers {
         }
         all.Children()?.InsertAtTop(&glass)?;
 
-        let soft = blur("Blur", (look.blur / Small::LESS as f32).max(0.1), given("Screen"));
+        let soft = blur("Blur", (look.blur / LESS as f32).max(0.1), given("Screen"));
         let effect = factory(compositor, &through("Through", look.through, soft))?;
         let mut frosted = Vec::new();
         for _ in 0..pane.parts.len().max(1) {
-            let part = Frosted::new(compositor, &pane.small.around, &effect)?;
+            let part = Frosted::new(compositor, &pane.small.visual, &effect)?;
             glass.Children()?.InsertAtTop(&part.all)?;
             frosted.push(part);
         }
@@ -363,7 +343,7 @@ struct Frosted {
 }
 
 impl Frosted {
-    fn new(compositor: &Compositor, small: &ContainerVisual, effect: &CompositionEffectFactory) -> Result<Self> {
+    fn new(compositor: &Compositor, small: &Visual, effect: &CompositionEffectFactory) -> Result<Self> {
         let screen = compositor.CreateVisualSurface()?;
         screen.SetSourceVisual(small)?;
         let brush = effect.CreateBrush()?;
@@ -382,7 +362,7 @@ impl Frosted {
     }
 
     fn fit(&self, at: POINT, part: RECT, margin: i32, screens: RECT) -> Result<()> {
-        let less = Small::LESS;
+        let less = LESS;
         // There is nothing beyond the screens, and a blur would make that dark. It begins and ends at whole pixels of the
         // small screen, so that what stands still behind a window also does in the glass while that is moved.
         let span = |from: i32, to: i32, first: i32, last: i32| {
