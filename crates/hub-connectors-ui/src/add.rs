@@ -3,7 +3,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, AskHub, failure, seen_by_means, visible_to};
+use hub_app::{Account, AskHub, failure, seen_by_means, visible_to, words::sentence};
 use hub_client::protocol::{
     Audience,
     connectors::{Connector, ConnectorState, NewConnector, Offer},
@@ -15,7 +15,7 @@ use hub_ui::{
 
 use crate::{
     blanks::{Blanks, Typed},
-    look::{by_kind, host, sentence, site, where_it_goes},
+    look::{by_kind, host, site, where_it_goes},
     open_details,
     sign_in::{SignIn, Signed, WIDTH, head},
 };

@@ -29,7 +29,7 @@ use hub_index::Index;
 use hub_internet::Internet;
 use hub_keeper::Update;
 use hub_libraries::Libraries;
-use hub_live::Live;
+use hub_live::{Live, To};
 use hub_logos::Logos;
 use hub_mail::Mail;
 use hub_messages::Messages;
@@ -37,7 +37,7 @@ use hub_notice::Notices;
 use hub_papers::Papers;
 use hub_plugins::Plugins;
 use hub_posts::Posts;
-use hub_protocol::{Audience, Era};
+use hub_protocol::{Audience, Era, POSTS};
 use hub_safe::Safe;
 use hub_screens::{Screens, Things};
 use hub_search_models::Models;
@@ -199,8 +199,10 @@ impl App {
                 Box::new(move |user| hub_mail::is_used_by(&accounts, user))
             },
             on_levels: {
-                let mail = mail_there.clone();
+                let (mail, live) = (mail_there.clone(), live.clone());
                 Box::new(move |user| {
+                    // Whether the assistant can say how long a note stays may be another matter now.
+                    live.tell(To::User(user), POSTS);
                     if let Some(mail) = mail.get() {
                         mail.levels_changed(user);
                     }
@@ -555,7 +557,7 @@ impl Ground<'_> {
             files: files.clone(),
             index: index.clone(),
             live: self.live.clone(),
-            has_ai: has_ai(agents),
+            is_read: with_ai::reads_along(agents),
             ask: with_ai::note_reader(agents.clone(), databases.vault.clone()),
             tell: with_ai::tell_the_assistant(agents.clone()),
         });

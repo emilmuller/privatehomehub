@@ -374,7 +374,7 @@ mod tests {
             at: Some(Timestamp::UNIX_EPOCH),
             talk: None,
             message: None,
-            is_chat: false,
+            said_in: Default::default(),
             outside: false,
         }
     }

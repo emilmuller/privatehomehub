@@ -34,6 +34,7 @@ use crate::{
     note::{Foot, Place, is_long, paper, paper_with},
     notes::Notes,
     outbox::{Outbox, State},
+    outcomes::Outcomes,
 };
 
 const GAP: Pixels = px(12.);
@@ -52,6 +53,8 @@ pub struct WallView {
     outbox: Entity<Outbox>,
     /// Knows what the assistant offers to do about them.
     today: Entity<Today>,
+    /// Knows what the hub made of them by itself.
+    outcomes: Entity<Outcomes>,
     shelf: Shelf,
     /// Those that came since somebody last looked. Marked until they come back the next time.
     new: HashSet<Uuid>,
@@ -59,7 +62,7 @@ pub struct WallView {
     /// moment ago.
     seen: HashSet<Uuid>,
     shows_all: bool,
-    _changes: [Subscription; 3],
+    _changes: [Subscription; 4],
 }
 
 /// Somebody wants to do something in the field above.
@@ -81,7 +84,7 @@ struct Hanging {
 
 impl WallView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (notes, outbox, today) = (Notes::of(cx), Outbox::of(cx), Today::of(cx));
+        let (notes, outbox, today, outcomes) = (Notes::of(cx), Outbox::of(cx), Today::of(cx), Outcomes::of(cx));
         let changes = [
             cx.observe(&notes, |this, notes, cx| {
                 this.look(notes.read(cx).all());
@@ -89,11 +92,13 @@ impl WallView {
             }),
             cx.observe(&outbox, |_, _, cx| cx.notify()),
             cx.observe(&today, |_, _, cx| cx.notify()),
+            cx.observe(&outcomes, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
             notes: notes.clone(),
             outbox,
             today,
+            outcomes,
             shelf: Shelf::new(cx),
             new: HashSet::new(),
             seen: HashSet::new(),
@@ -136,7 +141,8 @@ impl WallView {
         let place = Place { room, radius: RADIUS, from_afar: false };
         let paper = match &it.leaves {
             None => {
-                let foot = Foot { offer: self.offer(&it.post, !it.shots.is_empty(), cx), ..Foot::default() };
+                let offer = self.offer(&it.post, !it.shots.is_empty(), cx);
+                let foot = Foot { offer, came: self.outcomes.read(cx).sign(id, cx), ..Foot::default() };
                 paper(&it.post, &it.shots, place, foot, &self.shelf, window, cx)
             }
             Some(state) => {
