@@ -180,6 +180,7 @@ fn is_in_copy(path: &str) -> bool {
 pub struct FromWithin(pub SignedInDevice);
 
 /// The signed-in user and device behind a request.
+#[derive(Clone)]
 pub struct SignedIn {
     pub device: SignedInDevice,
     /// The assistant asks for them. It may do what they can, except where they have allowed it less.
@@ -207,7 +208,14 @@ where
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        Gate::from_ref(state).check(parts).await
+        // A handler may ask for this more than once, such as for an administrator and for what is theirs, but the proof
+        // that comes with a request counts only once.
+        if let Some(who) = parts.extensions.get::<Self>() {
+            return Ok(who.clone());
+        }
+        let who = Gate::from_ref(state).check(parts).await?;
+        parts.extensions.insert(who.clone());
+        Ok(who)
     }
 }
 

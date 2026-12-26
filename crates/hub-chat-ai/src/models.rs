@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::{ChatAi, may_know, people};
 
-/// An app can know that the AI is in a chat before the AI does.
+/// An app can know that the AI and somebody else are in a chat before the AI does.
 const COMING_IN: Duration = Duration::from_secs(3);
 
 /// What somebody has chosen for a chat, or None for what the home uses there.
@@ -101,11 +101,11 @@ impl ChatAi {
 
     /// The chat, if this person of this home is in it.
     async fn chat_of(&self, id: Uuid, account: Uuid) -> Option<Arc<ChatView>> {
-        let mut view = self.0.messenger.view();
-        let is_in = |view: &hub_messenger::View| view.chat(id).is_some_and(|chat| !chat.gone);
-        let _ = tokio::time::timeout(COMING_IN, view.wait_for(is_in)).await;
         let address = Address { account, ..self.0.messenger.me() };
-        self.chat(id).filter(|chat| people(chat).any(|member| member.address == address))
+        let is_in = |chat: &&Arc<ChatView>| !chat.gone && people(chat).any(|member| member.address == address);
+        let mut view = self.0.messenger.view();
+        let view = tokio::time::timeout(COMING_IN, view.wait_for(|view| view.chat(id).filter(is_in).is_some())).await;
+        view.ok()?.ok()?.chat(id).cloned()
     }
 }
 
