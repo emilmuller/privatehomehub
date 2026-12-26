@@ -35,9 +35,9 @@ use hub_client::{
 use hub_talk_ui::Listener;
 use hub_ui::{
     ActiveStyle, AfterClick, AskName, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
-    Notice, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, apart, begin_lasso, chosen_bar, give_up_lasso, high,
-    is_searching, lasso, list_room, motion::Appears, offer, on_scrolled, open_menu, page_width, progress_ring, pt,
-    screen, side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
+    Notice, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, apart, begin_lasso, chosen_bar, empty_page,
+    give_up_lasso, high, is_searching, lasso, list_room, motion::Appears, offer, on_scrolled, open_menu, page_width,
+    progress_ring, pt, screen, side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
 };
 use hub_views::wall::{GAP, Wall, What};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
@@ -1507,7 +1507,6 @@ impl Photos {
     }
 
     fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         let (icon, title, text) = match self.showing {
             Showing::Found(_) => (Icon::Search, "No results", "Try different words or a person's name."),
             Showing::Album(id)
@@ -1526,15 +1525,7 @@ impl Photos {
             Showing::Apart(_) => (Icon::Success, "No items", "New ones are added automatically."),
             _ => (Icon::Photos, "No photos yet", "Drag photos here or select Upload."),
         };
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(8.))
-            .pt(px(120.))
-            .child(icon.size(px(40.)).text_color(style.colors.text_tertiary))
-            .child(div().pt(px(8.)).text_subtitle(&style).child(title))
-            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text))
+        empty_page(icon, title, text, cx)
             .when(self.showing == Showing::Timeline, |this| {
                 let bring = Button::new("bring", "Import photos").icon(Icon::Named("package"));
                 this.child(div().pt(px(12.)).child(bring.on_click(|_, _, cx| go_to(BRING, cx))))
@@ -1603,7 +1594,8 @@ impl Photos {
             return div().children(front).child(rest).into_any_element();
         };
         if shown.is_empty() {
-            return div().children(front).child(self.nothing(cx)).into_any_element();
+            let nothing = div().flex_1().min_h_0().child(self.nothing(cx));
+            return div().size_full().flex().flex_col().children(front).child(nothing).into_any_element();
         }
         let timeline = self.showing == Showing::Timeline;
         self.rail = if width < ROOM_FOR_YEARS { EDGE } else { RAIL };

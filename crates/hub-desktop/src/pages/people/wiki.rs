@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, div, px};
 use hub_app::seen_by_icon;
 use hub_client::protocol::{Audience, wiki::WikiCard};
-use hub_ui::{ActiveStyle, Icon, Reachable, StyledText};
+use hub_ui::{ActiveStyle, FormGroup, Icon, Reachable, StyledText, form_clickable};
 use hub_wiki_ui::show_wiki_page;
 
 use super::first_name;
@@ -40,14 +40,14 @@ fn list<'a>(
     let style = cx.style();
     let pages = pages.map(|card| {
         let (of, id) = (card.of, card.id);
-        div()
+        let row = div()
             .id(ElementId::Uuid(id))
             .role(gpui_kit::Role::Button)
             .aria_label(format!("Open {} in the wiki", card.name))
             .flex()
             .items_center()
             .gap(px(12.))
-            .px(px(8.))
+            .px(px(10.))
             .py(px(7.))
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(style.colors.subtle_hover))
@@ -56,8 +56,9 @@ fn list<'a>(
             .on_click(move |_, _, cx| show_wiki_page(of, id, cx))
             .child(icon(of).size(px(18.)).text_color(style.colors.accent_text))
             .child(div().flex_1().min_w_0().text_body(&style).child(words(card)))
-            .child(Icon::ChevronRight.size(px(14.)).text_color(style.colors.text_tertiary))
+            .child(Icon::ChevronRight.size(px(14.)).text_color(style.colors.text_tertiary));
+        form_clickable(row)
     });
     let pages: Vec<_> = pages.collect();
-    (!pages.is_empty()).then(|| div().flex().flex_col().children(pages).into_any_element())
+    (!pages.is_empty()).then(|| FormGroup::new().title("Wiki").children(pages).into_any_element())
 }

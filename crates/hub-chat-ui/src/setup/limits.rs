@@ -3,10 +3,10 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, ElementId, div, px};
 use hub_client::protocol::ai::AiSettings;
-use hub_ui::{ActiveStyle, Avatar, Card, Choice, Picked, StyledText, row};
+use hub_ui::{ActiveStyle, Avatar, Card, Choice, Icon, Picked, StyledText, row, section};
 use hub_views::models::costs::{ALLOWANCES, LIMITS, costs, what_for};
 
-use super::{Place, Setup, heading};
+use super::{Place, Setup};
 
 impl Setup {
     /// What it has cost, and how much it may. Nothing to see when all models run at home.
@@ -56,9 +56,9 @@ impl Setup {
                         .flex_1()
                         .min_w_0()
                         .gap(px(6.))
-                        .child(div().text_strong(&style).child(format!("About ${spent:.2} this month")))
+                        .child(div().text_body(&style).child(format!("About ${spent:.2} this month")))
                         .children(bar)
-                        .child(div().text_caption(&style).child(words))
+                        .child(div().text_note(&style).child(words))
                         .children(
                             spending
                                 .and_then(what_for)
@@ -119,53 +119,21 @@ impl Setup {
         });
         let words = "How much each person can spend. Models they add themselves don't count.";
         let rows: Vec<_> = rows.collect();
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(heading("Limit per person", words, cx))
-                .child(Card::new().flush().children(rows)),
-        )
+        Some(section("Limit per person", words, cx).child(Card::new().flush().children(rows)))
     }
 
     pub(super) fn allowance(&self, settings: &AiSettings, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
         let now = settings.daily_tokens.unwrap_or_default();
         let selected = ALLOWANCES.iter().rposition(|(tokens, ..)| *tokens <= now);
         let this = cx.weak_entity();
-        Card::new().child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(24.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.))
-                        .child(div().text_strong(&style).child("Background usage"))
-                        .child(
-                            div()
-                                .text_caption(&style)
-                                .child("Daily limit per person for tasks and suggestions. Chatting doesn't count."),
-                        ),
-                )
-                .child(
-                    Choice::new(
-                        "allowance",
-                        ALLOWANCES.map(|(_, name, about)| Picked::from(name).note(about)).into(),
-                        selected,
-                    )
-                    .width(px(190.))
-                    .on_pick(move |index, _, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            this.change(|settings| settings.daily_tokens = Some(ALLOWANCES[index].0), cx);
-                        });
-                    }),
-                ),
-        )
+        let options = ALLOWANCES.map(|(_, name, about)| Picked::from(name).note(about)).into();
+        let choice = Choice::new("allowance", options, selected).width(px(190.)).on_pick(move |index, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.change(|settings| settings.daily_tokens = Some(ALLOWANCES[index].0), cx);
+            });
+        });
+        let icon = Icon::Clock.size(px(20.)).text_color(cx.style().colors.accent_text);
+        let words = "Daily limit per person for tasks and suggestions. Chatting doesn't count.";
+        Card::new().flush().child(row(icon, "Background usage", words, vec![choice.into_any_element()], true, cx))
     }
 }

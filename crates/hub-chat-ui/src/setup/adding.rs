@@ -6,8 +6,8 @@ use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscr
 use hub_app::{Account, Loaded, online};
 use hub_client::protocol::ai::{AiOffer, AiProtocol, AiProvider};
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, Choice, Field, Icon, Link, Notice, Picked, Scrolls, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, motion::Appears, open_dialog, progress_ring,
+    ActiveStyle, Asked, Button, Choice, Field, FormGroup, Icon, Link, Notice, Picked, Scrolls, StyledText, Tone,
+    close_dialog, dialog_buttons, dialog_content, form_words, motion::Appears, open_dialog, progress_ring,
 };
 use hub_views::models::{
     self, OWN_PURPOSES, PURPOSES, Purpose,
@@ -332,7 +332,7 @@ impl Setup {
             (_, Source::Home) => "Local AI".into(),
             (_, source) => source.name().into(),
         };
-        let card = Card::new().child(
+        let all = div().flex().flex_col().w_full().gap(px(16.)).child(
             div()
                 .flex()
                 .items_center()
@@ -345,7 +345,7 @@ impl Setup {
                 .child(icon_of(adding.source).size(px(20.)).text_color(c.accent_text)),
         );
         let (content, next) = self.step(adding, cx);
-        card.child(content).child(next.large().wide()).into_any_element()
+        all.child(content).child(next.large().wide()).into_any_element()
     }
 
     /// What has to be typed or chosen now, and the button that goes on. What was typed has done its job once there is an
@@ -452,13 +452,18 @@ impl Setup {
         div()
             .flex()
             .flex_col()
-            .gap(px(14.))
-            .children(service)
-            .children(name)
-            .children(address)
-            .children(language)
-            .child(div().flex().flex_col().items_start().gap(px(8.)).child(key).children(link).children(plans))
-            .children(model)
+            .gap(px(12.))
+            .child(
+                FormGroup::new()
+                    .children(service)
+                    .children(name)
+                    .children(address)
+                    .children(language)
+                    .child(key)
+                    .children(model),
+            )
+            .children(link)
+            .children(plans)
     }
 
     /// It answered: which model, and what for.
@@ -476,34 +481,34 @@ impl Setup {
                 });
             }
         };
-        let models = match connected.models.len() > MANY {
-            true => self.finder(adding, connected, cx).into_any_element(),
-            false => {
-                let names = connected.models.iter().map(|offer| models::title(offer).into()).collect();
-                Choice::new("model", names, Some(connected.chosen))
-                    .label("Model")
-                    .on_pick(pick(|connected, index| connected.chosen = index))
-                    .into_any_element()
-            }
-        };
+        let has_many = connected.models.len() > MANY;
+        let found = has_many.then(|| self.finder(adding, connected, cx));
+        let model = (!has_many).then(|| {
+            let names = connected.models.iter().map(|offer| models::title(offer).into()).collect();
+            Choice::new("model", names, Some(connected.chosen))
+                .label("Model")
+                .on_pick(pick(|connected, index| connected.chosen = index))
+        });
         let is_unknown = connected.models.get(connected.chosen).is_some_and(|offer| offer.context_window.is_none());
         let room = (is_unknown && connected.asks_room).then(|| {
             let rooms = ROOMS.map(|room| format!("{} pages", room / 500).into());
             div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
+                .w_full()
                 .child(
                     Choice::new("room", rooms.into(), Some(connected.room))
                         .label("Context window")
                         .on_pick(pick(|connected, index| connected.room = index)),
                 )
-                .child(div().text_caption(&style).child(match adding.source {
-                    Source::Home => {
-                        format!("Set the context length in the program to at least {} tokens.", ROOMS[connected.room])
-                    }
-                    _ => format!("{} tokens", ROOMS[connected.room]),
-                }))
+                .child(form_words(
+                    match adding.source {
+                        Source::Home => {
+                            let tokens = ROOMS[connected.room];
+                            format!("Set the context length in the program to at least {tokens} tokens.")
+                        }
+                        _ => format!("{} tokens", ROOMS[connected.room]),
+                    },
+                    cx,
+                ))
         });
         let is_own = self.place == Place::Own;
         let has_others = is_own || self.settings.ready().is_some_and(|settings| !settings.models.is_empty());
@@ -514,6 +519,8 @@ impl Setup {
                 .label("Use as")
                 .on_pick(pick(|connected, index| connected.purpose = index))
         });
+        let has_rows = model.is_some() || room.is_some() || purpose.is_some();
+        let rows = has_rows.then(|| FormGroup::new().children(model));
         div()
             .flex()
             .flex_col()
@@ -536,9 +543,8 @@ impl Setup {
                         _ => format!("Connected to {}", connected.provider.name),
                     })),
             )
-            .child(models)
-            .children(room)
-            .children(purpose)
+            .children(found)
+            .children(rows.map(|rows| rows.children(room).children(purpose)))
             .appears("connected")
     }
 

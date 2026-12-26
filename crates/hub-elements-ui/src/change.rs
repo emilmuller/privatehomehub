@@ -101,7 +101,10 @@ pub fn ask_to_remove(
         })
         .detach();
     };
-    Sure::ask(title, question, button, "Cancel", then, window, cx);
+    match button {
+        "Delete" => Sure::lose(title, question, button, then, window, cx),
+        _ => Sure::ask(title, question, button, "Cancel", then, window, cx),
+    }
 }
 
 /// Where people say what should be different. The AI does it in a conversation.

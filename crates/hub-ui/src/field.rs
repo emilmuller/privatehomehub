@@ -1,8 +1,19 @@
 use gpui_kit::component::input::{Input, InputContentType, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, ElementId, Entity, Focusable, Pixels, SharedString, Window, div, px, transparent_black};
+use gpui_kit::{
+    App, Context, Div, ElementId, Entity, Focusable, FontWeight, Pixels, SharedString, Window, div, px, relative,
+    transparent_black,
+};
 
-use crate::{ActiveStyle, Icon, OnGlass, Style, StyledText, focus::field_ring, glass::capsule, motion::Late, smooth};
+use crate::{
+    ActiveStyle, Icon, OnGlass, Style, StyledText,
+    focus::field_ring,
+    form::{form_block, is_in_group, line_of_form},
+    glass::capsule,
+    motion::Late,
+    page::CARD_EDGE,
+    smooth,
+};
 
 /// A text field with its label, and a hint or an error under it.
 #[derive(IntoElement)]
@@ -97,8 +108,60 @@ impl Field {
     }
 }
 
+impl Field {
+    /// As a row of a form. What is written there stands at its end, or at its beginning if nothing says what it is.
+    fn in_a_row(self, cx: &App) -> Div {
+        let style = cx.style();
+        let c = &style.colors;
+        let has_label = !self.bare && !self.label.is_empty();
+        let letters = if self.large { style.metrics.subtitle } else { style.metrics.body };
+        let input = Input::new(&self.state)
+            .appearance(false)
+            .bordered(false)
+            .focus_bordered(false)
+            .aria_label(self.label.clone())
+            .readonly(self.disabled)
+            .when(self.password, |this| this.mask_toggle())
+            .when_some(self.content_type, |this, kind| this.content_type(kind))
+            .when(has_label, |this| this.text_right())
+            .when(self.large, |this| this.font_weight(FontWeight::SEMIBOLD))
+            .px(px(0.))
+            .py(px(0.))
+            .text_color(c.text)
+            .letters(letters);
+        let state = self.state.clone();
+        // One with a label says by that what it is for.
+        let icon = self.icon.filter(|icon| self.bare || *icon == Icon::Search);
+        let words = match (self.error, self.hint) {
+            (Some(error), _) => Some(div().text_color(c.critical).child(error)),
+            (None, hint) => hint.map(|hint| div().child(hint)),
+        };
+        let words = words.map(|words| form_block().pt(px(0.)).mt(px(-3.)).text_caption(&style).child(words));
+        div()
+            .w_full()
+            .child(
+                line_of_form(&style)
+                    .id(("field", self.state.entity_id()))
+                    .when(self.disabled, |this| this.opacity(0.45))
+                    .on_click(move |_, window, cx| state.update(cx, |state, cx| state.focus(window, cx)))
+                    .children(icon.map(|icon| icon.size(px(16.)).text_color(c.text_secondary)))
+                    .children(has_label.then(|| div().flex_none().max_w(relative(0.6)).child(self.label)))
+                    .child(div().flex_1().min_w_0().child(input)),
+            )
+            .child(smooth(("field-words", self.state.entity_id())).children(words))
+    }
+}
+
 impl RenderOnce for Field {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if is_in_group(window) {
+            // An empty row would not say where to click.
+            let is_blank = self.state.read(cx).presentation().placeholder().is_empty();
+            if is_blank && !self.bare && !self.label.is_empty() {
+                self.state.update(cx, |state, cx| state.set_placeholder("Required", window, cx));
+            }
+            return self.in_a_row(cx);
+        }
         let mut style = Style::clone(&cx.style());
         if self.on_photo.is_some() {
             style.colors = style.colors.on_photo();
@@ -253,6 +316,13 @@ impl RenderOnce for LongField {
             .py(px(0.))
             .letters(style.metrics.body)
             .aria_label(self.label.clone());
+        if is_in_group(window) {
+            let label = (!self.label.is_empty()).then(|| form_block().pb(px(0.)).child(self.label));
+            return div().w_full().text_body(&style).children(label).child(
+                // It has some of the room at its sides itself.
+                div().px(CARD_EDGE - px(10.)).pb(px(6.)).child(text),
+            );
+        }
         div()
             .flex()
             .flex_col()
