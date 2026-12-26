@@ -248,6 +248,8 @@ pub enum AiUse {
     Wiki,
     /// It reads emails and documents, and gives things their names.
     Reading,
+    /// It looks at photos, to name albums and to find the best ones.
+    Photos,
     /// It finds a title for a chat, or decides something with a word.
     Small,
     /// Something that a later hub counts.
@@ -257,13 +259,14 @@ pub enum AiUse {
 
 impl AiUse {
     /// In the order in which people see them, without what this hub does not know.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Assistant,
         Self::Coding,
         Self::Messages,
         Self::Tasks,
         Self::Suggestions,
         Self::Reading,
+        Self::Photos,
         Self::Wiki,
         Self::Small,
     ];

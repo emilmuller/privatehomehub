@@ -106,7 +106,7 @@ impl Explorer {
                     .role(Role::Button)
                     .aria_label(words.clone())
                     .w(px(width))
-                    .cursor_pointer()
+                    .hover(|this| this.opacity(0.88))
                     .on_click(cx.listener(move |this, _, window, cx| this.look_at(all.to_vec(), id, window, cx)))
                     .child(
                         div()

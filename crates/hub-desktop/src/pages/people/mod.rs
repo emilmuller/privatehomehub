@@ -33,9 +33,10 @@ use hub_client::{
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
 use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, where_people_are, write_to};
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, Picked, Scrolls,
-    Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, high, home_sign, list_room, motion::Rise, open_menu,
-    options, page_width, screen, side, side_heading, side_icon, side_title, smooth, switch, with_list,
+    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, PAGE_EDGE,
+    Picked, Scrolls, Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, high, home_sign, list_room,
+    motion::Rise, open_menu, options, page_width, screen, side, side_heading, side_icon, side_title, smooth, switch,
+    with_list,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -670,7 +671,7 @@ impl People {
         let add = self.somebody_else(cx).into_any_element();
         screen(
             Toolbar::new("Everyone").inner().right(add),
-            div().id("people").size_full().scrolls().px(px(24.)).pt(px(20.)).pb(px(28.)).child(body),
+            div().id("people").size_full().scrolls().px(PAGE_EDGE).pt(px(20.)).pb(px(28.)).child(body),
             cx,
         )
         .into_any_element()

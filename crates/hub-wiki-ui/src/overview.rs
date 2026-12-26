@@ -12,8 +12,8 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiCard, WikiEdit, WikiQuestion},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Scrolls, StyledText, Tone, Toolbar, badge, high, in_order,
-    motion::Rise, page_column, row, screen, smooth, wide,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, badge, high,
+    in_order, motion::Rise, page_column, row, screen, smooth, wide,
 };
 use uuid::Uuid;
 
@@ -405,7 +405,7 @@ impl Render for Overview {
             )))
         });
         let content =
-            div().id("wiki-overview").size_full().scrolls().px(px(28.)).pt(px(18.)).pb(px(48.)).child(
+            div().id("wiki-overview").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(48.)).child(
                 page_column().gap(px(20.)).children(about).child(smooth("trouble").children(trouble)).child(body),
             );
         screen(Toolbar::new("Overview").inner(), content, cx)

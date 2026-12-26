@@ -1,15 +1,19 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla, Pixels, PlatformInput, ScrollDelta,
-    ScrollEvent, Stateful, Window, canvas, div, point, px,
+    Animation, AnimationExt, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla, Pixels, PlatformInput,
+    ScrollDelta, ScrollEvent, Stateful, Window, canvas, div, point, px,
 };
 
 use crate::{
     ActiveStyle, Style,
     choose::{is_for_menu, right_click},
+    motion::settle,
 };
+
+/// How wide the ring around a control is.
+const RING: Pixels = px(3.5);
 
 /// Where the keyboard is. Lets a control show it with a ring, which takes a layer of its own: anything drawn behind a
 /// control shines through, because most controls are translucent.
@@ -45,7 +49,20 @@ impl KeyboardFocus {
 
     /// The last child of the control, which must be `relative` and must not cut off its children.
     pub fn ring(&self, radius: Pixels, style: &Style) -> Option<impl IntoElement + use<>> {
-        self.visible.then(|| ring(radius, style).when(self.is_new, |this| this.child(come_into_view())))
+        self.visible.then(|| {
+            let (color, is_new) = (style.colors.focus_outer.opacity(0.6), self.is_new);
+            let time = Animation::new(Duration::from_millis(200)).with_easing(settle);
+            // It closes in on the control, so that people see where the keyboard went.
+            div()
+                .absolute()
+                .border(RING)
+                .border_color(color)
+                .when(is_new, |this| this.child(come_into_view()))
+                .with_animation("ring", time, move |this, t| {
+                    let reach = RING + px(1. + 6. * (1. - t));
+                    this.inset(-reach).rounded(radius + reach - px(1.)).opacity(t)
+                })
+        })
     }
 }
 
@@ -74,19 +91,6 @@ fn come_into_view() -> impl IntoElement {
         });
     };
     canvas(look, |_, (), _, _| {}).absolute().inset_0()
-}
-
-/// Goes around a control with corners of `radius`, with a gap in between.
-fn ring(radius: Pixels, style: &Style) -> Div {
-    // One pixel for the border of the control, two for the gap and two for the ring.
-    let reach = px(5.);
-    div()
-        .absolute()
-        .inset(-reach)
-        .rounded(radius + reach - px(1.))
-        .border_2()
-        .border_color(style.colors.focus_outer)
-        .child(div().size_full().rounded(radius + px(2.)).border_1().border_color(style.colors.focus_inner))
 }
 
 /// For everything that can be clicked and is not one of the controls here, such as the rows of a list and photos.

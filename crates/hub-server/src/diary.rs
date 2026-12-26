@@ -1,9 +1,13 @@
-//! What the rest of the hub knows about a day, for the albums that photos get by themselves.
+//! What the rest of the hub knows about a day, and the AI that looks at the photos, for the albums that photos get by
+//! themselves.
 
+use anyhow::Context;
+use base64::{Engine, prelude::BASE64_STANDARD};
 use futures::future::BoxFuture;
-use hub_agent::{Agents, Occasion};
+use hub_agent::{Agents, AskError, Occasion};
+use hub_ai::{Content, Message, Stop, ToolDefinition};
 use hub_calendar::{Own, Providers, Ties, Viewer};
-use hub_files::{Diary, DiaryDay};
+use hub_files::{Diary, DiaryDay, Form, Judge, Judging, Look, Shown, Verdict};
 use hub_home::{Home, PrivateHomes};
 use hub_protocol::{
     Audience,
@@ -12,11 +16,6 @@ use hub_protocol::{
 use hub_vault::Vault;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
-
-const NAMING: &str = "You name a family's photo albums. You get what is known about one album. Reply with only its \
-                      name: two to five words, in the language of the calendar entries, or else of the current name. \
-                      Name the event, not the date, but keep the year if the current name has one. Only use what you \
-                      are told. If the current name is good, reply with it.";
 
 /// The weight of a birthday.
 const BIRTHDAY: u8 = 0;
@@ -27,7 +26,6 @@ pub struct HomeDiary {
     pub vault: Vault,
     pub providers: Providers,
     pub ties: Ties,
-    pub agents: Agents,
 }
 
 impl HomeDiary {
@@ -117,12 +115,88 @@ impl Diary for HomeDiary {
                 .unwrap_or_default()
         })
     }
+}
 
-    fn name(&self, user: Option<Uuid>, facts: String) -> BoxFuture<'_, Option<String>> {
+/// The AI that people chose, for what the hub cannot tell about photos by itself.
+pub struct PhotoJudge {
+    pub agents: Agents,
+    pub vault: Vault,
+    pub private_homes: PrivateHomes,
+}
+
+/// Small models sometimes answer in words the first time.
+const TRIES: usize = 2;
+
+impl PhotoJudge {
+    /// Whose AI it is: that of a person for what only they see, and that of the home for everybody and for groups. An error
+    /// if nobody can say, because then no other one may see the photos.
+    async fn whose(&self, owner: Option<Uuid>) -> anyhow::Result<Option<(Uuid, Uuid)>> {
+        let Some(owner) = owner.filter(|owner| !self.private_homes.circles().is_there(*owner)) else { return Ok(None) };
+        let known = self.vault.owners().await?.into_iter().find(|(user, _)| *user == owner);
+        Ok(Some(known.context("there is no such account")?))
+    }
+
+    async fn ask(&self, whose: Option<(Uuid, Uuid)>, owner: Option<Uuid>, look: Look) -> Result<Verdict, AskError> {
+        let occasion = Occasion::new(owner, "photos", look.title).because(look.reason);
+        let content = look.shown.into_iter().map(|shown| match shown {
+            Shown::Words(text) => Content::Text { text },
+            Shown::Photo(jpeg) => {
+                Content::Image { media_type: "image/jpeg".into(), data: BASE64_STANDARD.encode(jpeg) }
+            }
+        });
+        let mut messages = vec![Message::User { content: content.collect() }];
+        let Form { name, about, fields } = look.form;
+        let tool = ToolDefinition { name: name.into(), description: about.into(), input: fields, on_request: false };
+        let mut dollars = 0.;
+        for _ in 0..TRIES {
+            let ask = self.agents.ask_about_photos(
+                whose,
+                &occasion,
+                look.instructions,
+                std::slice::from_ref(&tool),
+                &messages,
+            );
+            let answered = ask.await?;
+            dollars += answered.dollars;
+            let call = answered.reply.calls().find(|call| call.name == name && call.input.is_object());
+            if let Some(call) = call {
+                return Ok(Verdict::Is(call.input.clone(), dollars));
+            }
+            if answered.reply.stop != Stop::Done {
+                break;
+            }
+            messages.push(Message::Assistant(answered.reply));
+            messages.push(Message::user(format!("Nothing was written down. Call {name}.")));
+        }
+        Ok(Verdict::Never(dollars))
+    }
+}
+
+impl Judge for PhotoJudge {
+    fn who(&self, owner: Option<Uuid>) -> BoxFuture<'_, Option<Judging>> {
         Box::pin(async move {
-            let occasion =
-                Occasion::new(user, "albums", "Named a photo album").because("The album was created automatically");
-            self.agents.ask_briefly(&occasion, NAMING, facts).await
+            let whose = self.whose(owner).await;
+            let whose = whose.inspect_err(|error| tracing::warn!("Cannot say whose photos these are: {error}")).ok()?;
+            let (choice, price) = self.agents.looks_at_photos(whose).await?;
+            let dollars = |million: Option<f64>| million.unwrap_or_default() / 1e6;
+            let (reading, writing) = (dollars(price.map(|it| it.input)), dollars(price.map(|it| it.output)));
+            Some(Judging { name: choice.name, reading, writing })
+        })
+    }
+
+    fn look(&self, owner: Option<Uuid>, look: Look) -> BoxFuture<'_, Verdict> {
+        Box::pin(async move {
+            let Ok(whose) = self.whose(owner).await else { return Verdict::Later };
+            match self.ask(whose, owner, look).await {
+                Ok(verdict) => verdict,
+                Err(AskError::Ai(hub_ai::Error::Rejected(_))) => Verdict::Rejected,
+                Err(AskError::Ai(hub_ai::Error::TooLong) | AskError::CutOff) => Verdict::Never(0.),
+                // Everything else is over at some point: no credit, a limit, or a service that is not there.
+                Err(error) => {
+                    tracing::info!("The AI does not look at photos at the moment: {error}");
+                    Verdict::Later
+                }
+            }
         })
     }
 }

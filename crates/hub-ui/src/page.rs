@@ -11,7 +11,7 @@ use crate::{
 /// A page to read and set things in: its title in the title bar, what it is for, and `body` as wide as is good to read.
 pub fn page(id: &'static str, title: &'static str, text: &'static str, body: impl IntoElement, cx: &App) -> Div {
     let style = cx.style();
-    let content = div().id(id).size_full().scrolls().px(px(28.)).pt(px(18.)).pb(px(36.)).child(
+    let content = div().id(id).size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(36.)).child(
         page_column().gap(px(16.)).child(div().text_note(&style).max_w(note_width(&style)).child(text)).child(body),
     );
     screen(Toolbar::new(title), content, cx)
@@ -19,6 +19,9 @@ pub fn page(id: &'static str, title: &'static str, text: &'static str, body: imp
 
 /// Lines longer than this are hard to read, however wide the window is.
 pub const PAGE_WIDTH: Pixels = px(860.);
+
+/// The room at both sides of a page. The title in the toolbar above it begins there too.
+pub const PAGE_EDGE: Pixels = px(20.);
 
 /// What a page has below each other, no wider than is good to read and in the middle of a window with more room.
 pub fn page_column() -> Div {
@@ -61,7 +64,7 @@ pub fn row(
         .flex()
         .flex_col()
         .child(place(title.clone()))
-        .child(div().text_strong(&style).truncate().child(title))
+        .child(div().text_strong(&style).line_clamp(2).child(title))
         .child(div().text_note(&style).max_w(note_width(&style)).child(text.into()));
     div()
         .flex()
@@ -74,8 +77,11 @@ pub fn row(
         .px(px(16.))
         .py(px(9.))
         .when(!first, |this| this.border_t_1().border_color(style.colors.divider))
-        // When there is no room for both, what can be done goes under the words instead of squeezing them.
+        // When there is no room for both, all that can be done goes under the words instead of squeezing them.
         .child(div().flex_1().min_w(px(230.)).flex().items_center().gap(px(16.)).child(front).child(words))
-        .children(actions)
+        .when(!actions.is_empty(), |this| {
+            let actions = div().flex().flex_wrap().items_center().justify_end().gap(px(8.)).children(actions);
+            this.child(actions.max_w_full())
+        })
         .child(dots_for_right_click())
 }

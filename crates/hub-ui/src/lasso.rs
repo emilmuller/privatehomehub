@@ -1,7 +1,7 @@
 //! A frame that somebody draws with the mouse around many things, to choose them.
 //!
 //! The page holds an `Option<Lasso>`, says with [`Lassoed`] what lies within an area, calls [`begin`] when the mouse is
-//! pressed where nothing is, and puts [`lasso`] on top of what scrolls. Shift adds to what was chosen, Ctrl (or Cmd)
+//! pressed where nothing is, which `on_background_mouse_down` tells it, and puts [`lasso`] on top of what scrolls. Shift adds to what was chosen, Ctrl (or Cmd)
 //! turns around what the frame touches, and at the top or the bottom the page scrolls along.
 
 use std::{collections::HashSet, hash::Hash, time::Instant};
