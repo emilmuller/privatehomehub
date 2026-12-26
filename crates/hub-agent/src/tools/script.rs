@@ -41,12 +41,13 @@ impl Job for RunScript {
     const NAME: &'static str = "run_script";
     const ABOUT: &'static str = "Runs JavaScript that can call your other tools, for calculations, for many calls at \
         once, and to work through big results without reading them yourself. Call a tool with \
-        `hub.query({database: \"home\", sql: \"...\"})`. It returns the text of the result, and throws if it fails. The \
-        rows of a query are one JSON object per line, `hub.rows(database, sql)` returns them as objects. \
-        `hub.ask_each({question: \"What is this email about?\", answers: [\"news\", \"receipt\", \"personal\"], things: \
-        [text, …]})` has a small model read hundreds of texts and returns a list with the answer for each, or null where \
-        there is none. Use it to sort, pick or judge many things that no word or number tells apart. Leave out answers for a \
-        few free words. Has no network, files or modules. Return a value or use console.log to see something.";
+        `hub.query({database: \"home\", sql: \"...\"})` or `hub.open({what: [\"...\"]})`. It returns the text of the \
+        result at once, not a promise, and throws if it fails. The rows of a query are one JSON object per line, \
+        `hub.rows(database, sql)` returns them as objects. `hub.ask_each({question: \"What is this email about?\", \
+        answers: [\"news\", \"receipt\", \"personal\"], things: [text, …]})` has a small model read hundreds of texts and \
+        returns a list with the answer for each, or null where there is none. Use it to sort, pick or judge many things \
+        that no word or number tells apart. Leave out answers for a few free words. A script reaches files and the web \
+        only through your tools. Return a value or use console.log to see something.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
