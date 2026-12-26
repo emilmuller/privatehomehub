@@ -1064,8 +1064,11 @@ impl Thread {
         let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
         let is_seen = account.is_in_view(talk.shown.id) && !for_another;
         // One sign-in is enough for everything that waits for it, so they hear of it once.
-        let is_asked = match sign_in {
-            Some(sign_in) => books.waiting_sign_ins(std::slice::from_ref(&sign_in.site)).await?.len() > 1,
+        let is_asked = match sign_in.filter(|sign_in| !sign_in.site.is_empty()) {
+            Some(sign_in) => {
+                let waiting = books.waiting_sign_ins().await?;
+                waiting.iter().filter(|call| call.site == sign_in.site).count() > 1
+            }
             None => false,
         };
         if let Some(question) = question.as_deref().filter(|_| !is_seen && !is_asked) {
