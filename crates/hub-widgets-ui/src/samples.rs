@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, Role, Share
 use hub_client::protocol::front::Wish;
 use hub_day_ui::Front;
 use hub_screens_ui::Brought;
-use hub_ui::{ActiveStyle, Button, Kind as Look, StyledText, TILE_RADIUS, on_desktop};
+use hub_ui::{ActiveStyle, Button, Kind as Look, StyledText, TILE_RADIUS, high, on_desktop};
 
 use crate::{
     face::Face,
@@ -39,6 +39,10 @@ fn put(kind: &Kind, extent: Extent, cx: &mut App) -> Option<(bool, Rc<dyn Fn(&mu
     Some((is_there, Rc::new(turn_over)))
 }
 
+/// How high the line with the name is, and the room above it.
+const NAME: f32 = 24.;
+const ABOVE_NAME: Pixels = px(8.);
+
 /// One of them, with `name` below it.
 pub fn sample(face: &Entity<Face>, kind: &Kind, extent: Extent, name: SharedString, cx: &mut App) -> AnyElement {
     let style = cx.style();
@@ -49,12 +53,14 @@ pub fn sample(face: &Entity<Face>, kind: &Kind, extent: Extent, name: SharedStri
         div().relative().w(room.width).h(room.height).rounded(TILE_RADIUS).bg(style.colors.card).child(face.clone());
     let below = div()
         .flex()
+        .flex_none()
         .items_center()
         .justify_between()
         .gap(px(6.))
+        .h(high(NAME))
         .pl(px(4.))
         .child(div().min_w_0().truncate().text_note(&style).child(name.clone()));
-    let whole = div().flex().flex_col().flex_none().w(room.width).gap(px(8.));
+    let whole = div().flex().flex_col().flex_none().w(room.width).gap(ABOVE_NAME);
     let Some((is_there, press)) = put else {
         let cover = div().absolute().inset_0().block_mouse_except_scroll();
         return whole.child(sample.child(cover)).child(below).into_any_element();
@@ -139,6 +145,11 @@ impl Offer {
 
     pub fn width(&self) -> Pixels {
         self.extent.room().width
+    }
+
+    /// How high each of them is, with its name. The first extent of a kind is never a large one.
+    pub fn height() -> Pixels {
+        Extent::Small.room().height + ABOVE_NAME + high(NAME)
     }
 
     /// Puts it on the desktop, or takes it away again.

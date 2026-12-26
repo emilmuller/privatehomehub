@@ -11,6 +11,10 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The assistant knows which device you write on and which others you have, so it can tell you where something opens or runs.
 - The assistant does what's obvious instead of suggesting it, such as moving an appointment when you write that the time has changed. It tells you about it, and you can undo it. It still asks before anything costs money, reaches someone outside your home or is deleted. “Helps out” under Autonomy is now the default for that, except for email and devices. To get suggestions only, choose “Suggests”.
 - If a model that runs at home is removed, chats that used it stay at home: another model at home answers, or you choose a new one.
+- The assistant can move work between your computers, also changes that aren't in git yet. You can undo it like any other change.
+- Builds and tests that keep a computer busy run one after another there, even if several chats start them. The chat shows what a command is waiting for.
+- Commands can use other folders after you allow a folder once. You can undo what they change there, too.
+- A notification when the assistant has waited five minutes for a computer that is off.
 - Large documents and data files: the assistant reads the beginning and an outline first, then opens the parts it needs.
 - Word and PowerPoint files from before 2007 and RTF files can be searched, and the assistant can read them.
 - One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.
@@ -25,6 +29,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Photos, videos, email attachments and pictures from chats open in a window of their own, with all the others from the same place next to them. Close it, and you're back where you were.
 - Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home, then sign in with a passkey or approve the sign-in on another device. Chats and calls aren't available in a browser yet.
 - One page for your computers: Settings > Computers shows which ones the assistant can work on, which folders it uses there, and what is running. Share a computer with a group or everyone at home, and each person's assistant gets a separate space there. Nobody can get to your files.
+- The start window shows more of your background: your apps are in even rows at the top, and everything you can create is under New.
 
 ## 0.4.0
 

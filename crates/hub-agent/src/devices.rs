@@ -31,7 +31,7 @@ const CHOOSING: &str = "\
 Name one in `computer` to do a part of the work there. Where you have no folder yet, you get one the first time. Stay where \
 you are unless another one is clearly better for a part: it has a program that the part needs, such as Xcode for an iPhone \
 app, or the part takes long and it is much stronger. Say in a few words where you go and why. Several can work at the same \
-time. Files don't come along by themselves.";
+time. Files don't come along by themselves: copy_files brings them, also what isn't committed yet.";
 
 const OF_OTHERS: &str = "Take one that belongs to someone else only if none of the person's own can do it, or if they ask \
 for it: its owner can open the files there.";
