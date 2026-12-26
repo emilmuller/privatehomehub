@@ -2,7 +2,7 @@ use bytes::Bytes;
 use futures::{Stream, TryStreamExt, stream};
 use hub_blobs::BlobId;
 use hub_index::Touch;
-use hub_protocol::{Destination, File, FileKind, NewUpload, Replaces, UploadState};
+use hub_protocol::{Audience, Destination, File, FileKind, Kept, NewUpload, Replaces, UploadState};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
@@ -79,7 +79,42 @@ impl Files {
         mime: String,
         content: impl Into<Bytes>,
     ) -> Result<File> {
+        self.add_here(viewer, to, name, mime, content.into(), false).await
+    }
+
+    /// Keeps a document that came in some other way than as an upload, such as with an email, in a chat or from a
+    /// website. This is the one way to do that, whoever finds it worth keeping: what they see among the files already is
+    /// not added again, and the assistant puts away what is new. Only they see it until somebody shares it.
+    pub async fn keep(&self, viewer: &Viewer, name: String, mime: String, content: impl Into<Bytes>) -> Result<Kept> {
+        self.keep_at(viewer, Destination { space: Audience::Private, parent: None }, name, mime, content).await
+    }
+
+    /// The same for what is `at` a folder until then.
+    pub async fn keep_at(
+        &self,
+        viewer: &Viewer,
+        at: Destination,
+        name: String,
+        mime: String,
+        content: impl Into<Bytes>,
+    ) -> Result<Kept> {
         let content = content.into();
+        if let Some(file) = self.with_content(viewer, blake3::hash(&content).as_bytes()).await? {
+            return Ok(Kept { file, was_there: true });
+        }
+        let file = self.add_here(viewer, at, name, mime, content, true).await?;
+        Ok(Kept { file, was_there: false })
+    }
+
+    async fn add_here(
+        &self,
+        viewer: &Viewer,
+        to: Destination,
+        name: String,
+        mime: String,
+        content: Bytes,
+        unsorted: bool,
+    ) -> Result<File> {
         let new = NewUpload {
             space: to.space,
             parent: to.parent,
@@ -90,7 +125,7 @@ impl Files {
             modified_at: None,
             replaces: None,
             history: None,
-            unsorted: false,
+            unsorted,
         };
         match self.begin_upload(viewer, new).await? {
             UploadState::Send { upload, offset } => {

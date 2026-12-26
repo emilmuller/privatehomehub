@@ -132,6 +132,31 @@ pub struct NewUpload {
     pub unsorted: bool,
 }
 
+/// Where something goes that is in the hub already but not among the files, such as a file from an email.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keep {
+    #[serde(flatten)]
+    pub to: Destination,
+    /// Nobody has said where it belongs, see [`NewUpload::unsorted`]. Then it is not added again either if the person
+    /// sees a file with the same content already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsorted: bool,
+}
+
+impl Keep {
+    /// The assistant finds a place for it.
+    pub const UNSORTED: Self = Self { to: Destination { space: Audience::Private, parent: None }, unsorted: true };
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Kept {
+    #[serde(flatten)]
+    pub file: File,
+    /// It is the one that the person had already, maybe with another name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_there: bool,
+}
+
 /// The file that gets new content, and what it held when the person began to change it. If somebody else was quicker, the
 /// hub refuses with a conflict instead of overwriting what they did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
