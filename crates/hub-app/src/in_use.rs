@@ -147,6 +147,12 @@ pub fn keep_screen_on(why: &'static str, cx: &App) -> StaysOn {
     begin(Going { why, screen: true, is_use: false }, cx)
 }
 
+/// For work that goes on without anybody. The computer does not go to sleep, but its screen may turn off and the app may
+/// lock.
+pub fn stay_awake(why: &'static str, cx: &App) -> StaysOn {
+    begin(Going { why, screen: false, is_use: false }, cx)
+}
+
 fn begin(what: Going, cx: &App) -> StaysOn {
     let used = cx.global::<InUse>().0.clone();
     used.going.borrow_mut().push(what);

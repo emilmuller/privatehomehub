@@ -807,7 +807,8 @@ async fn computer_command(mine: Mine, command: Sent<RunningCommand>) -> Reply<()
     here(&mine, command.conversation).await?;
     command.printed = hidden::text(&command.printed);
     command.command = hidden::text(&command.command);
-    mine.account.command(mine.who.device_id, command);
+    command.device_id = mine.who.device_id;
+    mine.account.command(command);
     Ok(Json(()))
 }
 
