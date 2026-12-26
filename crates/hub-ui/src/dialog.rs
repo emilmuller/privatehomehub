@@ -25,6 +25,8 @@ const TITLE: Pixels = px(42.);
 const SIDE: Pixels = px(22.);
 /// How wide a question is.
 const QUESTION: Pixels = px(340.);
+/// How much more something can need that people look at for a while.
+const ROOM_TO_GROW: Pixels = px(96.);
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseDialog, Some(KEYS))]);
@@ -139,7 +141,9 @@ fn open<A: Into<Asked>>(
     let mut origin = point(around.center().x - width / 2., around.center().y - up);
     let display = window.display(cx);
     if let Some(screen) = display.as_ref().map(|display| display.visible_bounds().inset(px(8.))) {
-        let height = known.unwrap_or(px(720.)).min(screen.size.height);
+        // Nobody can move it up later, when something more comes into it.
+        let to_grow = if look == Look::Beside { ROOM_TO_GROW } else { px(0.) };
+        let height = known.map_or(px(720.), |known| known + to_grow).min(screen.size.height);
         // Something small is next to what was clicked, and does not cover it.
         let pointer = window.mouse_position();
         if kind == WindowKind::Floating && Bounds::new(Point::default(), around.size).contains(&pointer) {
@@ -346,6 +350,8 @@ pub struct Sure {
     no: SharedString,
     stress: Stress,
     act: Rc<dyn Fn(&mut App)>,
+    /// What the other button does, if it does not only close the question.
+    instead: Option<Rc<dyn Fn(&mut App)>>,
 }
 
 /// What stands out in a question.
@@ -374,7 +380,21 @@ impl Sure {
         cx: &mut App,
     ) {
         let (title, words, yes, no) = (title.into(), words.into(), yes.into(), no.into());
-        Self { title, words, yes, no, stress: Stress::Yes, act: Rc::new(act) }.open(window, cx);
+        Self { title, words, yes, no, stress: Stress::Yes, act: Rc::new(act), instead: None }.open(window, cx);
+    }
+
+    /// The same where both are something to do. Whoever only closes the question has not decided.
+    pub fn either(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        (yes, act): (impl Into<SharedString>, impl Fn(&mut App) + 'static),
+        (no, instead): (impl Into<SharedString>, impl Fn(&mut App) + 'static),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (title, words, yes, no) = (title.into(), words.into(), yes.into(), no.into());
+        let (act, instead) = (Rc::new(act), Some(Rc::new(instead) as Rc<dyn Fn(&mut App)>));
+        Self { title, words, yes, no, stress: Stress::Yes, act, instead }.open(window, cx);
     }
 
     /// The same for something that nobody can bring back. `yes` is red, and the other button cancels.
@@ -387,7 +407,7 @@ impl Sure {
         cx: &mut App,
     ) {
         let (title, words, yes, no) = (title.into(), words.into(), yes.into(), "Cancel".into());
-        Self { title, words, yes, no, stress: Stress::Loss, act: Rc::new(act) }.open(window, cx);
+        Self { title, words, yes, no, stress: Stress::Loss, act: Rc::new(act), instead: None }.open(window, cx);
     }
 
     /// The same for something that is most likely a mistake, so that `no` is what stands out.
@@ -401,7 +421,7 @@ impl Sure {
         cx: &mut App,
     ) {
         let (title, words, yes, no) = (title.into(), words.into(), yes.into(), no.into());
-        Self { title, words, yes, no, stress: Stress::No, act: Rc::new(act) }.open(window, cx);
+        Self { title, words, yes, no, stress: Stress::No, act: Rc::new(act), instead: None }.open(window, cx);
     }
 }
 
@@ -412,7 +432,13 @@ impl Render for Sure {
             close_dialog(window, cx);
             act(cx);
         });
-        let no = Button::new("no", self.no.clone()).on_click(|_, window, cx| close_dialog(window, cx));
+        let instead = self.instead.clone();
+        let no = Button::new("no", self.no.clone()).on_click(move |_, window, cx| {
+            close_dialog(window, cx);
+            if let Some(instead) = &instead {
+                instead(cx);
+            }
+        });
         let (yes, no) = match self.stress {
             Stress::Yes => (yes.kind(Kind::Primary), no),
             Stress::Loss => (yes.kind(Kind::Danger), no),

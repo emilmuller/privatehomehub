@@ -7,7 +7,7 @@ use hub_protocol::{
     mail::{
         AboutAddress, Author, Away, Change, Counts, Did, Doubt, Draft, DraftContent, DraftState, Erase, FindNews,
         FindThreads, Folder, FolderRole, Kind, Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Original,
-        Party, Place, Thread, ThreadLine, Threads, ToDo,
+        Party, Place, Tells, Thread, ThreadLine, Threads, ToDo,
     },
 };
 use hub_search::Folded;
@@ -28,6 +28,7 @@ use crate::{
     doubts::is_scam,
     history::{By, note, note_changes, note_elsewhere, states},
     invitations::{keep_invite, set_aside, waits},
+    inviting::keep_said,
     looks::wants_looks,
     pictures::keep_page,
 };
@@ -282,6 +283,7 @@ impl MailRow {
             doubts: if self.is_vouched { vec![] } else { self.doubts.0 },
             is_proven: self.is_proven,
             invitation: None,
+            guest_answer: None,
         }
     }
 }
@@ -306,6 +308,9 @@ pub struct DraftRow {
     /// Who sent it with that event or answer.
     pub event_for: Option<Uuid>,
     pub answer: Option<String>,
+    /// The event that it tells the guests of, and what.
+    pub tells: Option<Uuid>,
+    pub news: Option<String>,
     pub sent_by_assistant: bool,
     /// Whether somebody chose when it goes out.
     pub scheduled: bool,
@@ -331,7 +336,7 @@ pub struct DraftRow {
 /// Without the page of another program, which only counts when it goes out.
 const DRAFT: &str =
     "select d.id, d.mailbox, d.receivers, d.copied, d.hidden, d.subject, d.body, d.answers, d.passes_on, d.state,
-         d.until, d.problem, d.by_ai, d.remind_at, d.event, d.event_for, d.answer, d.sent_by_assistant, d.scheduled,
+         d.until, d.problem, d.by_ai, d.remind_at, d.event, d.event_for, d.answer, d.tells, d.news, d.sent_by_assistant, d.scheduled,
          d.failing_since, d.changed_at, d.styled, d.signs, d.quotes, m.thread, m.sender as from, m.at as from_at,
          coalesce(m.is_designed, false) as from_designed,
          exists (select from draft_originals o where o.draft = d.id) as has_original,
@@ -402,7 +407,12 @@ impl DraftRow {
             quotes: self.quotes,
             event: self.event.as_ref().map(|event| event.0.clone()),
             answer: self.answer.as_deref().and_then(from_word),
+            tells: self.tells(),
         }
+    }
+
+    pub fn tells(&self) -> Option<Tells> {
+        Some(Tells { event: self.tells?, news: from_word(self.news.as_deref()?)? })
     }
 }
 
@@ -853,6 +863,7 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         keep_invite(&mut tx, row.mailbox, mail, content.invite.as_ref()).await?;
+        keep_said(&mut tx, row.mailbox, mail, content.said.as_ref()).await?;
         sqlx::query("delete from pages where mail = $1").bind(mail).execute(&mut *tx).await?;
         if let Some(page) = content.page {
             keep_page(&mut tx, mail, &page, true).await?;
@@ -1629,8 +1640,9 @@ impl Store {
         passes_on: Option<Uuid>,
     ) -> Result<Uuid> {
         Ok(sqlx::query_scalar(
-            "insert into drafts (mailbox, receivers, copied, hidden, subject, body, answers, passes_on, answer, signs, quotes)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id",
+            "insert into drafts (mailbox, receivers, copied, hidden, subject, body, answers, passes_on, answer, signs, quotes,
+                 tells, news)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id",
         )
         .bind(content.mailbox)
         .bind(Json(&content.to))
@@ -1643,11 +1655,14 @@ impl Store {
         .bind(content.answer.map(word))
         .bind(content.signs)
         .bind(content.quotes)
+        .bind(content.tells.map(|tells| tells.event))
+        .bind(content.tells.map(|tells| word(tells.news)))
         .fetch_one(&self.pool)
         .await?)
     }
 
-    /// Changes what somebody is writing. Nothing that is about to go out or did changes any more.
+    /// Changes what somebody is writing. Nothing that is about to go out or did changes any more, and whether it tells the
+    /// guests of an event something never does.
     pub async fn change_draft(&self, id: Uuid, content: &DraftContent, by_ai: bool) -> Result<()> {
         let changed = sqlx::query(
             // What another program made of it is right as long as all that is in it stays.
@@ -1748,7 +1763,7 @@ impl Store {
     pub async fn is_sent_by(&self, id: Uuid, reader: Reader, scheduled: bool) -> Result<()> {
         sqlx::query(
             "update drafts set sent_by_assistant = $3, scheduled = $4, failing_since = null,
-                 event_for = case when event is not null or answer is not null then $2 end
+                 event_for = case when event is not null or answer is not null or tells is not null then $2 end
              where id = $1",
         )
         .bind(id)
@@ -2381,6 +2396,7 @@ async fn add_mail(
     .fetch_one(&mut *tx)
     .await?;
     keep_invite(tx, mailbox.id, mail, content.invite.as_ref()).await?;
+    keep_said(tx, mailbox.id, mail, content.said.as_ref()).await?;
     if let Some(page) = content.page.filter(|_| is_fresh) {
         keep_page(tx, mail, &page, true).await?;
     }

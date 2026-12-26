@@ -266,9 +266,9 @@ fn who_comes(client: &Client, people: Option<&[Uuid]>) -> Vec<Address> {
     view.contacts.iter().filter(comes).map(|contact| contact.address).collect()
 }
 
-/// Copies the meeting link of a chat, and creates it before that if there is none. One that is `planned` works during
-/// the events of the meeting, and any other for a day.
-pub fn copy_link(chat: Uuid, planned: bool, cx: &mut App) -> Task<Result<(), SharedString>> {
+/// The meeting link of a chat, which is created if there is none. One that is `planned` works during the events of the
+/// meeting, and any other for a day.
+pub fn meeting_link(chat: Uuid, planned: bool, cx: &mut App) -> Task<Result<String, SharedString>> {
     let calls = Calls::here(cx).map(|calls| (calls.read(cx).phone.guests.clone(), calls.read(cx).chat(chat)));
     let Some((guests, Some(view))) = calls else {
         return Task::ready(Err("Couldn't create the link. Try again in a moment.".into()));
@@ -277,13 +277,17 @@ pub fn copy_link(chat: Uuid, planned: bool, cx: &mut App) -> Task<Result<(), Sha
     let made = online(cx, async move { guests.link(chat, &title, planned).await });
     cx.spawn(async move |cx| {
         let made = made.await;
-        cx.update(|cx| match made {
-            Ok(link) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(link));
-                Ok(())
-            }
-            Err(error) => Err(failure(&error, cx)),
-        })
+        cx.update(|cx| made.map_err(|error| failure(&error, cx)))
+    })
+}
+
+/// Copies the meeting link of a chat, see [`meeting_link`].
+pub fn copy_link(chat: Uuid, planned: bool, cx: &mut App) -> Task<Result<(), SharedString>> {
+    let link = meeting_link(chat, planned, cx);
+    cx.spawn(async move |cx| {
+        let link = link.await?;
+        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(link)));
+        Ok(())
     })
 }
 

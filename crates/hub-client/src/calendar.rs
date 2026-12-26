@@ -127,6 +127,12 @@ impl Session {
         self.send(Method::POST, &path, |request| request.json(delete)).await.map(drop)
     }
 
+    /// Somebody at home knows whether a guest comes.
+    pub async fn say_guest_reply(&self, event: Uuid, contact: Uuid, reply: Reply) -> Result<Guest, Error> {
+        let path = format!("/calendar/events/{event}/guests/{contact}/reply");
+        Ok(self.send(Method::PUT, &path, |request| request.json(&reply)).await?.json().await?)
+    }
+
     /// Takes back a change that was given this name, see [`EditEvent::undo`].
     pub async fn undo_event_change(&self, undo: Uuid) -> Result<(), Error> {
         self.send(Method::POST, &format!("/calendar/undo/{undo}"), |request| request).await.map(drop)

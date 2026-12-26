@@ -26,6 +26,7 @@ mod library;
 mod mail;
 mod mail_care;
 mod mail_erase;
+mod mail_guests;
 mod mail_invitation;
 mod map;
 mod memory;
@@ -548,6 +549,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<mail::WriteMail>(),
         hidden::<mail::SendMail>(),
         hidden::<mail_invitation::SayWhetherTheyCome>(),
+        hidden::<mail_guests::InviteGuests>(),
         hidden::<mail_erase::DeleteMail>(),
         hidden::<mail_care::LookAtMailSettings>(),
         hidden::<mail_care::SaveMailRule>(),
@@ -678,6 +680,7 @@ const OF_THE_MAIL: &[&str] = &[
     <mail::WriteMail as Job>::NAME,
     <mail::SendMail as Job>::NAME,
     <mail_invitation::SayWhetherTheyCome as Job>::NAME,
+    <mail_guests::InviteGuests as Job>::NAME,
     <mail_erase::DeleteMail as Job>::NAME,
 ];
 
@@ -813,6 +816,7 @@ pub fn about_permission(key: &str) -> String {
 const TO_PEOPLE: &[&str] = &[
     <mail::SendMail as Job>::NAME,
     <mail_invitation::SayWhetherTheyCome as Job>::NAME,
+    <mail_guests::InviteGuests as Job>::NAME,
     <message::SendMessage as Job>::NAME,
 ];
 
@@ -1002,6 +1006,7 @@ mod tests {
         "use_app",
         "send_mail",
         "answer_invitation",
+        "invite_guests",
         "set_automatic_reply",
         "send_message",
         "run_command",

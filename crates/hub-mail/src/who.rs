@@ -7,7 +7,7 @@ use hub_contacts::Everybody;
 use hub_home::Asking;
 use hub_protocol::{
     contacts::Known,
-    mail::{Doubt, Draft, Party, Thread, ThreadLine},
+    mail::{Doubt, Draft, Heard, Party, Thread, ThreadLine},
 };
 use uuid::Uuid;
 
@@ -52,6 +52,10 @@ impl Who {
             if let Some(invitation) = &mut mail.invitation {
                 self.introduce(invitation.from.iter_mut());
                 self.introduce(invitation.guests.iter_mut().map(|guest| &mut guest.party));
+            }
+            // Whoever it is about can be somebody else than who sent it.
+            if let Some(answer) = mail.guest_answer.as_mut().filter(|answer| answer.heard != Heard::Unknown) {
+                self.introduce([&mut answer.guest]);
             }
         }
     }

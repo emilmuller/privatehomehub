@@ -1,6 +1,7 @@
 //! Calendar files (RFC 5545), as Google, Apple and Outlook write and read them.
 
 pub mod invited;
+pub mod inviting;
 mod revise;
 
 use std::collections::HashMap;

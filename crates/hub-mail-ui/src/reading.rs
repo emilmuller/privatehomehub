@@ -1094,6 +1094,8 @@ impl Reading {
         let files = self.files(mail, turn, cx);
         let warning = self.warning(mail, turn, cx);
         let invitation = mail.invitation.as_deref().map(|one| self.invitation(mail, one, cx));
+        let invitation =
+            invitation.or_else(|| mail.guest_answer.as_deref().map(|one| invitation::guest_answer(id, one, cx)));
         // A sheet goes from side to side, but this belongs to the mail like its text.
         let invitation = invitation.map(|one| div().when(is_sheet, |this| this.pl(px(INDENT))).child(one));
         let mail = div().flex().flex_col().gap(px(14.)).py(px(10.)).child(head).child(

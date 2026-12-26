@@ -9,6 +9,7 @@ mod dav;
 mod follow;
 mod guests;
 mod homes;
+pub mod hosting;
 mod ics;
 mod import;
 pub mod invited;
@@ -482,7 +483,7 @@ impl Calendars {
             if let Change::Add(row) = change
                 && !is_there(row)
             {
-                stores.bring_guests(viewer.person, before.event.id, row.id).await?;
+                stores.bring_guests(viewer.person, before.event.id, row.id, row.series_id.is_some()).await?;
             }
         }
         let coming = match guests {

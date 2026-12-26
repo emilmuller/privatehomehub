@@ -176,7 +176,7 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
 
 /// Who can see the contact is for whoever knows that to say.
 fn guest(person: &KnownPerson) -> Guest {
-    Guest { contact: person.id, name: person.name.clone(), audience: Audience::Private }
+    Guest::new(person.id, person.name.clone(), Audience::Private)
 }
 
 fn part(range: Range<usize>, meaning: Meaning) -> TextPart {

@@ -90,7 +90,7 @@ pub fn card(draft: &Draft, act: impl Fn(Act, &mut Window, &mut App) + Clone + 's
                     .children(receivers("cc", &content.cc))
                     .children(receivers("bcc", &content.bcc))
             })
-            .children(draft.content.answer.map(|_| {
+            .children(draft.content.is_for_calendars().then(|| {
                 let icon = Icon::Calendar.size(px(16.)).flex_none().text_color(c.accent_text);
                 let line = div().flex().items_center().gap(px(8.)).pt(px(8.)).text_body(&style);
                 line.child(icon).child(content.subject.clone())

@@ -10,9 +10,9 @@ use hub_protocol::{
     Destination, File, ProblemCode,
     mail::{
         AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
-        FileLook, FindNews, FindThreads, Invitation, LARGEST_MAIL, Label, MailActivity, MailNews, MailPage, Mailbox,
-        MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription,
-        Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        FileLook, FindNews, FindThreads, GuestList, Invitation, LARGEST_MAIL, Label, MailActivity, MailNews, MailPage,
+        Mailbox, MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
+        StopSubscription, Subscription, TellGuests, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -56,6 +56,7 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/mails/{id}/files/{index}/look", get(look))
         .route("/mail/mails/{id}/files/{index}/look/{page}/{size}", get(look_at))
         .route("/mail/mails/{id}/invitation", post(answer_invitation).delete(take_back_answer))
+        .route("/mail/invites/{event}", get(guest_list).post(tell_guests).delete(stop_telling))
         .route("/mail/labels", get(labels).post(add_label))
         .route("/mail/labels/{id}", put(change_label).delete(remove_label))
         .route("/mail/rules", get(rules).post(add_rule))
@@ -328,6 +329,23 @@ async fn answer_invitation(
 
 async fn take_back_answer(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Invitation> {
     Ok(Json(mail.take_back_answer(reader(&me), id).await?))
+}
+
+async fn guest_list(State(mail): State<Mail>, me: SignedIn, Path(event): Path<Uuid>) -> Reply<GuestList> {
+    Ok(Json(mail.guest_list(reader(&me), event).await?))
+}
+
+async fn tell_guests(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path(event): Path<Uuid>,
+    Body(how): Body<TellGuests>,
+) -> Reply<GuestList> {
+    Ok(Json(mail.tell_guests(reader(&me), event, how).await?))
+}
+
+async fn stop_telling(State(mail): State<Mail>, me: SignedIn, Path(event): Path<Uuid>) -> Reply<GuestList> {
+    Ok(Json(mail.stop_telling(reader(&me), event).await?))
 }
 
 async fn stop_sending(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Draft> {

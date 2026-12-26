@@ -43,8 +43,10 @@ use hub_client::{
             record::{self, Did, Record},
         },
         apps::{Access, Allowed},
-        calendar::{Calendar, CalendarContent, CalendarDetails, Event, EventDetails, NewCalendar, Participant, Reply},
-        contacts::Contact,
+        calendar::{
+            Calendar, CalendarContent, CalendarDetails, Event, EventDetails, Guest, NewCalendar, Participant, Reply,
+        },
+        contacts::{Contact, Way, Ways},
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
@@ -6196,6 +6198,53 @@ async fn it_answers_an_invitation_once_somebody_has_seen_what_it_says() {
     let written = seen.iter().map(Value::to_string).find(|seen| seen.contains("What the person wants: ")).unwrap();
     assert!(written.contains("When the person is busy") && written.contains("12:30 to 14:00"), "{written}");
     assert!(!written.contains("Clinic"), "{written}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_invites_guests_once_somebody_has_seen_who_gets_what() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    let mut guests = vec![];
+    for (name, address) in [("Kari Berg", "kari@friends.example"), ("Per", "")] {
+        let emails = (!address.is_empty()).then(|| Way { label: String::new(), value: address.into() });
+        let ways = Ways { emails: emails.into_iter().collect(), ..Ways::default() };
+        let contact = Contact { name: name.into(), ways, ..Contact::new() };
+        emil.save_contact(&contact).await.unwrap();
+        guests.push(Guest::new(contact.id, name, Audience::Private));
+    }
+    let dinner = whole_day(&emil, Audience::Private, "Dinner").await;
+    let lonely = emil.add_event(&dinner).await.unwrap().id;
+    let event = emil.add_event(&EventDetails { guests: Some(guests), ..dinner }).await.unwrap().id;
+
+    let wish = |event: Uuid| json!({ "event": event, "note": "Bring the kids!" });
+    let (said, failed) = uses(&emil, "invite_guests", wish(event)).await;
+    assert!(failed && said.contains("is set to “Read”"), "{said}");
+    allow(&emil, &own, MailAccess::Send).await;
+    let (said, failed) = uses(&emil, "invite_guests", wish(lonely)).await;
+    assert!(failed && said.contains("Nobody from the contacts comes to this event yet"), "{said}");
+    let (ai, id) = want(&emil, "invite_guests", wish(event)).await;
+    let waits =
+        until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;
+    let Some(WaitsFor::Approval { question, details, can_always, can_repeat, .. }) = &waits.calls[0].waits_for else {
+        panic!("{waits:?}")
+    };
+    assert_eq!(question, "Invite Kari Berg to “Dinner” by email?");
+    for line in ["From: emil@post.example", "To: Kari Berg <kari@friends.example>", "\n\nBring the kids!"] {
+        assert!(details.contains(line), "{details}");
+    }
+    assert!(!can_always && !can_repeat && emil.mail_drafts().await.unwrap().is_empty());
+    ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    let (said, failed) = results(&until_idle(&ai, id).await).remove(0);
+    assert!(!failed && said.contains("The email to Kari Berg goes out"), "{said}");
+    assert!(said.contains("There is no email address for Per"), "{said}");
+    let list = emil.guest_list(event).await.unwrap();
+    assert!(list.guests.iter().any(|guest| guest.name == "Kari Berg" && guest.is_on_its_way), "{list:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

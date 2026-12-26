@@ -8,8 +8,8 @@ use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
     calendar::When,
     mail::{
-        self, AnswerInvitation, Change, ChangeThreads, Draft, DraftState, FindThreads, Invitation, InvitationState,
-        MailAccess, Party, Place, SendDraft, ThreadLine,
+        self, AnswerInvitation, Change, ChangeThreads, Changed, Draft, DraftState, FindThreads, Invitation,
+        InvitationState, MailAccess, News, Party, Place, SendDraft, TellGuests, ThreadLine,
     },
     notices::{Does, NOTICES, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{Mail, Reader};
+use crate::{Mail, Reader, inviting::Outdated};
 
 /// More than this are one pile.
 const MOST: usize = 3;
@@ -35,6 +35,10 @@ enum Deed {
     Say(Uuid, mail::Answer),
     /// A draft that could not be sent.
     SendAgain(Uuid),
+    /// The guests of this event hear how it is now.
+    TellGuests(Uuid),
+    /// They need not know.
+    LeaveGuests(Uuid),
 }
 
 /// How many days are left to do what there is to do, if that is not many. After a while, nobody has to hear of it any more.
@@ -184,6 +188,74 @@ fn not_sent(draft: &Draft) -> Option<Notice> {
     })
 }
 
+/// Such as `Kari, Erik and 2 others`.
+fn names(all: &[&str]) -> String {
+    match all {
+        [] => "Someone".into(),
+        [one] => (*one).to_owned(),
+        [one, other] => format!("{one} and {other}"),
+        [one, other, third] => format!("{one}, {other} and {third}"),
+        [one, other, rest @ ..] => format!("{one}, {other} and {} others", rest.len()),
+    }
+}
+
+/// Those who were invited to something know it differently, because it was changed somewhere else than in the app, or
+/// because somebody closed that before they said what to do.
+fn outdated((event, list): &Outdated, asked: &Asked) -> Notice {
+    let (title, when) = (&list.title, &list.when);
+    let told: Vec<_> = list.waiting().filter(|(_, news)| *news != News::Invite).collect();
+    let who: Vec<&str> = told.iter().map(|(guest, _)| guest.name.as_str()).collect();
+    let (who, is_one) = (names(&who), who.len() == 1);
+    let is_update = told.iter().any(|(_, news)| *news == News::Update);
+    let dont = if is_one { "doesn't" } else { "don't" };
+    let (title, text, send) = match when {
+        // It is still in the calendar, only without them.
+        Some(_) if !is_update => {
+            let text = "You removed them from the event. An email can cancel their invitation";
+            (format!("{who} {dont} know they're no longer invited to {title}"), text.to_owned(), "Send cancellation")
+        }
+        Some(when) => {
+            let is_moved = list.changed.contains(&Changed::Time);
+            let text = match is_moved {
+                true => format!("It's {} now", lower(&at(when, asked))),
+                false => "Send an update so they know the latest details".into(),
+            };
+            let what = if is_moved { "the new time" } else { "about the changes" };
+            (format!("{who} {dont} know {what} of {title}").replace("changes of", "changes to"), text, "Send update")
+        }
+        None => {
+            let text = "It's no longer in your calendar. An email can tell them that it's cancelled";
+            (
+                format!("{who} still {} {title}", if is_one { "expects" } else { "expect" }),
+                text.to_owned(),
+                "Send cancellation",
+            )
+        }
+    };
+    Notice {
+        id: format!("guests-{event}"),
+        kind: "guests".into(),
+        icon: "💌".into(),
+        title,
+        text,
+        weight: Weight::Matters,
+        at: when.as_ref().and_then(begins),
+        people: vec![],
+        private: true,
+        about: when.as_ref().map(|_| Thing::new(ThingKind::Event, event)),
+        opens: None,
+        presses: vec![press(send, &Deed::TellGuests(*event)), press("Don't send", &Deed::LeaveGuests(*event))],
+    }
+}
+
+/// Such as `on Thursday at 18:00` in the middle of a sentence.
+fn lower(at: &str) -> String {
+    match at.split(' ').next() {
+        Some("Today" | "Tomorrow" | "Yesterday") => at[..1].to_lowercase() + &at[1..],
+        _ => format!("on {at}"),
+    }
+}
+
 /// The invitations in some conversations, each with its mail.
 #[derive(Default)]
 struct Invitations {
@@ -272,6 +344,13 @@ impl Mail {
                 let done = done.await;
                 return done.map(drop).map_err(|error| error.to_string());
             }
+            Deed::TellGuests(event) if !is_settled => {
+                return self.stop_telling(reader(asked), event).await.map(drop).map_err(|error| error.to_string());
+            }
+            Deed::TellGuests(event) | Deed::LeaveGuests(event) => {
+                let how = TellGuests { quietly: matches!(deed, Deed::LeaveGuests(_)), ..Default::default() };
+                return self.tell_guests(reader(asked), event, how).await.map(drop).map_err(|error| error.to_string());
+            }
         };
         let change = ChangeThreads { threads: vec![thread], change };
         self.change(reader(asked), &change).await.map_err(|error| error.to_string())
@@ -319,6 +398,10 @@ impl Lookout for Mail {
             });
             let drafts = self.drafts(reader(asked)).await.map_err(|error| error.to_string())?;
             let mut all: Vec<_> = drafts.iter().filter_map(not_sent).collect();
+            match self.outdated_guests(reader(asked)).await {
+                Ok(events) => all.extend(events.iter().map(|one| outdated(one, asked))),
+                Err(error) => tracing::warn!("What guests know could not be looked at: {error}"),
+            }
             all.extend(notices(&to_do, &waiting, &events, &mine, asked));
             Ok(all)
         })
@@ -334,9 +417,13 @@ impl Lookout for Mail {
                 Deed::Say(_, mail::Answer::Maybe) => "Invitation tentatively accepted",
                 Deed::Say(_, mail::Answer::No) => "Invitation declined",
                 Deed::SendAgain(_) => "Sending again",
+                Deed::TellGuests(_) => "Sending in a moment",
+                Deed::LeaveGuests(_) => "Nothing is sent",
             };
+            // Nobody remembers what the guests had known before.
+            let back = (!matches!(deed, Deed::LeaveGuests(_))).then(|| with.clone());
             self.settle(asked, deed, true).await?;
-            Ok(Pressed { said: Some(said.into()), back: Some(with.clone()) })
+            Ok(Pressed { said: Some(said.into()), back })
         })
     }
 
