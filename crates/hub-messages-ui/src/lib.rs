@@ -47,7 +47,7 @@ pub use whereabouts::{OnSharer, Sharers, SharingPill, Somebody, find_everywhere 
 use std::sync::Arc;
 
 use gpui_kit::App;
-use hub_app::{Create, Section};
+use hub_app::{Create, Section, Seen};
 use hub_client::messenger::ChatView;
 use hub_ui::Icon;
 use uuid::Uuid;
@@ -67,6 +67,7 @@ pub fn all_chats(cx: &mut App) -> Option<Vec<Arc<ChatView>>> {
 /// Stays open while people go to other places in the app, so that half a sentence is still there later.
 pub const MESSAGES: Section =
     Section::new("messages", "Messages", Icon::Named("messages"), |window, cx| page::Messages::of(window, cx).into())
+        .seen(Seen::Each)
         .about("Chats and calls")
         .size(980., 720.)
         .comes_back()

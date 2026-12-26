@@ -34,6 +34,7 @@ pub fn is_in_group(window: &Window) -> bool {
 #[derive(IntoElement, Default)]
 pub struct FormGroup {
     title: Option<SharedString>,
+    sign: Option<AnyElement>,
     asides: Vec<AnyElement>,
     note: Option<SharedString>,
     rows: Vec<AnyElement>,
@@ -48,6 +49,12 @@ impl FormGroup {
     /// Above it. Only where the rows don't say by themselves what they are for.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// Right after the title, for something small that holds for all of it, such as who can see it.
+    pub fn sign(mut self, sign: impl IntoElement) -> Self {
+        self.sign = Some(sign.into_any_element());
         self
     }
 
@@ -111,7 +118,9 @@ impl RenderOnce for FormGroup {
             .w_full()
             .gap(px(7.))
             .children(self.title.map(|title| {
-                let title = div().flex_1().min_w_0().text_strong(&style).child(title);
+                let title = div().min_w_0().text_strong(&style).child(title);
+                let title =
+                    div().flex().flex_1().min_w_0().items_center().gap(px(10.)).child(title).children(self.sign);
                 beside(div()).flex().items_center().gap(px(16.)).child(title).children(self.asides)
             }))
             .child(ground.child(Says(InGroup, rows.into_any_element())))

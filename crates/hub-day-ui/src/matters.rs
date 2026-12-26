@@ -4,7 +4,11 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Hsla, MouseButton, Pixels, SharedString, Task, Window, div, px};
-use hub_client::protocol::notices::{Notice, Thing, Weight};
+use hub_app::seen_sign;
+use hub_client::protocol::{
+    Audience,
+    notices::{Notice, Thing, Weight},
+};
 use hub_ui::{
     ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_PICTURE, TILE_ROW, high, in_danger, menu, open_menu,
     smooth, tile_picture, tile_row,
@@ -272,6 +276,8 @@ pub(crate) fn row(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElemen
         choose(today, notice),
     );
     let has_presses = !notice.presses.is_empty();
+    // The list is for one person anyway. This says what others at home know nothing of.
+    let sign = notice.private.then(|| seen_sign(id("seen"), Audience::Private, cx));
     let row = div()
         .flex()
         .gap(px(12.))
@@ -286,7 +292,7 @@ pub(crate) fn row(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElemen
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(title(notice, cx))
+                .child(div().flex().items_center().gap(px(8.)).child(title(notice, cx)).children(sign))
                 .when(!text.is_empty(), |this| this.child(div().text_body(&style).text_color(color).child(text)))
                 .when(has_presses, |this| this.child(div().pt(px(6.)).child(presses(today, notice, 3)))),
         )
@@ -298,8 +304,8 @@ pub(crate) fn row(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElemen
 fn title(notice: &Notice, cx: &App) -> gpui_kit::Stateful<Div> {
     let style = cx.style();
     let thing = notice.opens.clone().or_else(|| notice.about.clone());
-    let words =
-        div().id(SharedString::from(format!("title-{}", notice.id))).text_strong(&style).child(notice.title.clone());
+    let id = SharedString::from(format!("title-{}", notice.id));
+    let words = div().id(id).min_w_0().text_strong(&style).child(notice.title.clone());
     match thing {
         Some(thing) => words
             .role(gpui_kit::Role::Link)

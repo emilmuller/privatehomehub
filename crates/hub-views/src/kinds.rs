@@ -30,6 +30,7 @@ pub fn source_in_words(kind: ThingKind) -> &'static str {
         ThingKind::Conversation => "the message",
         ThingKind::Chat => "the chat",
         ThingKind::Person => "the page",
+        ThingKind::Post => "the post",
         _ => "where it's from",
     }
 }

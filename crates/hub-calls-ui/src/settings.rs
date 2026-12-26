@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Entity, Hsla, Subscription, Task, Window, canvas, div, fill, point, px, size,
 };
-use hub_app::{For, Section, awaited, on_awaited};
+use hub_app::{For, Section, Seen, awaited, on_awaited};
 use hub_calls::{Devices, SoundTest, Testing, Trouble};
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Choice, Icon, Link, Notice, StyledText, Tone, on_off, page, row, smooth,
@@ -23,6 +23,7 @@ use crate::{
 
 pub const CALL_SETTINGS: Section =
     Section::new("calls", "Calls", Icon::Named("call"), |window, cx| cx.new(|cx| CallSettings::new(window, cx)).into())
+        .seen(Seen::App)
         .setting()
         .parts(&[
             hub_app::Part::of("Microphone", Icon::Named("call")),

@@ -116,6 +116,15 @@ pub enum Thing {
     There { home: Uuid, theirs: Uuid },
 }
 
+/// What happened to a comment about something of this home.
+#[derive(Debug, Clone, Copy)]
+pub enum Remark<'a> {
+    /// Somebody who lives here said it, or restored it.
+    Said { by: &'a Me, id: Uuid, text: &'a str, at: Timestamp, is_back: bool },
+    /// It is deleted, whoever said it.
+    TakenBack { id: Uuid },
+}
+
 /// A feature with things that people can talk about.
 pub trait Subject: Clone + Send + Sync + 'static {
     fn books(&self) -> &Books;
@@ -131,6 +140,11 @@ pub trait Subject: Clone + Send + Sync + 'static {
 
     /// What this person is called.
     fn name(&self, person: Uuid) -> impl Future<Output = Result<String>> + Send;
+
+    /// Hears what people say about its things. Most features have no use for it.
+    fn hears(&self, _thing: Uuid, _remark: Remark<'_>) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 }
 
 /// Where a subject keeps what is said. Cheap to clone.
@@ -197,7 +211,7 @@ pub async fn say<S: Subject>(subject: &S, me: &Me, thing: Uuid, new: NewComment)
     match place {
         Thing::Here { .. } => {
             let homes = homes_of(subject, thing).await?;
-            sqlx::query(
+            let added = sqlx::query(
                 "insert into comments (id, item, person, name, text, at, homes) values ($1, $2, $3, $4, $5, $6, $7)
                  on conflict (id) do nothing",
             )
@@ -205,11 +219,15 @@ pub async fn say<S: Subject>(subject: &S, me: &Me, thing: Uuid, new: NewComment)
             .bind(thing)
             .bind(me.person)
             .bind(name)
-            .bind(text)
+            .bind(&text)
             .bind(at.to_sqlx())
             .bind(&homes)
             .execute(&books.pool)
             .await?;
+            // An app that did not hear the answer says the same again.
+            if added.rows_affected() > 0 {
+                subject.hears(thing, Remark::Said { by: me, id, text: &text, at, is_back: false }).await;
+            }
             subject.books().tell_homes(&homes);
             books.homes.sent(me.user, homes, &Parcel::Comment);
         }

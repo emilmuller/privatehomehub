@@ -85,7 +85,8 @@ pub async fn fill_in<T: DeserializeOwned, A: AsRef<Reply>, E, F: Future<Output =
 pub fn left_out(given: impl IntoIterator<Item = usize>, all: usize) -> Option<String> {
     let given: BTreeSet<usize> = given.into_iter().collect();
     let missing: Vec<_> = (1..=all).filter(|number| !given.contains(number)).map(|number| number.to_string()).collect();
-    (!missing.is_empty()).then(|| format!("It leaves out number {}. Call it again with all of them.", missing.join(", ")))
+    (!missing.is_empty())
+        .then(|| format!("It leaves out number {}. Call it again with all of them.", missing.join(", ")))
 }
 
 /// Every call gets a result, because services refuse a conversation where one is missing.
@@ -131,7 +132,8 @@ mod tests {
 
     /// What came out, and what the model saw the last time.
     fn asked(replies: Vec<Reply>) -> (Filled<Numbers, Reply>, Vec<Message>) {
-        let form = ToolDefinition { name: "note".into(), description: String::new(), input: json!({}), on_request: false };
+        let form =
+            ToolDefinition { name: "note".into(), description: String::new(), input: json!({}), on_request: false };
         let (mut replies, mut seen) = (replies.into_iter(), Vec::new());
         let ask = |messages: Arc<Vec<Message>>| {
             seen = messages.to_vec();
@@ -150,11 +152,15 @@ mod tests {
         assert_eq!((filled.form, filled.answers.len()), (Ok(Numbers { all: vec![1, 2, 3] }), 3));
         assert_eq!(seen[2], Message::user("Nothing was written down. Call note."));
         // Every call has a result, also the one that nobody asked for.
-        let [.., Message::Tool { call_id: other, .. }, Message::Tool { call_id, output, is_error: true, .. }] = &seen[..]
+        let [.., Message::Tool { call_id: other, .. }, Message::Tool { call_id, output, is_error: true, .. }] =
+            &seen[..]
         else {
             panic!("{seen:?}")
         };
-        assert!((other.as_str(), call_id.as_str()) == ("0", "1") && output.contains("The form is not right"), "{output}");
+        assert!(
+            (other.as_str(), call_id.as_str()) == ("0", "1") && output.contains("The form is not right"),
+            "{output}"
+        );
     }
 
     #[test]
@@ -162,7 +168,10 @@ mod tests {
         let part = || calls(&[("note", json!({ "all": [2] }))]);
         let (filled, seen) = asked(vec![part(), part(), part()]);
         assert_eq!(filled.form, Ok(Numbers { all: vec![2] }));
-        assert!(matches!(seen.last(), Some(Message::Tool { output, .. }) if output.contains("number 1, 3.")), "{seen:?}");
+        assert!(
+            matches!(seen.last(), Some(Message::Tool { output, .. }) if output.contains("number 1, 3.")),
+            "{seen:?}"
+        );
 
         let (filled, _) = asked(vec![says(Vec::new(), Stop::Refused)]);
         assert_eq!((filled.form, filled.answers.len()), (Err(Unfilled::Refused), 1));

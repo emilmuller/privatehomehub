@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, AnyConnected, IsFor, Loaded, Suits, ToConnect, did_not_work, failure, online,
-    words::{capital, listed, many},
+    words::{capital, listed, many, sentence},
 };
 use hub_client::{
     Error, Session,
@@ -30,7 +30,7 @@ use hub_ui::{
 
 use crate::{
     add::add,
-    look::{address, sentence, site},
+    look::{address, site},
     package::review,
 };
 

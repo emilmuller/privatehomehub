@@ -233,7 +233,7 @@ impl Wiki {
         .await?;
         // The keeper there has not seen it yet.
         sqlx::query(
-            "insert into sources (id, kind, text, quote, said_by, said_by_name, said_at, talk, message, is_chat, private,
+            "insert into sources (id, kind, text, quote, said_by, said_by_name, said_at, talk, message, said_in, private,
                                   outside)
              values ($1, 'memo', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) on conflict (id) do nothing",
         )
@@ -245,7 +245,7 @@ impl Wiki {
         .bind(memo.said_at)
         .bind(memo.talk)
         .bind(memo.message)
-        .bind(memo.is_chat)
+        .bind(memo.said_in.as_str())
         .bind(memo.private)
         .bind(memo.outside)
         .execute(&self.pool)

@@ -1,14 +1,15 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, Window, div, linear_color_stop, linear_gradient, px};
 use hub_app::{
-    About, Line, LiveAbout, Part, Reveals, Says, Section, choose_live, choose_to_reveal, chosen_to_reveal, shows_live,
-    tell_about, tells_about,
+    About, Line, LiveAbout, Part, Reveals, Says, Section, Seen, choose_live, choose_to_reveal, chosen_to_reveal,
+    shows_live, tell_about, tells_about,
 };
 use hub_colors::Hue;
 use hub_ui::{ActiveStyle, Card, Icon, Pictured, StyledText, high, logo, on_off, page, row};
 
 pub const NOTIFICATIONS: Section =
     Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(|_| Notifications).into())
+        .seen(Seen::App)
         .setting()
         .parts(&[
             Part::of("Live activities", Icon::Named("live-activities")),

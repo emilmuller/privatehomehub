@@ -87,6 +87,8 @@ pub struct Account {
     pub something_happened: Notify,
     /// Something came in that the AI handles, or it is done with something.
     pub something_arrived: Notify,
+    /// Somebody has said something, or written it for everyone at home.
+    pub somebody_spoke: Notify,
     /// What needs a task may be different now for another reason than that somebody changed their instructions.
     pub instructions_changed: Notify,
     /// Held while the tasks and the instructions that they come from are changed, see [`crate::standing`].
@@ -166,6 +168,7 @@ impl Account {
             standing: tokio::sync::Mutex::default(),
             something_happened: Notify::new(),
             something_arrived: Notify::new(),
+            somebody_spoke: Notify::new(),
             looking_around: tokio::sync::Mutex::default(),
             autonomy: RwLock::default(),
             events: broadcast::channel(1024).0,
@@ -203,6 +206,22 @@ impl Account {
             protocol::Audience::Private => Ok(self.private.clone()),
             protocol::Audience::Circle(id) => self.groups.open(id).await,
         }
+    }
+
+    /// Every database that it can write to, with who sees what is in there. The one of the family is only there once, also
+    /// for whoever works for all of them.
+    pub async fn databases(&self) -> Result<Vec<(protocol::Audience, Home)>, HomeError> {
+        use protocol::Audience;
+        let mut all = vec![(Audience::Home, self.home.home.clone())];
+        match &self.works_for {
+            WorksFor::Home => {}
+            WorksFor::Group(group) => all.push((Audience::Circle(group.id()), self.private.home.clone())),
+            WorksFor::Person { .. } | WorksFor::Chat(_) => all.push((Audience::Private, self.private.home.clone())),
+        }
+        for group in self.groups.all() {
+            all.push((Audience::Circle(group.id), self.groups.open(group.id).await?.home));
+        }
+        Ok(all)
     }
 
     /// The name of the person it works for.

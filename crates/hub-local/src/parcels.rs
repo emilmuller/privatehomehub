@@ -43,7 +43,11 @@ pub async fn fetch(
     fs::create_dir_all(&place).map_err(|error| in_words(&error))?;
     let called = name_it(coming, &place, name).map_err(|error| in_words(&error))?;
     folders.has_others(&folder);
-    Ok(if within.is_empty() { called } else { format!("{within}/{called}") })
+    let path = if within.is_empty() { called } else { format!("{within}/{called}") };
+    if folders.is_the_hub() {
+        folders.has_copy(&folder, &path);
+    }
+    Ok(path)
 }
 
 fn name_it(coming: tempfile::NamedTempFile, folder: &Path, name: &str) -> io::Result<String> {

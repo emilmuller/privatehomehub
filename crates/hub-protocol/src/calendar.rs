@@ -586,6 +586,12 @@ impl Occurrence {
             _ => vec![],
         }
     }
+
+    /// Who can see it. In a calendar for everyone at home there can be something that only one of them knows, see
+    /// [`Self::audience`]. Without the calendar it counts as private.
+    pub fn seen_by(&self, calendar: Option<&Calendar>) -> Audience {
+        self.audience.or(calendar.map(|calendar| calendar.audience)).unwrap_or(Audience::Private)
+    }
 }
 
 /// Ticks off, moves or adds something in a calendar that another part of the hub fills. That part does it, so it is one

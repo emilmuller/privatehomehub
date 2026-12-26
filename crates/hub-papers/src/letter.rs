@@ -113,10 +113,11 @@ impl Letter {
             let picture = hub_media::open(&sheet.bytes).map_err(|_| damaged())?;
             self.add_picture(picture).ok_or_else(damaged)
         } else {
-            let reading = hub_reader::read(&sheet.name, &sheet.mime, &sheet.bytes, None).map_err(|error| match error {
-                ReadError::Unknown => LetterError::Unknown(sheet.name.clone()),
-                _ => damaged(),
-            })?;
+            let reading =
+                hub_reader::read(&sheet.name, &sheet.mime, &sheet.bytes, None).map_err(|error| match error {
+                    ReadError::Unknown => LetterError::Unknown(sheet.name.clone()),
+                    _ => damaged(),
+                })?;
             reading.pages.iter().for_each(|page| self.add_text(&page.text));
             self.is_cut |= reading.is_cut;
             Ok(())

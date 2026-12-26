@@ -201,3 +201,14 @@ pub fn settings(section: Option<&'static Section>) -> Thing {
     thing.least = size(px(700.), px(480.));
     thing.rail(settings::LIST).whole()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_page_says_who_can_see_what_is_on_it() {
+        let silent: Vec<_> = sections().filter(|section| section.seen.is_none()).map(|section| section.name).collect();
+        assert!(silent.is_empty(), "Say who can see what is on these pages with `Section::seen`: {silent:?}");
+    }
+}

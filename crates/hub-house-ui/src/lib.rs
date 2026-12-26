@@ -21,7 +21,8 @@ mod tile;
 mod widget;
 
 pub use element::element;
-use hub_app::Section;
+use hub_app::{Section, Seen};
+use hub_client::protocol::Audience;
 use hub_ui::Icon;
 pub use plugins::PluginList;
 pub use state::follow_house;
@@ -29,5 +30,12 @@ pub use widget::{has_devices, widget};
 
 pub const HOUSE: Section =
     Section::new("house", "Smart home", Icon::Named("smart-home"), |window, cx| page::HousePage::of(window, cx).into())
+        .seen(Seen::By(
+            Audience::Home,
+            &[
+                (Icon::Edit, "Everyone at home can use the devices."),
+                (Icon::Shield, "Only administrators can add, change and remove plugins."),
+            ],
+        ))
         .about("Lights, heating, locks and sensors")
         .finds(page::find_everywhere);

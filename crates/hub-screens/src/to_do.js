@@ -26,6 +26,7 @@ const SOURCES = {
     conversation: { icon: "comment", from: "Messages", an: "a chat with" },
     chat: { icon: "assistant", from: "the assistant", an: "a conversation about" },
     paper: { icon: "mail-open", from: "letters", an: "a letter from" },
+    post: { icon: "posts", from: "Posts", an: "the post" },
     file: { icon: "file", from: "Files", an: "the file" },
     event: { icon: "calendar", from: "Calendar", an: "the event" },
     person: { icon: "person", from: "People", an: "the page of" },

@@ -206,7 +206,8 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
 
 /// What nobody can share with a group from the start, such as their mail.
 async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
-    let address = format!("{}@post.example", who.name.to_lowercase());
+    // Nobody else gets to know that they have this mailbox.
+    let address = format!("{word}@post.example");
     mail.add_mailbox(&address, "abcd efgh");
     let sent = Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
     mail.deliver(

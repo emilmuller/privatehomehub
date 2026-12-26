@@ -6,7 +6,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_home::Home;
 use hub_index::{Audience as Shelf, HomeSource, Key, Touch, Touched};
 use hub_protocol::{Audience, access::Saved, ai::Effects, changes::How};
 use hub_words::shortened;
@@ -84,7 +83,7 @@ async fn find(work: &Work, mut touched: Vec<Touched>) -> anyhow::Result<Vec<Save
     let account = &work.account;
     // Every step makes the conversation another one.
     touched.retain(|one| one.key.source != CONVERSATIONS);
-    let homes = databases(account).await?;
+    let homes = account.databases().await?;
     let done = hub_changes::done(&homes, work.doer.deed, &account.zone().await?).await?;
     let mut saved = Vec::with_capacity(done.len() + touched.len());
     for one in done {
@@ -162,18 +161,4 @@ fn seen_as(account: &Account, shelf: Shelf) -> Audience {
         Shelf::Own(id) if Some(id) == own => Audience::Private,
         Shelf::Own(id) => Audience::Circle(id),
     }
-}
-
-/// Every database that this account can write to, with who sees what is in there.
-async fn databases(account: &Account) -> anyhow::Result<Vec<(Audience, Home)>> {
-    let mut all = vec![(Audience::Home, account.home.home.clone())];
-    match &account.works_for {
-        WorksFor::Home => {}
-        WorksFor::Group(group) => all.push((Audience::Circle(group.id()), account.private.home.clone())),
-        WorksFor::Person { .. } | WorksFor::Chat(_) => all.push((Audience::Private, account.private.home.clone())),
-    }
-    for group in account.groups.all() {
-        all.push((Audience::Circle(group.id), account.groups.open(group.id).await?.home));
-    }
-    Ok(all)
 }

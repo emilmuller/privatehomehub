@@ -2,7 +2,10 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, px, relative, transparent_black};
+use gpui_kit::{
+    AnyElement, App, Context, Div, FontWeight, Role, SharedString, Toggled, Window, div, px, relative,
+    transparent_black,
+};
 use hub_app::{
     OtherHomes, ToShare, app_settings, audiences, faces, group_deeds, hide_shared, named_group, search_field, seen_by,
     seen_by_picture, share,
@@ -310,6 +313,9 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
         .child(more);
     div()
         .id(SharedString::from(format!("row-{id}")))
+        .role(Role::CheckBox)
+        .aria_label(calendar.details.name.clone())
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
         .group(group.clone())
         .flex()
         .items_center()

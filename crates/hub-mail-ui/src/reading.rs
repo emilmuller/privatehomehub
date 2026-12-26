@@ -900,7 +900,7 @@ impl Reading {
         });
         let about = div()
             // Below the words, which are beside the box.
-            .pl(px(35.))
+            .pl(px(32.))
             .max_w(style.metrics.measure)
             .flex()
             .flex_col()

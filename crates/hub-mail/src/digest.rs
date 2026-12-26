@@ -300,8 +300,7 @@ impl Mail {
             None => "It seemed to ask you to do something",
         };
         let purpose = Purpose { title: "Summarized an email conversation", reason: Some(reason) };
-        let (form, answered): (Form, _) =
-            self.fill_in(user, purpose, (READER, tool()), facts, |_| None).await?;
+        let (form, answered): (Form, _) = self.fill_in(user, purpose, (READER, tool()), facts, |_| None).await?;
         let by = wanted.unwrap_or_else(|| By::new(Author::Sorter).because(reason)).asked(&answered);
         store.digested(thread, &Digest::new(form, looked_at, &zone), looked_at, is_asked, &by).await?;
         Ok(())

@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{Account, Go, Reference, icon_of_kind, online};
 use hub_client::protocol::{
     Audience,
-    wiki::{NewWikiSource, WikiSource},
+    wiki::{NewWikiSource, SaidIn, WikiSource},
 };
 use hub_elements_ui::links::is_safe;
 use hub_find_ui::{Chosen, choose_source};
@@ -18,8 +18,7 @@ use uuid::Uuid;
 
 pub fn icon(source: &WikiSource) -> Icon {
     match source.kind.as_str() {
-        "memo" if source.is_chat => Icon::Comment,
-        "memo" if source.talk.is_some() => Icon::Assistant,
+        "memo" if source.talk.is_some() => icon_of_place(source.said_in),
         kind => icon_of_kind(kind),
     }
 }
@@ -43,9 +42,22 @@ pub fn ask(page: Audience, then: impl Fn(WikiSource, &mut App) + Clone + 'static
     choose_source(page, take, window, cx);
 }
 
-/// Opens what was said, for whoever can read that chat.
-pub fn said(talk: Uuid, message: Option<Uuid>, is_chat: bool, cx: &App) -> Option<Go> {
-    let (source, kind) = if is_chat { ("messages", "chat") } else { ("conversations", "conversation") };
+/// What stands for a place where somebody said something.
+pub fn icon_of_place(place: SaidIn) -> Icon {
+    match place {
+        SaidIn::Assistant => Icon::Assistant,
+        SaidIn::Chat => Icon::Comment,
+        SaidIn::Post => icon_of_kind("post"),
+    }
+}
+
+/// Opens what was said, for whoever can read that chat or post.
+pub fn said(talk: Uuid, message: Option<Uuid>, place: SaidIn, cx: &App) -> Option<Go> {
+    let (source, kind) = match place {
+        SaidIn::Assistant => ("conversations", "conversation"),
+        SaidIn::Chat => ("messages", "chat"),
+        SaidIn::Post => ("posts", "post"),
+    };
     let (source, kind) = (source.into(), kind.into());
     Reference { source, id: talk, kind, part: message, at: None, audience: Audience::Home }.way(cx)
 }
@@ -56,7 +68,7 @@ pub fn way(source: &WikiSource, cx: &App) -> Option<Go> {
         return Some(Rc::new(move |_, cx| cx.open_url(&address)));
     }
     if let Some(talk) = source.talk {
-        return said(talk, source.message, source.is_chat, cx);
+        return said(talk, source.message, source.said_in, cx);
     }
     let reference = Reference {
         source: source.part.clone()?,

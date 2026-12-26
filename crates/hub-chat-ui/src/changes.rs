@@ -321,6 +321,7 @@ impl Card {
                 .h(px(width / shape))
                 .rounded(px(9.))
                 .overflow_hidden()
+                .role(Role::Image)
                 .aria_label(name.clone())
                 .children(picture(&shot).map(|it| img(it).size_full().object_fit(ObjectFit::Contain).rounded(px(9.))))
                 .when_some(opens, |this, opens| this.role(Role::Button).cursor_pointer().on_click(opens));

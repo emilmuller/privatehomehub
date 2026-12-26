@@ -9,13 +9,14 @@ mod page;
 
 use gpui_kit::Entity;
 use gpui_kit::{App, Window};
-use hub_app::{CONNECTIONS as ID, Part, Section, keep_in};
+use hub_app::{CONNECTIONS as ID, Part, Section, Seen, keep_in};
 use hub_ui::Icon;
 
 use page::Page;
 
 pub const CONNECTIONS: Section =
     Section::new(ID, "Connections", Icon::Named("plug"), |window, cx| page(window, cx).into())
+        .seen(Seen::Each)
         .about("Accounts, services, devices and apps your hub works with")
         .setting()
         .parts(&[

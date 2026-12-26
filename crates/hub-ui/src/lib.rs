@@ -155,7 +155,7 @@ pub use frame::{
     Edge, KnownSides, Side, Toolbar, Tools, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,
     page_width, screen, screen_behind, set_corner, set_rail, set_tabs, show_window_menu, side, side_heading, side_icon,
     side_item, side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, tools_height, up_and_down,
-    window_menu_button,
+    window_menu_button, with_title_sign,
 };
 pub use glass::{
     FLOATING_SHADOW, Glass, OnGlass, Touch, capsule, clear_glass, floating_sheet, glass, is_glass, pane, paper, raised,
@@ -187,8 +187,8 @@ pub use on_photo::{OnPhoto, by_night, in_danger, in_message, main_row, on_glass,
 pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene, shade_behind};
 pub use page::{
-    CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, intro, note_width, offer, page,
-    page_column, row, row_within, section, section_with, short_row,
+    CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, heading_with, intro, note_width,
+    offer, page, page_column, row, row_within, section, section_with, short_row, signed_section,
 };
 pub use painting::Painting;
 pub use parts::{

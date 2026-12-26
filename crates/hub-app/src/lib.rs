@@ -91,14 +91,14 @@ mod who;
 mod windows;
 pub mod words;
 
-pub use access::{AccessChip, Fact, stands};
+pub use access::{AccessChip, Fact, seen_sign, stands};
 pub use ai_news::on_ai_news;
 pub use ai_sees::{AiSeesRows, AskAiSees};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use audience::{
     Circles, audiences, faces, name_of_chosen, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members,
-    seen_by_picture, seen_by_whom, things_for, who_can_see,
+    seen_by_picture, seen_by_whom, things_for, who_can_see, who_can_see_and_change,
 };
 pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
@@ -148,7 +148,7 @@ pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_not
 pub use search_field::{OpenSearch, SEARCH_ADD_ASK, search_field};
 pub use section::{
     AI_MODELS, ASSISTANT_MAY, BRING, Badges, CONNECTIONS, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
-    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
+    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Seen, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
     go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
 pub use share::{ToShare, hide_shared, share};
@@ -162,7 +162,7 @@ pub use told::Told;
 pub use undo::{
     can_restore, can_undo, did_not_work, gone, gone_and, is_anything_done, keep_clear, say_here, undo, went_wrong,
 };
-pub use visible::{ForOthers, ask_for_whom, for_whom, seen_by_option, visible_to, visible_to_others};
+pub use visible::{ForOthers, ask_for_whom, for_whom, seen_by_button, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{
     Asks, InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, close_window,

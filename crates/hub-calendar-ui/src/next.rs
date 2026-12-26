@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Window, div, px};
-use hub_app::words::capital;
+use hub_app::{seen_sign, words::capital};
 use hub_client::protocol::Person;
 use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tile, plate, region, words_below};
 use hub_views::calendar::ahead::{self, Found};
@@ -14,7 +14,7 @@ use crate::{open_event, tint::Tint};
 pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime, cx: &App) -> Tile {
     let style = cx.style();
     let is_covered = found.title != found.occurrence.title;
-    let Found { occurrence, title, color, icon, people, .. } = found;
+    let Found { occurrence, title, color, icon, people, audience } = found;
     let it = occurrence.clone();
     let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| open_event(it.clone(), window, cx);
     let when = capital(&ahead::when(&occurrence, now.timestamp(), now.time_zone(), region()));
@@ -37,7 +37,9 @@ pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime
             .gap(px(12.))
             .child(sign)
             .child(words_below(title, when, strong, cx))
-            .child(div().flex().flex_none().gap(px(3.)).children(faces)),
+            .child(div().flex().flex_none().gap(px(3.)).children(faces))
+            .child(div().flex_1())
+            .children((!is_covered).then(|| seen_sign(("next-seen", index), audience, cx))),
     )
 }
 
@@ -45,7 +47,7 @@ pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime
 pub(crate) fn short_line(index: usize, found: Found, now: &ZonedDateTime, cx: &App) -> Tile {
     let style = cx.style();
     let c = &style.colors;
-    let Found { occurrence, color, icon, .. } = found;
+    let Found { occurrence, color, icon, audience, .. } = found;
     let it = occurrence.clone();
     let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| open_event(it.clone(), window, cx);
     let when = ahead::soon(&occurrence, now, region());
@@ -60,6 +62,7 @@ pub(crate) fn short_line(index: usize, found: Found, now: &ZonedDateTime, cx: &A
             .gap(px(10.))
             .child(div().flex().flex_none().items_center().justify_center().size(px(16.)).child(front))
             .child(div().flex_1().min_w_0().truncate().text_body(&style).child(occurrence.title.clone()))
-            .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(when)),
+            .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(when))
+            .child(seen_sign(("soon-seen", index), audience, cx)),
     )
 }

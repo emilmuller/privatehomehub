@@ -76,6 +76,11 @@ pub fn who_can_see(audience: Audience, what: &str, cx: &App) -> SharedString {
     everyone(cx).who_can_see(audience, what).into()
 }
 
+/// The same for what those who see it can change as well.
+pub fn who_can_see_and_change(audience: Audience, what: &str, cx: &App) -> SharedString {
+    everyone(cx).who_can_see_and_change(audience, what).into()
+}
+
 /// What a page is called that has `things` for them: “Files for Parents”, “Files for you and Kari”.
 pub fn things_for(audience: Audience, things: &str, cx: &App) -> SharedString {
     everyone(cx).things_for(audience, things).into()

@@ -1,5 +1,6 @@
 //! How connectors and what they can do are put into words, wherever they appear.
 
+use hub_app::words::sentence;
 use hub_client::protocol::connectors::{Connector, ConnectorPlace, ConnectorState, ConnectorTool, Does, Offer, Right};
 use hub_ui::Picked;
 
@@ -70,15 +71,6 @@ pub fn state(connector: &Connector) -> String {
     }
 }
 
-/// What a server or the hub said, as a sentence of its own.
-pub fn sentence(words: &str) -> String {
-    let words = words.trim();
-    let mut letters = words.chars();
-    let first = letters.next().map(|first| first.to_uppercase().collect::<String>()).unwrap_or_default();
-    let end = if words.ends_with(['.', '!', '?', '…']) { "" } else { "." };
-    format!("{first}{}{end}", letters.as_str())
-}
-
 pub fn tools(count: usize) -> String {
     match count {
         0 => "no tools".into(),
@@ -102,13 +94,6 @@ pub fn common_right(tools: &[&ConnectorTool]) -> Option<Right> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn makes_sentences() {
-        assert_eq!(sentence("the server can't be reached"), "The server can't be reached.");
-        assert_eq!(sentence("Your sign-in expired."), "Your sign-in expired.");
-        assert_eq!(sentence(""), ".");
-    }
 
     #[test]
     fn finds_the_host() {

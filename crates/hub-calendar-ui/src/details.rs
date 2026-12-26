@@ -335,7 +335,7 @@ impl Details {
                     let from = format!("Shared by {}", OtherHomes::name(*home, cx));
                     div().text_caption(&style).child(from).into_any_element()
                 }
-                _ => AccessChip::new("event-access", which, o.audience.unwrap_or(calendar.audience)).into_any_element(),
+                _ => AccessChip::new("event-access", which, o.seen_by(Some(calendar))).into_any_element(),
             };
             let content = div()
                 .flex()

@@ -6,7 +6,7 @@ mod row;
 mod table;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, EventEmitter, Window, div, px};
+use gpui_kit::{AnyElement, Context, EventEmitter, Role, Window, div, px};
 use hub_app::{Loaded, audiences, seen_by, words::many};
 use hub_client::protocol::tables::TableCard;
 use hub_ui::{
@@ -47,6 +47,7 @@ impl AllTables {
         let about = Some(card.about.clone()).filter(|about| !about.is_empty());
         div()
             .id(card.name.clone())
+            .role(Role::Button)
             .aria_label(card.title.clone())
             .flex()
             .items_center()

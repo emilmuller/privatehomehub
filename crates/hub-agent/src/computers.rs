@@ -234,7 +234,12 @@ impl Account {
     }
 
     /// Takes the result of a call that a computer had to do.
-    pub async fn computer_result(self: &Arc<Self>, device: Uuid, id: Uuid, result: ComputerResult) -> Result<(), ApiError> {
+    pub async fn computer_result(
+        self: &Arc<Self>,
+        device: Uuid,
+        id: Uuid,
+        result: ComputerResult,
+    ) -> Result<(), ApiError> {
         if self.came_late(device, id, &result).await.map_err(ApiError::internal)? {
             return Ok(());
         }

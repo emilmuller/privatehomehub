@@ -12,11 +12,10 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, failure, online, seen_by_icon, show as show_thing, words::short_time};
+use hub_app::{Account, failure, online, seen_sign, show as show_thing, words::short_time};
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience,
         ai::{Conversation, ConversationChange, ConversationKind, ConversationState},
         projects::Project,
         search::{Find, Found},
@@ -400,8 +399,7 @@ impl Page {
                 this.project_menu(id, event.position(), window, cx);
             },
         ));
-        let whose = (project.audience != Audience::Private)
-            .then(|| seen_by_icon(project.audience).size(px(12.)).flex_none().text_color(c.text_tertiary));
+        let whose = seen_sign(("project-seen", number), project.audience, cx);
         let dropped = c.selected;
         let head = div()
             .id(("project", number))
@@ -437,7 +435,7 @@ impl Page {
             .child(fold)
             .child(project::sign(project, px(18.)))
             .child(div().min_w_0().truncate().text_body(&style).child(project.name.clone()))
-            .children(whose)
+            .child(whose)
             .child(div().flex_1())
             .child(Nearby::new(("project-tools", number), group).instead_of(mark).child(begin).child(more));
         let all = self.list.shows_all_of.contains(&id);

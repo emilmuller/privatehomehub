@@ -28,6 +28,7 @@ use hub_ui::{
 use jiff::Timestamp;
 use std::{
     collections::HashSet,
+    rc::Rc,
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -45,6 +46,9 @@ const SPACE: (Pixels, Pixels) = (px(10.), px(8.));
 /// This many comments stand under a post, and the earlier ones behind a click.
 const SHOWN: usize = 3;
 
+/// Draws what belongs to the comment with this id.
+type Below = Rc<dyn Fn(Uuid, &App) -> Vec<AnyElement>>;
+
 pub struct Conversation {
     about: Option<Topic>,
     /// What the hub said last.
@@ -58,6 +62,8 @@ pub struct Conversation {
     earlier: HashSet<Uuid>,
     entry: Entity<TextareaState>,
     writings: Writings,
+    /// What stands below a comment, see [`Conversation::with_below`].
+    below: Option<Below>,
     /// Made when somebody wants one, because there is a conversation under every post.
     emoji: Option<(Entity<EmojiPicker>, Subscription)>,
     /// Counts how often somebody gave a heart here, which makes it beat.
@@ -91,6 +97,7 @@ impl Conversation {
             earlier: HashSet::new(),
             entry,
             writings: Writings::small(),
+            below: None,
             emoji: None,
             beats: 0,
             trouble: None,
@@ -110,6 +117,12 @@ impl Conversation {
     /// Shows every comment from the start.
     pub fn whole(mut self) -> Self {
         self.is_whole = true;
+        self
+    }
+
+    /// For a page that knows more about a comment, such as what the wiki remembers of it. It says when that changes.
+    pub fn with_below(mut self, draw: impl Fn(Uuid, &App) -> Vec<AnyElement> + 'static) -> Self {
+        self.below = Some(Rc::new(draw));
         self
     }
 
@@ -336,6 +349,10 @@ impl Conversation {
             None => when,
         };
         let words = self.writings.draw(id.as_u64_pair().1, text, cx);
+        let below = self.below.as_ref().map(|draw| {
+            let lines = draw(id, cx).into_iter().map(|line| div().pt(px(6.)).child(line));
+            smooth("below").children(lines)
+        });
         div()
             .id(id)
             .group("comment")
@@ -356,7 +373,8 @@ impl Conversation {
                             .child(div().text_strong(&style).child(author.name.clone()))
                             .child(div().text_caption(&style).child(capital(&when))),
                     )
-                    .child(words),
+                    .child(words)
+                    .children(below),
             )
             .when(*removable, |this| {
                 let delete = Button::icon_only("delete", Icon::Delete, "Delete")

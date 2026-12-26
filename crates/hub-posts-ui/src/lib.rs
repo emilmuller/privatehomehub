@@ -5,6 +5,7 @@
 //!   about when they are removed, and [`history`] about those that were.
 //! - [`outbox`] brings a new post to the hub, with photos that are still on this computer. It is a card from the first
 //!   moment.
+//! - [`outcomes`] knows what the hub made of them by itself, which stands below their words.
 //! - [`alone`] shows one post in a window of its own, and [`news`] tells about new ones.
 
 mod alone;
@@ -19,12 +20,13 @@ mod news;
 mod note;
 mod notes;
 mod outbox;
+mod outcomes;
 mod wall;
 mod widget;
 
 use std::rc::Rc;
 
-use hub_app::{Create, Section};
+use hub_app::{Create, Section, Seen};
 use hub_client::protocol::{POSTS as CHANGED, TALK, homes::HOMES};
 use hub_ui::Icon;
 
@@ -38,6 +40,7 @@ const SIGN: Icon = Icon::Named("posts");
 const TOPICS: &[&str] = &[CHANGED, TALK, HOMES];
 
 pub const POSTS: Section = Section::new("posts", "Posts", SIGN, |window, cx| feed::Feed::of(window, cx).into())
+    .seen(Seen::Each)
     .about("Notes for your home, and news from family and friends")
     .size(820., 900.)
     .starts(|cx| {

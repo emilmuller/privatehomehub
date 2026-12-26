@@ -40,7 +40,7 @@ impl Posts {
         .bind(NO_GROUPS)
         .fetch_all(&self.0.pool)
         .await?;
-        Ok(Wall { notes: self.show(me, rows, looked).await?, has_assistant: (self.0.has_ai)() })
+        Ok(Wall { notes: self.show(me, rows, looked).await?, has_assistant: (self.0.is_read)() })
     }
 
     /// Those that were on the wall in the last weeks, the last one first.
@@ -59,7 +59,7 @@ impl Posts {
 
     fn end(&self, stays: NoteStays) -> Result<End> {
         Ok(match stays {
-            NoteStays::Automatically if (self.0.has_ai)() => (None, "undecided"),
+            NoteStays::Automatically if (self.0.is_read)() => (None, "undecided"),
             NoteStays::Automatically | NoteStays::UntilRemoved => (None, "person"),
             NoteStays::Until(until) if until <= Timestamp::now() => {
                 return Err(PostsError::BadRequest("Choose a time in the future".into()));
