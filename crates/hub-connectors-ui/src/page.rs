@@ -156,7 +156,7 @@ impl Render for Page {
             .child(smooth("trouble").in_gap(px(26.)).children(trouble))
             .child(smooth("list").in_gap(px(26.)).children(list))
             .child(self.finder.clone());
-        let words = "Connectors let your assistant use other services, such as GitHub or Notion. Any service with an MCP \
+        let words = "Connectors let your assistant use other services, such as Notion or Todoist. Any service with an MCP \
                      server works.";
         page("connectors", "Connectors", words, body, cx)
     }
