@@ -1,47 +1,78 @@
 //! Groups at home, as far as whoever the AI works for is in them.
 //!
 //! A group is a [`Circle`]: some of the people at home, who share things that the others do not know of. The AI of a
-//! person gets to what is in theirs and hears of no other. A chat has none, because anyone may come into it, and neither
+//! person gets to what is in theirs and hears of no other. In the chat of a group it gets to what that group has, for as
+//! long as nobody is there who is not in the group. Other chats have none, because anyone may come into them, and neither
 //! has the household, because everyone sees what the AI does for it.
 //!
 //! The wiki of a [`Group`] has a keeper of its own, for whom there is nothing but this group and the home.
+
+use std::sync::Arc;
 
 use hub_home::{Circles, Home, HomeError, PrivateHomes};
 use hub_protocol::{Audience, Circle, Person};
 use uuid::Uuid;
 
-use crate::account::{Space, WorksFor};
+use crate::{
+    account::{Space, WorksFor},
+    chat::Chat,
+};
 
 /// The only way of the harness to what belongs to a group.
 pub struct Groups {
-    person: Option<Uuid>,
+    whose: Whose,
     home: Home,
     private_homes: PrivateHomes,
 }
 
+/// Whose groups are within reach.
+enum Whose {
+    Person(Uuid),
+    /// At most the one that the chat belongs to.
+    Chat(Arc<Chat>),
+    Nobody,
+}
+
 impl Groups {
     pub fn new(works_for: &WorksFor, home: Home, private_homes: PrivateHomes) -> Self {
-        let person = match works_for {
-            WorksFor::Person { person, .. } => Some(*person),
-            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
+        let whose = match works_for {
+            WorksFor::Person { person, .. } => Whose::Person(*person),
+            WorksFor::Chat(chat) => Whose::Chat(chat.clone()),
+            WorksFor::Home | WorksFor::Group(_) => Whose::Nobody,
         };
-        Self { person, home, private_homes }
+        Self { whose, home, private_homes }
     }
 
     /// Those that they are in at this moment.
     pub fn all(&self) -> Vec<Circle> {
-        self.person.map(|person| self.private_homes.circles().of(person)).unwrap_or_default()
+        match &self.whose {
+            Whose::Person(person) => self.private_homes.circles().of(*person),
+            Whose::Chat(chat) => self.of_chat(chat).into_iter().collect(),
+            Whose::Nobody => Vec::new(),
+        }
     }
 
     /// `None` as well if they are not in it, or not any more.
     pub fn get(&self, id: Uuid) -> Option<Circle> {
-        self.private_homes.circles().for_person(id, self.person?)
+        match &self.whose {
+            Whose::Person(person) => self.private_homes.circles().for_person(id, *person),
+            Whose::Chat(_) | Whose::Nobody => self.all().into_iter().find(|group| group.id == id),
+        }
     }
 
-    /// The group without a name that has exactly these people and themselves in it.
+    /// The group whose chat it is. Somebody can be in the chat a little longer than in the group, and until they are gone
+    /// from both, the AI must not tell anything there that only the group knows.
+    fn of_chat(&self, chat: &Chat) -> Option<Circle> {
+        let group = self.private_homes.circles().get(chat.group()?)?;
+        let is_in = |person: Option<Uuid>| person.is_some_and(|person| group.people.contains(&person));
+        chat.people().into_iter().all(is_in).then_some(group)
+    }
+
+    /// The group without a name that has exactly these people and the person in it.
     pub fn of_exactly(&self, others: &[Uuid]) -> Option<Circle> {
+        let Whose::Person(me) = self.whose else { return None };
         let is_it = |circle: &Circle| {
-            let is_in = |id: &Uuid| others.contains(id) || Some(*id) == self.person;
+            let is_in = |id: &Uuid| others.contains(id) || *id == me;
             circle.name.is_none()
                 && circle.people.iter().all(is_in)
                 && others.iter().all(|id| circle.people.contains(id))
@@ -51,7 +82,7 @@ impl Groups {
 
     /// The same, and makes it if it is not there yet.
     pub async fn with(&self, others: &[Uuid]) -> Result<Circle, HomeError> {
-        let person = self.person.ok_or(HomeError::NoSuchCircle)?;
+        let Whose::Person(person) = self.whose else { return Err(HomeError::NoSuchCircle) };
         self.private_homes.circles().with(person, others.iter().copied()).await
     }
 
@@ -64,7 +95,11 @@ impl Groups {
     pub async fn names(&self) -> Result<Names, HomeError> {
         let groups = self.all();
         let home = if groups.is_empty() { Vec::new() } else { self.home.people().await? };
-        Ok(Names(groups.into_iter().map(|circle| Named::new(circle, &home, self.person)).collect()))
+        let me = match self.whose {
+            Whose::Person(person) => Some(person),
+            Whose::Chat(_) | Whose::Nobody => None,
+        };
+        Ok(Names(groups.into_iter().map(|circle| Named::new(circle, &home, me)).collect()))
     }
 }
 

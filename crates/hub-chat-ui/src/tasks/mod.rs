@@ -317,7 +317,7 @@ impl Tasks {
         let add = Button::new("add-task", "Add")
             .primary()
             .busy(self.is_adding)
-            .disabled(is_empty || self.is_adding)
+            .needs(is_empty.then_some("Describe the task"))
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
         let field = Textarea::new(&text)
             .appearance(false)
@@ -492,7 +492,7 @@ impl Tasks {
                 vec![
                     Button::new(("save", number), "Save")
                         .primary()
-                        .disabled(is_empty)
+                        .needs(is_empty.then_some("Describe the task"))
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     Button::cancel(("cancel", number)).on_click(cx.listener(|this, _, _, cx| {
                         this.editing = None;

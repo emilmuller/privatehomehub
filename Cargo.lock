@@ -8364,6 +8364,7 @@ dependencies = [
  "hub-reader",
  "hub-search",
  "hub-sites",
+ "hub-to-dos",
  "hub-web",
  "hub-wiki",
  "image",
@@ -8543,6 +8544,7 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-elements-ui",
+ "hub-emoji",
  "hub-files-ui",
  "hub-map-ui",
  "hub-position",
@@ -8971,6 +8973,7 @@ name = "hub-release"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "axum",
  "bytes",
  "data-encoding",
  "futures",
@@ -9191,6 +9194,7 @@ dependencies = [
  "hub-stamp",
  "hub-sync",
  "hub-tls",
+ "hub-to-dos",
  "hub-updates",
  "hub-vault",
  "hub-weather",
@@ -9455,6 +9459,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-to-dos"
+version = "0.1.0"
+dependencies = [
+ "hub-home",
+ "hub-live",
+ "hub-protocol",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "hub-ui"
 version = "0.1.0"
 dependencies = [
@@ -9656,6 +9677,7 @@ dependencies = [
  "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "markdown",
  "serde",
  "serde_json",
  "sqlx",

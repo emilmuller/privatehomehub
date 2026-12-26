@@ -7,16 +7,17 @@ use std::{
 };
 
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, FocusHandle, KeyBinding, Pixels, Point, SharedString,
     Stateful, Subscription, Task, Window, actions, div, px,
 };
-use hub_app::{Account, InTab, Loaded, audiences, can_undo, faces, failure, keep_in, online, seen_by, seen_by_icon};
+use hub_app::{Account, InTab, audiences, can_undo, faces, failure, keep_in, online, seen_by, seen_by_icon};
 use hub_client::protocol::{
     Audience,
     search::{Find, Found},
-    wiki::{SaveWikiPage, WikiCard, WikiPage},
+    wiki::{WikiCard, WikiPage},
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Branch, Button, Edge, Field, Icon, JustClosed, ListKey, ListKeys, Notice, OnGlass,
@@ -27,14 +28,16 @@ use uuid::Uuid;
 
 use crate::{
     LIST, WIKI,
-    change::{unchanged, undo},
-    deeds::{deeds, folder_deeds, remove, rename, rename_folder, thing},
+    deeds::{deeds, folder_deeds, move_to, remove, rename, rename_folder, thing, undo_all},
     editor::{Editor, EditorEvent, NEW_PAGE},
+    instructions::AllInstructions,
     memories::Memories,
     overview::Overview,
-    reading::{Leads, Reading},
+    reading::Leads,
     sign::sign,
+    subject::{Pages, Subject},
     tree::{Row, fits, folders, rows},
+    whole::Whole,
 };
 
 actions!(wiki, [FindInWiki]);
@@ -49,6 +52,7 @@ pub enum Here {
     Overview,
     /// All of them, or one among them.
     Memories(Option<(Audience, Uuid)>),
+    Instructions,
     Page(Audience, Uuid),
 }
 
@@ -57,6 +61,7 @@ impl Here {
     pub fn key(self) -> SharedString {
         match self {
             Self::Overview => WIKI.id.into(),
+            Self::Instructions => format!("{}:instructions", WIKI.id).into(),
             Self::Memories(None) => format!("{}:memories", WIKI.id).into(),
             Self::Memories(Some((of, id))) => format!("{}:memory/{of}/{id}", WIKI.id).into(),
             Self::Page(of, id) => format!("{}:page/{of}/{id}", WIKI.id).into(),
@@ -68,6 +73,7 @@ impl Here {
         let (kind, of, id) = (parts.next()?, parts.next(), parts.next());
         let here = || Some((of?.parse().ok()?, id?.parse().ok()?));
         match kind {
+            "instructions" => Some(Self::Instructions),
             "memories" => Some(Self::Memories(None)),
             "memory" => here().map(|here| Self::Memories(Some(here))),
             "page" => here().map(|(of, id)| Self::Page(of, id)),
@@ -90,12 +96,13 @@ type Lines = Vec<(Line, SharedString)>;
 enum Shown {
     Overview(Entity<Overview>),
     Memories(Entity<Memories>),
-    Reading(Entity<Reading>),
+    Instructions(Entity<AllInstructions>),
+    Page(Entity<Whole>),
     Editor(Entity<Editor>),
 }
 
 pub struct WikiPages {
-    cards: Loaded<Vec<WikiCard>>,
+    pages: Entity<Pages>,
     here: Here,
     shown: Shown,
     _hears: Option<Subscription>,
@@ -117,7 +124,14 @@ pub struct WikiPages {
 
 /// A page that somebody drags to another folder.
 #[derive(Clone)]
-struct DraggedPage(WikiCard);
+struct DraggedPage(Subject);
+
+impl DraggedPage {
+    /// The folders of a page are those of whoever can see most of it.
+    fn is_of(&self, of: Audience) -> bool {
+        self.0.main().of == of
+    }
+}
 
 struct Held {
     name: SharedString,
@@ -159,7 +173,8 @@ impl WikiPages {
     fn new(here: Here, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let find = if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" };
         cx.bind_keys([KeyBinding::new(find, FindInWiki, Some("Wiki"))]);
-        Loaded::follow(cx, &["wiki"], |this: &mut Self| &mut this.cards, |session| async move { session.wiki().await });
+        let pages = cx.new(Pages::new);
+        cx.observe(&pages, |_, _, cx| cx.notify()).detach();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search the wiki"));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -168,9 +183,9 @@ impl WikiPages {
         })
         .detach();
         let mut this = Self {
-            cards: Loaded::Loading,
             here,
-            shown: Shown::Overview(cx.new(Overview::new)),
+            shown: Shown::Overview(cx.new(|cx| Overview::new(&pages, cx))),
+            pages,
             _hears: None,
             search,
             found: None,
@@ -188,8 +203,8 @@ impl WikiPages {
         this
     }
 
-    fn card(&self, of: Audience, id: Uuid) -> Option<&WikiCard> {
-        self.cards.ready()?.iter().find(|card| card.of == of && card.id == id)
+    fn subject<'a>(&self, of: Audience, id: Uuid, cx: &'a App) -> Option<&'a Subject> {
+        self.pages.read(cx).subject(of, id)
     }
 
     pub fn go(&mut self, here: Here, window: &mut Window, cx: &mut Context<Self>) {
@@ -222,13 +237,21 @@ impl WikiPages {
     }
 
     fn show(&mut self, here: Here, window: &mut Window, cx: &mut Context<Self>) {
+        if let (Here::Page(of, id), Shown::Page(shown)) = (here, &self.shown)
+            && shown.read(cx).has(of, id, cx)
+        {
+            // It is another part of the page that is there.
+            shown.update(cx, |shown, cx| shown.seek(id, cx));
+            self.here = here;
+            return cx.notify();
+        }
         self.here = here;
         self.folder = None;
         self.trouble = None;
         self.keys.reveal();
         match here {
             Here::Overview => {
-                let overview = cx.new(Overview::new);
+                let overview = cx.new(|cx| Overview::new(&self.pages, cx));
                 self._hears = Some(cx.subscribe_in(&overview, window, Self::led));
                 self.shown = Shown::Overview(overview);
             }
@@ -236,10 +259,15 @@ impl WikiPages {
                 self._hears = None;
                 self.shown = Shown::Memories(cx.new(|cx| Memories::new(one, window, cx)));
             }
+            Here::Instructions => {
+                let instructions = cx.new(|cx| AllInstructions::new(&self.pages, cx));
+                self._hears = Some(cx.subscribe_in(&instructions, window, Self::led));
+                self.shown = Shown::Instructions(instructions);
+            }
             Here::Page(of, id) => {
-                let reading = cx.new(|cx| Reading::new(of, id, cx));
-                self._hears = Some(cx.subscribe_in(&reading, window, Self::led));
-                self.shown = Shown::Reading(reading);
+                let page = cx.new(|cx| Whole::new(of, id, &self.pages, cx));
+                self._hears = Some(cx.subscribe_in(&page, window, Self::led));
+                self.shown = Shown::Page(page);
             }
         }
         // Whoever goes through the list with the arrow keys is not done with it.
@@ -260,7 +288,10 @@ impl WikiPages {
             _ if self.is_making(cx) => NEW_PAGE.into(),
             Here::Overview => WIKI.name.into(),
             Here::Memories(_) => "Memories".into(),
-            Here::Page(of, id) => self.card(of, id).map_or(WIKI.name.into(), |card| card.name.clone().into()),
+            Here::Instructions => "Instructions".into(),
+            Here::Page(of, id) => {
+                self.subject(of, id, cx).map_or(WIKI.name.into(), |subject| subject.main().name.clone().into())
+            }
         };
         let now = (self.here.key(), title);
         if self.told.as_ref() != Some(&now) {
@@ -295,11 +326,12 @@ impl WikiPages {
     fn write(&mut self, page: Option<Arc<WikiPage>>, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         // A new page is most likely about something close to what somebody looks at.
         let beside = self.folder.clone().or_else(|| match self.here {
-            Here::Page(of, id) => self.card(of, id).map(|card| (of, card.folder.clone())),
+            Here::Page(of, id) => self.subject(of, id, cx).map(|subject| (of, subject.main().folder.clone())),
             _ => None,
         });
-        let cards = self.cards.ready().map_or(&[][..], |cards| cards);
-        let of_each = audiences(cx).into_iter().map(|of| (of, folders(cards.iter().filter(|card| card.of == of))));
+        let subjects = self.pages.read(cx).subjects();
+        let in_each = |of| folders(subjects.iter().filter(|subject| subject.parts().any(|card| card.of == of)));
+        let of_each = audiences(cx).into_iter().map(|of| (of, in_each(of)));
         let folders: HashMap<Audience, Vec<String>> = of_each.collect();
         let (of, folder) = beside.unwrap_or((Audience::Private, String::new()));
         let editor = cx.new(|cx| match page {
@@ -340,33 +372,24 @@ impl WikiPages {
     }
 
     /// Puts a page into another folder.
-    fn move_page(&mut self, card: &WikiCard, folder: String, cx: &mut Context<Self>) {
-        if card.folder == folder {
+    fn move_page(&mut self, subject: &Subject, folder: String, cx: &mut Context<Self>) {
+        if subject.parts().all(|card| card.folder == folder) {
             return;
         }
-        if let Loaded::Ready(cards) = &mut self.cards
-            && let Some(card) = cards.iter_mut().find(|other| other.id == card.id)
-        {
-            card.folder.clone_from(&folder);
-        }
-        let (session, of, id) = (Account::session(cx), card.of, card.id);
-        let answer = online(cx, async move {
-            let before = unchanged(&session.wiki_page(of, id).await?);
-            let after = session.save_wiki_page(&SaveWikiPage { folder, ..before.clone() }).await?;
-            Ok::<_, hub_client::Error>((before, unchanged(&after.page)))
-        });
+        let ids = subject.parts().map(|card| card.id).collect();
+        self.pages.update(cx, |pages, cx| pages.move_to(&folder, &ids, cx));
+        let answer = online(cx, move_to(subject.clone(), folder, Account::session(cx)));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 match answer {
-                    Ok((before, after)) => can_undo(move |session| undo(session, before, after), cx),
+                    Ok(changed) => can_undo(move |session| undo_all(session, changed), cx),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
             });
         })
         .detach();
-        cx.notify();
     }
 
     fn list(&self, window: &Window, cx: &mut Context<Self>) -> Side {
@@ -376,7 +399,7 @@ impl WikiPages {
         let mut lines = Lines::new();
         let content =
             if words.is_empty() { self.everything(&mut lines, cx) } else { self.results(&words, &mut lines, cx) };
-        let at = self.selected();
+        let at = self.selected(cx);
         let on_key = || {
             let on_key = cx.listener(Self::on_key);
             move |key: ListKey<Line>, window: &mut Window, cx: &mut App| on_key(&key, window, cx)
@@ -416,17 +439,27 @@ impl WikiPages {
     }
 
     /// The selected row. A page that somebody writes has none yet.
-    fn selected(&self) -> Option<Line> {
+    fn selected(&self, cx: &App) -> Option<Line> {
         if let Some((of, path)) = &self.folder {
             return Some(Line::Folder(*of, path.clone()));
         }
-        let here = if matches!(self.here, Here::Memories(_)) { Here::Memories(None) } else { self.here };
+        let here = match self.here {
+            Here::Memories(_) => Here::Memories(None),
+            // The list has every page once, whichever of its parts somebody came for.
+            Here::Page(of, id) => {
+                self.subject(of, id, cx).map_or(self.here, |subject| match subject.is_instructions() {
+                    true => Here::Instructions,
+                    false => first(subject),
+                })
+            }
+            here => here,
+        };
         (!matches!(self.shown, Shown::Editor(_))).then_some(Line::To(here))
     }
 
     fn on_key(&mut self, key: &ListKey<Line>, window: &mut Window, cx: &mut Context<Self>) {
-        let card = |here: &Here| match here {
-            Here::Page(of, id) => self.card(*of, *id).cloned(),
+        let subject = |here: &Here| match here {
+            Here::Page(of, id) => self.subject(*of, *id, cx).cloned(),
             _ => None,
         };
         match key {
@@ -435,20 +468,22 @@ impl WikiPages {
                 self.folder = Some((*of, path.clone()));
                 cx.notify();
             }
-            ListKey::Open(Line::To(here)) => match card(here) {
-                Some(card) => hub_app::open_window(thing(&card), cx),
+            ListKey::Open(Line::To(here)) => match subject(here) {
+                Some(subject) => hub_app::open_window(thing(subject.main()), cx),
                 None => window.focus_next(cx),
             },
             ListKey::Open(Line::Folder(of, path)) => self.fold(*of, path, None, cx),
             ListKey::Rename(Line::To(here)) => {
-                if let Some(card) = card(here) {
-                    rename(&card, window, cx);
+                if let Some(subject) = subject(here) {
+                    rename(&subject, window, cx);
                 }
             }
-            ListKey::Rename(Line::Folder(of, path)) => rename_folder(path, self.inside(*of, path), window, cx),
+            ListKey::Rename(Line::Folder(of, path)) => {
+                rename_folder(path, self.inside(*of, path, true, cx), window, cx)
+            }
             ListKey::Delete(Line::To(here)) => {
-                if let Some(card) = card(here) {
-                    remove(&card, cx);
+                if let Some(subject) = subject(here) {
+                    remove(&subject, cx);
                 }
             }
             ListKey::Unfold(Line::Folder(of, path)) => self.fold(*of, path, Some(false), cx),
@@ -459,9 +494,9 @@ impl WikiPages {
             ListKey::Fold(line) => {
                 let above = match line {
                     Line::Folder(of, path) => path.rsplit_once('/').map(|(above, _)| (*of, above.to_owned())),
-                    Line::To(here) => {
-                        card(here).filter(|card| !card.folder.is_empty()).map(|card| (card.of, card.folder))
-                    }
+                    Line::To(here) => subject(here)
+                        .map(|subject| (subject.main().of, subject.main().folder.clone()))
+                        .filter(|(_, folder)| !folder.is_empty()),
                 };
                 if let Some(above) = above {
                     self.folder = Some(above);
@@ -490,7 +525,7 @@ impl WikiPages {
     }
 
     fn everything(&self, lines: &mut Lines, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let at = self.selected();
+        let at = self.selected(cx);
         let mut place = |id: &'static str, icon, name: &'static str, here: Here, cx: &mut Context<Self>| {
             let line = Line::To(here);
             let is_here = at.as_ref() == Some(&line);
@@ -503,10 +538,12 @@ impl WikiPages {
         let mut all = vec![
             place("overview", Icon::Home, "Overview", Here::Overview, cx),
             place("memories", Icon::Notes, "Memories", Here::Memories(None), cx),
+            place("instructions", Icon::Named("checklist"), "Instructions", Here::Instructions, cx),
         ];
-        let cards = self.cards.ready().map_or(&[][..], |cards| cards);
+        let subjects = self.pages.read(cx).subjects();
         for of in audiences(cx) {
-            let mut own = cards.iter().filter(|card| card.of == of).peekable();
+            let mut own =
+                subjects.iter().filter(|subject| subject.main().of == of && !subject.is_instructions()).peekable();
             if own.peek().is_none() {
                 continue;
             }
@@ -532,10 +569,10 @@ impl WikiPages {
                     let line = line.when(hidden > 0, |line| line.child(badge(hidden, &cx.style()))).into_any_element();
                     Branch { key: id.into(), line, depth, opens: Some(is_open) }
                 }
-                Row::Page { card, depth } => {
-                    named(depth, Line::To(Here::Page(card.of, card.id)), &card.name);
-                    let line = self.line(card, depth, None, cx);
-                    Branch { key: card.id.into(), line, depth, opens: None }
+                Row::Page { subject, depth } => {
+                    named(depth, Line::To(first(subject)), &subject.main().name);
+                    let line = self.line(subject, depth, None, cx);
+                    Branch { key: subject.main().id.into(), line, depth, opens: None }
                 }
             });
             all.push(branches(SharedString::from(format!("pages-{of}")), px(1.), rows).into_any_element());
@@ -551,12 +588,12 @@ impl WikiPages {
             .rounded(px(7.))
             .drag_over::<DraggedPage>(
                 move |this, dragged, _, _| {
-                    if dragged.0.of == of { this.bg(c.selected) } else { this }
+                    if dragged.is_of(of) { this.bg(c.selected) } else { this }
                 },
             )
-            .on_drop(cx.listener(move |this, DraggedPage(card): &DraggedPage, _, cx| {
-                if card.of == of {
-                    this.move_page(card, String::new(), cx);
+            .on_drop(cx.listener(move |this, dragged: &DraggedPage, _, cx| {
+                if dragged.is_of(of) {
+                    this.move_page(&dragged.0, String::new(), cx);
                 }
             }))
             .child(
@@ -587,17 +624,17 @@ impl WikiPages {
         self.keys
             .item_with(format!("{of}-{path}"), arrow, name, None, is_here, cx)
             .pl(px(DEEPER * depth as f32 + 10.))
-            .drag_over::<DraggedPage>(move |this, dragged, _, _| match dragged.0.of == of {
+            .drag_over::<DraggedPage>(move |this, dragged, _, _| match dragged.is_of(of) {
                 true => this.bg(c.selected).text_color(c.accent_text),
                 false => this,
             })
-            .on_drop(cx.listener(move |this, DraggedPage(card): &DraggedPage, _, cx| {
-                if card.of == of {
-                    this.move_page(card, path.clone(), cx);
+            .on_drop(cx.listener(move |this, dragged: &DraggedPage, _, cx| {
+                if dragged.is_of(of) {
+                    this.move_page(&dragged.0, path.clone(), cx);
                 }
             }))
             .right_click_menu(move |_, cx| {
-                let inside = page.upgrade().map_or_else(Vec::new, |page| page.read(cx).inside(of, &shared));
+                let inside = page.upgrade().map_or_else(Vec::new, |page| page.read(cx).inside(of, &shared, false, cx));
                 let (page, folder) = (page.clone(), (of, shared.clone()));
                 let new_page = move |window: &mut Window, cx: &mut App| {
                     let _ = page.update(cx, |page, cx| page.new_page_in(folder.clone(), window, cx));
@@ -611,13 +648,23 @@ impl WikiPages {
     }
 
     /// `text` is what fits the words that somebody looks for.
-    fn line(&self, card: &WikiCard, depth: usize, text: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+    fn line(&self, subject: &Subject, depth: usize, text: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let here = Here::Page(card.of, card.id);
-        let is_here = self.selected() == Some(Line::To(here));
-        let (held, menu_of, opens) = (card.clone(), card.clone(), card.clone());
+        let card = subject.main();
+        let here = first(subject);
+        let is_here = self.selected(cx) == Some(Line::To(here));
+        let (held, menu_of, opens) = (subject.clone(), subject.clone(), card.clone());
+        // In the list, the pages stand below a heading that says who can see them.
         let is_result = text.is_some();
+        let seen_by_few = subject.others().first().map(|part| {
+            let hint: SharedString = format!("Includes a part visible to: {}", seen_by(part.of, cx)).into();
+            div()
+                .id("other-part")
+                .flex_none()
+                .child(seen_by_icon(part.of).size(px(12.)).text_color(c.text_tertiary))
+                .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+        });
         div()
             .id(card.id)
             .aria_label(card.name.clone())
@@ -628,15 +675,15 @@ impl WikiPages {
             .min_h(px(30.))
             .pl(px(DEEPER * depth as f32 + 10.))
             .pr(px(10.))
-            .when(text.is_some(), |this| this.py(px(5.)))
+            .when(is_result, |this| this.py(px(5.)))
             .map(|this| self.keys.row(this, is_here, cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
                 2 => hub_app::open_window(thing(&opens), cx),
                 _ => this.go(here, window, cx),
             }))
             .right_click_menu(move |_, _| deeds(&menu_of))
-            .on_drag(DraggedPage(held), |DraggedPage(card), at, _, cx| {
-                cx.new(|_| Held { name: card.name.clone().into(), at })
+            .on_drag(DraggedPage(held), |DraggedPage(subject), at, _, cx| {
+                cx.new(|_| Held { name: subject.main().name.clone().into(), at })
             })
             .child(sign(card, px(17.), cx))
             .child(
@@ -646,47 +693,63 @@ impl WikiPages {
                     .child(div().text_body(&style).truncate().child(card.name.clone()))
                     .children(text.map(|text| div().text_caption(&style).truncate().child(text))),
             )
-            // In the list, the pages stand below a heading that says so.
             .when(is_result, |this| {
                 this.child(seen_by_icon(card.of).size(px(12.)).flex_none().text_color(c.text_tertiary))
             })
-            .when(card.open > 0, |this| this.child(badge(card.open as usize, &style)))
+            .children(seen_by_few)
+            .when(subject.open() > 0, |this| this.child(badge(subject.open() as usize, &style)))
             .into_any_element()
     }
 
-    /// The pages in a folder and in the folders below it.
-    fn inside(&self, of: Audience, path: &str) -> Vec<WikiCard> {
+    /// The pages in a folder and in the folders below it. `with_parts` has those of their parts as well that fewer people
+    /// can see, if they are in there too.
+    fn inside(&self, of: Audience, path: &str, with_parts: bool, cx: &App) -> Vec<WikiCard> {
         let folder = search_key(path);
-        let is_in = |card: &&WikiCard| {
+        let is_in = |card: &WikiCard| {
             let there = search_key(&card.folder);
-            let below = there.strip_prefix(folder.as_str());
-            card.of == of && below.is_some_and(|below| below.is_empty() || below.starts_with('/'))
+            there.strip_prefix(folder.as_str()).is_some_and(|below| below.is_empty() || below.starts_with('/'))
         };
-        self.cards.ready().map_or(&[][..], |cards| cards).iter().filter(is_in).cloned().collect()
+        let pages = self.pages.read(cx).subjects();
+        let own = pages.iter().filter(|subject| subject.main().of == of && is_in(subject.main()));
+        let parts = own.flat_map(|subject| subject.parts().take(if with_parts { usize::MAX } else { 1 }));
+        parts.filter(|card| is_in(card)).cloned().collect()
     }
 
     fn results(&self, words: &str, lines: &mut Lines, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let cards = self.cards.ready().map_or(&[][..], |cards| cards);
-        let named: Vec<&WikiCard> = cards.iter().filter(|card| fits(card, words)).collect();
-        let found = self.found.iter().flat_map(|(_, found)| found).filter_map(|found| {
+        let subjects = self.pages.read(cx).subjects();
+        // What is called so comes first, and then what only says it somewhere.
+        let mut all: Vec<(&Subject, String)> = Vec::new();
+        for subject in subjects.iter() {
+            if let Some(card) = subject.parts().find(|card| fits(card, words)) {
+                all.push((subject, card.about.clone()));
+            }
+        }
+        for found in self.found.iter().flat_map(|(_, found)| found) {
             let id = found.part_id.unwrap_or(found.id);
-            let card = cards.iter().find(|card| card.id == id)?;
-            (!named.iter().any(|named| named.id == id)).then(|| (card, found.text.clone()))
-        });
-        let found: Vec<(&WikiCard, String)> = found.collect();
-        if named.is_empty() && found.is_empty() {
+            let is_it = |subject: &&Subject| subject.parts().any(|card| card.id == id);
+            if let Some(subject) = subjects.iter().find(is_it)
+                && all.iter().all(|(known, _)| *known != subject)
+            {
+                all.push((subject, found.text.clone()));
+            }
+        }
+        if all.is_empty() {
             let is_done = self.found.as_ref().is_some_and(|(known, _)| known == words);
             let style = cx.style();
             let nothing = div().px(px(10.)).py(px(8.)).text_caption(&style).child("No results");
             return if is_done { vec![nothing.into_any_element()] } else { Vec::new() };
         }
-        let named = named.into_iter().map(|card| (card, card.about.clone()));
-        let all = named.chain(found).map(|(card, text)| {
-            lines.push((Line::To(Here::Page(card.of, card.id)), card.name.clone().into()));
-            self.line(card, 0, Some(text), cx)
+        let all = all.into_iter().map(|(subject, text)| {
+            lines.push((Line::To(first(subject)), subject.main().name.clone().into()));
+            self.line(subject, 0, Some(text), cx)
         });
         all.collect()
     }
+}
+
+/// Where a page begins.
+fn first(subject: &Subject) -> Here {
+    Here::Page(subject.main().of, subject.main().id)
 }
 
 impl Render for WikiPages {
@@ -695,7 +758,8 @@ impl Render for WikiPages {
         let shown: AnyView = match &self.shown {
             Shown::Overview(shown) => shown.clone().into(),
             Shown::Memories(shown) => shown.clone().into(),
-            Shown::Reading(shown) => shown.clone().into(),
+            Shown::Instructions(shown) => shown.clone().into(),
+            Shown::Page(shown) => shown.clone().into(),
             Shown::Editor(shown) => shown.clone().into(),
         };
         let trouble = self

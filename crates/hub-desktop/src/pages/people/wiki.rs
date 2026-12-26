@@ -12,16 +12,34 @@ use super::first_name;
 /// The pages about them, to open with a click: the one of the family, those of their groups, and what whoever looks
 /// keeps to themselves.
 pub fn pages(name: &str, wiki: Option<&Vec<WikiCard>>, cx: &App) -> Option<AnyElement> {
-    let style = cx.style();
     let name = name.trim().to_lowercase();
     let is_about = |card: &&WikiCard| {
         let page = card.name.trim().to_lowercase();
         page == name || page == first_name(&name)
     };
-    let pages = wiki?.iter().filter(is_about).map(|card| {
+    let called = |card: &WikiCard| if card.about.is_empty() { card.name.clone() } else { card.about.clone() };
+    list(
+        wiki?.iter().filter(is_about),
+        called,
+        |of| if of == Audience::Home { Icon::Book } else { seen_by_icon(of) },
+        cx,
+    )
+}
+
+/// All pages of a group, by their names.
+pub fn of_group(of: Audience, wiki: Option<&Vec<WikiCard>>, cx: &App) -> Option<AnyElement> {
+    list(wiki?.iter().filter(|card| card.of == of), |card| card.name.clone(), |_| Icon::Book, cx)
+}
+
+fn list<'a>(
+    pages: impl Iterator<Item = &'a WikiCard>,
+    words: impl Fn(&WikiCard) -> String,
+    icon: impl Fn(Audience) -> Icon,
+    cx: &App,
+) -> Option<AnyElement> {
+    let style = cx.style();
+    let pages = pages.map(|card| {
         let (of, id) = (card.of, card.id);
-        let front = if of == Audience::Home { Icon::Book } else { seen_by_icon(of) };
-        let about = if card.about.is_empty() { card.name.clone() } else { card.about.clone() };
         div()
             .id(ElementId::Uuid(id))
             .role(gpui_kit::Role::Button)
@@ -36,8 +54,8 @@ pub fn pages(name: &str, wiki: Option<&Vec<WikiCard>>, cx: &App) -> Option<AnyEl
             .active(|this| this.bg(style.colors.subtle_pressed))
             .reachable(cx)
             .on_click(move |_, _, cx| show_wiki_page(of, id, cx))
-            .child(front.size(px(18.)).text_color(style.colors.accent_text))
-            .child(div().flex_1().min_w_0().text_body(&style).child(about))
+            .child(icon(of).size(px(18.)).text_color(style.colors.accent_text))
+            .child(div().flex_1().min_w_0().text_body(&style).child(words(card)))
             .child(Icon::ChevronRight.size(px(14.)).text_color(style.colors.text_tertiary))
     });
     let pages: Vec<_> = pages.collect();

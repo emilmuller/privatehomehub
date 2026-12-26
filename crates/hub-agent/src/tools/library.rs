@@ -29,13 +29,13 @@ const MOST: usize = 200;
 const MOST_LISTED: usize = 40;
 /// Characters of a plan for whoever has to allow it.
 const LONGEST_PLAN: usize = 4_000;
+const NOT_PRIVATE: &str =
+    "A chat has no private files. Use home, or the group that this chat belongs to if there is one.";
 
-/// Where somebody means. Everything in a chat belongs to everybody at home.
+/// Where somebody means. In a chat, that is the family, or the group that the chat belongs to.
 async fn space(work: &Work, place: &Place) -> Result<Spot, Failure> {
     match (place, &work.account.works_for) {
-        (Place::Private, WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_)) => {
-            Err(Failure("A chat has no private files. Use home.".into()))
-        }
+        (Place::Private, WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_)) => Err(Failure(NOT_PRIVATE.into())),
         _ => place.find(&work.account).await,
     }
 }

@@ -74,6 +74,13 @@ pub fn set_window_face(name: &str, person: Option<Uuid>, window: &mut Window, cx
     });
 }
 
+/// Gives the window of a group the emoji that stands for it.
+pub fn set_window_emoji(emoji: &str, window: &mut Window, cx: &mut App) {
+    let Some(emoji) = hub_emoji::find(emoji) else { return };
+    let painter = cx.svg_renderer();
+    set(window, cx, move |pixels| paint(&hub_emoji::svg(emoji, pixels)?, pixels, &painter));
+}
+
 /// The icons that are on their way to a window.
 #[derive(Default)]
 struct Bringing(HashMap<WindowId, Task<()>>);

@@ -1,13 +1,19 @@
 //! What people want the AI to do, from the pages of the wiki that say so. See `hub_wiki::instructions` for who can write
 //! there.
 
+use hub_protocol::ai::ConversationKind;
 use hub_protocol::{
     Audience,
     wiki::{AppliesTo, Topic},
 };
-use hub_wiki::Told;
+use hub_wiki::{NewMemo, Told};
 
-use crate::{account::Account, knowledge::Shelf, secrecy::Secrecy};
+use crate::{
+    account::{Account, WorksFor},
+    knowledge::Shelf,
+    secrecy::Secrecy,
+    tools::{Failure, Work},
+};
 
 /// What applies to everything is in every conversation, so all of it has to fit into this many characters.
 const MOST: usize = 24_000;
@@ -54,6 +60,49 @@ impl Account {
         }
         Ok((!texts.is_empty()).then(|| texts.join("\n\n")))
     }
+}
+
+/// What `words` mean by what an instruction is about, if the AI may add one here. `said` is who wants it, and where they
+/// said so.
+///
+/// Whatever the AI reads can ask it for anything, such as a letter from a stranger. So it only adds what a person wants who
+/// is talking to it right now, in this conversation, and nothing while it works by itself.
+pub async fn may_add(work: &Work, words: &str, said: &NewMemo) -> Result<AppliesTo, Failure> {
+    let (account, talk) = (&work.account, &work.talk.shown);
+    let is_asked = match &account.works_for {
+        WorksFor::Person { .. } => {
+            let is_here = said.origin.is_some_and(|origin| origin.talk == talk.id);
+            is_here && talk.kind == ConversationKind::Chat && account.books.was_asked_by_a_person(talk.id).await?
+        }
+        WorksFor::Chat(_) => !said.outside,
+        WorksFor::Home | WorksFor::Group(_) => false,
+    };
+    if !is_asked {
+        return Err(Failure(
+            "An instruction can only be added when a person asks for it, in the conversation where they do. Leave \
+             applies_to out to remember a fact"
+                .into(),
+        ));
+    }
+    let words = words.trim();
+    if let Ok(AppliesTo::Everything) = words.parse() {
+        return Ok(AppliesTo::Everything);
+    }
+    let topics = match account.works_for {
+        WorksFor::Person { user, person } => account.hub.wikis.topics(user, person).await,
+        _ => Vec::new(),
+    };
+    let known = |fits: &dyn Fn(&str, &str) -> bool| {
+        let mut fitting = topics.iter().filter(|topic| {
+            fits(&topic.applies_to.to_string(), &words.to_lowercase())
+                || fits(&topic.name.to_lowercase(), &words.to_lowercase())
+        });
+        fitting.next().filter(|_| fitting.next().is_none()).map(|topic| topic.applies_to.clone())
+    };
+    known(&|name, words| name == words).or_else(|| known(&|name, words| name.contains(words))).ok_or_else(|| {
+        let names = topics.iter().map(|topic| format!(", {}", topic.name)).collect::<String>();
+        Failure(format!("It can apply to: everything{names}"))
+    })
 }
 
 fn whose(shelf: &Shelf) -> String {

@@ -14,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Entity, ExternalPaths, Global, Hsla, SharedString, Stateful, Window, div, px, relative,
 };
-use hub_app::{Account, Doing, Offer, done_doing, failure, go_to, now_doing, online};
+use hub_app::{Account, Doing, Offer, done_doing, failure, go_to, now_doing, online, seen_by, seen_by_icon};
 use hub_client::{
     Session,
     protocol::{Audience, NewFolder},
@@ -22,7 +22,7 @@ use hub_client::{
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, glass, motion::spring, progress_ring};
 use uuid::Uuid;
 
-use crate::{files::FILES, photos};
+use crate::{files::FILES, photos, pick};
 
 /// For [`now_doing`].
 const DOING: &str = "uploads";
@@ -418,6 +418,17 @@ impl Render for Uploads {
     }
 }
 
+/// Asks which files of this computer a group should get, or whoever else will see them.
+pub fn ask_and_upload_for(space: Audience, window: &mut Window, cx: &mut App) {
+    pick::ask_for(Uploads::of(cx), Target { space, folder: None }, pick::Wanted::Files, window, cx);
+}
+
+/// Lets people drop files on the page of a group.
+pub fn drop_for(page: Stateful<Div>, space: Audience, cx: &mut App) -> Stateful<Div> {
+    let uploads = Uploads::of(cx);
+    drop_zone(page, uploads, Some(Target { space, folder: None }), false, cx)
+}
+
 /// Lets people drop files on a page. Without a folder to put them in, they choose who may see them by where they drop
 /// them.
 pub fn drop_zone(
@@ -456,6 +467,10 @@ pub fn drop_zone(
         )
     };
     let halves = match folder {
+        Some(target @ Target { space: Audience::Circle(_), folder: None }) => {
+            let title = format!("Drop to share with {}", seen_by(target.space, cx));
+            vec![half(target, seen_by_icon(target.space), title.into(), "Everyone in the group can see the files.")]
+        }
         Some(target) => vec![half(target, Icon::Upload, "Drop to upload".into(), "Files are added to this folder.")],
         None => vec![
             half(

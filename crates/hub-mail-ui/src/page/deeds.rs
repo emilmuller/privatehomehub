@@ -1,7 +1,7 @@
 //! What somebody does with conversations, from the buttons, the menus and the keys. It shows at once, and can be undone.
 
 use hub_app::did_not_work;
-use hub_client::protocol::mail::{Erase, Reminder};
+use hub_client::protocol::mail::{Erase, Reminder, ToDo};
 use hub_ui::Sure;
 use jiff::Timestamp;
 
@@ -70,6 +70,8 @@ impl MailPage {
             }
         });
         let next = self.next_after(&threads, place, change, cx);
+        let is_open = |to_do: &ToDo| to_do.task.is_some() && !to_do.is_done;
+        let tasks = self.known(&threads, cx).iter().filter(|line| line.to_do.as_ref().is_some_and(is_open)).count();
         self.apply(&threads, change, cx);
         if let Some(next) = next {
             match next {
@@ -82,7 +84,7 @@ impl MailPage {
                 let name = self.post.read(cx).label(label).map(|label| label.name.clone()).unwrap_or_default();
                 Some(words::labeled(&name, on, threads.len()))
             }
-            change => words::done(change, threads.len()),
+            change => words::done(change, threads.len()).map(|done| words::and_tasks(done, change, tasks)),
         };
         cx.spawn(async move |this, cx| {
             // Nobody should wait for that, but it has to come first.
@@ -140,6 +142,7 @@ impl MailPage {
             Change::Flag(on) => vec![(others(|line| line.flagged, on), Change::Flag(!on))],
             Change::ToAnswer(on) => vec![(others(|line| line.to_answer, on), Change::ToAnswer(!on))],
             Change::Done(on) => vec![(others(Self::is_done, on), Change::Done(!on))],
+            Change::NoToDo(on) => vec![(others(|line| line.to_do.is_none(), on), Change::NoToDo(!on))],
             Change::Sort(_) => {
                 threads.iter().filter_map(|id| Some((vec![*id], Change::Sort(self.line(*id)?.kind)))).collect()
             }
@@ -280,6 +283,9 @@ impl MailPage {
                     to_do.is_done = on;
                 }
             }
+            Change::NoToDo(true) => line.to_do = None,
+            // Only the hub knows what it was.
+            Change::NoToDo(false) => {}
             Change::Sort(kind) => line.kind = kind,
             Change::Snooze(until) => line.snoozed_until = until,
             Change::Remind(at) => {

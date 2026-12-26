@@ -245,7 +245,8 @@ pub struct Trial {
 
 impl Trial {
     pub fn attempt(&self) -> Attempt {
-        let doing = Doing { action: self.action.clone(), with: self.input.clone(), values: Map::new(), of: None };
+        let doing =
+            Doing { action: self.action.clone(), with: self.input.clone(), values: Map::new(), of: None, at: None };
         Attempt { doing, on: self.on.clone() }
     }
 }
