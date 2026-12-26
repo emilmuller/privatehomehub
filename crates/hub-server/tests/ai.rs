@@ -5451,6 +5451,9 @@ async fn it_finds_what_is_written_in_files() {
     let many = ask(&emil, "open", json!({ "what": vec![ids[1]; 24] })).await;
     assert!(many.contains(&format!("so open them next: {}", ids[1])) && !many.contains("cut off here"), "{many}");
     assert!(many.len() > 40_000, "{}", many.len());
+    let one_too_many = ask(&emil, "open", json!({ "what": vec![boiler; 25] })).await;
+    assert_eq!(one_too_many.matches("INV-0917").count(), 24, "{one_too_many}");
+    assert!(one_too_many.contains(&format!("so open them next: {boiler}]")), "{one_too_many}");
     let refused = ask(&emil, "open", json!({ "what": [ids[2]], "find": "garanti" })).await;
     assert!(!refused.contains("hemmelighet"), "{refused}");
     // And so does everything else that has an id, for whoever may see it.

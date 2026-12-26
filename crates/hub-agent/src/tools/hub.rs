@@ -4,7 +4,6 @@ use hub_protocol::{Audience, ai::Area};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use uuid::Uuid;
 
 use super::{
     Exactly, Failure, Job, Output, Request, Sent, Work,
@@ -14,7 +13,7 @@ use super::{
     place::{Place, Spot},
 };
 use crate::{
-    account::{Account, WorksFor},
+    account::WorksFor,
     deeds::{self, Deed, Effect, HubRequest, Tells},
     secrecy::Secrecy,
 };
