@@ -19,8 +19,9 @@ use hub_app::{
     shown_in, usual_place,
 };
 use hub_client::here::{Again, Start, try_again};
-use hub_screens_ui::{Screens, Whereabouts, section_thing};
+use hub_screens_ui::{Screens, section_thing};
 use hub_ui::{close_dialogs, on_desktop, scroll_to_place};
+use hub_views::screens::Whereabouts;
 
 use crate::{
     NAME, as_apps, assistant_panel, at_taskbar,

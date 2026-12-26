@@ -19,8 +19,7 @@ use hub_calls_ui::Calls;
 use hub_client::{
     Chats as Client, Error, Session,
     messenger::{
-        Address, Body, ChatKind, ChatView, Content, Error as ChatError, Message, Position,
-        Sharing, View, Wish,
+        Address, Body, ChatKind, ChatView, Content, Error as ChatError, Message, Position, Sharing, View, Wish,
     },
     protocol::{
         Circle, HubKey,
