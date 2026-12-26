@@ -82,7 +82,11 @@ fn notice(Row { call, conversation, title, waits_for: Json(waits_for) }: Row) ->
             let presses = if fit { choices.into_iter().map(press).collect() } else { vec![] };
             (if details.is_empty() { chat } else { first_words(&details, LONGEST) }, presses)
         }
-        WaitsFor::SignIn(sign_in) => (std::mem::replace(&mut question, sign_in.question()), vec![]),
+        WaitsFor::SignIn(sign_in) => {
+            let why = std::mem::replace(&mut question, sign_in.question());
+            let about = Some(&sign_in.about).filter(|about| !about.is_empty());
+            (about.map_or(why.clone(), |about| format!("{}. {about}", why.trim_end_matches('.'))), vec![])
+        }
         // Whoever says yes has to see to what, and that is in the chat.
         _ => (chat, vec![]),
     };
