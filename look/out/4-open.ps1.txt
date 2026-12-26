@@ -1,0 +1,108 @@
+Photos is at 0 244 1196 788
+--- a photo is open
+6704 1920x48 at 0,1032 [Shell_TrayWnd] 
+6520 1296x861 at 36,171 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+6520 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+624 420x192 at 589,449 [#32770] System Properties
+6704 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4320 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6520 362x172 at 1548,200 [GpuiFast::Window] Weather
+6520 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6520 362x172 at 1548,564 [GpuiFast::Window] For you
+6520 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6704 1920x1080 at 0,0 [Progman] Program Manager
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{RIGHT}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\4-open.ps1:4 char:1
++ Type '{RIGHT}'; Wait 1.5; Shot 4-next
++ ~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...homehub\{RIGHT}:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+--- what the photo says
+[Photo, 24 December 2026 - Photos]
+TitleBar "Photo, 24 December 2026 - Photos" at 44,179 1280x23
+MenuBar "System Menu Bar" at 44,179 22x22
+MenuItem "System" at 44,179 22x22
+Button "Next" at 1266,575 44x44
+Button "Menu" at 60,182 30x30
+Button "Visible to: Everyone at home" at 210,199 120x16
+Button "Slideshow" at 898,179 36x36
+Button "Like" at 942,179 36x36
+Button "Edit photo" at 981,179 36x36
+Button "Download" at 1020,179 36x36
+Button "Move to trash" at 1059,179 36x36
+Button "Full screen" at 1103,179 36x36
+Button "Details" at 1142,179 36x36
+Button "Minimize" at 1186,171 46x52
+Button "Maximize" at 1232,171 46x52
+Button "Close" at 1278,171 46x52
+Button "1 of 174" at 657,959 54x54
+Button "2 of 174" at 725,965 42x42
+Button "3 of 174" at 773,965 42x42
+Button "4 of 174" at 821,965 42x42
+Button "5 of 174" at 869,965 42x42
+Button "6 of 174" at 917,965 42x42
+Button "7 of 174" at 965,965 42x42
+Button "8 of 174" at 1013,965 42x42
+Button "9 of 174" at 1061,965 42x42
+Button "10 of 174" at 1109,965 42x42
+Button "11 of 174" at 1157,965 42x42
+Button "12 of 174" at 1205,965 42x42
+Button "13 of 174" at 1253,965 42x42
+Button "14 of 174" at 1301,965 42x42
+Button "15 of 174" at 1349,965 42x42
+Button "16 of 174" at 1397,965 42x42
+
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{DELETE}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\4-open.ps1:6 char:1
++ Type '{DELETE}'; Wait 1; Shot 4-deleted; Type '^z'; Wait 1.5; Shot 4- ...
++ ~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...omehub\{DELETE}:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\^z' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\4-open.ps1:6 char:42
++ Type '{DELETE}'; Wait 1; Shot 4-deleted; Type '^z'; Wait 1.5; Shot 4- ...
++                                          ~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\^z:String) [Get-Content], ItemNotFou 
+   ndException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\e' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\4-open.ps1:7 char:1
++ Type 'e'; Wait 2; Press 'Square' 'Photo,'; Wait 1; Press 'Close' 'Pho ...
++ ~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\e:String) [Get-Content], ItemNotFoun 
+   dException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+nothing is called Square
+press Close at 1301 197
+--- it asks
+6704 1920x48 at 0,1032 [Shell_TrayWnd] 
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos   <- in front
+6520 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+624 420x192 at 589,449 [#32770] System Properties
+6704 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4320 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6520 362x172 at 1548,200 [GpuiFast::Window] Weather
+6520 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6520 362x172 at 1548,564 [GpuiFast::Window] For you
+6520 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6704 1920x1080 at 0,0 [Progman] Program Manager
+nothing is called Don't save
+--- only the photo is closed
+6704 1920x48 at 0,1032 [Shell_TrayWnd] 
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos   <- in front
+6520 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+624 420x192 at 589,449 [#32770] System Properties
+6704 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4320 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6520 362x172 at 1548,200 [GpuiFast::Window] Weather
+6520 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6520 362x172 at 1548,564 [GpuiFast::Window] For you
+6520 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6704 1920x1080 at 0,0 [Progman] Program Manager

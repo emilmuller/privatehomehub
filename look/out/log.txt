@@ -5,3 +5,4 @@
 22:22:57 did 1-start.ps1: 0 after 222 s
 22:23:24 did 2-app.ps1: 0 after 25 s
 22:23:35 did 3-photos.ps1: 0 after 9 s
+22:23:53 did 4-open.ps1: 0 after 15 s
