@@ -8557,6 +8557,7 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-elements-ui",
+ "hub-emoji",
  "hub-files-ui",
  "hub-map-ui",
  "hub-position",
@@ -8986,6 +8987,7 @@ name = "hub-release"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "axum",
  "bytes",
  "data-encoding",
  "futures",
@@ -9692,6 +9694,7 @@ dependencies = [
  "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "markdown",
  "serde",
  "serde_json",
  "sqlx",

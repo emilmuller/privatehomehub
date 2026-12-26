@@ -13,7 +13,7 @@ use hub_ui::{
 };
 
 use super::YOUR_HOME;
-use crate::start_by_itself;
+use crate::{remember, start_by_itself};
 
 pub const NOTIFICATIONS: Section =
     Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(Notifications::new).into())
@@ -112,14 +112,12 @@ impl Notifications {
         let turn = cx.listener(|this, on: &bool, _, cx| this.start(*on, cx));
         let pick = on_off("starts", START_WITH, on, cx, move |on, window, cx| turn(&on, window, cx));
         let place = if cfg!(windows) { "It runs in the system tray" } else { "It runs in the Dock" };
-        let line = row(
-            Icon::Power.size(px(24.)),
-            START_WITH,
-            format!("Get notifications without opening the app. {place}."),
-            vec![pick.into_any_element()],
-            true,
-            cx,
-        );
+        let about = if remember::comes_in_quietly() {
+            format!("Get notifications without opening the app. {place}.")
+        } else {
+            format!("{place}. Notifications start once you've signed in.")
+        };
+        let line = row(Icon::Power.size(px(24.)), START_WITH, about, vec![pick.into_any_element()], true, cx);
         // Without its hub the app can wait as long as it likes.
         let is_alone = on && self.hub_starts.ready().copied().flatten().is_some_and(|hub| !hub.on);
         let hub = is_alone.then(|| {

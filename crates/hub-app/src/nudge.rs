@@ -387,7 +387,7 @@ pub fn reveals(cx: &App) -> Reveals {
     let nudges = cx.global::<Nudges>();
     match nudges.chosen.reveals {
         _ if Rc::strong_count(&nudges.watched) > 1 => Reveals::Nothing,
-        chosen if is_locked() => chosen.min(Reveals::Name),
+        chosen if is_screen_locked() => chosen.min(Reveals::Name),
         chosen => chosen,
     }
 }
@@ -411,9 +411,9 @@ pub fn others_watch(cx: &App) -> Watched {
     Watched { _watched: cx.global::<Nudges>().watched.clone() }
 }
 
-/// Windows shows notifications on the lock screen, with everything in them unless somebody changes that for each app.
-/// Other systems hide the words there themselves.
-fn is_locked() -> bool {
+/// Whether the screen is locked. Windows shows notifications there, with everything in them unless somebody changes that for
+/// each app. Other systems hide the words there themselves.
+pub fn is_screen_locked() -> bool {
     #[cfg(windows)]
     {
         use windows::Win32::UI::Shell::{QUNS_NOT_PRESENT, SHQueryUserNotificationState};

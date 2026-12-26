@@ -140,6 +140,12 @@ pub fn says_it_stays(cx: &mut App) -> bool {
     is_new
 }
 
+/// There is more to say about it than there was the last time.
+pub fn says_it_stays_again(cx: &mut App) {
+    cx.global_mut::<Noted>().said_it_stays = false;
+    save(cx);
+}
+
 /// Whether this computer always shows Home in full screen, such as a tablet on the wall.
 pub fn is_on_wall(cx: &App) -> bool {
     cx.global::<Noted>().is_on_wall

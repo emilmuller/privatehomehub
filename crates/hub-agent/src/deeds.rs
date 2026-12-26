@@ -333,8 +333,9 @@ pub static DEEDS: &[Deed] = &[
         "/circles",
         Mine,
         "{ name?: string, people: ids of the others, from people.list }",
-        "The group for exactly these people, or a new one with a name, whose people can change later. Nobody sees anything \
-         because of it until something is put into it.",
+        "With a name, a new group: it gets its own chat, files, photos, calendars and wiki, and everyone in it is told. \
+         Without a name, only the space for exactly these people, for sharing something with them once. Nobody sees \
+         anything because of that until something is put into it. Undo a new group with groups.delete.",
     ),
     deed(
         "groups.change",
@@ -342,8 +343,20 @@ pub static DEEDS: &[Deed] = &[
         "/circles/{id}",
         Final,
         "{ id, name: string, people: ids of everyone in it from then on }",
-        "Renames a group, or changes who is in it. Whoever comes in sees everything that is there already.",
+        "Renames a group, or changes who is in it. Whoever comes in sees all files, photos, events and pages that are \
+         there already, and only new messages in its chat. Its chat follows automatically.",
     ),
+    deed(
+        "groups.delete",
+        "DELETE",
+        "/circles/{id}",
+        Final,
+        "{ id }",
+        "Deletes a group for everyone in it, with its chat, files, photos, calendars and wiki. Anyone who was in it can \
+         restore it for 30 days. Undo it with groups.restore.",
+    ),
+    deed("groups.deleted", "GET", "/circles/deleted", Looks, "", "The deleted groups that this person can restore."),
+    deed("groups.restore", "POST", "/circles/{id}/restore", Shared, "{ id }", "Restores a deleted group with everything in it."),
     deed("assistant.rename", "PUT", "/assistant/name", Shared, "{ name: string }", "What the whole family calls you.")
     .tells(Tells::Home)
         .open(),
