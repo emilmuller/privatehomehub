@@ -138,7 +138,8 @@ impl Overview {
         .detach();
     }
 
-    fn tick(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    /// `done` is what a tick means there.
+    fn tick(&mut self, id: Uuid, done: Change, cx: &mut Context<Self>) {
         if !self.ticked.insert(id) {
             self.ticked.remove(&id);
             return cx.notify();
@@ -148,7 +149,7 @@ impl Overview {
             let _ = this.update(cx, |this, cx| {
                 // Unless somebody changed their mind.
                 if this.ticked.contains(&id) {
-                    cx.emit(Go::Change(id, Change::Done(true)));
+                    cx.emit(Go::Change(id, done));
                 }
             });
         })
@@ -223,31 +224,44 @@ impl Overview {
             return Some(row(None, invited));
         }
         let line = &one.line;
-        let to_do = line.to_do.as_ref()?;
         let id = line.id;
         let is_ticked = self.ticked.contains(&id);
         let mine = self.post.read(cx).addresses();
         let who = words::people(&line.people, &mine);
-        let due = to_do.due.map(|due| {
-            let (said, urgency) = words::due(due, now.date());
-            div().flex_none().text_color(urgency.color(c)).child(said)
-        });
+        // What to do, what that is about, until when, and what a tick means.
+        let (title, about, due, done) = match (line.to_do.as_ref().filter(|to_do| !to_do.is_done), &line.reminder) {
+            (Some(to_do), _) => {
+                let due = to_do.due.map(|due| {
+                    let (said, urgency) = words::due(due, now.date());
+                    div().flex_none().text_color(urgency.color(c)).child(said)
+                });
+                let about = format!("{who} · {}", words::subject(&line.subject));
+                (to_do.text.clone(), about, due, Change::Done(true))
+            }
+            (None, Some(reminder)) => {
+                let others: Vec<_> = line.people.iter().filter(|one| !words::is_mine(one, &mine)).cloned().collect();
+                let about = reminder.why.clone().unwrap_or_else(|| words::subject(&line.subject).to_string());
+                let sent = div().flex_none().child(words::sent(reminder, now.date()));
+                let title = format!("Follow up with {}", words::people(&others, &mine));
+                (title, about, Some(sent), Change::Remind(None))
+            }
+            (None, None) => return None,
+        };
         let this = cx.weak_entity();
-        let tick = move |_, _: &mut Window, cx: &mut App| drop(this.update(cx, |this, cx| this.tick(id, cx)));
-        let tick =
-            Tick::new(SharedString::from(format!("tick-{id}")), format!("Mark “{}” as done", to_do.text), is_ticked)
-                .on_change(tick);
+        let tick = move |_, _: &mut Window, cx: &mut App| drop(this.update(cx, |this, cx| this.tick(id, done, cx)));
+        let tick = Tick::new(SharedString::from(format!("tick-{id}")), format!("Mark “{title}” as done"), is_ticked)
+            .on_change(tick);
         let about = div()
             .flex()
             .items_center()
             .gap(px(6.))
             .text_caption(&style)
-            .child(div().min_w_0().truncate().child(format!("{who} · {}", words::subject(&line.subject))))
+            .child(div().min_w_0().truncate().child(about))
             .when_some(due, |this, due| this.child("·").child(due));
         let words = div()
             .id(SharedString::from(format!("to-do-{id}")))
             .role(Role::Button)
-            .aria_label(format!("{}. {who}", to_do.text))
+            .aria_label(format!("{title}. {who}"))
             .flex_1()
             .min_w_0()
             .flex()
@@ -258,7 +272,7 @@ impl Overview {
                 div()
                     .text_strong(&style)
                     .when(is_ticked, |this| this.line_through().text_color(c.text_tertiary))
-                    .child(to_do.text.clone()),
+                    .child(title),
             )
             .child(about);
         let this = cx.weak_entity();

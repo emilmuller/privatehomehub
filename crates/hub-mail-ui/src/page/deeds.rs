@@ -1,8 +1,9 @@
 //! What somebody does with conversations, from the buttons, the menus and the keys. It shows at once, and can be undone.
 
 use hub_app::did_not_work;
-use hub_client::protocol::mail::Erase;
+use hub_client::protocol::mail::{Erase, Reminder};
 use hub_ui::Sure;
+use jiff::Timestamp;
 
 use super::{writing::next_of, *};
 use crate::{labels, when};
@@ -13,6 +14,8 @@ pub(super) enum Deed {
     Change(Change),
     /// Asks until when.
     Snooze,
+    /// Asks when to hear of it if nobody has answered.
+    Remind,
     /// Asks which labels.
     Label,
     /// Asks which folder.
@@ -55,6 +58,7 @@ impl MailPage {
             async move {
                 match back {
                     Some(back) => Ok::<_, Error>(back),
+                    None if matches!(change, Change::Remind(_)) => reminders_of(session, threads).await,
                     None => {
                         let mut back = folders_of(session, threads.clone(), place).await?;
                         if change == Change::Mute(true) {
@@ -148,7 +152,8 @@ impl MailPage {
             }
             Change::Mute(false) => vec![(others(|line| line.muted, false), Change::Mute(true))],
             Change::Vouch(on) => vec![(threads.to_vec(), Change::Vouch(!on))],
-            Change::Move(_) | Change::MoveTo(_) | Change::Mute(true) => return None,
+            // The overview shows conversations that no list here has.
+            Change::Remind(_) | Change::Move(_) | Change::MoveTo(_) | Change::Mute(true) => return None,
         })
     }
 
@@ -276,6 +281,11 @@ impl MailPage {
             }
             Change::Sort(kind) => line.kind = kind,
             Change::Snooze(until) => line.snoozed_until = until,
+            Change::Remind(at) => {
+                let before = line.reminder.take();
+                let (sent_at, why) = before.map_or((line.at, None), |before| (before.sent_at, before.why));
+                line.reminder = at.map(|at| Reminder { at, is_due: false, sent_at, why });
+            }
             Change::Label { label, on } => {
                 line.labels.retain(|known| *known != label);
                 if on {
@@ -352,6 +362,15 @@ impl MailPage {
             add(Picked::from(snooze).icon(Icon::Clock).keys("B").divided(), Deed::Snooze);
             if all(|line| line.snoozed_until.is_some()) {
                 add(Picked::from("Unsnooze").icon(ENVELOPE), Deed::Change(Change::Snooze(None)));
+            }
+            // Only where the last word is their own.
+            let has_reminder = all(|line| line.reminder.is_some());
+            if has_reminder || all(|line| line.is_answered) {
+                let words = if has_reminder { "Change reminder" } else { "Remind me if no one replies" };
+                add(Picked::from(words).icon(Icon::Bell), Deed::Remind);
+            }
+            if has_reminder {
+                add(Picked::from("Remove reminder").icon(Icon::Close), Deed::Change(Change::Remind(None)));
             }
             add(Picked::from("Label").icon(Icon::Named("tag")).keys("L"), Deed::Label);
         }
@@ -448,6 +467,7 @@ impl MailPage {
         match deed {
             Deed::Change(change) => self.change(threads, change, window, cx),
             Deed::Snooze => self.ask_until(threads, spot, window, cx),
+            Deed::Remind => self.ask_reminder(threads, spot, window, cx),
             Deed::Label => self.ask_label(threads, spot, window, cx),
             Deed::MoveTo => self.ask_folder(threads, spot, window, cx),
             Deed::Block(who) => self.block(threads, who, window, cx),
@@ -464,20 +484,51 @@ impl MailPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let asks = Asks {
+            title: "Snooze until",
+            button: "Snooze",
+            moments: when::to_come_back(when::now()),
+            change: Change::Snooze,
+        };
+        self.ask_when(threads, asks, spot, window, cx);
+    }
+
+    pub(super) fn ask_reminder(
+        &mut self,
+        threads: Vec<Uuid>,
+        spot: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let asks = Asks {
+            title: "Remind me if no one replies",
+            button: "Set reminder",
+            moments: when::to_hear_back(when::now()),
+            change: Change::Remind,
+        };
+        self.ask_when(threads, asks, spot, window, cx);
+    }
+
+    fn ask_when(
+        &mut self,
+        threads: Vec<Uuid>,
+        asks: Asks,
+        spot: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if threads.is_empty() {
             return;
         }
-        let now = when::now();
-        let moments = when::to_come_back(now);
-        let options = when::options("Snooze until", &moments, now);
+        let Asks { title, button, moments, change } = asks;
+        let options = when::options(title, &moments, when::now());
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let (this, threads) = (this.clone(), threads.clone());
             let then = move |at, window: &mut Window, cx: &mut App| {
-                let change = Change::Snooze(Some(at));
-                let _ = this.update(cx, |this, cx| this.change(threads.clone(), change, window, cx));
+                let _ = this.update(cx, |this, cx| this.change(threads.clone(), change(Some(at)), window, cx));
             };
-            when::picked(&moments, index, "Snooze until", "Snooze", then, window, cx);
+            when::picked(&moments, index, title, button, then, window, cx);
         };
         open_menu(spot, options, pick, window, cx);
     }
@@ -572,6 +623,24 @@ impl MailPage {
     }
 }
 
+/// A question about a moment, and what happens then.
+struct Asks {
+    title: &'static str,
+    button: &'static str,
+    moments: Vec<when::Moment>,
+    change: fn(Option<Timestamp>) -> Change,
+}
+
+/// The reminders that conversations have now, as what sets them again.
+async fn reminders_of(session: Session, threads: Vec<Uuid>) -> Result<Vec<(Vec<Uuid>, Change)>, Error> {
+    let mut back = Vec::new();
+    for id in threads {
+        let reminder = session.mail_thread(id).await?.line.reminder;
+        back.push((vec![id], Change::Remind(reminder.map(|reminder| reminder.at))));
+    }
+    Ok(back)
+}
+
 async fn tell(session: Session, changes: Vec<(Vec<Uuid>, Change)>) -> Result<(), Error> {
     for (threads, change) in changes {
         if !threads.is_empty() {
@@ -594,6 +663,7 @@ async fn folders_of(session: Session, threads: Vec<Uuid>, place: Place) -> Resul
         | Place::ToDo
         | Place::Flagged
         | Place::Snoozed
+        | Place::Awaiting
         | Place::Sent
         | Place::Label(_)
         | Place::Everywhere => {

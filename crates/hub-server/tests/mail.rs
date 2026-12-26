@@ -776,6 +776,65 @@ async fn what_is_snoozed_comes_back_at_its_time_or_with_an_answer() {
 }
 
 #[tokio::test]
+async fn a_reminder_ends_with_an_answer_or_when_somebody_says_so() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let (emil, anna) = family(&hub).await;
+    let sent = |id: &str, subject: &str| {
+        let from = format!("From: Emil <{EMIL}>\nTo: Kari Berg <kari@friends.example>");
+        let day = (Timestamp::now() - 48.hours()).strftime("%a, %d %b %Y %H:%M:%S +0000");
+        format!("{from}\nSubject: {subject}\nMessage-ID: <{id}@post.example>\nDate: {day}\n\nDoes Friday work?\n")
+    };
+    service.put(EMIL, "Sent", &sent("one", "Dinner"), &["\\Seen"], Timestamp::now());
+    service.put(EMIL, "Sent", &sent("two", "Boat"), &["\\Seen"], Timestamp::now());
+    service.deliver(EMIL, &letter("Bo <bo@friends.example>", "Bike", "three", "", "Is it for sale?"));
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let own = threads(&emil, Place::Sent, |found| found.len() == 2).await;
+    let id = |subject: &str| own.iter().find(|line| line.subject == subject).unwrap().id;
+    let (dinner, boat) = (id("Dinner"), id("Boat"));
+    let bike = threads(&emil, INBOX, |found| found.len() == 1).await[0].id;
+
+    // Nobody can wait for an answer to what others wrote, and without the AI nothing happens by itself.
+    let refused = emil.change_mail(vec![bike], Change::Remind(Some(Timestamp::now() + 1.hour()))).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::BadRequest);
+    assert_eq!(emil.mail_counts().await.unwrap().awaiting, 0);
+
+    let soon = Timestamp::from_second(Timestamp::now().as_second() + 3).unwrap();
+    emil.change_mail(vec![dinner], Change::Remind(Some(soon))).await.unwrap();
+    emil.change_mail(vec![boat], Change::Remind(Some(Timestamp::now() + 1.hour()))).await.unwrap();
+    let waiting = threads(&emil, Place::Awaiting, |found| found.len() == 2).await;
+    assert_eq!(waiting.iter().map(|line| line.subject.as_str()).collect::<Vec<_>>(), ["Dinner", "Boat"]);
+    assert_eq!((emil.mail_counts().await.unwrap().awaiting, anna.mail_counts().await.unwrap().awaiting), (2, 0));
+    let back = threads(&emil, INBOX, |found| found.len() == 2).await;
+    let reminder = back[0].reminder.clone().unwrap();
+    assert!(back[0].id == dinner && reminder.is_due && reminder.why.is_none() && reminder.sent_at < reminder.at);
+
+    // It is something to do, and a notice on Home, until somebody says that they need no answer.
+    let to_do = emil.mail_overview().await.unwrap().to_do;
+    assert!(to_do.len() == 1 && to_do[0].line.id == dinner && to_do[0].replies.is_empty(), "{to_do:?}");
+    let notice = emil.notices().await.unwrap().into_iter().find(|notice| notice.kind.ends_with("unanswered")).unwrap();
+    assert_eq!(notice.title, "Kari Berg hasn't replied");
+    let Does::Touch(with) = notice.presses[0].does.clone() else { panic!("{notice:?}") };
+    let pressed = emil.press_notice(&PressNotice { id: notice.id.clone(), with: Some(with) }).await.unwrap();
+    assert_eq!(threads(&emil, INBOX, |_| true).await.len(), 1, "it is where it was before");
+    let history = emil.mail_history(dinner).await.unwrap();
+    let did: Vec<_> = history.iter().flat_map(|deed| deed.did.clone()).collect();
+    assert_eq!(did, [Did::Reminds(None), Did::NoReply, Did::Reminds(Some(reminder.at))]);
+    emil.take_back_press(&TakeBack { id: notice.id, with: pressed.back.unwrap() }).await.unwrap();
+    threads(&emil, INBOX, |found| found.len() == 2).await;
+
+    // A program that says that somebody is away is no answer, and somebody's own words are one.
+    let answers = "References: <two@post.example>\nAuto-Submitted: auto-replied\n";
+    service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Re: Boat", "four", answers, "I'm away."));
+    threads(&emil, INBOX, |found| found.len() == 3).await;
+    assert!(emil.mail_thread(boat).await.unwrap().line.reminder.is_some());
+    let answers = "References: <two@post.example>\n";
+    service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Re: Boat", "five", answers, "It does!"));
+    threads(&emil, Place::Awaiting, |found| found.len() == 1).await;
+    assert!(emil.mail_thread(boat).await.unwrap().line.reminder.is_none());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn rules_count_from_the_moment_mail_arrives() {
     let (service, hub) = hub(Skills::ALL).await;
     let (emil, anna) = family(&hub).await;
@@ -932,7 +991,8 @@ async fn mail_goes_out_later_and_comes_back_without_an_answer() {
     })
     .await;
     let back = threads(&emil, INBOX, |found| found.len() == 1).await;
-    assert!(back[0].is_back && back[0].is_answered && back[0].subject == "Boat");
+    let due = |line: &ThreadLine| line.reminder.as_ref().is_some_and(|reminder| reminder.is_due);
+    assert!(due(&back[0]) && back[0].is_answered && back[0].subject == "Boat");
     hub.running.stop().await.unwrap();
 }
 

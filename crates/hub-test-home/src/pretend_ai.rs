@@ -387,6 +387,9 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("You sort the new mail of one person") {
         return Say { calls: vec![("sort_mail", mail::sorted(&question))], ..Say::default() };
     }
+    if is_told("You look at emails that one person has sent") {
+        return Say { calls: vec![("check_sent", mail::checked(&question))], ..Say::default() };
+    }
     if is_told("You read one conversation from a person's mail") {
         return Say { calls: vec![("note_down", mail::noted(&question))], ..Say::default() };
     }
@@ -410,6 +413,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("mortgage") => "The mortgage",
             () if about("sits where") => "Seats at the table",
             () if about("postcard") => "A postcard",
+            () if about("keep up her reading") => "Emma's reading",
             () if about("game night") => "A page for game nights",
             () if about("shopping") => "Added to the shopping list",
             () if about("who drives") => "Drivers for events",

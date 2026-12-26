@@ -7,14 +7,15 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, Pixels, Point, ScrollHandle, SharedString, Task, Window, div, px};
 use hub_app::{
-    Account, Loaded, ToShare, failure, go_to_screen_called, gone, on_any_change, on_fetch_again, online, share,
+    Account, Loaded, ToShare, failure, go_to_screen_called, gone, on_any_change, on_fetch_again, online, open_address,
+    share,
 };
 use hub_client::{
     Error, Session,
     protocol::{
         ProblemCode,
         homes::THINGS,
-        screens::{Act, Button as ButtonPart, Doing, Look, Part, Subject, Touch},
+        screens::{Act, Button as ButtonPart, Doing, Look, Part, Shares, Subject, Touch},
     },
 };
 use hub_ui::{
@@ -22,6 +23,7 @@ use hub_ui::{
     motion::Rise, open_dialog, page_column,
 };
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use crate::{design, draw::Draw, drawing::Drawing, form::FormView, links::is_safe, own, own::Pressed};
 
@@ -184,7 +186,7 @@ impl Live {
 
     /// Asks the hub what the screen looks like now.
     fn look_again(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let answer = self.fetch(None, cx);
+        let answer = self.fetch(None, None, cx);
         cx.spawn(async move |this, cx| {
             let said = match answer.await {
                 Ok(None) => return,
@@ -197,13 +199,19 @@ impl Live {
 
     /// Does something and shows what the screen looks like after it.
     pub(crate) fn run(&mut self, doing: Doing, cx: &mut Context<Self>) -> Task<Outcome> {
-        self.fetch(Some(doing), cx)
+        self.fetch(Some(doing), None, cx)
     }
 
-    fn fetch(&mut self, act: Option<Doing>, cx: &mut Context<Self>) -> Task<Outcome> {
+    /// Whether somebody has to say yes to this first.
+    pub(crate) fn asks(&self, shares: &Shares) -> bool {
+        !self.look.ready().is_some_and(|look| look.may_share.contains(&shares.element))
+    }
+
+    /// `always` is what they do not want to be asked about again.
+    fn fetch(&mut self, act: Option<Doing>, always: Option<Uuid>, cx: &mut Context<Self>) -> Task<Outcome> {
         self.asked += 1;
         let (asked, acts) = (self.asked, act.is_some());
-        let touch = Touch { state: self.state.clone(), act, on: self.program.on.clone(), time_zone: None };
+        let touch = Touch { state: self.state.clone(), act, on: self.program.on.clone(), always, time_zone: None };
         let answer = online(cx, (self.program.touch)(Account::session(cx), touch));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -311,24 +319,40 @@ impl Live {
         cx: &mut Context<Self>,
     ) {
         match act {
-            Act::Run { action, with, confirm } => {
-                let doing = Doing { action: action.clone(), with: with.clone(), values };
+            Act::Run { action, with, confirm, of, shares } => {
+                let doing = Doing { action: action.clone(), with: with.clone(), values, of: of.clone() };
+                let shares = shares.as_ref().filter(|shares| self.asks(shares));
                 let undo = match undo {
-                    Some(Act::Run { action, with, .. }) => {
-                        Some(Doing { action: action.clone(), with: with.clone(), values: Map::new() })
+                    // The way back cannot tell anybody more than what they agree to.
+                    Some(Act::Run { shares: Some(more), .. })
+                        if self.asks(more) && shares.is_none_or(|shares| shares.what != more.what) =>
+                    {
+                        None
+                    }
+                    Some(Act::Run { action, with, of, .. }) => {
+                        Some(Doing { action: action.clone(), with: with.clone(), values: Map::new(), of: of.clone() })
                     }
                     _ => None,
                 };
-                match confirm {
-                    Some(question) => {
-                        let this = cx.weak_entity();
+                let this = cx.weak_entity();
+                match (confirm, shares) {
+                    (question, Some(shares)) => {
+                        let element = shares.element;
+                        let then = move |always: bool, cx: &mut App| {
+                            let always = always.then_some(element);
+                            let _ = this.update(cx, |this, cx| this.do_it(doing.clone(), undo.clone(), always, cx));
+                        };
+                        let words = question.iter().chain([&shares.what]).cloned().collect::<Vec<_>>().join("\n\n");
+                        Sure::ask_until_told(shares.title.clone(), words, shares.yes.clone(), then, window, cx);
+                    }
+                    (Some(question), None) => {
                         let then = move |cx: &mut App| {
-                            let _ = this.update(cx, |this, cx| this.do_it(doing.clone(), undo.clone(), cx));
+                            let _ = this.update(cx, |this, cx| this.do_it(doing.clone(), undo.clone(), None, cx));
                         };
                         let label = label.unwrap_or_else(|| "Continue".into());
                         Sure::ask(label.clone(), question.clone(), label, "Cancel", then, window, cx);
                     }
-                    None => self.do_it(doing, undo, cx),
+                    (None, None) => self.do_it(doing, undo, None, cx),
                 }
             }
             Act::Set { to, forget } => {
@@ -355,15 +379,15 @@ impl Live {
             Act::Screen(name) => go_to_screen_called(name.clone().into(), cx),
             Act::Link(address) => {
                 if is_safe(address) {
-                    cx.open_url(address);
+                    open_address(address, cx);
                 }
             }
             Act::Share { id, name } => share(ToShare::new(THINGS, id, name.clone()), window, cx),
         }
     }
 
-    fn do_it(&mut self, doing: Doing, undo: Option<Doing>, cx: &mut Context<Self>) {
-        let answer = self.run(doing, cx);
+    fn do_it(&mut self, doing: Doing, undo: Option<Doing>, always: Option<Uuid>, cx: &mut Context<Self>) {
+        let answer = self.fetch(Some(doing), always, cx);
         cx.spawn(async move |this, cx| {
             let outcome = answer.await;
             let _ = this.update(cx, |this, cx| match (outcome, undo) {
@@ -444,9 +468,17 @@ impl Live {
         .detach();
     }
 
-    /// Something was ticked: it looks like it at once.
+    /// Something was ticked: it looks like it at once, unless they still have to say yes to it.
     pub(crate) fn tick(&mut self, key: String, on: bool, act: &Act, window: &mut Window, cx: &mut Context<Self>) {
-        self.ticked.insert(key, on);
+        let is_asked = match act {
+            Act::Run { confirm, shares, .. } => {
+                confirm.is_some() || shares.as_ref().is_some_and(|shares| self.asks(shares))
+            }
+            _ => false,
+        };
+        if !is_asked {
+            self.ticked.insert(key, on);
+        }
         self.press(act, Map::new(), window, cx);
         cx.notify();
     }

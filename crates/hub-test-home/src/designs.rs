@@ -1,5 +1,5 @@
-//! What the pretend AI designs itself, to see that a design looks right in the app: a ticket that it saves, a timer, times
-//! that count down, sliders, shapes to press and words on a photo.
+//! What the pretend AI designs itself, to see that a design looks right in the app: a ticket and a week to tick off, which
+//! it saves, a timer, times that count down, sliders, shapes to press and words on a photo.
 
 use hub_client::{
     Session,
@@ -19,11 +19,14 @@ pub async fn fill(owner: &Session) -> anyhow::Result<()> {
         "What would the mortgage cost us each month?",
         "Who sits where on Saturday?",
         "Write a postcard to Grandma",
+        "Can you help Emma keep up her reading?",
     ] {
         owner.ai().say(id, question).await?;
         wait(owner, id).await?;
-        // It asks before everyone at home gets the element.
-        for call in owner.ai().conversation(id).await?.calls {
+        // It asks before everyone at home gets something. More than once for a table, an element and what uses it.
+        while let Some(call) =
+            owner.ai().conversation(id).await?.calls.into_iter().find(|call| call.waits_for.is_some())
+        {
             owner.ai().answer(call.id, &Answer::AllowOnce).await?;
             wait(owner, id).await?;
         }
@@ -36,6 +39,7 @@ pub fn turn(question: &str, turn: usize) -> Option<Say> {
     let about = |word: &str| question.contains(word);
     let (text, title, code) = match () {
         () if about("boarding pass") => return Some(boarding_pass(turn)),
+        () if about("keep up her reading") => return Some(habit_week(turn)),
         () if about("bread") => (
             "The bread has been in the oven for nine minutes. Turn it when the ring is a little more than half empty.",
             "Bread in the oven",
@@ -93,6 +97,54 @@ fn boarding_pass(turn: usize) -> Say {
                 json!({
                     "title": "Flight to Lisbon", "place": "home", "last": true,
                     "code": include_str!("designs/flight.js"),
+                }),
+            ),
+            ..Say::default()
+        },
+    }
+}
+
+/// Makes a table, and an element that has its days in there.
+fn habit_week(turn: usize) -> Say {
+    let one = |name: &'static str, input: Value| vec![(name, input)];
+    let tables = [
+        "create table if not exists habit_days (habit text not null, person uuid not null references people, \
+         day date not null, primary key (habit, person, day))",
+        "comment on table habit_days is 'The days on which someone did what they want to keep up, such as reading.'",
+        "insert into habit_days (habit, person, day) select 'Reading', id, current_date - n from people join entities e \
+         using (id), unnest(array[1, 2, 3, 5, 6, 8]) n where e.name like 'Emma%' on conflict do nothing",
+    ];
+    match turn {
+        0 => Say {
+            thinking: "She needs something that is fun to tick off. Nothing keeps track of that yet, so I create a table \
+                and an element that looks after its own days.",
+            calls: one(
+                "change_data",
+                json!({ "database": "home", "summary": "Create a table for habits", "statements": tables }),
+            ),
+            ..Say::default()
+        },
+        1 => Say { calls: one("open_tools", json!({ "groups": ["show", "design"] })), ..Say::default() },
+        2 => Say {
+            calls: one(
+                "save_element",
+                json!({
+                    "tag": "habit-week", "place": "home", "name": "Habit", "icon": "fire",
+                    "about": "Something that someone keeps up, day by day", "code": include_str!("designs/habit_week.js"),
+                    "why": "Added for Emma's reading", "trials": [{ "action": "tick", "on": "Reading" }],
+                }),
+            ),
+            ..Say::default()
+        },
+        _ => Say {
+            text: "Here's a week for Emma to tick off. Press a day when she has read, and the days in a row add up. \
+                Everyone at home sees the same, and it can go on a page, too.",
+            calls: one(
+                "show",
+                json!({
+                    "title": "Emma's reading", "place": "home", "last": true,
+                    "code": "const [emma] = sql`select id from people join entities using (id) where name like 'Emma%'`;\n\
+                        return [html`<habit-week habit=\"Reading\" who=${emma.id} />`];",
                 }),
             ),
             ..Say::default()

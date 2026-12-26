@@ -149,7 +149,7 @@ async fn visit(
 impl Screens {
     /// Somebody from another home looks at a page of this one, or does something there.
     async fn visited(&self, from: &FromHome, id: Uuid, visit: Visit) -> Result<Look, ScreenError> {
-        let Visit { touch: Touch { state, act, on, time_zone }, name } = visit;
+        let Visit { touch: Touch { state, act, on, time_zone, .. }, name } = visit;
         let given = self.homes.given(from.id, SCREENS, &id.to_string()).await?.ok_or(ScreenError::NotFound)?;
         let can_edit = given.access == Access::Edit;
         if on.is_some() || (act.is_some() && !can_edit) {
@@ -303,7 +303,7 @@ fn waits() -> Look {
 /// What may be seen of a page in another home than its own.
 fn outward(look: Look, can_edit: bool) -> Look {
     let guest = Guest { can_edit };
-    Look { parts: guest.parts(look.parts), state: look.state, say: look.say }
+    Look { parts: guest.parts(look.parts), state: look.state, say: look.say, may_share: vec![] }
 }
 
 struct Guest {

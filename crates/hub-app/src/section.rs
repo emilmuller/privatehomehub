@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use gpui_kit::{AnyView, App, BorrowAppContext, Global, Hsla, SharedString, Task, Window};
+use gpui_kit::{AnyView, App, BorrowAppContext, Context, Global, Hsla, SharedString, Task, Window};
 use hub_ui::Icon;
 use uuid::Uuid;
 
@@ -46,6 +46,8 @@ pub struct Hit {
     pub is_place: bool,
     /// Shows it, from the window that is in front.
     pub open: Go,
+    /// Whether it does something with that window. Otherwise it is the same from anywhere, also if there is none.
+    pub needs_window: bool,
 }
 
 impl Hit {
@@ -65,7 +67,18 @@ impl Hit {
             picture: None,
             is_place: false,
             open: Rc::new(open),
+            needs_window: true,
         }
+    }
+
+    /// Something that has a window of its own.
+    pub fn apart(
+        icon: Icon,
+        title: impl Into<SharedString>,
+        note: impl Into<SharedString>,
+        open: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        Self { needs_window: false, ..Self::new(icon, title, note, move |_, cx| open(cx)) }
     }
 
     pub fn place(mut self) -> Self {
@@ -397,6 +410,11 @@ impl<const N: usize> From<[(&'static str, usize); N]> for Badges {
 
 /// Calls `then` when more or less is new somewhere.
 pub fn when_badges(then: fn(&mut App), cx: &mut App) {
+    cx.observe_global::<Badges>(then).detach();
+}
+
+/// The same for a view.
+pub fn on_badges<V: 'static>(cx: &mut Context<V>, then: impl Fn(&mut V, &mut Context<V>) + 'static) {
     cx.observe_global::<Badges>(then).detach();
 }
 

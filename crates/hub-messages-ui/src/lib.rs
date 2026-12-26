@@ -73,4 +73,7 @@ pub const MESSAGES: Section =
                 page::Messages::of(window, cx).update(cx, |page, cx| page.start(Vec::new(), window, cx));
             }),
         ])
-        .starts(|cx| drop(chats::Chats::of(cx)));
+        .starts(|cx| {
+            chats::Chats::of(cx);
+            whereabouts::say_while_shared(cx);
+        });

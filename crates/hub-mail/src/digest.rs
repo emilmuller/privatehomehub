@@ -24,8 +24,9 @@ use uuid::Uuid;
 
 use crate::{
     Mail, MailError, Purpose, Reader, Result,
+    awaiting::follow_up,
     history::By,
-    store::{LONG, Store},
+    store::{LONG, MailboxRow, Store},
     text,
 };
 
@@ -333,10 +334,13 @@ impl Mail {
         let ids: Vec<Uuid> = to_do.iter().map(|line| line.id).collect();
         let mut replies = self.ideas(reader, &store, &ids).await?;
         let mut invitations = self.waiting_invitations(reader, &store, &ids).await?;
+        let mailboxes = store.mailboxes().await?;
         let to_do = to_do.into_iter().map(|line| {
             let invitation = invitations.remove(&line.id).map(|(mail, invitation)| (mail, Box::new(invitation)));
             // One question at a time.
-            let replies = replies.remove(&line.id).filter(|_| invitation.is_none()).unwrap_or_default();
+            let mut replies = replies.remove(&line.id).filter(|_| invitation.is_none()).unwrap_or_default();
+            let access = mailboxes.iter().find(|mailbox| mailbox.id == line.mailbox).map(MailboxRow::access);
+            replies.extend(follow_up(&line, access.unwrap_or(MailAccess::Off)));
             OverviewLine { replies, invitation, line }
         });
         Ok(Overview { to_do: to_do.collect(), news, newsletters })
