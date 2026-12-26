@@ -7,7 +7,7 @@ use hub_client::{
     messenger::{Address, Body, ChatView, HomeAi, HomeView, MemberRole, Wish},
     protocol::HubKey,
 };
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Kind, Mood, StyledText, colors_of, glass, motion::Rise, on_off};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Kind, Mood, StyledText, colors_of, glass, motion::Appears, on_off};
 use uuid::Uuid;
 
 use crate::{chats::Chats, rows::first_name};
@@ -318,7 +318,7 @@ pub fn requests(chat: &ChatView, cx: &App) -> Vec<AnyElement> {
                             .child(allow_and_deny(id, 1_000 + index, home.key).pt(px(8.))),
                     ),
             )
-            .rise(("assistant-request", index), 0)
+            .appears(("assistant-request", index))
             .into_any_element()
     };
     chat.asks_me().enumerate().map(card).collect()

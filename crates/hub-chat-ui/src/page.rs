@@ -28,8 +28,9 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, AssistantLight, Button, Icon, Kind, Mood, Notice, Tone, Toolbar, Turn, floats_below,
-    list_room, on_page, page_bounds, page_width, screen, smooth as smooth_box, stays_above, tools_height, wide,
-    with_list,
+    list_room,
+    motion::{MOVES, Moves as _, USUAL},
+    on_page, page_bounds, page_width, screen, smooth as smooth_box, stays_above, tools_height, wide, with_list,
 };
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -43,7 +44,6 @@ use crate::{
     jobs::{self, Jobs},
     list::{self, List},
     model::ModelInUse,
-    motion::{quick, smooth},
     preview::Preview,
     project::{self, Folder},
     setup::{self, Setup},
@@ -870,8 +870,8 @@ impl Page {
         let composer = self.composer(window, cx);
         let project = self.project(cx).filter(|_| matches!(self.shown, Shown::Start(_)));
         let is_start = matches!(self.shown, Shown::Start(_));
-        let rise = transition("rise", if is_start { 1.0_f32 } else { 0. }, smooth(), window, cx);
-        let calm = transition("calm", if is_start { 1.0_f32 } else { 0. }, quick(), window, cx);
+        let rise = transition("rise", if is_start { 1.0_f32 } else { 0. }, MOVES.transition(), window, cx);
+        let calm = transition("calm", if is_start { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
         let height = page_bounds(window, cx).size.height.as_f32() - tools_height(window, cx).as_f32();
         // What stands over the field needs so much. A project has its chats under it, and they need more. A field that
         // says in which folder the AI works is higher.

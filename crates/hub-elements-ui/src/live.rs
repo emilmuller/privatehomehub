@@ -18,17 +18,15 @@ use hub_client::{
         screens::{Act, Button as ButtonPart, Doing, Look, Part, Shares, Subject, Touch},
     },
 };
+use hub_runner_ui::Runner;
 use hub_ui::{
     ActiveStyle, Asked, Button, Icon, Notice, OnGlass, PAGE_EDGE, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
-    motion::Rise, open_dialog, page_column,
+    motion::Appears, open_dialog, page_column,
 };
-use hub_runner_ui::Runner;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{
-    design, draw::Draw, drawing::Drawing, form::FormView, links::is_safe, on_device::Told, own, own::Pressed,
-};
+use crate::{design, draw::Draw, drawing::Drawing, form::FormView, links::is_safe, on_device::Told, own, own::Pressed};
 
 type Answer = BoxFuture<'static, Result<Look, Error>>;
 
@@ -427,14 +425,7 @@ impl Live {
         }
     }
 
-    fn do_it(
-        &mut self,
-        doing: Doing,
-        undo: Option<Doing>,
-        always: Option<Uuid>,
-        told: Told,
-        cx: &mut Context<Self>,
-    ) {
+    fn do_it(&mut self, doing: Doing, undo: Option<Doing>, always: Option<Uuid>, told: Told, cx: &mut Context<Self>) {
         let answer = self.fetch(Some(doing), always, cx);
         cx.spawn(async move |this, cx| {
             let outcome = answer.await;
@@ -575,7 +566,7 @@ impl Live {
         let notice = Notice::new(Tone::Caution, what)
             .text("The assistant can fix it.")
             .child(div().flex().pt(px(8.)).child(Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix)));
-        Some(div().pb(px(18.)).child(notice).rise(("broken", self.sayings), 0))
+        Some(div().pb(px(18.)).child(notice).appears(("broken", self.sayings)))
     }
 
     /// What it has to say, for a moment.
@@ -600,7 +591,7 @@ impl Live {
             .text_body(&style)
             .child(icon.size(px(16.)).text_color(color))
             .child(div().min_w_0().child(said.words.clone()))
-            .rise_for(Duration::from_millis(260), 18., ("said", self.sayings), 0);
+            .alerts(("said", self.sayings));
         let line = div().flex().justify_center();
         Some(match self.program.room {
             Room::Page => line.absolute().left_0().right_0().bottom(px(24.)).child(pill),

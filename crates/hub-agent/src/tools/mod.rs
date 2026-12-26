@@ -558,6 +558,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<hub::Use<{ deeds::MAILBOXES }>>(),
         hidden::<hub::Use<{ deeds::HOUSE }>>(),
         hidden::<hub::Use<{ deeds::APP }>>(),
+        hidden::<hub::Use<{ deeds::HUB }>>(),
+        hidden::<hub::Use<{ deeds::ASSISTANT }>>(),
         hidden::<mail::ChangeMail>(),
         hidden::<mail::WriteMail>(),
         hidden::<mail::SendMail>(),
@@ -828,6 +830,12 @@ pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> 
     still_asks(work, request).await
 }
 
+/// Starts a text with a capital, for where it stands on its own.
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
+}
+
 /// The same request, unless everything that it asks for was allowed before.
 async fn still_asks(work: &Work, request: Request) -> Result<Option<Request>, Failure> {
     for key in &request.keys {
@@ -856,6 +864,7 @@ pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, 
     note(tool, work, input).await;
     let (output, touched) = hub_index::watched(work.doer.does(tool.run(work, input))).await;
     if tool.changes() {
+        work.account.show_changes();
         // Also what a step did before it failed.
         let saved = saved::by(work, touched).await;
         work.show(|extras| extras.saved = saved);
@@ -1017,6 +1026,8 @@ mod tests {
         "use_mailboxes",
         "use_house",
         "use_app",
+        "use_hub",
+        "use_assistant",
         "send_mail",
         "answer_invitation",
         "invite_guests",

@@ -20,7 +20,7 @@ use crate::{
     ActiveStyle, Colors,
     faces::face,
     icon,
-    motion::{GLIDE, mix, moves_in_lists},
+    motion::{USUAL_SPRING, mix, moves_in_lists},
 };
 
 const NAME: &str = "assistant";
@@ -125,7 +125,7 @@ impl RenderOnce for AssistantIcon {
             let picture = picture.map(|picture| {
                 let picture = img(picture).rounded_full().object_fit(ObjectFit::Cover).absolute().inset_0().m_auto();
                 let large = if is_busy { PICTURE } else { 1. };
-                let grows = SpringAnimation::new(GLIDE).to(large);
+                let grows = SpringAnimation::new(USUAL_SPRING).to(large);
                 picture.with_spring("picture", grows, move |this, large| this.size(size * large))
             });
             // Beside pictures of people it is as large as they look.

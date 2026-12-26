@@ -27,8 +27,7 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu,
-    motion::{Fades, Rise},
+    ActiveStyle, Button, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu, motion::Appears,
     progress_ring, smooth,
 };
 use uuid::Uuid;
@@ -678,7 +677,7 @@ impl Reading {
                     )
                     .child(div().flex_none().flex().gap(px(6.)).child(cancel).child(done)),
             )
-            .rise("writing", 0)
+            .appears("writing")
             .into_any_element()
     }
 

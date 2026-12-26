@@ -61,6 +61,31 @@ pub struct ChangedThing {
     pub fields: Vec<Field>,
 }
 
+impl ChangedThing {
+    pub fn new(how: How, kind: &str, id: Uuid, name: impl Into<String>) -> Self {
+        Self { id: Some(id), kind: kind.into(), name: name.into(), how, fields: Vec::new() }
+    }
+
+    /// What is different about it, unless nothing is.
+    pub fn with(mut self, name: &str, was: impl Into<Option<Said>>, became: impl Into<Option<Said>>) -> Self {
+        let field = Field { name: name.into(), was: was.into(), became: became.into() };
+        self.fields.extend((field.was != field.became).then_some(field));
+        self
+    }
+}
+
+impl From<&str> for Said {
+    fn from(text: &str) -> Self {
+        Self::Text(text.into())
+    }
+}
+
+impl From<String> for Said {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum How {

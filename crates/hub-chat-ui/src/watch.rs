@@ -11,11 +11,15 @@ use gpui_kit::{
 };
 use hub_app::{Account, online};
 use hub_client::protocol::ai::browser::{BrowserNews, Glimpse};
-use hub_ui::{ActiveStyle, AssistantIcon, Icon, StyledText, dialog_content, high, open_beside};
+use hub_ui::{
+    ActiveStyle, AssistantIcon, Icon, StyledText, dialog_content, high,
+    motion::{MOVES, Moves as _},
+    open_beside,
+};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::{motion::smooth, preview::for_screen};
+use crate::preview::for_screen;
 
 /// The browser needs a moment until it is open.
 const AGAIN: Duration = Duration::from_millis(400);
@@ -190,8 +194,8 @@ impl Render for Watch {
         let measure = canvas(measure, |_, (), _, _| {}).absolute().inset_0();
         let pointer = self.pointer.map(|(x, y)| {
             let (scale, corner) = self.fit();
-            let x = transition("watch-x", f32::from(corner.x) + x * scale, smooth(), window, cx);
-            let y = transition("watch-y", f32::from(corner.y) + y * scale, smooth(), window, cx);
+            let x = transition("watch-x", f32::from(corner.x) + x * scale, MOVES.transition(), window, cx);
+            let y = transition("watch-y", f32::from(corner.y) + y * scale, MOVES.transition(), window, cx);
             let light = AssistantIcon::new("watch-points", px(22.)).working(true);
             div().absolute().left(px(x - 11.)).top(px(y - 11.)).child(light)
         });
