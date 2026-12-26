@@ -391,12 +391,12 @@ impl Page {
             ConversationState::Failed => chat.problem.as_ref(),
             ConversationState::Working | ConversationState::Idle => None,
         };
+        let has_failed = chat.state == ConversationState::Failed;
         let below = below.map(|words| {
             let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-            div().truncate().text_caption(&style).text_color(c.waiting_text).child(words)
+            let color = if has_failed { c.waiting_text } else { c.text_secondary };
+            div().truncate().text_caption(&style).text_color(color).child(words)
         });
-        let needs_somebody =
-            chat.asks.is_none() && matches!(chat.state, ConversationState::Waiting | ConversationState::Failed);
         div()
             .id(("chat-row", number))
             .flex()
@@ -437,7 +437,7 @@ impl Page {
                 div()
                     .flex_none()
                     .text_caption(&style)
-                    .text_color(if needs_somebody { c.waiting_text } else { c.text_tertiary })
+                    .text_color(if has_failed { c.waiting_text } else { c.text_tertiary })
                     .child(state),
             )
             .into_any_element()
