@@ -9936,6 +9936,7 @@ dependencies = [
  "hub-posts-ui",
  "hub-screens-ui",
  "hub-ui",
+ "hub-views",
  "hub-weather-ui",
  "jiff 1.1.1",
  "serde",
@@ -10005,6 +10006,7 @@ name = "hub-words"
 version = "0.1.0"
 dependencies = [
  "jiff 1.1.1",
+ "serde",
 ]
 
 [[package]]

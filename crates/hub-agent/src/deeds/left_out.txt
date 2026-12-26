@@ -368,8 +368,11 @@ POST /ai/computer/news/{conversation}
 GET,PUT /ai/computer/parcels/{id}
 POST /ai/computer/ready
 POST /ai/computers/{id}/ask
+GET /ai/conversations/all
+POST /ai/conversations/bring
 GET /ai/conversations/{id}/answers/{answer}/request
 POST /ai/conversations/{id}/continue
+GET /ai/conversations/{id}/copy
 GET /ai/conversations/{id}/kept/{kept}
 POST /ai/conversations/{id}/messages
 POST /ai/conversations/{id}/pieces/{call}
@@ -381,12 +384,11 @@ PUT /ai/in-view
 POST /ai/messages
 GET /ai/notifications
 POST /ai/notifications/read
+POST /ai/programs/picture
 DELETE /ai/queued/{id}
 POST /ai/sharing/check
 PUT /ai/sharing/check/{id}
 GET /ai/status
-POST /ai/sharing/check
-PUT /ai/sharing/check/{id}
 POST /ai/tidy
 GET /app/extra/{fingerprint}
 GET /app/package/{target}
@@ -401,9 +403,12 @@ GET /chats/{id}/ai/kept/{kept}
 POST /chats/{id}/ai/pieces/{call}
 GET /chats/{id}/ai/steps/{call}
 GET /contacts/export/{audience}
+POST /data
+GET /data/{audience}
 GET /features/{id}
 PUT /features/{id}/restore
 GET /files/{id}/faces
+GET /files/{id}/for-program
 GET /files/{id}/motion
 GET /files/{id}/preview/{size}
 GET /helper/package/{target}
@@ -412,6 +417,7 @@ GET /homes/people/{id}/picture
 GET /hub
 GET /hub/start-by-itself
 PUT /hub/way
+GET /libraries/{bundle}/{file}
 POST /links/inspect
 GET /live
 GET /mail/counts
@@ -433,6 +439,7 @@ GET /screens/showing/{thing}
 POST /uploads
 GET,PATCH,DELETE /uploads/{id}
 POST /uploads/{id}/finish
+POST /wiki/{of}/pages/{id}/lines/{line}
 
 # Other homes and other programs ask for these
 ANY /.well-known/caldav
@@ -454,6 +461,7 @@ GET /lent/{thing}/files/{file}/inside
 GET /lent/{thing}/files/{file}/motion
 GET /lent/{thing}/files/{file}/preview/{size}
 POST /lent/{thing}/folders
+GET /libraries/{bundle}
 POST /meet
 GET /oauth/authorize
 POST /oauth/revoke
