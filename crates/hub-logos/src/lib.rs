@@ -25,6 +25,7 @@ use n0_dns_resolver::DnsResolver;
 
 use draw::Drawn;
 pub use draw::Print;
+use page::Link;
 pub use whose::is_company;
 
 /// The largest page and the largest picture that are worth waiting for, in bytes.
@@ -39,8 +40,6 @@ const TRIES: usize = 6;
 pub struct Logo {
     /// A square PNG without anything see-through in it.
     pub picture: Vec<u8>,
-    /// Where the picture was, as the name of a site.
-    pub from: String,
     /// To compare it with others.
     pub print: Print,
 }
@@ -115,22 +114,16 @@ impl Logos {
     }
 
     async fn on_website(&self, address: &str) -> Result<Option<Logo>, Problem> {
-        let kinds = HeaderValue::from_static("text/html,application/xhtml+xml;q=0.9,*/*;q=0.1");
-        let (body, end) = self.get(address, kinds, MOST_PAGE).await?;
         let first = Url::parse(address).map_err(|_| Problem::NoAddress)?;
-        // Whoever pretends to be a company leads people on to the real one, and must not get its logo for that.
-        if !are_together(&first, &end) {
-            return Ok(None);
-        }
-        let page = String::from_utf8_lossy(&body).into_owned();
-        let mut links = page::links(&page, &end);
-        if let Some(manifest) = page::manifest(&page, &end) {
-            let kinds = HeaderValue::from_static("application/manifest+json,application/json;q=0.9,*/*;q=0.1");
-            if let Ok((manifest, at)) = self.get(manifest.as_str(), kinds, MOST_PAGE).await {
-                links.extend(page::in_manifest(&manifest, &at));
-            }
-        }
-        links.extend(page::usual(&end));
+        let kinds = HeaderValue::from_static("text/html,application/xhtml+xml;q=0.9,*/*;q=0.1");
+        let (links, refusal) = match self.get(address, kinds, MOST_PAGE).await {
+            // Whoever pretends to be a company leads people on to the real one, and must not get its logo for that.
+            Ok((_, end)) if !are_together(&first, &end) => return Ok(None),
+            Ok((page, end)) => (self.links(&String::from_utf8_lossy(&page), &end).await, None),
+            // Some let only browsers read their pages, and everybody have their icon.
+            Err(refusal @ Problem::Refused { .. }) => (page::usual(&first), Some(refusal)),
+            Err(error) => return Err(error),
+        };
         let mut small = None;
         for address in page::best_first(links).into_iter().take(TRIES) {
             match self.picture(&address).await {
@@ -142,22 +135,31 @@ impl Logos {
                 Err(error) => tracing::debug!("A picture of a website did not arrive: {error}"),
             }
         }
-        Ok(small)
+        match refusal {
+            Some(refusal) if small.is_none() => Err(refusal),
+            _ => Ok(small),
+        }
+    }
+
+    /// Every picture of itself that a website has.
+    async fn links(&self, page: &str, at: &Url) -> Vec<Link> {
+        let mut links = page::links(page, at);
+        if let Some(manifest) = page::manifest(page, at) {
+            let kinds = HeaderValue::from_static("application/manifest+json,application/json;q=0.9,*/*;q=0.1");
+            if let Ok((manifest, at)) = self.get(manifest.as_str(), kinds, MOST_PAGE).await {
+                links.extend(page::in_manifest(&manifest, &at));
+            }
+        }
+        links.extend(page::usual(at));
+        links
     }
 
     /// With whether it is sharp. Nothing if it is no logo that anybody would recognize.
     async fn picture(&self, address: &str) -> Result<Option<(Logo, bool)>, Problem> {
         let kinds = HeaderValue::from_static("image/svg+xml,image/webp,image/png,image/*;q=0.9,*/*;q=0.1");
-        let (body, end) = self.get(address, kinds, MOST_PICTURE).await?;
+        let (body, _) = self.get(address, kinds, MOST_PICTURE).await?;
         let drawn = tokio::task::spawn_blocking(move || draw::draw(&body)).await.ok().flatten();
-        Ok(drawn
-            .map(|Drawn { png, print, is_sharp }| (Logo { picture: png, from: self.site_of(&end), print }, is_sharp)))
-    }
-
-    fn site_of(&self, address: &Url) -> String {
-        let made_up = self.pretend.as_ref().and_then(|all| address.as_str().strip_prefix(&**all)?.split('/').nth(1));
-        let host = made_up.or(address.host_str()).unwrap_or_default();
-        hub_sites::site(host).unwrap_or_else(|| host.to_owned())
+        Ok(drawn.map(|Drawn { png, print, is_sharp }| (Logo { picture: png, print }, is_sharp)))
     }
 
     /// What is at an address, and where that was in the end.
