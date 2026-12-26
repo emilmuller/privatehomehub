@@ -15,10 +15,11 @@ use hub_client::protocol::{
 };
 use hub_client::{Error, Session};
 use hub_ui::Icon;
+use hub_views::mail;
 use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
 
-use crate::{MAIL, open_draft, show_thread, words};
+use crate::{MAIL, open_draft, show_thread};
 
 /// What the app knows about the mail of whoever is signed in, whatever window is open. It says when something comes.
 pub struct Post {
@@ -213,7 +214,7 @@ impl Post {
             };
             if is_new && was_leaving(&draft) {
                 let id = draft.id;
-                let words = format!("{} {what}. {}.{then}", words::named(draft), reason.trim_end_matches('.'));
+                let words = format!("{} {what}. {}.{then}", mail::named(draft), reason.trim_end_matches('.'));
                 went_wrong(words, move |cx| open_draft(id, cx), cx);
             }
         }
@@ -382,8 +383,8 @@ fn tell(mail: NewMail, cx: &mut App) {
     }
     let thread = mail.thread;
     let subject = match mail.is_doubtful {
-        true => format!("Looks suspicious: {}", words::subject(&mail.subject)).into(),
-        false => words::subject(&mail.subject),
+        true => format!("Looks suspicious: {}", mail::subject(&mail.subject)),
+        false => mail::subject(&mail.subject),
     };
     let new = Nudge {
         id: format!("mail-{thread}").into(),

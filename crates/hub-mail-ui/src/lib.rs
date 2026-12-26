@@ -14,8 +14,6 @@ mod automatic;
 mod away;
 mod composer;
 mod designed;
-mod email;
-mod filter;
 mod ideas;
 mod invitation;
 mod keys;
@@ -32,14 +30,11 @@ mod reading;
 mod receivers;
 mod rules;
 mod settings;
+mod signs;
 mod subscriptions;
 mod templates;
 mod viewer;
-mod when;
 mod who;
-mod words;
-
-pub use email::Email;
 
 use std::rc::Rc;
 
@@ -48,6 +43,7 @@ use hub_accounts_ui::offer_part;
 use hub_app::{Account, Handed, HandedKind, Handles, Section, Taker, did_not_work, go_to_and, offer_access, online};
 use hub_client::protocol::{accounts::Part, mail::Party};
 use hub_ui::Icon;
+pub use hub_views::mail::Email;
 use uuid::Uuid;
 
 const ENVELOPE: Icon = Icon::Named("mail");

@@ -14,7 +14,6 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons,
     open_beside, open_dialog, region, smooth,
 };
-use jiff::ZonedDateTime;
 
 use crate::{
     editor::{Editor, reminder},
@@ -269,7 +268,7 @@ impl Details {
         };
         let text = |text: String| div().child(text).into_any_element();
         let o = self.shown();
-        let mut lines = vec![line(Icon::Clock, text(words::when(&o.when, self.known.today)))];
+        let mut lines = vec![line(Icon::Clock, text(words::when(&o.when)))];
         if let Some(moment) = o.moment {
             let shown = self.known.zone.to_datetime(moment);
             lines.push(line(Icon::Moon, text(format!("At {}", region().time(shown.time())))));
@@ -495,11 +494,7 @@ impl Render for Move {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(
-                div()
-                    .text_body(&style)
-                    .child(format!("New time: {}", words::when(&self.when, ZonedDateTime::now().date()))),
-            )
+            .child(div().text_body(&style).child(format!("New time: {}", words::when(&self.when))))
             .child(which("Edit repeating event", labels, Kind::Standard, false, cx, |this, scope, window, cx| {
                 let (moved, when) = (this.moved.clone(), this.when.clone());
                 let _ = this.page.update(cx, |page, cx| page.save_move(moved, when, scope, cx));

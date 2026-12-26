@@ -2,11 +2,11 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, Window, div, px};
+use hub_app::moments;
 use hub_client::protocol::mail::{Draft, DraftState};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText, progress_ring};
-use jiff::{Timestamp, ToSpan, ZonedDateTime};
-
-use crate::{when, words};
+use hub_views::mail;
+use jiff::{Timestamp, ToSpan};
 
 /// What somebody can still do about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,8 +32,8 @@ pub fn card(draft: &Draft, act: impl Fn(Act, &mut Window, &mut App) + Clone + 's
                 Button::new((id, number), name).kind(Kind::Subtle).on_click(move |_, window, cx| act(does, window, cx))
             };
             let (icon, ink, words) = match problem {
-                None => (Icon::Clock, c.accent_text, format!("Scheduled for {}", when::until(until))),
-                Some(_) => (Icon::Warning, c.waiting_text, format!("Not sent yet. Retrying {}", when::until(until))),
+                None => (Icon::Clock, c.accent_text, format!("Scheduled for {}", moments::until(until))),
+                Some(_) => (Icon::Warning, c.waiting_text, format!("Not sent yet. Retrying {}", moments::until(until))),
             };
             div()
                 .flex()
@@ -63,7 +63,7 @@ pub fn card(draft: &Draft, act: impl Fn(Act, &mut Window, &mut App) + Clone + 's
     };
     let receivers = |name: &str, all: &[_]| {
         (!all.is_empty()).then(|| {
-            let words = format!("{name} {}", words::people(all, &[]));
+            let words = format!("{name} {}", mail::people(all, &[]));
             div().truncate().text_caption(&style).text_color(c.text_secondary).child(words)
         })
     };
@@ -104,7 +104,7 @@ pub fn card(draft: &Draft, act: impl Fn(Act, &mut Window, &mut App) + Clone + 's
                     .child(hub_format::to_plain(content.text.trim())),
             )
             .children(content.event.as_ref().map(|event| {
-                let when = hub_calendar_ui::when(&event.when, ZonedDateTime::now().date());
+                let when = hub_calendar_ui::when(&event.when);
                 line(Icon::Calendar).child(format!("{}, {when} · added when this is sent", event.title))
             }))
             .children((!draft.files.is_empty()).then(|| {
@@ -114,7 +114,7 @@ pub fn card(draft: &Draft, act: impl Fn(Act, &mut Window, &mut App) + Clone + 's
             .children(
                 draft
                     .remind_at
-                    .map(|at| line(Icon::Bell).child(format!("Reminder if no one replies: {}", when::until(at)))),
+                    .map(|at| line(Icon::Bell).child(format!("Reminder if no one replies: {}", moments::until(at)))),
             ),
     )
 }

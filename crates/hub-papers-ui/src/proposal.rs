@@ -137,7 +137,7 @@ impl Suggestions {
         let today = ZonedDateTime::now().date();
         let (date, words, notes) = match what {
             Suggested::Event(details) => {
-                (Some(details.when.start().date()), about(details, proposal.repeats.as_deref(), today), &*details.notes)
+                (Some(details.when.start().date()), about(details, proposal.repeats.as_deref()), &*details.notes)
             }
             Suggested::Reminder(details) => {
                 let last = day(details.when.start().date(), today);
@@ -217,8 +217,8 @@ impl Suggestions {
 }
 
 /// When and where, a line for each.
-fn about(details: &EventDetails, repeats: Option<&str>, today: Date) -> Vec<String> {
-    let mut lines = vec![when(&details.when, today)];
+fn about(details: &EventDetails, repeats: Option<&str>) -> Vec<String> {
+    let mut lines = vec![when(&details.when)];
     if let Some(repeats) = repeats {
         let time = matches!(details.when, When::Times { .. });
         lines[0] = format!("{}{}", if time { "First time " } else { "First on " }, lower(&lines[0]));

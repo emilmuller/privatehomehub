@@ -386,9 +386,9 @@ impl WeatherPage {
         };
         let about = weather.zip(forecast).map(|(hour, forecast)| {
             let zone = TimeZone::get(&forecast.time_zone).unwrap_or(TimeZone::UTC);
-            let clock = words::clock(now, &zone);
+            let clock = words::clock(&zone).time(now);
             // The clocks may say something else there.
-            let is_elsewhere = clock != words::clock(now, &TimeZone::system());
+            let is_elsewhere = clock != words::clock(&TimeZone::system()).time(now);
             let sky = hour.sky.words();
             div().truncate().text_caption(&style).child(if is_elsewhere { format!("{sky} · {clock}") } else { sky })
         });

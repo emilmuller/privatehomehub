@@ -8221,8 +8221,7 @@ dependencies = [
  "hub-colors",
  "hub-elements-ui",
  "hub-ui",
- "jiff 1.1.1",
- "serde_json",
+ "hub-views",
  "uuid",
 ]
 
@@ -8526,14 +8525,13 @@ dependencies = [
  "hub-papers-ui",
  "hub-sites",
  "hub-ui",
+ "hub-views",
  "hub-wiki-ui",
  "image",
  "jiff 1.1.1",
- "percent-encoding",
  "serde_json",
  "tokio",
  "tracing",
- "url",
  "uuid",
 ]
 
@@ -8949,6 +8947,7 @@ dependencies = [
  "hub-files-ui",
  "hub-talk-ui",
  "hub-ui",
+ "hub-views",
  "hub-written",
  "jiff 1.1.1",
  "uuid",
@@ -9740,15 +9739,18 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "emojis",
+ "hub-dates",
  "hub-messenger",
  "hub-protocol",
  "hub-words",
  "hub-written",
  "imagesize",
  "jiff 1.1.1",
+ "percent-encoding",
  "serde",
  "serde_json",
  "unicode-segmentation",
+ "url",
  "uuid",
 ]
 
@@ -9809,6 +9811,7 @@ dependencies = [
  "hub-dates",
  "hub-sky",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "serde_json",
  "tracing",
