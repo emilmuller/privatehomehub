@@ -115,6 +115,7 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "mail" => Icon::Named("mail"),
         "paper" => Icon::Named("mail-open"),
         "post" => Icon::Named("posts"),
+        "note" => Icon::Named("pin"),
         "message" | "chat" => Icon::Comment,
         "conversation" => Icon::Assistant,
         "scheduled_task" => Icon::Clock,

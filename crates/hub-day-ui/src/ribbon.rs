@@ -185,7 +185,7 @@ fn shine(color: Hsla, reach: f32) -> BoxShadow {
 /// Where it is now, as in the calendar.
 fn mark(across: f32, cx: &App) -> Div {
     const DOT: Pixels = px(8.);
-    let color = cx.style().colors.critical;
+    let color = cx.style().colors.today;
     let dot = div().absolute().top_0().left_0().size(DOT).rounded_full().bg(color);
     let line = div().absolute().top_0().bottom_0().left((DOT - px(2.)) / 2.).w(px(2.)).rounded_full().bg(color);
     div().absolute().left(relative(across)).top(-DOT / 2.).bottom_0().ml(-DOT / 2.).w(DOT).child(line).child(dot)

@@ -28,6 +28,7 @@ use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize};
 use hub_day_ui::{Closed, Columns, Today, Whole};
 use hub_files_ui::PhotoOfTheDay;
 use hub_messages_ui::SharingPill;
+use hub_posts_ui::WallWidget;
 use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, clear_glass, high, mark,
@@ -74,6 +75,7 @@ pub struct Home {
     photo: Entity<PhotoOfTheDay>,
     today: Entity<Today>,
     screens: Entity<Screens>,
+    wall: WallWidget,
     at_hand: Entity<AtHand>,
     /// That others see where this person is right now, which should never be a surprise.
     sharing: Entity<SharingPill>,
@@ -141,6 +143,7 @@ impl Home {
             photo,
             today,
             screens,
+            wall: WallWidget::new(cx),
             at_hand: cx.new(AtHand::new),
             sharing: cx.new(SharingPill::new),
             whole,
